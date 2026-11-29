@@ -112,9 +112,9 @@ a way to set `passes` back to false in a PR.
   this on purpose, so the gate does not refuse it; ADR-0017 judged flips on `main`'s plan the
   same way. Such a PR is a plan change, reviewed as one, and `check-pr` warns about each
   dependency it drops on a task that does not pass
-  (`check_pr_warns_when_a_plan_change_drops_an_open_dependency`). Whether such a drop should
-  be refused, and re-plans that loosen a chain merged with the admin bypass, is the
-  maintainer's call.
+  (`check_pr_warns_when_a_plan_change_drops_an_open_dependency`). The maintainer decided on
+  2026-11-29 that it warns only and is not refused, so that re-plans that loosen a chain need
+  no admin bypass.
 - **A task PR may leave its `passes` false.** `check-pr` only warns, so that a PR opened
   under ADR-0017, such as #127, still merges. The task is then ready again once its branch is
   deleted; a PR from `task/<id>` that only sets `passes` repairs it. #139 makes the warning
