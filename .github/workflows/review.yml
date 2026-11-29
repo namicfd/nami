@@ -82,8 +82,9 @@ env:
   # The model was chosen by replaying this review on #101 at 88b19f3 and #103 at 1f0d813,
   # whose real blocking findings are known. Haiku 5.5 at xhigh caught them in all 4 runs, two
   # per PR, as Opus 5.5 at high did, for 0.06 to 0.30 USD a run instead of 0.61 to 1.23 USD.
-  # Haiku at high missed one in three on #101, and Sonnet 5.5 at high missed both. The choice
-  # and its known gap, numerical PRs, are ADR-20261129-0635, Decision 6.
+  # Haiku at high missed one in three on #101. Sonnet 5.5 at high missed both, but in runs with
+  # background subagents, so that result is confounded. The choice and its known gap,
+  # numerical PRs, are ADR-20261129-0635, Decision 6.
   CLAUDE_CODE_VERSION: 2.1.332
   REVIEW_MODEL: claude-haiku-5-5
   REVIEW_EFFORT: xhigh
@@ -262,6 +263,11 @@ jobs:
           echo "Claude Code exited with ${status}; the post job reads its result."
           kill "${refresher}" 2> /dev/null || true
           result="${RUNNER_TEMP}/review/result.json"
+          # Counts and agent names only, never the model's text: whether the subagent settings
+          # above took effect (none in the background, no Explore or Plan agent).
+          jq -c '{cost: .total_cost_usd, turns: .num_turns, subagents: (.subagent_stats |
+            {spawned, started_in_background, by_type})}' "${result}" ||
+            echo "::warning::the run's subagent counts could not be read"
           leaked=false
           # grep exits 1 for no match; a match (0) or its own error (2) counts as a leak, so
           # that the check never fails open.
