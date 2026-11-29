@@ -6,7 +6,7 @@
 - Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed, and whose
   comments the review reads)
 - Summary: A thread settles when a code owner, verified by the workflow, gives the
-  confirmation or decision it asks for anywhere on the PR, or when it is about a gap that
+  confirmation or decision it asks for on the PR, or when it is about a gap that
   AGENTS.md ("Be pragmatic") allows and the PR lists the gap's fix as an open issue by
   `nami-agent[bot]` or a code owner. The model sees code owners' comments and those issues'
   facts only, never anyone else's text.
@@ -32,14 +32,17 @@ should have closed, each costing a human round trip and another paid review:
 
 1. **The workflow, not the model, says who wrote a comment.** `cargo xtask review context`
    checks each author's login from GitHub's API against `main`'s `.github/CODEOWNERS`
-   (`Trust::is_owner`). It marks a code owner's reply on an open thread as verified, and writes
-   `owners.md`: the code owners' comments anywhere else on the PR, from its conversation, its
-   reviews' bodies and the replies on the reviewer's resolved threads, the latest 30, each cut
-   to 4,000 characters. Nobody else's comment is written there, not even the agents' app's.
+   (`Trust::is_owner`), and leaves out a comment that anyone but its author or a code owner
+   edited last: GitHub lets anyone with write access, the agents' app included, rewrite another's
+   comment without changing its author. It marks a code owner's reply on an open thread as
+   verified, and writes `owners.md`: the code owners' comments from the PR's conversation, its
+   reviews' bodies and the replies on the reviewer's resolved threads, the latest 30 by time,
+   each cut to 4,000 characters. Nobody else's comment is written there, not even the agents'
+   app's. An inline comment in a thread that a code owner opened is not read.
 2. **A verified code owner's confirmation settles the point.** Where a thread asks for the
-   maintainer's confirmation or decision, and a verified code owner's comment gives it anywhere
-   on the PR, the thread counts as fixed and the point is not raised again. It settles only what
-   it says. A reply by `nami-agent[bot]` stays a claim to check, and never speaks for the
+   maintainer's confirmation or decision, and a verified code owner's comment in one of the
+   places of point 1 gives it, the thread counts as fixed and the point is not raised again.
+   It settles only what it says. A reply by `nami-agent[bot]` stays a claim to check, and never speaks for the
    maintainer.
 3. **A thread about an allowed gap counts as fixed when its fix is filed.** The reviewer
    resolves it when all of these hold, checked in the tree, the diff and the context:
@@ -86,7 +89,8 @@ should have closed, each costing a human round trip and another paid review:
   the thread. The PR names the issue, and the issue stays open where the maintainer sees it.
 - A trusted author's issue title, and a code owner's comment, reach the model that approves.
   A trusted author could paste a stranger's words into either. That is the trust ADR-0021
-  already gives those authors, and edits by others are the gap that #76 tracks.
+  already gives those authors. An issue's title edited by someone else still reaches the model:
+  REST does not say who edited an issue, which is the gap that #76 tracks.
 
 ## Alternatives considered
 
