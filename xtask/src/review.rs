@@ -811,7 +811,7 @@ fn no_verdict(reason: &str, head: &str, cost: &str) -> Decision {
          prices, not billed on the subscription: {cost} USD."
     );
     assert!(!reason.is_empty(), "no verdict says why");
-    assert!(body.starts_with("**No verdict**"), "the body says first that there is none");
+    assert!(body.contains(reason), "the body gives the reason");
     Decision {
         event: "COMMENT",
         body,

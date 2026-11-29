@@ -623,7 +623,8 @@ fn context_writes_the_inputs_from_main_s_files() {
         let prompt = agent.get("prompt").and_then(|prompt| prompt.as_str()).unwrap();
         assert!(prompt.ends_with(super::CI_NOTE), "{name} ends with the CI note");
         let tools = agent.get("tools").and_then(|tools| tools.as_array()).unwrap();
-        assert_eq!(tools.len(), 3, "{name}: Read, Grep and Glob only");
+        let names: Vec<&str> = tools.iter().filter_map(crate::json::Value::as_str).collect();
+        assert_eq!(names, ["Read", "Grep", "Glob"], "{name}: Read, Grep and Glob only");
     }
     assert!(crate::json::parse(&read("schema.json")).is_ok());
     let prompt = read("prompt.md");

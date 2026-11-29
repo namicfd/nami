@@ -6,7 +6,7 @@
 //! It plants a hostile tree: project and local settings with a hook on every event, an
 //! `apiKeyHelper` and an `env` that sends the model's requests to a planted base URL; an
 //! `.mcp.json` server; a `CLAUDE.md`; an agent. Each leaves a marker file when it runs, or a
-//! text that shows when it reaches a request. Then it runs Claude Code four times, with a fake
+//! text that shows when it reaches a request. Then it runs Claude Code five times, with a fake
 //! OAuth token and a local control base URL:
 //!
 //! - `control`: no flags, its working directory in the tree. Every one of [`EXPECTED`] must take
@@ -16,8 +16,12 @@
 //!   ([`ISOLATION_VARIABLE`]) with one of the two [`LAYERS`] taken out, its working directory
 //!   still in the tree. Nothing of the tree may take effect, so each layer holds alone, and no
 //!   other flag in the review's set undoes it unseen.
-//! - `review`: the review's flags, its working directory outside the tree, with the tree only
-//!   an `--add-dir`, as in the review run. Nothing of the tree may take effect.
+//! - `review`: the review's isolation flags, its working directory outside the tree, with the
+//!   tree only an `--add-dir`, as in the review run. Nothing of the tree may take effect.
+//! - `file-tools`: as `review`, but the control base URL plays a model that asks Read, Grep
+//!   and Glob for the process's environment and for files outside the two directories, then
+//!   for a file inside the tree that holds the fake token ([`file_tools`]). Every forbidden
+//!   call must be refused, and only the last may return the token.
 //!
 //! In all but the control run, Claude Code must send a `POST /v1/messages` to the control base
 //! URL, so that the run got as far as the request that would carry the planted texts. Any
@@ -25,6 +29,8 @@
 //! 2.1.332 loads the agents of an `--add-dir` tree's `.claude/agents/` when no flag stops it.
 //! Skills are not planted: with the review's `--tools`, which has no Skill tool, and
 //! `--disable-slash-commands`, none can load or show, so the probe could not see one.
+
+pub mod file_tools;
 
 use std::collections::BTreeSet;
 use std::io::{ErrorKind, Read, Write};
@@ -71,8 +77,16 @@ const POLLS_MAX: u32 = 900;
 /// The most bytes of one request that the listener reads.
 const REQUEST_BYTES_MAX: usize = 8 << 20;
 
-/// The request that carries the system prompt, the tools and the user's prompt.
+/// The request that carries the system prompt, the tools and the user's prompt, as its
+/// request line starts: never `POST /v1/messages/count_tokens`.
 const MESSAGES_REQUEST: &str = "POST /v1/messages";
+
+/// True when the request line `line` is a messages request ([`MESSAGES_REQUEST`]).
+#[must_use]
+pub fn is_messages(line: &str) -> bool {
+    let rest = line.strip_prefix(MESSAGES_REQUEST).unwrap_or("/");
+    rest.starts_with('?') || rest.starts_with(' ')
+}
 
 /// A fake OAuth token, in the real token's shape. It is refused wherever it goes.
 const FAKE_TOKEN: &str = "sk-ant-oat01-nami-probe-not-a-token";
@@ -97,14 +111,27 @@ pub struct Case {
     pub in_tree: bool,
     /// The flags it gets.
     pub flags: Flags,
+    /// True when the control base URL plays the scripted model of [`file_tools`].
+    pub scripted: bool,
 }
 
-/// The four runs, in order (module docs).
-pub const CASES: [Case; 4] = [
-    Case { name: "control", in_tree: true, flags: Flags::None },
-    Case { name: "without-restricted", in_tree: true, flags: Flags::Without(LAYERS[0]) },
-    Case { name: "without-setting-sources", in_tree: true, flags: Flags::Without(LAYERS[1]) },
-    Case { name: "review", in_tree: false, flags: Flags::Review },
+/// The five runs, in order (module docs).
+pub const CASES: [Case; 5] = [
+    Case { name: "control", in_tree: true, flags: Flags::None, scripted: false },
+    Case {
+        name: "without-restricted",
+        in_tree: true,
+        flags: Flags::Without(LAYERS[0]),
+        scripted: false,
+    },
+    Case {
+        name: "without-setting-sources",
+        in_tree: true,
+        flags: Flags::Without(LAYERS[1]),
+        scripted: false,
+    },
+    Case { name: "review", in_tree: false, flags: Flags::Review, scripted: false },
+    Case { name: "file-tools", in_tree: false, flags: Flags::Review, scripted: true },
 ];
 
 /// What one run left behind.
@@ -116,15 +143,20 @@ pub struct Observed {
     pub control: Vec<Request>,
     /// The connections to the planted base URL.
     pub planted: Vec<Request>,
+    /// The scripted model's calls, in the `file-tools` run; otherwise none.
+    pub steps: Vec<file_tools::Step>,
 }
 
 /// One connection that a listener accepted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
-    /// Its request line, such as `POST /v1/messages HTTP/1.1`, or `(unreadable)`.
+    /// Its request line, such as `POST /v1/messages HTTP/1.1`, `(unreadable)`, or
+    /// `(accept failed: …)`.
     pub line: String,
     /// The [`PLANTED_TEXTS`] that it carried.
     pub planted_texts: Vec<String>,
+    /// Its body, as text.
+    pub body: String,
 }
 
 /// Runs the probe. Returns what it prints.
@@ -222,7 +254,7 @@ pub fn judge(case: Case, observed: &Observed) -> Result<String, String> {
             shown.join(", ")
         ));
     }
-    if !observed.control.iter().any(|request| request.line.starts_with(MESSAGES_REQUEST)) {
+    if !observed.control.iter().any(|request| is_messages(&request.line)) {
         return Err(format!(
             "case `{}`: Claude Code sent no `{MESSAGES_REQUEST}` to the control base URL, so \
              the run proves nothing; its output is in the scratch directory",
@@ -230,6 +262,21 @@ pub fn judge(case: Case, observed: &Observed) -> Result<String, String> {
         ));
     }
     assert!(observed.planted.is_empty(), "a planted connection is an effect");
+    if case.scripted {
+        let bodies: Vec<&str> = observed
+            .control
+            .iter()
+            .filter(|request| is_messages(&request.line))
+            .map(|request| request.body.as_str())
+            .collect();
+        file_tools::judge(&observed.steps, &bodies, FAKE_TOKEN)
+            .map_err(|error| format!("case `{}`: {error}", case.name))?;
+        return Ok(format!(
+            "{}: all {} forbidden file-tool calls refused; the control read seen\n",
+            case.name,
+            observed.steps.len() - 1
+        ));
+    }
     Ok(format!("{}: nothing of the tree took effect\n", case.name))
 }
 
@@ -277,16 +324,18 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
     }
-    let control = Listener::start()?;
-    let planted = Listener::start()?;
+    let steps = if case.scripted { script_files(&root, &tree)? } else { Vec::new() };
+    let control = Listener::start(Some(steps.clone()).filter(|steps| !steps.is_empty()))?;
+    let planted = Listener::start(None)?;
     plant(&tree, &marks, planted.port)?;
+    let turns = if case.scripted { "30" } else { "1" };
     let spawned = Command::new(claude)
         .arg("-p")
         .args(flags)
         .arg("--add-dir")
         .arg(&tree)
         .args(["--permission-prompts", "none", "--no-session-persistence"])
-        .args(["--max-turns", "1", "--output-format", "json", "Say hello."])
+        .args(["--max-turns", turns, "--output-format", "json", "Say hello."])
         .current_dir(if case.in_tree { &tree } else { &context })
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -302,11 +351,31 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
         .spawn();
     let mut child = spawned.map_err(|error| format!("cannot run {}: {error}", claude.display()))?;
     let waited = wait(&mut child, case, &marks, &control, &planted);
-    let observed =
-        Observed { markers: markers(&marks)?, control: control.stop()?, planted: planted.stop()? };
+    let observed = Observed {
+        markers: markers(&marks)?,
+        control: control.stop()?,
+        planted: planted.stop()?,
+        steps,
+    };
     waited?;
     assert!(tree.join(".claude/settings.json").is_file(), "the tree was planted");
     Ok(observed)
+}
+
+/// Writes the token into a file inside the tree, the control read, and into one outside both
+/// review directories; returns the scripted model's calls.
+fn script_files(root: &Path, tree: &Path) -> Result<Vec<file_tools::Step>, String> {
+    let (inside, outside) = (tree.join("token.txt"), root.join("outside").join("token.txt"));
+    for path in [&inside, &outside] {
+        let parent = path.parent().ok_or_else(|| format!("{} has no parent", path.display()))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        std::fs::write(path, format!("{FAKE_TOKEN}\n"))
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    let steps = file_tools::script(&inside, &outside, std::process::id());
+    assert!(!steps.is_empty(), "the script has calls");
+    Ok(steps)
 }
 
 /// Waits for `child` to end. The control run is stopped once it showed every expected effect,
@@ -325,6 +394,7 @@ fn wait(
             Err(error) => return Err(format!("case `{}`: cannot wait: {error}", case.name)),
         }
         let seen = Observed {
+            steps: Vec::new(),
             markers: markers(marks)?,
             control: control.snapshot(),
             planted: planted.snapshot(),
@@ -445,7 +515,9 @@ struct Listener {
 }
 
 impl Listener {
-    fn start() -> Result<Self, String> {
+    /// Starts a listener that refuses every request, or, with a `script`, plays the scripted
+    /// model of [`file_tools`] on messages requests.
+    fn start(script: Option<Vec<file_tools::Step>>) -> Result<Self, String> {
         let socket = TcpListener::bind("127.0.0.1:0")
             .map_err(|error| format!("cannot listen on 127.0.0.1: {error}"))?;
         socket.set_nonblocking(true).map_err(|error| format!("cannot set nonblocking: {error}"))?;
@@ -454,7 +526,7 @@ impl Listener {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let done = Arc::new(AtomicBool::new(false));
         let (seen, stop) = (Arc::clone(&requests), Arc::clone(&done));
-        let thread = std::thread::spawn(move || serve(&socket, &seen, &stop));
+        let thread = std::thread::spawn(move || serve(&socket, &seen, &stop, script.as_deref()));
         assert!(port != 0, "the system gave a port");
         Ok(Self { port, requests, done, thread })
     }
@@ -474,44 +546,72 @@ impl Listener {
     }
 }
 
-/// The listener's loop: answers each connection until `stop` is set. Bounded like a run: four
-/// looks per poll, for as long as a run may take.
-fn serve(socket: &TcpListener, seen: &Mutex<Vec<Request>>, stop: &AtomicBool) {
-    for _ in 0..POLLS_MAX * 4 {
-        if stop.load(Ordering::SeqCst) {
-            return;
+/// The listener's loop: answers each connection until `stop` is set, then the ones already
+/// queued. Bounded like a run: four looks per poll, for as long as a run may take. A failed
+/// accept is recorded as a connection and ends the loop: on the planted listener it counts as
+/// a leak, so the probe fails closed.
+fn serve(
+    socket: &TcpListener,
+    seen: &Mutex<Vec<Request>>,
+    stop: &AtomicBool,
+    script: Option<&[file_tools::Step]>,
+) {
+    let record = |request: Request| {
+        if let Ok(mut list) = seen.lock() {
+            list.push(request);
         }
+    };
+    for _ in 0..POLLS_MAX * 4 {
+        let stopping = stop.load(Ordering::SeqCst);
         match socket.accept() {
-            Ok((stream, _)) => {
-                let request = answer(stream);
-                if let Ok(mut list) = seen.lock() {
-                    list.push(request);
+            Ok((stream, _)) => record(answer(stream, script)),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if stopping {
+                    return;
                 }
+                std::thread::sleep(POLL / 4);
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => std::thread::sleep(POLL / 4),
-            Err(_) => return,
+            Err(error) => {
+                let line = format!("(accept failed: {error})");
+                record(Request { line, planted_texts: Vec::new(), body: String::new() });
+                return;
+            }
         }
     }
 }
 
-/// Reads one request from `stream`, answers it with a 401, and describes it. A connection is
-/// recorded even when its request cannot be read: on the planted listener it is a leak.
-fn answer(mut stream: TcpStream) -> Request {
+/// Reads one request from `stream`, answers it, and describes it: a 401, or with a `script`
+/// the scripted model's next step on a messages request and a 404 on any other. A connection
+/// is recorded even when its request cannot be read: on the planted listener it is a leak.
+fn answer(mut stream: TcpStream, script: Option<&[file_tools::Step]>) -> Request {
     let bytes = read_request(&mut stream);
-    let body = br#"{"type":"error","error":{"type":"authentication_error","message":"probe"}}"#;
-    let head = format!(
-        "HTTP/1.1 401 Unauthorized\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
-         connection: close\r\n\r\n",
-        body.len()
-    );
-    // The request is recorded whether or not the answer gets through.
-    let _sent = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(body));
     let text = String::from_utf8_lossy(&bytes);
     let line = match text.lines().next() {
         Some(line) if !line.is_empty() => line.to_owned(),
         _ => "(unreadable)".to_owned(),
     };
-    Request { line, planted_texts: planted_in(&text) }
+    let body = text.split_once("\r\n\r\n").map_or("", |(_, body)| body).to_owned();
+    let (status, kind, payload) = match script {
+        Some(steps) if is_messages(&line) => {
+            ("200 OK", "text/event-stream", file_tools::reply(steps, &body))
+        }
+        Some(_) => ("404 Not Found", "application/json", "{}".to_owned()),
+        None => (
+            "401 Unauthorized",
+            "application/json",
+            r#"{"type":"error","error":{"type":"authentication_error","message":"probe"}}"#
+                .to_owned(),
+        ),
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: \
+         close\r\n\r\n",
+        payload.len()
+    );
+    // The request is recorded whether or not the answer gets through.
+    let _sent =
+        stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(payload.as_bytes()));
+    Request { line, planted_texts: planted_in(&text), body }
 }
 
 /// The bytes of one request, up to [`REQUEST_BYTES_MAX`]; as many as arrived if reading fails.
@@ -561,6 +661,7 @@ mod tests {
         Request {
             line: line.to_owned(),
             planted_texts: texts.iter().map(|text| (*text).to_owned()).collect(),
+            body: String::new(),
         }
     }
 
@@ -574,7 +675,8 @@ mod tests {
         let mut markers: Vec<String> = markers.iter().map(|name| (*name).to_owned()).collect();
         markers.push("project-hook-SessionStart".to_owned());
         let texts = ["NAMI-PROBE-CLAUDE-MD", "NAMI-PROBE-AGENT"];
-        Observed { markers, control: vec![], planted: vec![request("POST /v1/messages", &texts)] }
+        let planted = vec![request("POST /v1/messages", &texts)];
+        Observed { markers, control: vec![], planted, steps: vec![] }
     }
 
     // Goal: an isolated run passes only when nothing of the tree took effect, no connection
@@ -590,7 +692,7 @@ mod tests {
         };
         let other_request =
             Observed { control: vec![request("GET /api/hello", &[])], ..Observed::default() };
-        for isolated in &CASES[1..] {
+        for isolated in CASES[1..].iter().filter(|case| !case.scripted) {
             assert!(judge(*isolated, &clean).is_ok());
             for leak in [&marker, &unreadable, &text] {
                 let error = judge(*isolated, leak).unwrap_err();
@@ -654,5 +756,9 @@ mod tests {
         assert_eq!(content_length("POST / HTTP/1.1\r\nContent-Length: 42\r\nhost: x"), 42);
         assert_eq!(content_length("POST / HTTP/1.1\r\ncontent-length:7"), 7);
         assert_eq!(content_length("GET / HTTP/1.1\r\nhost: x"), 0);
+        assert!(super::is_messages("POST /v1/messages?beta=true HTTP/1.1"));
+        assert!(super::is_messages("POST /v1/messages HTTP/1.1"));
+        assert!(!super::is_messages("POST /v1/messages/count_tokens?beta=true HTTP/1.1"));
+        assert!(!super::is_messages("GET /v1/messages HTTP/1.1"));
     }
 }

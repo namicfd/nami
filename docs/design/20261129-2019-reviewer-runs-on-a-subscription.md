@@ -61,7 +61,12 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
    - The job uploads nothing, and fails, when the model's answer contains it.
    - The model's tools stay as they are: Read, Grep, Glob and Agent, under `--restricted`,
      which runs no command and keeps the file tools inside the context and tree directories.
-   - **Nothing in the PR's tree loads, by two independent layers.** A PR's
+   - **The model cannot read the token, by two independent layers.** Read and Grep refuse
+     process files such as `/proc/self/environ` even with every permission granted, and
+     `--restricted` keeps Read, Grep and Glob inside the two directories (Evidence). The
+     runner's own tokens are unset for the Claude process.
+   - **The channels the probe watches do not load from the PR's tree, by two independent
+     layers.** A PR's
      `.claude/settings.json` or `settings.local.json` could otherwise set `env` (such as
      `ANTHROPIC_BASE_URL`, which sends every request, with the token, to another host), hooks
      or an `apiKeyHelper` that run commands with the token in their environment, or MCP
@@ -79,11 +84,18 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      with a fake token against local listeners. With no flags, every channel it watches must
      take effect (both settings files' hooks, the `apiKeyHelper`, the MCP server, the `env`
      redirect, the CLAUDE.md and the agent), so that none passes unseen. With the review's
-     flags less `--restricted`, or less `--setting-sources user`, and with the review's flags
-     and layout, nothing may, and a `POST /v1/messages` must reach the control URL. Any
-     connection to the planted URL counts. The flags are one variable, `REVIEW_ISOLATION`,
-     that the probe and the review run share; the probe fails unless it holds each layer
-     exactly once and no other `--setting-sources`. A failed probe is no verdict.
+     flags less `--restricted`, or less `--setting-sources user`, and with the review's
+     isolation flags and layout, nothing may, and a `POST /v1/messages` must reach the control
+     URL. Any connection to the planted URL counts. A fifth run, `file-tools`, has the control
+     URL play a model that asks Read, Grep and Glob for `/proc/self/environ`,
+     `/proc/thread-self/environ`, the parent's `/proc/<pid>/environ`, `/proc/self/task`,
+     `/etc` and a token file outside both directories: every call must be refused, and a last
+     read of a token file inside the tree must return the token, so that a leak is shown to
+     be seen. The flags are one variable, `REVIEW_ISOLATION`, that the probe and the review
+     run share; the probe fails unless it holds each layer exactly once and no other
+     `--setting-sources`. A failed probe is no verdict. Channels the probe does not plant
+     (`.claude/rules/`, plugins, output styles) rest on the two flags as documented, not on
+     the probe.
    - The job refuses a head that tracks a symlink, which could point the file tools at
      `/proc/self/environ`. The repository tracks none.
    - Only PRs by `nami-agent[bot]` or a code owner are reviewed (`review select`).
@@ -109,13 +121,16 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   the leak check, the refusal of symlinks, `--max-turns` and the step's timeout.
 - `cargo xtask review probe` (`xtask/src/review/probe.rs`), a step of the model job before
   the token step: the tree's settings, hooks, MCP servers, CLAUDE.md and agents do not load,
-  on the release installed for that run, with either layer taken out of the review's flags.
-  Its tests pin the verdicts, that the control run must show every channel, and that
-  `REVIEW_ISOLATION` must hold each layer exactly once.
+  on the release installed for that run, with either layer taken out of the review's flags;
+  and Read, Grep and Glob refuse the process's environment and every path outside the two
+  directories (`xtask/src/review/probe/file_tools.rs`). Its tests pin the verdicts, that the
+  control run must show every channel, that `REVIEW_ISOLATION` must hold each layer exactly
+  once, and that the file-tools run fails on any call not refused.
 - **No mechanism** checks flags that `review.yml` passes after `REVIEW_ISOLATION`
   (`--permission-prompts`, `--add-dir`, `--agents`, `--model`, `--effort`, `--max-turns`,
   `--output-format`, `--json-schema`): none of them chooses what settings load, and a new
-  one is reviewed as a change to `review.yml`.
+  one is reviewed as a change to `review.yml`. Nor does any check plant `.claude/rules/`,
+  plugins or output styles (a follow-up issue).
 - `cargo xtask review post`: `xtask/src/review/findings.rs` tells the usage limit from
   Claude Code's `api_error`. Its tests `a_usage_limit_is_its_own_no_verdict` and
   `post_resolves_then_reviews_the_head` pin the wording and that nothing is approved.
@@ -144,9 +159,10 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
     own environment, run a command or reach the network, a head with a symlink is refused,
     and an answer that contains the token is never uploaded. An answer that encodes the
     token would pass the leak check. What stops that is that the model cannot read the token
-    at all, and that rests on `--restricted` keeping the file tools inside two directories,
-    which no test in the repository checks. That the tree's own settings, hooks and agents
-    cannot load is checked on every run (Decision 2).
+    at all: Read and Grep refuse process files, and `--restricted` keeps the file tools
+    inside two directories. The probe checks both, and that the tree's own settings, hooks
+    and agents cannot load, on every run (Decision 2). A release that changed either would
+    fail the probe, and the review would give no verdict.
   - **Shared limits.** At the limit a PR gets no verdict and waits.
 - Claude Code's behaviour at the limit is not documented. The detection rests on the pinned
   release's result shape (Evidence). If a later release changes it, a limit reads as
@@ -196,3 +212,12 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   - `claude --help` of 2.1.332: `--restricted` "ignores user, project and local settings
     files (managed settings and --settings still apply; add --strict-mcp-config to skip MCP
     servers too)"; `--setting-sources` takes "user, project, local".
+- **What Claude Code 2.1.332's file tools read** (2026-11-30, a scripted fake Messages API on
+  127.0.0.1, by hand and then as the probe's `file-tools` case).
+  - With `--dangerously-skip-permissions` and no `--restricted`: Read and Grep refused every
+    `environ` path under `/proc` ("this path names a device or process file that this tool
+    does not read"), but read `/etc/hostname`, and Glob listed `/proc/self/task/*/environ`.
+  - With the review's flags: the same refusals, and Read, Grep and Glob refused every path
+    outside the context and tree directories ("… is outside <context>, <tree>").
+  - In both, a read of a file inside the tree that held the fake token returned it, and the
+    token reached the next request.

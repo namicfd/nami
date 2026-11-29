@@ -197,9 +197,11 @@ jobs:
             "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
           "${RUNNER_TEMP}/claude/node_modules/.bin/claude" --version
       # No secret yet. A hostile tree, planted by main's xtask, must load in a run with no
-      # flags, and must not load with either isolation flag alone, nor with the review's
-      # flags and layout. A failure stops the job before the token step, and the post job
-      # gives no verdict (ADR-20261129-2019).
+      # flags, and must not load with the review's flags less either layer, nor with its
+      # isolation flags and layout; and a scripted model must not get Read, Grep or Glob to
+      # read the process's environment or any file outside the two review directories. A
+      # failure stops the job before the token step, and the post job gives no verdict
+      # (ADR-20261129-2019).
       - name: Prove that a pull request's tree cannot load
         run: |
           cargo xtask review probe --claude "${RUNNER_TEMP}/claude/node_modules/.bin/claude" \
@@ -271,9 +273,14 @@ jobs:
           read -r -a isolation <<< "${REVIEW_ISOLATION}"
           status=0
           # The model's process holds the token in its environment, as Claude Code needs it.
-          # What keeps the model from reading it is `--restricted`: no tool runs a command, and
-          # the file tools stay inside the context and tree directories, so not `/proc`.
-          "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \
+          # What keeps the model from reading it: no tool runs a command (`--restricted`), Read
+          # and Grep refuse process files such as `/proc/self/environ`, and the file tools stay
+          # inside the context and tree directories (`--restricted`); the probe's `file-tools`
+          # case shows the last two on this install. The runner's own tokens, if a step has
+          # them, are not passed on.
+          env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RESULTS_URL -u ACTIONS_CACHE_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \
             --permission-prompts none --no-session-persistence \
             --add-dir "${RUNNER_TEMP}/review/tree" --agents agents.json \
             --model "${REVIEW_MODEL}" --effort "${REVIEW_EFFORT}" \
