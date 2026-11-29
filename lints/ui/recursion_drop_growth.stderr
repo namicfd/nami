@@ -1,0 +1,34 @@
+error: `widen` is recursive: widen -> widen::<Fan<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:26:1
+   |
+LL | fn widen<T>(n: u32, value: T) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `start_widen` cannot be shown to be free of recursion: the search reached `widen`, which drops a value whose type holds more than 2000 types. Its type probably grows with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:32:1
+   |
+LL | fn start_widen() {
+   | ^^^^^^^^^^^^^^^^
+
+error: `deeper` is recursive: deeper -> deeper::<std::option::Option<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:38:1
+   |
+LL | fn deeper<T>(value: T, n: u32) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `start_deeper` cannot be shown to be free of recursion: its calls reach more than 100000 function instances, or nest more than 500 deep. The search stopped in `deeper`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:44:1
+   |
+LL | fn start_deeper() {
+   | ^^^^^^^^^^^^^^^^^
+
+error: `main` cannot be shown to be free of recursion: the search reached `widen`, which drops a value whose type holds more than 2000 types. Its type probably grows with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:48:1
+   |
+LL | fn main() {
+   | ^^^^^^^^^
+
+error: aborting due to 5 previous errors
+

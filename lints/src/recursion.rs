@@ -54,8 +54,14 @@
 //! The search from one function is bounded in instances and in call depth. A function whose
 //! search hits a bound is reported too, because it was not shown to be free of recursion. That
 //! happens when a callee calls itself with generic arguments that grow with every call. The
-//! types that one dropped value holds are bounded too, by an assertion: a crate that rustc can
-//! check never reaches that bound.
+//! types that one dropped value holds are bounded too, and a function whose search meets a
+//! value past that bound is reported in the same way: a type that holds that many types grew
+//! with such generic arguments.
+//!
+//! The drops are read from optimized MIR. With the MIR inliner on (opt-level 2 or more, without
+//! incremental builds), a drop inside an inlined function of another crate, such as
+//! `drop(value)`, becomes visible too. `just dylint` checks in the dev profile, which does not
+//! inline.
 //!
 //! # Known gaps
 //!
@@ -81,7 +87,10 @@
 //!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
 //!   and for `drop(value)`: `std::mem::drop` is a function of another crate too.
 //! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
-//!   `PhantomData` of them among its fields, is not followed into those values.
+//!   `PhantomData` of them among its fields, is not followed into those values, and neither is
+//!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
+//!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
+//!   `[MaybeUninit<T>; N]`.
 //! - The other way round, a `PhantomData<T>` below a `Drop` impl holds a `T` even when the impl
 //!   never drops one, as in `struct Handle<T> { id: u32, _marker: PhantomData<T> }` with a
 //!   `Drop` impl of its own. An `impl Drop for Entity` that drops a `Handle<Entity>` is then
@@ -126,11 +135,9 @@ const CALL_DEPTH_MAX: usize = 500;
 const TYPES_PER_NAME_MAX: usize = 32;
 
 /// Upper bound on the types that one dropped value holds, itself included, so that the walk ends
-/// whatever the type. A type can hold ever larger types, as the polymorphic recursion
-/// `struct Tree<T>(Option<Box<Tree<(T, T)>>>, T)` does. On this nightly, rustc itself does not
-/// finish checking a crate that drops a `Tree<u32>` (it ran past 60 seconds on a two-line
-/// file), so reaching the bound is a programmer error, and the walk asserts that it does not.
-const DROPPED_TYPES_MAX: usize = 10_000;
+/// whatever the type. The search instantiates a function that calls itself with a growing
+/// generic argument with ever larger types, so a value it drops can hold ever more types.
+const DROPPED_TYPES_MAX: usize = 2_000;
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
@@ -172,6 +179,8 @@ enum Outcome<'tcx> {
     Cycle(Vec<FunctionInstance<'tcx>>),
     /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function.
     Unbounded(LocalDefId),
+    /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
+    UnboundedDrop(LocalDefId),
 }
 
 /// Reports every function of the crate that can reach itself.
@@ -195,6 +204,14 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
                  {INSTANCES_PER_ROOT_MAX} function instances, or nest more than {CALL_DEPTH_MAX} \
                  deep. The search stopped in `{}`, which probably calls itself with generic \
                  arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)",
+                tcx.def_path_str(stopped_in.to_def_id())
+            ),
+            // The type is not printed: it is what grew too large.
+            Outcome::UnboundedDrop(stopped_in) => format!(
+                "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
+                 which drops a value whose type holds more than {DROPPED_TYPES_MAX} types. Its \
+                 type probably grows with generic arguments that grow with every call. Rewrite \
+                 it as a bounded loop (ADR-0006)",
                 tcx.def_path_str(stopped_in.to_def_id())
             ),
         };
@@ -366,7 +383,9 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
             return Outcome::Unbounded(function);
         }
         callees.clear();
-        instance_callees(tcx, graph, typing_env, (function, args), &mut callees);
+        if !instance_callees(tcx, graph, typing_env, (function, args), &mut callees) {
+            return Outcome::UnboundedDrop(function);
+        }
         for &callee in &callees {
             if callee.0 == root {
                 return Outcome::Cycle(cycle_path(&reached, index, callee));
@@ -378,14 +397,15 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
 }
 
 /// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
-/// drops after them.
+/// drops after them. Returns `false` if a dropped value holds more than `DROPPED_TYPES_MAX` types.
+#[must_use]
 fn instance_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
     typing_env: TypingEnv<'tcx>,
     (function, args): FunctionInstance<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
-) {
+) -> bool {
     for &site in graph.calls.get(&function).into_iter().flatten() {
         callees.extend(callee_instance(tcx, typing_env, args, site));
     }
@@ -395,10 +415,12 @@ fn instance_callees<'tcx>(
         let dropped = EarlyBinder::bind(tcx, dropped);
         if let Ok(instantiated) =
             tcx.try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
+            && !drop_callees(tcx, graph, typing_env, instantiated, callees)
         {
-            drop_callees(tcx, graph, typing_env, instantiated, callees);
+            return false;
         }
     }
+    true
 }
 
 /// The instance that a call site reaches when the function around it is instantiated with
@@ -431,7 +453,7 @@ fn callee_instance<'tcx>(
 }
 
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
-/// `dropped` runs.
+/// `dropped` runs. Returns `false` if the value holds more than `DROPPED_TYPES_MAX` types.
 ///
 /// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
 /// `Vec<T>` and `Rc<T>` do. Such a type says so with a `PhantomData<T>` among its fields,
@@ -444,29 +466,22 @@ fn drop_callees<'tcx>(
     typing_env: TypingEnv<'tcx>,
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
-) {
+) -> bool {
     // Every type that the value holds, in the order found, and whether it is a part of a type
-    // with a `Drop` impl. It is also the work list.
+    // with a `Drop` impl. It is also the work list. A type without drop glue is walked too: it
+    // holds no `Drop` impl, except behind the markers and pointers the walk stops at, and
+    // asking the compiler about drop glue overflows on a type nested deeper than its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> = FxIndexSet::default();
     let _newly_added = held.insert((dropped, false));
     for index in 0..=DROPPED_TYPES_MAX {
         let Some(&(value, below_drop_impl)) = held.get_index(index) else {
-            return;
+            return true;
         };
-        assert!(
-            index < DROPPED_TYPES_MAX,
-            "a dropped value of type `{dropped}` holds more than {DROPPED_TYPES_MAX} types, which \
-             takes polymorphic recursion, and rustc does not finish checking a crate that drops \
-             such a value"
-        );
+        if index == DROPPED_TYPES_MAX {
+            return false;
+        }
         if let Some(marked) = marker_holds(value, below_drop_impl) {
             held.extend(marked.map(|owned| (owned, false)));
-            continue;
-        }
-        // A type whose drop runs no code holds nothing that is dropped: `ManuallyDrop<T>` and
-        // `&T` hold no `T` in this sense. Below a `Drop` impl, a part that runs no code may
-        // still hold the `PhantomData`, as `Unique<T>` does inside `Box<T>`, so it is walked.
-        if !below_drop_impl && !value.needs_drop(tcx, typing_env) {
             continue;
         }
         match *value.kind() {
