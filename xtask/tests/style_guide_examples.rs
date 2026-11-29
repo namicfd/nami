@@ -9,8 +9,8 @@
 //!   formatted, compile with no diagnostic from clippy, and pass tidy's source rules as a file of
 //!   a nami crate;
 //! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from
-//!   a source file under `crates/`, which must equal consecutive lines of that file. Tidy reads
-//!   the file in the tree.
+//!   a source file under `crates/` that a chain of `mod` from its crate's root reaches, which
+//!   must equal consecutive lines of that file. The file is compiled and tidied in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
@@ -19,19 +19,20 @@
 //! Beyond the code's own gate, each example averages two assertions per non-trivial function on
 //! its own. No attribute of an example may hold `expect` (the expect budget does not count
 //! examples), `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked),
-//! `rustfmt` or `rustfmt_skip`; no example may define a macro with `macro_rules!`, whose body
-//! is compiled only where it expands; and an example must tokenize, so that this scan can read
+//! `rustfmt`, `rustfmt_skip` or `path`; no example may define a macro with `macro_rules!`,
+//! whose body is compiled only where it expands, nor pull in a file with `include!`,
+//! `include_str!` or `include_bytes!`; and an example must tokenize, so that this scan can read
 //! it. The reader accepts only a subset of Markdown on which it and every renderer agree, so
 //! that no code can hide from it: no white space but spaces and newlines; no line indented past
 //! its list item's text or a quote's `>`, nor a list item whose text starts five columns after
 //! its marker; fences of exactly three backticks at the start of a line, with no backtick in the
 //! info string, closed bare at the opener's indentation; no other fence; code spans that open
-//! and close on one line, with no escaped backtick; and no raw HTML outside code spans.
+//! and close on one line, with single backticks and none escaped; and no raw HTML outside code
+//! spans.
 //!
-//! What is not seen: an excerpt is not compiled on its own, and its file is compiled only if a
-//! `mod` reaches it; the rules for `crates/kernels` alone do not apply, and the scratch crate
-//! links `std`; the dylint lints (`nami_recursion`, `nami_float_reduction`) do not run on the
-//! scratch crate.
+//! What is not seen: an excerpt is not compiled on its own, only its file is; the rules for
+//! `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints
+//! (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -49,7 +50,14 @@ const FENCE: &str = "```";
 const TILDE_FENCE: &str = "~~~";
 
 /// Words that no attribute of an example may hold ([`forbidden_construct`]).
-const ATTRIBUTE_BANS: [&str; 4] = ["expect", "cfg", "rustfmt", "rustfmt_skip"];
+const ATTRIBUTE_BANS: [&str; 5] = ["expect", "cfg", "rustfmt", "rustfmt_skip", "path"];
+
+/// Words that no example may hold anywhere ([`forbidden_construct`]): a macro definition, and
+/// the macros that pull in a file's text, which the scan does not read.
+const ANYWHERE_BANS: [&str; 4] = ["macro_rules", "include", "include_str", "include_bytes"];
+
+/// Upper bound on module files visited from a crate's root.
+const MODULE_FILES_MAX: u32 = 10_000;
 
 /// Upper bound on nested quote markers read on one line.
 const QUOTE_DEPTH_MAX: u32 = 16;
@@ -260,9 +268,13 @@ fn excerpts_must_equal_their_source() {
     );
     let missing = excerpt_problem(&root, &block, "crates/kernels/src/no_such_file.rs");
     assert!(missing.is_some_and(|problem| problem.contains("cannot read")), "a missing file");
-    for unchecked in
-        ["xtask/fixtures/tidy/usize.fail.rs", "xtask/src/main.rs", "../x.rs", "/x.rs", "README.md"]
-    {
+    for unchecked in [
+        "xtask/fixtures/tidy/usize.fires.fixture",
+        "xtask/src/main.rs",
+        "../x.rs",
+        "/x.rs",
+        "README.md",
+    ] {
         let problem = excerpt_problem(&root, &block, unchecked);
         let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
         assert!(says, "{unchecked} is not a file that the gate checks");
@@ -325,6 +337,8 @@ fn forbidden_attributes_are_reported() {
         ("#[cfg_attr(all(), cfg(any()))]\npub fn broken() -> u32 { \"x\" }\n", "cfg"),
         ("#[cfg_attr(all(), rustfmt::skip)]\npub fn  f() {}\n", "rustfmt"),
         ("macro_rules! gated { () => {} }\ngated!();\n", "macro_rules"),
+        ("/// Text.\npub const TEXT: &str = include_str!(\"x.rs\");\n", "include_str"),
+        ("#[path = \"x.rs\"]\nmod x;\n", "path"),
         ("#[rustfmt_skip]\npub fn  f() {}\n", "rustfmt_skip"),
         ("fn f( {\n", "tokens"),
     ];
@@ -374,7 +388,8 @@ fn hidden_code_is_rejected() {
         ("<div>\n```text\n</div>\n", 1, "raw HTML"),
         ("Text <!-- a comment -->\n", 1, "raw HTML"),
         ("A `span\nthat closes` <div> `x` y`\n", 1, "do not pair up"),
-        ("An escaped \\`<div>\\` tag.\n", 1, "or one is escaped"),
+        ("An escaped \\`<div>\\` tag.\n", 1, "one is escaped"),
+        ("Runs ``a` b`` and `<pre>x</pre>`.\n", 1, "two touch"),
         ("````\nfn f() {}\n```\n", 1, "more than three backticks"),
         (
             "```rust\nfn a() {}\n    ```\nfn hidden() {}\n```\n",
@@ -444,6 +459,42 @@ fn compiler_problems_name_the_style_guide_line() {
     assert!(starts("docs/TIGER_STYLE.md:8: not formatted"), "rustfmt's hunk: {problems:?}");
     assert!(starts("docs/TIGER_STYLE.md:11: warning[missing_docs]"), "clippy: {problems:?}");
     assert_eq!(problems.len(), 2, "nothing else, and nothing from the canary: {problems:?}");
+}
+
+// Goal: a file counts as compiled only when a chain of `mod name;` from its crate's root reaches
+// it, through `name.rs` or `name/mod.rs`; a file that no `mod` names, or only `#[path]` does,
+// is not.
+#[test]
+fn excerpt_files_must_be_compiled() {
+    let root = xtask::workspace_root();
+    let tree =
+        Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
+    let files = [
+        ("crates/a/src/lib.rs", "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n"),
+        ("crates/a/src/b.rs", "mod d;\n"),
+        ("crates/a/src/b/d.rs", ""),
+        ("crates/a/src/c/mod.rs", ""),
+        ("crates/a/src/x.rs", ""),
+        ("crates/a/src/orphan.rs", ""),
+    ];
+    for (relative, text) in files {
+        let path = tree.0.join(relative);
+        fs::create_dir_all(path.parent().expect("a file has a parent"))
+            .expect("target/ is writable");
+        fs::write(&path, text).expect("target/ is writable");
+    }
+    for reached in
+        ["crates/a/src/lib.rs", "crates/a/src/b.rs", "crates/a/src/b/d.rs", "crates/a/src/c/mod.rs"]
+    {
+        assert!(is_compiled(&tree.0, Path::new(reached)), "{reached} is compiled");
+    }
+    for unreached in ["crates/a/src/x.rs", "crates/a/src/orphan.rs", "crates/b/src/lib.rs"] {
+        assert!(!is_compiled(&tree.0, Path::new(unreached)), "{unreached} is not compiled");
+    }
+    assert!(
+        is_compiled(&root, Path::new("crates/kernels/src/update.rs")),
+        "the real excerpt's file"
+    );
 }
 
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
@@ -565,9 +616,13 @@ fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, num
          their own line, and describe fences in words"
     );
     assert!(
-        is_fence || (trimmed.matches('`').count().is_multiple_of(2) && !trimmed.contains("\\`")),
-        "{code_advice}: its backticks do not pair up, or one is escaped, so a code span may run \
-         across lines or not be one; open and close each code span on one line"
+        is_fence
+            || (trimmed.matches('`').count().is_multiple_of(2)
+                && !trimmed.contains("\\`")
+                && !trimmed.contains("``")),
+        "{code_advice}: its backticks do not pair up, one is escaped or two touch, so a code span \
+         may run across lines, not be one, or close elsewhere than the reader thinks; open and \
+         close each code span on one line with single backticks"
     );
     assert!(
         !holds_raw_html(trimmed),
@@ -711,11 +766,11 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
     panic!("an example holds more than {TOKEN_GROUPS_MAX} token groups");
 }
 
-/// The forbidden name that `ident` is: `macro_rules` anywhere, and an [`ATTRIBUTE_BANS`] word
-/// inside an attribute.
+/// The forbidden name that `ident` is: an [`ANYWHERE_BANS`] word anywhere, and an
+/// [`ATTRIBUTE_BANS`] word inside an attribute.
 fn banned_name(ident: &proc_macro2::Ident, in_attribute: bool) -> Option<&'static str> {
     let banned = if in_attribute { ATTRIBUTE_BANS.as_slice() } else { &[] };
-    banned.iter().chain(&["macro_rules"]).find(|name| is_named(ident, name)).copied()
+    banned.iter().chain(&ANYWHERE_BANS).find(|name| is_named(ident, name)).copied()
 }
 
 /// True if an attribute's tokens are exactly `cfg(test)`.
@@ -750,6 +805,9 @@ fn attribute_problem(block: &Block) -> Option<String> {
         "cfg" => "the compiler drops an item that is configured out unchecked",
         "rustfmt" | "rustfmt_skip" => "it exempts the item from formatting",
         "tokens" => "its text does not tokenize, so the scan cannot read it",
+        "path" | "include" | "include_str" | "include_bytes" => {
+            "it pulls in a file's text, which the scan does not read"
+        }
         _ => "a macro's body is compiled only where it expands, and may build hidden attributes",
     };
     Some(format!(
@@ -758,6 +816,42 @@ fn attribute_problem(block: &Block) -> Option<String> {
     ))
 }
 
+/// True if a `mod` chain from the root of the crate that holds `relative` (`src/lib.rs` or
+/// `src/main.rs`) reaches it, so that the compiler builds it. Only `mod name;` without `#[path]`
+/// is followed, to `name.rs` or `name/mod.rs`; a file reached otherwise reads as not compiled.
+fn is_compiled(root: &Path, relative: &Path) -> bool {
+    let crate_dir: PathBuf = relative.components().take(2).collect();
+    let roots = ["src/lib.rs", "src/main.rs"].map(|file| crate_dir.join(file));
+    let mut pending: Vec<PathBuf> =
+        roots.into_iter().filter(|file| root.join(file).is_file()).collect();
+    for _ in 0..MODULE_FILES_MAX {
+        let Some(file) = pending.pop() else {
+            return false;
+        };
+        if file == relative {
+            return true;
+        }
+        let Ok(text) = fs::read_to_string(root.join(&file)) else { continue };
+        let Ok(parsed) = syn::parse_file(&text) else { continue };
+        let is_root = ["lib.rs", "main.rs", "mod.rs"].iter().any(|name| file.ends_with(name));
+        let parent = file.parent().unwrap_or(&crate_dir).to_path_buf();
+        let directory =
+            if is_root { parent } else { parent.join(file.file_stem().unwrap_or_default()) };
+        for item in &parsed.items {
+            let syn::Item::Mod(module) = item else { continue };
+            let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
+            if module.content.is_some() || has_path {
+                continue;
+            }
+            let name = module.ident.to_string();
+            let candidates =
+                [directory.join(format!("{name}.rs")), directory.join(&name).join("mod.rs")];
+            pending
+                .extend(candidates.into_iter().filter(|candidate| root.join(candidate).is_file()));
+        }
+    }
+    panic!("the crate of {} holds more than {MODULE_FILES_MAX} module files", relative.display());
+}
 /// Why `block` is not a copy of consecutive whole lines of the file at `path`, if it is not.
 fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
     let place = format!("{STYLE_GUIDE}:{}", block.line);
@@ -778,6 +872,12 @@ fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
             return Some(format!("{place}: cannot read the excerpt's file {path}: {error}"));
         }
     };
+    if !is_compiled(root, relative) {
+        return Some(format!(
+            "{place}: no `mod` from its crate's root reaches the excerpt's file {path}, so the \
+             compiler never builds it; copy code from a file that is compiled"
+        ));
+    }
     let wanted: Vec<&str> = block.text.lines().collect();
     let is_code = |line: &&&str| !line.trim().is_empty() && !line.trim_start().starts_with("//");
     let code_lines = wanted.iter().filter(is_code).count();
