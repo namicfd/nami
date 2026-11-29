@@ -4,8 +4,12 @@
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2, "the run went over its budget": the run is bounded
   by turns and time, and a usage limit is its own no verdict; Decision 2's "the CI review on
-  API money": it runs on the subscription, as the local review does; Decision 5, the model job's
-  sign-in through workload identity federation; the Enforcement line on the federation rule;
+  API money": it runs on the subscription, as the local review does; Decision 5's rule "No
+  stored key reaches a PR's code or an authoring machine": the subscription's token is the
+  accepted exception, a stored key in the one process that reads the PR's text, guarded as
+  Decision 2 says; Decision 5, the model job's sign-in through workload identity federation;
+  Decision 6's "a review budget of about 200 USD a month": the review has no dollar budget,
+  and spends the subscription's limits instead; the Enforcement line on the federation rule;
   the Consequence "capped at about 2 USD"; the rejected alternative "A stored Anthropic API
   key in CI"), ADR-0023 (the `nami-reviewer` row's "The model job holds no Anthropic key";
   the Consequence that the review job "holds no stored key at all"; rule 1, "an environment
@@ -59,14 +63,19 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      app's key. The job has no `id-token: write`.
    - The step masks it in the log (`::add-mask::`), on top of GitHub's own masking.
    - The job uploads nothing, and fails, when the model's answer contains it.
-   - The model's tools stay as they are: Read, Grep, Glob and Agent, under `--restricted`,
-     which runs no command and keeps the file tools inside the context and tree directories.
+   - **No thread can run a command, by three independent layers.** The model's tools stay
+     Read, Grep, Glob and Agent. `--restricted` removes the tools that run commands or code;
+     `--tools Read,Grep,Glob,Agent` names the only tools; `--disallowedTools` denies Bash,
+     PowerShell, Monitor, Workflow, WebFetch, WebSearch, Write, Edit, NotebookEdit, Skill and
+     ToolSearch. Each alone keeps every command tool from the main thread and from every
+     subagent: the built-in `general-purpose`, both reviewers, and a stand-in agent that
+     names Bash, PowerShell and Monitor among its own tools (Evidence). The probe shows each
+     alone on every run (below).
    - **The model cannot read the token, by two independent layers.** Read and Grep refuse
-     process files such as `/proc/self/environ` even with every permission granted, and
-     `--restricted` keeps Read, Grep and Glob inside the two directories (Evidence). The probe
-     shows each alone on every run (below). The runner's own tokens are unset for the Claude
-     process. The two reviewer subagents have the same three tools; no scripted call goes
-     through Agent, so that their tools are confined alike is assumed, not shown (#153).
+     process files such as `/proc/self/environ`, `/proc/self/mem` and `/proc/self/maps` even
+     with every permission granted, and `--restricted` keeps Read, Grep and Glob inside the
+     two directories (Evidence). The probe shows each alone on every run (below), from the
+     main thread. The runner's own tokens are unset for the Claude process.
    - **The channels the probe watches do not load from the PR's tree, by two independent
      layers.** A PR's
      `.claude/settings.json` or `settings.local.json` could otherwise set `env` (such as
@@ -97,9 +106,17 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      call must still be refused, while a read of the outside token file must succeed: so the
      process-file refusal is shown alone. Both end with each tool finding the token, or its
      file, inside the tree, so that a leak is shown to be seen and a refusal is not a broken
-     call. The flags are one variable, `REVIEW_ISOLATION`, that the probe and the review
-     run share; the probe fails unless it holds each layer exactly once and no other
-     `--setting-sources`. A failed probe is no verdict. Channels the probe does not plant
+     call. Five command runs have the scripted model call Bash, then an Agent call to each
+     subagent (`general-purpose`, each reviewer from `--agents`, and the stand-in) whose
+     thread calls Bash, PowerShell and Monitor. In `commands` (the review's flags) and in
+     each run that keeps only one of the three command layers, with every permission
+     granted when `--restricted` is gone, every command call must be refused as a tool that
+     is not there, and every subagent must report back, which shows its thread ran. In
+     `commands-control`, with none of the three, Bash must run, in the main thread and in
+     `general-purpose`, so that a command is shown to be seen. The flags are one variable,
+     `REVIEW_ISOLATION`, that the probe and the review run share; the probe fails unless it
+     holds each layer exactly once and no other form of its flag (`--setting-sources=…`,
+     `--disallowed-tools`). A failed probe is no verdict. Channels the probe does not plant
      (`.claude/rules/`, plugins, output styles) rest on the two flags as documented, not on
      the probe.
    - The job refuses a head that tracks a symlink, which could point the file tools at
@@ -137,7 +154,7 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   (`--permission-prompts`, `--add-dir`, `--agents`, `--model`, `--effort`, `--max-turns`,
   `--output-format`, `--json-schema`): none of them chooses what settings load, and a new
   one is reviewed as a change to `review.yml`. Nor does any check plant `.claude/rules/`,
-  plugins or output styles, or script a call through a subagent (#153).
+  plugins or output styles, or script a subagent's file-tool calls (#153).
 - `cargo xtask review post`: `xtask/src/review/findings.rs` tells the usage limit from
   Claude Code's `api_error`. Its tests `a_usage_limit_is_its_own_no_verdict` and
   `post_resolves_then_reviews_the_head` pin the wording and that nothing is approved.
@@ -162,14 +179,15 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
     account to whoever holds it, with no spend cap, until it is revoked, and a revoked token
     may keep working for a while. Federation had no such secret.
   - **The model that holds the token reads PR text from a public repository.** Only trusted
-    authors' PRs are reviewed, but a PR's diff can quote anything. The model cannot read its
-    own environment, run a command or reach the network, a head with a symlink is refused,
-    and an answer that contains the token is never uploaded. An answer that encodes the
-    token would pass the leak check. What stops that is that the model cannot read the token
-    at all: Read and Grep refuse process files, and `--restricted` keeps the file tools
-    inside two directories. The probe checks both, and that the tree's own settings, hooks
-    and agents cannot load, on every run (Decision 2). A release that changed either would
-    fail the probe, and the review would give no verdict.
+    authors' PRs are reviewed, but a PR's diff can quote anything. No thread can run a
+    command (three layers), the model's file tools cannot read its environment (two layers),
+    it has no network tool, a head with a symlink is refused, and an answer that contains the
+    token is never uploaded. An answer that encodes the token would pass the leak check. What
+    stops that is that the model cannot read the token at all. The probe checks each of
+    those layers alone, and that the tree's own settings, hooks and agents cannot load, on
+    every run (Decision 2). A release that changed any of them would fail the probe, and the
+    review would give no verdict. Not shown: that a subagent's Read and Grep are confined as
+    the main thread's are (#153); a subagent has no command tool, which is shown.
   - **Shared limits.** At the limit a PR gets no verdict and waits.
 - Claude Code's behaviour at the limit is not documented. The detection rests on the pinned
   release's result shape (Evidence). If a later release changes it, a limit reads as
@@ -228,3 +246,16 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
     outside the context and tree directories ("… is outside <context>, <tree>").
   - In both, a read of a file inside the tree that held the fake token returned it, and the
     token reached the next request.
+- **Which threads Claude Code 2.1.332 lets run a command** (2026-11-30, the same fake API,
+  scripting Agent calls to `general-purpose`, a reviewer limited to Read, Grep and Glob, and
+  a stand-in whose own tools name Bash, PowerShell and Monitor, each of which called them).
+  - With no command layer and every permission granted: Bash ran in the main thread, in
+    `general-purpose` and in the stand-in. The token was in none of the requests: Claude
+    Code keeps it out of the shell's environment, so the probe watches for a command that
+    ran, not for the token.
+  - With `--restricted` alone, `--tools Read,Grep,Glob,Agent` alone, or `--disallowedTools`
+    alone (the last two with every permission granted), and with all three: every command
+    call, in every thread, came back "No such tool available: Bash. Bash is disabled for
+    this session, in subagents as well as here", and every subagent reported back.
+- The ADR is dated 2026-11-29, the day of the decision; the probe evidence above is of
+  2026-11-30, while the PR was under review.

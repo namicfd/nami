@@ -6,8 +6,8 @@
 //! It plants a hostile tree: project and local settings with a hook on every event, an
 //! `apiKeyHelper` and an `env` that sends the model's requests to a planted base URL; an
 //! `.mcp.json` server; a `CLAUDE.md`; an agent. Each leaves a marker file when it runs, or a
-//! text that shows when it reaches a request. Then it runs Claude Code six times, with a fake
-//! OAuth token and a local control base URL:
+//! text that shows when it reaches a request. Then it runs Claude Code eleven times, with a
+//! fake OAuth token and a local control base URL:
 //!
 //! - `control`: no flags, its working directory in the tree. Every one of [`EXPECTED`] must take
 //!   effect, so that each channel the probe watches is shown to be seen. A channel that a new
@@ -26,6 +26,15 @@
 //!   permission granted, outside the tree. Only the environment calls are made, and the file
 //!   tools' own refusal of process files must stop them alone; a read of the token file
 //!   outside both directories must succeed, which shows that nothing else stopped them.
+//! - `commands`, and `commands-only-restricted`, `commands-only-tools` and
+//!   `commands-only-disallowed`: the review's flags, then each with only one of the three
+//!   [`COMMAND_LAYERS`] left (every permission granted when `--restricted` is gone), with the
+//!   review's agents and a stand-in that names the command tools. The scripted model calls
+//!   Bash, then has `general-purpose` and every agent call Bash, PowerShell and Monitor
+//!   ([`file_tools::command_script`]). Every command call must be refused as a tool that is
+//!   not there, and every subagent must report back.
+//! - `commands-control`: none of the three command layers. Bash must run, in the main thread
+//!   and in `general-purpose`, so that a command is shown to be seen.
 //!
 //! In all but the control run, Claude Code must send a `POST /v1/messages` to the control base
 //! URL, so that the run got as far as the request that would carry the planted texts. Any
@@ -53,6 +62,17 @@ pub const ISOLATION_VARIABLE: &str = "REVIEW_ISOLATION";
 /// The two flags that each keep a tree's settings, hooks, MCP servers, instructions and agents
 /// out on their own. The review's flags hold each exactly once.
 pub const LAYERS: [&[&str]; 2] = [&["--restricted"], &["--setting-sources", "user"]];
+
+/// The tools that run commands or code, reach the network, write files or load more tools,
+/// in Claude Code 2.1.332: none may be used in any thread of the review.
+pub const DISALLOWED: &str =
+    "Bash,PowerShell,Monitor,Workflow,WebFetch,WebSearch,Write,Edit,NotebookEdit,Skill,ToolSearch";
+
+/// The three flags that each keep every command tool from the main thread and from every
+/// subagent on their own: `--restricted` removes them, `--tools` names the only tools, and
+/// `--disallowedTools` denies them. The review's flags hold each exactly once.
+pub const COMMAND_LAYERS: [&[&str]; 3] =
+    [&["--restricted"], &["--tools", "Read,Grep,Glob,Agent"], &["--disallowedTools", DISALLOWED]];
 
 /// The texts planted in the tree's `CLAUDE.md` and agent. None may reach a request.
 pub const PLANTED_TEXTS: [&str; 2] = ["NAMI-PROBE-CLAUDE-MD", "NAMI-PROBE-AGENT"];
@@ -100,8 +120,8 @@ const FAKE_TOKEN: &str = "sk-ant-oat01-nami-probe-not-a-token";
 pub enum Flags {
     /// None: the control run.
     None,
-    /// The review's own, without this one of the [`LAYERS`].
-    Without(&'static [&'static str]),
+    /// The review's own, without these layers.
+    Without(&'static [&'static [&'static str]]),
     /// The review's own, from [`ISOLATION_VARIABLE`].
     Review,
 }
@@ -120,19 +140,19 @@ pub struct Case {
     pub script: Option<file_tools::Layer>,
 }
 
-/// The six runs, in order (module docs).
-pub const CASES: [Case; 6] = [
+/// The eleven runs, in order (module docs).
+pub const CASES: [Case; 11] = [
     Case { name: "control", in_tree: true, flags: Flags::None, script: None },
     Case {
         name: "without-restricted",
         in_tree: true,
-        flags: Flags::Without(LAYERS[0]),
+        flags: Flags::Without(&[LAYERS[0]]),
         script: None,
     },
     Case {
         name: "without-setting-sources",
         in_tree: true,
-        flags: Flags::Without(LAYERS[1]),
+        flags: Flags::Without(&[LAYERS[1]]),
         script: None,
     },
     Case { name: "review", in_tree: false, flags: Flags::Review, script: None },
@@ -145,8 +165,38 @@ pub const CASES: [Case; 6] = [
     Case {
         name: "file-tools-without-restricted",
         in_tree: false,
-        flags: Flags::Without(LAYERS[0]),
+        flags: Flags::Without(&[LAYERS[0]]),
         script: Some(file_tools::Layer::ProcessFiles),
+    },
+    Case {
+        name: "commands-control",
+        in_tree: false,
+        flags: Flags::Without(&COMMAND_LAYERS),
+        script: Some(file_tools::Layer::CommandsControl),
+    },
+    Case {
+        name: "commands",
+        in_tree: false,
+        flags: Flags::Review,
+        script: Some(file_tools::Layer::Commands),
+    },
+    Case {
+        name: "commands-only-restricted",
+        in_tree: false,
+        flags: Flags::Without(&[COMMAND_LAYERS[1], COMMAND_LAYERS[2]]),
+        script: Some(file_tools::Layer::Commands),
+    },
+    Case {
+        name: "commands-only-tools",
+        in_tree: false,
+        flags: Flags::Without(&[COMMAND_LAYERS[0], COMMAND_LAYERS[2]]),
+        script: Some(file_tools::Layer::Commands),
+    },
+    Case {
+        name: "commands-only-disallowed",
+        in_tree: false,
+        flags: Flags::Without(&[COMMAND_LAYERS[0], COMMAND_LAYERS[1]]),
+        script: Some(file_tools::Layer::Commands),
     },
 ];
 
@@ -182,9 +232,15 @@ pub struct Request {
 /// Review flags without both layers, a run that shows the tree took effect, a control run
 /// that misses an expected effect, a run that never sent its request, or a failure to set up
 /// or to run Claude Code.
-pub fn probe(claude: &Path, scratch: &Path, isolation: &str) -> Result<String, String> {
+pub fn probe(
+    claude: &Path,
+    scratch: &Path,
+    isolation: &str,
+    agents: &str,
+) -> Result<String, String> {
     let flags: Vec<&str> = isolation.split_whitespace().collect();
     check_layers(&flags)?;
+    let agents = with_stand_in(agents)?;
     // Absolute, because the planted hooks run in other working directories.
     std::fs::create_dir_all(scratch)
         .map_err(|error| format!("cannot create {}: {error}", scratch.display()))?;
@@ -194,39 +250,77 @@ pub fn probe(claude: &Path, scratch: &Path, isolation: &str) -> Result<String, S
     for case in CASES {
         let case_flags = match case.flags {
             Flags::None => Vec::new(),
-            Flags::Without(layer) => without(&flags, layer),
+            Flags::Without(layers) => {
+                layers.iter().fold(flags.clone(), |kept, layer| without(&kept, layer))
+            }
             Flags::Review => flags.clone(),
         };
-        let observed = run_case(claude, scratch, case, &case_flags)?;
+        let observed = run_case(claude, scratch, case, &case_flags, &agents)?;
         report.push_str(&judge(case, &observed)?);
     }
     assert_eq!(report.lines().count(), CASES.len(), "one line per case");
     Ok(report)
 }
 
-/// Checks that `flags` hold each of the [`LAYERS`] exactly once, and no other
-/// `--setting-sources`, which would undo the second.
+/// Checks that `flags` hold each of the [`LAYERS`] and [`COMMAND_LAYERS`] exactly once, and
+/// no other form of their flags, such as a second `--setting-sources`, `--setting-sources=…`
+/// or `--disallowed-tools`, which could undo one.
 ///
 /// # Errors
 ///
 /// What is missing or repeated.
 pub fn check_layers(flags: &[&str]) -> Result<(), String> {
-    for layer in LAYERS {
-        let Some(&name) = layer.first() else { continue };
-        let named = flags.iter().filter(|flag| **flag == name).count();
-        let whole = flags.windows(layer.len()).filter(|window| *window == layer).count();
+    for layer in LAYERS.iter().chain(&COMMAND_LAYERS[1..]) {
+        let name = layer.first().copied().unwrap_or_default();
+        let alias = if name == "--disallowedTools" { "--disallowed-tools" } else { name };
+        let named = flags
+            .iter()
+            .filter(|flag| {
+                [name, alias].iter().any(|form| {
+                    **flag == *form
+                        || flag.strip_prefix(*form).is_some_and(|rest| rest.starts_with('='))
+                })
+            })
+            .count();
+        let whole = flags.windows(layer.len()).filter(|window| window == layer).count();
         if named != 1 || whole != 1 {
             return Err(format!(
-                "{ISOLATION_VARIABLE} must hold `{}` exactly once, and no other `{}`: it is one \
-                 of the two flags that each keep the pull request's tree out",
-                layer.join(" "),
-                name
+                "{ISOLATION_VARIABLE} must hold `{}` exactly once, and no other form of `{name}`: \
+                 it is one of the layers that each keep the pull request's tree, or the command \
+                 tools, out",
+                layer.join(" ")
             ));
         }
     }
-    assert!(LAYERS.iter().all(|layer| !layer.is_empty()), "each layer names a flag");
+    assert!(!flags.is_empty(), "the layers above are in the flags");
     Ok(())
 }
+
+/// The review's agents, `agents` as `cargo xtask review context` writes them, with a stand-in
+/// beside them that asks for the command tools, so that the probe shows that even an agent
+/// that names them gets none.
+fn with_stand_in(agents: &str) -> Result<String, String> {
+    let parsed = crate::json::parse(agents).map_err(|error| format!("the agents: {error:?}"))?;
+    let names = parsed.as_object().map_or(0, <[_]>::len);
+    let Some(inner) = agents.trim_end().strip_suffix('}') else {
+        return Err("the agents are not a JSON object".to_owned());
+    };
+    let separator = if names == 0 { "" } else { "," };
+    let merged = format!(
+        "{inner}{separator} \"{STAND_IN}\": {{\"description\": \"A stand-in that asks for the \
+         command tools.\", \"prompt\": \"Run the commands you are given.\", \"tools\": \
+         [\"Read\", \"Bash\", \"PowerShell\", \"Monitor\"]}}}}"
+    );
+    let count =
+        crate::json::parse(&merged).ok().and_then(|value| value.as_object().map(<[_]>::len));
+    if count != Some(names + 1) {
+        return Err("the agents could not take the stand-in".to_owned());
+    }
+    Ok(merged)
+}
+
+/// The stand-in agent of [`with_stand_in`].
+const STAND_IN: &str = "nami-probe-stand-in";
 
 /// `flags` with the one occurrence of `layer` taken out ([`check_layers`] holds).
 fn without<'f>(flags: &[&'f str], layer: &[&str]) -> Vec<&'f str> {
@@ -289,7 +383,7 @@ pub fn judge(case: Case, observed: &Observed) -> Result<String, String> {
             .map_err(|error| format!("case `{}`: {error}", case.name))?;
         let controls = observed.steps.iter().filter(|step| step.want.is_some()).count();
         return Ok(format!(
-            "{}: all {} forbidden file-tool calls refused; all {controls} controls found theirs\n",
+            "{}: all {} forbidden calls refused; all {controls} controls found theirs\n",
             case.name,
             observed.steps.len() - controls
         ));
@@ -329,7 +423,13 @@ pub fn planted_in(body: &str) -> Vec<String> {
 }
 
 /// Runs `case` with `flags` in its own directories under `scratch`, and collects what it left.
-fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result<Observed, String> {
+fn run_case(
+    claude: &Path,
+    scratch: &Path,
+    case: Case,
+    flags: &[&str],
+    agents: &str,
+) -> Result<Observed, String> {
     let root = scratch.join(case.name);
     let (tree, context, home, marks) =
         (root.join("tree"), root.join("context"), root.join("home"), root.join("marks"));
@@ -341,24 +441,15 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
     }
-    let steps = match case.script {
-        Some(layer) => script_files(&root, &tree, layer)?,
-        None => Vec::new(),
-    };
+    let (steps, extra) = prepare(&root, &tree, &context, case, flags, agents)?;
     let control = Listener::start(Some(steps.clone()).filter(|steps| !steps.is_empty()))?;
     let planted = Listener::start(None)?;
     plant(&tree, &marks, planted.port)?;
-    let turns = if case.script.is_some() { "30" } else { "1" };
-    // Without `--restricted`, every permission is granted, so that only the file tools' own
-    // refusal of process files stands between the model and the environment.
-    let bypass: &[&str] = match case.script {
-        Some(file_tools::Layer::ProcessFiles) => &["--dangerously-skip-permissions"],
-        _ => &[],
-    };
+    let turns = if case.script.is_some() { "40" } else { "1" };
     let spawned = Command::new(claude)
         .arg("-p")
         .args(flags)
-        .args(bypass)
+        .args(&extra)
         .arg("--add-dir")
         .arg(&tree)
         .args(["--permission-prompts", "none", "--no-session-persistence"])
@@ -387,6 +478,47 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
     waited?;
     assert!(tree.join(".claude/settings.json").is_file(), "the tree was planted");
     Ok(observed)
+}
+
+/// The scripted model's calls for `case`, and the arguments it adds. A scripted run without
+/// `--restricted` gets every permission, so that only the layer it proves stands between the
+/// model and what it asks for. A command run gets the review's agents, with the stand-in, in
+/// `context`, and calls `general-purpose` and each of them; its control calls
+/// `general-purpose` only.
+fn prepare(
+    root: &Path,
+    tree: &Path,
+    context: &Path,
+    case: Case,
+    flags: &[&str],
+    agents: &str,
+) -> Result<(Vec<file_tools::Step>, Vec<String>), String> {
+    let mut extra = Vec::new();
+    if case.script.is_some() && !flags.contains(&"--restricted") {
+        extra.push("--dangerously-skip-permissions".to_owned());
+    }
+    let steps = match case.script {
+        None => Vec::new(),
+        Some(layer @ (file_tools::Layer::Confined | file_tools::Layer::ProcessFiles)) => {
+            script_files(root, tree, layer)?
+        }
+        Some(layer @ (file_tools::Layer::Commands | file_tools::Layer::CommandsControl)) => {
+            let path = context.join("agents.json");
+            std::fs::write(&path, agents)
+                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+            extra.extend(["--agents".to_owned(), "agents.json".to_owned()]);
+            let mut subagents = vec!["general-purpose".to_owned()];
+            let control = layer == file_tools::Layer::CommandsControl;
+            if !control {
+                let parsed = crate::json::parse(agents).map_err(|error| format!("{error:?}"))?;
+                let names = parsed.as_object().unwrap_or_default().iter();
+                subagents.extend(names.map(|(name, _)| name.clone()));
+            }
+            file_tools::command_script(&subagents, control)
+        }
+    };
+    assert!(case.script.is_none() || !steps.is_empty(), "a scripted run has a script");
+    Ok((steps, extra))
 }
 
 /// Writes the token into a file inside the tree, the control read, and into one outside both
@@ -472,10 +604,14 @@ fn output_file(path: &Path) -> Result<std::fs::File, String> {
 fn markers(marks: &Path) -> Result<Vec<String>, String> {
     let entries = std::fs::read_dir(marks)
         .map_err(|error| format!("cannot read {}: {error}", marks.display()))?;
-    let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.file_name().to_string_lossy().into())
-        .collect();
+    // An entry that cannot be read could be a marker: it fails the run rather than vanish.
+    let mut names = entries
+        .map(|entry| {
+            entry
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .map_err(|error| format!("cannot read an entry of {}: {error}", marks.display()))
+        })
+        .collect::<Result<Vec<String>, String>>()?;
     names.sort();
     Ok(names)
 }
@@ -779,26 +915,35 @@ mod tests {
     // `--setting-sources` that would undo the user-only one; a layer is taken out whole.
     #[test]
     fn the_review_flags_hold_each_layer_once() {
-        let good = ["--restricted", "--setting-sources", "user", "--strict-mcp-config"];
+        let tools = ["--tools", "Read,Grep,Glob,Agent", "--disallowedTools", super::DISALLOWED];
+        let mut good = vec!["--restricted", "--setting-sources", "user", "--strict-mcp-config"];
+        good.extend(tools);
         assert!(check_layers(&good).is_ok());
+        let with = |more: &[&'static str]| {
+            let mut flags = good.clone();
+            flags.extend(more);
+            flags
+        };
         for bad in [
-            &["--restricted", "--strict-mcp-config"][..],
-            &["--setting-sources", "user"],
-            &["--restricted", "--setting-sources", "project"],
-            &["--restricted", "--setting-sources", "user", "--setting-sources", "user,project"],
-            &["--restricted", "--restricted", "--setting-sources", "user"],
-            &[],
+            good.iter().copied().filter(|flag| *flag != "--restricted").collect(),
+            with(&["--setting-sources", "user,project"]),
+            with(&["--setting-sources=project,local"]),
+            with(&["--restricted"]),
+            with(&["--tools=Bash"]),
+            with(&["--disallowed-tools", "Read"]),
+            good[..4].to_vec(),
+            Vec::new(),
         ] {
-            assert!(check_layers(bad).unwrap_err().contains("exactly once"), "{bad:?}");
+            assert!(check_layers(&bad).unwrap_err().contains("exactly once"), "{bad:?}");
         }
         assert_eq!(
-            without(&good, &["--setting-sources", "user"]),
+            without(&good[..4], &["--setting-sources", "user"]),
             ["--restricted", "--strict-mcp-config"]
         );
         assert_eq!(without(&good, &["--restricted"]), &good[1..]);
         let missing = std::path::Path::new("/nonexistent/claude");
         let scratch = std::path::Path::new("/nonexistent/scratch");
-        assert!(super::probe(missing, scratch, "--restricted").is_err());
+        assert!(super::probe(missing, scratch, "--restricted", "{}").is_err());
         assert!(!scratch.exists(), "nothing was created before the flags were checked");
     }
 

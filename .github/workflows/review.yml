@@ -46,12 +46,15 @@
 # CLAUDE.md or agents), each of which alone keeps a PR tree's settings, `env`, hooks,
 # `apiKeyHelper`, MCP servers, CLAUDE.md and agents out; `--settings
 # '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server) and
-# `--disable-slash-commands` on top; only Read, Grep, Glob and Agent, so no Skill tool and no
-# skills; and CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY and an empty
+# `--disable-slash-commands` on top; `--tools Read,Grep,Glob,Agent`, so no Skill tool and no
+# skills, and `--disallowedTools` for every tool that runs commands or code, reaches the
+# network, writes or loads more tools, which with `--restricted` makes three layers that each
+# keep the command tools from every thread, subagents included; and
+# CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY and an empty
 # CLAUDE_CONFIG_DIR. Before the token is in the job, `cargo xtask review probe` plants a
-# hostile tree and, on this very install, shows that every channel it watches takes effect
-# with no flags, and that none does with the review's flags less either layer, or with the
-# review's flags and layout (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`,
+# hostile tree and scripts a model, and on this very install shows each of these layers
+# alone, with a control run for each that sees what it guards against
+# (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`,
 # which would do much the same but signs in only with an API key, and ignores
 # CLAUDE_CODE_OAUTH_TOKEN. The working directory is the context directory, not the tree, and
 # the tree is an export of the head commit, not a checkout. The token is masked in the log,
@@ -107,13 +110,17 @@ env:
   REVIEW_MODEL: claude-haiku-5-5
   REVIEW_EFFORT: xhigh
   REVIEW_MAX_TURNS: "80"
-  # The flags that keep the PR's tree from loading, split on spaces. The probe step and the
-  # review step both read this one variable, so the probe proves what the review uses. It
-  # fails unless `--restricted` and `--setting-sources user` are each here exactly once, with
-  # no other `--setting-sources`, and it runs these flags with each of the two taken out.
+  # The flags that keep the PR's tree from loading and every thread from running a command,
+  # split on spaces. The probe step and the review step both read this one variable, so the
+  # probe proves the flags the review uses (the review step's environment only narrows it
+  # further). The probe fails unless `--restricted`, `--setting-sources user`, `--tools
+  # Read,Grep,Glob,Agent` and `--disallowedTools …` are each here exactly once, with no other
+  # form of their flags, and it runs these flags with each layer taken out.
   REVIEW_ISOLATION: >-
     --restricted --setting-sources user --settings {"disableAllHooks":true}
     --strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob,Agent
+    --disallowedTools
+    Bash,PowerShell,Monitor,Workflow,WebFetch,WebSearch,Write,Edit,NotebookEdit,Skill,ToolSearch
 
 jobs:
   select:
@@ -198,10 +205,12 @@ jobs:
           "${RUNNER_TEMP}/claude/node_modules/.bin/claude" --version
       # No secret yet. A hostile tree, planted by main's xtask, must load in a run with no
       # flags, and must not load with the review's flags less either layer, nor with its
-      # isolation flags and layout; and a scripted model must not get Read, Grep or Glob to
-      # read the process's environment or any file outside the two review directories. A
-      # failure stops the job before the token step, and the post job gives no verdict
-      # (ADR-20261129-2019).
+      # isolation flags and layout; a scripted model must not get Read, Grep or Glob to read
+      # the process's environment or any file outside the two review directories; and no
+      # thread, main or subagent, may run a command with the review's flags or with any one
+      # command layer alone. The probe reads the reviewers' definitions from main's
+      # `.claude/agents/`, as `review context` does. A failure stops the job before the token
+      # step, and the post job gives no verdict (ADR-20261129-2019).
       - name: Prove that a pull request's tree cannot load
         run: |
           cargo xtask review probe --claude "${RUNNER_TEMP}/claude/node_modules/.bin/claude" \
@@ -273,11 +282,11 @@ jobs:
           read -r -a isolation <<< "${REVIEW_ISOLATION}"
           status=0
           # The model's process holds the token in its environment, as Claude Code needs it.
-          # What keeps the model from reading it: no tool runs a command (`--restricted`), Read
-          # and Grep refuse process files such as `/proc/self/environ`, and the file tools stay
-          # inside the context and tree directories (`--restricted`); the probe's two file-tool
-          # runs show each of the last two alone, on this install. The runner's own tokens, if a
-          # step has them, are not passed on.
+          # What keeps the model from reading it: no thread has a command tool (`--restricted`,
+          # `--tools` and `--disallowedTools`, each alone), Read and Grep refuse process files
+          # such as `/proc/self/environ`, and the file tools stay inside the context and tree
+          # directories (`--restricted`); the probe shows each of these alone, on this install.
+          # The runner's own tokens, if a step has them, are not passed on.
           env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RESULTS_URL -u ACTIONS_CACHE_URL \
             -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \

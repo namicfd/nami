@@ -153,7 +153,7 @@ pub fn execute(
         }
         ["probe", "--claude", claude, "--scratch", scratch] => {
             let isolation = std::env::var(probe::ISOLATION_VARIABLE).unwrap_or_default();
-            probe::probe(Path::new(claude), Path::new(scratch), &isolation)
+            probe::probe(Path::new(claude), Path::new(scratch), &isolation, &agents_json(root)?)
         }
         _ => Err(USAGE.to_owned()),
     }

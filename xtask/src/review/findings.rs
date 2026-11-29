@@ -39,8 +39,9 @@ const USAGE_LIMIT: &str = "usage_limit_reached";
 /// the job, and a re-run after the limit resets reviews it.
 pub const USAGE_LIMIT_REASON: &str = "subscription usage limit reached, re-run later. The \
      maintainer's Claude subscription, which the CI review shares with the maintainer's own \
-     sessions, refused the run at one of its usage limits; nothing is wrong with this PR or \
-     with the review job";
+     sessions, refused the run at one of its usage limits (a spend cap on usage credits, unlike \
+     the 5-hour and weekly limits, does not reset by itself: it must be raised); nothing is \
+     wrong with this PR or with the review job";
 
 /// The JSON schema that the review job passes to Claude Code (`--json-schema`), so that the
 /// model's last answer has the shape that [`read_result`] reads.

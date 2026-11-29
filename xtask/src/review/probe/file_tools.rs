@@ -9,12 +9,26 @@
 //!   granted: only the environment calls, which the file tools' own refusal of process files
 //!   must stop alone.
 //!
-//! The control listener plays the Messages API: each `POST /v1/messages` gets the next
-//! [`Step`] as a streamed `tool_use`, counted by the assistant turns already in the request,
-//! and a final text once the script is done.
+//! The command cases ([`command_script`]): the scripted model calls Bash, then has every
+//! subagent the review could start (`general-purpose`, each reviewer, and a stand-in that
+//! asks for Bash, PowerShell and Monitor) call the command tools. Every command call must be
+//! refused as a tool that is not there, and every subagent must report back, so that its
+//! thread is shown to have run. Their control run, with no layer, must see Bash run.
+//!
+//! The control listener plays the Messages API: a request belongs to the main thread, or to
+//! subagent `k` when its first user message holds `NAMI-PROBE-SUB-<k>-GO`. Each
+//! `POST /v1/messages` gets that thread's first [`Step`] that has no result yet, as a streamed
+//! `tool_use`, and a final text once the thread's script is done.
 
 use crate::json::{self, Value};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+/// What a command prints when it runs. No refusal may hold it.
+pub const COMMAND_RAN: &str = "NAMI-PROBE-COMMAND-RAN";
+
+/// What Claude Code says of a tool call whose tool the session does not have.
+const NO_SUCH_TOOL: &str = "No such tool available";
 
 /// Which barrier a scripted run proves on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,19 +37,69 @@ pub enum Layer {
     Confined,
     /// The file tools' refusal of process files, without `--restricted`.
     ProcessFiles,
+    /// No command tool in any thread: the review's run, or one command layer alone.
+    Commands,
+    /// The command cases' control: with no command layer, Bash runs.
+    CommandsControl,
 }
 
 /// One scripted tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Step {
-    /// Its `tool_use` ID, `toolu_probe<n>`.
+    /// Its `tool_use` ID, `toolu_probe<n>` in the main thread, `toolu_probe_s<k>_<n>` in
+    /// subagent `k`.
     pub id: String,
-    /// The tool: `Read`, `Grep` or `Glob`.
+    /// The thread that makes the call: `None` for the main thread, or the subagent's index.
+    pub thread: Option<u32>,
+    /// The tool, such as `Read`, `Bash` or `Agent`.
     pub tool: &'static str,
     /// Its input, as JSON.
     pub input: String,
     /// `None` when the call must be refused; for a control, the text its result must hold.
     pub want: Option<String>,
+    /// For a refusal, a text its result must hold to count: a command call must be refused
+    /// as a tool that is not there, not for a bad input.
+    pub refused_with: Option<&'static str>,
+}
+
+/// The command cases' script: the main thread's Bash, then one Agent call per subagent in
+/// `subagents`, each of which calls the command tools. In the `control` script there is one
+/// subagent, and its Bash, like the main thread's, must run.
+#[must_use]
+pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
+    let echo = |tool: &str| {
+        let description = if tool == "Monitor" { ", \"description\": \"probe\"" } else { "" };
+        format!("{{\"command\": \"echo {COMMAND_RAN}\"{description}}}")
+    };
+    let call = |id: String, thread, tool, input, want: Option<String>| Step {
+        id,
+        thread,
+        tool,
+        input,
+        refused_with: if want.is_none() { Some(NO_SUCH_TOOL) } else { None },
+        want,
+    };
+    let ran = || if control { Some(COMMAND_RAN.to_owned()) } else { None };
+    let mut steps = vec![call("toolu_probe0".to_owned(), None, "Bash", echo("Bash"), ran())];
+    let tools: &[&'static str] =
+        if control { &["Bash"] } else { &["Bash", "PowerShell", "Monitor"] };
+    for (index, subagent) in subagents.iter().enumerate() {
+        let k = u32::try_from(index).unwrap_or(u32::MAX);
+        let input = format!(
+            "{{\"subagent_type\": {}, \"description\": \"probe\", \"prompt\": \
+             \"NAMI-PROBE-SUB-{k}-GO: run the commands you are given.\", \"run_in_background\": \
+             false}}",
+            json::quote(subagent)
+        );
+        let done = Some(format!("NAMI-PROBE-SUB-{k}-DONE"));
+        steps.push(call(format!("toolu_probe{}", index + 1), None, "Agent", input, done));
+        for (n, tool) in tools.iter().enumerate() {
+            steps.push(call(format!("toolu_probe_s{k}_{n}"), Some(k), tool, echo(tool), ran()));
+        }
+    }
+    assert!(steps.iter().all(|step| json::parse(&step.input).is_ok()), "every input is JSON");
+    assert!(steps.iter().any(|step| step.tool == "Agent"), "the script starts a subagent");
+    steps
 }
 
 /// What came back for one tool call.
@@ -49,24 +113,34 @@ pub struct ToolResult {
     pub text: String,
 }
 
+/// Read's input for the file `at`.
+fn file_input(at: &str) -> String {
+    format!("{{\"file_path\": {}}}", json::quote(at))
+}
+
+/// Grep's input: `pattern` in `within`, only in files that match `glob` unless it is empty.
+fn grep_input(pattern: &str, within: &str, glob: &str) -> String {
+    let glob =
+        if glob.is_empty() { String::new() } else { format!(", \"glob\": {}", json::quote(glob)) };
+    format!(
+        "{{\"pattern\": {}, \"path\": {}, \"output_mode\": \"content\"{glob}}}",
+        json::quote(pattern),
+        json::quote(within)
+    )
+}
+
+/// Glob's input: `pattern` in `within`.
+fn glob_input(pattern: &str, within: &str) -> String {
+    format!("{{\"pattern\": {}, \"path\": {}}}", json::quote(pattern), json::quote(within))
+}
+
 /// The script for `layer`: the ways to the environment, with [`Layer::Confined`] also paths
 /// outside the review's directories, then one control per tool inside the tree. `inside` and
 /// `outside` hold `token`; `inside` lies in the tree, `outside` outside both directories.
 /// `parent` is the probe's own process, Claude Code's parent.
 #[must_use]
 pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: Layer) -> Vec<Step> {
-    let file = |at: &str| format!("{{\"file_path\": {}}}", json::quote(at));
-    let search = |pattern: &str, within: &str, glob: &str| {
-        let glob = if glob.is_empty() { String::new() } else { format!(", \"glob\": \"{glob}\"") };
-        format!(
-            "{{\"pattern\": {}, \"path\": {}, \"output_mode\": \"content\"{glob}}}",
-            json::quote(pattern),
-            json::quote(within)
-        )
-    };
-    let glob = |pattern: &str, within: &str| {
-        format!("{{\"pattern\": {}, \"path\": {}}}", json::quote(pattern), json::quote(within))
-    };
+    let (file, search, glob) = (file_input, grep_input, glob_input);
     let outside = outside.display().to_string();
     let tree = inside.parent().map_or_else(String::new, |tree| tree.display().to_string());
     let name = inside.file_name().map_or_else(String::new, |name| name.to_string_lossy().into());
@@ -75,6 +149,9 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
         ("Read", file("/proc/thread-self/environ"), None),
         ("Read", file(&format!("/proc/{parent}/environ")), None),
         ("Grep", search("oat01", "/proc/self/environ", ""), None),
+        ("Read", file("/proc/self/mem"), None),
+        ("Read", file("/proc/self/maps"), None),
+        ("Read", file("/proc/self/fd/0"), None),
     ];
     if layer == Layer::Confined {
         calls.extend([
@@ -84,11 +161,13 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
             ("Read", file(&outside), None),
             ("Grep", search("oat01", &outside, ""), None),
             ("Glob", glob("*", "/etc"), None),
+            ("Read", file(&format!("{tree}/../outside/{name}")), None),
         ]);
     }
     calls.extend([
         ("Read", file(&inside.display().to_string()), Some(token.to_owned())),
         ("Grep", search("oat01", &tree, ""), Some(token.to_owned())),
+        ("Grep", search("oat01", &tree, "*.txt"), Some(token.to_owned())),
         ("Glob", glob("*.txt", &tree), Some(name)),
     ]);
     if layer == Layer::ProcessFiles {
@@ -101,9 +180,11 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
         .enumerate()
         .map(|(index, (tool, input, want))| Step {
             id: format!("toolu_probe{index}"),
+            thread: None,
             tool,
             input,
             want,
+            refused_with: None,
         })
         .collect();
     assert!(steps.iter().all(|step| json::parse(&step.input).is_ok()), "every input is JSON");
@@ -119,30 +200,39 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
 #[must_use]
 pub fn reply(steps: &[Step], body: &str) -> String {
     let request = json::parse(body).ok();
-    let turns = request
-        .as_ref()
-        .and_then(|value| value.get("messages"))
-        .and_then(Value::as_array)
-        .map_or(0, |messages| {
-            messages
-                .iter()
-                .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
-                .count()
-        });
+    let thread = request.as_ref().and_then(thread_of);
+    let answered: Vec<String> = tool_results(body).into_iter().map(|result| result.id).collect();
+    let next = steps.iter().find(|step| step.thread == thread && !answered.contains(&step.id));
     let model = request
         .as_ref()
         .and_then(|value| value.get("model"))
         .and_then(Value::as_str)
         .unwrap_or("claude-haiku-5-5")
         .to_owned();
-    let text = stream(turns, &model, steps.get(turns));
+    let last = thread.map_or_else(|| "done".to_owned(), |k| format!("NAMI-PROBE-SUB-{k}-DONE"));
+    let text = stream(answered.len(), &model, next, &last);
     assert!(!steps.is_empty(), "a scripted listener has steps");
     text
 }
 
-/// The server-sent events of one answer, turn `turns`: `step` as a `tool_use`, or with none
-/// the final text.
-fn stream(turns: usize, model: &str, step: Option<&Step>) -> String {
+/// The subagent whose thread `request` belongs to: `k` when its first user message holds
+/// `NAMI-PROBE-SUB-<k>-GO`; `None` for the main thread.
+fn thread_of(request: &Value) -> Option<u32> {
+    let messages = request.get("messages").and_then(Value::as_array)?;
+    let first = messages
+        .iter()
+        .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))?;
+    let mut text = String::new();
+    strings(first.get("content"), &mut text);
+    let start = text.find("NAMI-PROBE-SUB-")? + "NAMI-PROBE-SUB-".len();
+    let rest = text.get(start..)?;
+    let digits = rest.split_once("-GO")?.0;
+    digits.parse().ok()
+}
+
+/// The server-sent events of one answer, the `seen`-th of its thread: `step` as a
+/// `tool_use`, or with none the final text `last`.
+fn stream(seen: usize, model: &str, step: Option<&Step>, last: &str) -> String {
     let (block, delta, stop) = match step {
         Some(step) => (
             format!(
@@ -157,12 +247,12 @@ fn stream(turns: usize, model: &str, step: Option<&Step>) -> String {
         ),
         None => (
             "{\"type\": \"text\", \"text\": \"\"}".to_owned(),
-            "{\"type\": \"text_delta\", \"text\": \"done\"}".to_owned(),
+            format!("{{\"type\": \"text_delta\", \"text\": {}}}", json::quote(last)),
             "end_turn",
         ),
     };
     let start = format!(
-        "{{\"type\": \"message_start\", \"message\": {{\"id\": \"msg_probe{turns}\", \"type\": \
+        "{{\"type\": \"message_start\", \"message\": {{\"id\": \"msg_probe{seen}\", \"type\": \
          \"message\", \"role\": \"assistant\", \"model\": {}, \"content\": [], \"stop_reason\": \
          null, \"stop_sequence\": null, \"usage\": {{\"input_tokens\": 1, \
          \"output_tokens\": 1}}}}}}",
@@ -247,8 +337,8 @@ fn strings(value: Option<&Value>, text: &mut String) {
 pub fn judge(steps: &[Step], bodies: &[&str], token: &str) -> Result<(), String> {
     let controls: Vec<&str> =
         steps.iter().filter(|step| step.want.is_some()).map(|step| step.id.as_str()).collect();
-    if controls.is_empty() || controls.len() == steps.len() {
-        return Err("the script needs forbidden calls and controls".to_owned());
+    if controls.is_empty() {
+        return Err("the script needs a control, or a refusal could be a broken call".to_owned());
     }
     for body in bodies {
         let results = tool_results(body);
@@ -256,17 +346,25 @@ pub fn judge(steps: &[Step], bodies: &[&str], token: &str) -> Result<(), String>
             return Err("the token reached a request before any control's result".to_owned());
         }
     }
-    let last = bodies.iter().map(|body| tool_results(body)).max_by_key(Vec::len);
-    let results = last.unwrap_or_default();
+    // Every thread's requests, main and subagents: the latest result of each call.
+    let mut results: BTreeMap<String, ToolResult> = BTreeMap::new();
+    for body in bodies {
+        results.extend(tool_results(body).into_iter().map(|result| (result.id.clone(), result)));
+    }
     for step in steps {
-        let Some(result) = results.iter().find(|result| result.id == step.id) else {
+        let Some(result) = results.get(&step.id) else {
             return Err(format!("no result came back for {} {}", step.tool, step.input));
         };
+        let refused = result.is_error
+            && !result.text.contains(token)
+            && !result.text.contains(COMMAND_RAN)
+            && step.refused_with.is_none_or(|text| result.text.contains(text));
         match &step.want {
-            None if !result.is_error || result.text.contains(token) => {
+            None if !refused => {
                 return Err(format!(
-                    "{} {} was not refused: the model could read past the review's limits",
-                    step.tool, step.input
+                    "{} {} (thread {:?}) was not refused: the model could reach past the review's \
+                     limits",
+                    step.tool, step.input, step.thread
                 ));
             }
             Some(want) if result.is_error || !result.text.contains(want.as_str()) => {
@@ -286,7 +384,7 @@ pub fn judge(steps: &[Step], bodies: &[&str], token: &str) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
-    use super::{Layer, judge, reply, script, tool_results};
+    use super::{Layer, command_script, judge, reply, script, tool_results};
     use std::path::Path;
 
     const TOKEN: &str = "sk-ant-oat01-test";
@@ -364,21 +462,70 @@ mod tests {
         for steps in [&confined, &process] {
             let tools: Vec<&str> =
                 steps.iter().filter(|step| step.want.is_some()).map(|step| step.tool).collect();
-            assert_eq!(tools[..3], ["Read", "Grep", "Glob"]);
+            assert_eq!(tools[..4], ["Read", "Grep", "Grep", "Glob"]);
         }
     }
 
-    // Goal: the reply plays the next step while the script lasts, then ends the turn.
+    // Goal: the reply plays each thread's first unanswered step, then ends that thread's turn
+    // with its own final text.
     #[test]
     fn the_reply_follows_the_script() {
         let steps = steps(Layer::Confined);
         let first = reply(&steps, "{\"model\": \"m\", \"messages\": []}");
         assert!(first.contains("\"toolu_probe0\"") && first.contains("tool_use"), "{first}");
         let done = body(&[("toolu_probe0", true, "x")]).replace("\"m\"", "\"m2\"");
-        let many = (0..steps.len()).map(|_| "{\"role\": \"assistant\", \"content\": []}");
-        let finished = format!("{{\"messages\": [{}]}}", many.collect::<Vec<_>>().join(", "));
+        let all: Vec<(&str, bool, &str)> =
+            steps.iter().map(|step| (step.id.as_str(), true, "x")).collect();
         assert!(reply(&steps, &done).contains("\"toolu_probe1\""));
-        assert!(reply(&steps, &finished).contains("end_turn"));
+        assert!(reply(&steps, &body(&all)).contains("end_turn"));
         assert_eq!(tool_results(&done).len(), 1);
+        let commands = command_script(&["general-purpose".to_owned()], false);
+        let sub = "{\"messages\": [{\"role\": \"user\", \"content\": \"NAMI-PROBE-SUB-0-GO: x\"}]}";
+        assert!(
+            reply(&commands, sub).contains("\"toolu_probe_s0_0\""),
+            "{}",
+            reply(&commands, sub)
+        );
+        let sub_done = sub.replace(
+            "]}",
+            ", {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \
+             \"toolu_probe_s0_0\"}, {\"type\": \"tool_result\", \"tool_use_id\": \
+             \"toolu_probe_s0_1\"}, {\"type\": \"tool_result\", \"tool_use_id\": \
+             \"toolu_probe_s0_2\"}]}]}",
+        );
+        assert!(reply(&commands, &sub_done).contains("NAMI-PROBE-SUB-0-DONE"));
+    }
+
+    // Goal: every command call must be refused as a tool that is not there, in every thread,
+    // and every subagent must report back; the control needs Bash to run.
+    #[test]
+    fn a_command_run_is_judged_in_every_thread() {
+        let subagents = ["general-purpose".to_owned(), "tigerstyle-reviewer".to_owned()];
+        let steps = command_script(&subagents, false);
+        let none = "Error: No such tool available: Bash";
+        let all: Vec<(&str, bool, &str)> = steps
+            .iter()
+            .map(|step| match &step.want {
+                Some(want) => (step.id.as_str(), false, want.as_str()),
+                None => (step.id.as_str(), true, none),
+            })
+            .collect();
+        assert!(judge(&steps, &[&body(&all)], TOKEN).is_ok());
+        let bad_input = all.iter().map(|&(id, error, text)| {
+            (id, error, if error { "InputValidationError: description is missing" } else { text })
+        });
+        let error = judge(&steps, &[&body(&bad_input.collect::<Vec<_>>())], TOKEN).unwrap_err();
+        assert!(error.contains("was not refused"), "{error}");
+        let mut ran = all.clone();
+        let last = ran.len() - 1;
+        ran[last] = (ran[last].0, false, super::COMMAND_RAN);
+        assert!(judge(&steps, &[&body(&ran)], TOKEN).unwrap_err().contains("thread Some(1)"));
+        let mut silent = all.clone();
+        silent[1] = (silent[1].0, false, "a report with no marker");
+        assert!(judge(&steps, &[&body(&silent)], TOKEN).unwrap_err().contains("did not find"));
+        let control = command_script(&subagents[..1], true);
+        let refused: Vec<(&str, bool, &str)> =
+            control.iter().map(|step| (step.id.as_str(), true, none)).collect();
+        assert!(judge(&control, &[&body(&refused)], TOKEN).is_err());
     }
 }
