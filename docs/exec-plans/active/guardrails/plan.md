@@ -33,16 +33,23 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
 
 ## Order
 
-The tasks form one chain: each depends on the one before it.
+The tasks form one chain: each depends on the one before it, and the `strict-rust` plan's
+shared line sits between `doc-example-sync` and `usize-alias`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
   so the tasks cannot run side by side.
-- **Why this order.** The first six need nothing that does not exist yet. The rest need the
-  reference crate or the solver's time loop, which belong to the first equation-system plan.
+- **Why this order.** The first six need no code that does not exist yet. `usize-alias` waits
+  for `review-tag-ratchet`, the end of `strict-rust`'s shared line, only because both edit
+  those three files. The rest need the reference crate or the solver's time loop, which belong
+  to the first equation-system plan.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
-  while `crates/` is small, so they go first; its plan says why.
+  while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
+  the chain. Its last CI task before M0, `rustdoc-gate`, comes before `determinism-hash`
+  through M0 (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two
+  never run at once although both edit `.github/workflows/ci.yml` and
+  `xtask/tests/workflows.rs`. Its `determinism-matrix` waits for `determinism-hash`.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 
@@ -51,7 +58,7 @@ The tasks form one chain: each depends on the one before it.
 | 1 | `float-eq-in-eq-fn` | tidy rule | nothing |
 | 2 | `clippy-fixtures` | test | nothing |
 | 3 | `doc-example-sync` | test | nothing |
-| 4 | `usize-alias` | dylint lint | the `strict-rust` chain (order only) |
+| 4 | `usize-alias` | dylint lint | `review-tag-ratchet` of `strict-rust` (order only) |
 | 5 | `recursion-cross-crate` | dylint lint | nothing |
 | 6 | `glossary` | document and tidy rule | nothing |
 | 7 | `tier-tag` | tidy rule | M0's reference tasks |
