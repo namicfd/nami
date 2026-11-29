@@ -6,7 +6,8 @@
 - Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,
   and the known gap "The ruleset that point 8 needs" and the Consequences that assume "approve
   the last push" is off), ADR-0022 (an additive PR "with no approval needed": it needs the
-  reviewer app's approval of its last push)
+  reviewer app's approval of its last push), ADR-0012 (point 1, the model mix: the merge
+  gate's reviewer runs a cheaper model, Decision 6)
 - Summary: `main` keeps "approve the last push", so every PR needs an approval of its head by
   someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted
   review (`review.yml`) when nothing blocks, and for the `bot/passes` PR once `ci` passed on
