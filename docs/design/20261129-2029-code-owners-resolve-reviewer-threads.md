@@ -37,6 +37,7 @@ pull request.
 2. **Not on the owner's own pull request.** A code owner's resolution does not count on a pull
    request that they opened, as GitHub never lets an author approve their own. The author is
    the account that GitHub reports as the pull request's author, matched without regard to case.
+   When the pull request's author cannot be read, no code owner's resolution counts.
 3. **The code owners come from the base branch.** They are the users that `.github/CODEOWNERS`
    on the base (`main`) names. A CODEOWNERS that only the PR's head changes grants nothing.
    A team entry (`@org/team`) names no one, because the gate does not ask GitHub who is in a
@@ -64,9 +65,9 @@ pull request.
 
 ## Consequences
 
-- This loosens a safeguard slightly. The safety argument: only a human whom CODEOWNERS names,
-  and whose approval already merges protected paths, can settle a finding, and only one that
-  the reviewer app raised. Point 2 keeps the author out, as GitHub keeps them from approving
+- This loosens a safeguard slightly. The safety argument: besides the reviewer app, only a human
+  whom the base's CODEOWNERS names, and whose approval already merges protected paths, can
+  settle a finding, and only one that the reviewer app raised. Point 2 keeps the author out, as GitHub keeps them from approving
   their own pull request; the accepted gap below is the one case where an owner whose approval
   GitHub refuses can still settle a finding. Agents never act with a human's credentials
   (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
@@ -77,10 +78,13 @@ pull request.
   is renamed or deleted, a new account can take the old login and would count as that owner.
   Take a renamed or deleted owner out of CODEOWNERS at once.
 - **A resolution holds across later pushes,** an owner's as the reviewer app's own already
-  does; an approval does not, as a push dismisses it. This is acceptable because the reviewer
-  app reviews every new head in full and raises anything new as a new thread, so a resolution
-  settles only the finding it was given on. A code owner who resolves a thread takes on that
-  finding, and the app does not check it again.
+  does; an approval does not, as a push dismisses it. This is acceptable because no head merges
+  without an approval of that head ("approve the last push"), and the reviewer app approves a
+  head only after reviewing its whole diff with every earlier thread fixed or settled; each
+  blocking finding of that review is a new thread. So a resolution settles only the thread it
+  was given on. A code owner who resolves a thread takes on that finding: the app does not open
+  that thread again or show it to its model, but a later review that finds the same problem
+  raises it as a new thread.
 - **Accepted gap: the owner as the last pusher.** "Approve the last push" (ADR-20261129-0635)
   also refuses the approval of a code owner who pushed the head of someone else's pull request.
   Point 2 covers only the author, so that owner's resolution still counts, and the reviewer app

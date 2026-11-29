@@ -304,14 +304,14 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
             may_be_author(by, resolvers) && !by.bot && resolvers.owners.is_owner(&by.login)
         }) {
             let why = if resolvers.author.is_some() {
-                "who opened this pull request; an owner's resolution does not count on their own \
+                " who opened this pull request; an owner's resolution does not count on their own \
                  pull request, as their approval would not"
             } else {
-                "but the pull request's author could not be read, so no owner's resolution counts"
+                ", but the pull request's author could not be read, so no owner's resolution counts"
             };
             let path = &thread.path;
             problems.push(format!(
-                "a review thread on {path} was resolved by {by}, a code owner {why} \
+                "a review thread on {path} was resolved by {by}, a code owner{why} \
                  (ADR-20261129-2029)"
             ));
         } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, resolvers)) {
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(verdict.findings.len(), 1, "{verdict:?}");
         let message = &verdict.findings[0].message;
         assert!(
-            message.contains("by owner, a code owner but the pull request's author could not"),
+            message.contains("by owner, a code owner, but the pull request's author could not"),
             "{verdict:?}"
         );
     }
