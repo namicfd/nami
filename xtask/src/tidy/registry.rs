@@ -511,13 +511,6 @@ pub const PLANNED: &[Planned] = &[
         "ADR-0005",
     ),
     planned(
-        "doc-example-sync",
-        "test",
-        "The code blocks in `docs/TIGER_STYLE.md` are compiled and linted, so the examples cannot \
-         drift from the rules.",
-        "ADR-0013",
-    ),
-    planned(
         "floor-activation-count",
         "test",
         "A floor or limiter that is part of a scheme counts its activations, and a reference \

@@ -1,0 +1,460 @@
+//! The code blocks of the style guide pass the same gate as the code (ADR-0013).
+//!
+//! An example that breaks the rule beside it teaches the opposite of the rule. Every fenced
+//! block in `docs/TIGER_STYLE.md` names its language, so that Rust cannot hide in a bare fence.
+//! Each `rust` block is one of three kinds, named after the language:
+//!
+//! - a complete example, with nothing after `rust`: it becomes a module of a scratch crate under
+//!   the root's lint tables, `clippy.toml` and `rustfmt.toml`. It must be formatted, compile
+//!   with no diagnostic from clippy, and pass tidy's source rules as a file of a nami crate;
+//! - `rust excerpt=<path>`: a copy of real code, which must equal consecutive lines of the file
+//!   at `<path>`. That file passes the gate as part of the tree;
+//! - `rust fragment`: a piece that cannot stand alone, such as a lone expression. It is skipped.
+//!
+//! A planted canary module proves that the diagnostics are read: it must report `missing_docs`.
+
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Output};
+use xtask::json::{self, Value};
+use xtask::tidy::{self, AssertionStats};
+
+/// The style guide, relative to the root.
+const STYLE_GUIDE: &str = "docs/TIGER_STYLE.md";
+
+/// The fence of a code block.
+const FENCE: &str = "```";
+
+/// The marker of a block that copies real code, followed by the file's path.
+const EXCERPT: &str = "excerpt=";
+
+/// The marker of a block that cannot stand alone.
+const FRAGMENT: &str = "fragment";
+
+/// Where tidy files the complete examples: a nami crate, so that the full style applies.
+const VIRTUAL_SOURCE: &str = "crates/style-guide-examples/src";
+
+/// The planted module, which must fire `missing_docs` and nothing else.
+const CANARY: &str = "canary";
+
+/// The text of the canary module.
+const CANARY_TEXT: &str = "pub fn undocumented() {}\n";
+
+/// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
+const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
+
+/// One fenced code block of a Markdown document.
+#[derive(Debug, PartialEq, Eq)]
+struct Block {
+    /// One-based line number of the opening fence. Line `n` of the block is `line + n`.
+    line: u32,
+    /// The info string after the opening fence, such as `rust` or `rust fragment`.
+    info: String,
+    /// The lines between the fences, without the fence's indentation.
+    text: String,
+}
+
+/// What a block's info string says about it.
+#[derive(Debug, PartialEq, Eq)]
+enum Kind<'a> {
+    /// A `rust` block that must pass the gate on its own.
+    Example,
+    /// A copy of the file at this path, relative to the root.
+    Excerpt(&'a str),
+    /// A piece of Rust that cannot stand alone.
+    Fragment,
+    /// A block in another language.
+    Other,
+}
+
+/// One diagnostic from clippy's JSON output, with its primary span.
+struct Diagnostic {
+    /// The lint or error code, if the diagnostic has one.
+    code: Option<String>,
+    file: String,
+    line: u32,
+    rendered: String,
+}
+
+/// A crate under the root's `target/`, removed on drop, also when an assertion fails first.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // A leftover directory below `target/` is harmless, so a failed removal is ignored.
+        let _removed = fs::remove_dir_all(&self.0);
+    }
+}
+
+// Goal: every code block of the style guide is formatted, compiles cleanly under the workspace
+// lints and passes tidy's source rules, or is an exact copy of the code it shows.
+#[test]
+fn every_code_block_passes_the_gate() {
+    let root = xtask::workspace_root();
+    let guide = read(&root.join(STYLE_GUIDE));
+    let blocks = blocks(&guide);
+    let mut problems = Vec::new();
+    let mut examples = Vec::new();
+    for block in &blocks {
+        match kind(block) {
+            Ok(Kind::Example) => examples.push(block),
+            Ok(Kind::Excerpt(path)) => problems.extend(excerpt_problem(&root, block, path)),
+            Ok(Kind::Fragment | Kind::Other) => {}
+            Err(problem) => problems.push(problem),
+        }
+    }
+    let excerpts = blocks.iter().filter(|block| matches!(kind(block), Ok(Kind::Excerpt(_))));
+    assert!(excerpts.count() > 0, "{STYLE_GUIDE} shows real code, so it has an excerpt block");
+    assert!(!examples.is_empty(), "{STYLE_GUIDE} has complete examples to compile");
+    problems.extend(tidy_problems(&examples));
+    problems.extend(compiler_problems(&root, &examples));
+    assert!(
+        problems.is_empty(),
+        "code blocks of {STYLE_GUIDE} fail the gate:\n{}",
+        problems.join("\n")
+    );
+}
+
+// Goal: blocks are read with the line of their fence, their info string and their text without
+// the indentation of a list item, and every kind of info string is told apart.
+#[test]
+fn blocks_are_read_with_their_lines_and_kinds() {
+    let text = "# Title\n\n```rust\nfn a() {}\n```\n\n- An item:\n\n  ```rust fragment\n  \
+                let x = 1;\n\n      nested();\n  ```\n\n```toml\n[a]\n```\n";
+    let found = blocks(text);
+    let expected = [
+        Block { line: 3, info: "rust".to_owned(), text: "fn a() {}\n".to_owned() },
+        Block {
+            line: 9,
+            info: "rust fragment".to_owned(),
+            text: "let x = 1;\n\n    nested();\n".to_owned(),
+        },
+        Block { line: 15, info: "toml".to_owned(), text: "[a]\n".to_owned() },
+    ];
+    assert_eq!(found, expected);
+    let kinds: Vec<Kind<'_>> = found.iter().map(|block| kind(block).expect("valid")).collect();
+    assert_eq!(kinds, [Kind::Example, Kind::Fragment, Kind::Other]);
+    let excerpt = block_with_info("rust excerpt=crates/kernels/src/update.rs");
+    assert_eq!(kind(&excerpt), Ok(Kind::Excerpt("crates/kernels/src/update.rs")));
+}
+
+// Goal: an info string that hides Rust from the gate, or names an unknown marker, is reported
+// with the forms to use instead.
+#[test]
+fn unknown_info_strings_are_reported() {
+    let rejected = ["", "rs", "rust,ignore", "Rust", "rust fragmnet", "rust excerpt=", "rust a b"];
+    for info in rejected {
+        let problem = kind(&block_with_info(info)).expect_err(info);
+        assert!(problem.starts_with("docs/TIGER_STYLE.md:7: "), "{info}: {problem}");
+        assert!(problem.contains("`rust fragment`"), "{info}: says what to write: {problem}");
+    }
+    assert_eq!(kind(&block_with_info("text")), Ok(Kind::Other), "other languages are allowed");
+}
+
+// Goal: an excerpt passes only when it equals consecutive whole lines of its file.
+#[test]
+fn excerpts_must_equal_their_source() {
+    let root = xtask::workspace_root();
+    let source = read(&root.join("crates/kernels/src/update.rs"));
+    let lines: Vec<&str> = source.lines().collect();
+    let function = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
+    let function = function.expect("update.rs defines update_pencil");
+    let copied =
+        lines.iter().skip(function).take(3).fold(String::new(), |text, line| text + line + "\n");
+    let mut block = block_with_info("rust excerpt=crates/kernels/src/update.rs");
+    block.text = copied;
+    assert_eq!(excerpt_problem(&root, &block, "crates/kernels/src/update.rs"), None);
+    block.text = block.text.replacen("assert_eq!", "assert!", 1);
+    let drifted = excerpt_problem(&root, &block, "crates/kernels/src/update.rs");
+    assert!(drifted.is_some_and(|problem| problem.contains("is not a copy")), "a changed line");
+    let missing = excerpt_problem(&root, &block, "crates/kernels/src/no_such_file.rs");
+    assert!(missing.is_some_and(|problem| problem.contains("cannot read")), "a missing file");
+    for unchecked in
+        ["xtask/fixtures/tidy/usize.fail.rs", "../outside.rs", "/etc/x.rs", "README.md"]
+    {
+        let problem = excerpt_problem(&root, &block, unchecked);
+        let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
+        assert!(says, "{unchecked} is not a file that the gate checks");
+    }
+}
+
+fn block_with_info(info: &str) -> Block {
+    Block { line: 7, info: info.to_owned(), text: "fn a() {}\n".to_owned() }
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
+/// The fenced code blocks of `text`, in order. A fence may be indented, as inside a list item;
+/// the block's lines lose that indentation.
+fn blocks(text: &str) -> Vec<Block> {
+    let mut found = Vec::new();
+    let mut open: Option<(Block, usize)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let number = u32::try_from(index + 1).expect("documents have < 2^32 lines");
+        let trimmed = line.trim_start();
+        let fence = trimmed.strip_prefix(FENCE);
+        open = match (open.take(), fence) {
+            (None, None) => None,
+            (None, Some(info)) => {
+                let block =
+                    Block { line: number, info: info.trim().to_owned(), text: String::new() };
+                Some((block, line.len() - trimmed.len()))
+            }
+            (Some((block, _indent)), Some(rest)) => {
+                assert!(rest.trim().is_empty(), "{STYLE_GUIDE}:{number}: a closing fence is bare");
+                found.push(block);
+                None
+            }
+            (Some((mut block, indent)), None) => {
+                block.text.push_str(dedent(line, indent, number));
+                block.text.push('\n');
+                Some((block, indent))
+            }
+        };
+    }
+    assert!(open.is_none(), "{STYLE_GUIDE}: the last code block is never closed");
+    found
+}
+
+/// `line` without the `indent` spaces of its fence. A blank line may be shorter.
+fn dedent(line: &str, indent: usize, number: u32) -> &str {
+    if line.trim().is_empty() {
+        return "";
+    }
+    let prefix = " ".repeat(indent);
+    let dedented = line.strip_prefix(prefix.as_str()).unwrap_or_else(|| {
+        panic!("{STYLE_GUIDE}:{number}: indent each line of a code block as far as its fence")
+    });
+    assert!(dedented.len() + indent == line.len(), "only the fence's indentation is removed");
+    dedented
+}
+
+/// What the info string of `block` makes it, or what is wrong with the info string.
+fn kind(block: &Block) -> Result<Kind<'_>, String> {
+    let mut words = block.info.split_whitespace();
+    let language = words.next().unwrap_or_default();
+    let markers: Vec<&str> = words.collect();
+    let advice = format!(
+        "{STYLE_GUIDE}:{}: code block info string `{}`: write `rust` for a complete example, \
+         `rust {EXCERPT}<path>` for a copy of real code, `rust {FRAGMENT}` for a piece that \
+         cannot stand alone, or another language's name",
+        block.line, block.info
+    );
+    let looks_like_rust = language == "rs" || language.to_lowercase().contains("rust");
+    if language.is_empty() || (looks_like_rust && language != "rust") {
+        return Err(advice);
+    }
+    if language != "rust" {
+        return Ok(Kind::Other);
+    }
+    match markers.as_slice() {
+        [] => Ok(Kind::Example),
+        [marker] if *marker == FRAGMENT => Ok(Kind::Fragment),
+        [marker] => match marker.strip_prefix(EXCERPT) {
+            Some(path) if !path.is_empty() => Ok(Kind::Excerpt(path)),
+            _ => Err(advice),
+        },
+        _ => Err(advice),
+    }
+}
+
+/// Why `block` is not a copy of consecutive whole lines of the file at `path`, if it is not.
+fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
+    let place = format!("{STYLE_GUIDE}:{}", block.line);
+    let relative = Path::new(path);
+    let is_inside = relative.components().all(|part| matches!(part, Component::Normal(_)));
+    let is_rust = relative.extension().is_some_and(|extension| extension == "rs");
+    if !is_inside || !is_rust || !tidy::is_walked(root, relative) {
+        return Some(format!(
+            "{place}: the excerpt's file {path} must be a `.rs` file below the root that the gate \
+             checks, so that the copy passes the gate too; name the file relative to the root"
+        ));
+    }
+    let source = match fs::read_to_string(root.join(path)) {
+        Ok(source) => source,
+        Err(error) => {
+            return Some(format!("{place}: cannot read the excerpt's file {path}: {error}"));
+        }
+    };
+    let wanted: Vec<&str> = block.text.lines().collect();
+    assert!(!wanted.is_empty(), "{place}: an excerpt holds code");
+    let lines: Vec<&str> = source.lines().collect();
+    let is_copy = lines.windows(wanted.len()).any(|window| window == wanted.as_slice());
+    (!is_copy).then(|| {
+        format!(
+            "{place}: this excerpt is not a copy of consecutive lines of {path}; copy the code \
+             again, or change the code first"
+        )
+    })
+}
+
+/// The module that holds the example whose fence is on line `line`.
+fn module_name(line: u32) -> String {
+    format!("line_{line}")
+}
+
+/// Tidy's source rules on each example, filed in a nami crate, and the assertion density of
+/// the examples together.
+fn tidy_problems(examples: &[&Block]) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut stats = AssertionStats::zero();
+    for block in examples {
+        let virtual_path =
+            Path::new(VIRTUAL_SOURCE).join(format!("{}.rs", module_name(block.line)));
+        let (violations, block_stats) = tidy::check_rust_source(&virtual_path, &block.text);
+        stats.add(block_stats);
+        for violation in violations {
+            let line = block.line + violation.line;
+            problems.push(format!(
+                "{STYLE_GUIDE}:{line}: error[{}]: {}",
+                violation.rule, violation.message
+            ));
+        }
+    }
+    if !stats.meets_density() {
+        problems.push(format!(
+            "{STYLE_GUIDE}: the examples hold {} assertions in {} functions; average at least two",
+            stats.assertions, stats.functions
+        ));
+    }
+    assert!(stats.functions > 0, "the examples hold a function, so the density means something");
+    problems
+}
+
+/// Formats and lints the examples in a scratch crate, and returns what fails. The canary must
+/// fire, so that a change in cargo's output cannot pass every example silently.
+fn compiler_problems(root: &Path, examples: &[&Block]) -> Vec<String> {
+    let scratch = Scratch(root.join("target").join(format!("style-guide-{}", std::process::id())));
+    write_crate(root, &scratch.0, examples);
+    let mut problems = Vec::new();
+    let format = cargo(&scratch.0, &["fmt", "--check"]);
+    if !format.status.success() {
+        let diff = String::from_utf8_lossy(&format.stdout);
+        problems.push(format!("{STYLE_GUIDE}: examples are not formatted (`cargo fmt`):\n{diff}"));
+    }
+    let clippy =
+        cargo(&scratch.0, &["clippy", "--locked", "--offline", "--quiet", "--message-format=json"]);
+    let stdout = String::from_utf8(clippy.stdout).expect("cargo writes UTF-8 JSON");
+    let diagnostics: Vec<Diagnostic> = stdout.lines().filter_map(diagnostic).collect();
+    let canary_file = format!("src/{CANARY}.rs");
+    let canary = diagnostics.iter().filter(|found| found.file == canary_file);
+    let canary_fired = canary.clone().any(|found| found.code.as_deref() == Some("missing_docs"));
+    assert!(
+        canary_fired,
+        "the canary must fire `missing_docs`; cargo said: {}{stdout}",
+        String::from_utf8_lossy(&clippy.stderr)
+    );
+    assert_eq!(canary.count(), 1, "the canary fires `missing_docs` and nothing else");
+    for found in diagnostics.iter().filter(|found| found.file != canary_file) {
+        let block = examples
+            .iter()
+            .find(|block| found.file == format!("src/{}.rs", module_name(block.line)));
+        let place = block.map_or_else(
+            || format!("the scratch crate's {}", found.file),
+            |block| format!("{STYLE_GUIDE}:{}", block.line + found.line),
+        );
+        problems.push(format!("{place}: {}", found.rendered));
+    }
+    if problems.is_empty() {
+        assert!(
+            clippy.status.success(),
+            "clippy failed: {}",
+            String::from_utf8_lossy(&clippy.stderr)
+        );
+    }
+    problems
+}
+
+/// Runs cargo in `directory` with `arguments`, outside the caller's `RUSTFLAGS`.
+fn cargo(directory: &Path, arguments: &[&str]) -> Output {
+    assert!(directory.join("Cargo.toml").is_file(), "cargo runs in the scratch crate");
+    assert!(!arguments.is_empty(), "cargo runs a subcommand");
+    Command::new("cargo")
+        .args(arguments)
+        .current_dir(directory)
+        .env("CARGO_TARGET_DIR", directory.join("target"))
+        .env_remove("RUSTFLAGS")
+        .output()
+        .expect("cargo runs")
+}
+
+/// Writes the scratch crate: a manifest with the root's lint tables, a lockfile for `--locked`,
+/// the root's `clippy.toml` and `rustfmt.toml`, and a library with one public module per example
+/// and the canary.
+fn write_crate(root: &Path, directory: &Path, examples: &[&Block]) {
+    let manifest = read(&root.join("Cargo.toml"));
+    if directory.exists() {
+        fs::remove_dir_all(directory).expect("a stale scratch crate is removable");
+    }
+    fs::create_dir_all(directory.join("src")).expect("target/ is writable");
+    let edition = section(&manifest, "[workspace.package]")
+        .into_iter()
+        .find_map(|line| line.strip_prefix("edition = "))
+        .expect("[workspace.package] sets the edition");
+    let lint_tables: Vec<String> = LINT_TABLES
+        .iter()
+        .map(|table| {
+            let lines = section(&manifest, &format!("[workspace.lints.{table}]"));
+            format!("\n[lints.{table}]\n{}\n", lines.join("\n"))
+        })
+        .collect();
+    let crate_manifest = format!(
+        "[package]\nname = \"style-guide-examples\"\nversion = \"0.0.0\"\nedition = {edition}\n\
+         publish = false\n\n# Not a member of the nami workspace.\n[workspace]\n{}",
+        lint_tables.concat()
+    );
+    let lockfile =
+        "version = 4\n\n[[package]]\nname = \"style-guide-examples\"\nversion = \"0.0.0\"\n";
+    let mut library = vec![format!(
+        "//! The code blocks of `{STYLE_GUIDE}`.\n\n/// A planted violation.\npub mod {CANARY};\n"
+    )];
+    let mut files = vec![(format!("src/{CANARY}.rs"), CANARY_TEXT.to_owned())];
+    for block in examples {
+        let name = module_name(block.line);
+        library
+            .push(format!("/// The block at `{STYLE_GUIDE}:{}`.\npub mod {name};\n", block.line));
+        files.push((format!("src/{name}.rs"), block.text.clone()));
+    }
+    files.push(("src/lib.rs".to_owned(), library.concat()));
+    files.push(("Cargo.toml".to_owned(), crate_manifest));
+    files.push(("Cargo.lock".to_owned(), lockfile.to_owned()));
+    for configuration in ["clippy.toml", "rustfmt.toml"] {
+        files.push((configuration.to_owned(), read(&root.join(configuration))));
+    }
+    for (relative, text) in files {
+        fs::write(directory.join(relative), text).expect("the scratch crate is writable");
+    }
+    assert!(directory.join("src/lib.rs").is_file(), "the scratch crate has its library");
+}
+
+/// The lines of the manifest section that `header` opens, up to the next section.
+fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
+    let mut lines = manifest.lines().skip_while(|line| line.trim() != header);
+    assert!(lines.next().is_some(), "Cargo.toml has no {header} section");
+    lines.take_while(|line| !line.starts_with('[')).collect()
+}
+
+/// The diagnostic in one line of cargo's JSON output, if the line holds one with a primary
+/// span. A summary such as "2 warnings emitted" has no span.
+fn diagnostic(output_line: &str) -> Option<Diagnostic> {
+    let value = json::parse(output_line).ok()?;
+    if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
+        return None;
+    }
+    let message = value.get("message")?;
+    let spans = message.get("spans")?.as_array()?;
+    let primary =
+        spans.iter().find(|span| span.get("is_primary").and_then(Value::as_bool) == Some(true))?;
+    let Value::Number(line_start) = primary.get("line_start")? else { return None };
+    let line = line_start.parse().ok()?;
+    let code = message.get("code").and_then(|code| code.get("code")).and_then(Value::as_str);
+    Some(Diagnostic {
+        code: code.map(str::to_owned),
+        file: primary.get("file_name")?.as_str()?.to_owned(),
+        line,
+        rendered: message.get("rendered")?.as_str()?.to_owned(),
+    })
+}
