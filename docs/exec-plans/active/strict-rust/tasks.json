@@ -610,7 +610,11 @@
         "way-out-messages"
       ],
       "owner_paths": [
-        ".github/workflows/ci.yml",
+        ".github/workflows/mutants.yml",
+        ".github/workflows/queue.yml",
+        "xtask/src/queue",
+        "xtask/src/queue.rs",
+        "docs/design",
         "xtask/tests/workflows.rs",
         "docs/operations",
         "docs/exec-plans/active/strict-rust/plan.md"
