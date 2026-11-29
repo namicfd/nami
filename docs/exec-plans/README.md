@@ -146,7 +146,7 @@ The issue names only jobs, steps, tidy rules and lints that `main` defines. Read
 A task's own PR sets its `passes` from `false` to `true`, in the same PR as the work (ADR-20261129-1827, which replaces ADR-0017's `bot/passes` PR). Before you set it, run `cargo xtask task test <id>`. `check-pr`, in the required `gate` job, lets a change to `passes` through only when all of these hold:
 
 - **Its own task only.** The PR's branch is `task/<id>` in this repository, and `<id>` is the only task whose `passes` the change sets. In a PR, the branch comes from the event; in the merge queue, GitHub is asked for the PR's head, and only when the entry sets `passes`. Each queue entry is judged on its own squashed commit.
-- **Its tests pass in this run.** `check-pr` runs the task's acceptance tests, as the base defines them, so that a branch cannot weaken its own, each by its exact name. A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
+- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review and mutation testing guard a weakened test. A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
 - **The task existed before.** A task that is new in the change starts with `passes` false.
 - **Never back to `false`.** No change sets a passing task's `passes` back to `false`, from any branch. The maintainer reopens a task in a PR merged with the admin bypass.
 
