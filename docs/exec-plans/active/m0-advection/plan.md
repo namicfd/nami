@@ -252,11 +252,11 @@ glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism
 
 `m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`, not for the whole plan: the
 maintainer put that plan first (2026-11-28), and #115 narrowed the wait on 2026-11-29, as that
-plan records. By then its lints, its code-shape rules and its guards against weakened tests
-have landed, so M0's code is written under them, and no later task of that plan owns a path of
-M0's code. The rules that land beside M0 fire on new code only for a real mistake, and their
-task fixes any such firing (that plan says why). `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs
-beside `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
+plan records. By then every rule of that plan that checks code in `crates/`, and its guards
+against weakened tests, have landed, so M0's code is written under them. Only three rules that
+check documents land beside M0, and no later task of that plan owns a path of M0's code.
+`claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
+`clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
 
 ## Tasks

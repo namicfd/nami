@@ -53,14 +53,13 @@ lints-ident-length ── escape-hatch-bans ── tidy-naming ── kernel-sha
 assertion-shape ─┬─ literal-and-cfg-forms ── comment-sentence ── same-type-params
                  ├─ float-minmax-ban ──┬─ miri
                  └─ test-integrity ────┘
-same-type-params ── test-cheat-lints ─────────────────────────────────┐
+same-type-params ── test-cheat-lints ── cross-ref ── repo-hygiene ── orphan-modules
+orphan-modules ── expect-cites-record (also after miri) ──────────────┐
 miri ─┬─ way-out-messages (also after claim-session-id) ─┬─ bare-metal-build ─┴─ rustdoc-gate
       └─ mutants-required ───────────────────────────────┘
 rustdoc-gate ─┬─ m0-scaffold (m0-advection): M0 runs beside the rest of this plan
-              └─ markdown-title ── cross-ref ── repo-hygiene ── orphan-modules
-                 orphan-modules ── expect-cites-record ── retag-style-guide
-                 retag-style-guide ── review-tag-ratchet ── usize-alias (guardrails)
-bare-metal-build ── determinism-hash (guardrails) ── determinism-matrix
+              └─ markdown-title ── retag-style-guide ── review-tag-ratchet
+review-tag-ratchet ── usize-alias (guardrails)
 ```
 
 - **Why most of it is one line.** 26 of the tasks share a path with each of the others: most of
@@ -79,32 +78,30 @@ bare-metal-build ── determinism-hash (guardrails) ── determinism-matrix
   depends on `miri`, the last task of this chain. Tasks all along the chain own paths in
   `crates/` (the lint fixes, `kernel-shape`, `rustdoc-gate`, `miri`), so no earlier task ends the
   overlap. The validator reports the overlapping `owner_paths` until #49 adds that dependency.
+  The rest of this bullet after its first sentence describes the order before #115.
 - **Narrowed on 2026-11-29** (#115). The maintainer's chief-of-staff session asked to check
   whether `m0-scaffold` has to wait for `miri` or only for the tasks whose rules touch `crates/`,
   with M0's code still written under the new rules wherever that matters. So `m0-scaffold` now
-  waits for every task that owns a path in `crates/` that M0 also edits, and for every rule
-  that shapes how new code is written: `rustfmt-nightly`, the lint tasks, `crate-header`,
+  waits for every task whose rule checks code in `crates/`, and for every task that owns a path
+  in `crates/` that M0 also edits: `rustfmt-nightly`, the lint tasks, `crate-header`,
   `escape-hatch-bans`, `tidy-naming`, `kernel-shape`, `assertion-shape`,
-  `literal-and-cfg-forms`, `comment-sentence`, `same-type-params`, `float-minmax-ban`, `miri`
-  and `rustdoc-gate`. It also waits for the guards against weakened tests and cheating, so that
-  M0's acceptance tests are held to them from the start (`test-integrity`, `test-cheat-lints`,
-  `way-out-messages`, `mutants-required`), and for `bare-metal-build`, which catches `std`
-  leaking into `base` and `kernels` as M0 fills them.
-- **Beside M0.** `markdown-title`, `retag-style-guide` and `review-tag-ratchet` check documents.
-  `cross-ref`, `repo-hygiene`, `orphan-modules` and `expect-cites-record` check all of the tree,
-  `crates/` included, but fire on new code only for a real mistake: a citation that does not
-  exist, a stray byte or file, an orphan module, an `#[expect]` without a record. Such a firing
-  in M0's code is a finding that the rule's task fixes, as for any firing the scan missed. If an
-  M0 task that is still open owns the file, the rule's PR waits for that task to merge, then
-  rebases and fixes it.
+  `literal-and-cfg-forms`, `comment-sentence`, `same-type-params`, `test-cheat-lints`,
+  `cross-ref`, `repo-hygiene`, `orphan-modules`, `expect-cites-record`, `float-minmax-ban`,
+  `miri` and `rustdoc-gate`. It also waits for the guards against weakened tests, so that M0's
+  acceptance tests are held to them from the start (`test-integrity`, `way-out-messages`,
+  `mutants-required`), and for `bare-metal-build`, which catches `std` leaking into `base` and
+  `kernels` as M0 fills them.
+- **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
+  check documents, and none of which owns a path of M0.
 - **Beside the line.** `float-minmax-ban`, `test-integrity`, `miri`, `way-out-messages`,
   `mutants-required` and `bare-metal-build` share no path with `literal-and-cfg-forms`,
-  `comment-sentence`, `same-type-params` or `test-cheat-lints`, so they run at the same time as
-  those.
+  `comment-sentence`, `same-type-params` or the rules after it, so they run at the same time as
+  those. `expect-cites-record` waits for `miri`: both own `crates/alloc-guard/src/lib.rs`.
   `claim-session-id` edits only `xtask/src/hook.rs` and `xtask/src/task.rs`, so it runs beside
   `clippy-fixtures`. `rustfmt-nightly` waits for it, because the reformat touches every file.
-- **Why before `usize-alias`.** The lints are cheap while `crates/` is small. The two dylint gaps
-  and the glossary cost the same whenever they land.
+- **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
+  first equation-system plan writes before them is a line that a lint task has to fix. The two
+  dylint gaps and the glossary cost the same whenever they land.
 
 The Approval column comes from a scan of the tree on 2026-11-28 for what each rule would report.
 "Ratchet" means the task's rule fires nowhere outside the rule paths and unowned files of
@@ -137,13 +134,13 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 21 | `way-out-messages` | hook, tidy output | owner |
 | 22 | `mutants-required` | CI | owner |
 | 23 | `test-cheat-lints` | dylint lints | ratchet |
-| 24 | `bare-metal-build` | CI | owner |
-| 25 | `rustdoc-gate` | CI, crate headers | owner |
-| 26 | `markdown-title` | tidy rule | ratchet |
-| 27 | `cross-ref` | tidy rule | owner (needs the tree as context) |
-| 28 | `repo-hygiene` | workspace rules | owner |
-| 29 | `orphan-modules` | workspace rule | owner |
-| 30 | `expect-cites-record` | workspace rule | owner |
+| 24 | `cross-ref` | tidy rule | owner (needs the tree as context) |
+| 25 | `repo-hygiene` | workspace rules | owner |
+| 26 | `orphan-modules` | workspace rule | owner |
+| 27 | `expect-cites-record` | workspace rule | owner |
+| 28 | `bare-metal-build` | CI | owner |
+| 29 | `rustdoc-gate` | CI, crate headers | owner |
+| 30 | `markdown-title` | tidy rule | ratchet |
 | 31 | `retag-style-guide` | style guide | owner |
 | 32 | `review-tag-ratchet` | tidy rule | ratchet |
 | 33 | `determinism-matrix` | CI (after `determinism-hash`) | owner |

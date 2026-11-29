@@ -404,7 +404,7 @@
       "id": "cross-ref",
       "title": "Tidy rule: every ADR, path, style-guide section, rule id and xtask command that a file cites exists",
       "depends_on": [
-        "markdown-title"
+        "test-cheat-lints"
       ],
       "owner_paths": [
         "xtask/src/tidy.rs",
@@ -464,7 +464,8 @@
       "id": "expect-cites-record",
       "title": "Tidy: every #[expect] reason cites an ADR or an issue that exists (ADR-0033)",
       "depends_on": [
-        "orphan-modules"
+        "orphan-modules",
+        "miri"
       ],
       "owner_paths": [
         "xtask/src/tidy.rs",
@@ -528,7 +529,7 @@
       "id": "retag-style-guide",
       "title": "Retag the style guide's rules that the strict-rust tidy rules and lints now check, in one owner-reviewed PR",
       "depends_on": [
-        "expect-cites-record"
+        "markdown-title"
       ],
       "owner_paths": [
         "docs/TIGER_STYLE.md",
@@ -626,7 +627,7 @@
       "id": "rustdoc-gate",
       "title": "just check runs rustdoc with warnings denied, and doctests must compile without warnings",
       "depends_on": [
-        "test-cheat-lints",
+        "expect-cites-record",
         "bare-metal-build"
       ],
       "owner_paths": [

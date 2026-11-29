@@ -43,8 +43,9 @@ The tasks form one chain: each depends on the one before it.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
-  the chain, and its CI tasks end at `bare-metal-build`, which `determinism-hash` waits for:
-  both edit `.github/workflows/ci.yml` and `xtask/tests/workflows.rs`.
+  the chain. Its last CI task, `rustdoc-gate`, comes before `determinism-hash` through M0
+  (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two never run at
+  once although both edit `.github/workflows/ci.yml` and `xtask/tests/workflows.rs`.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 
@@ -58,7 +59,7 @@ The tasks form one chain: each depends on the one before it.
 | 6 | `glossary` | document and tidy rule | nothing |
 | 7 | `tier-tag` | tidy rule | M0's reference tasks |
 | 8 | `alloc-after-init` | test | M0's time loop |
-| 9 | `determinism-hash` | CI job | M0's commands; `bare-metal-build` (order only) |
+| 9 | `determinism-hash` | CI job | M0's commands |
 | 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (M2) |
 
 `thresholds-file` and `reference-suite` moved to the plan `m0-advection`, narrowed to code in
