@@ -4,11 +4,11 @@
 
 Decisions made within the rules of [the policy ADRs](../design/README.md): numerics, data layout, architecture and interfaces. They merge like any change, once the AI review is clean. A technical ADR never amends or supersedes a policy ADR; a decision that has to is a policy ADR.
 
-The process is defined in ADR-0000, amended by ADR-20261128-1856 and ADR-20261129-0742. Accepted ADRs are not edited; a new ADR supersedes them. The exceptions are the status line, links, and a mechanical change that is applied to every ADR and recorded in the ADR that makes it (ADR-0015, ADR-20261128-1856). Agents may propose ADRs.
+The process is defined in ADR-0000, amended by ADR-20261128-1856, ADR-20261129-0742 and ADR-20261129-1613. Every ADR on `main` is in force: its pull request was the proposal, and the merge was the decision. An ADR on `main` is not edited; a new ADR amends or supersedes it. The exceptions are a `- Status: Superseded by ADR-…` line, links, and a mechanical change that is applied to every ADR and recorded in the ADR that makes it (ADR-0015, ADR-20261128-1856, ADR-20261129-1613).
 
-**A new ADR** starts with `cargo xtask adr new --policy <slug>` or `cargo xtask adr new --technical <slug>`. Its ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their numbers. Each row below comes from one ADR: its title, its `- Status:` line and its `- Summary:` line. An ADR that changes another says so in a `- Amends: ADR-…` line, which fills the other's Amended by column. After changing any of these, run `cargo xtask adr index --write`.
+**A new ADR** starts with `cargo xtask adr new --policy <slug>` or `cargo xtask adr new --technical <slug>`. Its ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their numbers. Each row below comes from one ADR: its title, its `- Summary:` line, and the successors that its `- Status: Superseded by ADR-…` line names, if it has one. An ADR that changes another says so in a `- Amends: ADR-…` line, which fills the other's Amended by column. After changing any of these, run `cargo xtask adr index --write`.
 
-| ADR | Title | Status | Amended by | Summary |
+| ADR | Title | Superseded by | Amended by | Summary |
 | --- | --- | --- | --- | --- |
 
 Research behind these decisions: [the report](../research/ai-agent-swarm-repo-readiness.md) and [its source notes](../research/ai-agent-swarm-repo-readiness-notes/).

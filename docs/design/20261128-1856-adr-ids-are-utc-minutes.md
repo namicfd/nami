@@ -1,6 +1,5 @@
 # ADR-20261128-1856: ADR IDs are UTC minutes, and the index is generated
 
-- Status: Proposed
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0000 (points 1, 3 and 6, and its enforcement), ADR-0014 (point 3: a second

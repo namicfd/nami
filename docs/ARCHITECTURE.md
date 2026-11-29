@@ -3,7 +3,7 @@
 > Status: **all seven topics discussed** between the maintainer and an agent (2026-11-26), and
 > agreed except where the table says otherwise. Each section says whether it is agreed, proposed
 > or open. The decisions themselves are
-> ADRs in `docs/design/`, status Proposed until the maintainer accepts them. Where this file and an
+> ADRs in `docs/design/`, in force since they merged (ADR-20261129-1613). Where this file and an
 > ADR disagree, the ADR wins.
 
 | § | Topic | State | ADR |

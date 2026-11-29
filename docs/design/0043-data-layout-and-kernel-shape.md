@@ -1,6 +1,5 @@
 # ADR-0043: Data layout and kernel shape
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0003 (pencils become row stencils; `[f64; NVAR]` becomes named

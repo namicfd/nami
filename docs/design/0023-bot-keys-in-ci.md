@@ -1,6 +1,5 @@
 # ADR-0023: Bot keys in CI
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends: ADR-0021, points 2 and 6

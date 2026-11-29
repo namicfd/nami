@@ -40,7 +40,7 @@ If the PR does pass those checks, the checks are not where the risk is.
    - thresholds or reference data;
    - the expect budget, or a test's expected values.
 
-   For each such change, ask whether it makes a check weaker, narrower or easier to pass. If it does, the change needs a `Proposed` ADR and an explanation in the PR description. Without both, it is blocking. A test edited to match new output, a loosened tolerance or an added clamp is blocking unless the PR proves the old value was wrong.
+   For each such change, ask whether it makes a check weaker, narrower or easier to pass. If it does, the change needs a new policy ADR in the PR (the PR is its proposal, ADR-20261129-1613) and an explanation in the PR description. Without both, it is blocking. A test edited to match new output, a loosened tolerance or an added clamp is blocking unless the PR proves the old value was wrong.
 2. **Assertions that guard nothing.** Look for:
    - tautologies;
    - assertions that restate the line above;

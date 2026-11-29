@@ -1,6 +1,5 @@
 # ADR-0002: Integer width and typed indices
 
-- Status: Accepted
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: Use `u32` newtypes (`CellIndex`, …). `usize` is allowed only in `base::index`.

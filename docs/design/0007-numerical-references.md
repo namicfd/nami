@@ -1,6 +1,5 @@
 # ADR-0007: Numerical references
 
-- Status: Accepted
 - Date: 2026-11-24
 - Deciders: maintainer
 - Summary: References live in a code-owned crate, land before the feature, and are anchored to Toro, SymPy and PyClaw. Thresholds are human-owned.

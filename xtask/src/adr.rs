@@ -188,7 +188,6 @@ fn template(id: AdrId, stamp: Stamp, slug: &str) -> String {
     }
     let text = format!(
         "# ADR-{id}: {title}\n\n\
-         - Status: Proposed\n\
          - Date: {date}\n\
          - Deciders: maintainer\n\
          - Summary: {summary}\n\n\
@@ -222,8 +221,8 @@ fn write_index(root: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The workspace rules about ADRs that do not compare the tree with this binary: `adr-id`,
-/// `adr-kind`, `adr-reference` and `adr-summary`. The index rule, `adr-index-doc`, is
-/// [`index::check`].
+/// `adr-in-force`, `adr-kind`, `adr-reference` and `adr-summary`. The index rule,
+/// `adr-index-doc`, is [`index::check`].
 ///
 /// # Errors
 ///
@@ -235,6 +234,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     violations.extend(rules::check_references(root, &ids)?);
     violations.extend(index::check_summaries(&entries));
     violations.extend(rules::check_kinds(&entries));
+    violations.extend(rules::check_in_force(&entries));
     Ok(violations)
 }
 
@@ -256,16 +256,17 @@ mod tests {
     fn new_adrs_take_a_free_minute() {
         let scratch = Scratch::new("adr-new");
         scratch.write("docs/design/README.md", "");
-        // The indexes' preamble cites these three, and the first new ADR below.
-        for (number, name) in [("0000", "records"), ("0015", "names"), ("20261129-0742", "k")] {
-            let text = format!("# ADR-{number}: T\n\n- Status: Accepted\n- Summary: S.\n");
+        // The indexes' preamble cites these four, and the first new ADR below.
+        let cited = [("0000", "records"), ("0015", "names"), ("20261129-0742", "k")];
+        for (number, name) in cited.into_iter().chain([("20261129-1613", "in-force")]) {
+            let text = format!("# ADR-{number}: T\n\n- Summary: S.\n");
             scratch.write(&format!("docs/design/{number}-{name}.md"), &text);
         }
         let first = new_adr(scratch.root(), Kind::Policy, "first-rule", stamp(18, 56)).unwrap();
         assert_eq!(first.to_string_lossy(), "docs/design/20261128-1856-first-rule.md");
         let text = fs::read_to_string(scratch.root().join(&first)).unwrap();
-        assert!(text.starts_with("# ADR-20261128-1856: First rule\n\n- Status: Proposed\n"));
-        assert!(text.contains("- Date: 2026-11-28\n"), "{text}");
+        assert!(text.starts_with("# ADR-20261128-1856: First rule\n\n- Date: 2026-11-28\n"));
+        assert!(!text.contains("Status:"), "an ADR on main is in force: {text}");
         let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(18, 56)).unwrap();
         assert_eq!(second.to_string_lossy(), "docs/decisions/20261128-1857-second.md");
         let entries = index::entries(scratch.root()).unwrap();

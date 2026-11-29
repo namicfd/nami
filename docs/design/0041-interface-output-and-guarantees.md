@@ -1,6 +1,5 @@
 # ADR-0041: Interface, output and determinism guarantees
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0001 (a numpy-only output reader in `tools/`, a Python tool besides

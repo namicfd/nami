@@ -1,6 +1,5 @@
 # ADR-0018: One rule registry, enforcement tags that tidy checks, and the gaps they exposed
 
-- Status: Proposed
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0001, ADR-0002, ADR-0004, ADR-0005, ADR-0006

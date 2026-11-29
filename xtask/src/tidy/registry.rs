@@ -65,6 +65,18 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261128-1856",
     },
     Rule {
+        id: "adr-in-force",
+        kind: RuleKind::Workspace,
+        summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
+                  Superseded by ADR-<id>`, once, in its header.",
+        detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
+                 below it, and reports any other status, a second status line, one below the \
+                 header, and a successor without an ID. An indented status line, another \
+                 bullet (`*`, `+`) or emphasis (`- **Status:**`), and a status named in prose \
+                 are not read.",
+        reference: "ADR-20261129-1613",
+    },
+    Rule {
         id: "adr-index",
         kind: RuleKind::Source,
         summary: "Every ADR is listed in the `README.md` of its directory.",
@@ -122,8 +134,9 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "adr-status",
         kind: RuleKind::Source,
-        summary: "Every ADR has a valid status line.",
-        detail: "",
+        summary: "An ADR's status line, if it has one, is well formed.",
+        detail: "An ADR needs none. Which status the tree allows is the workspace rule \
+                 `adr-in-force`.",
         reference: "ADR-0000",
     },
     Rule {

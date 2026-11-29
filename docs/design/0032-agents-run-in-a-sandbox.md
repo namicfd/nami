@@ -1,6 +1,5 @@
 # ADR-0032: Agents run in a sandbox
 
-- Status: Proposed
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0010

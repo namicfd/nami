@@ -1,6 +1,5 @@
 # ADR-0020: Guardrails that grow: learnings, the pull-request record and the base gate
 
-- Status: Proposed
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0008, ADR-0015

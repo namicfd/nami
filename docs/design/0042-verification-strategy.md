@@ -1,6 +1,5 @@
 # ADR-0042: Verification strategy
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0007 (thresholds as Rust constants; Athena++ as a second source of

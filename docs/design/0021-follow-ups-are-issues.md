@@ -1,6 +1,5 @@
 # ADR-0021: Follow-ups are GitHub issues, claimed like tasks
 
-- Status: Proposed (point 6 Accepted, 2026-11-26, by the maintainer)
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0011, ADR-0020

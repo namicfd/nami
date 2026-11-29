@@ -50,7 +50,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `crates/base` | Typed indices (`CellIndex`, `CellCount`) and field views. The only place `usize` is allowed. `no_std`. |
 | `crates/kernels` | Numerical kernels. `no_std` without `alloc`. `math` is the single entry point for `libm`; `reduce` holds the deterministic sums; `update` is the template to copy for a new kernel. |
 | `crates/solver` | Control plane: `Solver::init` (all allocation), the time loop, boundaries, I/O. |
-| `crates/alloc-guard` | Test-only counting allocator: `assert_no_allocations` around everything after init. The only crate with `unsafe` (ADR-0014). |
+| `crates/alloc-guard` | Test-only counting allocator: `assert_no_allocations` around everything after init. The only crate with `unsafe` (ADR-0014) until M7's `fabric` (ADR-0040). |
 | `crates/reference` | Numerical references: exact solutions, manufactured solutions, convergence harness. **Protected.** |
 | `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and `agent-token.sh`, which makes git and gh act as the `nami-agent[bot]` GitHub App. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
@@ -98,8 +98,9 @@ reference says where the reason is written down.
    `Box<[T]>`, not `Vec<T>`. (ADR-0003)
 3. **Indices and counts are `u32` newtypes.** `usize` only inside `base::index`. No `as`
    casts. (ADR-0002)
-4. **Kernels never index slices directly.** Use `array_windows`/`chunks_exact`, `[f64; NVAR]`
-   states, or `field[CellIndex]`. (ADR-0003)
+4. **Kernels never index slices directly.** Use row stencils, named state structs, or
+   `field[CellIndex]`. (ADR-0003, ADR-0043) Code written before ADR-0043's layout uses
+   `array_windows`/`chunks_exact` and `[f64; NVAR]` states.
 5. **Assert arguments, results and invariants.** Average at least 2 assertions per function, every
    assertion with a message. `debug_assert!` is only for per-cell checks inside `kernels`.
    (ADR-0004)
@@ -108,14 +109,17 @@ reference says where the reason is written down.
    - math functions only through `kernels::math`;
    - no `algebraic_*`;
    - `mul_add` only where written explicitly;
-   - sums through `sum_fixed`/`sum_compensated`;
+   - sums through `sum_fixed`/`sum_compensated`, and conservation totals across blocks and
+     ranks through an exact accumulator (ADR-0039);
    - no `HashMap` iteration;
    - NaN is always a bug.
 
    (ADR-0005)
 8. **Updates are in conservative flux-difference form. No silent floors or clamps.**
    (`TIGER_STYLE.md`, Numerical code)
-9. **The only runtime dependency is `libm`. Never add a crate.** (ADR-0001)
+9. **The only runtime dependency is `libm`. Never add a crate.** (ADR-0001) The one exception
+   is the system library `libibverbs`, behind the off-by-default feature `infiniband` of the
+   `fabric` crate, built in M7 (ADR-0040).
 10. **Operating errors are `Result`s; programmer errors are assertions.** No `unwrap()`. Numerical
     configuration is always spelled out in full, with no `Default`. (`TIGER_STYLE.md`)
 11. **No unfinished-work markers in code.** Record unfinished work as a task. (tidy)
@@ -129,9 +133,10 @@ reference says where the reason is written down.
   the output, and never clamp a value to make a test pass.
 - **If a rule is wrong for your case, change it openly. Never work around it.**
   - Change the check or configuration in the same PR.
-  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) with status `Proposed` that
-    explains why.
-  - Say so under `Rule changes` in the PR description. A human decides at review.
+  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) that explains why. The PR is the
+    proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR
+    on `main` is in force (ADR-20261129-1613).
+  - Say so under `Rule changes` in the PR description.
 
 ## When a check is missing
 

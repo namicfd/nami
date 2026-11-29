@@ -1,6 +1,5 @@
 # ADR-0040: A binding crate for InfiniBand
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0001 (a system library besides `libm`) and ADR-0014 points 2 to 4

@@ -1,7 +1,8 @@
 //! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742): every
 //! file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
 //! `ADR-` reference in the repository names an ADR of either kind that exists
-//! (`adr-reference`), and no technical ADR amends or supersedes a policy ADR (`adr-kind`).
+//! (`adr-reference`), no technical ADR amends or supersedes a policy ADR (`adr-kind`), and no
+//! ADR has a status but `Superseded by` (`adr-in-force`, ADR-20261129-1613).
 
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
@@ -93,6 +94,56 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     }
     assert!(violations.iter().all(|v| v.rule == "adr-kind"), "only this rule is reported");
     violations
+}
+
+/// The rule `adr-in-force`: an ADR has at most one status line, anywhere in the file and in any
+/// case, and that one is `- Status: Superseded by ADR-<id>` in the header, naming an ADR. The
+/// pull request is the proposal and its merge the decision, so an ADR on `main` is in force,
+/// and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613). `adr-kind` and the
+/// index read the header's status alone, so a status anywhere else is reported too.
+#[must_use]
+pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for entry in entries {
+        for (position, (number, line)) in entry.status_lines.iter().enumerate() {
+            let Some(problem) = in_force_problem(entry, position, line) else {
+                continue;
+            };
+            let message = format!(
+                "`{line}`: {problem}; the only status is `- Status: Superseded by ADR-<id>`, \
+                 once in the header, written when a later ADR supersedes this one \
+                 (ADR-20261129-1613)"
+            );
+            violations.push(Violation::new(&entry.path(), *number, "adr-in-force", message));
+        }
+    }
+    let lines: usize = entries.iter().map(|entry| entry.status_lines.len()).sum();
+    assert!(violations.len() <= lines, "at most one violation per status line");
+    violations
+}
+
+/// What is wrong with `line`, the status line at `position` among `entry`'s, if anything.
+fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'static str> {
+    const SUPERSEDED: &str = "- Status: Superseded by ADR-";
+    let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
+    let in_header = line
+        .strip_prefix("- Status: ")
+        .is_some_and(|value| !value.trim().is_empty() && entry.status.starts_with(value.trim()));
+    let problem = if !line.starts_with(SUPERSEDED) {
+        "an ADR on `main` is in force, because its pull request is the proposal and the merge \
+         decides it. Delete the line"
+    } else if position > 0 {
+        "an ADR has one status line at most. Delete this one"
+    } else if !in_header {
+        "a status line below the header is not read by `adr-kind` or the index. Move it into \
+         the header"
+    } else if !named {
+        "it names no ADR. Write the successor's ID"
+    } else {
+        return None;
+    };
+    assert!(position < entry.status_lines.len(), "the position is one of the entry's lines");
+    Some(problem)
 }
 
 /// The violation of `adr-kind` for the technical ADR `entry`, which does `what` to a policy ADR.
@@ -198,7 +249,7 @@ fn is_reference_source(file: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_file_names, check_kinds, check_references, references_in};
+    use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
     use crate::adr::id::AdrId;
     use crate::adr::index::entry_of;
@@ -235,18 +286,18 @@ mod tests {
             entry_of(AdrId::Legacy(number), kind, &format!("{number:04}-x.md"), &text)
         };
         let clean = [
-            adr(1, Kind::Policy, "- Status: Accepted\n- Amends: ADR-0035"),
+            adr(1, Kind::Policy, "- Amends: ADR-0035"),
             adr(2, Kind::Policy, "- Status: Superseded by ADR-0003"),
-            adr(3, Kind::Policy, "- Status: Accepted"),
-            adr(35, Kind::Technical, "- Status: Proposed\n- Amends: ADR-0036 (see ADR-0001)"),
+            adr(3, Kind::Policy, "- Date: 2026-11-29"),
+            adr(35, Kind::Technical, "- Amends: ADR-0036 (see ADR-0001)"),
             adr(36, Kind::Technical, "- Status: Superseded by ADR-0035"),
         ];
         assert_eq!(check_kinds(&clean), Vec::new());
         let misfiled = [
             adr(1, Kind::Policy, "- Status: Superseded by ADR-0037"),
-            adr(2, Kind::Policy, "- Status: Accepted"),
-            adr(36, Kind::Technical, "- Status: Proposed\n- Amends, once accepted: ADR-0002 (a)"),
-            adr(37, Kind::Technical, "- Status: Proposed"),
+            adr(2, Kind::Policy, "- Date: 2026-11-29"),
+            adr(36, Kind::Technical, "- Amends, once accepted: ADR-0002 (a)"),
+            adr(37, Kind::Technical, "- Date: 2026-11-29"),
         ];
         let violations = check_kinds(&misfiled);
         let found: Vec<(String, &str)> =
@@ -260,6 +311,66 @@ mod tests {
             "{}",
             violations[1]
         );
+    }
+
+    // Goal: where `adr-kind` and the index cannot see a `Superseded by` line, `adr-in-force`
+    // reports it: below the header, or as a second status line. Either could name a technical
+    // ADR, here ADR-0035, that would then supersede a policy ADR unseen; the rule does not read
+    // the kind, so policy ADRs alone show it. A successor without an ID is reported too.
+    #[test]
+    fn hidden_successors_are_reported() {
+        let adr = |number: u32, header: &str, body: &str| {
+            let text = format!("# ADR-{number:04}: T\n\n{header}- Summary: S.\n\n## A\n{body}");
+            entry_of(AdrId::Legacy(number), Kind::Policy, &format!("{number:04}-x.md"), &text)
+        };
+        let superseded = "- Status: Superseded by ADR-0035\n";
+        let entries = [
+            adr(1, superseded, ""),
+            adr(2, "", superseded),
+            adr(3, &format!("- Status: Superseded by ADR-0001\n{superseded}"), ""),
+            adr(4, "- Status: Superseded by ADR-\n", ""),
+        ];
+        let violations = check_in_force(&entries);
+        let found: Vec<(String, u32)> =
+            violations.iter().map(|v| (v.path.display().to_string(), v.line)).collect();
+        let expected = [("0002", 6), ("0003", 4), ("0004", 3)];
+        assert_eq!(found, expected.map(|(id, line)| (format!("docs/design/{id}-x.md"), line)));
+        assert!(violations[0].message.contains("below the header"), "{}", violations[0]);
+        assert!(violations[1].message.contains("one status line at most"), "{}", violations[1]);
+        assert!(violations[2].message.contains("names no ADR"), "{}", violations[2]);
+    }
+
+    // Goal: an ADR without a status line, or superseded, of either kind, passes; every other
+    // status line is reported at its line, with the fix: `Proposed`, `Accepted`, a second line
+    // after `Superseded by`, one below the header, and one in another case.
+    #[test]
+    fn adrs_on_main_are_in_force() {
+        let adr = |number: u32, kind: Kind, status: &str| {
+            let text = format!("# ADR-{number:04}: T\n\n{status}- Summary: S.\n\n## Context\n");
+            entry_of(AdrId::Legacy(number), kind, &format!("{number:04}-x.md"), &text)
+        };
+        let entries = [
+            adr(1, Kind::Policy, ""),
+            adr(2, Kind::Policy, "- Status: Superseded by ADR-0001\n"),
+            adr(3, Kind::Policy, "- Status: Proposed\n"),
+            adr(4, Kind::Policy, "- Status: Superseded by ADR-0001\n- Status: Accepted\n"),
+            adr(5, Kind::Policy, "- Summary: T.\n\n## Context\n\n- Status: Accepted\n"),
+            adr(35, Kind::Technical, "- status: Accepted (2026-11-28)\n"),
+            adr(36, Kind::Technical, "- Status: Superseded by ADR-0035\n"),
+        ];
+        let violations = check_in_force(&entries);
+        let found: Vec<(String, u32)> =
+            violations.iter().map(|v| (v.path.display().to_string(), v.line)).collect();
+        let expected = [
+            ("docs/design/0003-x.md", 3),
+            ("docs/design/0004-x.md", 4),
+            ("docs/design/0005-x.md", 7),
+            ("docs/decisions/0035-x.md", 3),
+        ];
+        assert_eq!(found, expected.map(|(path, line)| (path.to_owned(), line)));
+        assert!(violations.iter().all(|v| v.rule == "adr-in-force"), "{violations:?}");
+        assert!(violations[0].message.contains("`- Status: Proposed`"), "{}", violations[0]);
+        assert!(violations[3].message.contains("Delete the line"), "{}", violations[3]);
     }
 
     // Goal: the index and well-formed names pass; a name without an ID, a number that no ADR had,
