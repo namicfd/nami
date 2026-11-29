@@ -237,10 +237,19 @@ The authoritative list is `.github/CODEOWNERS`.
   - `just check-full` passes;
   - the task's acceptance tests pass;
   - no new `#[expect]` without a real reason;
-  - the AI review has approved the PR's head. It runs by itself in CI after `ci` passes
-    (`.github/workflows/review.yml`, #59) and posts as `nami-reviewer[bot]`: an approval when
-    nothing blocks, otherwise a thread per blocking finding. Every PR needs that approval or a
-    code owner's to merge, because `main`'s ruleset asks for an approval of the last push.
+  - the AI review has approved the PR's head. **Review once, at the end:** the CI review costs
+    API money on every push to a PR that is ready for review, and the local one does not.
+    1. Open the PR as a draft: `gh pr create --draft`.
+    2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
+       a fresh session, never the one that wrote the PR, fix, push, and re-review.
+    3. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
+       after `ci` passes (`.github/workflows/review.yml`, #59), posting as
+       `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
+       finding. It also runs on every later push while the PR is ready, so push once more only
+       to fix what it found.
+
+    Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
+    an approval of the last push.
     - Fix each finding and push, or reply on the thread with why it is wrong. Each push
       dismisses the approval and is reviewed again. That run reads the replies by
       `nami-agent[bot]` and the code owners (nobody else's), and resolves

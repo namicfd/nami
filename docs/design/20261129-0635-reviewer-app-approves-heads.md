@@ -6,7 +6,8 @@
 - Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,
   and the known gap "The ruleset that point 8 needs" and the Consequences that assume "approve
   the last push" is off), ADR-0022 (an additive PR "with no approval needed": it needs the
-  reviewer app's approval of its last push)
+  reviewer app's approval of its last push), ADR-0012 (point 2, the model mix: the merge
+  gate's reviewer runs a cheaper model, Decision 6)
 - Summary: `main` keeps "approve the last push", so every PR needs an approval of its head by
   someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted
   review (`review.yml`) when nothing blocks, and for the `bot/passes` PR once `ci` passed on
@@ -48,8 +49,13 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
    - files under `crates/` or `tools/` changed and `numerics-verifier` did not run;
    - a blocking finding cannot be placed on any line of the diff.
 
-   The module docs of `cargo xtask review` (`xtask/src/review.rs`) are the full list. The local
-   `/review-pr` skill is the fallback, and its review approves nothing.
+   The module docs of `cargo xtask review` (`xtask/src/review.rs`) are the full list.
+
+   **The order: the local review first, the CI review once, at the end.** A PR is opened as a
+   draft and reviewed with the local `/review-pr` skill until it has no blocking finding, then
+   marked ready. The CI review skips drafts, and runs when the PR is marked ready and on every
+   later push while it stays ready. The local review runs on the subscription, the CI review on
+   API money (AGENTS.md, "Done means"). The local review approves nothing.
 3. **This replaces ADR-0017, point 8.** The `bot/passes` PR needs the reviewer app's
    approval. The app gives it without a model run, once `ci` passed on the head, after checking
    the PR's shape again: open, by `nami-ci[bot]`, from `bot/passes` in this repository. That
@@ -67,6 +73,19 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
    the environment `nami-reviewer`, which only `main` may use, in a job that runs no PR code
    (ADR-0023). The model job signs in to Anthropic through workload identity federation, whose
    rule accepts only the OIDC token of `review.yml` on `main`.
+6. **The CI review runs Claude Haiku 5.5 at xhigh effort, for the lead and both reviewers**
+   (the maintainer's decision of 2026-11-29: a review budget of about 200 USD a month). Opus
+   5.5 at high cost 0.61 to 1.23 USD a run. The choice rests on replays of the CI review, with
+   the same inputs, on two past heads whose real blocking findings are known:
+   - #101 at 88b19f3: "the output-bits gate has no mechanism";
+   - #103 at 1f0d813: "ADR-0023 still records the narrower token".
+
+   Haiku at xhigh caught them in all 4 runs, 2 per PR, at 0.06 to 0.30 USD. Opus at high
+   caught both, in CI. Haiku at high caught 5 of 6. Sonnet 5.5 at high caught 0 of 2, but only
+   in runs whose subagents ran in the background (Evidence), so that row is confounded. **This
+   can loosen the gate**: two non-numerical PRs are a small sample, and no numerical PR was
+   replayed. The maintainer decides it. Revisit it on the first PR whose `numerics-verifier`
+   runs: replay that review on Opus and on Haiku, and compare.
 
 ## Enforcement
 
@@ -93,6 +112,15 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 - When the model API or the sign-in fails, the review gives no verdict, and the PR waits for
   a re-run or for the code owner.
 - **Known gaps:**
+  - **The local review is not checked.** Nothing checks that a PR was a draft and passed the
+    local review before it was marked ready. A PR opened ready gets the CI review only.
+  - **The model** (Decision 6). Haiku 5.5 was replayed on two non-numerical PRs only, one
+    known finding each, so the sample cannot tell xhigh from high, nor show that Haiku blocks
+    every head it should. #113 replays the first numerical review on both models.
+  - **The shipped settings were not replayed together.** No replay set
+    `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS`, and nothing checks that Claude Code reads the
+    three variables that `review.yml` adds. A misspelt one is ignored silently. The model job's
+    log prints each run's subagent counts, so the first CI review on Haiku shows them.
   - **Output bits** (Decision 1). No mechanism makes a PR that changes output bits wait for a
     human until #102 lands, with the `determinism-hash` task and before any M0 task after
     `m0-cli` that changes solver output. Until then the sampled audits of ADR-0008 are the
@@ -127,3 +155,24 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
   - Run 46238158246 could not resolve the app's own thread while its token had only pull
     requests write, which #103 fixed.
   - Run 46241603790 resolved the thread and approved the head.
+- **The replays behind Decision 6** (2026-11-29, PR #109). Each Sonnet and Haiku row ran the
+  CI review locally; the Opus row is the CI's own runs, whose subagents also ran in the
+  background:
+  - the same inputs: `cargo xtask review context` on the PR's head, from `main`'s checkout;
+  - the description as it was at that head, and no threads;
+  - the same `claude -p` flags as `review.yml`, with only `--model` and `--effort` varied.
+
+  Costs are Claude Code's `total_cost_usd`, at list price.
+
+  | Model, effort | #101 at 88b19f3 caught | #103 at 1f0d813 caught | USD per run |
+  |---|---|---|---|
+  | Opus 5.5, high (the CI runs) | 1 of 1 | 1 of 1 | 0.61 to 1.23 |
+  | Sonnet 5.5, high | 0 of 1 | 0 of 1 | 0.24 to 0.38 |
+  | Haiku 5.5, high | 2 of 3 | 3 of 3 | 0.03 to 0.09 |
+  | Haiku 5.5, xhigh | 2 of 2 | 2 of 2 | 0.06 to 0.30 |
+
+  The Sonnet runs, and the first Haiku run on each PR, let subagents run in the background,
+  and their leads answered before the reviewer had reported. The other runs had
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` and `CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION`, as
+  `review.yml` now sets, and no subagent ran in the background.
+  `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS` was not set in any replay.

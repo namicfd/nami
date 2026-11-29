@@ -19,7 +19,8 @@ whatever it says.
 
 Start `tigerstyle-reviewer` always. Start `numerics-verifier` when any file under `crates/`,
 reference data or `tools/` changed; otherwise skip it. Start both in the same message, so they
-run concurrently. Give each one:
+run concurrently, and wait for every reviewer's report before you answer: answer once, at the
+end. Give each one:
 
 - the tree's path, and the paths of `pr.md` and `diff.patch`;
 - the task's section and `owner_paths`, when `pr.md` names a task;
