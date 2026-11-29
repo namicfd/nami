@@ -74,11 +74,7 @@ review-tag-ratchet ── usize-alias (guardrails)
   exist, and `review-tag-ratchet` counts what it leaves. `test-integrity` creates
   `xtask/tests/workflows.rs`, which the later CI tasks extend, and `way-out-messages` edits its
   output. The rest of the order only keeps tasks with a shared path apart.
-- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28). So M0's `m0-scaffold`
-  depends on `miri`, the last task of this chain. Tasks all along the chain own paths in
-  `crates/` (the lint fixes, `kernel-shape`, `rustdoc-gate`, `miri`), so no earlier task ends the
-  overlap. The validator reports the overlapping `owner_paths` until #49 adds that dependency.
-  The rest of this bullet after its first sentence describes the order before #115.
+- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28).
 - **Narrowed on 2026-11-29** (#115). The maintainer's chief-of-staff session asked to check
   whether `m0-scaffold` has to wait for `miri` or only for the tasks whose rules touch `crates/`,
   with M0's code still written under the new rules wherever that matters. So `m0-scaffold` now
@@ -92,7 +88,8 @@ review-tag-ratchet ── usize-alias (guardrails)
   `mutants-required`), and for `bare-metal-build`, which catches `std` leaking into `base` and
   `kernels` as M0 fills them.
 - **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
-  check documents, and none of which owns a path of M0.
+  check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
+  `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
 - **Beside the line.** `float-minmax-ban`, `test-integrity`, `miri`, `way-out-messages`,
   `mutants-required` and `bare-metal-build` share no path with `literal-and-cfg-forms`,
   `comment-sentence`, `same-type-params` or the rules after it, so they run at the same time as

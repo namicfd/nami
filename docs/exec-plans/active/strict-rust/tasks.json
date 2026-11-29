@@ -589,6 +589,7 @@
       "id": "way-out-messages",
       "title": "Every gate failure ends with the sanctioned way out: stop and file an issue rather than work around the check (ADR-0033)",
       "depends_on": [
+        "test-integrity",
         "miri",
         "claim-session-id"
       ],
@@ -610,6 +611,7 @@
       "id": "mutants-required",
       "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises",
       "depends_on": [
+        "test-integrity",
         "miri"
       ],
       "owner_paths": [
