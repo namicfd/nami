@@ -280,7 +280,7 @@ fn is_none(line: &str) -> bool {
 pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     let lines = section(body, HEADING_FOLLOW_UPS).unwrap_or_default();
     let numbers = issue_numbers(&lines.join("\n"));
-    assert!(numbers.is_sorted(), "the numbers are sorted");
+    assert!(numbers.iter().all(|&number| number > 0), "GitHub numbers issues from 1");
     numbers
 }
 

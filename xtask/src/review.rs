@@ -378,15 +378,25 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
         parts.push(format!("- {left_out} more numbers were not looked up.\n"));
     }
     let text = parts.concat();
-    assert!(text.lines().count() > numbers.len().min(FOLLOW_UPS_MAX), "one line per issue");
+    let described = text.lines().filter(|line| line.starts_with("- #")).count();
+    assert_eq!(described, numbers.len().min(FOLLOW_UPS_MAX), "one line per issue looked up");
     text
 }
 
 /// One line on follow-up issue `number` (see [`describe_follow_ups`]).
 fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
+    // GitHub's error goes to the job's log, not to the model: a missing `issues: read` or an
+    // outage then shows there, and the model sees only that the issue was not confirmed.
     let issue = match forge.issue(number) {
         Ok(issue) if issue.number == number => issue,
-        Ok(_) | Err(_) => return format!("- #{number}: not found, or GitHub could not be asked\n"),
+        Ok(other) => {
+            eprintln!("review: GitHub answered #{} for follow-up issue #{number}", other.number);
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
+        Err(error) => {
+            eprintln!("review: cannot look up follow-up issue #{number}: {error}");
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
     };
     if let Some(reason) = crate::issue::trust::refused(&issue, trust) {
         return format!("- #{number}: not described: {reason}\n");

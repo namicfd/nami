@@ -105,7 +105,7 @@ When the author has pushed fixes, run this skill again on the same PR. Before po
   GH_TOKEN=$(xtask/agent-token.sh) gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:1){nodes{author{login} path line body}}}}}}}' -F o=namicfd -F r=nami -F n=<n>
   ```
 - **Fixed in the new head:** resolve the thread with `gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=<thread id>`.
-- **Fixed by filing an issue** (a known gap whose fix is filed, AGENTS.md, "Be pragmatic"): resolve the thread once `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask issue show <N>` shows #N open, opened by `nami-agent[bot]` or a code owner, about the gap the thread raised, and the description lists #N under `## Follow-up issues`. The CI review checks the same in `issues.md`. A bug that the PR itself adds is fixed in the PR, issue or not.
+- **Fixed by filing an issue:** only when the thread names a short, known gap in a safeguard during a migration, the case AGENTS.md ("Be pragmatic") allows. Resolve it once `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask issue show <N>` shows #N open, opened by `nami-agent[bot]` or a code owner, about that gap, and the description lists #N under `## Follow-up issues`. The CI review checks the same in `issues.md`. Anything else is fixed in the PR, issue or not: a bug the PR adds, a check it silences, or a gap that is not short or not part of a migration.
 - **Not fixed:** leave it open, and do not post it again.
 - **Not the bot's:** never resolve threads opened by humans or by other reviewers.
 

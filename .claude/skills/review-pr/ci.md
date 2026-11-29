@@ -57,13 +57,15 @@ yourself. Only replies by `nami-agent[bot]` and the code owners are shown. A rep
 the pull request's text, so it never counts on its own say-so, and a
 thread that someone other than the reviewer resolved is still open.
 
-A thread whose fix is a filed issue, as AGENTS.md allows for a known gap whose fix is filed
-("filed as #N"), counts as fixed when `issues.md` lists #N as open, opened by `nami-agent[bot]`
-or a code owner, with a title that names the gap the thread raised. `issues.md` comes from
-GitHub, not from the pull request, so it is the proof that the reply's claim lacks. If #N is
-missing there, closed, or not described, the thread stays open. An issue settles a thread only
-where the thread's gap may wait for a later fix; a bug that the pull request itself adds is
-fixed in the pull request, issue or not.
+A filed issue can settle a thread in one case only, the one that AGENTS.md ("Be pragmatic")
+allows: the thread names a short, known gap in a safeguard during a migration, the order in
+which safeguards are built or switched on, and the reply says its fix is filed as #N. Then the
+thread counts as fixed when `issues.md` lists #N as open, opened by `nami-agent[bot]` or a code
+owner, with a title that names that gap. `issues.md` comes from GitHub, not from the pull
+request, so it is the proof that the reply's claim lacks. If #N is missing there, closed, or
+not described, the thread stays open. Anything else is fixed in the pull request, issue or
+not: a bug the pull request adds, a check it silences, or a gap that is not short or not part
+of a migration.
 
 List the IDs of the fixed
 ones in `fixed_threads`. Leave the others out: they stay open. Do not report an open thread
