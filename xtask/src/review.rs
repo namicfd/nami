@@ -257,7 +257,7 @@ fn context(
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
     let trust = trust(root)?;
-    let threads = unsettled(forge.open_threads(number, reviewer)?, &trust);
+    let threads = unsettled(forge.open_threads(number, reviewer)?, &trust, &pull.author);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
@@ -394,7 +394,7 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
-    let threads = unsettled(forge.open_threads(number, reviewer)?, trust);
+    let threads = unsettled(forge.open_threads(number, reviewer)?, trust, &pull.author);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -437,24 +437,26 @@ fn post(
 }
 
 /// The reviewer's `threads` without those that a code owner resolved, which are settled: only
-/// the reviewer and the code owners that `trust` names resolve its threads (ADR-20261129-2029).
-/// `trust` comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner,
-/// and an app (a login with `[bot]`) is never one.
-fn unsettled(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
-    let count = threads.len();
-    let kept: Vec<OpenThread> = threads
+/// the reviewer and the code owners that `trust` names resolve its threads, and a code owner
+/// not on a pull request they opened, whose login is `author` (ADR-20261129-2029). `trust`
+/// comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner, and an
+/// app (a login with `[bot]`) is never one.
+fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenThread> {
+    assert!(!author.is_empty(), "a pull request has an author");
+    for thread in &threads {
+        let consistent = thread.resolver.is_none() || thread.resolved_by_other;
+        assert!(consistent, "only a thread that someone else resolved names its resolver");
+    }
+    threads
         .into_iter()
         .filter(|thread| {
-            let by_owner = thread.resolver.as_deref().is_some_and(|login| trust.is_owner(login));
-            !(thread.resolved_by_other && by_owner)
+            let settled = thread
+                .resolver
+                .as_deref()
+                .is_some_and(|login| trust.is_owner(login) && !login.eq_ignore_ascii_case(author));
+            !(thread.resolved_by_other && settled)
         })
-        .collect();
-    assert!(kept.len() <= count, "only threads that GitHub sent");
-    let owner_resolved = |thread: &OpenThread| {
-        thread.resolved_by_other && thread.resolver.as_deref().is_some_and(|by| trust.is_owner(by))
-    };
-    assert!(!kept.iter().any(owner_resolved), "no thread that a code owner resolved is kept");
-    kept
+        .collect()
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because

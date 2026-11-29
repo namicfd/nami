@@ -987,6 +987,21 @@ fn a_code_owner_of_the_base_may_resolve_the_reviewer_s_threads() {
     assert!(intruder.line().starts_with("ratchet: fail"), "{}", intruder.summary());
 }
 
+// Goal: a base without a readable CODEOWNERS fails the review gate, and nobody is a code owner
+// then: a thread that `owner` resolved is still a finding.
+#[test]
+fn an_unreadable_base_codeowners_fails_the_review_gate() {
+    let case = Case::new("no-codeowners");
+    fs::remove_file(case.base().join(".github/CODEOWNERS")).unwrap();
+    let reviews = FakeReviews { resolved_by: Some("owner"), ..REVIEWED };
+    let verdict =
+        check_all(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &reviews));
+    let failed = verdict.failed.join("; ");
+    assert!(failed.contains("review gate: cannot read the base's .github/CODEOWNERS"), "{failed}");
+    let expected = format!("resolved by owner, not by {REVIEWER_APP} or a code owner");
+    assert!(verdict.findings.iter().any(|found| found.message.contains(&expected)), "{verdict:?}");
+}
+
 // Goal: the observer and the judge read one head: a head with a symbolic link is no verdict,
 // and so are observations of a head whose files changed before the judge read it.
 #[test]

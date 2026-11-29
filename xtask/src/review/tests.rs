@@ -133,7 +133,8 @@ fn a_thread_resolved_by_the_author_stays_open() {
 // Goal: ADR-20261129-2029: a thread that a code owner resolved is settled: it is neither opened
 // again nor counted as open, whatever case GitHub gives the login in. One that the agents' app,
 // another app (one named like the owner included), a human who is no owner, or a deleted
-// account resolved stays open, and so does one that nobody resolved.
+// account resolved stays open, and so does one that nobody resolved, and one that a code owner
+// resolved on a pull request they opened.
 #[test]
 fn a_thread_resolved_by_a_code_owner_is_settled() {
     let resolved = |id: &str, by: Option<&str>| {
@@ -151,11 +152,15 @@ fn a_thread_resolved_by_a_code_owner_is_settled() {
         resolved("deleted", None),
         thread("open"),
     ];
-    let kept: Vec<String> =
-        unsettled(threads, &owners()).into_iter().map(|found| found.id).collect();
+    let kept: Vec<String> = unsettled(threads.clone(), &owners(), "nami-agent[bot]")
+        .into_iter()
+        .map(|found| found.id)
+        .collect();
     assert_eq!(kept, ["agent", "app", "stranger", "deleted", "open"]);
+    let own = unsettled(threads, &owners(), "OWNER");
+    assert_eq!(own.len(), 7, "an owner does not settle their own pull request's threads");
     let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
-    let settled = unsettled(vec![resolved("T1", Some("owner"))], &owners());
+    let settled = unsettled(vec![resolved("T1", Some("owner"))], &owners(), "nami-agent[bot]");
     let approved = decide(&findings(vec![], &[]), &settled, &diff(&files), HEAD, "1");
     assert_eq!((approved.event, approved.reopen.len()), ("APPROVE", 0), "{approved:?}");
 }
@@ -219,7 +224,7 @@ fn owner_and_stranger_threads() -> Vec<OpenThread> {
 
 // Goal: ADR-20261129-2029, through the commands: `post` leaves the thread that a code owner of
 // `main` resolved as it is, and opens again only the stranger's; `context` shows the model only
-// the stranger's.
+// the stranger's. On a pull request that the code owner opened, `post` opens both again.
 #[test]
 fn the_commands_leave_a_code_owner_s_resolution_standing() {
     let posted = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
@@ -238,6 +243,10 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
     std::fs::remove_dir_all(&out).unwrap();
     assert!(threads.contains("## Thread `T2`"), "{threads}");
     assert!(!threads.contains("`T1`"), "{threads}");
+    let own = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
+    let refused = post(&own, &answer(""));
+    assert!(refused.starts_with("COMMENT on #1"), "{refused}");
+    assert_eq!(own.writes.borrow()[..2], ["unresolve T1".to_owned(), "unresolve T2".to_owned()]);
 }
 
 // Goal: when numerical files changed and numerics-verifier did not run, there is no verdict;

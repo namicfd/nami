@@ -252,21 +252,34 @@ fn objection(reviews: &[&Review], dismissed: &BTreeMap<u64, String>) -> Objectio
     objection
 }
 
-/// True if `by` may resolve the reviewer's threads for the ratchet: the reviewer app `reviewer`,
-/// or a user whom the base's CODEOWNERS (`owners`) names (ADR-20261129-2029). Any other
-/// account, the agents' app and every other bot included, may not.
-fn may_resolve(by: &Actor, reviewer: &str, owners: &Trust) -> bool {
-    assert!(reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
-    let owner = !by.bot && owners.is_owner(&by.login);
-    if owner {
-        assert!(!by.login.ends_with("[bot]"), "a code owner is a user, never an app");
-    }
-    by.is_app(reviewer) || owner
+/// Who may resolve the reviewer's threads on one pull request (ADR-20261129-2029).
+struct Resolvers<'a> {
+    /// The reviewer app's login, with `[bot]`.
+    reviewer: &'a str,
+    /// The code owners, from the base's CODEOWNERS.
+    owners: &'a Trust,
+    /// Whoever opened the pull request; `None` if it could not be read, and then no code
+    /// owner's resolution counts.
+    author: Option<&'a Actor>,
+}
+
+/// True if `by` may resolve the reviewer's threads for the ratchet: the reviewer app, or a user
+/// whom the base's CODEOWNERS names and who did not open the pull request, as GitHub never lets
+/// an author approve their own (ADR-20261129-2029). Any other account, the agents' app and every
+/// other bot included, may not.
+fn may_resolve(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
+    assert!(resolvers.reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
+    assert!(!by.login.is_empty(), "GitHub names every account it reports");
+    let author = resolvers.author.map(|author| author.login.to_ascii_lowercase());
+    let is_author = author.is_none_or(|author| author == by.login.to_ascii_lowercase());
+    let owner = !by.bot && resolvers.owners.is_owner(&by.login) && !is_author;
+    by.is_app(resolvers.reviewer) || owner
 }
 
 /// What is wrong with the threads that the reviewer opened: one that is open, or that someone
 /// resolved who [`may_resolve`] not. Everyone else's threads are left to the ruleset.
-fn thread_problems(threads: &[Thread], reviewer: &str, owners: &Trust) -> Vec<String> {
+fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String> {
+    let reviewer = resolvers.reviewer;
     let mut problems = Vec::new();
     for thread in threads {
         let opened_by_reviewer =
@@ -281,10 +294,11 @@ fn thread_problems(threads: &[Thread], reviewer: &str, owners: &Trust) -> Vec<St
                  finding is wrong, and have the reviewer resolve it (ADR-0008)",
                 thread.path
             ));
-        } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, reviewer, owners)) {
+        } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, resolvers)) {
             problems.push(format!(
                 "a review thread on {} was resolved by {}, not by {reviewer} or a code owner; \
-                 only they resolve the reviewer's threads for the ratchet (ADR-20261129-2029)",
+                 only they resolve the reviewer's threads for the ratchet, and a code owner not \
+                 on a pull request they opened (ADR-20261129-2029)",
                 thread.path,
                 resolver.unwrap_or_else(|| "a deleted account".to_owned())
             ));
@@ -296,7 +310,8 @@ fn thread_problems(threads: &[Thread], reviewer: &str, owners: &Trust) -> Vec<St
 
 /// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`, whose head
 /// must still be `judged`, for the reviewer app `reviewer`, into `verdict`; `owners` are the
-/// code owners of the base, who may resolve the reviewer's threads too. It records the
+/// code owners of the base, who may resolve the reviewer's threads too, except on a pull
+/// request they opened. It records the
 /// finding that the reviewer opened the PR, then those of its requests for changes, then those
 /// of its threads, page by page, each as soon as it is read. Whatever cannot be read fails the
 /// step without dropping a finding read before or after it (review of #57, round 13): GitHub
@@ -327,7 +342,8 @@ pub fn check(
     let app = Actor::app(reviewer);
     let place = format!("pull request #{pull}");
     verdict.ran(Check::Review);
-    match verdict.inject(Step::ReviewGate, tools, reviews.pull(pull)) {
+    let read = verdict.inject(Step::ReviewGate, tools, reviews.pull(pull));
+    match &read {
         Ok(request) => {
             if request.author == app {
                 let message = format!(
@@ -335,14 +351,16 @@ pub fn check(
                 );
                 verdict.record(Finding::new(&place, Check::Review, message));
             }
-            if let Err(reason) = same_head(&request, judged, pull) {
+            if let Err(reason) = same_head(request, judged, pull) {
                 verdict.fail(Step::ReviewGate, reason);
             }
         }
-        Err(reason) => verdict.fail(Step::ReviewGate, reason),
+        Err(reason) => verdict.fail(Step::ReviewGate, reason.clone()),
     }
     let decided = decisions(reviews, pull, judged, &app, verdict);
-    thread_findings(reviews, pull, reviewer, owners, tools, verdict);
+    let author = read.as_ref().ok().map(|request| &request.author);
+    let resolvers = Resolvers { reviewer, owners, author };
+    thread_findings(reviews, pull, &resolvers, tools, verdict);
     let Some((reviewed, approved)) = decided else {
         return;
     };
@@ -413,14 +431,12 @@ fn decisions(
 }
 
 /// The findings of the reviewer's threads on pull request `pull`, into `verdict`, page by page,
-/// each page's as soon as it is read, for the reviewer app `reviewer` and the base's code owners
-/// `owners`. A page that cannot be read, or more than [`THREAD_PAGES_MAX`] pages, fails
-/// [`Step::ReviewGate`].
+/// each page's as soon as it is read, for the `resolvers` of this pull request. A page that
+/// cannot be read, or more than [`THREAD_PAGES_MAX`] pages, fails [`Step::ReviewGate`].
 fn thread_findings(
     reviews: &dyn Reviews,
     pull: u32,
-    reviewer: &str,
-    owners: &Trust,
+    resolvers: &Resolvers<'_>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
@@ -432,7 +448,7 @@ fn thread_findings(
             Ok(page) => page,
             Err(reason) => return verdict.fail(Step::ReviewGate, reason),
         };
-        for problem in thread_problems(&page.threads, reviewer, owners) {
+        for problem in thread_problems(&page.threads, resolvers) {
             verdict.record(Finding::new(&place, Check::Review, problem));
         }
         match page.next {
@@ -830,8 +846,10 @@ mod tests {
     // Goal: ADR-20261129-2029: a thread that the reviewer app or a code owner of the base
     // resolved is settled, the owner matched as GitHub matches logins, without regard to case.
     // One that the agents' app, another bot (one named like the owner included), a human who
-    // is no owner, or a deleted account resolved is a finding. A team in CODEOWNERS makes no
-    // one an owner: the gate does not ask GitHub who is in it, so it fails closed.
+    // is no owner, or a deleted account resolved is a finding, and so is one that a code owner
+    // resolved on a pull request they opened, as GitHub never lets an author approve their own.
+    // A team in CODEOWNERS makes no one an owner: the gate does not ask GitHub who is in it, so
+    // it fails closed.
     #[test]
     fn only_the_reviewer_or_a_code_owner_resolves_the_reviewer_s_threads() {
         let resolved = |by: Option<Actor>| {
@@ -861,6 +879,14 @@ mod tests {
         let tools = crate::ratchet::plain_tools();
         check(&by_member, 7, "b", REVIEWER_APP, &team, &tools, &mut verdict);
         assert_eq!(verdict.findings.len(), 1, "a team makes no one an owner: {verdict:?}");
+        for author in [Actor::user("owner"), Actor::user("OWNER")] {
+            let threads = vec![thread(Some(Actor::user("Owner")))];
+            let own =
+                Fixed { author, ..fixed(vec![review(reviewer(), "b", "COMMENTED")], threads) };
+            let found = messages(&own);
+            assert_eq!(found.len(), 1, "an owner does not settle their own PR's thread: {found:?}");
+            assert!(found[0].contains("was resolved by Owner, not by"), "{found:?}");
+        }
     }
 
     // Goal: the gate shows an approval, which an edit to existing rule code needs, only when the
