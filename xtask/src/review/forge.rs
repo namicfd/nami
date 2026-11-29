@@ -8,7 +8,7 @@
 //! Parsing is kept apart from the process calls, so that it is tested on JSON in the shape
 //! that GitHub returns.
 
-use crate::issue::github::{Gh, GitHub, Issue, optional_string, string_at};
+use crate::issue::github::{Comment, Gh, GitHub, Issue, LabelEvent, optional_string, string_at};
 use crate::json::{self, Value};
 
 /// What the review commands read about a pull request. Its title and body are the author's
@@ -65,8 +65,11 @@ pub struct OpenThread {
     /// Its first comment's text: the finding.
     pub body: String,
     /// True when someone other than the reviewer app edited the first comment last, or an
-    /// account GitHub no longer names did: its text is then not the reviewer's finding.
+    /// account GitHub no longer names did: its text is then not the reviewer's finding. The
+    /// review clears it for a code owner's edit, which it trusts (`review::owner_edits`).
     pub body_edited_by_other: bool,
+    /// Who edited the first comment last, if anyone did ([`Reply::editor`]).
+    pub body_editor: Option<String>,
     /// The later comments: the author's answers, for example why the finding is wrong. Anyone
     /// can reply on a public repository, so the commands keep only trusted authors' replies
     /// before the model sees them.
@@ -148,6 +151,14 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked, or answers in another shape.
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String>;
+
+    /// Issue `number`'s label events, oldest first, and its comments: what `cargo xtask task
+    /// ready` judges a pending decision by. The review never writes them out.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or answers in another shape.
+    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String>;
 }
 
 /// What the review commands do as the reviewer app.
@@ -240,6 +251,10 @@ impl Forge for Gh {
 
     fn issue(&self, number: u32) -> Result<Issue, String> {
         GitHub::issue(self, number)
+    }
+
+    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
+        Ok((GitHub::label_events(self, number)?, GitHub::comments(self, number)?))
     }
 
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
@@ -517,6 +532,7 @@ fn reviewer_thread(
         line: node.get("line").and_then(line_of),
         body: optional_string(first, "body")?,
         body_edited_by_other: editor_of(first).is_some_and(|editor| editor != reviewer),
+        body_editor: editor_of(first),
         replies,
         more_replies: more_replies != Some(false),
         resolved_by_other: resolved && !resolved_by_it,

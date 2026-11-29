@@ -42,7 +42,7 @@ pub mod forge;
 pub mod placement;
 
 use crate::issue::github::Gh;
-use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, KINDS, NEEDS_DECISION, Trust};
+use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 use findings::{Findings, Outcome};
 use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
@@ -130,14 +130,16 @@ pub fn execute(
             let reviewer = reviewer_login(reviewer)?;
             let (number, head) = (parse_pull(number)?, sha(head)?);
             // The post job judges the PR itself: it never takes another job's word for it.
-            let selection = select(forge, &trust(root)?, number, &head)?;
+            let trust = trust(root)?;
+            let selection = select(forge, &trust, number, &head)?;
             if selection != Selection::Ai {
                 return Ok(format!(
                     "#{number} is not for the model's review: {}",
                     selection.output()
                 ));
             }
-            post(forge, poster, reviewer, number, &head, &findings::read_result(&text))
+            let answer = findings::read_result(&text);
+            post(forge, poster, (reviewer, &trust), number, &head, &answer)
         }
         ["approve-passes", "--pr", number, "--head", head] => {
             approve_passes(forge, poster, parse_pull(number)?, &sha(head)?)
@@ -258,7 +260,7 @@ fn context(
 ) -> Result<String, String> {
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
-    let threads = forge.open_threads(number, reviewer)?;
+    let threads = owner_edits(forge.open_threads(number, reviewer)?, &trust(root)?);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
@@ -517,21 +519,23 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
         );
     }
-    // `cargo xtask task ready` lists an issue only with exactly one kind label (ADR-0021); one
-    // it does not list is out of the maintainer's sight, so it settles nothing.
-    let kinds = issue.labels.iter().filter(|label| KINDS.contains(&label.as_str())).count();
-    if kinds != 1 {
+    // Only an issue that `cargo xtask task ready` lists stays in the maintainer's sight, so the
+    // check is `ready`'s own (ADR-0021): open, one kind label, and no decision pending, from
+    // the label's history too. The history and the comments it reads never reach the model,
+    // and its reasons, for a trusted author's issue, quote none of its text.
+    let (events, comments) = match forge.issue_history(number) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("review: cannot read the history of follow-up issue #{number}: {error}");
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
+    };
+    if let Some(reason) = crate::issue::trust::unworkable(&issue, &events, &comments, trust) {
         return format!(
-            "- #{number}: not described: it has {kinds} kind labels, not exactly one of `{}`, so \
-             `cargo xtask task ready` does not list it\n",
-            KINDS.join("`, `")
+            "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
-    let state = match (issue.is_open, issue.labels.iter().any(|label| label == NEEDS_DECISION)) {
-        (true, false) => "open",
-        (true, true) => "open, but labelled `needs-decision`: it waits for the maintainer",
-        (false, _) => "closed",
-    };
+    let state = "open, and listed by `cargo xtask task ready`";
     let one_line =
         issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
     let title: String = if issue.title.chars().count() > TITLE_MAX {
@@ -582,7 +586,7 @@ fn definition(text: &str) -> Option<(String, String)> {
 fn post(
     forge: &dyn Forge,
     poster: &dyn Poster,
-    reviewer: &str,
+    (reviewer, trust): (&str, &Trust),
     number: u32,
     head: &str,
     answer: &findings::Answer,
@@ -593,7 +597,7 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
-    let threads = forge.open_threads(number, reviewer)?;
+    let threads = owner_edits(forge.open_threads(number, reviewer)?, trust);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -633,6 +637,24 @@ fn post(
         Err(error) => format!("; the head could not be read again: {error}"),
     };
     Ok(format!("{} on #{number} at {head}: {url}{note}\n", decision.event))
+}
+
+/// The open `threads`, with a finding that a code owner edited last no longer withheld: the
+/// maintainer may fix a finding's wording, and such a thread can then be judged and resolved.
+/// An edit by anyone else still withholds it, and the thread stays open until a code owner
+/// settles the pull request (ADR-20261129-1954).
+fn owner_edits(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
+    let count = threads.len();
+    let threads: Vec<OpenThread> = threads
+        .into_iter()
+        .map(|thread| {
+            let by_owner =
+                thread.body_editor.as_deref().is_some_and(|editor| trust.is_owner(editor));
+            OpenThread { body_edited_by_other: thread.body_edited_by_other && !by_owner, ..thread }
+        })
+        .collect();
+    assert_eq!(threads.len(), count, "no thread is dropped");
+    threads
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
