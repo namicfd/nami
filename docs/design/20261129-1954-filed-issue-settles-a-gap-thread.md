@@ -1,6 +1,5 @@
 # ADR-20261129-1954: What settles a review thread besides a fix
 
-- Status: Proposed
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed, and whose
