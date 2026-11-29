@@ -116,38 +116,45 @@ pub fn is_added_only(path: &str) -> bool {
     !is_rule_path(path) && added_only_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
-/// The names of the files that configure a tool for the directory they sit in and the ones
-/// below it, besides the manifests and build files of [`super::class::is_build_file`]: rustfmt
-/// and clippy read the nearest one, cargo-deny its own, and just the nearest justfile. Names
-/// are compared in lower case, as just finds its file in any case.
-const TOOL_CONFIGURATIONS: [&str; 8] = [
+/// The names, in lower case, of the files that tell a tool how to build or check the code
+/// beside them: cargo's manifest, lockfile and `config.toml`, a build script, rustup's
+/// toolchain file, rustfmt's, clippy's and cargo-deny's configuration, and just's justfile.
+const CONFIGURATION_FILES: [&str; 14] = [
     ".clippy.toml",
     ".deny.toml",
     ".justfile",
     ".rustfmt.toml",
+    "build.rs",
+    "cargo.lock",
+    "cargo.toml",
     "clippy.toml",
+    "config.toml",
     "deny.toml",
     "justfile",
+    "rust-toolchain",
+    "rust-toolchain.toml",
     "rustfmt.toml",
 ];
 
-/// The names of agent instructions, which Claude Code reads in the directory an agent works
-/// in, and of its configuration directory: protected at the root, and so wherever they sit.
-const AGENT_INSTRUCTIONS: [&str; 4] = [".claude", "AGENTS.md", "CLAUDE.local.md", "CLAUDE.md"];
+/// The path components, in lower case, that make a file configuration wherever they appear:
+/// cargo's and nextest's configuration directories, and agent instructions, which Claude Code
+/// reads in the directory an agent works in and which are protected at the root.
+const CONFIGURATION_PARTS: [&str; 6] =
+    [".cargo", ".claude", ".config", "agents.md", "claude.local.md", "claude.md"];
 
-/// True for a file that configures how the code beside it is built, checked or worked on, by
-/// its name, or for anything below a `.cargo`, `.config` or `.claude` directory: a manifest,
-/// lockfile, build script or toolchain file (`class::is_build_file`), a rustfmt, clippy or
-/// cargo-deny configuration, or an agent instruction. Below an added-only path
-/// such a file waits for a code owner's approval of the head even when it is new: it can
-/// switch a check off for the tests beside it, or tell the next agent to (review of #120).
+/// True for a file that configures how the code beside it is built, checked or worked on: its
+/// name is in [`CONFIGURATION_FILES`], or a component of its path in [`CONFIGURATION_PARTS`].
+/// Names are compared in lower case, as a case-insensitive file system and just read them.
+/// Below an added-only path such a file waits for a code owner's approval of the head even
+/// when it is new: it can switch a check off for the tests beside it, or tell the next agent
+/// to (review of #120).
 #[must_use]
 pub fn configures_tools(path: &str) -> bool {
     assert!(!path.starts_with('/'), "paths are relative to the root");
-    let name = path.rsplit('/').next().unwrap_or_default();
-    super::class::is_build_file(path)
-        || TOOL_CONFIGURATIONS.contains(&name.to_ascii_lowercase().as_str())
-        || path.split('/').any(|part| part == ".config" || AGENT_INSTRUCTIONS.contains(&part))
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or_default();
+    CONFIGURATION_FILES.contains(&name)
+        || lower.split('/').any(|part| CONFIGURATION_PARTS.contains(&part))
 }
 
 /// True if a change to `path` can change what tidy or dylint reports.
@@ -210,6 +217,9 @@ mod tests {
             "xtask/fixtures/.cargo/anything",
             "xtask/tests/.config/nextest.toml",
             "xtask/tests/CLAUDE.md",
+            "xtask/tests/claude.md",
+            "xtask/tests/sub/CARGO.TOML",
+            "xtask/tests/Rust-Toolchain.toml",
             "xtask/tests/CLAUDE.local.md",
             "xtask/tests/justfile",
             "xtask/fixtures/Justfile",
@@ -221,8 +231,10 @@ mod tests {
         for path in ["xtask/tests/ratchet.rs", "xtask/fixtures/clippy/float_cmp.rs"] {
             assert!(!super::configures_tools(path), "{path} configures nothing");
         }
-        assert!(super::TOOL_CONFIGURATIONS.is_sorted(), "keep the names sorted");
-        assert!(super::AGENT_INSTRUCTIONS.is_sorted(), "keep the names sorted");
+        assert!(super::CONFIGURATION_FILES.is_sorted(), "keep the names sorted");
+        assert!(super::CONFIGURATION_PARTS.is_sorted(), "keep the names sorted");
+        let lower = super::CONFIGURATION_FILES.iter().chain(&super::CONFIGURATION_PARTS);
+        assert!(lower.clone().all(|name| name.to_ascii_lowercase() == **name), "lower case");
     }
 
     // Goal: the rule paths are what decides what a rule reports; the walk, the command line,

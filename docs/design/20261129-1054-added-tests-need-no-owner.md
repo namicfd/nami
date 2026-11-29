@@ -71,9 +71,11 @@ already does what the rest needs (ADR-0022):
   `no verdict` (exit 2) and the PR cannot merge. The diff is between trees, not git's
   rename-detecting diff, so a rename shows up as a deletion. A path whose name
   `scope::configures_tools` matches is held whether new or not, with the reason `BuildFile`,
-  which also only a code owner settles. An empty directory below an added-only path of the
-  head is held the same way (`submodule_pointers`): git tracks no directories, so in a
-  checkout an empty one is a submodule pointer. The ratchet already refuses symbolic links and two names
+  which also only a code owner settles. Names are compared in lower case. An empty directory
+  below an added-only path, in the head or in the base, is held the same way
+  (`submodule_pointers`): git tracks no directories, so in a checkout an empty one is a
+  submodule pointer. Both the observer and the judge look for one before they decide that a PR
+  changes no tooling, since a pointer changes no file. The ratchet already refuses symbolic links and two names
   with one key (ADR-0022).
 - The note "the code owner's review stands in", for a PR that also changes a path the base's
   CODEOWNERS owns, relies on `main`'s ruleset requiring a code owner's review of such a PR

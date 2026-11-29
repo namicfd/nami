@@ -209,7 +209,7 @@ const BUILD_FILES: [&str; 6] = [
 ];
 
 /// True for a manifest or build file, by its name, or anything below a `.cargo` directory.
-pub fn is_build_file(path: &str) -> bool {
+fn is_build_file(path: &str) -> bool {
     let name = Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
     BUILD_FILES.contains(&name) || path.split('/').any(|part| part == ".cargo")
 }

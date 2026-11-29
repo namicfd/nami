@@ -1144,6 +1144,30 @@ fn a_changed_tooling_test_needs_the_code_owner() {
     assert!(owner.line().starts_with("ratchet: pass"), "{}", owner.summary());
 }
 
+// Goal: ADR-20261129-1054: a PR that only adds a submodule pointer below an added-only path,
+// which changes no file, or only deletes one, is no verdict until a code owner approves the
+// head; it never takes the early "nothing to prove".
+#[test]
+fn a_submodule_pointer_alone_needs_the_code_owner() {
+    let case = Case::new("submodule");
+    fs::remove_file(case.head().join("docs/RULES.md")).unwrap();
+    let run = |reviews: &FakeReviews| {
+        let tools = case.tools(NOTHING, "any", NOTHING, reviews);
+        check(&case.base(), &case.head(), &tools).expect("a verdict")
+    };
+    assert!(run(&APPROVED).line().starts_with("ratchet: pass"), "nothing changed");
+    for tree in [case.head(), case.base()] {
+        fs::create_dir_all(tree.join("xtask/tests/pinned")).unwrap();
+        let app = run(&APPROVED);
+        assert!(app.line().starts_with("ratchet: no verdict"), "{}", app.summary());
+        let held = "xtask/tests/pinned/ is an empty directory";
+        assert!(app.unproven.iter().any(|what| what.starts_with(held)), "{:?}", app.unproven);
+        let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
+        assert!(owner.line().starts_with("ratchet: pass"), "{}", owner.summary());
+        fs::remove_dir(tree.join("xtask/tests/pinned")).unwrap();
+    }
+}
+
 // Goal: round 11 of #57's review: missed mutants in one workspace stay findings when another
 // workspace's mutants time out.
 #[test]

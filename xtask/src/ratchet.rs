@@ -794,7 +794,9 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     observed.seed = tools.seed(&observed.corpus, &observed.head);
     let known = scoped.progress.scoped;
     let touches = |is: fn(&str) -> bool| !known || scoped.changed.iter().any(|path| is(path));
-    if !touches(scope::is_tooling) {
+    // As in the judge, a submodule pointer below an added-only path counts as a tooling change.
+    let no_pointers = submodule_pointers(base, head).is_ok_and(|pointers| pointers.is_empty());
+    if no_pointers && !touches(scope::is_tooling) {
         return observed;
     }
     observed.skipped = false;
@@ -893,7 +895,10 @@ pub fn judge_with(
     let mut verdict = Verdict { range, ..Verdict::default() };
     scope_step(base, head, tools, &mut verdict);
     let scoped = verdict.progress.scoped;
-    if scoped && !verdict.changed.iter().any(|path| scope::is_tooling(path)) {
+    // A submodule pointer changes no file, so it is looked for before "nothing to prove".
+    let pointers = submodule_pointers(base, head);
+    let no_pointers = pointers.as_ref().is_ok_and(Vec::is_empty);
+    if scoped && no_pointers && !verdict.changed.iter().any(|path| scope::is_tooling(path)) {
         if let Err(reason) = observed {
             verdict.fail(Step::Observations, reason);
         }
@@ -908,7 +913,7 @@ pub fn judge_with(
     rule_set_step(base, head, tools, &mut verdict);
     owner_approval_step(base, tools, &mut verdict);
     changed_tests(base, &mut verdict);
-    submodule_pointers(head, &mut verdict);
+    hold_submodule_pointers(pointers, &mut verdict);
     observations_step(base, observed, tools, &mut verdict);
     let here = observed.ok().filter(|_| verdict.progress.observed);
     corpus::judge(base, head, here, tools, &mut verdict);
@@ -1018,50 +1023,81 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
 /// Most directories below the added-only paths that [`submodule_pointers`] reads.
 const ADDED_ONLY_DIRECTORIES_MAX: u32 = 100_000;
 
-/// Holds every empty directory below an added-only path of the head for a code owner's
-/// approval of the head (ADR-20261129-1054). Git tracks no directories, so in a checkout an
-/// empty one there is a submodule pointer (a gitlink), whose target the tree comparison never
-/// sees: a new one, a re-pinned one or a deleted one would merge unseen. A directory that
-/// cannot be read fails the scope.
-fn submodule_pointers(head: &Path, verdict: &mut Verdict) {
+/// The empty directories below the added-only paths of the base and of the head, sorted and
+/// without duplicates, each as `path/` (ADR-20261129-1054). Git tracks no directories, so in a
+/// checkout an empty one there is a submodule pointer (a gitlink), whose target the tree
+/// comparison never sees. Both trees count: a pointer that the head adds, keeps or re-pins is
+/// in the head, and one that it deletes is in the base.
+///
+/// # Errors
+///
+/// A directory or an entry that cannot be read, or more directories than the limit.
+fn submodule_pointers(base: &Path, head: &Path) -> Result<Vec<String>, String> {
+    let mut pointers = empty_directories(base)?;
+    pointers.extend(empty_directories(head)?);
+    pointers.sort();
+    pointers.dedup();
+    assert!(pointers.iter().all(|path| scope::is_added_only(path)), "only added-only paths");
+    Ok(pointers)
+}
+
+/// The empty directories below the added-only paths of `root`, rule paths left out.
+fn empty_directories(root: &Path) -> Result<Vec<String>, String> {
     let mut pending: Vec<PathBuf> = scope::ADDED_ONLY_PATHS
         .iter()
         .map(|path| PathBuf::from(path.trim_matches('/')))
-        .filter(|relative| head.join(relative).is_dir())
+        .filter(|relative| root.join(relative).is_dir())
         .collect();
+    let mut empty = Vec::new();
+    let unreadable = |relative: &Path, error: std::io::Error| {
+        format!("cannot read {}: {error}", root.join(relative).display())
+    };
     for _ in 0..ADDED_ONLY_DIRECTORIES_MAX {
         let Some(relative) = pending.pop() else {
             break;
         };
-        let entries = match fs::read_dir(head.join(&relative)) {
-            Ok(entries) => entries,
-            Err(error) => {
-                let place = relative.display();
-                return verdict
-                    .fail(Step::Scope, format!("cannot read the head's {place}: {error}"));
-            }
-        };
-        let mut empty = true;
-        for entry in entries.flatten() {
-            empty = false;
-            let is_directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            if is_directory {
+        let mut entries = 0_u32;
+        for entry in
+            fs::read_dir(root.join(&relative)).map_err(|error| unreadable(&relative, error))?
+        {
+            let entry = entry.map_err(|error| unreadable(&relative, error))?;
+            entries += 1;
+            let kind = entry.file_type().map_err(|error| unreadable(&relative, error))?;
+            if kind.is_dir() {
                 pending.push(relative.join(entry.file_name()));
             }
         }
-        let path = relative.to_string_lossy().replace('\\', "/");
-        if empty && scope::is_added_only(&format!("{path}/")) {
-            verdict.unprovable(
-                Reason::BuildFile,
-                format!(
-                    "{path}/ is an empty directory below an added-only path: in a checkout, a \
-                     submodule pointer, whose target the ratchet cannot read; only a code \
-                     owner's approval of the head commit settles it (ADR-20261129-1054)"
-                ),
-            );
+        let path = format!("{}/", relative.to_string_lossy());
+        if entries == 0 && scope::is_added_only(&path) {
+            empty.push(path);
         }
     }
-    assert!(pending.is_empty(), "the added-only paths hold too many directories");
+    if !pending.is_empty() {
+        return Err(format!(
+            "the added-only paths hold more than {ADDED_ONLY_DIRECTORIES_MAX} directories"
+        ));
+    }
+    Ok(empty)
+}
+
+/// Holds each submodule pointer of [`submodule_pointers`] for a code owner's approval of the
+/// head; if they could not be read, fails the scope.
+fn hold_submodule_pointers(pointers: Result<Vec<String>, String>, verdict: &mut Verdict) {
+    let pointers = match pointers {
+        Ok(pointers) => pointers,
+        Err(reason) => return verdict.fail(Step::Scope, reason),
+    };
+    for path in pointers {
+        assert!(path.ends_with('/'), "a pointer is named as a directory");
+        verdict.unprovable(
+            Reason::BuildFile,
+            format!(
+                "{path} is an empty directory below an added-only path: in a checkout, a \
+                 submodule pointer, whose target the ratchet cannot read; only a code owner's \
+                 approval of the head commit settles it (ADR-20261129-1054)"
+            ),
+        );
+    }
 }
 
 /// Checks that `observed` are the observations of these trees: of the head tree `head_tree`,
