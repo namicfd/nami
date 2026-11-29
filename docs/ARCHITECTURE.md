@@ -9,9 +9,9 @@
 | § | Topic | State | ADR |
 |---|---|---|---|
 | 1 | Purpose, users and success criteria | Agreed | [0034](design/0034-purpose-users-and-success-criteria.md) |
-| 2 | Scope and roadmap | Agreed | [0035](decisions/0035-scope-and-roadmap.md) |
-| 3 | Numerics | Agreed, except § 3.3 (proposed) | [0036](decisions/0036-numerics.md) |
-| 4 | Core architecture | agreed; (a) confirmed by the layout prototype | [0043](design/0043-data-layout-and-kernel-shape.md), [0037](decisions/0037-extension-points-and-composition.md), [0038](decisions/0038-mesh-blocks-and-time-loop.md) |
+| 2 | Scope and roadmap | Agreed | [0035](design/0035-scope-and-roadmap.md) |
+| 3 | Numerics | Agreed, except § 3.3 (proposed) | [0036](design/0036-numerics.md) |
+| 4 | Core architecture | agreed; (a) confirmed by the layout prototype | [0043](design/0043-data-layout-and-kernel-shape.md), [0037](design/0037-extension-points-and-composition.md), [0038](design/0038-mesh-blocks-and-time-loop.md) |
 | 5 | Performance and parallelism | Agreed (problem sizes open until M7) | [0039](design/0039-parallelism-and-communication.md), [0040](design/0040-infiniband-binding-crate.md) |
 | 6 | Interface, output and determinism guarantees | Agreed | [0041](design/0041-interface-output-and-guarantees.md) |
 | 7 | Verification strategy | Agreed | [0042](design/0042-verification-strategy.md) |
