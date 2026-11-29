@@ -411,8 +411,10 @@ Tidy, in its existing walk over `#[expect]`: a `reason` contains an ADR ID (`ADR
 
 ADR-0009 makes `mutants (diff)` a required check once it reliably fits the time budget. Measure
 its duration over the PRs merged since it was added, and record the numbers in this plan. If
-the 95th percentile fits, drop `continue-on-error`, rename the job, and update the runbook step
-that lists the required checks. If it does not, make it fit first: narrow `--in-diff` to the
+the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutants.yml` a
+`merge_group:` trigger, and update the runbook step that lists the required checks. The job is
+in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
+it there, out of `ci.yml`. If it does not fit, make it fit first: narrow `--in-diff` to the
 crates in `crates/` and `xtask/src/tidy`, or shard it.
 
 ### same-type-params
