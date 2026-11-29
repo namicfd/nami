@@ -249,6 +249,20 @@ struct Bag<T> {
     _name: String,
 }
 
+// Not recursive: an empty array of `Pad` holds no `Pad`, so dropping an `Aligned` drops none.
+struct Pad(u32);
+
+impl Drop for Pad {
+    fn drop(&mut self) {
+        let _aligned = Aligned { _align: [], _name: String::new() };
+    }
+}
+
+struct Aligned {
+    _align: [Pad; 0],
+    _name: String,
+}
+
 fn main() {
     let _guard = Guard(1);
     let _ = relay(Spark(1));
@@ -266,5 +280,6 @@ fn main() {
     let _child = Child { parent: None };
     let _keep = Keep(1);
     let _note = Note(1);
+    let _pad = Pad(1);
     let _ = deferred(Keep(2));
 }

@@ -509,6 +509,8 @@ fn drop_callees<'tcx>(
             TyKind::Tuple(elements) => {
                 held.extend(elements.iter().map(|element| (element, below_drop_impl)));
             }
+            // An array of known length 0, as in the `_align: [T; 0]` idiom, holds no element.
+            TyKind::Array(_, length) if length.try_to_target_usize(tcx) == Some(0) => {}
             TyKind::Array(element, _) | TyKind::Slice(element) => {
                 let _newly_added = held.insert((element, below_drop_impl));
             }
