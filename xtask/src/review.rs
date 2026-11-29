@@ -339,20 +339,38 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
             "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{}\n",
             thread.id, thread.path, thread.body
         ));
-        let trusted: Vec<_> =
-            thread.replies.iter().filter(|reply| trust.is_trusted(&reply.author)).collect();
+        let trusted: Vec<_> = thread
+            .replies
+            .iter()
+            .filter(|reply| {
+                trust.is_trusted(&reply.author)
+                    && unedited(&reply.author, reply.editor.as_deref(), trust)
+            })
+            .collect();
         for reply in &trusted {
             parts.push(format!("\n### Reply by {}\n\n{}\n", who(&reply.author, trust), reply.body));
         }
         let left_out = thread.replies.len() - trusted.len();
         if left_out > 0 || thread.more_replies {
             let more = if thread.more_replies { ", and later comments were not read" } else { "" };
-            parts.push(format!("\n({left_out} replies by other accounts were left out{more}.)\n"));
+            parts.push(format!(
+                "\n({left_out} replies by other accounts, or edited by them, were left \
+                 out{more}.)\n"
+            ));
         }
     }
     let text = parts.concat();
     assert!(text.contains("## Thread"), "every thread is listed");
     text
+}
+
+/// True when no one but its `author` or a code owner last edited a comment: GitHub lets
+/// anyone with write access, the agents' app included, rewrite another's comment without
+/// changing its author, so a code owner's comment edited by anyone else is not theirs.
+fn unedited(author: &str, editor: Option<&str>, trust: &Trust) -> bool {
+    let kept = editor.is_none_or(|editor| editor == author || trust.is_owner(editor));
+    assert!(kept || editor.is_some(), "a comment nobody edited is kept");
+    kept
 }
 
 /// Who wrote a trusted reply, for the model: a code owner as the workflow verified it, or the
@@ -383,23 +401,38 @@ const OWNER_COMMENT_MAX: usize = 4_000;
 /// who wrote each one, from GitHub's login and `main`'s CODEOWNERS; nobody else's text is
 /// written, not even the agents' app's.
 fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
-    let owned: Vec<&PullComment> =
+    let mut owned: Vec<&PullComment> =
         comments.iter().filter(|comment| trust.is_owner(&comment.author)).collect();
+    let edited = owned.len();
+    owned.retain(|comment| unedited(&comment.author, comment.editor.as_deref(), trust));
+    let edited = edited - owned.len();
+    owned.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    let edited_note = if edited > 0 {
+        format!(
+            "\n({edited} code owners' comments were left out: someone else edited them last, \
+             so their text is not the code owner's.)\n"
+        )
+    } else {
+        String::new()
+    };
     if owned.is_empty() {
-        return "No code owner has commented on this pull request outside the open threads.\n"
-            .to_owned();
+        return format!(
+            "No code owner has commented on this pull request outside the open threads.\n\
+             {edited_note}"
+        );
     }
     let kept: Vec<&PullComment> =
         owned.iter().skip(owned.len().saturating_sub(OWNER_COMMENTS_MAX)).copied().collect();
     let mut parts = vec![format!(
         "The code owners' comments on this pull request outside the open threads ({}). The \
-         workflow verified each author from GitHub's login and main's `.github/CODEOWNERS`; \
-         nobody else's comments are shown.\n",
+         workflow verified each author from GitHub's login and main's `.github/CODEOWNERS`, \
+         and that nobody else edited it last; nobody else's comments are shown, oldest first.\n",
         owned.len()
     )];
     if kept.len() < owned.len() {
         parts.push(format!("\n({} earlier ones were left out.)\n", owned.len() - kept.len()));
     }
+    parts.push(edited_note);
     for comment in &kept {
         let mut body: String = comment.body.chars().take(OWNER_COMMENT_MAX).collect();
         if comment.body.chars().count() > OWNER_COMMENT_MAX {

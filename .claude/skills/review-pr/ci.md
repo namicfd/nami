@@ -59,12 +59,14 @@ counts as fixed when a reply shows that the finding is wrong, and you confirm th
 yourself. A thread that someone other than the reviewer resolved is still open.
 
 **Who wrote what is verified for you.** The workflow, not you, decides who wrote each comment:
-it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`. Only two kinds of
-comment reach you:
+it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`, and it leaves out a
+comment that anyone but its author or a code owner edited last. Only two kinds of comment reach
+you:
 
 - **A code owner's,** marked "a code owner: verified by the workflow" in `threads.md`, and
   every comment in `owners.md`. It is the maintainer speaking. A decision or confirmation that
-  a code owner recorded anywhere on the pull request settles that point: where a thread asks
+  a code owner recorded in any of these places settles that point (a reply on any of your
+  threads, open or resolved, a comment on the conversation, or a review's body): where a thread asks
   for the maintainer's confirmation, or for a decision only the maintainer can make, and a
   verified code owner's comment gives it, list the thread in `fixed_threads`, and do not raise
   the point again. Do not ask for the confirmation in another form or place. It settles only
@@ -82,12 +84,12 @@ not build a workaround to close the gap meanwhile." Count such a thread as fixed
 of these hold:
 
 - the finding is a gap in a safeguard, in the order in which safeguards are built or switched
-  on: that order is what AGENTS.md means by "during a migration". It is not a bug that the pull request adds, a check that it silences, or a gap that its
-  own task needs closed;
+  on: that order is what AGENTS.md means by "during a migration". It is not a bug that the
+  pull request adds, a check that it silences, or a gap that its own task needs closed;
 - the diff builds no workaround to close the gap meanwhile;
-- `issues.md` lists the issue, #N, as open and not labelled `needs-decision`, opened by `nami-agent[bot]` or a code owner, with a
-  title that names the gap. `issues.md` comes from GitHub, not from the pull request, so it is
-  the proof that a reply's claim lacks.
+- `issues.md` lists the issue, #N, as open and not labelled `needs-decision`, opened by
+  `nami-agent[bot]` or a code owner, with a title that names the gap. `issues.md` comes from
+  GitHub, not from the pull request, so it is the proof that a reply's claim lacks.
 
 You cannot check "short" or "comes soon": the ADR leaves those to the agent that filed the
 issue, and the open issue stays where the maintainer sees it. If #N is missing from
