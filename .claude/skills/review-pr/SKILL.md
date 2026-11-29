@@ -97,7 +97,7 @@ GH_TOKEN=$(xtask/agent-token.sh) gh api "repos/{owner}/{repo}/pulls/<n>/reviews"
 
 ## 6. Re-review after fixes
 
-When the author has pushed fixes, run this skill again on the same PR. Before posting the new review:
+When the author has pushed fixes, run this skill again on the same PR. An author who fixes a PR that is already ready turns it back into a draft first (`gh pr ready --undo <n>`), pushes everything, then marks it ready again, so that CI reviews it once rather than once per push (AGENTS.md, "Done means"). Before posting the new review:
 
 - List the bot's unresolved threads:
 

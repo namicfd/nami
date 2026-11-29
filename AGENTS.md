@@ -225,19 +225,24 @@ The authoritative list is `.github/CODEOWNERS`.
   `GH_TOKEN=$(xtask/agent-token.sh)`. If a push or token is refused, stop and ask. Never use a
   human's credentials (`docs/operations/github-setup.md`, step 6).
 - **Actions write is for re-runs only** (ADR-0023). You may re-run the latest run of a workflow
-  when its failure's cause is gone. For `passes`, dispatch it rather than re-run an old run.
-  A `review` run costs model time: re-run it at most once per head.
+  when its failure's cause is gone. A `review` run costs model time: re-run it at most once per head.
   Never delete, cancel or disable anything in Actions, and never approve a fork's run.
 - **Tasks come from `docs/exec-plans/active/<plan>/tasks.json`** (format and rules:
   `docs/exec-plans/README.md`).
-  - Find work with `cargo xtask task ready`, and take it with `cargo xtask task claim <id>`. A
+  - Find work with `cargo xtask task ready`, and take it with `cargo xtask task claim <id>`
+    from a checkout of `main`. The claim pushes the branch `task/<id>` (ADR-20261129-1827). A
     failed claim means someone else holds the task: pick another. `ready` also lists GitHub
     issues, as `issue-<n>`: read one with `cargo xtask issue show <n>` and fix it in one small
     PR that says `Fixes #<n>` (ADR-0021).
+  - To start a task whose dependency is still open, claim it from a checkout of the
+    dependency's pushed branch (a stack). Open its PR only after the one below it merged.
   - Read the task's `### <id>` section in its `plan.md` before you start.
-  - Work on a branch named `task/<id>`. Touch only the task's `owner_paths`.
-  - Never set `passes`. CI sets it, through the `nami-ci` bot's PR (ADR-0017).
-  - If you give up on a task, `cargo xtask task release <id>` and say why in the plan.
+  - One task, one branch `task/<id>`, one PR. Touch only the task's `owner_paths`.
+  - Your PR sets your task's `passes` to `true`, once `cargo xtask task test <id>` passes;
+    `check-pr` runs the tests again in the merge queue. Never touch another task's `passes`,
+    and never set one back to `false`.
+  - If you give up on a task, `cargo xtask task release <id>`, which deletes its branch and
+    closes its PR, and say why in the plan.
 - **A reference lands before the feature it tests.** Never write the reference for code you also
   implement.
 - **A change that alters output bits** is labelled `changes-results` and waits for a human. Explain
@@ -264,8 +269,10 @@ The authoritative list is `.github/CODEOWNERS`.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
     an approval of the last push.
-    - Fix each finding and push, or reply on the thread with why it is wrong. Each push
-      dismisses the approval and is reviewed again. That run reads the replies by
+    - Fix each finding and push, or reply on the thread with why it is wrong. Before you push
+      fixes to a ready PR, turn it back into a draft (`gh pr ready --undo <n>`), push
+      everything, then mark it ready again: that is one CI review, not one per push. Each push
+      to a ready PR dismisses the approval and is reviewed again. That run reads the replies by
       `nami-agent[bot]` and the code owners (nobody else's), and resolves
       the threads that the new head fixes or that a reply shows to be wrong. A reply alone
       starts no run: push, or re-run the latest `review` run. Never resolve the reviewer's
