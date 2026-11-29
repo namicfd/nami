@@ -1,9 +1,52 @@
 // UI test for `nami_recursion`: calls that the compiler makes on the code's behalf. Dropping a
 // value runs the `Drop` impls of the types it holds. Most cases build the dropped value in a
 // helper, so that the shortest cycle, which the message prints, runs through the part of the
-// drop walk that the case is about.
+// drop walk that the case is about. A helper that only builds and returns a value drops
+// nothing, and is not reported.
 
 use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
+use std::rc::{Rc, Weak};
+
+// Recursive: dropping the old value of an assigned place drops what an `Rc` owns.
+struct Link {
+    next: Option<Rc<Link>>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.next = None;
+    }
+}
+
+// Not recursive: a `Weak` does not drop what it points to.
+struct Child {
+    parent: Option<Weak<Child>>,
+}
+
+impl Drop for Child {
+    fn drop(&mut self) {
+        self.parent = None;
+    }
+}
+
+// Not recursive: a `ManuallyDrop<Keep>` never drops its `Keep`.
+struct Keep(u32);
+
+impl Drop for Keep {
+    fn drop(&mut self) {
+        let _kept = ManuallyDrop::new(Keep(self.0));
+    }
+}
+
+// Not recursive: a generic function whose closure owns a `T` and drops it.
+fn deferred<T>(value: T) -> u32 {
+    let finish = move || {
+        let _owned = value;
+        0
+    };
+    finish()
+}
 
 // Recursive: a `Drop` impl that makes a temporary of its own type and drops it.
 struct Guard(u32);
@@ -201,4 +244,8 @@ fn main() {
     let _ = reset();
     let _borrowed = Borrowed(1);
     let _mark = Mark(1);
+    let _link = Link { next: None };
+    let _child = Child { parent: None };
+    let _keep = Keep(1);
+    let _ = deferred(Keep(2));
 }

@@ -34,16 +34,15 @@
 //!   is mutated);
 //! - a deref that the compiler inserts through `Deref` or `DerefMut`: autoderef of a method
 //!   receiver or a field access, and deref coercion;
-//! - a value that the function owns, which it may drop: a parameter, whatever its pattern, or a
-//!   temporary, which is any expression that is not a place. Every value a function owns starts
-//!   as one of these. Dropping it calls `Drop::drop` of every type of this crate that the value
-//!   holds: its own type, and the types it holds in turn, which are the fields of a type of this
-//!   crate, the type arguments of a type of another crate (as `Vec<T>` and `Box<T>` drop their
-//!   `T`), the elements of tuples, arrays and slices, and the captures of closures. Only types
-//!   whose drop can run code count, so `PhantomData<T>`, `ManuallyDrop<T>` and `&T` hold no `T`.
-//!
-//! A value that is moved away is counted as dropped too: the lint does not track moves, and so
-//! over-approximates.
+//! - a drop of a value: a `Drop` terminator in the function's MIR, which is where the compiler
+//!   drops a local, a temporary or the old value of an assigned place. A value that is moved
+//!   away, returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of
+//!   every type of this crate that the value holds. Those are its own type and the types it holds
+//!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
+//!   captures of closures. Below a type with a `Drop` impl, a `PhantomData<T>` holds a `T`:
+//!   that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values behind a
+//!   pointer, and what the compiler's drop check reads. `Weak<T>` has no such field and holds no
+//!   `T`. Elsewhere a `PhantomData<T>` holds nothing, and so do `ManuallyDrop<T>` and `&T`.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -75,6 +74,12 @@
 //!   Only a `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list
 //!   in a loop, inside `impl Drop for Node`, is reported, because each round drops a `Node`.
 //!   Put the `Drop` impl on a type that owns the head instead, such as `struct List(Option<..>)`.
+//! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the
+//!   elements of a `Vec` inside `Vec::clear`, whose body is not in this crate, so
+//!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
+//!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like.
+//! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
+//!   `PhantomData` of them among its fields, is not followed into those values.
 //! - Dropping an `async` block or a coroutine does not drop what it captured, as far as the
 //!   lint sees. nami bans `async` (tidy's `async`), so its code has none.
 //! - A type that cannot be normalized is not followed into: a dropped value of it, or a field of
@@ -92,6 +97,7 @@ use rustc_hir::def::{DefKind, Namespace, Res};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{Body, Expr, ExprKind};
 use rustc_lint::{LateContext, Lint};
+use rustc_middle::mir::TerminatorKind;
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_middle::ty::print::{FmtPrinter, Printer};
 use rustc_middle::ty::{
@@ -113,8 +119,8 @@ const CALL_DEPTH_MAX: usize = 500;
 const TYPES_PER_NAME_MAX: usize = 32;
 
 /// Upper bound on the types that one dropped value holds, itself included. A type can hold ever
-/// larger types, as `struct Tree<T>(Option<Box<Tree<(T, T)>>>, T)` does, but the compiler does
-/// not finish checking a crate that drops such a value, so this bound is a backstop.
+/// larger types, as `struct Tree<T>(Option<Box<Tree<(T, T)>>>, T)` does, but in a test the
+/// compiler did not finish checking a crate that drops such a value, so this bound is a backstop.
 const DROPPED_TYPES_MAX: usize = 10_000;
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
@@ -217,16 +223,11 @@ fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
             continue;
         }
         let root = tcx.typeck_root_def_id_local(owner);
-        let mut collector = CallCollector {
-            tcx,
-            typeck: tcx.typeck(owner),
-            typing_env: TypingEnv::post_analysis(tcx, root),
-            sites: FxIndexSet::default(),
-            drops: FxIndexSet::default(),
-        };
+        let mut collector =
+            CallCollector { tcx, typeck: tcx.typeck(owner), sites: FxIndexSet::default() };
         collector.visit_body(tcx.hir_body_owned_by(owner));
         calls.entry(root).or_default().extend(collector.sites);
-        drops.entry(root).or_default().extend(collector.drops);
+        drops.entry(root).or_default().extend(body_drops(tcx, owner, root));
     }
     let drop_trait = tcx.lang_items().drop_trait().expect("every crate has core's `Drop` trait");
     let methods = tcx.associated_item_def_ids(drop_trait).iter().copied();
@@ -237,14 +238,38 @@ fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
     Graph { calls, drops, drop_method }
 }
 
+/// The types of the values that the MIR of `owner` drops, written in the generic parameters of
+/// `root`, the function that defines it. Drop elaboration has run, so a value that is moved
+/// away, returned or passed on has no drop here.
+fn body_drops<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: LocalDefId) -> Vec<Ty<'tcx>> {
+    let body = tcx.optimized_mir(owner.to_def_id());
+    let root_parameters = tcx.generics_of(root).count();
+    let mut dropped = Vec::new();
+    for block in body.basic_blocks.iter() {
+        if let TerminatorKind::Drop { place, .. } = &block.terminator().kind {
+            let value = tcx.erase_and_anonymize_regions(place.ty(body, tcx).ty);
+            // A closure's body is written in the parameters of the function that defines it.
+            // The closure's own parameters only stand for its kind, signature and captures,
+            // which its type spells out.
+            assert!(
+                value.walk().filter_map(|part| part.as_type()).all(|part| match part.kind() {
+                    TyKind::Param(parameter) => {
+                        usize::try_from(parameter.index).is_ok_and(|index| index < root_parameters)
+                    }
+                    _ => true,
+                }),
+                "a dropped value's type uses only the parameters of the function that defines it"
+            );
+            dropped.push(value);
+        }
+    }
+    dropped
+}
+
 struct CallCollector<'tcx> {
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
-    /// The typing environment of the function that the body belongs to.
-    typing_env: TypingEnv<'tcx>,
     sites: FxIndexSet<CallSite<'tcx>>,
-    /// The types of the values that the body may drop.
-    drops: FxIndexSet<Ty<'tcx>>,
 }
 
 impl<'tcx> CallCollector<'tcx> {
@@ -273,14 +298,6 @@ impl<'tcx> CallCollector<'tcx> {
         }
     }
 
-    /// Adds a value of type `value` that the body owns, if dropping it can run any code.
-    fn add_drop(&mut self, value: Ty<'tcx>) {
-        let value = self.tcx.erase_and_anonymize_regions(value);
-        if value.needs_drop(self.tcx, self.typing_env) {
-            let _newly_added = self.drops.insert(value);
-        }
-    }
-
     fn add_call(&mut self, callee: DefId, args: GenericArgsRef<'tcx>) {
         // Desugared calls (`for` loops, `?`) can carry no recorded arguments. Resolving those
         // would crash the compiler, so they are dropped. Their callees are lang items of the
@@ -299,11 +316,6 @@ impl<'tcx> CallCollector<'tcx> {
 impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
     fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
         self.add_overloaded_derefs(expression);
-        // A value expression makes a temporary or moves a value, which may be dropped here. A
-        // place expression (a local, a field, an index or a deref) names a value held elsewhere.
-        if !expression.is_syntactic_place_expr() {
-            self.add_drop(self.typeck.expr_ty(expression));
-        }
         match expression.kind {
             // A path to a function, called or not: `f(x)`, `T::f(x)`, and `apply(f, x)`.
             ExprKind::Path(ref path) => {
@@ -331,12 +343,7 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
         intravisit::walk_expr(self, expression);
     }
 
-    /// A parameter is moved into the function, which drops it at the end unless it moves it on,
-    /// whatever its pattern: `x`, `_`, or `(a, b)`.
     fn visit_body(&mut self, body: &Body<'tcx>) {
-        for parameter in body.params {
-            self.add_drop(self.typeck.pat_ty(parameter.pat));
-        }
         intravisit::walk_body(self, body);
     }
 }
@@ -429,6 +436,12 @@ fn callee_instance<'tcx>(
 
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
 /// `dropped` runs. Returns `dropped` if it holds more than `DROPPED_TYPES_MAX` types.
+///
+/// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
+/// `Vec<T>` and `Rc<T>` do. Such a type says so with a `PhantomData<T>` among its fields,
+/// directly or in a field's fields, which is what the compiler's drop check reads as well. So
+/// below a `Drop` impl, a `PhantomData<T>` holds a `T`. `Weak<T>` has none, and holds no `T`. A
+/// type without a `Drop` impl drops only its fields, so there a `PhantomData<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -436,45 +449,63 @@ fn drop_callees<'tcx>(
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), Ty<'tcx>> {
-    // Every type that the value holds, in the order found. It is also the work list.
-    let mut held: FxIndexSet<Ty<'tcx>> = FxIndexSet::default();
-    let _newly_added = held.insert(dropped);
+    // Every type that the value holds, in the order found, and whether it is a part of a type
+    // with a `Drop` impl. It is also the work list.
+    let mut held: FxIndexSet<(Ty<'tcx>, bool)> = FxIndexSet::default();
+    let _newly_added = held.insert((dropped, false));
     for index in 0..=DROPPED_TYPES_MAX {
-        let Some(&value) = held.get_index(index) else {
+        let Some(&(value, below_drop_impl)) = held.get_index(index) else {
             return Ok(());
         };
         if index == DROPPED_TYPES_MAX {
             return Err(dropped);
         }
-        // A type whose drop runs no code holds nothing that is dropped: `PhantomData<T>`,
-        // `ManuallyDrop<T>` and `&T` hold no `T` in this sense.
-        if !value.needs_drop(tcx, typing_env) {
+        if let TyKind::Adt(adt, adt_args) = *value.kind()
+            && adt.is_phantom_data()
+        {
+            if below_drop_impl {
+                let _newly_added = held.insert((adt_args.type_at(0), false));
+            }
+            continue;
+        }
+        // A type whose drop runs no code holds nothing that is dropped: `ManuallyDrop<T>` and
+        // `&T` hold no `T` in this sense. Below a `Drop` impl, a part that runs no code may
+        // still hold the `PhantomData`, as `Unique<T>` does inside `Box<T>`, so it is walked.
+        if !below_drop_impl && !value.needs_drop(tcx, typing_env) {
             continue;
         }
         match *value.kind() {
-            TyKind::Adt(adt, adt_args) if adt.did().is_local() => {
-                // A type with a `Drop` impl: its `drop` is found by resolving `Drop::drop` for
-                // the type, as a call to a trait method is resolved.
-                if adt.destructor(tcx).is_some() {
-                    let args = tcx.mk_args(&[value.into()]);
-                    if let Ok(Some(Instance { def: InstanceKind::Item(callee), args })) =
-                        Instance::try_resolve(tcx, typing_env, graph.drop_method, args)
-                    {
-                        callees.extend(local_instance(tcx, callee, args));
-                    }
+            TyKind::Adt(adt, adt_args) => {
+                // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a
+                // trait method is resolved. An impl of another crate has no body here.
+                let has_drop_impl = adt.destructor(tcx).is_some();
+                if has_drop_impl
+                    && let Ok(Some(Instance { def: InstanceKind::Item(callee), args })) =
+                        Instance::try_resolve(
+                            tcx,
+                            typing_env,
+                            graph.drop_method,
+                            tcx.mk_args(&[value.into()]),
+                        )
+                {
+                    callees.extend(local_instance(tcx, callee, args));
                 }
                 let fields = adt.all_fields().map(|field| field.ty(tcx, adt_args));
-                held.extend(fields.filter_map(|field_type| {
+                let normalized = fields.filter_map(|field_type| {
                     tcx.try_normalize_erasing_regions(typing_env, field_type).ok()
-                }));
+                });
+                held.extend(normalized.map(|field| (field, below_drop_impl || has_drop_impl)));
             }
-            // A type of another crate: its type arguments are taken to be dropped with it.
-            TyKind::Adt(_, adt_args) => held.extend(adt_args.types()),
-            TyKind::Tuple(elements) => held.extend(elements),
+            TyKind::Tuple(elements) => {
+                held.extend(elements.iter().map(|element| (element, below_drop_impl)));
+            }
             TyKind::Array(element, _) | TyKind::Slice(element) => {
-                let _newly_added = held.insert(element);
+                let _newly_added = held.insert((element, below_drop_impl));
             }
-            TyKind::Closure(_, closure_args) => held.extend(closure_args.as_closure().upvar_tys()),
+            TyKind::Closure(_, closure_args) => {
+                let captures = closure_args.as_closure().upvar_tys();
+                held.extend(captures.iter().map(|capture| (capture, false)));
+            }
             _ => {}
         }
     }

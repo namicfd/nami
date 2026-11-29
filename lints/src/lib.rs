@@ -31,6 +31,9 @@ dylint_linting::declare_lint! {
     /// through closures, through trait methods resolved to a concrete impl, through generic
     /// functions that call back into a trait impl, through functions passed as values, through
     /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
+    /// It misses, among others, calls through `dyn Trait` into impls, calls through stored
+    /// function pointers, and drops inside functions of other crates (`Vec::clear`); the
+    /// module doc of `lints/src/recursion.rs` lists every known gap.
     ///
     /// ### Why is this bad?
     ///
