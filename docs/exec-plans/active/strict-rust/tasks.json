@@ -4,7 +4,8 @@
       "id": "rustfmt-nightly",
       "title": "Format with the pinned nightly rustfmt and its unstable layout options; reformat the tree (ADR-0033)",
       "depends_on": [
-        "doc-example-sync"
+        "doc-example-sync",
+        "claim-session-id"
       ],
       "owner_paths": [
         "rustfmt.toml",
@@ -228,7 +229,7 @@
       "id": "float-minmax-ban",
       "title": "Ban f64 min, max, clamp and is_nan; kernels::math wrappers assert finite arguments and fix the sign of zero (ADR-0033)",
       "depends_on": [
-        "lints-ident-length"
+        "assertion-shape"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -249,7 +250,7 @@
       "id": "escape-hatch-bans",
       "title": "Ban exit, abort, forget, leak and thread spawn everywhere; Rc, Cell, Mutex and macro_rules in nami crates (ADR-0033)",
       "depends_on": [
-        "float-minmax-ban"
+        "lints-ident-length"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -384,7 +385,7 @@
       "id": "markdown-title",
       "title": "Tidy rule: a Markdown file has exactly one H1, on its first line",
       "depends_on": [
-        "comment-sentence"
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "xtask/src/tidy/docs.rs",
@@ -482,7 +483,7 @@
       "id": "same-type-params",
       "title": "Dylint lint: adjacent parameters of the same type, which a caller can swap (TIGER_STYLE.md, Naming)",
       "depends_on": [
-        "expect-cites-record"
+        "comment-sentence"
       ],
       "owner_paths": [
         "lints/src/same_type_params.rs",
@@ -503,7 +504,7 @@
       "id": "test-cheat-lints",
       "title": "Dylint lints: cfg(test) inside non-test function bodies, and PartialEq that returns a constant",
       "depends_on": [
-        "same-type-params"
+        "expect-cites-record"
       ],
       "owner_paths": [
         "lints/src/cfg_test_in_body.rs",
@@ -563,7 +564,7 @@
       "id": "test-integrity",
       "title": "cargo xtask test-integrity: a PR may not remove tests or assertions, ignore tests or move tolerances without a code owner's label (ADR-0033)",
       "depends_on": [
-        "review-tag-ratchet"
+        "assertion-shape"
       ],
       "owner_paths": [
         "xtask/src/test_integrity.rs",
@@ -587,7 +588,8 @@
       "id": "way-out-messages",
       "title": "Every gate failure ends with the sanctioned way out: stop and file an issue rather than work around the check (ADR-0033)",
       "depends_on": [
-        "test-integrity"
+        "rustdoc-gate",
+        "claim-session-id"
       ],
       "owner_paths": [
         "xtask/src/hook.rs",
@@ -607,7 +609,7 @@
       "id": "mutants-required",
       "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises",
       "depends_on": [
-        "way-out-messages"
+        "rustdoc-gate"
       ],
       "owner_paths": [
         ".github/workflows/ci.yml",
@@ -624,7 +626,8 @@
       "id": "rustdoc-gate",
       "title": "just check runs rustdoc with warnings denied, and doctests must compile without warnings",
       "depends_on": [
-        "mutants-required"
+        "same-type-params",
+        "miri"
       ],
       "owner_paths": [
         "justfile",
@@ -647,7 +650,8 @@
       "id": "bare-metal-build",
       "title": "CI builds base and kernels for x86_64-unknown-none, so that nothing can pull in std",
       "depends_on": [
-        "rustdoc-gate"
+        "way-out-messages",
+        "mutants-required"
       ],
       "owner_paths": [
         "rust-toolchain.toml",
@@ -665,7 +669,8 @@
       "id": "miri",
       "title": "Post-merge job: base, kernels and alloc-guard tests under Miri on the pinned nightly, with several seeds",
       "depends_on": [
-        "bare-metal-build"
+        "test-integrity",
+        "float-minmax-ban"
       ],
       "owner_paths": [
         ".github/workflows/post-merge.yml",

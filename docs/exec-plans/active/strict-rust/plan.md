@@ -41,23 +41,56 @@ to be an edit says so in its PR and asks for the owner's review, as the playbook
 
 ## Order
 
-The tasks form one chain, inserted into the guardrails chain between `doc-example-sync` and
-`usize-alias`. The last task, `determinism-matrix`, hangs off the end of the guardrails chain.
+Most of the plan is one line, inserted into the guardrails chain between `doc-example-sync` and
+`usize-alias`. A few tasks run beside it, and M0 starts at `rustdoc-gate`, not at the end:
 
-- **Why a chain.** Nearly every task edits `Cargo.toml`, `clippy.toml`,
-  `xtask/src/tidy/registry.rs`, `docs/RULES.md` or `docs/TIGER_STYLE.md`, and the lint tasks edit
-  most of `xtask/src`. Unfinished tasks that may run at the same time own disjoint paths
-  (ADR-0011).
-- **Why after `doc-example-sync`.** The lint tasks need its two harnesses: planted violations for
-  clippy (`clippy-fixtures`), and style-guide examples that are compiled under the lints, so that
-  an example cannot drift from a new lint (`doc-example-sync`).
-- **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
-  first equation-system plan writes before them is a line that a lint task has to fix. The two
-  dylint gaps and the glossary cost the same whenever they land.
-- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28). So M0's `m0-scaffold`
-  depends on `miri`, the last task of this chain. Tasks all along the chain own paths in
-  `crates/` (the lint fixes, `kernel-shape`, `rustdoc-gate`, `miri`), so no earlier task ends the
-  overlap. The validator reports the overlapping `owner_paths` until #49 adds that dependency.
+```
+clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-zero-cost ── crate-header
+claim-session-id (m0-advection) ──────┘
+crate-header ── lints-shadowing ── lints-visibility ── lints-paths ── lints-docs
+lints-docs ── lints-signatures ── lints-integer-division ── lints-ident-length
+lints-ident-length ── escape-hatch-bans ── tidy-naming ── kernel-shape ── assertion-shape
+assertion-shape ─┬─ literal-and-cfg-forms ── comment-sentence ── same-type-params ─┐
+                 ├─ float-minmax-ban ──┬─ miri ────────────────────────────────────┴─ rustdoc-gate
+                 └─ test-integrity ────┘
+rustdoc-gate ─┬─ m0-scaffold (m0-advection): M0 runs beside the rest of this plan
+              ├─ markdown-title ── cross-ref ── repo-hygiene ── orphan-modules
+              │  orphan-modules ── expect-cites-record ── test-cheat-lints ── retag-style-guide
+              │  retag-style-guide ── review-tag-ratchet ── usize-alias (guardrails)
+              ├─ way-out-messages (also after claim-session-id) ──┬─ bare-metal-build
+              └─ mutants-required ────────────────────────────────┘
+bare-metal-build ── determinism-hash (guardrails) ── determinism-matrix
+```
+
+- **Why most of it is one line.** 26 of the tasks share a path with each of the others: most of
+  `xtask/src` for the lint tasks, `xtask/src/tidy/registry.rs` and `docs/RULES.md` for the
+  rules, and `Cargo.toml` for `rustdoc-gate`. Unfinished tasks that may run at the same time own
+  disjoint paths (ADR-0011), so these need an order, though any order would do. Only taking the
+  shared files out of `owner_paths` would widen it, and the guardrails plan leaves that to the
+  maintainer.
+- **The real dependencies.** The lint tasks need the two harnesses of `clippy-fixtures` and
+  `doc-example-sync`. `tidy-naming` reuses the abbreviations of `lints-ident-length`.
+  `rustdoc-gate` extends the headers of `crate-header`. `retag-style-guide` tags rules that must
+  exist, and `review-tag-ratchet` counts what it leaves. `test-integrity` creates
+  `xtask/tests/workflows.rs`, which the later CI tasks extend, and `way-out-messages` edits its
+  output. The rest of the order only keeps tasks with a shared path apart.
+- **Before M0 (#49).** The maintainer wants M0's code written under this plan's rules
+  (2026-11-28). So `m0-scaffold` waits for every task whose rule fires on new code in `crates/`,
+  and for every task that owns a path in `crates/` that M0 also edits: `rustfmt-nightly`, the
+  lint tasks, `crate-header`, `escape-hatch-bans`, `tidy-naming`, `kernel-shape`,
+  `assertion-shape`, `literal-and-cfg-forms`, `comment-sentence`, `same-type-params`,
+  `float-minmax-ban`, `miri` and `rustdoc-gate`.
+- **Beside M0.** The other rules check documents and `xtask/`, or would fire on new code only
+  for a real mistake (a citation that does not exist, an orphan file, an `#[expect]` without a
+  record). If one fires on code that M0 has merged, its task fixes the firing, as for any firing
+  the scan missed. The CI tasks after `rustdoc-gate` share no path with M0's code.
+- **Beside the line.** `float-minmax-ban`, `test-integrity` and `miri` share no path with
+  `literal-and-cfg-forms`, `comment-sentence` or `same-type-params`, so they run at the same time
+  as those. `claim-session-id` edits only `xtask/src/hook.rs` and `xtask/src/task.rs`, so it
+  runs beside `clippy-fixtures`. `rustfmt-nightly` waits for it, because the reformat touches
+  every file.
+- **Why before `usize-alias`.** The lints are cheap while `crates/` is small. The two dylint gaps
+  and the glossary cost the same whenever they land.
 
 The Approval column comes from a scan of the tree on 2026-11-28 for what each rule would report.
 "Ratchet" means the task's rule fires nowhere outside the rule paths and unowned files of
@@ -77,28 +110,28 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 8 | `lints-signatures` | lint table, `clippy.toml` | owner |
 | 9 | `lints-integer-division` | lint table, `base` helpers | owner |
 | 10 | `lints-ident-length` | `clippy.toml` | owner |
-| 11 | `float-minmax-ban` | `clippy.toml`, `kernels::math` | owner |
-| 12 | `escape-hatch-bans` | `clippy.toml`, tidy ban tables | owner |
-| 13 | `tidy-naming` | tidy rules | owner (11 abbreviated names in `xtask/` and `lints/`) |
-| 14 | `kernel-shape` | tidy rule | ratchet |
-| 15 | `assertion-shape` | tidy rule | owner (about 140 assertions in `xtask/`) |
-| 16 | `literal-and-cfg-forms` | tidy rules | ratchet |
-| 17 | `comment-sentence` | tidy rule | owner (2 comments in `xtask/`) |
-| 18 | `markdown-title` | tidy rule | ratchet |
-| 19 | `cross-ref` | tidy rule | owner (needs the tree as context) |
-| 20 | `repo-hygiene` | workspace rules | owner |
-| 21 | `orphan-modules` | workspace rule | owner |
-| 22 | `expect-cites-record` | workspace rule | owner |
-| 23 | `same-type-params` | dylint lint | ratchet |
-| 24 | `test-cheat-lints` | dylint lints | ratchet |
-| 25 | `retag-style-guide` | style guide | owner |
-| 26 | `review-tag-ratchet` | tidy rule | ratchet |
-| 27 | `test-integrity` | xtask command, CI | owner |
-| 28 | `way-out-messages` | hook, tidy output | owner |
-| 29 | `mutants-required` | CI | owner |
-| 30 | `rustdoc-gate` | CI, crate headers | owner |
-| 31 | `bare-metal-build` | CI | owner |
-| 32 | `miri` | CI | owner |
+| 11 | `escape-hatch-bans` | `clippy.toml`, tidy ban tables | owner |
+| 12 | `tidy-naming` | tidy rules | owner (11 abbreviated names in `xtask/` and `lints/`) |
+| 13 | `kernel-shape` | tidy rule | ratchet |
+| 14 | `assertion-shape` | tidy rule | owner (about 140 assertions in `xtask/`) |
+| 15 | `literal-and-cfg-forms` | tidy rules | ratchet |
+| 16 | `float-minmax-ban` | `clippy.toml`, `kernels::math` | owner |
+| 17 | `test-integrity` | xtask command, CI | owner |
+| 18 | `comment-sentence` | tidy rule | owner (2 comments in `xtask/`) |
+| 19 | `miri` | CI | owner |
+| 20 | `same-type-params` | dylint lint | ratchet |
+| 21 | `rustdoc-gate` | CI, crate headers | owner |
+| 22 | `markdown-title` | tidy rule | ratchet |
+| 23 | `cross-ref` | tidy rule | owner (needs the tree as context) |
+| 24 | `repo-hygiene` | workspace rules | owner |
+| 25 | `orphan-modules` | workspace rule | owner |
+| 26 | `expect-cites-record` | workspace rule | owner |
+| 27 | `test-cheat-lints` | dylint lints | ratchet |
+| 28 | `retag-style-guide` | style guide | owner |
+| 29 | `review-tag-ratchet` | tidy rule | ratchet |
+| 30 | `way-out-messages` | hook, tidy output | owner |
+| 31 | `mutants-required` | CI | owner |
+| 32 | `bare-metal-build` | CI | owner |
 | 33 | `determinism-matrix` | CI (after `determinism-hash`) | owner |
 
 ## Tasks

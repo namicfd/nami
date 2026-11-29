@@ -59,7 +59,7 @@
       "id": "usize-alias",
       "title": "Dylint lint: a type-aware usize rule, so that an alias or a local variable cannot get around tidy (ADR-0002)",
       "depends_on": [
-        "miri"
+        "review-tag-ratchet"
       ],
       "owner_paths": [
         "lints/src/usize_alias.rs",
@@ -159,7 +159,8 @@
       "title": "CI hashes the output of a canonical problem set and compares Linux, macOS and a same-seed rerun (ADR-0005)",
       "depends_on": [
         "alloc-after-init",
-        "m0-cli"
+        "m0-cli",
+        "bare-metal-build"
       ],
       "owner_paths": [
         "xtask/src/determinism.rs",

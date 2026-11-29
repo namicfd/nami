@@ -234,8 +234,9 @@ the code of M0 runs in parallel beside it.
 ## Order
 
 ```
-miri (strict-rust) ── m0-scaffold
-m0-scaffold ─┬─ claim-session-id ── thresholds-file ── reference-suite ── m0-reference-advection
+rustdoc-gate, miri (strict-rust) ── m0-scaffold
+claim-session-id (beside clippy-fixtures) ── thresholds-file (also after m0-scaffold)
+m0-scaffold ─┬─ thresholds-file ── reference-suite ── m0-reference-advection
              ├─ m0-rows ─┬─ m0-reconstruct ─┐                                      │
              │           ├─ m0-update ──────┤                                      │
              │           ├─ m0-integrator ──┤                                      │
@@ -249,8 +250,11 @@ m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
 glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
 ```
 
-`m0-scaffold` waits for `miri`, the end of the `strict-rust` chain, so that M0's code is written
-under that plan's lints and no two ready tasks own the same files. `m0-time-loop` waits for
+`m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`: by then every rule of that
+plan that fires on new code in `crates/` has landed, so M0's code is written under it, and no
+later task of that plan owns a path of M0's code. The rest of `strict-rust` runs beside M0 (its plan
+says why). `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs
+beside `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
 
 ## Tasks

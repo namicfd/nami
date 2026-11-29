@@ -42,7 +42,9 @@ The tasks form one chain: each depends on the one before it.
   reference crate or the solver's time loop, which belong to the first equation-system plan.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
-  while `crates/` is small, so they go first; its plan says why.
+  while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
+  the chain, and its CI tasks end at `bare-metal-build`, which `determinism-hash` waits for:
+  both edit `.github/workflows/ci.yml` and `xtask/tests/workflows.rs`.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 
@@ -51,12 +53,12 @@ The tasks form one chain: each depends on the one before it.
 | 1 | `float-eq-in-eq-fn` | tidy rule | nothing |
 | 2 | `clippy-fixtures` | test | nothing |
 | 3 | `doc-example-sync` | test | nothing |
-| 4 | `usize-alias` | dylint lint | the `strict-rust` chain (order only) |
+| 4 | `usize-alias` | dylint lint | `review-tag-ratchet` of `strict-rust` (order only) |
 | 5 | `recursion-cross-crate` | dylint lint | nothing |
 | 6 | `glossary` | document and tidy rule | nothing |
 | 7 | `tier-tag` | tidy rule | M0's reference tasks |
 | 8 | `alloc-after-init` | test | M0's time loop |
-| 9 | `determinism-hash` | CI job | M0's commands |
+| 9 | `determinism-hash` | CI job | M0's commands; `bare-metal-build` (order only) |
 | 10 | `floor-activation-count` | test | a scheme with a floor or positivity limiter (M2) |
 
 `thresholds-file` and `reference-suite` moved to the plan `m0-advection`, narrowed to code in
