@@ -135,6 +135,18 @@ fn diff(files: &[Commentable]) -> Diff<'_> {
     Diff { files, needs_numerics: false }
 }
 
+// Goal: a thread whose finding was withheld, because someone else edited it, is never resolved,
+// even when the model lists it as fixed, and it blocks the approval (ADR-20261129-1954).
+#[test]
+fn a_withheld_finding_is_never_resolved() {
+    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
+    let mut rewritten = thread("T1");
+    rewritten.body_edited_by_other = true;
+    let decision = decide(&findings(vec![], &["T1"]), &[rewritten], &diff(&files), HEAD, "1");
+    assert_eq!(decision.event, "COMMENT", "the thread still blocks");
+    assert!(decision.resolve.is_empty(), "the model's word does not resolve it");
+}
+
 // Goal: a thread that the author resolved still blocks the approval and is opened again; when
 // the head fixes it, it is opened again and resolved by the reviewer, and the review approves
 // (#98's review: only the reviewer resolves its threads).

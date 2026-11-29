@@ -689,7 +689,10 @@ pub fn decide(
         let reason = "files under `crates/` or `tools/` changed, and numerics-verifier did not run";
         return Decision { reopen, ..no_verdict(reason, head, cost) };
     }
-    let is_open = |id: &String| threads.iter().any(|thread| &thread.id == id);
+    // A thread whose finding was withheld, because someone else edited it, is never resolved:
+    // the model did not see it, so its word that it is fixed counts for nothing.
+    let is_open =
+        |id: &String| threads.iter().any(|thread| &thread.id == id && !thread.body_edited_by_other);
     let resolve: Vec<String> =
         found.fixed_threads.iter().filter(|id| is_open(id)).cloned().collect();
     let ignored = found.fixed_threads.len() - resolve.len();
