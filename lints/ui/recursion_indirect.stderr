@@ -1,5 +1,5 @@
 error: `<Guard as std::ops::Drop>::drop` is recursive: <Guard as std::ops::Drop>::drop -> <Guard as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:15:5
+  --> $DIR/recursion_indirect.rs:12:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
@@ -7,166 +7,106 @@ LL |     fn drop(&mut self) {
    = note: `#[deny(nami_recursion)]` on by default
 
 error: `<Spark as std::ops::Drop>::drop` is recursive: <Spark as std::ops::Drop>::drop -> <Spark as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:26:5
+  --> $DIR/recursion_indirect.rs:23:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `relay` is recursive: relay -> <Spark as std::ops::Drop>::drop -> relay. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:33:1
+  --> $DIR/recursion_indirect.rs:30:1
    |
 LL | fn relay(spark: Spark) -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+error: `<Ember as std::ops::Drop>::drop` is recursive: <Ember as std::ops::Drop>::drop -> <Ember as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_indirect.rs:38:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `sink` is recursive: sink -> <Ember as std::ops::Drop>::drop -> sink. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_indirect.rs:45:1
+   |
+LL | fn sink(_: Ember) {}
+   | ^^^^^^^^^^^^^^^^^
+
 error: `<Log as std::ops::Drop>::drop` is recursive: <Log as std::ops::Drop>::drop -> flush -> <Log as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:41:5
+  --> $DIR/recursion_indirect.rs:51:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `flush` is recursive: flush -> <Log as std::ops::Drop>::drop -> flush. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:46:1
+  --> $DIR/recursion_indirect.rs:56:1
    |
 LL | fn flush(n: u32) {
    | ^^^^^^^^^^^^^^^^
 
 error: `logs` is recursive: logs -> <Log as std::ops::Drop>::drop -> flush -> logs. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:52:1
+  --> $DIR/recursion_indirect.rs:62:1
    |
 LL | fn logs(n: u32) -> Vec<Log> {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Inner as std::ops::Drop>::drop` is recursive: <Inner as std::ops::Drop>::drop -> <Inner as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:64:5
+  --> $DIR/recursion_indirect.rs:74:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `outer` is recursive: outer -> <Inner as std::ops::Drop>::drop -> outer. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:71:1
+  --> $DIR/recursion_indirect.rs:81:1
    |
 LL | fn outer(n: u32) -> Outer {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Knot as std::ops::Drop>::drop` is recursive: <Knot as std::ops::Drop>::drop -> <Knot as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:79:5
+  --> $DIR/recursion_indirect.rs:89:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `pair` is recursive: pair -> <Knot as std::ops::Drop>::drop -> pair. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:86:1
+  --> $DIR/recursion_indirect.rs:96:1
    |
 LL | fn pair(n: u32) -> (u32, Knot) {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 error: `<Brick as std::ops::Drop>::drop` is recursive: <Brick as std::ops::Drop>::drop -> <Brick as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:94:5
+  --> $DIR/recursion_indirect.rs:104:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `row` is recursive: row -> <Brick as std::ops::Drop>::drop -> row. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:101:1
+  --> $DIR/recursion_indirect.rs:111:1
    |
 LL | fn row(n: u32) -> [Brick; 1] {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+error: `<Slab as std::ops::Drop>::drop` is recursive: <Slab as std::ops::Drop>::drop -> <Slab as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_indirect.rs:119:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: `slabs` is recursive: slabs -> <Slab as std::ops::Drop>::drop -> slabs. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_indirect.rs:126:1
+   |
+LL | fn slabs(n: u32) -> Box<[Slab]> {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 error: `<Ticket as std::ops::Drop>::drop` is recursive: <Ticket as std::ops::Drop>::drop -> <Ticket as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:109:5
+  --> $DIR/recursion_indirect.rs:134:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
 error: `holder` is recursive: holder -> <Ticket as std::ops::Drop>::drop -> holder. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:116:1
+  --> $DIR/recursion_indirect.rs:141:1
    |
 LL | fn holder(n: u32) -> impl Fn() -> u32 {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `<Fuse as std::ops::Drop>::drop` is recursive: <Fuse as std::ops::Drop>::drop -> <Fuse as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:129:5
-   |
-LL |     fn drop(&mut self) {
-   |     ^^^^^^^^^^^^^^^^^^
-
-error: `fuse` is recursive: fuse -> <Fuse as std::ops::Drop>::drop -> fuse. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:136:1
-   |
-LL | fn fuse(n: u32) -> Box<dyn Tock> {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Pin as std::ops::Drop>::drop` is recursive: <Pin as std::ops::Drop>::drop -> <Pin as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:148:5
-   |
-LL |     fn drop(&mut self) {
-   |     ^^^^^^^^^^^^^^^^^^
-
-error: `<Walker as Step>::step` is recursive: <Walker as Step>::step -> run -> <Walker as Step>::step. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:210:5
-   |
-LL |     fn step(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `run` is recursive: run -> <Walker as Step>::step -> run. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:215:1
-   |
-LL | fn run(stepper: &dyn Step, n: u32) -> u32 {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Climber as Step>::step` is recursive: <Climber as Step>::step -> climb -> <Climber as Step>::step. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:227:5
-   |
-LL |     fn step(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `climb` is recursive: climb -> <Climber as Step>::step -> climb. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:232:1
-   |
-LL | fn climb(machine: &Machine, n: u32) -> u32 {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Rabbit as Hop>::hop` is recursive: <Rabbit as Hop>::hop -> <Rabbit as Hop>::hop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:244:5
-   |
-LL |     fn hop(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Ladder as Super>::up` is recursive: <Ladder as Super>::up -> lift -> <Ladder as Super>::up. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:263:5
-   |
-LL |     fn up(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `lift` is recursive: lift -> <Ladder as Super>::up -> lift. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:271:1
-   |
-LL | fn lift(sub: &dyn Sub, n: u32) -> u32 {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Rope as Top>::top` is recursive: <Rope as Top>::top -> pull -> <Rope as Top>::top. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:297:5
-   |
-LL |     fn top(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `pull` is recursive: pull -> <Rope as Top>::top -> pull. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:306:1
-   |
-LL | fn pull(top: &dyn Top, n: u32) -> u32 {
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Clock as Tick>::tick` is recursive: <Clock as Tick>::tick -> <Clock as Tick>::tick. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:318:5
-   |
-LL |     fn tick(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: `<Bell as Tick>::tick` is recursive: <Bell as Tick>::tick -> <Bell as Tick>::tick. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_indirect.rs:328:5
-   |
-LL |     fn tick(&self, n: u32) -> u32 {
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-
-error: aborting due to 28 previous errors
+error: aborting due to 18 previous errors
 

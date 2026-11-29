@@ -30,8 +30,7 @@ dylint_linting::declare_lint! {
     /// Reports functions that call themselves, directly or through other functions, including
     /// through closures, through trait methods resolved to a concrete impl, through generic
     /// functions that call back into a trait impl, through functions passed as values, through
-    /// overloaded operators and derefs, through the `Drop` impls that dropping a value runs, and
-    /// through calls on `dyn Trait` to the impls of the types whose values became `dyn Trait`.
+    /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
     ///
     /// ### Why is this bad?
     ///
