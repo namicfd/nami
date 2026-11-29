@@ -930,7 +930,14 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
         std::fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
             .expect("ci.yml is readable");
     assert!(!workflow.contains("pull_request.base.sha"), "ci.yml names no stale base");
-    assert!(workflow.contains("base=\"${QUEUE_BASE:-$(git rev-parse HEAD^1)}\""), "{workflow}");
+    assert!(workflow.contains("base=\"$(git rev-parse HEAD^1)\""), "a PR's base is HEAD^1");
+    assert!(workflow.contains("--verify 'HEAD^2'"), "a checkout that is no merge fails closed");
+    let calls = workflow.matches("cargo xtask task check-pr ").count();
+    let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
+    assert!(
+        calls == 2 && on_base == calls,
+        "both check-pr calls take \"$base\": {on_base}/{calls}"
+    );
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 

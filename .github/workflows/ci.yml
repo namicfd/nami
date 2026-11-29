@@ -55,14 +55,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
         # merges into. The event's base commit can be older than that tip, and then every file
-        # `main` gained since counts as the PR's change (#125). A merge group names its base.
+        # `main` gained since counts as the PR's change (#125). The step fails closed when the
+        # checkout has no second parent, because then `HEAD^1` would be the PR's own earlier
+        # commit. A merge group names its base, which can be older than the checkout.
         run: |
-          base="${QUEUE_BASE:-$(git rev-parse HEAD^1)}"
-          git fetch --quiet --no-tags --depth=1 origin "$base"
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            if ! git rev-parse --quiet --verify 'HEAD^2' > /dev/null; then
+              echo "error: the checkout is not GitHub's test merge, so it has no base" >&2
+              exit 1
+            fi
+            base="$(git rev-parse HEAD^1)"
             cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
               --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
           else
+            base="${QUEUE_BASE}"
+            git fetch --quiet --no-tags --depth=1 origin "$base"
             cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
           fi
 
