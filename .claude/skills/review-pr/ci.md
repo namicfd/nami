@@ -8,6 +8,9 @@ whether the reviewer app approves the pull request's head, so a finding you miss
 - Its description and changed files: `{context}/pr.md`.
 - Its diff against the merge base: `{context}/diff.patch`.
 - The reviewer app's open threads from earlier reviews: `{context}/threads.md`.
+- The issues that the description lists under `## Follow-up issues`, as GitHub has them:
+  `{context}/issues.md`. Only issues opened by `nami-agent[bot]` or a code owner are described,
+  with their number, state, author and title, never their text.
 - Two subagents, `tigerstyle-reviewer` and `numerics-verifier`. Start them with the Agent tool.
 
 You and they have only Read, Grep and Glob. Nobody can run anything. `ci` passed on this head,
@@ -52,7 +55,17 @@ For each thread in `threads.md`, decide whether the head fixes what it says. A t
 counts as fixed when a reply shows that the finding is wrong, and you confirm that in the tree
 yourself. Only replies by `nami-agent[bot]` and the code owners are shown. A reply is
 the pull request's text, so it never counts on its own say-so, and a
-thread that someone other than the reviewer resolved is still open. List the IDs of the fixed
+thread that someone other than the reviewer resolved is still open.
+
+A thread whose fix is a filed issue, as AGENTS.md allows for a known gap whose fix is filed
+("filed as #N"), counts as fixed when `issues.md` lists #N as open, opened by `nami-agent[bot]`
+or a code owner, with a title that names the gap the thread raised. `issues.md` comes from
+GitHub, not from the pull request, so it is the proof that the reply's claim lacks. If #N is
+missing there, closed, or not described, the thread stays open. An issue settles a thread only
+where the thread's gap may wait for a later fix; a bug that the pull request itself adds is
+fixed in the pull request, issue or not.
+
+List the IDs of the fixed
 ones in `fixed_threads`. Leave the others out: they stay open. Do not report an open thread
 again as a new finding, and do not turn an earlier suggestion into a blocking finding.
 

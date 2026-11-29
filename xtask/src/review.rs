@@ -10,7 +10,9 @@
 //!   `gate` runs `check-pr`, passed on its head, and that is its review. Anything else is
 //!   `none`: nothing runs, and nothing is spent.
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
-//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the two
+//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the
+//!   number, state, author and title of each trusted issue under the description's `## Follow-up
+//!   issues` (never an issue's body or comments), the two
 //!   reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema and the lead's
 //!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
@@ -259,9 +261,11 @@ fn context(
         .replace("{tree}", &tree.display().to_string())
         .replace("{context}", &out.display().to_string());
     let agents = agents_json(root)?;
+    let trust = trust(root)?;
     let written = [
         ("pr.md", describe(number, &pull, &files)),
-        ("threads.md", describe_threads(&threads, &trust(root)?)),
+        ("threads.md", describe_threads(&threads, &trust)),
+        ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
         ("prompt.md", prompt),
@@ -342,6 +346,68 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
     let text = parts.concat();
     assert!(text.contains("## Thread"), "every thread is listed");
     text
+}
+
+/// Most follow-up issues looked up for one pull request; the rest are counted, not read.
+const FOLLOW_UPS_MAX: usize = 20;
+
+/// Most characters of a follow-up issue's title that the model reads.
+const TITLE_MAX: usize = 120;
+
+/// The issues that the description lists under `## Follow-up issues`, as GitHub has them, so
+/// that the lead can close a thread whose fix is a filed issue (#137). An issue by
+/// `nami-agent[bot]` or a code owner gets its number, state, author and title, the title cut
+/// to one line of at most [`TITLE_MAX`] characters; any other gets only its number and why it
+/// is not described ([`crate::issue::trust::refused`]). No body and no comment is ever
+/// written: the repository is public, and a stranger's text must not reach the model.
+fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
+    let numbers = crate::pr::follow_up_numbers(body);
+    if numbers.is_empty() {
+        return "The description lists no follow-up issue.\n".to_owned();
+    }
+    let mut parts = vec![format!(
+        "The issues that the description lists under `## Follow-up issues` ({}), as GitHub has \
+         them now. Only an issue opened by `nami-agent[bot]` or a code owner is described.\n\n",
+        numbers.len()
+    )];
+    for &number in numbers.iter().take(FOLLOW_UPS_MAX) {
+        parts.push(follow_up(forge, trust, number));
+    }
+    let left_out = numbers.len().saturating_sub(FOLLOW_UPS_MAX);
+    if left_out > 0 {
+        parts.push(format!("- {left_out} more numbers were not looked up.\n"));
+    }
+    let text = parts.concat();
+    assert!(text.lines().count() > numbers.len().min(FOLLOW_UPS_MAX), "one line per issue");
+    text
+}
+
+/// One line on follow-up issue `number` (see [`describe_follow_ups`]).
+fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
+    let issue = match forge.issue(number) {
+        Ok(issue) if issue.number == number => issue,
+        Ok(_) | Err(_) => return format!("- #{number}: not found, or GitHub could not be asked\n"),
+    };
+    if let Some(reason) = crate::issue::trust::refused(&issue, trust) {
+        return format!("- #{number}: not described: {reason}\n");
+    }
+    let state = if issue.is_open { "open" } else { "closed" };
+    let mut title: String = issue
+        .title
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .take(TITLE_MAX)
+        .collect();
+    if issue.title.chars().count() > TITLE_MAX {
+        title.push('…');
+    }
+    let line = format!(
+        "- #{number}: {state}, opened by `{}`, title {}\n",
+        issue.author,
+        crate::json::quote(&title)
+    );
+    assert_eq!(line.lines().count(), 1, "one line per issue");
+    line
 }
 
 /// The `--agents` JSON for the two reviewers: each one's description and prompt from `main`'s

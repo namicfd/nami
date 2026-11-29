@@ -1,6 +1,6 @@
 //! What `cargo xtask review` needs from GitHub: a pull request's facts, its changed files with
-//! their patches, and the reviewer app's open threads; and, as the reviewer app, resolving a
-//! thread and posting a review.
+//! their patches, the reviewer app's open threads and the issues its description lists; and,
+//! as the reviewer app, resolving a thread and posting a review.
 //!
 //! [`Forge`] reads and [`Poster`] writes; [`Gh`] implements both with `gh api`, as whoever its
 //! token names. The commands read through one client and write through another, so that no
@@ -8,7 +8,7 @@
 //! Parsing is kept apart from the process calls, so that it is tested on JSON in the shape
 //! that GitHub returns.
 
-use crate::issue::github::{Gh, optional_string, string_at};
+use crate::issue::github::{Gh, GitHub, Issue, optional_string, string_at};
 use crate::json::{self, Value};
 
 /// What the review commands read about a pull request. Its title and body are the author's
@@ -108,6 +108,14 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked, or there are more threads than one page holds.
     fn open_threads(&self, number: u32, reviewer: &str) -> Result<Vec<OpenThread>, String>;
+
+    /// Issue `number`, or pull request: GitHub's issues API returns both. Its title and body
+    /// are its author's text, which may be anyone's.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or has no issue `number`.
+    fn issue(&self, number: u32) -> Result<Issue, String>;
 }
 
 /// What the review commands do as the reviewer app.
@@ -181,6 +189,10 @@ impl Forge for Gh {
         let arguments =
             ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
         threads_from_json(&self.one(&arguments, None)?, reviewer)
+    }
+
+    fn issue(&self, number: u32) -> Result<Issue, String> {
+        GitHub::issue(self, number)
     }
 }
 
