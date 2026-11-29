@@ -451,7 +451,7 @@ Expect, with keys in any order:
 Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. Once `ci` passes, the `review` workflow's three jobs run, and `nami-reviewer[bot]` reviews it.
 
 - **If the first agent PR after setup stays BLOCKED after the reviewer approves, the app's permissions are wrong.**
-- If the review says that it could not reach the model, the log of `review (model)` shows the token's `sub`, `ref` and `job_workflow_ref`: the rule's subject and claims must equal them.
+- If the review says that it could not reach the model, the log of `review (model)` shows the token's `sub`, `ref`, `event_name`, `repository_id` and `job_workflow_ref`: the rule's subject and each of its claims must equal them.
 - A missing variable or secret is named in the failed job's log, with a pointer here.
 
 ### Rotate or revoke

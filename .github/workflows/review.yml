@@ -220,7 +220,7 @@ jobs:
           # The claims that the federation rule matches, for the log; never the token.
           cut -d. -f2 < "${ANTHROPIC_IDENTITY_TOKEN_FILE}" | tr '_-' '/+' |
             awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d |
-            jq -c '{sub, ref, job_workflow_ref, environment, event_name}' ||
+            jq -c '{sub, ref, event_name, repository_id, job_workflow_ref, environment}' ||
             echo "::warning::the OIDC token's claims could not be shown"
           (
             while sleep 120; do
