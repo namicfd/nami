@@ -68,7 +68,7 @@ cargo xtask task status          # every active task: done, claimed, ready or bl
 cargo xtask task ready           # what can start now: `id<TAB>title`, plan tasks, then issues
 cargo xtask task claim <id>      # take a ready task, or an issue as `issue-<n>`: push `task/<id>`
 cargo xtask task release <id>    # give it back: delete `task/<id>`, which closes its open PR
-cargo xtask task test <id>       # run the task's acceptance tests, as check-pr does
+cargo xtask task test <id>       # run its acceptance tests as check-pr does (this checkout's list)
 cargo xtask task validate        # the plan checks on their own
 ```
 
