@@ -29,9 +29,9 @@
 # - one step has the secret in its environment (rule 3); `id-token: write` is in the model
 #   job only;
 # - two tokens, each narrow (rule 2): every read uses the workflow's own token, GH_TOKEN; the
-#   reviewer app's token, NAMI_REVIEW_TOKEN, has `pull_requests: write` and `contents: write`
-#   (resolving a thread needs write access unless one is the PR's author) and only resolves
-#   threads and posts the review;
+#   reviewer app's token, NAMI_REVIEW_TOKEN, has `pull_requests: write`, plus `contents: write`
+#   for the model's review, which resolves threads (only the PR's author or a writer may), and
+#   only resolves threads and posts the review;
 # - no cache is restored (rule 5): each job builds xtask from a clean checkout, and Claude Code
 #   is installed at the pinned version below.
 #
@@ -327,16 +327,22 @@ jobs:
           NAMI_AGENT_APP: reviewer
           NAMI_REVIEWER_CLIENT_ID: ${{ vars.NAMI_REVIEWER_CLIENT_ID }}
           NAMI_REVIEWER_LOGIN: ${{ vars.NAMI_REVIEWER_LOGIN }}
-          # Contents write too: GitHub lets only the PR's author or an account with write access
-          # resolve a review thread, and the reviewer is not the author. With pull requests
-          # write alone, `resolveReviewThread` fails with "Resource not accessible by
-          # integration" (#101's review run 46238158246).
-          NAMI_AGENT_PERMISSIONS: '{"pull_requests":"write","contents":"write"}'
         run: |
+          # Each kind gets exactly what it needs (ADR-0023, rule 2). The `bot/passes` approval
+          # only posts a review: pull requests write. The model's review also resolves its
+          # threads, and GitHub lets only the PR's author or an account with write access do
+          # that, so it needs contents write too. With pull requests write alone,
+          # `resolveReviewThread` fails with "Resource not accessible by integration" (#101's
+          # review run 46238158246). Neither kind pushes anything.
+          if [[ "${KIND}" == passes ]]; then
+            permissions='{"pull_requests":"write"}'
+          else
+            permissions='{"pull_requests":"write","contents":"write"}'
+          fi
           key="${RUNNER_TEMP}/reviewer.pem"
           trap 'rm -f "${key}"' EXIT
           NAMI_REVIEW_TOKEN=$(NAMI_REVIEWER_KEY="${key}" NAMI_AGENT_REPO="${GITHUB_REPOSITORY}" \
-            xtask/agent-token.sh)
+            NAMI_AGENT_PERMISSIONS="${permissions}" xtask/agent-token.sh)
           # The key file is gone before xtask starts.
           rm -f "${key}"
           echo "::add-mask::${NAMI_REVIEW_TOKEN}"

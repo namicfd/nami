@@ -26,8 +26,8 @@
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
 //! `GH_TOKEN`, the workflow's read-only token, with the reviewer app's token removed from gh's
 //! environment; the writes, and only they, act as `NAMI_REVIEW_TOKEN`, the reviewer app's
-//! token narrowed to `pull_requests: write` and `contents: write`, which resolving a thread
-//! needs, since the reviewer is not the PR's author (ADR-0023, rule 2).
+//! token narrowed to `pull_requests: write`, plus `contents: write` for `post`, which resolving a
+//! thread needs, since the reviewer is not the PR's author (ADR-0023, rule 2).
 
 pub mod findings;
 pub mod forge;
