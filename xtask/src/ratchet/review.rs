@@ -6,7 +6,8 @@
 //! GitHub App separate from the agents' `nami-agent[bot]`); the PR was not opened by that app;
 //! and every review thread that the app opened is resolved, by that app or by a code owner whom
 //! the base's CODEOWNERS names, never the head's, so that a pull request cannot make its author
-//! an owner. A team in CODEOWNERS names no owner here. The ratchet counts only the app's own
+//! an owner; a code owner's resolution does not count on a pull request they opened. A team in
+//! CODEOWNERS names no owner here. The ratchet counts only the app's own
 //! threads. Everyone else's threads, resolved or not and by whomever, are left to the ruleset,
 //! which requires every conversation resolved before merge, and are never a ratchet finding.
 //!
