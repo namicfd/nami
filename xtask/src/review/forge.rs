@@ -193,7 +193,8 @@ fn threads_query() -> String {
 
 /// What the review reads of every comment: who wrote it, who last edited it, its text and
 /// when it was written.
-const COMMENT: &str = "author{__typename login} editor{__typename login} body createdAt";
+const COMMENT: &str =
+    "author{__typename login} editor{__typename login} lastEditedAt body createdAt";
 
 /// Most conversation comments, and most reviews, read: the latest ones.
 const CONVERSATION_MAX: u32 = 100;
@@ -442,10 +443,23 @@ fn comment_of(node: &Value, place: String) -> Result<PullComment, String> {
         author: actor(node, "author").unwrap_or_default(),
         place,
         body: optional_string(node, "body")?,
-        editor: actor(node, "editor"),
+        editor: editor_of(node),
         created_at: string_at(node, &["createdAt"])?,
     })
 }
+
+/// Who last edited a comment `node`: `None` when it was never edited, and GitHub's `ghost`,
+/// whom nobody trusts, when it was edited by an account that GitHub no longer names, such as a
+/// deleted one: a `null` editor alone does not show that nobody edited it.
+fn editor_of(node: &Value) -> Option<String> {
+    let edited = node.get("lastEditedAt").is_some_and(|time| *time != Value::Null);
+    let editor = actor(node, "editor");
+    let unknown = edited && editor.is_none();
+    if unknown { Some(GHOST.to_owned()) } else { editor }
+}
+
+/// The login GitHub gives an account it no longer names.
+const GHOST: &str = "ghost";
 
 /// The account at `key` of a GraphQL node, with `[bot]` for an app, as REST names it: GraphQL
 /// names an app `__typename` `Bot`, with its login without `[bot]`. `None` when there is none:
@@ -490,7 +504,7 @@ fn reviewer_thread(
             Ok(Reply {
                 author: actor(reply, "author").unwrap_or_default(),
                 body: optional_string(reply, "body")?,
-                editor: actor(reply, "editor"),
+                editor: editor_of(reply),
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
@@ -652,16 +666,20 @@ mod tests {
             "editor": null, "body": "Keep it.", "state": "CHANGES_REQUESTED",
             "createdAt": "2026-11-29T02:00:00Z"}, {"author": {"__typename": "User",
             "login": "owner"}, "editor": null, "body": "", "state": "APPROVED",
-            "createdAt": "2026-11-29T03:00:00Z"}]}}}}}"#,
+            "createdAt": "2026-11-29T03:00:00Z"}, {"author": {"__typename": "User",
+            "login": "owner"}, "editor": null, "lastEditedAt": "2026-11-29T05:00:00Z",
+            "body": "Edited by a deleted account.", "state": "COMMENTED",
+            "createdAt": "2026-11-29T04:00:00Z"}]}}}}}"#,
         )
         .unwrap();
         let found = conversation_from_json(&answer).unwrap();
-        assert_eq!(found.len(), 2, "the empty review is no comment: {found:?}");
+        assert_eq!(found.len(), 3, "the empty review is no comment: {found:?}");
+        assert_eq!(found[2].editor.as_deref(), Some("ghost"), "an unnamed editor is untrusted");
         assert_eq!(found[0].editor.as_deref(), Some("nami-agent[bot]"));
         assert_eq!(found[1].place, "the body of a review (changes requested)");
         assert_eq!((found[1].body.as_str(), found[1].editor.as_deref()), ("Keep it.", None));
         assert!(super::conversation_query().contains("comments(last:100)"));
-        assert!(super::conversation_query().contains("editor{__typename login}"));
+        assert!(super::conversation_query().contains("editor{__typename login} lastEditedAt"));
         assert!(conversation_from_json(&parse("{}").unwrap()).is_err());
     }
 
