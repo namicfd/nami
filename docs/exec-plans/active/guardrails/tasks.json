@@ -35,7 +35,7 @@
       "acceptance": [
         "xtask::clippy_fixtures::every_configured_lint_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "doc-example-sync",
