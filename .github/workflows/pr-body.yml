@@ -1,0 +1,45 @@
+# The description lists every protected file the PR changes and the issues the work filed, and
+# a PR from a claimed issue's branch closes that issue (ADR-0020, ADR-0021). Not a required
+# check: it tells the code owner where to look first.
+#
+# It has a workflow of its own because it is the only check that reads the description, so it
+# alone runs on `edited`. In `guardrails`, an edit shortly after a push cancelled the push's run,
+# and the cancelled run's required `ratchet` reported a spurious failure (#100). Here an edit
+# replaces only this check's own run.
+name: pr-body
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  pr-body:
+    name: pr body
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Reading issues lets the check confirm that each listed issue is a trusted follow-up.
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: cargo xtask pr-body
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: cargo xtask pr-body --base "origin/${BASE_REF}"

@@ -1,6 +1,6 @@
 # Checks on what a pull request does to the guardrails themselves (ADR-0020, ADR-0022).
-# `pr body` and `base gate` are not required checks: they tell the code owner where to look
-# first. `ratchet`, a required check, proves that a PR which changes only rule paths only
+# `base gate` is not a required check: it tells the code owner where to look first, as `pr body`
+# in pr-body.yml does. `ratchet`, a required check, proves that a PR which changes only rule paths only
 # tightens them (ADR-0022). The rule paths have no code owner: an additive change merges on that
 # proof, and an edit to existing rule code also needs the reviewer app's or a code owner's
 # approval of its head commit.
@@ -8,7 +8,9 @@ name: guardrails
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
+    # Not `edited`: no job here reads the description, and an edit's run would cancel a push's,
+    # whose cancelled `ratchet` then reports a spurious failure (#100).
+    types: [opened, synchronize, reopened]
   # A review runs only the judge again, in ratchet-review.yml, so that no review can cancel the
   # observing job.
   # The merge queue waits for every required check on the rebased result (ADR-0009).
@@ -17,8 +19,8 @@ on:
 permissions:
   contents: read
 
-# A push or an edit replaces the run for the same pull request, every job included, so that no
-# job of an older run is left skipped or stale beside the new one. Reviews do not run this
+# A push replaces the run for the same pull request, every job included, so that no job of an
+# older run is left skipped or stale beside the new one. Reviews and edits do not run this
 # workflow.
 concurrency:
   group: guardrails-${{ github.event.pull_request.number || github.ref }}
@@ -28,31 +30,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # The description lists every protected file the PR changes and the issues the work filed,
-  # and a PR from a claimed issue's branch closes that issue (ADR-0021).
-  pr-body:
-    name: pr body
-    # A merge group has no description.
-    if: github.event_name != 'merge_group'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    # Reading issues lets the check confirm that each listed issue is a trusted follow-up.
-    permissions:
-      contents: read
-      issues: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup
-      - name: cargo xtask pr-body
-        env:
-          PR_BODY: ${{ github.event.pull_request.body }}
-          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          GH_TOKEN: ${{ github.token }}
-        run: cargo xtask pr-body --base "origin/${BASE_REF}"
-
   # CI runs a PR's own checks, so a PR that weakens tidy passes its own gate. This job runs the
   # base branch's tidy on the PR's tree. Red means: this PR passes only because it changed a
   # rule. It then runs the PR's tidy on the base tree and reports what the PR tightened.

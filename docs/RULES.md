@@ -80,7 +80,6 @@ Promised in the documents and not built yet. The style guide tags the rules they
 | Id | Intended mechanism | What it will check | Reference |
 | --- | --- | --- | --- |
 | `alloc-after-init` | test | A counting-allocator test around the time loop proves that nothing allocates after init. The counting allocator (`crates/alloc-guard`) already fails any test that allocates inside `assert_no_allocations`; wrapping the time loop in it is still to do. | ADR-0003 |
-| `clippy-fixtures` | test | One planted violation per clippy ban and configured lint proves that each still fires after a toolchain bump. | ADR-0006 |
 | `determinism-hash` | ci | CI hashes the output of a canonical problem set and compares Linux, macOS and a same-seed rerun. | ADR-0005 |
 | `doc-example-sync` | test | The code blocks in `docs/TIGER_STYLE.md` are compiled and linted, so the examples cannot drift from the rules. | ADR-0013 |
 | `floor-activation-count` | test | A floor or limiter that is part of a scheme counts its activations, and a reference test fails on an unexpected count. | TIGER_STYLE.md, Physical admissibility |

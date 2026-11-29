@@ -504,13 +504,6 @@ pub const PLANNED: &[Planned] = &[
         "ADR-0003",
     ),
     planned(
-        "clippy-fixtures",
-        "test",
-        "One planted violation per clippy ban and configured lint proves that each still fires \
-         after a toolchain bump.",
-        "ADR-0006",
-    ),
-    planned(
         "determinism-hash",
         "ci",
         "CI hashes the output of a canonical problem set and compares Linux, macOS and a \
