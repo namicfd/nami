@@ -1,0 +1,40 @@
+# Mutation testing of a pull request's changed lines (ADR-0009). Advisory until it reliably fits
+# the time budget; then it becomes a required check with zero surviving mutants.
+#
+# It is a workflow of its own, not a job in `ci.yml`, so that it can never decide `ci`'s
+# conclusion (#108): a job that hits its timeout is cancelled, `continue-on-error` does not cover
+# a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
+# succeeded).
+name: mutants
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  mutants-diff:
+    name: mutants (diff, advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Diff against the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
+      - name: cargo mutants --in-diff
+        run: cargo mutants --in-diff pr.diff --test-tool nextest --timeout 120 --no-shuffle
