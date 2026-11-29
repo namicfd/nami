@@ -23,12 +23,15 @@
 //! compiled only where it expands, nor pull in a file with `include!`, `include_str!` or
 //! `include_bytes!`; no doc comment may hold a code block, which rustdoc would run as a doctest
 //! that the gate does not compile; and an example must tokenize, so that this scan can read it. The
-//! reader accepts only a subset of Markdown on which it and `CommonMark` agree, so that no code
-//! can hide from it: no white space but spaces and newlines; no line indented past its list item's
-//! text or a quote's `>`, nor a list item whose text starts five columns after its marker; fences
-//! of exactly three backticks at the start of a line, with no backtick in the info string, closed
-//! bare at the opener's indentation; no other fence; code spans that open and close on one line,
-//! with single backticks and none escaped; and no raw HTML outside code spans.
+//! reader accepts only a subset of Markdown on which it and `CommonMark` agree, so that no code can
+//! hide from it: no white space but spaces and newlines; no line indented past its list item's text
+//! or a quote's `>`, nor a list item whose text starts five columns after its marker; no list
+//! marker inside a quote, none on a line that is also a thematic break, and, straight after
+//! paragraph text, no empty item and no numbered item other than 1 that continues no numbered list
+//! at its indentation; fences of exactly three backticks at the start of a line, with no backtick
+//! in the info string, closed bare at the opener's indentation; no other fence; code spans that
+//! open and close on one line, with single backticks and none escaped; and no raw HTML outside code
+//! spans.
 //!
 //! What is not seen: functions under `#[test]` or `#[cfg(test)]` are not counted for the
 //! density, as in the crates; an excerpt of an item under a `cfg` is not compiled when its
@@ -392,6 +395,10 @@ fn hidden_code_is_rejected() {
         ("## Example\n    let x = 1;\n", 2, "indented past its list item's text"),
         ("- An item.\n\n      fn a() {}\n", 3, "indented past its list item's text"),
         ("1234567890. x\n\n    fn hidden() {}\n", 3, "indented past its list item's text"),
+        ("*   * * *\n\n    fn hidden() {}\n", 1, "a thematic break and as a list item"),
+        ("Text.\n2.  x\n\n    fn hidden() {}\n", 2, "a numbered item other than 1"),
+        ("Text.\n-   \n\n    fn hidden() {}\n", 2, "an empty list item"),
+        ("> Text.\n> - item\n", 2, "a list inside a quote"),
         ("1. An item.\n   - A nested item.\n\n         fn a() {}\n", 4, "indented past"),
         ("Text.\n\n    ```text\n    fn hidden() {}\n    ```\n", 3, "indented past"),
         (">     fn hidden() {}\n", 1, "indent no quote past its `>`"),
@@ -402,7 +409,7 @@ fn hidden_code_is_rejected() {
         ("- a\n\n\u{a0}```text\n", 3, "the white space"),
         ("```x``` shows an inline fence.\n\n```\nfn hidden() {}\n", 1, "a backtick after a fence"),
         ("-     fn hidden() {}\n", 1, "starts 5 columns after its marker"),
-        ("> 1.     fn hidden() {}\n", 1, "starts 5 columns after its marker"),
+        ("> 1.     fn hidden() {}\n", 1, "a list inside a quote"),
         ("<div>\n```text\n</div>\n", 1, "raw HTML"),
         ("Text <!-- a comment -->\n", 1, "raw HTML"),
         ("A `span\nthat closes` <div> `x` y`\n", 1, "do not pair up"),
@@ -586,7 +593,7 @@ fn read(path: &Path) -> String {
 fn blocks(text: &str) -> Vec<Block> {
     let mut found = Vec::new();
     let mut open: Option<(Block, usize)> = None;
-    let mut contents: Vec<usize> = Vec::new();
+    let mut lists = Lists { items: Vec::new(), after_text: false };
     for (index, line) in text.lines().enumerate() {
         let number = u32::try_from(index + 1).expect("documents have < 2^32 lines");
         let odd_space = line.chars().find(|mark| mark.is_whitespace() && *mark != ' ');
@@ -601,6 +608,7 @@ fn blocks(text: &str) -> Vec<Block> {
         let fence = fence_info(trimmed, number);
         open = match (open.take(), fence) {
             (Some((block, opener)), Some(rest)) => {
+                lists.after_text = false;
                 assert!(
                     indent == opener && rest.trim().is_empty(),
                     "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
@@ -615,7 +623,8 @@ fn blocks(text: &str) -> Vec<Block> {
                 Some((block, opener))
             }
             (None, info) => {
-                check_prose_line(trimmed, indent, &mut contents, number);
+                check_prose_line(trimmed, indent, &mut lists, number);
+                lists.after_text &= info.is_none();
                 let opened = info.map(|words| words.trim().to_owned());
                 opened
                     .map(|words| (Block { line: number, info: words, text: String::new() }, indent))
@@ -647,17 +656,20 @@ fn fence_info(trimmed: &str, number: u32) -> Option<&str> {
 /// inside one), a quote indented past its marker, a fence the reader does not open (`~~~`, after
 /// a list or quote marker, or inside prose), a list item whose text starts five or more
 /// columns after its marker, and raw HTML.
-/// `contents` holds the content columns of the open list items, innermost last.
-fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, number: u32) {
+/// List markers that the reader does not model are rejected too ([`check_list_marker`]).
+fn check_prose_line(trimmed: &str, indent: usize, lists: &mut Lists, number: u32) {
     if trimmed.is_empty() {
+        lists.after_text = false;
         return;
     }
-    let outer = contents.iter().rposition(|content| indent >= *content).map_or(0, |at| at + 1);
-    contents.truncate(outer);
-    let content = contents.last().copied().unwrap_or(0);
     let code_advice = format!(
         "{STYLE_GUIDE}:{number}: Markdown may show this line as code, which would skip the gate"
     );
+    check_list_marker(trimmed, indent, lists, &code_advice);
+    let contents = &mut lists.items;
+    let outer = contents.iter().rposition(|item| indent >= item.content).map_or(0, |at| at + 1);
+    contents.truncate(outer);
+    let content = contents.last().map_or(0, |item| item.content);
     assert!(
         indent <= content,
         "{code_advice}: it is indented past its list item's text, at column {content}; indent a \
@@ -693,8 +705,71 @@ fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, num
          cannot follow; write Markdown, and put a `<` that starts no tag in a code span"
     );
     if !is_fence && quoted.len() == trimmed.len() {
-        contents.extend(list_marker(trimmed).map(|(marker, spaces)| indent + marker + spaces));
+        let ordered = trimmed.starts_with(|first: char| first.is_ascii_digit());
+        let opened = list_marker(trimmed).map(|(marker, spaces)| ListItem {
+            content: indent + marker + spaces,
+            marker: indent,
+            ordered,
+        });
+        contents.extend(opened);
     }
+    lists.after_text = !is_fence && !trimmed.starts_with('#');
+}
+
+/// The list items open at a line, and whether the line before it was paragraph text.
+struct Lists {
+    /// The open list items, innermost last.
+    items: Vec<ListItem>,
+    /// True if the previous line was paragraph text, which some list markers cannot interrupt.
+    after_text: bool,
+}
+
+/// One open list item.
+struct ListItem {
+    /// The column at which the item's text starts.
+    content: usize,
+    /// The column of the item's marker.
+    marker: usize,
+    /// True for a numbered item.
+    ordered: bool,
+}
+
+/// Panics at a list marker whose reading depends on more of `CommonMark` than the reader models,
+/// so that it fails closed: a marker inside a quote, a line that is also a thematic break such as
+/// `* * *`, and, straight after paragraph text, an empty item or a numbered item other than 1
+/// that continues no numbered list open at its indentation. `CommonMark` starts no list there,
+/// so the reader's list column would be wrong.
+fn check_list_marker(trimmed: &str, indent: usize, lists: &Lists, code_advice: &str) {
+    let quoted = trimmed.trim_start_matches(['>', ' ']);
+    let in_quote = quoted.len() != trimmed.len();
+    assert!(
+        !in_quote || list_marker(quoted).is_none(),
+        "{code_advice}: a list inside a quote, which the reader does not follow; write the quote \
+         as plain lines"
+    );
+    let Some((marker, _spaces)) = list_marker(trimmed) else { return };
+    let marks: Vec<char> = trimmed.chars().filter(|mark| *mark != ' ').collect();
+    let is_rule = marks.len() >= 3
+        && marks.iter().all(|mark| matches!(mark, '-' | '*' | '_'))
+        && marks.windows(2).all(|pair| pair.first() == pair.last());
+    assert!(
+        !is_rule,
+        "{code_advice}: it reads as a thematic break and as a list item; write a heading"
+    );
+    if !lists.after_text {
+        return;
+    }
+    let is_empty = trimmed.get(marker..).is_none_or(|text| text.trim().is_empty());
+    let number =
+        trimmed.get(..marker.saturating_sub(1)).and_then(|digits| digits.parse::<u32>().ok());
+    let continues = lists.items.iter().any(|item| item.ordered && item.marker == indent);
+    let is_late_number = number.is_some_and(|number| number != 1) && !continues;
+    assert!(
+        !is_empty && !is_late_number,
+        "{code_advice}: straight after paragraph text, {} starts no list in CommonMark; put a \
+         blank line before it, or number the list from 1",
+        if is_empty { "an empty list item" } else { "a numbered item other than 1" }
+    );
 }
 
 /// `trimmed` without its quote markers, each with one optional space. Panics if the text of a
