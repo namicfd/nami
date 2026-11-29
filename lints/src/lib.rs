@@ -78,10 +78,11 @@ dylint_linting::declare_lint! {
     /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
     /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
     /// with a bounded side follows. The type is read through any other adaptor of
-    /// `core::iter`, `&mut`, `Box` and `impl Iterator`, so an iterator bound to a variable, held
-    /// in a field or returned by a function is seen. A type of more than 256 nested types is
-    /// reported too. Not seen, and for review: a generic or `dyn` iterator, a custom iterator
-    /// that never ends, an endless iterator that is an item (`once(repeat(1)).flatten()`), and
+    /// `core::iter`, `&mut` and `Box`, with every `impl Trait` revealed, so an iterator bound to
+    /// a variable, held in a field or returned by a function, also as `impl IntoIterator`, is
+    /// seen. A type of more than 256 types in all is reported too. Not seen, and for review: a
+    /// generic or `dyn` iterator, a custom iterator that never ends, a struct that wraps an
+    /// endless iterator, an endless iterator that is an item (`once(repeat(1)).flatten()`), and
     /// consuming methods other than `for` (`for_each`, `count`).
     ///
     /// ### Why is this bad?

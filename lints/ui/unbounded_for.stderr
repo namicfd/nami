@@ -13,94 +13,100 @@ LL |     for step in steps {
    |                 ^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::ops::RangeFrom`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:41:18
+  --> $DIR/unbounded_for.rs:51:18
    |
 LL |     for count in counter() {
    |                  ^^^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Repeat`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:44:16
+  --> $DIR/unbounded_for.rs:54:16
    |
 LL |     for one in ones() {
    |                ^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::ops::RangeFrom`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:47:18
+  --> $DIR/unbounded_for.rs:57:18
    |
 LL |     for count in wrap(0_u32..) {
    |                  ^^^^^^^^^^^^^
 
+error: `for` over an iterator without an end: its type starts from `std::ops::RangeFrom`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
+  --> $DIR/unbounded_for.rs:60:18
+   |
+LL |     for count in counted() {
+   |                  ^^^^^^^^^
+
 error: `for` over an iterator without an end: its type starts from `std::iter::Cycle`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:56:19
+  --> $DIR/unbounded_for.rs:69:19
    |
 LL |     for &value in values {
    |                   ^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Repeat`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:64:18
+  --> $DIR/unbounded_for.rs:77:18
    |
 LL |     for value in values {
    |                  ^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Successors`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:77:18
+  --> $DIR/unbounded_for.rs:90:18
    |
 LL |     for value in &mut stream.values {
    |                  ^^^^^^^^^^^^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::RepeatWith`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:88:18
+  --> $DIR/unbounded_for.rs:101:18
    |
 LL |     for value in mapped {
    |                  ^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::FromFn`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:92:18
+  --> $DIR/unbounded_for.rs:105:18
    |
 LL |     for value in generated {
    |                  ^^^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Successors`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:96:18
+  --> $DIR/unbounded_for.rs:109:18
    |
 LL |     for value in followed {
    |                  ^^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Cycle`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:100:24
+  --> $DIR/unbounded_for.rs:113:24
    |
 LL |     for (_, &value) in cycled {
    |                        ^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::ops::RangeFrom`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:104:18
+  --> $DIR/unbounded_for.rs:117:18
    |
 LL |     for value in predicated {
    |                  ^^^^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Repeat`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:108:18
+  --> $DIR/unbounded_for.rs:121:18
    |
 LL |     for value in chained {
    |                  ^^^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::iter::Repeat`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:112:18
+  --> $DIR/unbounded_for.rs:125:18
    |
 LL |     for value in boxed {
    |                  ^^^^^
 
 error: `for` over an iterator without an end: its type starts from `std::ops::RangeFrom`, with no `take` and no `zip` with a bounded side after it; bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:122:26
+  --> $DIR/unbounded_for.rs:135:26
    |
 LL |     for (left, right) in both {
    |                          ^^^^
 
-error: `for` over an iterator whose type has more than 256 nested types, too many to show that it ends; end the chain with `.take(LIMIT)`, which bounds it whatever it holds, and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:140:19
+error: `for` over an iterator whose type has more than 256 types in all, too many to show that it ends; end the chain with `.take(LIMIT)`, which bounds it whatever it holds, and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
+  --> $DIR/unbounded_for.rs:153:19
    |
 LL |     for &value in two_fifty_six.clone() {
    |                   ^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 17 previous errors
+error: aborting due to 18 previous errors
 

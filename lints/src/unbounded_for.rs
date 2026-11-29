@@ -3,9 +3,11 @@
 //!
 //! The lint reads the type of the iterator that a `for` loop walks, the result of
 //! `IntoIterator::into_iter` on the expression after `in`, so it sees through variables,
-//! arguments of a concrete type, struct fields and function returns, `-> impl Iterator`
-//! included. The syntax rule `unbounded-loop` reads only the expression after `in`, and misses
-//! `let values = repeat(1.0); for value in values {}` (issue #33).
+//! arguments of a concrete type, struct fields and function returns, `-> impl Iterator` and
+//! `-> impl IntoIterator` included: the type is normalized as after type checking, which
+//! reveals the hidden type of every `impl Trait`. The syntax rule `unbounded-loop` reads only
+//! the expression after `in`, and misses `let values = repeat(1.0); for value in values {}`
+//! (issue #33).
 //!
 //! The type is endless when it is, or holds through the rules below, one of these sources:
 //!
@@ -20,18 +22,21 @@
 //! - every other adaptor of `core::iter` (`Map`, `StepBy`, `Enumerate`, `Chain`, `TakeWhile`,
 //!   `Flatten`, `FlatMap`, ...) is endless if any of its type arguments that is an iterator is.
 //!   A predicate that may stop (`take_while`, `map_while`, `scan`) is no fixed bound;
-//! - `&mut I`, `Box<I>` and an opaque `impl Iterator` are endless if the type behind them is;
+//! - `&mut I` and `Box<I>` are endless if `I` is;
 //! - any other type is bounded: a slice or collection iterator, `repeat_n`, `once`, `empty`.
 //!
-//! A type whose walk takes more than 256 types is reported too, because it was not shown to be
-//! bounded.
+//! A type whose walk takes more than 256 types in all, siblings counted, is reported too,
+//! because it was not shown to be bounded.
 //!
 //! # Known gaps
 //!
 //! - A generic iterator (`fn f<I: Iterator>(values: I)`) and a `dyn Iterator` are not seen: the
 //!   type that the caller passes is not known in the loop's body.
-//! - A custom iterator that never ends, and a struct of another crate than `core` that wraps an
-//!   endless iterator, are not seen.
+//! - The walk looks inside no type outside `core::iter` other than `RangeFrom`, `&mut` and
+//!   `Box`: a custom iterator that never ends, and any struct that wraps an endless iterator (a
+//!   local one, `core::pin::Pin`, ...), are not seen.
+//! - A type that cannot be normalized is walked as it is, and a projection left in it counts
+//!   as bounded. That happens only for a type that does not compile, which the compiler reports.
 //! - An endless iterator that is an item rather than the source: `once(repeat(1)).flatten()`
 //!   and `repeat(repeat(1)).take(1).flatten()` are not seen.
 //! - Only `for` loops are checked: `values.for_each(..)`, `values.count()` and other consuming
@@ -57,7 +62,7 @@ enum Kind {
     Bounded,
     /// Endless if every one of its iterators is: `Zip`.
     Every,
-    /// Endless if any one of its iterators is: the other adaptors, `&mut`, `Box`, `impl`.
+    /// Endless if any one of its iterators is: the other adaptors, `&mut`, `Box`.
     Any,
 }
 
@@ -80,7 +85,15 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
     let ExprKind::Call(_, [iterable]) = into_iter.kind else {
         return;
     };
-    let iterator = cx.typeck_results().expr_ty(into_iter);
+    // After type checking, as in code generation: `impl Trait` reveals its hidden type, so
+    // `<impl IntoIterator as IntoIterator>::IntoIter` becomes the iterator it names.
+    let owner = cx.tcx.hir_enclosing_body_owner(expression.hir_id);
+    let typing_env = ty::TypingEnv::post_analysis(cx.tcx, owner);
+    let checked = cx.typeck_results().expr_ty(into_iter);
+    let iterator = cx
+        .tcx
+        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(checked))
+        .unwrap_or(checked);
     let fix = "bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use \
                `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the \
                loop (TIGER_STYLE.md, Put a limit on everything)";
@@ -95,7 +108,7 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
             span_lint(cx, lint, iterable.span, message);
         }
         Verdict::TooLarge => {
-            let message = "`for` over an iterator whose type has more than 256 nested types, \
+            let message = "`for` over an iterator whose type has more than 256 types in all, \
                            too many to show that it ends; end the chain with `.take(LIMIT)`, \
                            which bounds it whatever it holds, and assert after the loop \
                            (TIGER_STYLE.md, Put a limit on everything)";
@@ -125,7 +138,7 @@ fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     if kinds.len() < types.len() {
         return Verdict::TooLarge;
     }
-    assert_eq!(kinds.len(), types.len(), "every type in the walk is classified");
+    assert!(!kinds.is_empty(), "the walk classifies at least the root");
     let mut sources: Vec<Option<DefId>> = vec![None; kinds.len()];
     for (index, (kind, inner)) in kinds.iter().enumerate().rev() {
         assert!(inner.start > index || inner.is_empty(), "inner types come after their type");
@@ -144,19 +157,11 @@ fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
 }
 
 /// How `ty` decides whether its iterator ends, and the types it holds that decide it.
+///
+/// The type is normalized, so an `impl Trait` in it is revealed already.
 fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>) {
     match *ty.kind() {
         ty::Ref(_, inner, ty::Mutability::Mut) => (Kind::Any, vec![inner]),
-        ty::Alias(_, ty::AliasTy { kind: ty::Opaque { def_id }, args, .. }) => {
-            // The hidden type may hold projections of the opaque type's generic arguments,
-            // such as `<RangeFrom<u32> as IntoIterator>::IntoIter`: normalize them away.
-            let unnormalized = cx.tcx.type_of(def_id).instantiate(cx.tcx, args);
-            let hidden = cx
-                .tcx
-                .try_normalize_erasing_regions(cx.typing_env(), unnormalized)
-                .unwrap_or_else(|_| unnormalized.skip_norm_wip());
-            (Kind::Any, vec![hidden])
-        }
         ty::Adt(adt, args) if adt.is_box() => (Kind::Any, vec![args.type_at(0)]),
         ty::Adt(adt, args) => {
             let did = adt.did();

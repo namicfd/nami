@@ -31,6 +31,16 @@ fn ones() -> impl Iterator<Item = u32> {
     repeat(1)
 }
 
+// The caller sees only `<impl IntoIterator as IntoIterator>::IntoIter`.
+fn counted() -> impl IntoIterator<Item = u32> {
+    0..
+}
+
+// Silent where it is used: an `impl IntoIterator` that ends.
+fn few() -> impl IntoIterator<Item = u32> {
+    [1, 2]
+}
+
 // The hidden type of this `impl Iterator` is a projection of `T` until `T` is known.
 fn wrap<T: IntoIterator<Item = u32>>(values: T) -> impl Iterator<Item = u32> {
     values.into_iter().map(|value| value + 1)
@@ -45,6 +55,9 @@ fn from_returns() -> u32 {
         last = one;
     }
     for count in wrap(0_u32..) {
+        last = count;
+    }
+    for count in counted() {
         last = count;
     }
     last
@@ -180,6 +193,9 @@ fn zipped(numbers: &[u32]) -> u32 {
 fn bounded(numbers: &[u32]) -> u32 {
     let mut last = 0;
     for value in wrap(vec![1, 2]) {
+        last = value;
+    }
+    for value in few() {
         last = value;
     }
     for value in 0_u32..10 {
