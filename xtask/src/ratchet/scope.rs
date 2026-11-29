@@ -122,19 +122,21 @@ pub fn is_added_only(path: &str) -> bool {
 const TOOL_CONFIGURATIONS: [&str; 6] =
     [".clippy.toml", ".deny.toml", ".rustfmt.toml", "clippy.toml", "deny.toml", "rustfmt.toml"];
 
-/// True for a manifest, build file or tool configuration, by its name, or for anything below a
-/// `.cargo` or `.config` directory. Below an added-only path such a file waits for a code
-/// owner's approval of the head even when it is new: it can switch a check off for the tests
-/// beside it (review of #120).
+/// The names of agent instructions, which Claude Code reads in the directory an agent works
+/// in, and of its configuration directory: protected at the root, and so wherever they sit.
+const AGENT_INSTRUCTIONS: [&str; 3] = [".claude", "AGENTS.md", "CLAUDE.md"];
+
+/// True for a manifest, build file, tool configuration or agent instruction, by its name, or
+/// for anything below a `.cargo`, `.config` or `.claude` directory. Below an added-only path
+/// such a file waits for a code owner's approval of the head even when it is new: it can
+/// switch a check off for the tests beside it, or tell the next agent to (review of #120).
 #[must_use]
 pub fn configures_tools(path: &str) -> bool {
     assert!(!path.starts_with('/'), "paths are relative to the root");
     let name = path.rsplit('/').next().unwrap_or_default();
-    let configures = super::class::is_build_file(path)
+    super::class::is_build_file(path)
         || TOOL_CONFIGURATIONS.contains(&name)
-        || path.split('/').any(|part| part == ".config");
-    assert!(!configures || !name.is_empty(), "a configuration file has a name");
-    configures
+        || path.split('/').any(|part| part == ".config" || AGENT_INSTRUCTIONS.contains(&part))
 }
 
 /// True if a change to `path` can change what tidy or dylint reports.
@@ -196,6 +198,9 @@ mod tests {
             "xtask/tests/build.rs",
             "xtask/fixtures/.cargo/anything",
             "xtask/tests/.config/nextest.toml",
+            "xtask/tests/CLAUDE.md",
+            "xtask/fixtures/clippy/AGENTS.md",
+            "xtask/tests/.claude/settings.json",
         ] {
             assert!(super::configures_tools(path), "{path} configures a tool");
         }
@@ -203,6 +208,7 @@ mod tests {
             assert!(!super::configures_tools(path), "{path} configures nothing");
         }
         assert!(super::TOOL_CONFIGURATIONS.is_sorted(), "keep the names sorted");
+        assert!(super::AGENT_INSTRUCTIONS.is_sorted(), "keep the names sorted");
     }
 
     // Goal: the rule paths are what decides what a rule reports; the walk, the command line,

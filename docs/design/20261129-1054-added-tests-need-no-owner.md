@@ -6,8 +6,8 @@
 - Amends: ADR-0008 (the protected `xtask/` fixtures), ADR-0015 (the protected paths),
   ADR-0022 (point 1: the unowned paths that the ratchet judges)
 - Summary: A new file in `xtask/tests/` or `xtask/fixtures/` needs no code owner. A change to a
-  file that exists there, or a deletion, a rename included, and any manifest or tool
-  configuration there, new or not, waits for a code owner's approval of the head: the required
+  file that exists there, or a deletion, a rename included, and any manifest, tool
+  configuration or agent instruction there, new or not, waits for a code owner's approval of the head: the required
   `ratchet` check holds it, and the reviewer app's approval does not count. Rule paths below
   them stay ADR-0022's.
 
@@ -42,12 +42,14 @@ already does what the rest needs (ADR-0022):
 3. **A change to a file that the base has there, or its deletion, waits for a code owner's
    approval of the head commit.** The reviewer app's approval does not settle it. A rename or a
    move is a deletion plus a new file, so it waits too.
-4. **A manifest, build file or tool configuration there waits for a code owner's approval of
+4. **A manifest, build file, tool configuration or agent instruction there waits for a code owner's approval of
    the head even when it is new:** a `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain`
    file, `config.toml`, `rustfmt.toml`, `clippy.toml` or `deny.toml` (with or without a
    leading dot), or anything below a `.cargo` or `.config` directory. Such a file can switch a
    check off for the files beside it: a new `xtask/tests/rustfmt.toml` with
-   `disable_all_formatting = true` would silence `fmt-check` there (review of #120).
+   `disable_all_formatting = true` would silence `fmt-check` there (review of #120). The same
+   holds for agent instructions, `CLAUDE.md`, `AGENTS.md` or anything below `.claude`, which
+   Claude Code reads in the directory an agent works in and which are protected at the root.
 5. **Everything else in `xtask/`, `.github/` and `.claude/` stays owned**, including the inline
    `#[cfg(test)]` tests in `xtask/src/`.
 
@@ -65,6 +67,9 @@ already does what the rest needs (ADR-0022):
   `scope::configures_tools` matches is held whether new or not, with the reason `BuildFile`,
   which also only a code owner settles. The ratchet already refuses symbolic links and two names
   with one key (ADR-0022).
+- The note "the code owner's review stands in", for a PR that also changes a path the base's
+  CODEOWNERS owns, relies on `main`'s ruleset requiring a code owner's review of such a PR
+  (`docs/operations/github-setup.md`, the ruleset's "code-owner review: on").
 - Tests: `changed_tests_wait_for_a_code_owner` (`xtask/src/ratchet.rs`) covers a new file, a
   rename, a file that became a directory, a new `rustfmt.toml`, the app's approval and a code
   owner's. `a_changed_tooling_test_needs_the_code_owner` (`xtask/tests/ratchet.rs`) runs the
@@ -114,7 +119,9 @@ already does what the rest needs (ADR-0022):
   built yet. It will read the test items inside files, everywhere, the inline tests that this
   ADR leaves owned included, and its `changes-tests` label, added by a code owner, lifts only
   that check. This ADR holds whole files below the added-only paths, and only a code owner's
-  approval of the head settles that hold. A PR that weakens a test there needs both.
+  approval of the head settles that hold. A PR that weakens a test there needs both. A new
+  test file needs neither: ADR-0033's point 7 limits only removing and weakening tests, so this
+  ADR does not amend it.
 
 ## Alternatives considered
 

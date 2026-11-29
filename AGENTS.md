@@ -207,7 +207,8 @@ The protected paths are:
   until a code owner approves the head; the reviewer app's approval does not count. So add a
   case as a new file, and request the owner's review, as for an edit, when you must change one.
   A manifest, build file or tool configuration there (`Cargo.toml`, `build.rs`, `rustfmt.toml`,
-  `clippy.toml` and the like) waits for the owner even when it is new.
+  `clippy.toml` and the like), and an agent instruction (`CLAUDE.md`, `AGENTS.md`, `.claude/`)
+  there, waits for the owner even when it is new.
   A rule path below them, such as `xtask/fixtures/tidy/`, follows the rules above.
 
   A PR that also touches a path that CODEOWNERS owns waits for the owner as before. Until

@@ -964,7 +964,8 @@ fn owner_approval_step(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
 
 /// Holds every changed test or fixture file below an added-only path that the base already
 /// has, changed or deleted, for a code owner's approval of the head (ADR-20261129-1054). A new
-/// file there needs none, unless it is a manifest, build file or tool configuration
+/// file there needs none, unless it is a manifest, build file, tool configuration or agent
+/// instruction
 /// ([`scope::configures_tools`]), which is held whether new or not. The changed paths come from
 /// comparing the two trees, which knows no renames: a renamed or moved file is the deletion of
 /// a file the base has. A path whose kind in the base cannot be read fails the scope.
@@ -972,7 +973,9 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
     let changed: Vec<String> =
         verdict.changed.iter().filter(|path| scope::is_added_only(path)).cloned().collect();
     assert!(
-        changed.iter().all(|path| !path.starts_with('/') && !path.contains("..")),
+        changed
+            .iter()
+            .all(|path| !path.starts_with('/') && path.split('/').all(|part| part != "..")),
         "changed paths are relative to the root and stay below it"
     );
     for path in changed {
@@ -980,9 +983,9 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
             verdict.unprovable(
                 Reason::BuildFile,
                 format!(
-                    "{path} is a manifest, build file or tool configuration below an added-only \
-                     path, which only a code owner's approval of the head commit settles, new \
-                     or not (ADR-20261129-1054)"
+                    "{path} is a manifest, build file, tool configuration or agent instruction \
+                     below an added-only path, which only a code owner's approval of the head \
+                     commit settles, new or not (ADR-20261129-1054)"
                 ),
             );
             continue;
@@ -1584,6 +1587,9 @@ mod tests {
         approved.owner_approved = true;
         super::changed_tests(base.root(), &mut approved);
         assert!(approved.unproven.is_empty() && approved.notes.len() == 1, "{approved:?}");
+        let mut dotted = scoped(&["xtask/tests/a..b.rs"]);
+        super::changed_tests(base.root(), &mut dotted);
+        assert!(dotted.unproven.is_empty(), "two dots in a name are a name: {dotted:?}");
         base.write("xtask/fixtures/was-a-file", "text\n");
         let mut swapped =
             scoped(&["xtask/fixtures/was-a-file", "xtask/fixtures/was-a-file/new.rs"]);
