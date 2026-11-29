@@ -256,8 +256,11 @@ fn objection(reviews: &[&Review], dismissed: &BTreeMap<u64, String>) -> Objectio
 /// or a user whom the base's CODEOWNERS (`owners`) names (ADR-20261129-2029). Any other
 /// account, the agents' app and every other bot included, may not.
 fn may_resolve(by: &Actor, reviewer: &str, owners: &Trust) -> bool {
+    assert!(reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
     let owner = !by.bot && owners.is_owner(&by.login);
-    assert!(!(owner && by.is_app(reviewer)), "an app is never a code owner");
+    if owner {
+        assert!(!by.login.ends_with("[bot]"), "a code owner is a user, never an app");
+    }
     by.is_app(reviewer) || owner
 }
 
@@ -849,7 +852,8 @@ mod tests {
         for (by, name) in refused {
             let found = resolved(by);
             let expected = format!("was resolved by {name}, not by {REVIEWER_APP} or a code owner");
-            assert!(found.len() == 1 && found[0].contains(&expected), "{found:?}");
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains(&expected), "{found:?}");
         }
         let team = Trust::from_codeowners("/xtask/ @namicfd/maintainers\n");
         let by_member = fixed(vec![], vec![thread(Some(Actor::user("maintainers")))]);

@@ -450,6 +450,10 @@ fn unsettled(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
         })
         .collect();
     assert!(kept.len() <= count, "only threads that GitHub sent");
+    let owner_resolved = |thread: &OpenThread| {
+        thread.resolved_by_other && thread.resolver.as_deref().is_some_and(|by| trust.is_owner(by))
+    };
+    assert!(!kept.iter().any(owner_resolved), "no thread that a code owner resolved is kept");
     kept
 }
 

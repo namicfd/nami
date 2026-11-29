@@ -143,7 +143,8 @@ pub enum Check {
     EndToEnd,
     /// Mutation testing of the rule-path diff misses nothing.
     Mutants,
-    /// The reviewer app reviewed the head, and resolved every thread.
+    /// The reviewer app reviewed the head, and every thread it opened is resolved, by it or by a
+    /// code owner.
     Review,
 }
 

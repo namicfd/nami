@@ -322,21 +322,21 @@ fn open_thread(node: &Value, bare: &str, reviewer: &str) -> Result<Option<OpenTh
     let resolved = node.get("isResolved").and_then(Value::as_bool);
     let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
     let resolved_by = node.get("resolvedBy").filter(|by| **by != Value::Null);
-    let resolver = resolved_by.and_then(|by| by.get("login")).and_then(Value::as_str);
-    if resolved && resolver == Some(reviewer) {
-        return Ok(None);
-    }
     // GraphQL names an app here as a `User` whose login ends in `[bot]`; one named as a `Bot`
     // gets the `[bot]` too, so that no app is ever taken for a code owner.
     let resolved_by_app =
         resolved_by.and_then(|by| by.get("__typename")).and_then(Value::as_str) == Some("Bot");
-    let resolver = resolver.filter(|_| resolved).map(|login| {
-        if resolved_by_app && !login.ends_with("[bot]") {
-            format!("{login}[bot]")
+    let resolver_login = resolved_by.and_then(|by| by.get("login")).and_then(Value::as_str);
+    let resolver = resolver_login.filter(|_| resolved).map(|name| {
+        if resolved_by_app && !name.ends_with("[bot]") {
+            format!("{name}[bot]")
         } else {
-            login.to_owned()
+            name.to_owned()
         }
     });
+    if resolver.as_deref() == Some(reviewer) {
+        return Ok(None);
+    }
     let more = node.get("comments").and_then(|listing| listing.get("pageInfo"));
     let more_replies = more.and_then(|info| info.get("hasNextPage")).and_then(Value::as_bool);
     let replies = later

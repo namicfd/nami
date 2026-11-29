@@ -198,6 +198,48 @@ fn post_reopens_before_it_resolves() {
     assert!(writes[2].contains(r#""event": "APPROVE""#), "{writes:?}");
 }
 
+/// A code owner that this checkout's `.github/CODEOWNERS`, `main`'s in CI, names.
+fn real_owner() -> String {
+    let path = crate::workspace_root().join(".github/CODEOWNERS");
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut owners = text.split_whitespace().filter_map(|word| word.strip_prefix('@'));
+    owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user").to_owned()
+}
+
+/// The reviewer's threads `T1`, which a code owner resolved, and `T2`, which a stranger did.
+fn owner_and_stranger_threads() -> Vec<OpenThread> {
+    let resolved = |id: &str, by: &str| {
+        let mut found = thread(id);
+        found.resolved_by_other = true;
+        found.resolver = Some(by.to_owned());
+        found
+    };
+    vec![resolved("T1", &real_owner()), resolved("T2", "stranger")]
+}
+
+// Goal: ADR-20261129-2029, through the commands: `post` leaves the thread that a code owner of
+// `main` resolved as it is, and opens again only the stranger's; `context` shows the model only
+// the stranger's.
+#[test]
+fn the_commands_leave_a_code_owner_s_resolution_standing() {
+    let posted = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
+    let printed = post(&posted, &answer(r#""T2""#));
+    assert!(printed.starts_with("APPROVE on #1"), "{printed}");
+    let writes = posted.writes.borrow();
+    assert_eq!(writes[..2], ["unresolve T2".to_owned(), "resolve T2".to_owned()]);
+    assert_eq!(writes.len(), 3, "nothing is written about T1: {writes:?}");
+    let out = std::env::temp_dir().join(format!("nami-review-owner-{}", std::process::id()));
+    std::fs::create_dir_all(&out).unwrap();
+    let out_text = out.display().to_string();
+    let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
+    let shown = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
+    let _ = execute(&crate::workspace_root(), &shown, &shown, REVIEWER, &arguments).unwrap();
+    let threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    assert!(threads.contains("## Thread `T2`"), "{threads}");
+    assert!(!threads.contains("`T1`"), "{threads}");
+}
+
 // Goal: when numerical files changed and numerics-verifier did not run, there is no verdict;
 // when it ran, the review may approve, and the body names no skip; with no numerical files,
 // the skip is named (#98's review).
