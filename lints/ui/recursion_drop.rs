@@ -39,7 +39,25 @@ impl Drop for Keep {
     }
 }
 
-// Not recursive: a generic function whose closure owns a `T` and drops it.
+// Not recursive: below a `Drop` impl too, a `ManuallyDrop<Note>` never drops its `Note`.
+struct Slot {
+    _held: ManuallyDrop<Note>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {}
+}
+
+struct Note(u32);
+
+impl Drop for Note {
+    fn drop(&mut self) {
+        let _slot = Slot { _held: ManuallyDrop::new(Note(self.0)) };
+    }
+}
+
+// Not recursive, and must not crash the lint: a generic function whose closure owns a `T` and
+// drops it, so that the closure's MIR drops a value of a generic type.
 fn deferred<T>(value: T) -> u32 {
     let finish = move || {
         let _owned = value;
@@ -247,5 +265,6 @@ fn main() {
     let _link = Link { next: None };
     let _child = Child { parent: None };
     let _keep = Keep(1);
+    let _note = Note(1);
     let _ = deferred(Keep(2));
 }

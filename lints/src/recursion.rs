@@ -77,9 +77,15 @@
 //! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the
 //!   elements of a `Vec` inside `Vec::clear`, whose body is not in this crate, so
 //!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
-//!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like.
+//!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
+//!   and for `drop(value)`: `std::mem::drop` is a function of another crate too.
 //! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
 //!   `PhantomData` of them among its fields, is not followed into those values.
+//! - The other way round, a `PhantomData<T>` below a `Drop` impl holds a `T` even when the impl
+//!   never drops one, as in `struct Handle<T> { id: u32, _marker: PhantomData<T> }` with a
+//!   `Drop` impl of its own. An `impl Drop for Entity` that drops a `Handle<Entity>` is then
+//!   reported. The compiler's drop check reads the field the same way; leave the marker out of
+//!   a handle that owns no `T`, or use `PhantomData<fn() -> T>`.
 //! - Dropping an `async` block or a coroutine does not drop what it captured, as far as the
 //!   lint sees. nami bans `async` (tidy's `async`), so its code has none.
 //! - A type that cannot be normalized is not followed into: a dropped value of it, or a field of
@@ -118,9 +124,11 @@ const CALL_DEPTH_MAX: usize = 500;
 /// Upper bound on the types printed for one function in a message. The rest is elided.
 const TYPES_PER_NAME_MAX: usize = 32;
 
-/// Upper bound on the types that one dropped value holds, itself included. A type can hold ever
-/// larger types, as `struct Tree<T>(Option<Box<Tree<(T, T)>>>, T)` does, but in a test the
-/// compiler did not finish checking a crate that drops such a value, so this bound is a backstop.
+/// Upper bound on the types that one dropped value holds, itself included, so that the walk ends
+/// whatever the type. A type can hold ever larger types, as the polymorphic recursion
+/// `struct Tree<T>(Option<Box<Tree<(T, T)>>>, T)` does. On this nightly, rustc itself does not
+/// finish checking a crate that drops a `Tree<u32>` (it ran past 60 seconds on a two-line
+/// file), so no UI case can reach the bound: it is a backstop.
 const DROPPED_TYPES_MAX: usize = 10_000;
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
@@ -460,12 +468,8 @@ fn drop_callees<'tcx>(
         if index == DROPPED_TYPES_MAX {
             return Err(dropped);
         }
-        if let TyKind::Adt(adt, adt_args) = *value.kind()
-            && adt.is_phantom_data()
-        {
-            if below_drop_impl {
-                let _newly_added = held.insert((adt_args.type_at(0), false));
-            }
+        if let Some(marked) = marker_holds(value, below_drop_impl) {
+            held.extend(marked.map(|owned| (owned, false)));
             continue;
         }
         // A type whose drop runs no code holds nothing that is dropped: `ManuallyDrop<T>` and
@@ -510,6 +514,19 @@ fn drop_callees<'tcx>(
         }
     }
     unreachable!("the walk returns at the latest when it reaches the type bound");
+}
+
+/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
+/// below a `Drop` impl and nothing elsewhere. A `ManuallyDrop<T>` never drops its `T`, below a
+/// `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a `ManuallyDrop<T>`.
+fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
+    let TyKind::Adt(adt, adt_args) = *value.kind() else {
+        return None;
+    };
+    if adt.is_phantom_data() {
+        return Some(below_drop_impl.then(|| adt_args.type_at(0)));
+    }
+    adt.is_manually_drop().then_some(None)
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to
