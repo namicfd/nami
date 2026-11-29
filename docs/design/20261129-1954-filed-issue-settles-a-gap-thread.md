@@ -4,7 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed, and whose
   comments the review reads), ADR-0021 (point 2: the CI review reads follow-up issues' facts
-  through its own filter, not through `cargo xtask issue show`)
+  through its own filter, not through `cargo xtask issue show`), ADR-0022 (point 6: a thread
+  the app opened on a rule-path PR can now settle without a fix, in the two cases below)
 - Summary: A thread settles when a code owner, verified by the workflow, gives the
   confirmation or decision it asks for on the PR, or when it is about a gap that
   AGENTS.md ("Be pragmatic") allows and the PR lists the gap's fix as an open issue by
@@ -37,9 +38,10 @@ paid review:
    (`Trust::is_owner`), and leaves out a comment that anyone but its author or a code owner
    edited last, or that was edited by an account GitHub no longer names: GitHub lets anyone
    with write access, the agents' app included, rewrite another's comment without changing its
-   author. It withholds the finding of an open thread that anyone but the reviewer app edited
-   last, and that thread stays open. It marks a code owner's reply on an open thread as
-   verified, and writes `owners.md`: the code owners' comments from the PR's conversation, its
+   author. It withholds the finding of an open thread that anyone but the reviewer app or a
+   code owner edited last: the thread is never resolved, and it blocks the approval until a
+   code owner settles the PR, by approving it or by deleting the thread. It marks a code
+   owner's reply on an open thread as verified, and writes `owners.md`: the code owners' comments from the PR's conversation, its
    reviews' bodies and the replies on the reviewer's resolved threads, the latest 30 by time,
    each cut to 4,000 characters. Nobody else's comment is written there, not even the agents'
    app's. An inline comment in a thread that a code owner opened is not read.
@@ -56,13 +58,15 @@ paid review:
      (ADR-0021, point 1);
    - the diff builds no workaround to close the gap meanwhile;
    - the description lists the issue under `## Follow-up issues`;
-   - GitHub shows the issue open, with exactly one kind label and without `needs-decision`, so
-     that `cargo xtask task ready` lists it, opened by `nami-agent[bot]` or a code owner, with a
-     title that names the gap.
+   - `cargo xtask task ready` would list the issue: the review applies `ready`'s own check
+     (`trust::unworkable`): opened by `nami-agent[bot]` or a code owner, open, with exactly one
+     kind label, and no decision pending, from the label's history too. Its title names the
+     gap.
 4. **The CI review sees only an issue's facts.** `issues.md` holds, for each number under
-   `## Follow-up issues`, at most 20, the number, state, `needs-decision` and author, and the
-   title cut to one line of 120 characters, of an issue by `nami-agent[bot]` or a code owner. Any
-   other number gets fixed words saying it is not described, without its author's login. No
+   `## Follow-up issues`, at most 20, the number, author and title, cut to one line of 120
+   characters, of an issue that `ready` would list. Any other number gets only why it is not
+   described: fixed words, without its author's login, for a stranger's issue or a pull
+   request, and `ready`'s reason, which quotes no issue text, for a trusted author's. No
    issue's body or comments are ever written. The job reads with the workflow's own token, which
    gains `issues: read` (ADR-0023, rule 2). This amends ADR-0021, point 2, which has agents
    read issues only through `cargo xtask issue show`: the CI review is a second reader, with the
@@ -100,6 +104,10 @@ paid review:
 - A code owner's confirmation counts whatever head it was given on. If the code changes after
   it in a way that matters, a reviewer raises a new finding about the new code; the maintainer
   may narrow this to the head it was given on.
+- On a rule-path PR (ADR-0022), the app can now approve a rule-code edit after a thread
+  settled by a code owner's comment or a filed issue, without a fix. The code owner's comment
+  is the maintainer's own decision; the filed issue is the AGENTS.md case, and its gap stays
+  in `ready`.
 - Only the latest 100 conversation comments and 100 reviews are read. On a longer PR an older
   confirmation is missed, and its thread stays open: the review fails closed.
 
