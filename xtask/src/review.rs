@@ -17,8 +17,11 @@
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
 //!   reviewer resolves them, ADR-0022), resolves those that the head fixes, and posts one review
 //!   on `<sha>`: `APPROVE` when nothing blocks and no earlier thread stays open, otherwise
-//!   `COMMENT` with each blocking finding as an inline thread. An answer that cannot be read,
-//!   or a review that ran over its budget, gets a `COMMENT` that says there is no verdict.
+//!   `COMMENT` with each blocking finding as an inline thread. It posts a `COMMENT` that says
+//!   there is no verdict, and approves nothing, when the review ran over its budget or stopped
+//!   early, could not reach the model (an API error or a failed sign-in), gave an answer that
+//!   cannot be read in the schema's shape, did not run `numerics-verifier` although files under
+//!   `crates/` or `tools/` changed, or has a blocking finding that no line of the diff can hold.
 //! - `approve-passes --pr <n> --head <sha>` approves the `bot/passes` PR's head, after checking
 //!   its shape again.
 //!
