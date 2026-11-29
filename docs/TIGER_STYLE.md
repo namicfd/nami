@@ -38,10 +38,11 @@ a candidate for a mechanism.
 
 **The examples are code.** A `rust` block in this file is formatted, compiles with `std` and no
 warning under the workspace lints, passes tidy's source rules as a file of a nami crate outside
-`kernels`, averages two assertions per function, and silences no lint with `expect`. The rules
-for `kernels` alone and the dylint lints do not see it. Open each block with backticks at the
-start of its own line, and name its language: a block in another language, such as `text`, is
-trusted to hold no Rust. A copy of real code is marked `rust excerpt=<path>`, with a path under
+`kernels`, and averages two assertions per function. It carries no `expect`, no `cfg` but
+`cfg(test)` and no `rustfmt::skip`. The rules for `kernels` alone and the dylint lints do not see
+it. Fence each block with three backticks at the start of its own line, and name its language: a
+block in another language, such as `text`, is trusted to hold no Rust. Write plain Markdown, with
+no tabs and no line indented past its list item's text, so that no code can hide. A copy of real code is marked `rust excerpt=<path>`, with a path under
 `crates/`, and must equal lines of that file instead. `xtask/tests/style_guide_examples.rs` is
 the test, and its doc lists what it misses.
 
