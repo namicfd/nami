@@ -627,8 +627,7 @@
       "title": "just check runs rustdoc with warnings denied, and doctests must compile without warnings",
       "depends_on": [
         "test-cheat-lints",
-        "mutants-required",
-        "way-out-messages"
+        "bare-metal-build"
       ],
       "owner_paths": [
         "justfile",
@@ -651,7 +650,8 @@
       "id": "bare-metal-build",
       "title": "CI builds base and kernels for x86_64-unknown-none, so that nothing can pull in std",
       "depends_on": [
-        "rustdoc-gate"
+        "way-out-messages",
+        "mutants-required"
       ],
       "owner_paths": [
         "rust-toolchain.toml",
