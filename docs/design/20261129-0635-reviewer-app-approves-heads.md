@@ -100,10 +100,8 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
   - **Contents write.** Third-party reports, not GitHub's documentation, say that an app's
     approval counts only with contents write. The app has it. The first app-approved PR that
     touches no owned path settles it: if that PR stays BLOCKED after the app approves, the
-    permissions are wrong. This PR cannot show it, because it needs the code owner anyway.
-- **Settled on #101:** the model job signs in with `job_workflow_ref` in its name-based form
-  under the repository's immutable OIDC subject. Review run 46234798357, attempt 2, reached the
-  model and posted a review.
+    permissions are wrong. #101, which added this ADR, could not show it, because it needed
+    the code owner anyway.
 
 ## Alternatives considered
 
@@ -122,3 +120,10 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 - GitHub: "Pull request authors cannot approve their own pull requests" (approving a pull
   request with required reviews).
 - PR #98: its reviews, its probes of Claude Code's federation sign-in, and runbook step 11.
+- PR #101, the first PR the CI-hosted review reviewed:
+  - Review run 46234798357, attempt 2, signed in with `job_workflow_ref` in its name-based form
+    under the repository's immutable OIDC subject. It reached the model and posted a blocking
+    finding.
+  - Run 46238158246 could not resolve the app's own thread while its token had only pull
+    requests write, which #103 fixed.
+  - Run 46241603790 resolved the thread and approved the head.

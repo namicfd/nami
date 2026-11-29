@@ -372,7 +372,7 @@ The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 
 ## 11. The reviewer app, `nami-reviewer`
 
-**Requested of the maintainer, not set up yet** (#59). The bot cannot create apps, environments, secrets or variables, and nothing in this step has been verified by it.
+**Set up on 2026-11-29, by the maintainer.** The bot cannot read the app's settings, the environment's secret or the federation rule; run "Check it" below to verify them. The review has run end to end: on #101, `nami-reviewer[bot]` reviewed, resolved its fixed thread and approved the head (review runs 46234798357 and 46241603790).
 
 `.github/workflows/review.yml` runs the AI review of ADR-0008 in CI, after `ci` passes on a pull request from this repository, and posts it as `nami-reviewer[bot]` (ADR-0023, one app per role):
 
@@ -450,7 +450,7 @@ Expect, with keys in any order:
 
 Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. Once `ci` passes, the `review` workflow's three jobs run, and `nami-reviewer[bot]` reviews it.
 
-- **If the first agent PR after setup stays BLOCKED after the reviewer approves, the app's permissions are wrong.**
+- **If the first app-approved PR that touches no owned path stays BLOCKED after the reviewer approves, the app's permissions are wrong.** A PR that touches an owned path, such as an ADR or a workflow, stays BLOCKED until the code owner approves it too, whatever the app does.
 - If the review says that it could not reach the model, the log of `review (model)` shows the token's `sub`, `ref`, `event_name`, `repository_id` and `job_workflow_ref`: the rule's subject and each of its claims must equal them.
 - A missing variable or secret is named in the failed job's log, with a pointer here.
 
