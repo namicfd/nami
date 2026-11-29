@@ -517,8 +517,8 @@ fn fold_call_argument_in_a_guard(values: &[f64]) -> f64 {
         let mut out = 0.0;
         match value {
             v if {
-                let _old = std::mem::replace(&mut out, total + v);
-                true
+                let old = std::mem::replace(&mut out, total + v);
+                old.is_finite()
             } =>
             {
                 out
@@ -674,7 +674,7 @@ fn fold_sub_assign_into_an_item_field(points: &mut [Point]) -> f64 {
 fn fold_sub_through_mem_replace(values: &[f64]) -> f64 {
     values.iter().copied().fold(0.0, |mut total, value| {
         if total - value > 1.0e300 {}
-        let _old = std::mem::replace(&mut total, value);
+        if std::mem::replace(&mut total, value).is_nan() {}
         total
     })
 }
