@@ -208,7 +208,7 @@ The protected paths are:
   case as a new file, and request the owner's review, as for an edit, when you must change one.
   A manifest, build file or tool configuration there (`Cargo.toml`, `build.rs`, `rustfmt.toml`,
   `clippy.toml` and the like), and an agent instruction (`CLAUDE.md`, `AGENTS.md`, `.claude/`)
-  there, waits for the owner even when it is new.
+  there, waits for the owner even when it is new, and so does a submodule.
   A rule path below them, such as `xtask/fixtures/tidy/`, follows ADR-0022 (the rules above),
   not this hold.
 

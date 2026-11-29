@@ -4,7 +4,9 @@
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-0008 (the protected `xtask/` fixtures), ADR-0015 (the protected paths),
-  ADR-0022 (point 1: the unowned paths that the ratchet judges)
+  ADR-0022 (point 1: the unowned paths that the ratchet judges), ADR-0033 (the wording of its
+  summary and of point 7's heading: point 7 checks removing and loosening tests, so a new test
+  file needs no label)
 - Summary: A new file in `xtask/tests/` or `xtask/fixtures/` needs no code owner. A change to a
   file that exists there, or a deletion, a rename included, and any manifest, tool
   configuration or agent instruction there, new or not, waits for a code owner's approval of the head: the required
@@ -42,15 +44,19 @@ already does what the rest needs (ADR-0022):
 3. **A change to a file that the base has there, or its deletion, waits for a code owner's
    approval of the head commit.** The reviewer app's approval does not settle it. A rename or a
    move is a deletion plus a new file, so it waits too.
-4. **A manifest, build file, tool configuration or agent instruction there waits for a code owner's approval of
-   the head even when it is new:** a `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain`
-   file, `config.toml`, `rustfmt.toml`, `clippy.toml` or `deny.toml` (with or without a
-   leading dot), or anything below a `.cargo` or `.config` directory. Such a file can switch a
+4. **A manifest, build file, tool configuration or agent instruction there waits for a code
+   owner's approval of the head even when it is new:** a `Cargo.toml`, `Cargo.lock`,
+   `build.rs`, `rust-toolchain` file, `config.toml`, `rustfmt.toml`, `clippy.toml`,
+   `deny.toml` or `justfile` (with or without a leading dot), or anything below a `.cargo` or
+   `.config` directory. Such a file can switch a
    check off for the files beside it: a new `xtask/tests/rustfmt.toml` with
    `disable_all_formatting = true` would silence `fmt-check` there (review of #120). The same
-   holds for agent instructions, `CLAUDE.md`, `AGENTS.md` or anything below `.claude`, which
-   Claude Code reads in the directory an agent works in and which are protected at the root.
-5. **Everything else in `xtask/`, `.github/` and `.claude/` stays owned**, including the inline
+   holds for agent instructions, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or anything
+   below `.claude`, which Claude Code reads in the directory an agent works in and which are
+   protected at the root.
+5. **No submodule there without a code owner's approval of the head.** A submodule pointer
+   names a commit of another repository, whose files no check here reads.
+6. **Everything else in `xtask/`, `.github/` and `.claude/` stays owned**, including the inline
    `#[cfg(test)]` tests in `xtask/src/`.
 
 ## Enforcement
@@ -65,7 +71,9 @@ already does what the rest needs (ADR-0022):
   `no verdict` (exit 2) and the PR cannot merge. The diff is between trees, not git's
   rename-detecting diff, so a rename shows up as a deletion. A path whose name
   `scope::configures_tools` matches is held whether new or not, with the reason `BuildFile`,
-  which also only a code owner settles. The ratchet already refuses symbolic links and two names
+  which also only a code owner settles. An empty directory below an added-only path of the
+  head is held the same way (`submodule_pointers`): git tracks no directories, so in a
+  checkout an empty one is a submodule pointer. The ratchet already refuses symbolic links and two names
   with one key (ADR-0022).
 - The note "the code owner's review stands in", for a PR that also changes a path the base's
   CODEOWNERS owns, relies on `main`'s ruleset requiring a code owner's review of such a PR
@@ -121,7 +129,8 @@ already does what the rest needs (ADR-0022):
   - **A changed file mode.** The tree comparison reads a file's bytes, not its executable bit,
     so making an existing test or fixture executable, or not, goes unseen.
   - **A tool that reads a configuration file this ADR does not name.** The list in
-    `scope::configures_tools` covers cargo, rustup, rustfmt, clippy, cargo-deny and nextest.
+    `scope::configures_tools` covers cargo, rustup, rustfmt, clippy, cargo-deny, nextest, just
+    and Claude Code.
 
   A Rust module cannot be shadowed by a new file. Both `x.rs` and `x/mod.rs`, or both
   `tests/x.rs` and `tests/x/main.rs`, fail the build.
@@ -130,8 +139,8 @@ already does what the rest needs (ADR-0022):
   ADR leaves owned included, and its `changes-tests` label, added by a code owner, lifts only
   that check. This ADR holds whole files below the added-only paths, and only a code owner's
   approval of the head settles that hold. A PR that weakens a test there needs both. A new
-  test file needs neither: ADR-0033's point 7 limits only removing and weakening tests, so this
-  ADR does not amend it.
+  test file needs neither: ADR-0033's point 7 limits only removing and weakening tests. This
+  ADR amends only the wording of ADR-0033's summary and point 7 heading to say so.
 
 ## Alternatives considered
 

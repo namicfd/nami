@@ -1127,11 +1127,18 @@ fn a_changed_tooling_test_needs_the_code_owner() {
     write(&case.head(), "xtask/tests/old.rs", "#[test]\nfn old() { assert!(true); }\n");
     fs::remove_file(case.head().join("xtask/fixtures/clippy/kept.rs")).unwrap();
     write(&case.head(), "xtask/tests/rustfmt.toml", "disable_all_formatting = true\n");
+    // A submodule pointer is an empty directory in a checkout.
+    fs::create_dir_all(case.head().join("xtask/fixtures/pinned")).unwrap();
     let app = run(&APPROVED);
     assert!(app.line().starts_with("ratchet: no verdict"), "{}", app.summary());
-    for held in ["xtask/tests/old.rs", "xtask/fixtures/clippy/kept.rs", "xtask/tests/rustfmt.toml"]
-    {
-        assert!(app.unproven.iter().any(|what| what.starts_with(held)), "{:?}", app.unproven);
+    let held = [
+        "xtask/tests/old.rs",
+        "xtask/fixtures/clippy/kept.rs",
+        "xtask/tests/rustfmt.toml",
+        "xtask/fixtures/pinned/ is an empty directory",
+    ];
+    for path in held {
+        assert!(app.unproven.iter().any(|what| what.starts_with(path)), "{:?}", app.unproven);
     }
     let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
     assert!(owner.line().starts_with("ratchet: pass"), "{}", owner.summary());

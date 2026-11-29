@@ -118,13 +118,22 @@ pub fn is_added_only(path: &str) -> bool {
 
 /// The names of the files that configure a tool for the directory they sit in and the ones
 /// below it, besides the manifests and build files of [`super::class::is_build_file`]: rustfmt
-/// and clippy read the nearest one, and cargo-deny its own.
-const TOOL_CONFIGURATIONS: [&str; 6] =
-    [".clippy.toml", ".deny.toml", ".rustfmt.toml", "clippy.toml", "deny.toml", "rustfmt.toml"];
+/// and clippy read the nearest one, cargo-deny its own, and just the nearest justfile. Names
+/// are compared in lower case, as just finds its file in any case.
+const TOOL_CONFIGURATIONS: [&str; 8] = [
+    ".clippy.toml",
+    ".deny.toml",
+    ".justfile",
+    ".rustfmt.toml",
+    "clippy.toml",
+    "deny.toml",
+    "justfile",
+    "rustfmt.toml",
+];
 
 /// The names of agent instructions, which Claude Code reads in the directory an agent works
 /// in, and of its configuration directory: protected at the root, and so wherever they sit.
-const AGENT_INSTRUCTIONS: [&str; 3] = [".claude", "AGENTS.md", "CLAUDE.md"];
+const AGENT_INSTRUCTIONS: [&str; 4] = [".claude", "AGENTS.md", "CLAUDE.local.md", "CLAUDE.md"];
 
 /// True for a file that configures how the code beside it is built, checked or worked on, by
 /// its name, or for anything below a `.cargo`, `.config` or `.claude` directory: a manifest,
@@ -137,7 +146,7 @@ pub fn configures_tools(path: &str) -> bool {
     assert!(!path.starts_with('/'), "paths are relative to the root");
     let name = path.rsplit('/').next().unwrap_or_default();
     super::class::is_build_file(path)
-        || TOOL_CONFIGURATIONS.contains(&name)
+        || TOOL_CONFIGURATIONS.contains(&name.to_ascii_lowercase().as_str())
         || path.split('/').any(|part| part == ".config" || AGENT_INSTRUCTIONS.contains(&part))
 }
 
@@ -201,6 +210,9 @@ mod tests {
             "xtask/fixtures/.cargo/anything",
             "xtask/tests/.config/nextest.toml",
             "xtask/tests/CLAUDE.md",
+            "xtask/tests/CLAUDE.local.md",
+            "xtask/tests/justfile",
+            "xtask/fixtures/Justfile",
             "xtask/fixtures/clippy/AGENTS.md",
             "xtask/tests/.claude/settings.json",
         ] {

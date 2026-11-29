@@ -77,7 +77,7 @@
 //! **Added-only paths.** The tooling's tests and fixtures (`scope::ADDED_ONLY_PATHS`) have no
 //! code owner either: a new file there merges like any change, and a change to a file that the
 //! base has, or a deletion, waits for a code owner's approval of the head, which the reviewer
-//! app's never replaces (ADR-20261129-1054).
+//! app's approval never replaces (ADR-20261129-1054).
 
 pub mod canonical;
 pub mod carry;
@@ -908,6 +908,7 @@ pub fn judge_with(
     rule_set_step(base, head, tools, &mut verdict);
     owner_approval_step(base, tools, &mut verdict);
     changed_tests(base, &mut verdict);
+    submodule_pointers(head, &mut verdict);
     observations_step(base, observed, tools, &mut verdict);
     let here = observed.ok().filter(|_| verdict.progress.observed);
     corpus::judge(base, head, here, tools, &mut verdict);
@@ -1012,6 +1013,55 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
             }
         }
     }
+}
+
+/// Most directories below the added-only paths that [`submodule_pointers`] reads.
+const ADDED_ONLY_DIRECTORIES_MAX: u32 = 100_000;
+
+/// Holds every empty directory below an added-only path of the head for a code owner's
+/// approval of the head (ADR-20261129-1054). Git tracks no directories, so in a checkout an
+/// empty one there is a submodule pointer (a gitlink), whose target the tree comparison never
+/// sees: a new one, a re-pinned one or a deleted one would merge unseen. A directory that
+/// cannot be read fails the scope.
+fn submodule_pointers(head: &Path, verdict: &mut Verdict) {
+    let mut pending: Vec<PathBuf> = scope::ADDED_ONLY_PATHS
+        .iter()
+        .map(|path| PathBuf::from(path.trim_matches('/')))
+        .filter(|relative| head.join(relative).is_dir())
+        .collect();
+    for _ in 0..ADDED_ONLY_DIRECTORIES_MAX {
+        let Some(relative) = pending.pop() else {
+            break;
+        };
+        let entries = match fs::read_dir(head.join(&relative)) {
+            Ok(entries) => entries,
+            Err(error) => {
+                let place = relative.display();
+                return verdict
+                    .fail(Step::Scope, format!("cannot read the head's {place}: {error}"));
+            }
+        };
+        let mut empty = true;
+        for entry in entries.flatten() {
+            empty = false;
+            let is_directory = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            if is_directory {
+                pending.push(relative.join(entry.file_name()));
+            }
+        }
+        let path = relative.to_string_lossy().replace('\\', "/");
+        if empty && scope::is_added_only(&format!("{path}/")) {
+            verdict.unprovable(
+                Reason::BuildFile,
+                format!(
+                    "{path}/ is an empty directory below an added-only path: in a checkout, a \
+                     submodule pointer, whose target the ratchet cannot read; only a code \
+                     owner's approval of the head commit settles it (ADR-20261129-1054)"
+                ),
+            );
+        }
+    }
+    assert!(pending.is_empty(), "the added-only paths hold too many directories");
 }
 
 /// Checks that `observed` are the observations of these trees: of the head tree `head_tree`,

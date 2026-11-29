@@ -648,8 +648,8 @@ mod tests {
     }
 
     // Goal: the real CODEOWNERS file parses, and its patterns protect what AGENTS.md says is
-    // protected and nothing next to it, except the rule paths. A pattern in a new form fails
-    // this test.
+    // protected and nothing next to it, except the added-only paths and the rule paths. A
+    // pattern in a new form fails this test.
     #[test]
     fn real_codeowners_protects_the_documented_paths() {
         let patterns = real_codeowners();
