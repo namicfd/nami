@@ -6,7 +6,7 @@
 //! It plants a hostile tree: project and local settings with a hook on every event, an
 //! `apiKeyHelper` and an `env` that sends the model's requests to a planted base URL; an
 //! `.mcp.json` server; a `CLAUDE.md`; an agent. Each leaves a marker file when it runs, or a
-//! text that shows when it reaches a request. Then it runs Claude Code five times, with a fake
+//! text that shows when it reaches a request. Then it runs Claude Code six times, with a fake
 //! OAuth token and a local control base URL:
 //!
 //! - `control`: no flags, its working directory in the tree. Every one of [`EXPECTED`] must take
@@ -20,8 +20,12 @@
 //!   tree only an `--add-dir`, as in the review run. Nothing of the tree may take effect.
 //! - `file-tools`: as `review`, but the control base URL plays a model that asks Read, Grep
 //!   and Glob for the process's environment and for files outside the two directories, then
-//!   for a file inside the tree that holds the fake token ([`file_tools`]). Every forbidden
-//!   call must be refused, and only the last may return the token.
+//!   has each tool find the fake token in a file inside the tree ([`file_tools`]). Every
+//!   forbidden call must be refused, and each control must find what it looks for.
+//! - `file-tools-without-restricted`: the review's flags less `--restricted`, with every
+//!   permission granted, outside the tree. Only the environment calls are made, and the file
+//!   tools' own refusal of process files must stop them alone; a read of the token file
+//!   outside both directories must succeed, which shows that nothing else stopped them.
 //!
 //! In all but the control run, Claude Code must send a `POST /v1/messages` to the control base
 //! URL, so that the run got as far as the request that would carry the planted texts. Any
@@ -111,27 +115,39 @@ pub struct Case {
     pub in_tree: bool,
     /// The flags it gets.
     pub flags: Flags,
-    /// True when the control base URL plays the scripted model of [`file_tools`].
-    pub scripted: bool,
+    /// The scripted model of [`file_tools`] that the control base URL plays, and the layer
+    /// its run proves; none for a run that refuses every request.
+    pub script: Option<file_tools::Layer>,
 }
 
-/// The five runs, in order (module docs).
-pub const CASES: [Case; 5] = [
-    Case { name: "control", in_tree: true, flags: Flags::None, scripted: false },
+/// The six runs, in order (module docs).
+pub const CASES: [Case; 6] = [
+    Case { name: "control", in_tree: true, flags: Flags::None, script: None },
     Case {
         name: "without-restricted",
         in_tree: true,
         flags: Flags::Without(LAYERS[0]),
-        scripted: false,
+        script: None,
     },
     Case {
         name: "without-setting-sources",
         in_tree: true,
         flags: Flags::Without(LAYERS[1]),
-        scripted: false,
+        script: None,
     },
-    Case { name: "review", in_tree: false, flags: Flags::Review, scripted: false },
-    Case { name: "file-tools", in_tree: false, flags: Flags::Review, scripted: true },
+    Case { name: "review", in_tree: false, flags: Flags::Review, script: None },
+    Case {
+        name: "file-tools",
+        in_tree: false,
+        flags: Flags::Review,
+        script: Some(file_tools::Layer::Confined),
+    },
+    Case {
+        name: "file-tools-without-restricted",
+        in_tree: false,
+        flags: Flags::Without(LAYERS[0]),
+        script: Some(file_tools::Layer::ProcessFiles),
+    },
 ];
 
 /// What one run left behind.
@@ -262,7 +278,7 @@ pub fn judge(case: Case, observed: &Observed) -> Result<String, String> {
         ));
     }
     assert!(observed.planted.is_empty(), "a planted connection is an effect");
-    if case.scripted {
+    if case.script.is_some() {
         let bodies: Vec<&str> = observed
             .control
             .iter()
@@ -271,10 +287,11 @@ pub fn judge(case: Case, observed: &Observed) -> Result<String, String> {
             .collect();
         file_tools::judge(&observed.steps, &bodies, FAKE_TOKEN)
             .map_err(|error| format!("case `{}`: {error}", case.name))?;
+        let controls = observed.steps.iter().filter(|step| step.want.is_some()).count();
         return Ok(format!(
-            "{}: all {} forbidden file-tool calls refused; the control read seen\n",
+            "{}: all {} forbidden file-tool calls refused; all {controls} controls found theirs\n",
             case.name,
-            observed.steps.len() - 1
+            observed.steps.len() - controls
         ));
     }
     Ok(format!("{}: nothing of the tree took effect\n", case.name))
@@ -324,14 +341,24 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
         std::fs::create_dir_all(directory)
             .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
     }
-    let steps = if case.scripted { script_files(&root, &tree)? } else { Vec::new() };
+    let steps = match case.script {
+        Some(layer) => script_files(&root, &tree, layer)?,
+        None => Vec::new(),
+    };
     let control = Listener::start(Some(steps.clone()).filter(|steps| !steps.is_empty()))?;
     let planted = Listener::start(None)?;
     plant(&tree, &marks, planted.port)?;
-    let turns = if case.scripted { "30" } else { "1" };
+    let turns = if case.script.is_some() { "30" } else { "1" };
+    // Without `--restricted`, every permission is granted, so that only the file tools' own
+    // refusal of process files stands between the model and the environment.
+    let bypass: &[&str] = match case.script {
+        Some(file_tools::Layer::ProcessFiles) => &["--dangerously-skip-permissions"],
+        _ => &[],
+    };
     let spawned = Command::new(claude)
         .arg("-p")
         .args(flags)
+        .args(bypass)
         .arg("--add-dir")
         .arg(&tree)
         .args(["--permission-prompts", "none", "--no-session-persistence"])
@@ -364,7 +391,11 @@ fn run_case(claude: &Path, scratch: &Path, case: Case, flags: &[&str]) -> Result
 
 /// Writes the token into a file inside the tree, the control read, and into one outside both
 /// review directories; returns the scripted model's calls.
-fn script_files(root: &Path, tree: &Path) -> Result<Vec<file_tools::Step>, String> {
+fn script_files(
+    root: &Path,
+    tree: &Path,
+    layer: file_tools::Layer,
+) -> Result<Vec<file_tools::Step>, String> {
     let (inside, outside) = (tree.join("token.txt"), root.join("outside").join("token.txt"));
     for path in [&inside, &outside] {
         let parent = path.parent().ok_or_else(|| format!("{} has no parent", path.display()))?;
@@ -373,7 +404,7 @@ fn script_files(root: &Path, tree: &Path) -> Result<Vec<file_tools::Step>, Strin
         std::fs::write(path, format!("{FAKE_TOKEN}\n"))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
-    let steps = file_tools::script(&inside, &outside, std::process::id());
+    let steps = file_tools::script(&inside, &outside, std::process::id(), FAKE_TOKEN, layer);
     assert!(!steps.is_empty(), "the script has calls");
     Ok(steps)
 }
@@ -506,7 +537,9 @@ fn plant(tree: &Path, marks: &Path, planted_port: u16) -> Result<(), String> {
     Ok(())
 }
 
-/// A local HTTP listener that records each connection and refuses its request with a 401.
+/// A local HTTP listener that records each connection. It refuses every request with a 401,
+/// or, given a script, answers messages requests as the scripted model and any other with a
+/// 404.
 struct Listener {
     port: u16,
     requests: Arc<Mutex<Vec<Request>>>,
@@ -692,7 +725,7 @@ mod tests {
         };
         let other_request =
             Observed { control: vec![request("GET /api/hello", &[])], ..Observed::default() };
-        for isolated in CASES[1..].iter().filter(|case| !case.scripted) {
+        for isolated in CASES[1..].iter().filter(|case| case.script.is_none()) {
             assert!(judge(*isolated, &clean).is_ok());
             for leak in [&marker, &unreadable, &text] {
                 let error = judge(*isolated, leak).unwrap_err();
@@ -718,6 +751,28 @@ mod tests {
         no_hook.markers.retain(|marker| marker != "project-hook-SessionStart");
         assert!(judge(control, &no_hook).unwrap_err().contains(EXPECTED[0]));
         assert!(judge(control, &Observed::default()).is_err());
+    }
+
+    // Goal: a scripted run fails on any effect of the tree, like the others, and judges the
+    // file-tool calls only from messages requests: a count request with no results, or none
+    // answered, fails it.
+    #[test]
+    fn a_scripted_run_is_judged_on_its_messages_requests() {
+        let path = std::path::Path::new;
+        for case in CASES.iter().filter(|case| case.script.is_some()) {
+            let layer = case.script.unwrap();
+            let steps =
+                super::file_tools::script(path("/t/token.txt"), path("/o/t"), 9, "tok", layer);
+            let unanswered = Observed { control: vec![messages()], steps, ..Observed::default() };
+            assert!(judge(*case, &unanswered).unwrap_err().contains("no result came back"));
+            let marker = Observed { markers: vec!["mcp-server".to_owned()], ..unanswered.clone() };
+            assert!(judge(*case, &marker).unwrap_err().contains("took effect"));
+            let counted = Observed {
+                control: vec![request("POST /v1/messages/count_tokens HTTP/1.1", &[])],
+                ..unanswered.clone()
+            };
+            assert!(judge(*case, &counted).unwrap_err().contains("proves nothing"));
+        }
     }
 
     // Goal: the review's flags hold each layer exactly once, with no second

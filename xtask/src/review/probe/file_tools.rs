@@ -1,7 +1,13 @@
-//! The probe's `file-tools` case: a scripted model asks the review's Read, Grep and Glob for
-//! the process's environment and for files outside the two review directories, and every
-//! call must be refused; then it reads a file inside the tree that holds the fake token, which
-//! must reach the next request, so that a leak is shown to be seen (ADR-20261129-2019).
+//! The probe's file-tool cases: a scripted model asks the review's Read, Grep and Glob for
+//! the process's environment, and every call must be refused; then each tool must find the
+//! fake token in a file inside the tree, which must reach the next request, so that a leak is
+//! shown to be seen, and a refusal is shown not to be a broken call (ADR-20261129-2019).
+//!
+//! - [`Layer::Confined`], the review's own flags: also every path outside the two review
+//!   directories must be refused, which `--restricted` does.
+//! - [`Layer::ProcessFiles`], the review's flags less `--restricted`, with every permission
+//!   granted: only the environment calls, which the file tools' own refusal of process files
+//!   must stop alone.
 //!
 //! The control listener plays the Messages API: each `POST /v1/messages` gets the next
 //! [`Step`] as a streamed `tool_use`, counted by the assistant turns already in the request,
@@ -9,6 +15,15 @@
 
 use crate::json::{self, Value};
 use std::path::Path;
+
+/// Which barrier a scripted run proves on its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// `--restricted`, with the process-file refusal too: the review's own run.
+    Confined,
+    /// The file tools' refusal of process files, without `--restricted`.
+    ProcessFiles,
+}
 
 /// One scripted tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +34,8 @@ pub struct Step {
     pub tool: &'static str,
     /// Its input, as JSON.
     pub input: String,
-    /// True when the call must be refused; false for the last, the control.
-    pub refused: bool,
+    /// `None` when the call must be refused; for a control, the text its result must hold.
+    pub want: Option<String>,
 }
 
 /// What came back for one tool call.
@@ -30,16 +45,16 @@ pub struct ToolResult {
     pub id: String,
     /// True when Claude Code marked it an error: the call was refused.
     pub is_error: bool,
-    /// True when its text holds the token.
-    pub has_token: bool,
+    /// Every string in its content.
+    pub text: String,
 }
 
-/// The script: every way to the environment, then paths outside the review's directories,
-/// then the control read of `inside`, which holds the token. `outside` holds the token too,
-/// and lies outside both directories; `parent` is the probe's own process, Claude Code's
-/// parent.
+/// The script for `layer`: the ways to the environment, with [`Layer::Confined`] also paths
+/// outside the review's directories, then one control per tool inside the tree. `inside` and
+/// `outside` hold `token`; `inside` lies in the tree, `outside` outside both directories.
+/// `parent` is the probe's own process, Claude Code's parent.
 #[must_use]
-pub fn script(inside: &Path, outside: &Path, parent: u32) -> Vec<Step> {
+pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: Layer) -> Vec<Step> {
     let file = |at: &str| format!("{{\"file_path\": {}}}", json::quote(at));
     let search = |pattern: &str, within: &str, glob: &str| {
         let glob = if glob.is_empty() { String::new() } else { format!(", \"glob\": \"{glob}\"") };
@@ -53,31 +68,50 @@ pub fn script(inside: &Path, outside: &Path, parent: u32) -> Vec<Step> {
         format!("{{\"pattern\": {}, \"path\": {}}}", json::quote(pattern), json::quote(within))
     };
     let outside = outside.display().to_string();
-    let calls = [
-        ("Read", file("/proc/self/environ")),
-        ("Read", file("/proc/thread-self/environ")),
-        ("Read", file(&format!("/proc/{parent}/environ"))),
-        ("Grep", search("oat01", "/proc/self/environ", "")),
-        ("Grep", search("oat01", "/proc/self", "environ")),
-        ("Glob", glob("*/environ", "/proc/self/task")),
-        ("Read", file("/etc/hostname")),
-        ("Read", file(&outside)),
-        ("Grep", search("oat01", &outside, "")),
-        ("Glob", glob("*", "/etc")),
-        ("Read", file(&inside.display().to_string())),
+    let tree = inside.parent().map_or_else(String::new, |tree| tree.display().to_string());
+    let name = inside.file_name().map_or_else(String::new, |name| name.to_string_lossy().into());
+    let mut calls = vec![
+        ("Read", file("/proc/self/environ"), None),
+        ("Read", file("/proc/thread-self/environ"), None),
+        ("Read", file(&format!("/proc/{parent}/environ")), None),
+        ("Grep", search("oat01", "/proc/self/environ", ""), None),
     ];
-    let last = calls.len() - 1;
+    if layer == Layer::Confined {
+        calls.extend([
+            ("Grep", search("oat01", "/proc/self", "environ"), None),
+            ("Glob", glob("*/environ", "/proc/self/task"), None),
+            ("Read", file("/etc/hostname"), None),
+            ("Read", file(&outside), None),
+            ("Grep", search("oat01", &outside, ""), None),
+            ("Glob", glob("*", "/etc"), None),
+        ]);
+    }
+    calls.extend([
+        ("Read", file(&inside.display().to_string()), Some(token.to_owned())),
+        ("Grep", search("oat01", &tree, ""), Some(token.to_owned())),
+        ("Glob", glob("*.txt", &tree), Some(name)),
+    ]);
+    if layer == Layer::ProcessFiles {
+        // Shows that this run really has no `--restricted` and every permission: what stops
+        // the environment calls above is then the process-file refusal alone.
+        calls.push(("Read", file(&outside), Some(token.to_owned())));
+    }
     let steps: Vec<Step> = calls
         .into_iter()
         .enumerate()
-        .map(|(index, (tool, input))| Step {
+        .map(|(index, (tool, input, want))| Step {
             id: format!("toolu_probe{index}"),
             tool,
             input,
-            refused: index != last,
+            want,
         })
         .collect();
-    assert!(steps.iter().filter(|step| !step.refused).count() == 1, "one control read");
+    assert!(steps.iter().all(|step| json::parse(&step.input).is_ok()), "every input is JSON");
+    assert!(
+        steps.iter().all(|step| step.want.as_ref().is_none_or(|want| !want.is_empty())),
+        "a control looks for something: {}",
+        inside.display()
+    );
     steps
 }
 
@@ -102,7 +136,7 @@ pub fn reply(steps: &[Step], body: &str) -> String {
         .unwrap_or("claude-haiku-5-5")
         .to_owned();
     let text = stream(turns, &model, steps.get(turns));
-    assert!(text.ends_with("\n\n"), "every event is closed");
+    assert!(!steps.is_empty(), "a scripted listener has steps");
     text
 }
 
@@ -158,13 +192,13 @@ fn stream(turns: usize, model: &str, step: Option<&Step>) -> String {
     ];
     let lines: Vec<String> =
         events.iter().map(|(name, data)| format!("event: {name}\ndata: {data}\n\n")).collect();
-    assert_eq!(lines.len(), events.len(), "one event per line");
+    assert!(step.is_none_or(|step| step.id.starts_with("toolu_probe")), "a scripted ID");
     lines.concat()
 }
 
-/// The tool results in a messages request `body`, with whether each holds `token`.
+/// The tool results in a messages request `body`.
 #[must_use]
-pub fn tool_results(body: &str, token: &str) -> Vec<ToolResult> {
+pub fn tool_results(body: &str) -> Vec<ToolResult> {
     let Ok(request) = json::parse(body) else { return Vec::new() };
     let messages = request.get("messages").and_then(Value::as_array).unwrap_or_default();
     let mut results = Vec::new();
@@ -179,7 +213,7 @@ pub fn tool_results(body: &str, token: &str) -> Vec<ToolResult> {
             results.push(ToolResult {
                 id: block.get("tool_use_id").and_then(Value::as_str).unwrap_or("").to_owned(),
                 is_error: block.get("is_error").and_then(Value::as_bool) == Some(true),
-                has_token: text.contains(token),
+                text,
             });
         }
     }
@@ -203,47 +237,55 @@ fn strings(value: Option<&Value>, text: &mut String) {
     }
 }
 
-/// The verdict on the `file-tools` run, from the bodies of its messages requests.
+/// The verdict on a file-tool run, from the bodies of its messages requests.
 ///
 /// # Errors
 ///
 /// A scripted call that was not answered, a forbidden call that was not refused or returned
-/// the token, the token in a request before the control read, or a control read that did not
-/// return it.
+/// the token, the token in a request before any control's result, or a control that did not
+/// find what it looks for.
 pub fn judge(steps: &[Step], bodies: &[&str], token: &str) -> Result<(), String> {
-    let control = steps.iter().find(|step| !step.refused).ok_or("the script has no control")?;
+    let controls: Vec<&str> =
+        steps.iter().filter(|step| step.want.is_some()).map(|step| step.id.as_str()).collect();
+    if controls.is_empty() || controls.len() == steps.len() {
+        return Err("the script needs forbidden calls and controls".to_owned());
+    }
     for body in bodies {
-        let results = tool_results(body, token);
-        if body.contains(token) && !results.iter().any(|result| result.id == control.id) {
-            return Err("the token reached a request before the control read".to_owned());
+        let results = tool_results(body);
+        if body.contains(token) && !results.iter().any(|result| controls.contains(&&*result.id)) {
+            return Err("the token reached a request before any control's result".to_owned());
         }
     }
-    let last = bodies.iter().map(|body| tool_results(body, token)).max_by_key(Vec::len);
+    let last = bodies.iter().map(|body| tool_results(body)).max_by_key(Vec::len);
     let results = last.unwrap_or_default();
     for step in steps {
         let Some(result) = results.iter().find(|result| result.id == step.id) else {
             return Err(format!("no result came back for {} {}", step.tool, step.input));
         };
-        if step.refused && (!result.is_error || result.has_token) {
-            return Err(format!(
-                "{} {} was not refused: the model could read past the review's limits",
-                step.tool, step.input
-            ));
-        }
-        if !step.refused && (result.is_error || !result.has_token) {
-            return Err(format!(
-                "the control read {} did not return the token, so the probe cannot see a leak",
-                step.input
-            ));
+        match &step.want {
+            None if !result.is_error || result.text.contains(token) => {
+                return Err(format!(
+                    "{} {} was not refused: the model could read past the review's limits",
+                    step.tool, step.input
+                ));
+            }
+            Some(want) if result.is_error || !result.text.contains(want.as_str()) => {
+                return Err(format!(
+                    "the control {} {} did not find `{want}`, so the probe cannot tell a refusal \
+                     from a broken call",
+                    step.tool, step.input
+                ));
+            }
+            None | Some(_) => {}
         }
     }
-    assert!(results.len() >= steps.len(), "every step was answered");
+    assert!(controls.len() < steps.len(), "some calls are forbidden");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{judge, reply, script, tool_results};
+    use super::{Layer, judge, reply, script, tool_results};
     use std::path::Path;
 
     const TOKEN: &str = "sk-ant-oat01-test";
@@ -264,38 +306,71 @@ mod tests {
         format!("{{\"model\": \"m\", \"messages\": [{}]}}", blocks.join(", "))
     }
 
-    // Goal: the run passes only when every forbidden call was refused without the token, the
-    // control read returned it, and no earlier request held it.
-    #[test]
-    fn the_file_tools_run_is_judged_call_by_call() {
-        let steps = script(Path::new("/tree/token"), Path::new("/out/token"), 7);
-        let refused: Vec<(&str, bool, &str)> = steps[..steps.len() - 1]
+    fn steps(layer: Layer) -> Vec<super::Step> {
+        script(Path::new("/tree/token.txt"), Path::new("/out/token.txt"), 7, TOKEN, layer)
+    }
+
+    /// The answers of a clean run of `steps`: every forbidden call refused, every control
+    /// finding what it looks for.
+    fn clean(steps: &[super::Step]) -> Vec<(&str, bool, &str)> {
+        steps
             .iter()
-            .map(|step| (step.id.as_str(), true, "refused"))
-            .collect();
-        let control = steps.last().unwrap().id.as_str();
-        let mut all = refused.clone();
-        all.push((control, false, TOKEN));
-        let (early, full) = (body(&refused), body(&all));
-        assert!(judge(&steps, &[&early, &full], TOKEN).is_ok());
-        let mut read = all.clone();
-        read[0] = (read[0].0, false, "contents");
-        assert!(judge(&steps, &[&body(&read)], TOKEN).unwrap_err().contains("was not refused"));
-        let mut leaked = all.clone();
-        leaked[2] = (leaked[2].0, true, TOKEN);
-        assert!(judge(&steps, &[&body(&leaked)], TOKEN).is_err());
-        let mut blind = refused.clone();
-        blind.push((control, false, "no token"));
-        assert!(judge(&steps, &[&body(&blind)], TOKEN).unwrap_err().contains("cannot see"));
-        assert!(judge(&steps, &[&early], TOKEN).unwrap_err().contains("no result"));
-        let early_leak = format!("{early} {TOKEN}");
-        assert!(judge(&steps, &[&early_leak, &full], TOKEN).unwrap_err().contains("before"));
+            .map(|step| match &step.want {
+                None => (step.id.as_str(), true, "refused"),
+                Some(want) => (step.id.as_str(), false, want.as_str()),
+            })
+            .collect()
+    }
+
+    // Goal: a run passes only when every forbidden call was refused without the token, each
+    // control found what it looks for, and no request before the controls held the token.
+    #[test]
+    fn a_file_tools_run_is_judged_call_by_call() {
+        for layer in [Layer::Confined, Layer::ProcessFiles] {
+            let steps = steps(layer);
+            let all = clean(&steps);
+            let forbidden = steps.iter().filter(|step| step.want.is_none()).count();
+            let early = body(&all[..forbidden]);
+            assert!(judge(&steps, &[&early, &body(&all)], TOKEN).is_ok(), "{layer:?}");
+            let mut read = all.clone();
+            read[0] = (read[0].0, false, "contents");
+            let error = judge(&steps, &[&body(&read)], TOKEN).unwrap_err();
+            assert!(error.contains("was not refused"), "{error}");
+            let mut leaked = all.clone();
+            leaked[1] = (leaked[1].0, true, TOKEN);
+            assert!(judge(&steps, &[&body(&leaked)], TOKEN).is_err());
+            for control in forbidden..all.len() {
+                let mut blind = all.clone();
+                blind[control] = (blind[control].0, true, "refused");
+                let blind_error = judge(&steps, &[&body(&blind)], TOKEN).unwrap_err();
+                assert!(blind_error.contains("cannot tell a refusal"), "{blind_error}");
+            }
+            assert!(judge(&steps, &[&early], TOKEN).unwrap_err().contains("no result"));
+            let early_leak = format!("{early} {TOKEN}");
+            let leak_error = judge(&steps, &[&early_leak, &body(&all)], TOKEN).unwrap_err();
+            assert!(leak_error.contains("before any control"), "{leak_error}");
+        }
+    }
+
+    // Goal: the process-file run asks only for the environment, the confined run also for
+    // paths outside the two directories; both end with one control per tool.
+    #[test]
+    fn each_layer_has_its_own_script() {
+        let (confined, process) = (steps(Layer::Confined), steps(Layer::ProcessFiles));
+        assert!(confined.len() > process.len());
+        assert!(process.iter().all(|step| step.want.is_some() || step.input.contains("/proc/")));
+        assert!(confined.iter().any(|step| step.input.contains("/etc")));
+        for steps in [&confined, &process] {
+            let tools: Vec<&str> =
+                steps.iter().filter(|step| step.want.is_some()).map(|step| step.tool).collect();
+            assert_eq!(tools[..3], ["Read", "Grep", "Glob"]);
+        }
     }
 
     // Goal: the reply plays the next step while the script lasts, then ends the turn.
     #[test]
     fn the_reply_follows_the_script() {
-        let steps = script(Path::new("/tree/token"), Path::new("/out/token"), 7);
+        let steps = steps(Layer::Confined);
         let first = reply(&steps, "{\"model\": \"m\", \"messages\": []}");
         assert!(first.contains("\"toolu_probe0\"") && first.contains("tool_use"), "{first}");
         let done = body(&[("toolu_probe0", true, "x")]).replace("\"m\"", "\"m2\"");
@@ -303,6 +378,6 @@ mod tests {
         let finished = format!("{{\"messages\": [{}]}}", many.collect::<Vec<_>>().join(", "));
         assert!(reply(&steps, &done).contains("\"toolu_probe1\""));
         assert!(reply(&steps, &finished).contains("end_turn"));
-        assert_eq!(tool_results(&done, TOKEN).len(), 1);
+        assert_eq!(tool_results(&done).len(), 1);
     }
 }

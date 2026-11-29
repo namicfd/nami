@@ -811,7 +811,10 @@ fn no_verdict(reason: &str, head: &str, cost: &str) -> Decision {
          prices, not billed on the subscription: {cost} USD."
     );
     assert!(!reason.is_empty(), "no verdict says why");
-    assert!(body.contains(reason), "the body gives the reason");
+    assert!(
+        head.len() == 40 && head.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "the head is a full commit SHA"
+    );
     Decision {
         event: "COMMENT",
         body,

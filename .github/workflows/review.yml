@@ -275,9 +275,9 @@ jobs:
           # The model's process holds the token in its environment, as Claude Code needs it.
           # What keeps the model from reading it: no tool runs a command (`--restricted`), Read
           # and Grep refuse process files such as `/proc/self/environ`, and the file tools stay
-          # inside the context and tree directories (`--restricted`); the probe's `file-tools`
-          # case shows the last two on this install. The runner's own tokens, if a step has
-          # them, are not passed on.
+          # inside the context and tree directories (`--restricted`); the probe's two file-tool
+          # runs show each of the last two alone, on this install. The runner's own tokens, if a
+          # step has them, are not passed on.
           env -u ACTIONS_RUNTIME_TOKEN -u ACTIONS_RESULTS_URL -u ACTIONS_CACHE_URL \
             -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \
