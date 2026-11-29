@@ -964,9 +964,10 @@ fn owner_approval_step(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
 
 /// Holds every changed test or fixture file below an added-only path that the base already
 /// has, changed or deleted, for a code owner's approval of the head (ADR-20261129-1054). A new
-/// file there needs none. The changed paths come from comparing the two trees, which knows no
-/// renames: a renamed or moved file is the deletion of a file the base has. A path whose kind
-/// in the base cannot be read fails the scope.
+/// file there needs none, unless it is a manifest, build file or tool configuration
+/// ([`scope::configures_tools`]), which is held whether new or not. The changed paths come from
+/// comparing the two trees, which knows no renames: a renamed or moved file is the deletion of
+/// a file the base has. A path whose kind in the base cannot be read fails the scope.
 fn changed_tests(base: &Path, verdict: &mut Verdict) {
     let changed: Vec<String> =
         verdict.changed.iter().filter(|path| scope::is_added_only(path)).cloned().collect();
@@ -975,6 +976,18 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
         "only the changed paths of a read scope are judged"
     );
     for path in changed {
+        if scope::configures_tools(&path) {
+            verdict.unprovable(
+                Reason::BuildFile,
+                format!(
+                    "{path} is a manifest, build file or tool configuration below an added-only \
+                     path, which only a code owner's approval of the head commit settles, new \
+                     or not (ADR-20261129-1054)"
+                ),
+            );
+            continue;
+        }
+        // A path below what the base has as a file is new: its lookup finds no directory.
         match fs::symlink_metadata(base.join(&path)) {
             Ok(_) => verdict.unprovable(
                 Reason::ChangedTest,
@@ -984,7 +997,11 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
                      add a case, add a new file instead"
                 ),
             ),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) => {}
             Err(error) => {
                 verdict.fail(Step::Scope, format!("cannot read the base's {path}: {error}"));
             }
@@ -1567,6 +1584,15 @@ mod tests {
         approved.owner_approved = true;
         super::changed_tests(base.root(), &mut approved);
         assert!(approved.unproven.is_empty() && approved.notes.len() == 1, "{approved:?}");
+        base.write("xtask/fixtures/was-a-file", "text\n");
+        let mut swapped = scoped(&["xtask/fixtures/was-a-file/new.rs"]);
+        super::changed_tests(base.root(), &mut swapped);
+        assert!(swapped.unproven.is_empty() && swapped.failed.is_empty(), "{swapped:?}");
+        let mut configured = scoped(&["xtask/tests/rustfmt.toml"]);
+        configured.progress.app_approved = true;
+        super::changed_tests(base.root(), &mut configured);
+        assert_eq!(configured.unproven.len(), 1, "a new rustfmt.toml waits for the owner");
+        assert!(configured.unproven[0].contains("tool configuration"), "{configured:?}");
         let mut other = scoped(&["xtask/fixtures/tidy/a.fires.fixture", "xtask/src/hook.rs"]);
         super::changed_tests(base.root(), &mut other);
         assert!(other.unproven.is_empty(), "rule paths and core are judged elsewhere");

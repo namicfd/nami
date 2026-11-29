@@ -205,9 +205,11 @@ The protected paths are:
   that exists there, or a deletion** (a rename is one) makes the `ratchet` say `no verdict`
   until a code owner approves the head; the reviewer app's approval does not count. So add a
   case as a new file, and request the owner's review, as for an edit, when you must change one.
+  A manifest, build file or tool configuration there (`Cargo.toml`, `build.rs`, `rustfmt.toml`,
+  `clippy.toml` and the like) waits for the owner even when it is new.
   A rule path below them, such as `xtask/fixtures/tidy/`, follows the rules above.
 
-  A PR that also touches a path outside the rule paths waits for the owner as before. Until
+  A PR that also touches a path that CODEOWNERS owns waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
   `docs/RULES.md` lists it.

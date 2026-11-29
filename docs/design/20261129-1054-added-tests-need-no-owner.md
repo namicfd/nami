@@ -6,9 +6,10 @@
 - Amends: ADR-0008 (the protected `xtask/` fixtures), ADR-0015 (the protected paths),
   ADR-0022 (point 1: the unowned paths that the ratchet judges)
 - Summary: A new file in `xtask/tests/` or `xtask/fixtures/` needs no code owner. A change to a
-  file that exists there, or a deletion, a rename included, waits for a code owner's approval
-  of the head: the required `ratchet` check holds it, and the reviewer app's approval does not
-  count. Rule paths below them stay ADR-0022's.
+  file that exists there, or a deletion, a rename included, and any manifest or tool
+  configuration there, new or not, waits for a code owner's approval of the head: the required
+  `ratchet` check holds it, and the reviewer app's approval does not count. Rule paths below
+  them stay ADR-0022's.
 
 ## Context
 
@@ -41,7 +42,13 @@ already does what the rest needs (ADR-0022):
 3. **A change to a file that the base has there, or its deletion, waits for a code owner's
    approval of the head commit.** The reviewer app's approval does not settle it. A rename or a
    move is a deletion plus a new file, so it waits too.
-4. **Everything else in `xtask/`, `.github/` and `.claude/` stays owned**, including the inline
+4. **A manifest, build file or tool configuration there waits for a code owner's approval of
+   the head even when it is new:** a `Cargo.toml`, `Cargo.lock`, `build.rs`, `rust-toolchain`
+   file, `config.toml`, `rustfmt.toml`, `clippy.toml` or `deny.toml` (with or without a
+   leading dot), or anything below a `.cargo` or `.config` directory. Such a file can switch a
+   check off for the files beside it: a new `xtask/tests/rustfmt.toml` with
+   `disable_all_formatting = true` would silence `fmt-check` there (review of #120).
+5. **Everything else in `xtask/`, `.github/` and `.claude/` stays owned**, including the inline
    `#[cfg(test)]` tests in `xtask/src/`.
 
 ## Enforcement
@@ -54,11 +61,15 @@ already does what the rest needs (ADR-0022):
   added-only path that exists in the base tree is unproven, with the reason `ChangedTest`. A
   code owner's approval of the head turns it into a note. Without that approval the verdict is
   `no verdict` (exit 2) and the PR cannot merge. The diff is between trees, not git's
-  rename-detecting diff, so a rename shows up as a deletion. The ratchet already refuses
-  symbolic links and two names with one key (ADR-0022).
-- The test `changed_tests_wait_for_a_code_owner` covers four cases: a new file passes; a
-  rename waits, even with the app's approval; a code owner's approval settles it; and a tidy
-  fixture or core file is judged elsewhere.
+  rename-detecting diff, so a rename shows up as a deletion. A path whose name
+  `scope::configures_tools` matches is held whether new or not, with the reason `BuildFile`,
+  which also only a code owner settles. The ratchet already refuses symbolic links and two names
+  with one key (ADR-0022).
+- Tests: `changed_tests_wait_for_a_code_owner` (`xtask/src/ratchet.rs`) covers a new file, a
+  rename, a file that became a directory, a new `rustfmt.toml`, the app's approval and a code
+  owner's. `a_changed_tooling_test_needs_the_code_owner` (`xtask/tests/ratchet.rs`) runs the
+  whole judge on a changed test, a deleted fixture and a new `rustfmt.toml`, so that it fails
+  if the judge stops calling the check.
 
 ## Consequences
 
@@ -92,6 +103,10 @@ already does what the rest needs (ADR-0022):
     anything. The same gap already exists in `crates/`.
   - **Code that tidy does not walk.** Tidy skips `xtask/fixtures/`. A new fixture reaches a
     build only through `include!` or `#[path]` in a test, which the review reads.
+  - **A changed file mode.** The tree comparison reads a file's bytes, not its executable bit,
+    so making an existing test or fixture executable, or not, goes unseen.
+  - **A tool that reads a configuration file this ADR does not name.** The list in
+    `scope::configures_tools` covers cargo, rustup, rustfmt, clippy, cargo-deny and nextest.
 
   A Rust module cannot be shadowed by a new file. Both `x.rs` and `x/mod.rs`, or both
   `tests/x.rs` and `tests/x/main.rs`, fail the build. ADR-0033's `test-integrity` check reads

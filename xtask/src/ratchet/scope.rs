@@ -114,6 +114,27 @@ pub fn is_added_only(path: &str) -> bool {
     !is_rule_path(path) && added_only_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
+/// The names of the files that configure a tool for the directory they sit in and the ones
+/// below it, besides the manifests and build files of [`super::class::is_build_file`]: rustfmt
+/// and clippy read the nearest one, and cargo-deny its own.
+const TOOL_CONFIGURATIONS: [&str; 5] =
+    [".clippy.toml", ".rustfmt.toml", "clippy.toml", "deny.toml", "rustfmt.toml"];
+
+/// True for a manifest, build file or tool configuration, by its name, or for anything below a
+/// `.cargo` or `.config` directory. Below an added-only path such a file waits for a code
+/// owner's approval of the head even when it is new: it can switch a check off for the tests
+/// beside it (review of #120).
+#[must_use]
+pub fn configures_tools(path: &str) -> bool {
+    assert!(!path.starts_with('/'), "paths are relative to the root");
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let configures = super::class::is_build_file(path)
+        || TOOL_CONFIGURATIONS.contains(&name)
+        || path.split('/').any(|part| part == ".config");
+    assert!(!configures || !name.is_empty(), "a configuration file has a name");
+    configures
+}
+
 /// True if a change to `path` can change what tidy or dylint reports.
 #[must_use]
 pub fn is_tooling(path: &str) -> bool {
@@ -157,6 +178,28 @@ mod tests {
             assert!(!is_added_only(path), "{path} is not added-only");
         }
         assert!(ADDED_ONLY_PATHS.is_sorted(), "keep the added-only paths sorted");
+    }
+
+    // Goal: review of #120: manifests, build files and tool configuration are recognised by
+    // name, wherever they sit, and test sources and fixtures are not.
+    #[test]
+    fn tool_configuration_is_recognised_by_name() {
+        for path in [
+            "xtask/tests/rustfmt.toml",
+            "xtask/tests/.rustfmt.toml",
+            "xtask/fixtures/clippy/clippy.toml",
+            "xtask/fixtures/deny.toml",
+            "xtask/tests/sub/Cargo.toml",
+            "xtask/tests/build.rs",
+            "xtask/fixtures/.cargo/anything",
+            "xtask/tests/.config/nextest.toml",
+        ] {
+            assert!(super::configures_tools(path), "{path} configures a tool");
+        }
+        for path in ["xtask/tests/ratchet.rs", "xtask/fixtures/clippy/float_cmp.rs"] {
+            assert!(!super::configures_tools(path), "{path} configures nothing");
+        }
+        assert!(super::TOOL_CONFIGURATIONS.is_sorted(), "keep the names sorted");
     }
 
     // Goal: the rule paths are what decides what a rule reports; the walk, the command line,

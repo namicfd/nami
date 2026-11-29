@@ -1106,6 +1106,37 @@ fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     assert!(owner.line().starts_with("ratchet: pass (edit)"), "{}", owner.summary());
 }
 
+// Goal: ADR-20261129-1054, through the whole judge: a new test or fixture below an added-only
+// path needs no approval; a changed one, a deleted one or a new tool configuration there is no
+// verdict, even with the reviewer app's approval, until a code owner approves the head.
+#[test]
+fn a_changed_tooling_test_needs_the_code_owner() {
+    let case = Case::new("changed-tests");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "xtask/tests/old.rs", "#[test]\nfn old() {}\n");
+        write(&tree, "xtask/fixtures/clippy/kept.rs", "// expect: clippy::todo\n");
+    }
+    write(&case.head(), "xtask/tests/new.rs", "#[test]\nfn new() {}\n");
+    write(&case.head(), "xtask/fixtures/clippy/new.rs", "// expect: clippy::dbg_macro\n");
+    let run = |reviews: &FakeReviews| {
+        let tools = case.tools(NOTHING, "any", NOTHING, reviews);
+        check(&case.base(), &case.head(), &tools).expect("a verdict")
+    };
+    let added = run(&APPROVED);
+    assert!(added.line().starts_with("ratchet: pass"), "{}", added.summary());
+    write(&case.head(), "xtask/tests/old.rs", "#[test]\nfn old() { assert!(true); }\n");
+    fs::remove_file(case.head().join("xtask/fixtures/clippy/kept.rs")).unwrap();
+    write(&case.head(), "xtask/tests/rustfmt.toml", "disable_all_formatting = true\n");
+    let app = run(&APPROVED);
+    assert!(app.line().starts_with("ratchet: no verdict"), "{}", app.summary());
+    for held in ["xtask/tests/old.rs", "xtask/fixtures/clippy/kept.rs", "xtask/tests/rustfmt.toml"]
+    {
+        assert!(app.unproven.iter().any(|what| what.starts_with(held)), "{:?}", app.unproven);
+    }
+    let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
+    assert!(owner.line().starts_with("ratchet: pass"), "{}", owner.summary());
+}
+
 // Goal: round 11 of #57's review: missed mutants in one workspace stay findings when another
 // workspace's mutants time out.
 #[test]
