@@ -39,16 +39,22 @@
 # - no cache is restored (rule 5): each job builds xtask from a clean checkout, and Claude Code
 #   is installed at the pinned version below.
 #
-# The model job reads the PR's files, but executes none of them. Claude Code runs with
-# `--restricted` (no tool that runs commands or code, no settings file of the user or the
-# project, so no hooks from them, file tools confined to the context and tree directories),
-# `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server),
-# `--disable-slash-commands` (no skills), CLAUDE_CODE_DISABLE_CLAUDE_MDS and
-# CLAUDE_CODE_DISABLE_AUTO_MEMORY, with only Read, Grep, Glob and Agent. Not `--bare`, which
-# would do the same but signs in only with an API key, and ignores CLAUDE_CODE_OAUTH_TOKEN.
-# Its working directory is the context directory, not the tree, and the tree is an export of
-# the head commit, not a checkout. The token is masked in the log, and the job fails rather
-# than upload an answer that contains it.
+# The model job reads the PR's files, but executes none of them, and loads nothing from them.
+# Claude Code runs with REVIEW_ISOLATION below: `--restricted` (no tool that runs commands or
+# code, no settings file of the user, the project or `local`, file tools confined to the
+# context and tree directories) and `--setting-sources user` (no project or local settings,
+# CLAUDE.md, agents or skills), each of which alone keeps a PR tree's settings, `env`, hooks,
+# `apiKeyHelper`, MCP servers, CLAUDE.md, agents and skills out; `--settings
+# '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server) and
+# `--disable-slash-commands` (no skills) on top; and CLAUDE_CODE_DISABLE_CLAUDE_MDS,
+# CLAUDE_CODE_DISABLE_AUTO_MEMORY, an empty CLAUDE_CONFIG_DIR, and only Read, Grep, Glob and
+# Agent. Before the token is in the job, `cargo xtask review probe` plants a hostile tree and
+# proves each of the two flags alone, and the review's whole set, on this very install
+# (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`, which would do much the same
+# but signs in only with an API key, and ignores CLAUDE_CODE_OAUTH_TOKEN. The working
+# directory is the context directory, not the tree, and the tree is an export of the head
+# commit, not a checkout. The token is masked in the log, and the job fails rather than
+# upload an answer that contains it.
 #
 # The subscription's 5-hour and weekly limits are shared with the maintainer's own sessions.
 # A run refused at a limit is no verdict, worded so that it reads as "re-run later", never as
@@ -100,6 +106,12 @@ env:
   REVIEW_MODEL: claude-haiku-5-5
   REVIEW_EFFORT: xhigh
   REVIEW_MAX_TURNS: "80"
+  # The flags that keep the PR's tree from loading, split on spaces. The probe step and the
+  # review step both read this one variable, so the probe proves what the review uses, and it
+  # fails unless both `--restricted` and `--setting-sources user` are here.
+  REVIEW_ISOLATION: >-
+    --restricted --setting-sources user --settings {"disableAllHooks":true}
+    --strict-mcp-config --disable-slash-commands
 
 jobs:
   select:
@@ -182,6 +194,14 @@ jobs:
           npm install --prefix "${RUNNER_TEMP}/claude" --no-save --no-fund --no-audit \
             "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
           "${RUNNER_TEMP}/claude/node_modules/.bin/claude" --version
+      # No secret yet. A hostile tree, planted by main's xtask, must load in a run with no
+      # flags, and must not load with either isolation flag alone, nor with the review's
+      # flags and layout. A failure stops the job before the token step, and the post job
+      # gives no verdict (ADR-20261129-2019).
+      - name: Prove that a pull request's tree cannot load
+        run: |
+          cargo xtask review probe --claude "${RUNNER_TEMP}/claude/node_modules/.bin/claude" \
+            --scratch "${RUNNER_TEMP}/probe"
       # The head as files, not as a checkout: no `.git` of the PR's, and nothing in it runs.
       - name: Export the head and its diff
         run: |
@@ -242,12 +262,16 @@ jobs:
           echo "::add-mask::${CLAUDE_CODE_OAUTH_TOKEN}"
           # A key in the environment would win over the subscription's token without a word.
           unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
+          # The user source that `--setting-sources user` keeps is an empty directory, as in
+          # the probe.
+          export CLAUDE_CONFIG_DIR="${RUNNER_TEMP}/claude-config"
+          mkdir -p "${CLAUDE_CONFIG_DIR}"
+          read -r -a isolation <<< "${REVIEW_ISOLATION}"
           status=0
           # The model's process holds the token in its environment, as Claude Code needs it.
           # What keeps the model from reading it is `--restricted`: no tool runs a command, and
           # the file tools stay inside the context and tree directories, so not `/proc`.
-          "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p --restricted \
-            --settings '{"disableAllHooks":true}' --strict-mcp-config --disable-slash-commands \
+          "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \
             --tools Read,Grep,Glob,Agent --permission-prompts none --no-session-persistence \
             --add-dir "${RUNNER_TEMP}/review/tree" --agents agents.json \
             --model "${REVIEW_MODEL}" --effort "${REVIEW_EFFORT}" \

@@ -31,6 +31,9 @@
 //!   finding that no line of the diff can hold.
 //! - `approve-passes --pr <n> --head <sha>` approves the `bot/passes` PR's head, after checking
 //!   its shape again.
+//! - `probe --claude <bin> --scratch <dir>` proves that the review run's isolation flags, from
+//!   `REVIEW_ISOLATION`, and its layout keep a PR tree's settings, hooks, MCP servers and
+//!   instructions from loading ([`probe`]; ADR-20261129-2019).
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -42,6 +45,7 @@
 pub mod findings;
 pub mod forge;
 pub mod placement;
+pub mod probe;
 
 use crate::issue::github::Gh;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
@@ -53,7 +57,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
                      --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file> | \
-                     approve-passes --pr <n> --head <sha>";
+                     approve-passes --pr <n> --head <sha> | probe --claude <bin> --scratch \
+                     <dir>";
 
 /// The variable that holds the reviewer app's token, for the writes only.
 const REVIEW_TOKEN: &str = "NAMI_REVIEW_TOKEN";
@@ -145,6 +150,10 @@ pub fn execute(
         }
         ["approve-passes", "--pr", number, "--head", head] => {
             approve_passes(forge, poster, parse_pull(number)?, &sha(head)?)
+        }
+        ["probe", "--claude", claude, "--scratch", scratch] => {
+            let isolation = std::env::var(probe::ISOLATION_VARIABLE).unwrap_or_default();
+            probe::probe(Path::new(claude), Path::new(scratch), &isolation)
         }
         _ => Err(USAGE.to_owned()),
     }
