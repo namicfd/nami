@@ -36,18 +36,6 @@ file alone. Tidy rejects rule prose that names a checking tool (rule `doc-tool-n
 If a rule has no mechanism, it is marked `[review]`. A rule that keeps getting broken in review is
 a candidate for a mechanism.
 
-**The examples are code.** Every code block in this file is Rust, and is held to the gate of a
-nami source file by `xtask/tests/style_guide_examples.rs`. A `rust` block is formatted, compiles
-with `std` and no warning under the workspace lints, passes the source rules as a file of a nami
-crate outside `kernels`, and averages two assertions per non-trivial function. It has no
-`#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]`, no `#[path]`, no
-`macro_rules!`, no `include!`, `include_str!` or `include_bytes!`, and no code block in a doc
-comment. A copy of real code is marked `rust excerpt=<path>`, with the path of a compiled file
-under `crates/`, and must equal lines of that file instead. Open each block with three backticks
-at the start of its own line, indented as far as the list item it belongs to, and write plain
-Markdown, with no tabs, no raw HTML, code spans on one line and no line indented past its list
-item's text, so that no code can hide.
-
 ## Why have style?
 
 Another word for style is design. Our design goals are **safety, performance and developer
@@ -531,6 +519,18 @@ finite-volume codes, and especially in agent-written ones.
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[tidy:line-length]`
 - **Functions are at most 70 lines.** `[tidy:function-length]`
+
+**The examples are code.** Every code block in this file is Rust, and is held to the gate of a nami
+source file by `xtask/tests/style_guide_examples.rs`. A `rust` block is formatted, compiles with
+`std` and no warning under the workspace lint table, passes the source rules as a file of a nami
+crate outside `kernels`, and averages two assertions per non-trivial function. It has no
+`#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]`, no `#[path]`, no `macro_rules!`,
+no `include!`, `include_str!` or `include_bytes!`, and no code block in a doc comment. A copy of
+real code is marked `rust excerpt=<path>`, with the path of a compiled file under `crates/`, and
+must equal lines of that file instead. Open each block with three backticks at the start of its own
+line, indented as far as the list item it belongs to, and write plain Markdown, with no tabs, no raw
+HTML, code spans on one line and no line indented past its list item's text, so that no code can
+hide.
 
 ### Dependencies
 
