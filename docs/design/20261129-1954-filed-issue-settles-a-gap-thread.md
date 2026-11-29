@@ -13,9 +13,11 @@
 ## Context
 
 ADR-20261129-0635 has the reviewer app approve a head only when none of its threads stays open
-(Decision 2), and only the reviewer resolves them; it reads replies on its open threads only,
-from `nami-agent[bot]` and the code owners (Decision 4). Two cases kept threads open that
-should have closed, each costing a human round trip and another paid review:
+(Decision 2), and Decision 4 says: "Only the reviewer resolves its threads ... The app reads
+replies only from `nami-agent[bot]` and the code owners." `cargo xtask review context` read
+those replies on the open threads only, and the model treated them all as unverified. Two
+cases kept threads open that should have closed, each costing a human round trip and another
+paid review:
 
 - **A filed fix.** AGENTS.md allows "a short, known gap in a safeguard ... during a migration
   when its fix is already filed as an issue or task and comes soon. Name that issue or task in
@@ -34,7 +36,8 @@ should have closed, each costing a human round trip and another paid review:
    (`Trust::is_owner`), and leaves out a comment that anyone but its author or a code owner
    edited last, or that was edited by an account GitHub no longer names: GitHub lets anyone
    with write access, the agents' app included, rewrite another's comment without changing its
-   author. It marks a code owner's reply on an open thread as
+   author. It withholds the finding of an open thread that anyone but the reviewer app edited
+   last, and that thread stays open. It marks a code owner's reply on an open thread as
    verified, and writes `owners.md`: the code owners' comments from the PR's conversation, its
    reviews' bodies and the replies on the reviewer's resolved threads, the latest 30 by time,
    each cut to 4,000 characters. Nobody else's comment is written there, not even the agents'
@@ -52,8 +55,9 @@ should have closed, each costing a human round trip and another paid review:
      (ADR-0021, point 1);
    - the diff builds no workaround to close the gap meanwhile;
    - the description lists the issue under `## Follow-up issues`;
-   - GitHub shows the issue open, without `needs-decision`, opened by `nami-agent[bot]` or a
-     code owner, with a title that names the gap.
+   - GitHub shows the issue open, with exactly one kind label and without `needs-decision`, so
+     that `cargo xtask task ready` lists it, opened by `nami-agent[bot]` or a code owner, with a
+     title that names the gap.
 4. **The CI review sees only an issue's facts.** `issues.md` holds, for each number under
    `## Follow-up issues`, at most 20, the number, state, `needs-decision` and author, and the
    title cut to one line of 120 characters, of an issue by `nami-agent[bot]` or a code owner. Any
@@ -91,6 +95,11 @@ should have closed, each costing a human round trip and another paid review:
   A trusted author could paste a stranger's words into either. That is the trust ADR-0021
   already gives those authors. An issue's title edited by someone else still reaches the model:
   REST does not say who edited an issue, which is the gap that #76 tracks.
+- A code owner's confirmation counts whatever head it was given on. If the code changes after
+  it in a way that matters, a reviewer raises a new finding about the new code; the maintainer
+  may narrow this to the head it was given on.
+- Only the latest 100 conversation comments and 100 reviews are read. On a longer PR an older
+  confirmation is missed, and its thread stays open: the review fails closed.
 
 ## Alternatives considered
 
