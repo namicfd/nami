@@ -3,7 +3,10 @@
 - Status: Proposed
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8)
+- Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,
+  and the known gap "The ruleset that point 8 needs" and the Consequences that assume "approve
+  the last push" is off), ADR-0022 (an additive PR "with no approval needed": it needs the
+  reviewer app's approval of its last push)
 - Summary: `main` keeps "approve the last push", so every PR needs an approval of its head by
   someone other than its last pusher. The `nami-reviewer` app gives it from the CI-hosted
   review (`review.yml`) when nothing blocks, and for the `bot/passes` PR once `ci` passed on
@@ -28,21 +31,35 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 1. **"Approve the last push" stays on.** The approval that it asks for comes from the reviewer
    app, `nami-reviewer[bot]`, for every PR that it reviews. Code-owner review still holds the
-   protected paths (ADR-0008, ADR-0015), and a PR that changes output bits still waits for a
-   human (ADR-0008).
+   protected paths (ADR-0008, ADR-0015). **ADR-0008's rule that a PR that changes output bits
+   waits for a human has no mechanism yet:** the `determinism-hash` task (guardrails plan),
+   which labels such a PR `changes-results`, has not landed, and the reviewer reads no labels.
+   Until #102 lands, an unowned PR that changes output bits merges on the app's approval. The
+   maintainer accepted this on 2026-11-29: no solver output exists before M0's `m0-time-loop`
+   and `m0-cli`, and #102 lands with `determinism-hash`.
 2. **The AI review of ADR-0008 is the CI-hosted review.** `.github/workflows/review.yml` runs
    after `ci` passes on an open, non-draft PR into `main` from this repository, by
    `nami-agent[bot]` or a code owner. It approves the head commit when there is no blocking
    finding and none of its threads stays open. Otherwise it comments, with a thread per
-   blocking finding. A run over its budget, or an answer it cannot read, says "No verdict" and
-   approves nothing. The local `/review-pr` skill is the fallback, and its review approves
-   nothing.
+   blocking finding. It says "No verdict" and approves nothing when:
+   - the run went over its budget, or stopped early;
+   - it could not reach the model, through an API error or a failed sign-in;
+   - its answer cannot be read in the schema's shape;
+   - files under `crates/` or `tools/` changed and `numerics-verifier` did not run;
+   - a blocking finding cannot be placed on any line of the diff.
+
+   The module docs of `cargo xtask review` (`xtask/src/review.rs`) are the full list. The local
+   `/review-pr` skill is the fallback, and its review approves nothing.
 3. **This replaces ADR-0017, point 8.** The `bot/passes` PR needs the reviewer app's
    approval. The app gives it without a model run, once `ci` passed on the head, after checking
    the PR's shape again: open, by `nami-ci[bot]`, from `bot/passes` in this repository. That
    PR's review is `cargo xtask task check-pr` in `ci`'s `gate`, which judges every flip
    (ADR-0017, point 4). `nami-ci` cannot approve it itself: GitHub never lets a PR's author
-   approve it, and its approval would only repeat the required checks.
+   approve it, and its approval would only repeat the required checks. For the same reason,
+   ADR-0017's known gap "The ruleset that point 8 needs" and its Consequences that ask for
+   "approve the last push" to be off no longer hold. Neither does ADR-0022's "with no approval
+   needed" for an additive rule-path PR, which merges on the ratchet's proof plus the app's
+   approval of its last push.
 4. **Only the reviewer resolves its threads** (ADR-0022). A thread that anyone else resolves
    stays open, and the app opens it again. The app reads replies only from `nami-agent[bot]`
    and the code owners.
@@ -55,6 +72,8 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 
 - `main`'s ruleset: "approve the last push", "dismiss stale approvals" and code-owner review
   (runbook, step 3). It lives on GitHub, and only the runbook's checks read it.
+- **No mechanism yet** for the output-bits rule of Decision 1: #102, with the `determinism-hash`
+  task.
 - `review.yml` and `cargo xtask review` (`xtask/src/review.rs` and its tests). They select the
   PRs, read the model's answer as untrusted data, place the threads, and approve only the
   head they reviewed.
@@ -73,13 +92,18 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
   behind it.
 - When the model API or the sign-in fails, the review gives no verdict, and the PR waits for
   a re-run or for the code owner.
-- **Known gaps, settled by the first reviewed PR:**
-  - Third-party reports, not GitHub's documentation, say that an app's approval counts only
-    with contents write. The app has it; if the first agent PR stays BLOCKED after the app
-    approves, the permissions are wrong.
-  - Whether `job_workflow_ref` keeps its name-based form under the repository's immutable
-    OIDC subject is unconfirmed. If not, the sign-in fails closed, and the job's log shows the
-    real claim.
+- **Known gaps:**
+  - **Output bits** (Decision 1). No mechanism makes a PR that changes output bits wait for a
+    human until #102 lands, with the `determinism-hash` task and before any M0 task after
+    `m0-cli` that changes solver output. Until then the sampled audits of ADR-0008 are the
+    only check.
+  - **Contents write.** Third-party reports, not GitHub's documentation, say that an app's
+    approval counts only with contents write. The app has it. The first app-approved PR that
+    touches no owned path settles it: if that PR stays BLOCKED after the app approves, the
+    permissions are wrong. This PR cannot show it, because it needs the code owner anyway.
+- **Settled on #101:** the model job signs in with `job_workflow_ref` in its name-based form
+  under the repository's immutable OIDC subject. Review run 46234798357, attempt 2, reached the
+  model and posted a review.
 
 ## Alternatives considered
 
