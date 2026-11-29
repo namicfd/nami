@@ -198,7 +198,6 @@ mod tests {
     fn adr_file_names_are_listed() {
         let names = adr_file_names(&crate::workspace_root()).unwrap();
         assert!(names.contains(&"docs/design/0000-architecture-decision-records.md".to_owned()));
-        assert!(names.contains(&"docs/decisions/0035-scope-and-roadmap.md".to_owned()));
         assert!(!names.iter().any(|name| name.ends_with("README.md")), "an index is no ADR");
         assert!(names.is_sorted(), "the names are sorted");
         let own = check_adr_number(

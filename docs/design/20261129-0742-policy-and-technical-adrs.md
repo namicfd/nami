@@ -14,9 +14,9 @@
 ## Context
 
 Every file in `docs/design/` is owned by the code owner (ADR-0008), so every ADR waits for the
-maintainer. Most of them do not need to. The architecture ADRs of #45 decide numerical
-methods, mesh blocks and how a run is composed: decisions made inside the existing rules, which
-cannot loosen a safeguard. They waited for the maintainer like a change to the review model.
+maintainer. Most of the ADRs to come do not need to. The architecture ADRs of #45 are mostly
+about numerical methods, mesh blocks and how a run is composed, decisions made inside the
+existing rules, yet they wait for the maintainer like a change to the review model.
 
 The maintainer wants to approve only the decisions that could loosen a safeguard. Ordinary
 pull requests are approved by the `nami-reviewer` app once CI's AI review is clean (#98). An
@@ -55,26 +55,24 @@ decision that changes policy out of the unowned directory.
    `docs/decisions/README.md`, both written by `cargo xtask adr index --write` and checked by
    `adr-index-doc`. The Amended by column names the amending ADRs of either kind, with a link
    into the other directory where needed.
-7. **ADRs 0035 to 0038 move to `docs/decisions/` and keep their IDs:** scope and roadmap,
-   numerical methods, extension points and composition, and mesh, blocks and the time loop.
-   Each decides how nami is built within the rules and amends no policy ADR. The move renames
-   their files and changes the links to them, in `docs/ARCHITECTURE.md`; no text of theirs
-   changes, so ADR-0000 point 4 holds, as for ADR-0015's rename.
-8. **The other ADRs stay in `docs/design/`.** ADRs 0000 to 0033 are policy. ADRs 0034 and 0039
-   to 0043, the rest of #45's, each amend a policy ADR once accepted, and point 3 forbids that
-   to a technical ADR:
-   - ADR-0034 amends ADR-0001 (Athena++ and AthenaK among the pinned tools);
-   - ADR-0039 amends ADR-0005 (how conservation totals are summed across blocks);
-   - ADR-0040 amends ADR-0001 and ADR-0014 (a system library and a second crate with
-     `unsafe`);
-   - ADR-0041 amends ADR-0001 (a Python output reader in `tools/`);
-   - ADR-0042 amends ADR-0007 and ADR-0001 (thresholds as Rust constants, a second source of
-     reference data);
-   - ADR-0043 amends ADR-0003 (row stencils, named state structs, and `f64::sqrt`, which the
-     rules ban today).
+7. **No existing ADR moves now.** ADRs 0000 to 0033 are policy. The architecture ADRs of #45,
+   0034 to 0043, are mostly technical, but each also holds policy, and point 1 keeps a mixed
+   ADR with policy:
+   - 0034, 0039, 0040, 0041, 0042 and 0043 amend a policy ADR once accepted (ADR-0001, 0003,
+     0005, 0007 or 0014: pinned tools, conservation sums, a system library and `unsafe`, a
+     Python reader, thresholds and reference data, row stencils and named state structs), which
+     point 3 forbids to a technical ADR;
+   - 0036 and 0037 require every selectable combination to pass its reference tiers, a
+     verification rule that no code-owned file holds;
+   - 0038 enforces that `kernels` depends only on `base` and `libm`, and makes a new block
+     design need a new ADR at review;
+   - 0035 and 0037 make a new extension point need an ADR, a workflow rule, and 0035 has the
+     maintainer accept M3's ADR.
 
-   They can move once their policy parts are accepted on their own, or split out into policy
-   ADRs.
+   Each can move to `docs/decisions/` once its policy part is accepted on its own or split out
+   into a policy ADR, in a pull request that the code owner approves (Enforcement, first
+   bullet). Until then, `docs/decisions/` holds only its index, and the first technical ADR is
+   a new one.
 
 ## Enforcement
 
@@ -111,6 +109,9 @@ decision that changes policy out of the unowned directory.
 - **Prose is not parsed.** A technical ADR that changes a policy ADR without saying so in its
   `- Amends` line, or a supersession written anywhere but the policy ADR's status line, is
   not seen by `adr-kind`.
+- **Parentheses are context.** `adr-kind` reads the `- Amends` line as the index does, so a
+  policy ADR named inside a parenthesis there, such as `- Amends: ADR-0036 (and ADR-0005 point
+  4)`, passes. The AI review reads the line too.
 - **A pull request that adds a technical ADR and also touches a protected path** still waits
   for the code owner, as any such pull request does.
 
@@ -122,9 +123,10 @@ decision that changes policy out of the unowned directory.
   Rejected: CODEOWNERS cannot match a header line, so every new policy ADR would need its own
   CODEOWNERS line, and a missing line would leave it unowned. A directory is owned by one line,
   and a new file in it is owned at once.
-- **Move all of 0034 to 0043.** Rejected for 0034 and 0039 to 0043: each amends a policy ADR,
-  which a technical ADR must not do (point 3). Editing their amendments out would change
-  decisions that the maintainer has not accepted yet.
+- **Move the architecture ADRs 0034 to 0043 now.** Rejected: each holds policy (point 7).
+  Splitting it out would edit decisions that the maintainer has not accepted yet, so it waits
+  for their review of those ADRs. A first version of this pull request moved 0035 to 0038, and
+  its AI review found the policy in them.
 - **One index for both kinds.** Rejected as no simpler: the per-file index check would need
   paths instead of names, and the maintainer reads the policy list on its own.
 - **A default kind for `adr new`.** Rejected: an agent that forgets the flag would file a
@@ -134,6 +136,8 @@ decision that changes policy out of the unowned directory.
 
 - `.github/CODEOWNERS` on `main` before this ADR: `/docs/design/ @cxkoda`, so every ADR waited
   for the code owner.
-- #45 added ADRs 0034 to 0043. Of them, 0035 to 0038 have no `- Amends` line; the other six
-  amend ADR-0001, 0003, 0005, 0007 or 0014.
+- #45 added ADRs 0034 to 0043. Six of them amend ADR-0001, 0003, 0005, 0007 or 0014. Of the
+  other four, 0036 point 3 and 0037 point 5 hold the combination rule, 0038's Enforcement the
+  crate-graph check and the review rule, and 0035 and 0037 the extension-point rule (the local
+  AI review of #105).
 - #98: the reviewer app approves a pull request's head once CI's AI review is clean.
