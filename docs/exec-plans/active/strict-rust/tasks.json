@@ -504,7 +504,7 @@
       "id": "test-cheat-lints",
       "title": "Dylint lints: cfg(test) inside non-test function bodies, and PartialEq that returns a constant",
       "depends_on": [
-        "expect-cites-record"
+        "same-type-params"
       ],
       "owner_paths": [
         "lints/src/cfg_test_in_body.rs",
@@ -528,7 +528,7 @@
       "id": "retag-style-guide",
       "title": "Retag the style guide's rules that the strict-rust tidy rules and lints now check, in one owner-reviewed PR",
       "depends_on": [
-        "test-cheat-lints"
+        "expect-cites-record"
       ],
       "owner_paths": [
         "docs/TIGER_STYLE.md",
@@ -588,7 +588,7 @@
       "id": "way-out-messages",
       "title": "Every gate failure ends with the sanctioned way out: stop and file an issue rather than work around the check (ADR-0033)",
       "depends_on": [
-        "rustdoc-gate",
+        "miri",
         "claim-session-id"
       ],
       "owner_paths": [
@@ -609,7 +609,7 @@
       "id": "mutants-required",
       "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises",
       "depends_on": [
-        "rustdoc-gate"
+        "miri"
       ],
       "owner_paths": [
         ".github/workflows/ci.yml",
@@ -626,8 +626,9 @@
       "id": "rustdoc-gate",
       "title": "just check runs rustdoc with warnings denied, and doctests must compile without warnings",
       "depends_on": [
-        "same-type-params",
-        "miri"
+        "test-cheat-lints",
+        "mutants-required",
+        "way-out-messages"
       ],
       "owner_paths": [
         "justfile",
@@ -650,8 +651,7 @@
       "id": "bare-metal-build",
       "title": "CI builds base and kernels for x86_64-unknown-none, so that nothing can pull in std",
       "depends_on": [
-        "way-out-messages",
-        "mutants-required"
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "rust-toolchain.toml",

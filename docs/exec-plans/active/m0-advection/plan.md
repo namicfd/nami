@@ -250,9 +250,10 @@ m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
 glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
 ```
 
-`m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`: by then every rule of that
-plan that fires on new code in `crates/` has landed, so M0's code is written under it, and no
-later task of that plan owns a path of M0's code. The rest of `strict-rust` runs beside M0 (its plan
+`m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`. By then that plan's lints,
+its code-shape rules and its guards against weakened tests have landed, so M0's code is written
+under them, and no later task of that plan owns a path of M0's code. The rules that land beside
+M0 fire on new code only for a real mistake, and their task fixes any such firing (that plan
 says why). `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs
 beside `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
