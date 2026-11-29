@@ -46,9 +46,11 @@ The maintainer decided on 2026-11-29 that a code owner's resolution should count
 
 ## Consequences
 
-- This loosens a safeguard slightly. The safety argument: agents never act with a human's
-  credentials (`docs/operations/github-setup.md`, step 6; the sandbox of ADR-0032), so an
-  agent cannot resolve a thread as a code owner. Its own resolution, as `nami-agent[bot]`,
+- This loosens a safeguard slightly. The safety argument: a code owner's resolution grants no
+  more than the owner's approval, which already merges protected paths and settles what the
+  ratchet cannot prove. Agents never act with a human's credentials
+  (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
+  owner. Its own resolution, as `nami-agent[bot]`,
   still fails. A PR cannot add an owner, because the owners are read from the base, by the
   base's binary: `ratchet` builds the base's binary and runs no head code (ADR-0022).
 - A code owner who resolves a thread takes on the finding. The reviewer app does not check it
