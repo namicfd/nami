@@ -889,6 +889,62 @@ fn check_pr_rejects_passes_set_outside_ci() {
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: a PR's test merge is judged against its first parent, so a `passes` flip that `main`
+// gained after the PR forked is not the PR's (#125). Method: `main` flips `a` after `feature`
+// forks, and the test merge is made the way GitHub makes it, with `main` as first parent. The
+// fork point, which `pull_request.base.sha` can be, blames the PR; `HEAD^1` does not, and
+// `ci.yml` passes the latter.
+#[test]
+fn check_pr_compares_a_test_merge_with_its_first_parent() {
+    let (root, clone) = setup("check-pr-merge");
+    let fork = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    let _ = git(&clone, &["checkout", "--quiet", "-b", "feature"]);
+    std::fs::write(clone.join("feature.rs"), "").expect("feature file is written");
+    let _ = git(&clone, &["add", "."]);
+    let _ = git(&clone, &["commit", "--quiet", "-m", "feature work"]);
+    let _ = git(&clone, &["checkout", "--quiet", "--detach", &fork]);
+    let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
+    std::fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
+    let _ = git(&clone, &["commit", "--quiet", "-am", "Set passes: a"]);
+    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    let parent = git(&clone, &["rev-parse", "HEAD^1"]).trim().to_owned();
+    assert_ne!(parent, fork, "main moved after the fork");
+
+    let stale = check_pr(&clone, &[&fork, "feature"]).expect_err("the stale base blames the PR");
+    assert!(stale.contains("this change sets `passes` on a;"), "{stale}");
+    let own = check_pr(&clone, &[&parent, "feature"]);
+    assert_eq!(own, Ok(String::new()), "against HEAD^1, main's own flip of `a` is not the PR's");
+
+    // A flip that the PR makes itself is still caught against HEAD^1. The PR also writes the
+    // `true` that `main` already holds for `a`: its merge changes nothing there, so, as in the
+    // merge queue, which judges the squashed commit against its parent, only `b` is its flip.
+    let _ = git(&clone, &["checkout", "--quiet", "feature"]);
+    let b_passes = tasks_json(true)
+        .replace(r#"["b::works"], "passes": false"#, r#"["b::works"], "passes": true"#);
+    std::fs::write(&tasks, b_passes).expect("tasks.json is written");
+    let _ = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
+    let _ = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
+    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    let flip = check_pr(&clone, &[&parent, "feature"]).expect_err("the PR's own flip is refused");
+    assert!(flip.contains("this change sets `passes` on b;"), "only b is the PR's: {flip}");
+
+    let workflow =
+        std::fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
+            .expect("ci.yml is readable");
+    assert!(!workflow.contains("pull_request.base.sha"), "ci.yml names no stale base");
+    assert!(workflow.contains("base=\"$(git rev-parse HEAD^1)\""), "a PR's base is HEAD^1");
+    let is_merge_of_head = "\"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\"";
+    assert!(workflow.contains(is_merge_of_head), "a checkout that is no test merge fails closed");
+    assert!(workflow.contains("has no base for check-pr"), "an unknown event fails closed");
+    let calls = workflow.matches("cargo xtask task check-pr ").count();
+    let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
+    assert!(
+        calls == 2 && on_base == calls,
+        "both check-pr calls take \"$base\": {on_base}/{calls}"
+    );
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
 // Goal: a dependency on a task in a completed plan counts as passing. Method: a completed plan
 // holds the passing task `c`, and the active task `d` depends on it.
 #[test]

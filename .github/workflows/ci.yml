@@ -32,7 +32,8 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # Two commits deep: in the merge queue, the PR's own commit is compared with its parent.
+      # Two commits deep: a PR's test merge and, in the merge queue, the PR's own commit are
+      # compared with their first parent.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
@@ -45,20 +46,37 @@ jobs:
       - name: Only the bot's PR sets passes
         if: github.event_name != 'push'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+        # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
+        # merges into. The event's base commit can be older than that tip, and then every file
+        # `main` gained since counts as the PR's change (#125). Against `HEAD^1` the PR is
+        # judged on what its merge changes on `main`, as the merge queue judges each entry on
+        # its squashed commit (ADR-0017, point 4). The step fails closed unless the second
+        # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
+        # merge group names its base, which can be older than the checkout.
         run: |
-          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            cargo xtask task check-pr "$BASE_SHA" "$HEAD_REF" "$PR_NUMBER" \
+            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
+              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
+              exit 1
+            fi
+            base="$(git rev-parse HEAD^1)"
+            cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
               --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
+          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
+            base="${QUEUE_BASE}"
+            git fetch --quiet --no-tags --depth=1 origin "$base"
+            cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
           else
-            cargo xtask task check-pr "$BASE_SHA" "${HEAD_REF#refs/heads/}" ""
+            echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
+            exit 1
           fi
 
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
