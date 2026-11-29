@@ -16,8 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::forge::PullFile;
 
-/// The directory that holds the ADRs, relative to the repository root.
-pub const ADR_DIRECTORY: &str = "docs/design/";
+/// The directories that hold the ADRs, policy and technical, relative to the repository root.
+/// Both kinds share one ID space (ADR-20261129-0742).
+pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design/", "docs/decisions/"];
 
 /// The first line of the comment that this check posts, so that it finds the comment again.
 pub const MARKER: &str = "<!-- nami:adr-clashes -->";
@@ -67,9 +68,10 @@ pub fn adr_id(name: &str) -> Option<AdrId> {
     id
 }
 
-/// The file name of `path` if it is an ADR in [`ADR_DIRECTORY`].
+/// The file name of `path` if it is an ADR directly in one of [`ADR_DIRECTORIES`].
 fn adr_name(path: &str) -> Option<&str> {
-    let name = path.strip_prefix(ADR_DIRECTORY).filter(|name| !name.contains('/'))?;
+    let mut names = ADR_DIRECTORIES.iter().filter_map(|directory| path.strip_prefix(directory));
+    let name = names.next().filter(|name| !name.contains('/'))?;
     adr_id(name).map(|_| name)
 }
 
@@ -285,8 +287,9 @@ mod tests {
         assert_eq!(adr_id("0022_ratchet.md"), None);
     }
 
-    // Goal: a PR adds the ADRs that it adds, copies or renames to, in `docs/design/` itself, and
-    // takes away those it removes or renames from; other files and other states do not count.
+    // Goal: a PR adds the ADRs that it adds, copies or renames to, in `docs/design/` or
+    // `docs/decisions/` themselves, and takes away those it removes or renames from; other files
+    // and other states do not count.
     #[test]
     fn added_and_removed_adrs_are_read_from_the_files() {
         let files = [
@@ -300,12 +303,13 @@ mod tests {
             file("docs/0031-g.md", "added", None),
             file("docs/design/0032-h.md", "renamed", Some("docs/elsewhere.md")),
             file("docs/design/20261128-1856-i.md", "added", None),
+            file("docs/decisions/0035-j.md", "renamed", Some("docs/design/0035-j.md")),
+            file("docs/decisions/README.md", "added", None),
+            file("docs/decisions/old/0036-k.md", "added", None),
         ];
-        assert_eq!(
-            added_adrs(&files),
-            Ok(names(&["0022-a.md", "0023-b.md", "0024-c.md", "0032-h.md", "20261128-1856-i.md"]))
-        );
-        assert_eq!(removed_adrs(&files), Ok(names(&["0006-e.md", "0021-b.md"])));
+        let added = ["0022-a.md", "0023-b.md", "0024-c.md", "0032-h.md", "0035-j.md"];
+        assert_eq!(added_adrs(&files), Ok(names(&[&added[..], &["20261128-1856-i.md"]].concat())));
+        assert_eq!(removed_adrs(&files), Ok(names(&["0006-e.md", "0021-b.md", "0035-j.md"])));
     }
 
     // Goal: a path from the filesystem's root, before or after a rename, is not GitHub's and

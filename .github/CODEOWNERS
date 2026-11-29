@@ -20,7 +20,8 @@
 /.github/                  @cxkoda
 /.claude/                  @cxkoda
 
-# Agent instructions and policy.
+# Agent instructions and policy. `docs/design/` holds the policy ADRs; the technical ADRs in
+# `docs/decisions/` have no owner on purpose and merge like any change (ADR-20261129-0742).
 /AGENTS.md                 @cxkoda
 /CLAUDE.md                 @cxkoda
 /docs/design/              @cxkoda

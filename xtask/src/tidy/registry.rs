@@ -56,9 +56,9 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "adr-id",
         kind: RuleKind::Workspace,
-        summary: "Every file in `docs/design/` but the index is named `YYYYMMDD-HHMM-<slug>.md`, \
-                  after a UTC minute, or carries the number of an ADR written before IDs were \
-                  minutes.",
+        summary: "Every file in `docs/design/` and `docs/decisions/` but their indexes is named \
+                  `YYYYMMDD-HHMM-<slug>.md`, after a UTC minute, or carries the number of an \
+                  ADR written before IDs were minutes.",
         detail: "The minute must exist in the calendar, from 2026 on. The legacy numbers are \
                  0000 to 0043 without the gaps 0016 and 0024 to 0031. The slug is lower-case \
                  words joined by single dashes.",
@@ -67,18 +67,29 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "adr-index",
         kind: RuleKind::Source,
-        summary: "Every ADR is listed in `docs/design/README.md`.",
+        summary: "Every ADR is listed in the `README.md` of its directory.",
         detail: "",
         reference: "ADR-0000",
     },
     Rule {
         id: "adr-index-doc",
         kind: RuleKind::Workspace,
-        summary: "`docs/design/README.md` is what `cargo xtask adr index --write` generates from \
-                  the ADRs.",
+        summary: "`docs/design/README.md` and `docs/decisions/README.md` are what `cargo xtask \
+                  adr index --write` generates from the ADRs.",
         detail: "Skipped by a foreign gate, like `rules-doc`: another revision's generator \
                  writes another index.",
         reference: "ADR-20261128-1856",
+    },
+    Rule {
+        id: "adr-kind",
+        kind: RuleKind::Workspace,
+        summary: "No technical ADR, in `docs/decisions/`, amends or supersedes a policy ADR, in \
+                  `docs/design/`.",
+        detail: "A technical ADR amends a policy ADR when its `- Amends` line names it outside \
+                 parentheses, and supersedes one when the policy ADR's status is `Superseded by` \
+                 it. Whether an ADR's content is policy is not checked here: the AI review \
+                 checks the classification.",
+        reference: "ADR-20261129-0742",
     },
     Rule {
         id: "adr-number",
@@ -92,7 +103,8 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "adr-reference",
         kind: RuleKind::Workspace,
-        summary: "Every `ADR-` followed by a digit names an ADR in `docs/design/`.",
+        summary: "Every `ADR-` followed by a digit names an ADR in `docs/design/` or \
+                  `docs/decisions/`.",
         detail: "Reads every UTF-8 file that tidy walks, below `docs/` and in the root \
                  `.claude/` without its worktrees. Tidy's fixtures are not read, nor scratch \
                  files that quote old text: `*.diff`, `*.patch`, `*.orig`, `*.rej` (such as \

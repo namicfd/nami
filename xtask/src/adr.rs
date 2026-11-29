@@ -1,18 +1,22 @@
-//! `cargo xtask adr`: ADR IDs, new ADRs and the generated index (ADR-20261128-1856).
+//! `cargo xtask adr`: ADR IDs, new ADRs and the generated indexes (ADR-20261128-1856,
+//! ADR-20261129-0742).
 //!
-//! - `adr new <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template, named
-//!   after the current UTC minute, and regenerates the index. Agents never type an ID: two
-//!   branches then clash only if they start an ADR in the same minute, and the `adr clashes`
-//!   check on each pull request fails the one that moves.
-//! - `adr index [--write]` prints or writes `docs/design/README.md`.
+//! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
+//!   named after the current UTC minute, and regenerates the indexes; `--technical` writes it
+//!   in `docs/decisions/`. Agents never type an ID: two branches then clash only if they start
+//!   an ADR in the same minute, and the `adr clashes` check on each pull request fails the one
+//!   that moves. The kind has no default, so that every new ADR is classified on purpose.
+//! - `adr index [--write]` prints or writes `docs/design/README.md` and
+//!   `docs/decisions/README.md`.
 //!
-//! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]).
+//! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]). Both kinds share one ID
+//! space.
 
 pub mod id;
 pub mod index;
 pub mod rules;
 
-use crate::tidy::{ADR_DIRECTORY, Violation};
+use crate::tidy::{ADR_DIRECTORIES, Violation};
 use id::{AdrId, Stamp, is_slug};
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,28 +24,94 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask adr new <slug> | index [--write]";
+const USAGE: &str =
+    "usage: cargo xtask adr new --policy <slug> | new --technical <slug> | index [--write]";
 
 /// Minutes that [`new_adr`] tries after the current one when that one is taken.
 const MINUTES_MAX: u32 = 1000;
+
+/// The name of each directory's index.
+pub const INDEX_NAME: &str = "README.md";
+
+/// The two kinds of ADR (ADR-20261129-0742), each in its own directory of [`ADR_DIRECTORIES`]
+/// with its own index. They share one ID space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Review, merging, CI, protected paths, the rules and checks, the agents' workflow, or
+    /// anything else that could loosen a safeguard: `docs/design/`, owned by the code owner.
+    Policy,
+    /// Numerics, data layout, architecture and interfaces, decided within the rules:
+    /// `docs/decisions/`, which has no owner.
+    Technical,
+}
+
+impl Kind {
+    /// Both kinds, policy first.
+    pub const ALL: [Self; 2] = [Self::Policy, Self::Technical];
+
+    /// The kind's directory, relative to the root.
+    #[must_use]
+    pub const fn directory(self) -> &'static str {
+        match self {
+            Self::Policy => ADR_DIRECTORIES[0],
+            Self::Technical => ADR_DIRECTORIES[1],
+        }
+    }
+
+    /// The kind whose directory is `directory`, relative to the root.
+    #[must_use]
+    pub fn of_directory(directory: &Path) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| directory == Path::new(kind.directory()))
+    }
+
+    /// The kind's index, relative to the root.
+    #[must_use]
+    pub fn index(self) -> PathBuf {
+        Path::new(self.directory()).join(INDEX_NAME)
+    }
+
+    /// The kind as `adr new` takes it: `--policy` or `--technical`.
+    #[must_use]
+    pub fn of_flag(flag: &str) -> Option<Self> {
+        match flag {
+            "--policy" => Some(Self::Policy),
+            "--technical" => Some(Self::Technical),
+            _ => None,
+        }
+    }
+}
 
 /// Runs one `cargo xtask adr` command in the checkout around the current directory.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let result = match arguments {
-        ["new", slug] => now().and_then(|stamp| new_adr(&root, slug, stamp)).map(|path| {
-            format!(
-                "adr: wrote {}; write its title, summary and sections, then run `{}`\n",
-                path.display(),
-                index::WRITE_COMMAND
-            )
-        }),
-        ["index"] => index::entries(&root)
-            .map(|entries| index::render(&entries))
-            .map_err(|e| format!("cannot read the ADRs: {e}")),
-        ["index", "--write"] => {
-            write_index(&root).map(|()| format!("adr: wrote {}\n", index::INDEX))
+        ["new", flag, slug] if Kind::of_flag(flag).is_some() => {
+            let kind = Kind::of_flag(flag).expect("the guard found the kind");
+            now().and_then(|stamp| new_adr(&root, kind, slug, stamp)).map(|path| {
+                format!(
+                    "adr: wrote {}; write its title, summary and sections, then run `{}`\n",
+                    path.display(),
+                    index::WRITE_COMMAND
+                )
+            })
         }
+        ["new", ..] => Err(format!(
+            "say which kind of ADR: `--policy` for review, merging, CI, protected paths, the \
+             rules and checks, the agents' workflow or anything that could loosen a safeguard; \
+             `--technical` for numerics, data layout, architecture and interfaces within the \
+             rules (ADR-20261129-0742); {USAGE}"
+        )),
+        ["index"] => index::entries(&root)
+            .map(|entries| {
+                let kinds = index::present_kinds(&root);
+                kinds.iter().map(|kind| index::render(&entries, *kind)).collect::<String>()
+            })
+            .map_err(|e| format!("cannot read the ADRs: {e}")),
+        ["index", "--write"] => write_index(&root).map(|written| {
+            let names: Vec<String> =
+                written.iter().map(|path| path.display().to_string()).collect();
+            format!("adr: wrote {}\n", names.join(" and "))
+        }),
         _ => Err(USAGE.to_owned()),
     };
     match result {
@@ -77,12 +147,13 @@ fn now() -> Result<Stamp, String> {
 }
 
 /// Writes a new ADR named `slug` in the tree at `root`, with the ID `now`, or the first later
-/// minute that no ADR has, and regenerates the index. Returns the new file, relative to `root`.
+/// minute that no ADR of either kind has, in the directory of `kind`, and regenerates the
+/// indexes. Returns the new file, relative to `root`.
 ///
 /// # Errors
 ///
-/// When the slug is malformed, or the directory cannot be read or written.
-pub fn new_adr(root: &Path, slug: &str, now: Stamp) -> Result<PathBuf, String> {
+/// When the slug is malformed, or a directory cannot be read or written.
+pub fn new_adr(root: &Path, kind: Kind, slug: &str, now: Stamp) -> Result<PathBuf, String> {
     if !is_slug(slug) {
         return Err(format!(
             "`{slug}` is no slug: write lower-case words joined by dashes, such as \
@@ -100,10 +171,11 @@ pub fn new_adr(root: &Path, slug: &str, now: Stamp) -> Result<PathBuf, String> {
     }
     let id = AdrId::Stamp(stamp);
     assert!(!taken.contains(&id), "{MINUTES_MAX} minutes after {now:?} are all taken");
-    let relative = Path::new(ADR_DIRECTORY).join(format!("{id}-{slug}.md"));
+    let relative = Path::new(kind.directory()).join(format!("{id}-{slug}.md"));
     let write = |error: io::Error| format!("cannot write {}: {error}", relative.display());
+    fs::create_dir_all(root.join(kind.directory())).map_err(write)?;
     fs::write(root.join(&relative), template(id, stamp, slug)).map_err(write)?;
-    write_index(root)?;
+    let _ = write_index(root)?;
     Ok(relative)
 }
 
@@ -134,16 +206,24 @@ fn template(id: AdrId, stamp: Stamp, slug: &str) -> String {
     text
 }
 
-/// Writes the generated index into the tree at `root`.
-fn write_index(root: &Path) -> Result<(), String> {
+/// Writes the generated index of each kind whose directory exists into the tree at `root`.
+/// Returns the indexes written, relative to `root`.
+fn write_index(root: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = index::entries(root).map_err(|error| format!("cannot read the ADRs: {error}"))?;
-    let text = index::render(&entries);
-    fs::write(root.join(index::INDEX), text)
-        .map_err(|error| format!("cannot write {}: {error}", index::INDEX))
+    let mut written = Vec::new();
+    for kind in index::present_kinds(root) {
+        let path = kind.index();
+        fs::write(root.join(&path), index::render(&entries, kind))
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        written.push(path);
+    }
+    assert!(!written.is_empty(), "the policy index is always written");
+    Ok(written)
 }
 
 /// The workspace rules about ADRs that do not compare the tree with this binary: `adr-id`,
-/// `adr-reference` and `adr-summary`. The index rule, `adr-index-doc`, is [`index::check`].
+/// `adr-kind`, `adr-reference` and `adr-summary`. The index rule, `adr-index-doc`, is
+/// [`index::check`].
 ///
 /// # Errors
 ///
@@ -154,13 +234,14 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = rules::check_file_names(root)?;
     violations.extend(rules::check_references(root, &ids)?);
     violations.extend(index::check_summaries(&entries));
+    violations.extend(rules::check_kinds(&entries));
     Ok(violations)
 }
 
 #[cfg(test)]
 mod tests {
     use super::id::Stamp;
-    use super::{check, index, new_adr};
+    use super::{Kind, check, index, new_adr};
     use crate::tidy::scratch::Scratch;
     use std::fs;
 
@@ -168,28 +249,33 @@ mod tests {
         Stamp::new(2026, 11, 28, hour, minute).expect("a valid minute")
     }
 
-    // Goal: a new ADR gets the current minute, or the next free one when that is taken, starts
-    // from the template with its ID in the title, and is in the regenerated index.
+    // Goal: a new ADR gets the current minute, or the next free one when an ADR of either kind
+    // has it, starts from the template with its ID in the title, goes in its kind's directory,
+    // and is in that kind's regenerated index.
     #[test]
     fn new_adrs_take_a_free_minute() {
         let scratch = Scratch::new("adr-new");
         scratch.write("docs/design/README.md", "");
-        // The index's preamble cites these two.
-        for (number, name) in [("0000", "records"), ("0015", "names")] {
+        // The indexes' preamble cites these three, and the first new ADR below.
+        for (number, name) in [("0000", "records"), ("0015", "names"), ("20261129-0742", "k")] {
             let text = format!("# ADR-{number}: T\n\n- Status: Accepted\n- Summary: S.\n");
             scratch.write(&format!("docs/design/{number}-{name}.md"), &text);
         }
-        let first = new_adr(scratch.root(), "first-rule", stamp(18, 56)).unwrap();
+        let first = new_adr(scratch.root(), Kind::Policy, "first-rule", stamp(18, 56)).unwrap();
         assert_eq!(first.to_string_lossy(), "docs/design/20261128-1856-first-rule.md");
         let text = fs::read_to_string(scratch.root().join(&first)).unwrap();
         assert!(text.starts_with("# ADR-20261128-1856: First rule\n\n- Status: Proposed\n"));
         assert!(text.contains("- Date: 2026-11-28\n"), "{text}");
-        let second = new_adr(scratch.root(), "second", stamp(18, 56)).unwrap();
-        assert_eq!(second.to_string_lossy(), "docs/design/20261128-1857-second.md");
-        let written = fs::read_to_string(scratch.root().join(index::INDEX)).unwrap();
-        assert_eq!(written, index::render(&index::entries(scratch.root()).unwrap()));
-        assert!(written.contains("[20261128-1857](20261128-1857-second.md)"), "{written}");
-        assert_eq!(index::check(scratch.root()).unwrap(), Vec::new(), "the index is current");
+        let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(18, 56)).unwrap();
+        assert_eq!(second.to_string_lossy(), "docs/decisions/20261128-1857-second.md");
+        let entries = index::entries(scratch.root()).unwrap();
+        for kind in Kind::ALL {
+            let written = fs::read_to_string(scratch.root().join(kind.index())).unwrap();
+            assert_eq!(written, index::render(&entries, kind));
+            let row = "[20261128-1857](20261128-1857-second.md)";
+            assert_eq!(written.contains(row), kind == Kind::Technical, "{written}");
+        }
+        assert_eq!(index::check(scratch.root()).unwrap(), Vec::new(), "the indexes are current");
         let unedited = check(scratch.root()).unwrap();
         let rules: Vec<&str> = unedited.iter().map(|violation| violation.rule).collect();
         assert_eq!(rules, ["adr-summary"; 2], "an unedited summary cannot merge");
@@ -197,7 +283,7 @@ mod tests {
         let edited = text.replace(index::PLACEHOLDER_SUMMARY, "A rule.");
         scratch.write(&first.to_string_lossy(), &edited);
         assert_eq!(check(scratch.root()).unwrap().len(), 1, "only the second is unedited");
-        let error = new_adr(scratch.root(), "Bad_Slug", stamp(19, 3)).unwrap_err();
+        let error = new_adr(scratch.root(), Kind::Policy, "Bad_Slug", stamp(19, 3)).unwrap_err();
         assert!(error.contains("is no slug"), "{error}");
     }
 
@@ -208,9 +294,12 @@ mod tests {
     fn the_template_passes_the_per_file_adr_rules() {
         let scratch = Scratch::new("adr-template");
         scratch.write("docs/design/README.md", "");
-        let path = new_adr(scratch.root(), "x", stamp(23, 59)).unwrap();
-        let text = fs::read_to_string(scratch.root().join(&path)).unwrap();
-        let violations = crate::tidy::check_single_file(scratch.root(), &path, &text).unwrap();
-        assert_eq!(violations, Vec::new());
+        for (kind, minute) in Kind::ALL.into_iter().zip([58, 59]) {
+            let path = new_adr(scratch.root(), kind, "x", stamp(23, minute)).unwrap();
+            assert!(path.starts_with(kind.directory()), "{}", path.display());
+            let text = fs::read_to_string(scratch.root().join(&path)).unwrap();
+            let violations = crate::tidy::check_single_file(scratch.root(), &path, &text).unwrap();
+            assert_eq!(violations, Vec::new());
+        }
     }
 }

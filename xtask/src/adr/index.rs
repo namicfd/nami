@@ -1,21 +1,20 @@
-//! `docs/design/README.md`: the index of the ADRs, generated from their files (ADR-20261128-1856).
+//! `docs/design/README.md` and `docs/decisions/README.md`: the indexes of the policy and the
+//! technical ADRs, generated from their files (ADR-20261128-1856, ADR-20261129-0742).
 //!
 //! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, its
 //! `- Status:` line, its `- Summary:` line, and, from every other ADR's `- Amends` line, the
-//! ADRs that amend it. Two pull requests that add an ADR each then change no common line, and
-//! an amendment needs no edit of the ADR it amends. The rule `adr-index-doc` fails when the
-//! committed file differs from what [`render`] generates, so it cannot drift.
+//! ADRs that amend it, of either kind. Two pull requests that add an ADR each then change no
+//! common line, and an amendment needs no edit of the ADR it amends. The rule `adr-index-doc`
+//! fails when a committed index differs from what [`render`] generates, so it cannot drift.
 
+use super::Kind;
 use super::id::{AdrId, Reference};
-use crate::tidy::{ADR_DIRECTORY, Violation};
+use crate::tidy::Violation;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-/// The index, relative to the root.
-pub const INDEX: &str = "docs/design/README.md";
-
-/// The command that regenerates the index.
+/// The command that regenerates the indexes.
 pub const WRITE_COMMAND: &str = "cargo xtask adr index --write";
 
 /// The summary that `cargo xtask adr new` writes, which the rule `adr-summary` rejects, so that
@@ -28,7 +27,9 @@ pub const PLACEHOLDER_SUMMARY: &str =
 pub struct Entry {
     /// The ID that the file name gives.
     pub id: AdrId,
-    /// The file name, inside [`ADR_DIRECTORY`].
+    /// The kind, which the directory gives.
+    pub kind: Kind,
+    /// The file name, inside the kind's directory.
     pub file: String,
     /// The title after `# ADR-<id>: `, or the whole first heading if it has another form.
     pub title: String,
@@ -40,27 +41,50 @@ pub struct Entry {
     pub amends: Vec<AdrId>,
 }
 
-/// The ADRs in the tree at `root`, sorted by ID: every file in [`ADR_DIRECTORY`] whose name
-/// gives an ID.
+impl Entry {
+    /// The ADR's file, relative to the root.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        Path::new(self.kind.directory()).join(&self.file)
+    }
+
+    /// The link to the ADR's file from the index of `kind`: the bare file name in its own
+    /// directory, and `../<directory>/<file>` from the other one.
+    #[must_use]
+    pub fn link_from(&self, kind: Kind) -> String {
+        if kind == self.kind {
+            return self.file.clone();
+        }
+        let directory = Path::new(self.kind.directory()).file_name().map(|name| name.display());
+        let directory = directory.expect("an ADR directory has a name").to_string();
+        assert!(!directory.is_empty(), "the link names the other directory");
+        format!("../{directory}/{}", self.file)
+    }
+}
+
+/// The ADRs in the tree at `root`, of both kinds, sorted by ID: every file in an ADR
+/// directory whose name gives an ID.
 ///
 /// # Errors
 ///
-/// When the directory or a file in it cannot be read.
+/// When a directory or a file in one cannot be read.
 pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    for path in crate::tidy::entries_of(root, ADR_DIRECTORY)? {
+    for path in crate::tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
+        let kind = path.parent().and_then(Kind::of_directory);
+        let kind = kind.expect("the ADR directories are the kinds' directories");
         if let Some(id) = AdrId::of_file_name(&name) {
-            entries.push(entry_of(id, &name, &fs::read_to_string(root.join(&path))?));
+            entries.push(entry_of(id, kind, &name, &fs::read_to_string(root.join(&path))?));
         }
     }
-    entries.sort_by(|a, b| (a.id, &a.file).cmp(&(b.id, &b.file)));
+    entries.sort_by(|a, b| (a.id, a.kind, &a.file).cmp(&(b.id, b.kind, &b.file)));
     Ok(entries)
 }
 
-/// The entry of the ADR `id` in the file `file` with the text `text`.
+/// The entry of the ADR `id` of kind `kind` in the file `file` with the text `text`.
 #[must_use]
-pub fn entry_of(id: AdrId, file: &str, text: &str) -> Entry {
+pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
     let heading = text.lines().find_map(|line| line.strip_prefix("# ")).unwrap_or_default();
     let prefix = format!("ADR-{id}: ");
     let title = heading.strip_prefix(&prefix).unwrap_or(heading).trim().to_owned();
@@ -78,6 +102,7 @@ pub fn entry_of(id: AdrId, file: &str, text: &str) -> Entry {
         .collect();
     Entry {
         id,
+        kind,
         file: file.to_owned(),
         title,
         status: value_of("Status:").unwrap_or_default().to_owned(),
@@ -131,18 +156,19 @@ pub fn references(text: &str) -> Vec<Reference> {
     text.split("ADR-").skip(1).filter_map(super::id::reference_after).collect()
 }
 
-/// Renders the index of `entries`.
+/// Renders the index of the ADRs of `kind` among `entries`, which hold both kinds, so that the
+/// Amended by column names the amending ADRs of either kind.
 #[must_use]
-pub fn render(entries: &[Entry]) -> String {
-    let mut lines = header();
+pub fn render(entries: &[Entry], kind: Kind) -> String {
+    let mut lines = header(kind);
     lines.push(row(&["ADR", "Title", "Status", "Amended by", "Summary"]));
     lines.push(row(&["---"; 5]));
-    for entry in entries {
+    for entry in entries.iter().filter(|entry| entry.kind == kind) {
         let amenders: Vec<String> = entries
             .iter()
             .filter(|other| other.id != entry.id && other.amends.contains(&entry.id))
             .map(|other| {
-                let link = format!("[{}]({})", other.id, other.file);
+                let link = format!("[{}]({})", other.id, other.link_from(kind));
                 match other.status.split_whitespace().next() {
                     Some(word) if word != "Accepted" => format!("{link} ({})", word.to_lowercase()),
                     _ => link,
@@ -163,28 +189,46 @@ pub fn render(entries: &[Entry]) -> String {
     lines.join("\n") + "\n"
 }
 
-fn header() -> Vec<String> {
+fn header(kind: Kind) -> Vec<String> {
+    let (title, scope) = match kind {
+        Kind::Policy => (
+            "# Architecture decision records: policy",
+            "The rules for how nami is written, tested, reviewed, merged and paid for, and why: \
+             review, merging, CI, protected paths, the rules and checks, the agents' workflow, \
+             and anything else that could loosen a safeguard. The code owner approves every \
+             change here. The decisions made within these rules are the technical ADRs, in \
+             [`docs/decisions/`](../decisions/README.md).",
+        ),
+        Kind::Technical => (
+            "# Architecture decision records: technical",
+            "Decisions made within the rules of [the policy ADRs](../design/README.md): numerics, \
+             data layout, architecture and interfaces. They merge like any change, once the AI \
+             review is clean. A technical ADR never amends or supersedes a policy ADR; a \
+             decision that has to is a policy ADR.",
+        ),
+    };
     vec![
-        "# Architecture decision records".to_owned(),
+        title.to_owned(),
         String::new(),
         format!(
             "<!-- Generated by `{WRITE_COMMAND}` from the ADR files in this directory. Do not \
              edit: the tidy rule `adr-index-doc` fails when this file is stale. -->"
         ),
         String::new(),
-        "The rules for how nami is written, tested, merged and paid for, and why. The process is \
-         defined in ADR-0000, amended by ADR-20261128-1856. Accepted ADRs are not edited; a new \
-         ADR supersedes them. The exceptions are the status line, links, and a mechanical change \
-         that is applied to every ADR and recorded in the ADR that makes it (ADR-0015, \
-         ADR-20261128-1856). Only a human can accept an ADR. Agents may propose them."
+        scope.to_owned(),
+        String::new(),
+        "The process is defined in ADR-0000, amended by ADR-20261128-1856 and ADR-20261129-0742. \
+         Accepted ADRs are not edited; a new ADR supersedes them. The exceptions are the status \
+         line, links, and a mechanical change that is applied to every ADR and recorded in the \
+         ADR that makes it (ADR-0015, ADR-20261128-1856). Agents may propose ADRs."
             .to_owned(),
         String::new(),
-        "**A new ADR** starts with `cargo xtask adr new <slug>`. Its ID is the UTC minute it was \
-         started, `ADR-YYYYMMDD-HHMM`, and its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 \
-         to 0043 keep their numbers. Each row below comes from one ADR: its title, its \
-         `- Status:` line and its `- Summary:` line. An ADR that changes another says so in a \
-         `- Amends: ADR-…` line, which fills the other's Amended by column. After changing any \
-         of these, run `cargo xtask adr index --write`."
+        "**A new ADR** starts with `cargo xtask adr new --policy <slug>` or `cargo xtask adr new \
+         --technical <slug>`. Its ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and \
+         its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their numbers. Each row \
+         below comes from one ADR: its title, its `- Status:` line and its `- Summary:` line. An \
+         ADR that changes another says so in a `- Amends: ADR-…` line, which fills the other's \
+         Amended by column. After changing any of these, run `cargo xtask adr index --write`."
             .to_owned(),
         String::new(),
     ]
@@ -195,30 +239,52 @@ fn row(cells: &[&str]) -> String {
     format!("| {} |", cells.join(" | "))
 }
 
-/// The rule `adr-index-doc`: the committed index is what [`render`] generates from the ADRs.
+/// The kinds whose directory exists below `root`, and so have an index. The policy directory
+/// always does.
+#[must_use]
+pub fn present_kinds(root: &Path) -> Vec<Kind> {
+    let kinds: Vec<Kind> = Kind::ALL
+        .into_iter()
+        .filter(|kind| *kind == Kind::Policy || root.join(kind.directory()).is_dir())
+        .collect();
+    assert!(kinds.first() == Some(&Kind::Policy), "the policy index is always checked");
+    kinds
+}
+
+/// The rule `adr-index-doc`: each committed index is what [`render`] generates from the ADRs.
 ///
 /// # Errors
 ///
 /// When the ADRs cannot be read.
 pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
-    let expected = render(&entries(root)?);
-    let path = Path::new(INDEX);
-    let Ok(actual) = fs::read_to_string(root.join(path)) else {
+    let all = entries(root)?;
+    let mut violations = Vec::new();
+    for kind in present_kinds(root) {
+        violations.extend(check_index(root, &all, kind));
+    }
+    Ok(violations)
+}
+
+fn check_index(root: &Path, all: &[Entry], kind: Kind) -> Option<Violation> {
+    let expected = render(all, kind);
+    let path = kind.index();
+    let index = path.display();
+    let Ok(actual) = fs::read_to_string(root.join(&path)) else {
         let message = format!(
-            "{INDEX} is missing; run `{WRITE_COMMAND}` and commit the result (ADR-20261128-1856)"
+            "{index} is missing; run `{WRITE_COMMAND}` and commit the result (ADR-20261128-1856)"
         );
-        return Ok(vec![Violation::new(path, 0, "adr-index-doc", message)]);
+        return Some(Violation::new(&path, 0, "adr-index-doc", message));
     };
     if actual == expected {
-        return Ok(Vec::new());
+        return None;
     }
     let same_lines = actual.lines().zip(expected.lines()).take_while(|(a, b)| a == b).count();
     let line = u32::try_from(same_lines + 1).expect("documents have < 2^32 lines");
     let message = format!(
-        "{INDEX} is stale: it differs from the ADRs from this line on. Do not edit it by hand; \
+        "{index} is stale: it differs from the ADRs from this line on. Do not edit it by hand; \
          run `{WRITE_COMMAND}` and commit the result (ADR-20261128-1856)"
     );
-    Ok(vec![Violation::new(path, line, "adr-index-doc", message)])
+    Some(Violation::new(&path, line, "adr-index-doc", message))
 }
 
 /// The rule `adr-summary`: every ADR has a `- Summary:` line, which is its row's last column.
@@ -231,7 +297,7 @@ pub fn check_summaries(entries: &[Entry]) -> Vec<Violation> {
             Some(PLACEHOLDER_SUMMARY) => "ADR still has the template's summary; replace it",
             Some(_) => continue,
         };
-        let path = Path::new(ADR_DIRECTORY).join(&entry.file);
+        let path = entry.path();
         let message = format!(
             "{problem}, with the one line the index shows, then run `{WRITE_COMMAND}` \
              (ADR-20261128-1856)"
@@ -244,6 +310,7 @@ pub fn check_summaries(entries: &[Entry]) -> Vec<Violation> {
 #[cfg(test)]
 mod tests {
     use super::{Entry, entry_of, header_items, references, render};
+    use crate::adr::Kind;
     use crate::adr::id::{AdrId, Reference};
 
     const TEXT: &str = "<!-- a comment -->\n# ADR-0007: A title\n\n- Status: Accepted\n\
@@ -272,12 +339,12 @@ mod tests {
     // its `Amends` lines name outside parentheses, and nothing from the sections.
     #[test]
     fn entries_come_from_the_header() {
-        let entry = entry_of(AdrId::Legacy(7), "0007-a.md", TEXT);
+        let entry = entry_of(AdrId::Legacy(7), Kind::Policy, "0007-a.md", TEXT);
         assert_eq!(entry.title, "A title");
         assert_eq!(entry.status, "Accepted");
         assert_eq!(entry.summary.as_deref(), Some("One line that wraps."));
         assert_eq!(entry.amends, [AdrId::Legacy(3), AdrId::Legacy(5)]);
-        let bare = entry_of(AdrId::Legacy(8), "0008-b.md", "# Another title\n");
+        let bare = entry_of(AdrId::Legacy(8), Kind::Technical, "0008-b.md", "# Another title\n");
         assert_eq!((bare.title.as_str(), bare.status.as_str()), ("Another title", ""));
         assert_eq!(bare.summary, None);
     }
@@ -294,9 +361,10 @@ mod tests {
         assert_eq!(references("no reference"), Vec::new());
     }
 
-    fn entry(number: u32, status: &str, amends: &[u32]) -> Entry {
+    fn entry(number: u32, kind: Kind, status: &str, amends: &[u32]) -> Entry {
         Entry {
             id: AdrId::Legacy(number),
+            kind,
             file: format!("{number:04}-x.md"),
             title: format!("Title {number}"),
             status: status.to_owned(),
@@ -306,25 +374,31 @@ mod tests {
     }
 
     // Goal: a row links the ADR and shows its title, status and summary, with pipes escaped, and
-    // names the ADRs that amend it, marked with their status unless they are accepted.
+    // names the ADRs of either kind that amend it, marked with their status unless they are
+    // accepted. Each index lists only its own kind, and links into the other directory.
     #[test]
     fn rows_name_the_amending_adrs() {
         let entries = [
-            entry(1, "Accepted", &[]),
-            entry(2, "Accepted (2026-11-28)", &[1]),
-            entry(3, "Proposed (point 6 Accepted)", &[1, 3]),
+            entry(1, Kind::Policy, "Accepted", &[]),
+            entry(2, Kind::Policy, "Accepted (2026-11-28)", &[1]),
+            entry(3, Kind::Technical, "Proposed (point 6 Accepted)", &[1, 3]),
         ];
-        let text = render(&entries);
-        assert!(text.starts_with("# Architecture decision records\n"), "{text}");
+        let text = render(&entries, Kind::Policy);
+        assert!(text.starts_with("# Architecture decision records: policy\n"), "{text}");
         assert!(text.contains("| ADR | Title | Status | Amended by | Summary |\n"), "{text}");
         assert!(
             text.contains(
-                "| [0001](0001-x.md) | Title 1 | Accepted | [0002](0002-x.md), [0003](0003-x.md) \
-                 (proposed) | Rule 1 \\| piped |\n"
+                "| [0001](0001-x.md) | Title 1 | Accepted | [0002](0002-x.md), \
+                 [0003](../decisions/0003-x.md) (proposed) | Rule 1 \\| piped |\n"
             ),
             "{text}"
         );
-        assert!(text.contains("| [0003](0003-x.md) | Title 3 | Proposed (point 6 Accepted) |  |"));
+        assert!(!text.contains("| [0003]"), "the policy index lists no technical ADR: {text}");
         assert!(text.ends_with("readiness-notes/).\n"), "{text}");
+        let technical = render(&entries, Kind::Technical);
+        assert!(technical.starts_with("# Architecture decision records: technical\n"));
+        let row = "| [0003](0003-x.md) | Title 3 | Proposed (point 6 Accepted) |  |";
+        assert!(technical.contains(row), "{technical}");
+        assert!(!technical.contains("| [0001]"), "{technical}");
     }
 }

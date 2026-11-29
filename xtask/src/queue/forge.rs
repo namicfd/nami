@@ -89,7 +89,7 @@ pub struct PullState {
 
 /// What the queue commands need from GitHub. Every error says what failed.
 pub trait Forge {
-    /// The file names (not paths) in `docs/design/` on `branch`.
+    /// The file names (not paths) in `docs/design/` and `docs/decisions/` on `branch`.
     ///
     /// # Errors
     ///
@@ -356,9 +356,25 @@ fn body_request(body: &str) -> String {
 
 impl Forge for Gh {
     fn adr_names_on(&self, branch: &str) -> Result<Vec<String>, String> {
-        let path = format!("repos/{{owner}}/{{repo}}/contents/docs/design?ref={branch}");
-        let entries = parse_lines(&self.api(&[&path, "--jq", ".[]"], None)?)?;
-        entries.iter().map(|entry| string_at(entry, &["name"])).collect()
+        // `docs/decisions/` may not exist yet, and GitHub answers a missing directory with an
+        // error, so only the directories that `docs/` lists are read.
+        let docs = format!("repos/{{owner}}/{{repo}}/contents/docs?ref={branch}");
+        let listed = parse_lines(&self.api(&[&docs, "--jq", ".[]"], None)?)?;
+        let present: Vec<String> =
+            listed.iter().map(|entry| string_at(entry, &["path"])).collect::<Result<_, _>>()?;
+        let mut names = Vec::new();
+        for directory in super::clashes::ADR_DIRECTORIES {
+            let directory = directory.trim_end_matches('/');
+            if !present.iter().any(|path| path == directory) {
+                continue;
+            }
+            let path = format!("repos/{{owner}}/{{repo}}/contents/{directory}?ref={branch}");
+            for entry in parse_lines(&self.api(&[&path, "--jq", ".[]"], None)?)? {
+                names.push(string_at(&entry, &["name"])?);
+            }
+        }
+        assert!(names.iter().all(|name| !name.contains('/')), "GitHub lists names, not paths");
+        Ok(names)
     }
 
     fn open_pulls(&self) -> Result<Vec<Pull>, String> {

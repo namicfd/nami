@@ -58,7 +58,8 @@ Each reviewer ends with a `FINDINGS … END` block. Before posting anything:
 
 1. **Verify each finding yourself.** Open the file at that line and confirm the problem is real and correctly described. Drop findings that do not hold up, and say in the review body how many you dropped.
 2. **Merge duplicates** that both reviewers report.
-3. **Place each blocking finding on a line of the diff.** GitHub only accepts inline comments on lines inside the PR's hunks (`gh pr diff <n>`). If a finding points elsewhere, attach it to the nearest changed line in the same file, or else to the first changed line of the PR, and name the real location in the comment.
+3. **Check the kind of each ADR** that the PR adds to `docs/decisions/` or moves there (ADR-20261129-0742). One that decides policy (review, merging, CI, protected paths, the rules and checks, the agents' workflow, or anything else that could loosen a safeguard) belongs in `docs/design/`: that is a blocking finding.
+4. **Place each blocking finding on a line of the diff.** GitHub only accepts inline comments on lines inside the PR's hunks (`gh pr diff <n>`). If a finding points elsewhere, attach it to the nearest changed line in the same file, or else to the first changed line of the PR, and name the real location in the comment.
 
 ## 5. Post one review
 
