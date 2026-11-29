@@ -23,7 +23,7 @@
 //! compiled only where it expands, nor pull in a file with `include!`, `include_str!` or
 //! `include_bytes!`; no doc comment may hold a code block, which rustdoc would run as a doctest
 //! that the gate does not compile; and an example must tokenize, so that this scan can read it. The
-//! reader accepts only a subset of Markdown on which it and every renderer agree, so that no code
+//! reader accepts only a subset of Markdown on which it and `CommonMark` agree, so that no code
 //! can hide from it: no white space but spaces and newlines; no line indented past its list item's
 //! text or a quote's `>`, nor a list item whose text starts five columns after its marker; fences
 //! of exactly three backticks at the start of a line, with no backtick in the info string, closed
@@ -54,7 +54,7 @@ const FENCE: &str = "```";
 const TILDE_FENCE: &str = "~~~";
 
 /// Words that no attribute of an example may hold ([`forbidden_construct`]).
-const ATTRIBUTE_BANS: [&str; 5] = ["expect", "cfg", "rustfmt", "rustfmt_skip", "path"];
+const ATTRIBUTE_BANS: [&str; 6] = ["expect", "cfg", "rustfmt", "rustfmt_skip", "path", "concat"];
 
 /// Words that no example may hold anywhere ([`forbidden_construct`]): a macro definition, and
 /// the macros that pull in a file's text, which the scan does not read.
@@ -355,6 +355,9 @@ fn forbidden_attributes_are_reported() {
         ("/// Run:\n/// ```\n/// hidden();\n/// ```\npub fn f() {}\n", "doctest"),
         ("/// Run:\n///\n///     hidden();\npub fn f() {}\n", "doctest"),
         ("/** Run:\n\n    hidden();\n*/\npub fn f() {}\n", "doctest"),
+        ("#[doc = \"\\x60\\x60\\x60\"]\npub fn f() {}\n", "doctest"),
+        ("#[doc = \"\\tcode\"]\npub fn f() {}\n", "doctest"),
+        ("#[doc = concat!(\"``\", \"`\")]\npub fn f() {}\n", "concat"),
     ];
     for (text, name) in forbidden {
         assert_eq!(forbidden_construct(text), Some(name), "{text}");
@@ -374,7 +377,7 @@ fn forbidden_attributes_are_reported() {
     }
 }
 
-// Goal: the reader takes only a subset of Markdown on which it and every renderer agree, and
+// Goal: the reader takes only a subset of Markdown on which it and CommonMark agree, and
 // rejects every other line, at its number, with the fix. Each case would show code that skips
 // the gate.
 #[test]
@@ -576,7 +579,7 @@ fn read(path: &Path) -> String {
 }
 
 /// The fenced code blocks of `text`, in order. The reader accepts only a strict subset of
-/// Markdown, in which it and every renderer agree on what is code, and panics at any other line
+/// Markdown, in which it and `CommonMark` agree on what is code, and panics at any other line
 /// with the fix: an opener is exactly three backticks and an info string, a closer is bare and
 /// at its opener's indentation, and the prose rules of [`check_prose_line`] hold outside blocks.
 /// A block inside a list item loses the item's indentation.
@@ -837,7 +840,13 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
 /// True if the source text of a string literal in an attribute, such as a doc comment's
 /// `" text"`, holds a code block that rustdoc would run as a doctest: a fence of backticks or
 /// tildes, or a line indented four or more spaces, which also rejects four spaces after `///`.
+/// A literal with an escape other than `\n` is read as holding code, since an escape can spell a
+/// fence or a tab that this reading would not see.
 fn doc_holds_code(literal: &str) -> bool {
+    let escapes = ["\\x", "\\u", "\\t", "\\r", "\\\\"];
+    if escapes.iter().any(|escape| literal.contains(escape)) {
+        return true;
+    }
     let text = literal.replace("\\n", "\n");
     let fenced = text.contains(FENCE) || text.contains(TILDE_FENCE);
     let indented = text.lines().any(|line| {
@@ -887,6 +896,7 @@ fn attribute_problem(block: &Block) -> Option<String> {
         "rustfmt" | "rustfmt_skip" => "it exempts the item from formatting",
         "tokens" => "its text does not tokenize, so the scan cannot read it",
         "doctest" => "a code block in a doc comment is a doctest, which the gate does not compile",
+        "concat" => "it builds an attribute's text, which the scan does not read",
         "path" | "include" | "include_str" | "include_bytes" => {
             "it pulls in a file's text, which the scan does not read"
         }
