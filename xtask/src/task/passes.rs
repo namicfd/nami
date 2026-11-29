@@ -5,8 +5,9 @@
 //! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository.
 //!   On `pull_request` events CI passes the PR's head from the event; in the merge queue the
 //!   branch names the PR, and GitHub is asked for its head only when the entry sets `passes`.
-//! - **Its tests.** The task's acceptance tests, as the base defines them, so a branch cannot
-//!   weaken its own, run on the change, each by its exact name ([`super::acceptance`]).
+//! - **Its tests.** The task's acceptance tests, by the names the base gives them, run on the
+//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own,
+//!   as it was under ADR-0017: review and mutation testing guard a weakened test, not this.
 //! - **Never back.** A task that passes at the base passes after the change too (#129 was
 //!   refused). The maintainer reopens a task in a PR merged with the admin bypass.
 //!
@@ -329,9 +330,9 @@ pub fn check_pr(
 /// Why the change from `branch` may not set `passes` on the tasks `flipped`, given the tasks
 /// at the base and at the head. Empty means it may: exactly one task flips, its branch is
 /// `task/<id>` in this repository, it exists at the base, every dependency the base gives it
-/// passes at the head (so dropping one from `depends_on` does not help), and its acceptance
-/// tests, as the base has them, run and pass now. They run only when the rest holds, and a
-/// name that matches no test fails.
+/// passes at the head (so dropping one from `depends_on` in the same change does not help),
+/// and the tests that the base names as its acceptance tests run and pass now. They run only
+/// when the rest holds, and a name that matches no test fails.
 #[must_use]
 pub fn flip_problems(
     branch: &str,

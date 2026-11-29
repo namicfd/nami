@@ -40,10 +40,11 @@ a way to set `passes` back to false in a PR.
      the PR's head, and only when the entry sets `passes`;
    - the task exists at the base: a task that is new in the change starts with `false`;
    - every dependency that the base gives the task passes after the change, so that dropping
-     one from its own `depends_on` does not help;
-   - the task's acceptance tests, as the base defines them, run and pass in this run. They
-     run in the PR's `gate` and again in the merge queue, where each entry is judged on its
-     own squashed commit (as ADR-0017, point 4 did).
+     one from its own `depends_on` in the same change does not help;
+   - the tests that the base names as the task's acceptance tests run and pass in this run.
+     The names come from the base; the test code is the change's own, as it was under
+     ADR-0017. They run in the PR's `gate` and again in the merge queue, where each entry is
+     judged on its own squashed commit (as ADR-0017, point 4 did).
 
    tidy's `task-graph` rule still holds: no task passes before its dependencies.
 2. **No PR sets `passes` back to false** (#129 refused). `check-pr` refuses a change in which
@@ -100,6 +101,17 @@ a way to set `passes` back to false in a PR.
 
 ### Known gaps
 
+- **The test code is the change's own.** `check-pr` takes the acceptance test names from the
+  base, but runs the tests as the change has them, so a PR can weaken its own task's test and
+  set its `passes`. ADR-0017 had the same gap ("Vacuous tests"): its tests ran on `main`
+  after the merge. Tasks often write their own acceptance tests, so the gate cannot refuse a
+  change to them. Code-owned references (`crates/reference/`, ADR-0007), review and mutation
+  testing of the change are the defence.
+- **A plan change moves the base.** A PR that sets no `passes` may drop a task's dependency or
+  change its acceptance names, and a later flip is judged on that new base. Re-planning does
+  this on purpose, so the gate does not refuse it; ADR-0017 judged flips on `main`'s plan the
+  same way. Such a PR is a plan change, reviewed as one; on the task's own branch the edit to
+  its `tasks.json` also draws `check-pr`'s owner-path warning.
 - **A task PR may leave its `passes` false.** `check-pr` only warns, so that a PR opened
   under ADR-0017, such as #127, still merges. The task is then ready again once its branch is
   deleted; a PR from `task/<id>` that only sets `passes` repairs it. The warning can become
