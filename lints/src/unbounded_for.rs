@@ -19,14 +19,15 @@
 //!
 //! - `core::iter::Take` is bounded, whatever it takes from;
 //! - `core::iter::Zip` is endless only if both of its sides are;
+//! - `core::iter::Scan` is endless if the iterator it scans is, whatever its state;
 //! - every other adaptor of `core::iter` (`Map`, `StepBy`, `Enumerate`, `Chain`, `TakeWhile`,
 //!   `Flatten`, `FlatMap`, ...) is endless if any of its type arguments that is an iterator is.
 //!   A predicate that may stop (`take_while`, `map_while`, `scan`) is no fixed bound;
 //! - `&mut I` and `Box<I>` are endless if `I` is;
 //! - any other type is bounded: a slice or collection iterator, `repeat_n`, `once`, `empty`.
 //!
-//! A type whose walk takes more than 256 types in all, siblings counted, is reported too,
-//! because it was not shown to be bounded.
+//! A type whose walk takes more than 256 types in all, siblings counted, and a type that cannot
+//! be normalized are reported too, because they were not shown to be bounded.
 //!
 //! # Known gaps
 //!
@@ -35,8 +36,6 @@
 //! - The walk looks inside no type outside `core::iter` other than `RangeFrom`, `&mut` and
 //!   `Box`: a custom iterator that never ends, and any struct that wraps an endless iterator (a
 //!   local one, `core::pin::Pin`, ...), are not seen.
-//! - A type that cannot be normalized is walked as it is, and a projection left in it counts
-//!   as bounded. That happens only for a type that does not compile, which the compiler reports.
 //! - An endless iterator that is an item rather than the source: `once(repeat(1)).flatten()`
 //!   and `repeat(repeat(1)).take(1).flatten()` are not seen.
 //! - Only `for` loops are checked: `values.for_each(..)`, `values.count()` and other consuming
@@ -89,11 +88,18 @@ pub fn check_expr<'tcx>(cx: &LateContext<'tcx>, lint: &'static Lint, expression:
     // `<impl IntoIterator as IntoIterator>::IntoIter` becomes the iterator it names.
     let owner = cx.tcx.hir_enclosing_body_owner(expression.hir_id);
     let typing_env = ty::TypingEnv::post_analysis(cx.tcx, owner);
-    let checked = cx.typeck_results().expr_ty(into_iter);
-    let iterator = cx
-        .tcx
-        .try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(checked))
-        .unwrap_or(checked);
+    let typeck_type = cx.typeck_results().expr_ty(into_iter);
+    let normalized =
+        cx.tcx.try_normalize_erasing_regions(typing_env, ty::Unnormalized::new_wip(typeck_type));
+    let Ok(iterator) = normalized else {
+        // Not shown to end: an unnormalized projection would pass as bounded.
+        let message = "`for` over an iterator whose type cannot be normalized, so it was not \
+                       shown to end; end the chain with `.take(LIMIT)`, or name the iterator's \
+                       concrete type, and assert after the loop (TIGER_STYLE.md, Put a limit on \
+                       everything)";
+        span_lint(cx, lint, iterable.span, message);
+        return;
+    };
     let fix = "bound it with `.take(LIMIT)`, `zip` it with a bounded iterator, use \
                `repeat_n(x, LIMIT)`, or give a range an end (`0..LIMIT`), and assert after the \
                loop (TIGER_STYLE.md, Put a limit on everything)";
@@ -138,17 +144,15 @@ fn walk<'tcx>(cx: &LateContext<'tcx>, root: Ty<'tcx>) -> Verdict {
     if kinds.len() < types.len() {
         return Verdict::TooLarge;
     }
-    assert!(!kinds.is_empty(), "the walk classifies at least the root");
     let mut sources: Vec<Option<DefId>> = vec![None; kinds.len()];
     for (index, (kind, inner)) in kinds.iter().enumerate().rev() {
-        assert!(inner.start > index || inner.is_empty(), "inner types come after their type");
-        let mut endless = inner.clone().map(|position| sources[position]);
+        let mut inner_sources = inner.clone().map(|position| sources[position]);
         sources[index] = match *kind {
             Kind::Source(source) => Some(source),
             Kind::Bounded => None,
-            Kind::Any => endless.find_map(|source| source),
+            Kind::Any => inner_sources.find_map(|source| source),
             Kind::Every => {
-                let found: Option<Vec<DefId>> = endless.collect();
+                let found: Option<Vec<DefId>> = inner_sources.collect();
                 found.and_then(|found| found.first().copied())
             }
         };
@@ -180,6 +184,8 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
                 ("sources", "Repeat" | "RepeatWith" | "FromFn" | "Successors")
                 | ("adapters", "Cycle") => return (Kind::Source(did), Vec::new()),
                 ("adapters", "Take") => return (Kind::Bounded, Vec::new()),
+                // `Scan<I, St, F>`: the state `St` may be an iterator, but it is not walked.
+                ("adapters", "Scan") => return (Kind::Any, vec![args.type_at(0)]),
                 ("adapters", "Zip") => Kind::Every,
                 ("adapters", _) => Kind::Any,
                 _ => return (Kind::Bounded, Vec::new()),

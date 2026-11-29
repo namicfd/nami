@@ -149,6 +149,16 @@ fn too_large(numbers: &[u32]) -> u32 {
     let thirty_two = sixteen.clone().chain(sixteen);
     let sixty_four = thirty_two.clone().chain(thirty_two);
     let one_twenty_eight = sixty_four.clone().chain(sixty_four);
+    // Silent at the cap: 255 types in the chain and one `Copied`, 256 in all.
+    let at_the_cap = one_twenty_eight.clone().copied();
+    for value in at_the_cap {
+        last = value;
+    }
+    // Fires one past the cap: one `Map` more, 257 in all.
+    let past_the_cap = one_twenty_eight.clone().copied().map(|value| value + 1);
+    for value in past_the_cap {
+        last = value;
+    }
     let two_fifty_six = one_twenty_eight.clone().chain(one_twenty_eight);
     for &value in two_fifty_six.clone() {
         last = value;
@@ -247,6 +257,16 @@ fn look_alike() -> u32 {
     last
 }
 
+// Silent: a `scan` over a bounded iterator, whose state happens to be an endless iterator.
+fn scanned(numbers: &[u32]) -> u32 {
+    let mut last = 0;
+    let running = numbers.iter().scan(repeat(1), |ones, &value| ones.next().map(|one| one + value));
+    for value in running {
+        last = value;
+    }
+    last
+}
+
 // Silent: a generic iterator, whose type is not known here.
 fn generic<I: Iterator<Item = u32>>(values: I) -> u32 {
     let mut last = 0;
@@ -269,7 +289,8 @@ fn main() {
         too_large as fn(&[u32]) -> u32,
         from_a_field as fn(&mut Stream) -> u32,
     );
-    let _bounded = look_alike()
+    let _bounded = scanned(&numbers)
+        + look_alike()
         + taken()
         + zipped(&numbers)
         + bounded(&numbers)

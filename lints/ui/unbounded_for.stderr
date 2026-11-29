@@ -103,10 +103,16 @@ LL |     for (left, right) in both {
    |                          ^^^^
 
 error: `for` over an iterator whose type has more than 256 types in all, too many to show that it ends; end the chain with `.take(LIMIT)`, which bounds it whatever it holds, and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
-  --> $DIR/unbounded_for.rs:153:19
+  --> $DIR/unbounded_for.rs:159:18
+   |
+LL |     for value in past_the_cap {
+   |                  ^^^^^^^^^^^^
+
+error: `for` over an iterator whose type has more than 256 types in all, too many to show that it ends; end the chain with `.take(LIMIT)`, which bounds it whatever it holds, and assert after the loop (TIGER_STYLE.md, Put a limit on everything)
+  --> $DIR/unbounded_for.rs:163:19
    |
 LL |     for &value in two_fifty_six.clone() {
    |                   ^^^^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 18 previous errors
+error: aborting due to 19 previous errors
 
