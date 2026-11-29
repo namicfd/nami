@@ -229,7 +229,7 @@
       "id": "float-minmax-ban",
       "title": "Ban f64 min, max, clamp and is_nan; kernels::math wrappers assert finite arguments and fix the sign of zero (ADR-0033)",
       "depends_on": [
-        "assertion-shape"
+        "same-type-params"
       ],
       "owner_paths": [
         "Cargo.toml",

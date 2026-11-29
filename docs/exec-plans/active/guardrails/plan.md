@@ -43,9 +43,10 @@ The tasks form one chain: each depends on the one before it.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
-  the chain. Its last CI task, `rustdoc-gate`, comes before `determinism-hash` through M0
-  (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two never run at
-  once although both edit `.github/workflows/ci.yml` and `xtask/tests/workflows.rs`.
+  the chain. Its last CI task before M0, `rustdoc-gate`, comes before `determinism-hash`
+  through M0 (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two
+  never run at once although both edit `.github/workflows/ci.yml` and
+  `xtask/tests/workflows.rs`. Its `determinism-matrix` waits for `determinism-hash`.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 

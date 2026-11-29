@@ -51,15 +51,16 @@ crate-header ── lints-shadowing ── lints-visibility ── lints-paths �
 lints-docs ── lints-signatures ── lints-integer-division ── lints-ident-length
 lints-ident-length ── escape-hatch-bans ── tidy-naming ── kernel-shape ── assertion-shape
 assertion-shape ─┬─ literal-and-cfg-forms ── comment-sentence ── same-type-params
-                 ├─ float-minmax-ban ──┬─ miri
-                 └─ test-integrity ────┘
-same-type-params ── test-cheat-lints ── cross-ref ── repo-hygiene ── orphan-modules
+                 └─ test-integrity (beside them)
+same-type-params ─┬─ test-cheat-lints ── cross-ref ── repo-hygiene ── orphan-modules
+                  └─ float-minmax-ban ── miri (also after test-integrity)
 orphan-modules ── expect-cites-record (also after miri) ──────────────┐
 miri ─┬─ way-out-messages (also after claim-session-id) ─┬─ bare-metal-build ─┴─ rustdoc-gate
       └─ mutants-required ───────────────────────────────┘
 rustdoc-gate ─┬─ m0-scaffold (m0-advection): M0 runs beside the rest of this plan
               └─ markdown-title ── retag-style-guide ── review-tag-ratchet
 review-tag-ratchet ── usize-alias (guardrails)
+determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 ```
 
 - **Why most of it is one line.** 26 of the tasks share a path with each of the others: most of
@@ -94,6 +95,8 @@ review-tag-ratchet ── usize-alias (guardrails)
   `mutants-required` and `bare-metal-build` share no path with `literal-and-cfg-forms`,
   `comment-sentence`, `same-type-params` or the rules after it, so they run at the same time as
   those. `expect-cites-record` waits for `miri`: both own `crates/alloc-guard/src/lib.rs`.
+  `float-minmax-ban` waits for `same-type-params`, so that its `kernels::math::min` and `max`,
+  two adjacent `f64` parameters that are not symmetric, are written under that lint.
   `claim-session-id` edits only `xtask/src/hook.rs` and `xtask/src/task.rs`, so it runs beside
   `clippy-fixtures`. `rustfmt-nightly` waits for it, because the reformat touches every file.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
@@ -123,11 +126,11 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 13 | `kernel-shape` | tidy rule | ratchet |
 | 14 | `assertion-shape` | tidy rule | owner (about 140 assertions in `xtask/`) |
 | 15 | `literal-and-cfg-forms` | tidy rules | ratchet |
-| 16 | `float-minmax-ban` | `clippy.toml`, `kernels::math` | owner |
-| 17 | `test-integrity` | xtask command, CI | owner |
-| 18 | `comment-sentence` | tidy rule | owner (2 comments in `xtask/`) |
-| 19 | `miri` | CI | owner |
-| 20 | `same-type-params` | dylint lint | ratchet |
+| 16 | `test-integrity` | xtask command, CI | owner |
+| 17 | `comment-sentence` | tidy rule | owner (2 comments in `xtask/`) |
+| 18 | `same-type-params` | dylint lint | ratchet |
+| 19 | `float-minmax-ban` | `clippy.toml`, `kernels::math` | owner |
+| 20 | `miri` | CI | owner |
 | 21 | `way-out-messages` | hook, tidy output | owner |
 | 22 | `mutants-required` | CI | owner |
 | 23 | `test-cheat-lints` | dylint lints | ratchet |
