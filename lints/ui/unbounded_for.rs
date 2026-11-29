@@ -193,6 +193,33 @@ fn bounded(numbers: &[u32]) -> u32 {
     last
 }
 
+// Silent: a local iterator that ends, at a path that looks like the endless one in `core`.
+mod iter {
+    pub mod sources {
+        pub struct Repeat {
+            pub left: u32,
+        }
+
+        impl Iterator for Repeat {
+            type Item = u32;
+
+            fn next(&mut self) -> Option<u32> {
+                self.left = self.left.checked_sub(1)?;
+                Some(self.left)
+            }
+        }
+    }
+}
+
+fn look_alike() -> u32 {
+    let mut last = 0;
+    let counted = iter::sources::Repeat { left: 4 };
+    for value in counted {
+        last = value;
+    }
+    last
+}
+
 // Silent: a generic iterator, whose type is not known here.
 fn generic<I: Iterator<Item = u32>>(values: I) -> u32 {
     let mut last = 0;
@@ -215,6 +242,9 @@ fn main() {
         too_large as fn(&[u32]) -> u32,
         from_a_field as fn(&mut Stream) -> u32,
     );
-    let _bounded =
-        taken() + zipped(&numbers) + bounded(&numbers) + generic(numbers.iter().copied());
+    let _bounded = look_alike()
+        + taken()
+        + zipped(&numbers)
+        + bounded(&numbers)
+        + generic(numbers.iter().copied());
 }
