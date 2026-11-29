@@ -66,9 +66,10 @@ pub struct Step {
     pub refused_with: Option<&'static str>,
 }
 
-/// The command cases' script: the main thread's Bash, then one Agent call per subagent in
-/// `subagents`, each of which calls the command tools. In the `control` script there is one
-/// subagent, and its Bash, like the main thread's, must run.
+/// The command cases' script: the main thread's Bash, PowerShell and Monitor, then one Agent
+/// call per subagent in `subagents`, each of which calls the same three. In the `control`
+/// script, where `subagents` is `general-purpose` and the stand-in, only Bash is called, and
+/// every call must run.
 #[must_use]
 pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
     assert!(!COMMAND.contains(COMMAND_RAN), "only the command's output holds the marker");

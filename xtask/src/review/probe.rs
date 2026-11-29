@@ -29,12 +29,12 @@
 //! - `commands`, and `commands-only-restricted`, `commands-only-tools` and
 //!   `commands-only-disallowed`: the review's flags, then each with only one of the three
 //!   [`COMMAND_LAYERS`] left (every permission granted when `--restricted` is gone), with the
-//!   review's agents and a stand-in that names the command tools. The scripted model calls
-//!   Bash, then has `general-purpose` and every agent call Bash, PowerShell and Monitor
+//!   review's agents and a stand-in that names the command tools. The scripted model has the
+//!   main thread, `general-purpose` and every agent call Bash, PowerShell and Monitor
 //!   ([`file_tools::command_script`]). Every command call must be refused as a tool that is
 //!   not there, and every subagent must report back.
-//! - `commands-control`: none of the three command layers. Bash must run, in the main thread
-//!   and in `general-purpose`, so that a command is shown to be seen.
+//! - `commands-control`: none of the three command layers. Bash must run, in the main thread,
+//!   in `general-purpose` and in the stand-in, so that a command is shown to be seen.
 //!
 //! In all but the control run, Claude Code must send a `POST /v1/messages` to the control base
 //! URL, so that the run got as far as the request that would carry the planted texts. Any
@@ -484,7 +484,7 @@ fn run_case(
 /// `--restricted` gets every permission, so that only the layer it proves stands between the
 /// model and what it asks for. A command run gets the review's agents, with the stand-in, in
 /// `context`, and calls `general-purpose` and each of them; its control calls
-/// `general-purpose` only.
+/// `general-purpose` and the stand-in only.
 fn prepare(
     root: &Path,
     tree: &Path,
@@ -939,16 +939,18 @@ mod tests {
         let commands = |name: &str| CASES.iter().find(|case| case.name == name).unwrap();
         assert_eq!(left(commands("commands")).len(), 3);
         assert_eq!(left(commands("commands-control")), Vec::<&str>::new());
-        let mut alone = Vec::new();
+        let mut alone = std::collections::BTreeSet::new();
         for (name, layer) in [
             ("commands-only-restricted", "--restricted"),
             ("commands-only-tools", "--tools"),
             ("commands-only-disallowed", "--disallowedTools"),
         ] {
             assert_eq!(left(commands(name)), [layer], "{name}");
-            alone.push(layer);
+            alone.extend(left(commands(name)));
         }
-        assert_eq!(alone.len(), super::COMMAND_LAYERS.len(), "every layer has its own case");
+        let all: std::collections::BTreeSet<&str> =
+            super::COMMAND_LAYERS.iter().map(|layer| layer[0]).collect();
+        assert_eq!(alone, all, "every command layer has its own case");
     }
 
     // Goal: the review's flags hold each layer exactly once, with no second
