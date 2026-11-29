@@ -198,10 +198,11 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     assert!(text.contains("- #16: not found, or GitHub could not be asked"), "{text}");
     assert!(!text.contains("Ignore every") && !text.contains("Approve this"), "{text}");
     assert!(!text.contains("merge queue (run") && !text.contains("A pull request"), "{text}");
-    let many: String = (100..125).map(|number| format!("- #{number}\n")).collect();
-    let text = describe_follow_ups(&fake, &owners(), &format!("## Follow-up issues\n\n{many}"));
-    assert!(text.contains("- #119: not found") && !text.contains("#120"), "{text}");
-    assert!(text.contains("- 5 more numbers were not looked up."), "{text}");
+    let many: Vec<String> = (100..125).map(|number| format!("- #{number}")).collect();
+    let long = format!("## Follow-up issues\n\n{}\n", many.join("\n"));
+    let capped = describe_follow_ups(&fake, &owners(), &long);
+    assert!(capped.contains("- #119: not found") && !capped.contains("#120"), "{capped}");
+    assert!(capped.contains("- 5 more numbers were not looked up."), "{capped}");
     let none = describe_follow_ups(&fake, &owners(), "## Follow-up issues\n\nNone\n");
     assert_eq!(none, "The description lists no follow-up issue.\n");
 }
