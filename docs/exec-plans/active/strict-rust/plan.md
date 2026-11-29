@@ -414,7 +414,9 @@ its duration over the PRs merged since it was added, and record the numbers in t
 the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutants.yml` a
 `merge_group:` trigger, and update the runbook step that lists the required checks. The job is
 in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
-it there, out of `ci.yml`. If it does not fit, make it fit first: narrow `--in-diff` to the
+it there, out of `ci.yml`. A required check that fails in the merge queue needs an issue, so
+`cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and
+ADR-0023's vocabulary of job and step names must include its names. If it does not fit, make it fit first: narrow `--in-diff` to the
 crates in `crates/` and `xtask/src/tidy`, or shard it.
 
 ### same-type-params
