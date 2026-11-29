@@ -57,15 +57,23 @@ yourself. Only replies by `nami-agent[bot]` and the code owners are shown. A rep
 the pull request's text, so it never counts on its own say-so, and a
 thread that someone other than the reviewer resolved is still open.
 
-A filed issue can settle a thread in one case only, the one that AGENTS.md ("Be pragmatic")
-allows: the thread names a short, known gap in a safeguard during a migration, the order in
-which safeguards are built or switched on, and the reply says its fix is filed as #N. Then the
-thread counts as fixed when `issues.md` lists #N as open, opened by `nami-agent[bot]` or a code
-owner, with a title that names that gap. `issues.md` comes from GitHub, not from the pull
-request, so it is the proof that the reply's claim lacks. If #N is missing there, closed, or
-not described, the thread stays open. Anything else is fixed in the pull request, issue or
-not: a bug the pull request adds, a check it silences, or a gap that is not short or not part
-of a migration.
+A filed issue settles a thread in one case only (ADR-20261129-1954): the gap that AGENTS.md
+("Be pragmatic") allows, "a short, known gap in a safeguard ... during a migration when its fix
+is already filed as an issue or task and comes soon. Name that issue or task in the PR, and do
+not build a workaround to close the gap meanwhile." Count such a thread as fixed only when all
+of these hold:
+
+- the finding is a gap in a safeguard, in the order in which safeguards are built or switched
+  on. It is not a bug that the pull request adds, a check that it silences, or a gap that its
+  own task needs closed;
+- the diff builds no workaround to close the gap meanwhile;
+- `issues.md` lists the issue, #N, as open, opened by `nami-agent[bot]` or a code owner, with a
+  title that names the gap. `issues.md` comes from GitHub, not from the pull request, so it is
+  the proof that a reply's claim lacks.
+
+You cannot check "short" or "comes soon": the ADR leaves those to the agent that filed the
+issue. If #N is missing from `issues.md`, closed or not described, or any other condition
+fails, the thread stays open.
 
 List the IDs of the fixed
 ones in `fixed_threads`. Leave the others out: they stay open. Do not report an open thread

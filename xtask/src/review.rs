@@ -11,10 +11,12 @@
 //!   `none`: nothing runs, and nothing is spent.
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
 //!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the
-//!   number, state, author and title of each trusted issue under the description's `## Follow-up
-//!   issues` (never an issue's body or comments), the two
-//!   reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema and the lead's
-//!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`.
+//!   facts of the trusted issues that the description lists as follow-ups (never an issue's
+//!   body or comments; ADR-20261129-1954), the two reviewers' definitions from `main`'s
+//!   `.claude/agents/`, the answer's schema and the lead's prompt from `main`'s
+//!   `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`. A follow-up issue that
+//!   cannot be read is reported to the job's log and described as not found: the thread that
+//!   cites it stays open, so the review fails closed.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
 //!   reviewer resolves them, ADR-0022), resolves those that the head fixes, and posts one review
@@ -358,7 +360,8 @@ const TITLE_MAX: usize = 120;
 /// that the lead can close a thread whose fix is a filed issue (#137). An issue by
 /// `nami-agent[bot]` or a code owner gets its number, state, author and title, the title cut
 /// to one line of at most [`TITLE_MAX`] characters; any other gets only its number and why it
-/// is not described ([`crate::issue::trust::refused`]). No body and no comment is ever
+/// is not described, in fixed words. The CI app's issues are not described either: they are
+/// queue failures, never follow-ups. No body, no comment and no untrusted login is ever
 /// written: the repository is public, and a stranger's text must not reach the model.
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     let numbers = crate::pr::follow_up_numbers(body);
@@ -398,8 +401,14 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    if let Some(reason) = crate::issue::trust::refused(&issue, trust) {
-        return format!("- #{number}: not described: {reason}\n");
+    // Our own words, never the author's login: a stranger chose it.
+    if issue.is_pull_request {
+        return format!("- #{number}: not described: a pull request, not an issue\n");
+    }
+    if !trust.is_trusted(&issue.author) {
+        return format!(
+            "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
+        );
     }
     let state = if issue.is_open { "open" } else { "closed" };
     let mut title: String = issue

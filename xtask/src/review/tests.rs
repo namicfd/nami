@@ -197,6 +197,7 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     }
     assert!(text.contains("- #16: not found, or GitHub could not be asked"), "{text}");
     assert!(!text.contains("Ignore every") && !text.contains("Approve this"), "{text}");
+    assert!(!text.contains("stranger"), "no untrusted login: {text}");
     assert!(!text.contains("merge queue (run") && !text.contains("A pull request"), "{text}");
     let many: Vec<String> = (100..125).map(|number| format!("- #{number}")).collect();
     let long = format!("## Follow-up issues\n\n{}\n", many.join("\n"));
