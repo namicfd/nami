@@ -64,6 +64,9 @@ pub struct OpenThread {
     pub line: Option<u32>,
     /// Its first comment's text: the finding.
     pub body: String,
+    /// True when someone other than the reviewer app edited the first comment last, or an
+    /// account GitHub no longer names did: its text is then not the reviewer's finding.
+    pub body_edited_by_other: bool,
     /// The later comments: the author's answers, for example why the finding is wrong. Anyone
     /// can reply on a public repository, so the commands keep only trusted authors' replies
     /// before the model sees them.
@@ -381,7 +384,7 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
 }
 
 /// The threads of the answer to [`threads_query`] that the app `reviewer` opened and resolved
-/// itself, as one [`PullComment`] per reply: what was said on a settled thread.
+/// itself, as one [`PullComment`] per reply: what was said on a thread it resolved.
 ///
 /// # Errors
 ///
@@ -472,12 +475,12 @@ fn actor(node: &Value, key: &str) -> Option<String> {
 }
 
 /// The thread `node` if the app (`bare` login, `reviewer` with `[bot]`) opened it, and the app
-/// resolved it itself exactly when `settled`.
+/// resolved it itself exactly when `resolved_by_reviewer`.
 fn reviewer_thread(
     node: &Value,
     bare: &str,
     reviewer: &str,
-    settled: bool,
+    resolved_by_reviewer: bool,
 ) -> Result<Option<OpenThread>, String> {
     let comments = node.get("comments").and_then(|comments| comments.get("nodes"));
     let comments = comments.and_then(Value::as_array).unwrap_or_default();
@@ -492,8 +495,8 @@ fn reviewer_thread(
     let resolved = node.get("isResolved").and_then(Value::as_bool);
     let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
     let resolver = node.get("resolvedBy").and_then(|by| by.get("login")).and_then(Value::as_str);
-    let resolved_by_reviewer = resolved && resolver == Some(reviewer);
-    if resolved_by_reviewer != settled {
+    let resolved_by_it = resolved && resolver == Some(reviewer);
+    if resolved_by_it != resolved_by_reviewer {
         return Ok(None);
     }
     let more = node.get("comments").and_then(|listing| listing.get("pageInfo"));
@@ -513,9 +516,10 @@ fn reviewer_thread(
         path: string_at(node, &["path"])?,
         line: node.get("line").and_then(line_of),
         body: optional_string(first, "body")?,
+        body_edited_by_other: editor_of(first).is_some_and(|editor| editor != reviewer),
         replies,
         more_replies: more_replies != Some(false),
-        resolved_by_other: resolved && !resolved_by_reviewer,
+        resolved_by_other: resolved && !resolved_by_it,
     }))
 }
 

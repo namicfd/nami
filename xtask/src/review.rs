@@ -42,7 +42,7 @@ pub mod forge;
 pub mod placement;
 
 use crate::issue::github::Gh;
-use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, NEEDS_DECISION, Trust};
+use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, KINDS, NEEDS_DECISION, Trust};
 use findings::{Findings, Outcome};
 use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
@@ -335,16 +335,23 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
         } else {
             ""
         };
+        // A finding that someone else rewrote is not the reviewer's: withheld, it stays open.
+        let finding = if thread.body_edited_by_other {
+            "(The finding's text is withheld: someone other than the reviewer app edited it \
+             last, so it is not the reviewer's. This thread stays open.)"
+        } else {
+            thread.body.as_str()
+        };
         parts.push(format!(
-            "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{}\n",
-            thread.id, thread.path, thread.body
+            "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{finding}\n",
+            thread.id, thread.path
         ));
         let trusted: Vec<_> = thread
             .replies
             .iter()
             .filter(|reply| {
                 trust.is_trusted(&reply.author)
-                    && unedited(&reply.author, reply.editor.as_deref(), trust)
+                    && still_authors(&reply.author, reply.editor.as_deref(), trust)
             })
             .collect();
         for reply in &trusted {
@@ -364,12 +371,14 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
     text
 }
 
-/// True when no one but its `author` or a code owner last edited a comment: GitHub lets
-/// anyone with write access, the agents' app included, rewrite another's comment without
-/// changing its author, so a code owner's comment edited by anyone else is not theirs.
-fn unedited(author: &str, editor: Option<&str>, trust: &Trust) -> bool {
-    let kept = editor.is_none_or(|editor| editor == author || trust.is_owner(editor));
-    assert!(kept || editor.is_some(), "a comment nobody edited is kept");
+/// True when a comment by `author` is still its author's: nobody edited it, or its author or
+/// a code owner did last. GitHub lets anyone with write access, the agents' app included,
+/// rewrite another's comment without changing its author, so a code owner's comment edited
+/// by anyone else is not theirs.
+fn still_authors(author: &str, editor: Option<&str>, trust: &Trust) -> bool {
+    let Some(editor) = editor else { return true };
+    let kept = editor == author || trust.is_owner(editor);
+    assert!(!editor.is_empty(), "GitHub names whoever edited a comment");
     kept
 }
 
@@ -382,7 +391,7 @@ fn who(author: &str, trust: &Trust) -> String {
              `.github/CODEOWNERS`"
         )
     } else {
-        format!("`{author}`, the agents' app that wrote the pull request: its claim, to check")
+        format!("`{author}`, the agents' app: its claim, to check")
     };
     assert!(trust.is_trusted(author), "only trusted replies are shown");
     text
@@ -404,7 +413,7 @@ fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
     let mut owned: Vec<&PullComment> =
         comments.iter().filter(|comment| trust.is_owner(&comment.author)).collect();
     let edited = owned.len();
-    owned.retain(|comment| unedited(&comment.author, comment.editor.as_deref(), trust));
+    owned.retain(|comment| still_authors(&comment.author, comment.editor.as_deref(), trust));
     let edited = edited - owned.len();
     owned.sort_by(|left, right| left.created_at.cmp(&right.created_at));
     let edited_note = if edited > 0 {
@@ -506,6 +515,16 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     if !trust.is_trusted(&issue.author) {
         return format!(
             "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
+        );
+    }
+    // `cargo xtask task ready` lists an issue only with exactly one kind label (ADR-0021); one
+    // it does not list is out of the maintainer's sight, so it settles nothing.
+    let kinds = issue.labels.iter().filter(|label| KINDS.contains(&label.as_str())).count();
+    if kinds != 1 {
+        return format!(
+            "- #{number}: not described: it has {kinds} kind labels, not exactly one of `{}`, so \
+             `cargo xtask task ready` does not list it\n",
+            KINDS.join("`, `")
         );
     }
     let state = match (issue.is_open, issue.labels.iter().any(|label| label == NEEDS_DECISION)) {
