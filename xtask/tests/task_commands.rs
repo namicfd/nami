@@ -912,7 +912,19 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
 
     let stale = check_pr(&clone, &[&fork, "feature"]).expect_err("the stale base blames the PR");
     assert!(stale.contains("this change sets `passes` on a;"), "{stale}");
-    assert_eq!(check_pr(&clone, &[&parent, "feature"]), Ok(String::new()), "main's flip");
+    let own = check_pr(&clone, &[&parent, "feature"]);
+    assert_eq!(own, Ok(String::new()), "against HEAD^1, main's own flip of `a` is not the PR's");
+
+    // A flip that the PR makes itself is still caught against HEAD^1.
+    let _ = git(&clone, &["checkout", "--quiet", "feature"]);
+    let b_passes = tasks_json(false)
+        .replace(r#"["b::works"], "passes": false"#, r#"["b::works"], "passes": true"#);
+    std::fs::write(&tasks, b_passes).expect("tasks.json is written");
+    let _ = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
+    let _ = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
+    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    let flip = check_pr(&clone, &[&parent, "feature"]).expect_err("the PR's own flip is refused");
+    assert!(flip.contains("this change sets `passes` on b;"), "only b is the PR's: {flip}");
 
     let workflow =
         std::fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
