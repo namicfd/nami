@@ -209,7 +209,8 @@ The protected paths are:
   A manifest, build file or tool configuration there (`Cargo.toml`, `build.rs`, `rustfmt.toml`,
   `clippy.toml` and the like), and an agent instruction (`CLAUDE.md`, `AGENTS.md`, `.claude/`)
   there, waits for the owner even when it is new.
-  A rule path below them, such as `xtask/fixtures/tidy/`, follows the rules above.
+  A rule path below them, such as `xtask/fixtures/tidy/`, follows ADR-0022 (the rules above),
+  not this hold.
 
   A PR that also touches a path that CODEOWNERS owns waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in

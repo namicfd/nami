@@ -101,13 +101,23 @@ already does what the rest needs (ADR-0022):
   - **A harness that reads a whole directory.** A new fixture is one more case only if the
     harness treats it that way. A file that a harness reads as configuration, or one whose
     name collides with what the harness generates, could change existing cases. The tidy
-    harness is a rule path, so the ratchet proves it. #114's clippy harness rejects a fixture
-    for a lint that nobody configures.
+    fixtures are a rule path, so the ratchet proves their cases, but the tidy harness
+    (`xtask/src/tidy/fixtures.rs`) is owned core, and a code owner reviews any change to it.
+    #114's clippy harness rejects a fixture for a lint that nobody configures.
   - **An acceptance test that does not do the work.** A new test can take the name that a
     task's acceptance list gives, such as `xtask::workflows::...`, and pass without testing
     anything. The same gap already exists in `crates/`.
   - **Code that tidy does not walk.** Tidy skips `xtask/fixtures/`. A new fixture reaches a
     build only through `include!` or `#[path]` in a test, which the review reads.
+  - **A rule path below an added-only path keeps ADR-0022's rules only.** This ADR holds
+    nothing there: a new `rustfmt.toml` or `CLAUDE.md` in `xtask/fixtures/tidy/` is judged by
+    the ratchet's rule-path checks, which hold manifests and build files but not those names.
+  - **A directory with a `.git` entry.** The ratchet's tree walk skips it, as another checkout.
+    Git refuses a `.git` path component on add and on checkout, so such a PR cannot be
+    checked out in CI.
+  - **The PR description's protected-file list.** `cargo xtask protected` lists only owned
+    paths, so a changed test below an added-only path is not in it. The ratchet's summary
+    names it instead.
   - **A changed file mode.** The tree comparison reads a file's bytes, not its executable bit,
     so making an existing test or fixture executable, or not, goes unseen.
   - **A tool that reads a configuration file this ADR does not name.** The list in

@@ -126,8 +126,10 @@ const TOOL_CONFIGURATIONS: [&str; 6] =
 /// in, and of its configuration directory: protected at the root, and so wherever they sit.
 const AGENT_INSTRUCTIONS: [&str; 3] = [".claude", "AGENTS.md", "CLAUDE.md"];
 
-/// True for a manifest, build file, tool configuration or agent instruction, by its name, or
-/// for anything below a `.cargo`, `.config` or `.claude` directory. Below an added-only path
+/// True for a file that configures how the code beside it is built, checked or worked on, by
+/// its name, or for anything below a `.cargo`, `.config` or `.claude` directory: a manifest,
+/// lockfile, build script or toolchain file (`class::is_build_file`), a rustfmt, clippy or
+/// cargo-deny configuration, or an agent instruction. Below an added-only path
 /// such a file waits for a code owner's approval of the head even when it is new: it can
 /// switch a check off for the tests beside it, or tell the next agent to (review of #120).
 #[must_use]

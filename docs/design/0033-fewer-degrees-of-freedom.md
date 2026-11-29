@@ -4,7 +4,7 @@
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0006, ADR-0008, ADR-0013, ADR-0019
-- Summary: One lint level for every crate, with nami-only lints in checked crate headers. One form for each choice, the other banned. Nightly rustfmt. Tests change only with a code owner's label.
+- Summary: One lint level for every crate, with nami-only lints in checked crate headers. One form for each choice, the other banned. Nightly rustfmt. Removing or loosening a test needs a code owner's label.
 
 ## Context
 
@@ -87,7 +87,7 @@ Two further gaps are specific to agents:
    `normalize_doc_attributes`, `error_on_line_overflow`. This reverses the stable-only choice
    recorded in `rustfmt.toml`. The edit hook, `just fmt`, `just fmt-check` and CI all format with
    that nightly, and `cargo xtask doctor` checks that it is installed.
-7. **Tests change only with a human's consent.** A check that compares a PR with its base fails
+7. **Tests are removed or loosened only with a human's consent.** A check that compares a PR with its base fails
    if the PR removes a `#[test]`, removes an assertion from a test that still exists, adds
    `#[ignore]` or `#[should_panic]`, or changes a float literal in a test or in a constant whose
    name ends in `_TOLERANCE` or `_THRESHOLD`. A `changes-tests` label lifts it only if a code

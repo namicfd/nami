@@ -282,7 +282,9 @@ pub enum Reason {
     UnapprovedEdit,
     /// A changed hunk, or a workspace's change, without a mutant of its own.
     NoMutant,
-    /// A manifest or build file in the rule paths.
+    /// A manifest or build file in the rule paths, or a manifest, build file, tool
+    /// configuration or agent instruction below an added-only path, new or not
+    /// (ADR-20261129-1054). Only a code owner's approval settles it.
     BuildFile,
     /// A test or fixture file below an added-only path that the base already has, changed or
     /// deleted (ADR-20261129-1054). Only a code owner's approval settles it, never the reviewer
@@ -741,8 +743,8 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
     );
 }
 
-/// Whether the base's CODEOWNERS owns a path of `changed`: today, and once the rule paths are
-/// unowned (ADR-0022).
+/// Whether the base's CODEOWNERS owns a path of `changed`: today, and once the added-only paths
+/// and the rule paths are unowned (ADR-0022, ADR-20261129-1054).
 ///
 /// # Errors
 ///
@@ -754,7 +756,7 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     let flipped = crate::pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
     let now = !crate::pr::protected_paths(&lines, changed).is_empty();
     let after = !crate::pr::protected_paths(&flipped, changed).is_empty();
-    assert!(now || !after, "unowning the rule paths never adds an owner");
+    assert!(now || !after, "unowning the added-only and rule paths never adds an owner");
     Ok((now, after))
 }
 
