@@ -28,10 +28,14 @@ If `xtask/agent-token.sh` fails, there is no key on this machine (`docs/operatio
 
 ```sh
 GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json number,title,body,headRefName,headRefOid,baseRefOid,files,isDraft
-git fetch --quiet origin "pull/<n>/head:refs/nami/review/<n>"
-git worktree add --detach "$TMPDIR/nami-review-<n>" "refs/nami/review/<n>"
+git worktree remove --force "$(git rev-parse --show-toplevel)/.claude/worktrees/review-<n>-head" 2>/dev/null || true
+git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
+  git worktree add --detach "$(git rev-parse --show-toplevel)/.claude/worktrees/review-<n>-head" "refs/nami/review/<n>"
 ```
 
+- The worktree goes under the `.claude/worktrees/` of the checkout or worktree the session runs in, never under `$TMPDIR`: the agent sandbox leaves `TMPDIR` unset, and only the session's own checkout outlives it (ADR-0032). That directory is gitignored.
+- That path outlives the session, so a run that stopped before step 7 leaves its worktree and ref behind. The `git worktree remove --force` clears such a leftover, also when only its registration is left, and the `+` in the fetch lets a force-pushed head replace the old ref. Never run `git worktree prune` here: the sandbox hides other sessions' worktrees, so a prune deregisters them while they are in use.
+- One run of this skill per PR per checkout: a second run would remove the first one's worktree. The `&&` keeps a failed fetch from reviewing a stale ref; check that the worktree's `HEAD` equals `headRefOid` before you go on.
 - Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
 
@@ -107,7 +111,7 @@ When the author has pushed fixes, run this skill again on the same PR. Before po
 ## 7. Clean up
 
 ```sh
-git worktree remove --force "$TMPDIR/nami-review-<n>"
+git worktree remove --force "$(git rev-parse --show-toplevel)/.claude/worktrees/review-<n>-head"
 git update-ref -d "refs/nami/review/<n>"
 ```
 
