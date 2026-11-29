@@ -113,7 +113,9 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
 - **Known gaps:**
   - **The local review is not checked.** Nothing checks that a PR was a draft and passed the
     local review before it was marked ready. A PR opened ready gets the CI review only.
-  - **The model** (Decision 6). Haiku 5.5 was replayed on two non-numerical PRs only.
+  - **The model** (Decision 6). Haiku 5.5 was replayed on two non-numerical PRs only, one
+    known finding each, so the sample cannot tell xhigh from high, nor show that Haiku blocks
+    every head it should. #113 replays the first numerical review on both models.
   - **Output bits** (Decision 1). No mechanism makes a PR that changes output bits wait for a
     human until #102 lands, with the `determinism-hash` task and before any M0 task after
     `m0-cli` that changes solver output. Until then the sampled audits of ADR-0008 are the
@@ -148,3 +150,22 @@ not a human and not a pusher. Issue #59 asked for the CI-hosted reviewer, and PR
   - Run 46238158246 could not resolve the app's own thread while its token had only pull
     requests write, which #103 fixed.
   - Run 46241603790 resolved the thread and approved the head.
+- **The replays behind Decision 6** (2026-11-29, PR #109). Each ran the CI review locally:
+  - the same inputs: `cargo xtask review context` on the PR's head, from `main`'s checkout;
+  - the description as it was at that head, and no threads;
+  - the same `claude -p` flags as `review.yml`, with only `--model` and `--effort` varied.
+
+  Costs are Claude Code's `total_cost_usd`, at list price.
+
+  | Model, effort | #101 at 88b19f3 caught | #103 at 1f0d813 caught | USD per run |
+  |---|---|---|---|
+  | Opus 5.5, high (the CI runs) | 1 of 1 | 1 of 1 | 0.61 to 1.23 |
+  | Sonnet 5.5, high | 0 of 1 | 0 of 1 | 0.24 to 0.38 |
+  | Haiku 5.5, high | 2 of 3 | 3 of 3 | 0.03 to 0.09 |
+  | Haiku 5.5, xhigh | 2 of 2 | 2 of 2 | 0.06 to 0.30 |
+
+  The Sonnet runs, and the first Haiku run on each PR, let subagents run in the background,
+  and their leads answered before the reviewer had reported. The other runs had
+  `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` and `CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION`, as
+  `review.yml` now sets, and no subagent ran in the background.
+  `CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS` was not set in any replay.
