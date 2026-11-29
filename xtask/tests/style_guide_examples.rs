@@ -1,31 +1,29 @@
 //! The code blocks of the style guide pass the same gate as the code (ADR-0013).
 //!
-//! An example that breaks the rule beside it teaches the opposite of the rule. Every fenced
-//! block in `docs/TIGER_STYLE.md` names its language, so that Rust cannot hide in a bare fence.
-//! Each `rust` block is one of three kinds, named after the language:
+//! An example that breaks the rule beside it teaches the opposite of the rule. Every code block
+//! in `docs/TIGER_STYLE.md` is fenced with backticks and names its language. A `rust` block is
+//! one of two kinds:
 //!
 //! - a complete example, with nothing after `rust`: it becomes a module of a scratch crate under
 //!   the root's lint tables, `clippy.toml` and `rustfmt.toml`. It must be formatted, compile
 //!   with no diagnostic from clippy, and pass tidy's source rules as a file of a nami crate;
-//! - `rust excerpt=<path>`: a copy of real code, which must equal consecutive lines of the file
-//!   at `<path>`. That file passes the gate as part of the tree;
-//! - `rust fragment`: a piece that cannot stand alone, such as a lone expression. It is checked
-//!   only for `expect`.
+//! - `rust excerpt=<path>`: a copy of at least three lines of a source file under `crates/`,
+//!   which must equal consecutive lines of that file. The file passes the gate in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tidy's part is proved by a test on
 //! a planted block. Every problem names the style guide's line.
 //!
-//! What else is held, beyond the code's own gate: each example averages two assertions per
-//! non-trivial function on its own, not per crate, and an example may not use `expect` to
-//! silence a lint, because the expect budget does not count examples. Rejected, so that Rust
-//! cannot slip past: a `~~~` fence, an info string whose first word could read as Rust (`rs`,
-//! `Rust`, `rust,ignore`, or a rustdoc word such as `ignore` or `edition2021`) unless it is
-//! exactly `rust`, an unknown marker, and an excerpt of fewer than three lines of code.
+//! Beyond the code's own gate, each example averages two assertions per non-trivial function on
+//! its own, and none may use `expect` to silence a lint, because the expect budget does not
+//! count examples. Rejected, so that a `rust` block cannot be mislabelled or hidden: an info
+//! string whose first word could read as Rust (`rs`, `Rust`, `rust,ignore`, a rustdoc word
+//! such as `ignore`, `ignore-<target>` or `edition2021`) unless it is exactly `rust`, an
+//! unknown marker, and code that the reader would not see: a `~~~` fence, a fence after a list
+//! or quote marker or inside prose, an indented code block and an HTML code element.
 //!
-//! What is not seen: a `rust fragment` block is checked for `expect` only, and not compiled,
-//! formatted, linted or tidied; an excerpt is not compiled on its own, only its file is; a block
-//! labelled with another language, such as `text`, is trusted to hold no Rust; the rules for
+//! What is not seen: a block labelled with another language, such as `text`, is trusted to hold
+//! no Rust; an excerpt is not compiled on its own, only its file is; the rules for
 //! `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints
 //! (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
 
@@ -45,7 +43,8 @@ const FENCE: &str = "```";
 const TILDE_FENCE: &str = "~~~";
 
 /// Words of rustdoc's info strings, which rustdoc reads as Rust even alone. The style guide
-/// writes none of them: a block names one of this test's kinds instead.
+/// writes none of them: a block names one of this test's kinds instead. `ignore-<target>` is
+/// matched by its prefix.
 const RUSTDOC_WORDS: [&str; 6] =
     ["ignore", "no_run", "should_panic", "compile_fail", "test_harness", "standalone_crate"];
 
@@ -55,8 +54,11 @@ const TOKEN_GROUPS_MAX: u32 = 100_000;
 /// The marker of a block that copies real code, followed by the file's path.
 const EXCERPT: &str = "excerpt=";
 
-/// The marker of a block that cannot stand alone.
-const FRAGMENT: &str = "fragment";
+/// Where an excerpt's file lives: the sources of the nami crates, which the gate checks.
+const EXCERPT_ROOT: &str = "crates";
+
+/// Columns past its container's content from which a line after a blank line is code.
+const INDENTED_CODE_COLUMNS: usize = 4;
 
 /// Where tidy files the complete examples: a nami crate outside `kernels`, so that the full style
 /// applies, but not the rules for kernels only. The scratch crate links `std`.
@@ -83,7 +85,7 @@ const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
 struct Block {
     /// One-based line number of the opening fence. Line `n` of the block is `line + n`.
     line: u32,
-    /// The info string after the opening fence, such as `rust` or `rust fragment`.
+    /// The info string after the opening fence, such as `rust` or `toml`.
     info: String,
     /// The lines between the fences, without the fence's indentation.
     text: String,
@@ -96,8 +98,6 @@ enum Kind<'a> {
     Example,
     /// A copy of the file at this path, relative to the root.
     Excerpt(&'a str),
-    /// A piece of Rust that cannot stand alone.
-    Fragment,
     /// A block in another language.
     Other,
 }
@@ -138,7 +138,7 @@ impl Drop for Scratch {
 
 // Goal: every complete example of the style guide is formatted, compiles cleanly under the
 // workspace lints and passes tidy's source rules, every excerpt is an exact copy of the code it
-// shows, and no example or fragment silences a lint.
+// shows, and no example silences a lint.
 #[test]
 fn every_code_block_passes_the_gate() {
     let root = xtask::workspace_root();
@@ -150,7 +150,6 @@ fn every_code_block_passes_the_gate() {
         match kind(block) {
             Ok(Kind::Example) => examples.push(block),
             Ok(Kind::Excerpt(path)) => problems.extend(excerpt_problem(&root, block, path)),
-            Ok(Kind::Fragment) => problems.extend(expect_problem(block)),
             Ok(Kind::Other) => {}
             Err(problem) => problems.push(problem),
         }
@@ -171,23 +170,22 @@ fn every_code_block_passes_the_gate() {
 // the indentation of a list item, and every kind of info string is told apart.
 #[test]
 fn blocks_are_read_with_their_lines_and_kinds() {
-    let text = "# Title\n\n```rust\nfn a() {}\n```\n\n- An item:\n\n  ```rust fragment\n  \
+    let text = "# Title\n\n```rust\nfn a() {}\n```\n\n- An item:\n\n  \
+                ```rust excerpt=crates/a.rs\n  \
                 let x = 1;\n\n      nested();\n  ```\n\n```toml\n[a]\n```\n";
     let found = blocks(text);
     let expected = [
         Block { line: 3, info: "rust".to_owned(), text: "fn a() {}\n".to_owned() },
         Block {
             line: 9,
-            info: "rust fragment".to_owned(),
+            info: "rust excerpt=crates/a.rs".to_owned(),
             text: "let x = 1;\n\n    nested();\n".to_owned(),
         },
         Block { line: 15, info: "toml".to_owned(), text: "[a]\n".to_owned() },
     ];
     assert_eq!(found, expected);
     let kinds: Vec<Kind<'_>> = found.iter().map(|block| kind(block).expect("valid")).collect();
-    assert_eq!(kinds, [Kind::Example, Kind::Fragment, Kind::Other]);
-    let excerpt = block_with_info("rust excerpt=crates/kernels/src/update.rs");
-    assert_eq!(kind(&excerpt), Ok(Kind::Excerpt("crates/kernels/src/update.rs")));
+    assert_eq!(kinds, [Kind::Example, Kind::Excerpt("crates/a.rs"), Kind::Other]);
 }
 
 // Goal: an info string that hides Rust from the gate, or names an unknown marker, is reported
@@ -211,14 +209,17 @@ fn unknown_info_strings_are_reported() {
         "standalone_crate",
         "edition2021",
         "text,no_run",
-        "rust fragmnet",
+        "rust fragment",
+        "rust excerpt",
+        "ignore-x86_64",
         "rust excerpt=",
         "rust a b",
     ];
     for info in rejected {
         let problem = kind(&block_with_info(info)).expect_err(info);
         assert!(problem.starts_with("docs/TIGER_STYLE.md:7: "), "{info}: {problem}");
-        assert!(problem.contains("`rust fragment`"), "{info}: says what to write: {problem}");
+        let says = problem.contains("`rust excerpt=<path>`");
+        assert!(says, "{info}: says what to write: {problem}");
     }
     assert_eq!(kind(&block_with_info("text")), Ok(Kind::Other), "other languages are allowed");
 }
@@ -248,7 +249,7 @@ fn excerpts_must_equal_their_source() {
     let missing = excerpt_problem(&root, &block, "crates/kernels/src/no_such_file.rs");
     assert!(missing.is_some_and(|problem| problem.contains("cannot read")), "a missing file");
     for unchecked in
-        ["xtask/fixtures/tidy/usize.fail.rs", "../outside.rs", "/etc/x.rs", "README.md"]
+        ["xtask/fixtures/tidy/usize.fail.rs", "xtask/src/main.rs", "../x.rs", "/x.rs", "README.md"]
     {
         let problem = excerpt_problem(&root, &block, unchecked);
         let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
@@ -339,6 +340,35 @@ fn unread_fences_are_rejected() {
     assert_eq!(inside.len(), 1, "inside a block, a fence-like string is code");
 }
 
+// Goal: code that Markdown shows without a fence is rejected, at its line; list items and their
+// continuations, however deep, are prose.
+#[test]
+fn unfenced_code_is_rejected() {
+    let unfenced = [
+        ("A paragraph.\n\n    fn a() {}\n", 3),
+        ("- An item.\n\n      fn a() {}\n", 3),
+        ("1. An item.\n   - A nested item.\n\n         fn a() {}\n", 4),
+        ("Text <pre>fn a() {}</pre>\n", 1),
+        ("<CODE>fn a() {}</CODE>\n", 1),
+    ];
+    for (text, line) in unfenced {
+        let payload = std::panic::catch_unwind(|| blocks(text)).expect_err(text);
+        let message = payload.downcast_ref::<String>().map_or("", String::as_str);
+        let expected = format!("docs/TIGER_STYLE.md:{line}: Markdown shows this line as code");
+        assert!(message.starts_with(&expected), "{text}: {message}");
+    }
+    let prose = "- An item\n  continued.\n  - A nested item\n    continued.\n\n    More of it.\n\n\
+                 1. A numbered item\n\n   continued.\n10) Another.\n\n    More.\n\n**Bold** text.\n\
+                 \n- A block:\n\n  ```rust\n      indented();\n  ```\n";
+    assert_eq!(blocks(prose).len(), 1, "list items, their continuations and a fenced block");
+    assert_eq!(list_marker_width("- item"), Some(2));
+    assert_eq!(list_marker_width("12.   item"), Some(6));
+    assert_eq!(list_marker_width("1)      item"), Some(3), "five spaces or more: code after one");
+    assert_eq!(list_marker_width("**bold**"), None);
+    assert_eq!(list_marker_width("---"), None);
+    assert_eq!(list_marker_width("2026 was"), None);
+}
+
 /// A clean example with one non-trivial function, so that `tidy_problems` has a function.
 fn counting_block() -> Block {
     let lines = [
@@ -375,8 +405,10 @@ fn read(path: &Path) -> String {
 }
 
 /// The fenced code blocks of `text`, in order. A fence may be indented, as inside a list item;
-/// the block's lines lose that indentation.
+/// the block's lines lose that indentation. Code that Markdown shows without such a fence is
+/// rejected first ([`assert_no_unfenced_code`]).
 fn blocks(text: &str) -> Vec<Block> {
+    assert_no_unfenced_code(text);
     let mut found = Vec::new();
     let mut open: Option<(Block, usize)> = None;
     for (index, line) in text.lines().enumerate() {
@@ -415,6 +447,58 @@ fn blocks(text: &str) -> Vec<Block> {
     found
 }
 
+/// Panics at a line, outside backtick fences, that Markdown would show as code: an indented code
+/// block, which starts after a blank line at [`INDENTED_CODE_COLUMNS`] or more past the content
+/// of its list item, or an HTML `<pre>` or `<code>` element. Its code would skip the gate.
+fn assert_no_unfenced_code(text: &str) {
+    let mut in_fence = false;
+    let mut after_blank = true;
+    let mut contents: Vec<usize> = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim_start();
+        let is_fence = trimmed.starts_with(FENCE);
+        in_fence ^= is_fence;
+        if in_fence || is_fence || trimmed.is_empty() {
+            after_blank = trimmed.is_empty() && !in_fence;
+            continue;
+        }
+        let indent = line.len() - trimmed.len();
+        let outer = contents.iter().rposition(|content| indent >= *content).map_or(0, |at| at + 1);
+        contents.truncate(outer);
+        let content = contents.last().copied().unwrap_or(0);
+        let lower = trimmed.to_lowercase();
+        let is_html_code = lower.contains("<pre") || lower.contains("<code");
+        let is_indented_code = after_blank && indent >= content + INDENTED_CODE_COLUMNS;
+        assert!(
+            !is_html_code && !is_indented_code,
+            "{STYLE_GUIDE}:{}: Markdown shows this line as code without a fence, so its code would \
+             skip the gate: an indented code block or an HTML code element. Fence code with \
+             `{FENCE}` and name its language, or indent prose no further than its list item",
+            index + 1
+        );
+        contents.extend(list_marker_width(trimmed).map(|width| indent + width));
+        after_blank = false;
+    }
+}
+
+/// The width of the list marker that starts `trimmed`, with the spaces after it: where the
+/// item's content starts, counted from the marker. `None` if the line is no list item.
+fn list_marker_width(trimmed: &str) -> Option<usize> {
+    let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    let after_digits = trimmed.get(digits..).unwrap_or_default();
+    let marker = match digits {
+        0 => usize::from(trimmed.starts_with(['-', '*', '+'])),
+        _ => usize::from(after_digits.starts_with(['.', ')'])) * (digits + 1),
+    };
+    let rest = trimmed.get(marker..).filter(|_| marker > 0)?;
+    let spaces = rest.chars().take_while(|character| *character == ' ').count();
+    if spaces == 0 && !rest.is_empty() {
+        return None;
+    }
+    let gap = if (1..=INDENTED_CODE_COLUMNS).contains(&spaces) { spaces } else { 1 };
+    Some(marker + gap)
+}
+
 /// `line` without the `indent` spaces of its fence. A blank line may be shorter.
 fn dedent(line: &str, indent: usize, number: u32) -> &str {
     if line.trim().is_empty() {
@@ -434,8 +518,8 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
     let markers: Vec<&str> = words.collect();
     let advice = format!(
         "{STYLE_GUIDE}:{}: code block info string `{}`: write `rust` for a complete example, \
-         `rust {EXCERPT}<path>` for a copy of real code, `rust {FRAGMENT}` for a piece that \
-         cannot stand alone, or another language's name",
+         `rust {EXCERPT}<path>` for a copy of real code under `{EXCERPT_ROOT}/`, or another \
+         language's name",
         block.line, block.info
     );
     if language.is_empty() || (reads_as_rust(language) && language != "rust") {
@@ -446,7 +530,6 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
     }
     match markers.as_slice() {
         [] => Ok(Kind::Example),
-        [marker] if *marker == FRAGMENT => Ok(Kind::Fragment),
         [marker] => match marker.strip_prefix(EXCERPT) {
             Some(path) if !path.is_empty() => Ok(Kind::Excerpt(path)),
             _ => Err(advice),
@@ -461,8 +544,11 @@ fn reads_as_rust(language: &str) -> bool {
     assert!(!language.is_empty(), "an empty language is reported before this");
     let lower = language.to_lowercase();
     let words: Vec<&str> = lower.split(',').collect();
-    let is_rustdoc_word =
-        |word: &str| RUSTDOC_WORDS.contains(&word) || word.starts_with("edition20");
+    let is_rustdoc_word = |word: &str| {
+        RUSTDOC_WORDS.contains(&word)
+            || word.starts_with("edition20")
+            || word.starts_with("ignore-")
+    };
     lower.contains("rust") || words.iter().any(|word| *word == "rs" || is_rustdoc_word(word))
 }
 
@@ -507,13 +593,11 @@ fn silences_a_lint(text: &str) -> bool {
 /// True for the identifier `expect`, raw or not.
 fn is_expect(ident: &proc_macro2::Ident) -> bool {
     let name = ident.to_string();
-    assert!(!name.is_empty(), "an identifier has a name");
     name.strip_prefix("r#").unwrap_or(&name) == "expect"
 }
 
-/// The problem with an example or fragment that silences a lint with `expect`, if it does.
+/// The problem with an example that silences a lint with `expect`, if it does.
 fn expect_problem(block: &Block) -> Option<String> {
-    assert!(block.line > 0, "a block starts on a line of the style guide");
     silences_a_lint(&block.text).then(|| {
         format!(
             "{STYLE_GUIDE}:{}: this block silences a lint with `expect`; show code that needs no \
@@ -529,10 +613,12 @@ fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
     let relative = Path::new(path);
     let is_inside = relative.components().all(|part| matches!(part, Component::Normal(_)));
     let is_rust = relative.extension().is_some_and(|extension| extension == "rs");
-    if !is_inside || !is_rust || !tidy::is_walked(root, relative) {
+    let is_crate_source = relative.starts_with(EXCERPT_ROOT) && tidy::is_walked(root, relative);
+    if !is_inside || !is_rust || !is_crate_source {
         return Some(format!(
-            "{place}: the excerpt's file {path} must be a `.rs` file below the root that the gate \
-             checks, so that the copy passes the gate too; name the file relative to the root"
+            "{place}: the excerpt's file {path} must be a `.rs` file under `{EXCERPT_ROOT}/` that \
+             the gate checks, so that the copy passes the gate too; name the file relative to \
+             the root"
         ));
     }
     let source = match fs::read_to_string(root.join(path)) {
@@ -682,7 +768,6 @@ fn clippy_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
 /// Runs cargo in `directory` with `arguments`, outside the caller's `RUSTFLAGS`.
 fn cargo(directory: &Path, arguments: &[&str]) -> Output {
     assert!(directory.join("Cargo.toml").is_file(), "cargo runs in the scratch crate");
-    assert!(!arguments.is_empty(), "cargo runs a subcommand");
     Command::new("cargo")
         .args(arguments)
         .current_dir(directory)
