@@ -238,6 +238,26 @@ fn check_pr_warns_when_a_plan_change_drops_an_open_dependency() {
     assert!(flip.starts_with("ok: `b` sets its own"), "judged on the new plan: {flip}");
 }
 
+// Goal: a stray tasks.json at the base, outside `active/<plan>/` and `completed/<plan>/`, that
+// marks the task as passing does not make its real flip look done: its tests still run.
+#[test]
+fn check_pr_ignores_a_stray_tasks_file_at_the_base() {
+    let (root, clone, _) = setup("stray", false);
+    let _cleanup = Cleanup(root);
+    std::fs::create_dir_all(clone.join("docs/exec-plans/stray")).expect("writable");
+    std::fs::write(clone.join("docs/exec-plans/stray/tasks.json"), tasks_json(true, false))
+        .expect("written");
+    let base = commit(&clone, "A stray plan file");
+    let _ = finish_a(&clone, "Do a");
+    let tests = FakeTests::default();
+    let failing = FakeTests { failing: vec!["a".to_owned()], ..FakeTests::default() };
+    let own = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/a"]);
+    assert!(own.starts_with("ok: `a` sets its own"), "{own}");
+    assert_eq!(*tests.ran.borrow(), ["a=a::works"], "a's tests ran despite the stray file");
+    let refused = check(&clone, &FakePulls::default(), &failing, &["check-pr", &base, "task/a"]);
+    assert!(refused.contains("`a` does not pass"), "{refused}");
+}
+
 // Goal: a runner that returns no verdict for the flipped task never lets the flip through:
 // `check-pr` panics on it instead.
 #[test]

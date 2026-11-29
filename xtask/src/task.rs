@@ -705,12 +705,32 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
     )
     .map_err(|error| error.to_string())?;
     let mut tasks = Vec::new();
-    for file in files.lines().filter(|file| file.ends_with("/tasks.json")) {
+    for (file, active) in
+        files.lines().filter_map(|file| plan_stage(file).map(|stage| (file, stage)))
+    {
         let text = claims::git(root, &["show", &format!("{base}:{file}")], &[], None)
             .map_err(|error| error.to_string())?;
-        tasks.extend(plan::parse_tasks(Path::new(file), &text, true).0);
+        tasks.extend(plan::parse_tasks(Path::new(file), &text, active).0);
     }
     Ok(tasks)
+}
+
+/// For `docs/exec-plans/active/<plan>/tasks.json`, `Some(true)`; for
+/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`; for any other file, `None`.
+/// These are the files that [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base
+/// can never make a flip look as if it already passed.
+#[must_use]
+pub fn plan_stage(file: &str) -> Option<bool> {
+    let rest = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
+    let (stage, rest) = rest.split_once('/')?;
+    let name = rest.strip_suffix("/tasks.json")?;
+    let active = match stage {
+        "active" => true,
+        "completed" => false,
+        _ => return None,
+    };
+    let is_plan = !name.is_empty() && !name.contains('/');
+    is_plan.then_some(active)
 }
 
 /// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
@@ -735,7 +755,7 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 
 #[cfg(test)]
 mod tests {
-    use super::{State, outside_owner_paths, states};
+    use super::{State, outside_owner_paths, plan_stage, states};
     use crate::task::claims::Claim;
     use crate::task::plan::Task;
     use std::path::PathBuf;
@@ -801,5 +821,23 @@ mod tests {
             outside_owner_paths(&tasks, "zz", &changed)[0].contains("does not exist"),
             "unknown task"
         );
+    }
+
+    // Goal: only the plan files that `plan::load` reads count at the base, each with its stage;
+    // a stray tasks.json elsewhere under docs/exec-plans counts as no plan.
+    #[test]
+    fn only_plan_files_have_a_stage() {
+        assert_eq!(plan_stage("docs/exec-plans/active/p/tasks.json"), Some(true));
+        assert_eq!(plan_stage("docs/exec-plans/completed/p/tasks.json"), Some(false));
+        for stray in [
+            "docs/exec-plans/tasks.json",
+            "docs/exec-plans/stray/tasks.json",
+            "docs/exec-plans/active/tasks.json",
+            "docs/exec-plans/active/p/q/tasks.json",
+            "docs/exec-plans/active/p/tasks.json.bak",
+            "other/active/p/tasks.json",
+        ] {
+            assert_eq!(plan_stage(stray), None, "{stray}");
+        }
     }
 }
