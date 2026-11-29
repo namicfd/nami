@@ -1,0 +1,14 @@
+# path: .github/workflows/example.yml
+# Only events that can trigger a workflow; a resolved thread is seen through the next review.
+name: example
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+  merge_group:
+
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo example
