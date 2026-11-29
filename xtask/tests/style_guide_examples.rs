@@ -16,21 +16,23 @@
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
 //! that the tidy and compiler paths report an example's own problems at the style guide's line.
 //!
-//! Beyond the code's own gate, each example averages two assertions per non-trivial function on
-//! its own. No attribute of an example may hold `expect` (the expect budget does not count
-//! examples), `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked),
-//! `rustfmt`, `rustfmt_skip` or `path`; no example may define a macro with `macro_rules!`,
-//! whose body is compiled only where it expands, nor pull in a file with `include!`,
-//! `include_str!` or `include_bytes!`; and an example must tokenize, so that this scan can read
-//! it. The reader accepts only a subset of Markdown on which it and every renderer agree, so
-//! that no code can hide from it: no white space but spaces and newlines; no line indented past
-//! its list item's text or a quote's `>`, nor a list item whose text starts five columns after
-//! its marker; fences of exactly three backticks at the start of a line, with no backtick in the
-//! info string, closed bare at the opener's indentation; no other fence; code spans that open
-//! and close on one line, with single backticks and none escaped; and no raw HTML outside code
-//! spans.
+//! Beyond the code's own gate, each example averages two assertions per non-trivial function on its
+//! own. No attribute of an example may hold `expect` (the expect budget does not count examples),
+//! `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked), `rustfmt`,
+//! `rustfmt_skip` or `path`; no example may define a macro with `macro_rules!`, whose body is
+//! compiled only where it expands, nor pull in a file with `include!`, `include_str!` or
+//! `include_bytes!`; no doc comment may hold a code block, which rustdoc would run as a doctest
+//! that the gate does not compile; and an example must tokenize, so that this scan can read it. The
+//! reader accepts only a subset of Markdown on which it and every renderer agree, so that no code
+//! can hide from it: no white space but spaces and newlines; no line indented past its list item's
+//! text or a quote's `>`, nor a list item whose text starts five columns after its marker; fences
+//! of exactly three backticks at the start of a line, with no backtick in the info string, closed
+//! bare at the opener's indentation; no other fence; code spans that open and close on one line,
+//! with single backticks and none escaped; and no raw HTML outside code spans.
 //!
-//! What is not seen: no example is run, so its tests and runtime assertions are compiled and
+//! What is not seen: functions under `#[test]` or `#[cfg(test)]` are not counted for the
+//! density, as in the crates; an excerpt of an item under a `cfg` is not compiled when its
+//! file is; no example is run, so its tests and runtime assertions are compiled and
 //! linted, never executed; a copy of real code that is not marked as an excerpt is checked as an
 //! example, not against its source; an excerpt is not compiled on its own, only its file is; the
 //! rules for `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint
@@ -350,6 +352,9 @@ fn forbidden_attributes_are_reported() {
         ("#[path = \"x.rs\"]\nmod x;\n", "path"),
         ("#[rustfmt_skip]\npub fn  f() {}\n", "rustfmt_skip"),
         ("fn f( {\n", "tokens"),
+        ("/// Run:\n/// ```\n/// hidden();\n/// ```\npub fn f() {}\n", "doctest"),
+        ("/// Run:\n///\n///     hidden();\npub fn f() {}\n", "doctest"),
+        ("/** Run:\n\n    hidden();\n*/\npub fn f() {}\n", "doctest"),
     ];
     for (text, name) in forbidden {
         assert_eq!(forbidden_construct(text), Some(name), "{text}");
@@ -442,6 +447,39 @@ fn list_and_quote_prose_is_read() {
     assert!(!holds_raw_html("A `<path>`, a < b and x <= y."), "code spans and comparisons");
 }
 
+/// A tree of two crates whose modules are reached, gated, renamed by `#[path]` or orphaned.
+fn planted_module_tree(root: &Path) -> Scratch {
+    let tree =
+        Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
+    let files = [
+        (
+            "crates/a/src/lib.rs",
+            "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n#[cfg(any())]\nmod gated;\n\
+             #[cfg(test)]\nmod tested;\n#[cfg_attr(all(), cfg(any()))]\nmod attr_gated;\n\
+             mod inner_gated;\n#[cfg_attr(all(), path = \"x.rs\")]\nmod attr_path;\n",
+        ),
+        ("crates/a/src/b.rs", "mod d;\nmod lib;\n"),
+        ("crates/a/src/b/lib.rs", "mod sibling;\n"),
+        ("crates/a/src/b/sibling.rs", ""),
+        ("crates/a/src/gated.rs", ""),
+        ("crates/a/src/attr_gated.rs", ""),
+        ("crates/a/src/inner_gated.rs", "#![cfg(any())]\n"),
+        ("crates/a/src/tested.rs", ""),
+        ("crates/a/src/b/d.rs", ""),
+        ("crates/a/src/c/mod.rs", ""),
+        ("crates/a/src/x.rs", ""),
+        ("crates/a/src/orphan.rs", ""),
+        ("crates/b/src/lib.rs", "mod orphan;\n"),
+    ];
+    for (relative, text) in files {
+        let path = tree.0.join(relative);
+        fs::create_dir_all(path.parent().expect("a file has a parent"))
+            .expect("target/ is writable");
+        fs::write(&path, text).expect("target/ is writable");
+    }
+    tree
+}
+
 /// A clean example with one non-trivial function, so that `tidy_problems` has a function.
 fn counting_block() -> Block {
     let lines = [
@@ -484,33 +522,7 @@ fn compiler_problems_name_the_style_guide_line() {
 #[test]
 fn excerpt_files_must_be_compiled() {
     let root = xtask::workspace_root();
-    let tree =
-        Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
-    let files = [
-        (
-            "crates/a/src/lib.rs",
-            "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n#[cfg(any())]\nmod gated;\n\
-             #[cfg(test)]\nmod tested;\n#[cfg_attr(all(), cfg(any()))]\nmod attr_gated;\n\
-             mod inner_gated;\n",
-        ),
-        ("crates/a/src/b.rs", "mod d;\nmod lib;\n"),
-        ("crates/a/src/b/lib.rs", "mod sibling;\n"),
-        ("crates/a/src/b/sibling.rs", ""),
-        ("crates/a/src/gated.rs", ""),
-        ("crates/a/src/attr_gated.rs", ""),
-        ("crates/a/src/inner_gated.rs", "#![cfg(any())]\n"),
-        ("crates/a/src/tested.rs", ""),
-        ("crates/a/src/b/d.rs", ""),
-        ("crates/a/src/c/mod.rs", ""),
-        ("crates/a/src/x.rs", ""),
-        ("crates/a/src/orphan.rs", ""),
-    ];
-    for (relative, text) in files {
-        let path = tree.0.join(relative);
-        fs::create_dir_all(path.parent().expect("a file has a parent"))
-            .expect("target/ is writable");
-        fs::write(&path, text).expect("target/ is writable");
-    }
+    let tree = planted_module_tree(&root);
     let compiled = [
         "crates/a/src/lib.rs",
         "crates/a/src/b.rs",
@@ -518,6 +530,7 @@ fn excerpt_files_must_be_compiled() {
         "crates/a/src/b/lib.rs",
         "crates/a/src/c/mod.rs",
         "crates/a/src/tested.rs",
+        "crates/b/src/lib.rs",
     ];
     for reached in compiled {
         assert!(is_compiled(&tree.0, Path::new(reached)), "{reached} is compiled");
@@ -529,7 +542,6 @@ fn excerpt_files_must_be_compiled() {
         "crates/a/src/attr_gated.rs",
         "crates/a/src/inner_gated.rs",
         "crates/a/src/b/sibling.rs",
-        "crates/b/src/lib.rs",
     ];
     for unreached in not_compiled {
         assert!(!is_compiled(&tree.0, Path::new(unreached)), "{unreached} is not compiled");
@@ -807,6 +819,11 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
                     let opens = after_hash && group.delimiter() == proc_macro2::Delimiter::Bracket;
                     pending.push((group.stream(), in_attribute || opens, opens));
                 }
+                proc_macro2::TokenTree::Literal(literal)
+                    if in_attribute && doc_holds_code(&literal.to_string()) =>
+                {
+                    return Some("doctest");
+                }
                 proc_macro2::TokenTree::Ident(_)
                 | proc_macro2::TokenTree::Punct(_)
                 | proc_macro2::TokenTree::Literal(_) => {}
@@ -815,6 +832,19 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
         }
     }
     panic!("an example holds more than {TOKEN_GROUPS_MAX} token groups");
+}
+
+/// True if the source text of a string literal in an attribute, such as a doc comment's
+/// `" text"`, holds a code block that rustdoc would run as a doctest: a fence of backticks or
+/// tildes, or a line indented four or more spaces, which also rejects four spaces after `///`.
+fn doc_holds_code(literal: &str) -> bool {
+    let text = literal.replace("\\n", "\n");
+    let fenced = text.contains(FENCE) || text.contains(TILDE_FENCE);
+    let indented = text.lines().any(|line| {
+        let line = line.trim_start_matches(['"', 'r', '#']);
+        line.starts_with("    ") && !line.trim().is_empty()
+    });
+    fenced || indented
 }
 
 /// The forbidden name that `ident` is: an [`ANYWHERE_BANS`] word anywhere, and an
@@ -856,6 +886,7 @@ fn attribute_problem(block: &Block) -> Option<String> {
         "cfg" => "the compiler drops an item that is configured out unchecked",
         "rustfmt" | "rustfmt_skip" => "it exempts the item from formatting",
         "tokens" => "its text does not tokenize, so the scan cannot read it",
+        "doctest" => "a code block in a doc comment is a doctest, which the gate does not compile",
         "path" | "include" | "include_str" | "include_bytes" => {
             "it pulls in a file's text, which the scan does not read"
         }
@@ -869,10 +900,10 @@ fn attribute_problem(block: &Block) -> Option<String> {
 
 /// True if a `mod` chain from the root of the crate that holds `relative` (`src/lib.rs` or
 /// `src/main.rs`) reaches it, so that the compiler builds it. Only `mod name;` without `#[path]`
-/// is followed, to `name.rs` or `name/mod.rs`, and neither it nor the file may be gated
-/// ([`is_gated`]); a file reached otherwise reads as not compiled. Only the crate's own roots
-/// and `mod.rs` files own their directory; a nested `lib.rs` or `main.rs` is an ordinary module
-/// file.
+/// is followed, to `name.rs` or `name/mod.rs`, with no `cfg_attr`, which may set a path, and
+/// neither it nor the file may be gated ([`is_gated`]); a file reached otherwise reads as not
+/// compiled. Only the crate's own roots and `mod.rs` files own their directory; a nested
+/// `lib.rs` or `main.rs` is an ordinary module file.
 fn is_compiled(root: &Path, relative: &Path) -> bool {
     let crate_dir: PathBuf = relative.components().take(2).collect();
     let roots = ["src/lib.rs", "src/main.rs"].map(|file| crate_dir.join(file));
@@ -899,7 +930,9 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
         for item in &parsed.items {
             let syn::Item::Mod(module) = item else { continue };
             let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
-            if module.content.is_some() || has_path || is_gated(&module.attrs) {
+            let has_cfg_attr =
+                module.attrs.iter().any(|attribute| attribute.path().is_ident("cfg_attr"));
+            if module.content.is_some() || has_path || has_cfg_attr || is_gated(&module.attrs) {
                 continue;
             }
             let name = module.ident.to_string();
