@@ -38,8 +38,9 @@ a candidate for a mechanism.
 
 **The examples are code.** The test `xtask/tests/style_guide_examples.rs` holds every fenced
 block in this file to the gate of a nami source file, so an example cannot break the rule beside
-it. Every block names its language. A `rust` block must be formatted, compile without a single
-warning under the workspace lints and pass tidy. A block that copies real code is marked
+it. Every block names its language. A `rust` block must be formatted, compile with `std` without
+a single warning under the workspace lints, and pass tidy as a file of a nami crate; the rules for
+`kernels` alone do not apply to it. A block that copies real code is marked
 `rust excerpt=<path>` and must equal consecutive lines of that file. A piece that cannot stand
 alone is marked `rust fragment` and is not compiled.
 
