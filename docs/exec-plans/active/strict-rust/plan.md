@@ -95,16 +95,21 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   that checks `crates/`. Each merged task keeps its parts' text below. The order changed only
   where parts had to become adjacent: `escape-hatch-bans` joined `float-minmax-ban` after
   `same-type-params`, `crate-header` joined `rustdoc-gate` at the end of the line, and
-  `repo-hygiene` and `orphan-modules` now come before `cross-ref`. The kept IDs are those that
+  `repo-hygiene` and `orphan-modules` now come before `cross-ref`, `miri` now comes after
+  `mutants-required` instead of before it, and the way-out messages, now part of
+  `test-integrity`, come before `miri` instead of after it. The kept IDs are those that
   other plans name (`rustfmt-nightly`, `miri`, `rustdoc-gate`) and `test-integrity`.
 - **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
   check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
-- **Beside the line.** `test-integrity`, `mutants-required` and `miri` share no path with
-  `literal-and-cfg-forms`, `same-type-params`, `test-cheat-lints` or `file-tree-rules`, so they
-  run at the same time as those. `miri` waits for `escape-and-float-bans`, because both own
-  `crates/kernels`, and `citations-exist` waits for `miri`, because both own
-  `crates/alloc-guard/src/lib.rs`. `claim-session-id` edits only `xtask/src/hook.rs` and
+- **Beside the line.** `test-integrity` and `mutants-required` share no path with
+  `literal-and-cfg-forms`, `same-type-params`, `test-cheat-lints` or `escape-and-float-bans`, so
+  they run at the same time as those. `miri` waits for `escape-and-float-bans`, because both own
+  `crates/kernels`, and runs beside `file-tree-rules`. `citations-exist` waits for `miri`, because
+  both own `crates/alloc-guard/src/lib.rs`. The bans of `escape-and-float-bans` check the code
+  that `test-integrity` and `mutants-required` write, and neither order is fixed: whichever lands
+  second fixes any firing, as the paragraph after this list says for firings that the scan
+  missed. `claim-session-id` edits only `xtask/src/hook.rs` and
   `xtask/src/task.rs`, so it runs beside `clippy-fixtures`. `rustfmt-nightly` waits for it,
   because the reformat touches every file.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
