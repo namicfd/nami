@@ -17,6 +17,8 @@
 //!   to the end of the scope and is never read, but its type is a reference.
 //! - A binding outside a `let`, such as a match arm `Err(_error) => {}` or a parameter
 //!   `_result: Result<(), Error>`, is not seen.
+//! - A value dropped explicitly is not seen: `let result = fallible(); drop(result);` and
+//!   `drop(fallible())` hand the value to `drop`, so no check reports the error left unread.
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_must_use_func_call;
@@ -32,25 +34,29 @@ pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_
     let PatKind::Binding(_, _, ident, None) = local.pat.kind else {
         return;
     };
-    let Some(init) = local.init else {
+    let Some(initialiser) = local.init else {
         return;
     };
     let name = ident.name.as_str();
     if !name.starts_with('_') {
         return;
     }
-    let ty = cx.typeck_results().expr_ty(init);
-    if opt_must_use_path(cx, ty).is_none() && !is_must_use_func_call(cx, init) {
+    let ty = cx.typeck_results().expr_ty(initialiser);
+    let value = if opt_must_use_path(cx, ty).is_some() {
+        format!("a value of the `#[must_use]` type `{ty}`")
+    } else if is_must_use_func_call(cx, initialiser) {
+        format!("the result of a `#[must_use]` call, of type `{ty}`,")
+    } else {
         return;
-    }
+    };
     span_lint(
         cx,
         lint,
         local.span,
         format!(
-            "`{name}` binds a `#[must_use]` value of type `{ty}` to a name that marks it \
-             unused; give it a plain name and handle it: propagate it with `?`, `match` on it, \
-             or pass it on (TIGER_STYLE.md, Errors)"
+            "`{name}` binds {value} to a name that marks it unused; give it a plain name and \
+             handle it: read it, propagate it with `?`, `match` on it, or pass it on \
+             (TIGER_STYLE.md, Errors)"
         ),
     );
 }

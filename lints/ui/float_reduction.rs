@@ -517,8 +517,8 @@ fn fold_call_argument_in_a_guard(values: &[f64]) -> f64 {
         let mut out = 0.0;
         match value {
             v if {
-                let old = std::mem::replace(&mut out, total + v);
-                old.is_finite()
+                if std::mem::replace(&mut out, total + v).is_nan() {}
+                true
             } =>
             {
                 out

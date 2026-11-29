@@ -32,7 +32,8 @@ impl Sink {
     }
 }
 
-// A `let` that a macro writes is seen too.
+// A `let` that a macro writes is seen too. Its note in the expected output reads `b$DIRlds` for
+// `builds`: the UI harness replaces the directory name `ui` with `$DIR` inside words too.
 macro_rules! bind_fallible {
     () => {
         let _bound = fallible();
