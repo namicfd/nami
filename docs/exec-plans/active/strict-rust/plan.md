@@ -17,10 +17,18 @@ fit that class wherever their rule's fixes allow; the rest touch the trusted cor
 owner (ADR-0008, ADR-0015). The table's last column says which, and why. A task that turns out
 to be an edit says so in its PR and asks for the owner's review, as the playbook says.
 
+**Tasks are sized to one approval** (maintainer, 2026-11-29: "one task = one branch = one PR
+stays; instead, plans size tasks to one approval"). Adjacent tasks that wait for the owner anyway
+and share files are one task: a reviewer reads it in one sitting, and one agent session can finish
+it. The tasks that merge on the ratchet's proof stay on their own, so that none of them waits for
+the owner.
+
 ## Rules for every task
 
 - **A lint or rule lands with its firings fixed,** in the same PR, in every crate it applies to,
   `xtask/` included (AGENTS.md, When a check is missing). Never narrow it to make it pass.
+- **A task with parts puts each part in commits of its own,** in the order of its section, so
+  that a reviewer can read them one at a time.
 - **A new clippy lint or ban gets a planted violation** in the harness of guardrails task
   `clippy-fixtures`, and the task's acceptance test names it.
 - **A new tidy rule** follows `docs/playbooks/add-a-guardrail.md`: a row in the registry, two
@@ -42,68 +50,68 @@ to be an edit says so in its PR and asks for the owner's review, as the playbook
 ## Order
 
 Most of the plan is one line, inserted into the guardrails chain between `doc-example-sync` and
-`usize-alias`. A few tasks run beside it, and M0 starts at `rustdoc-gate`, not at the end:
+`usize-alias`. A few tasks run beside it, and M0 starts at `rustdoc-gate`, not at the end. A `*`
+marks the tasks that merge on the ratchet's proof:
 
 ```
-clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-zero-cost ── crate-header
+clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
-crate-header ── lints-shadowing ── lints-visibility ── lints-paths ── lints-docs
-lints-docs ── lints-signatures ── lints-integer-division ── lints-ident-length
-lints-ident-length ── escape-hatch-bans ── tidy-naming ── kernel-shape ── assertion-shape
-assertion-shape ─┬─ literal-and-cfg-forms ── comment-sentence ── same-type-params
-                 └─ test-integrity (beside them)
-same-type-params ─┬─ test-cheat-lints ── cross-ref ── repo-hygiene ── orphan-modules
-                  └─ float-minmax-ban ── miri (also after test-integrity)
-orphan-modules ── expect-cites-record (also after miri) ──────────────┐
-miri ─┬─ way-out-messages (also after claim-session-id) ─┬─ bare-metal-build ─┴─ rustdoc-gate
-      └─ mutants-required ───────────────────────────────┘
+lints-shadowing-visibility ── lints-paths-docs ── lints-signatures-division ── naming-rules
+naming-rules ── kernel-shape* ── assertion-comment-shape
+assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
+                         └─ test-integrity ── mutants-required (beside them)
+test-cheat-lints* ── escape-and-float-bans ─┬─ file-tree-rules ───────────────────┬─ citations-exist
+                                            └─ miri (also after mutants-required) ┘
+citations-exist ── rustdoc-gate
 rustdoc-gate ─┬─ m0-scaffold (m0-advection): M0 runs beside the rest of this plan
-              └─ markdown-title ── retag-style-guide ── review-tag-ratchet
-review-tag-ratchet ── usize-alias (guardrails)
+              └─ markdown-title* ── retag-style-guide ── review-tag-ratchet*
+review-tag-ratchet* ── usize-alias (guardrails)
 determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 ```
 
-- **Why most of it is one line.** 26 of the tasks share a path with each of the others: most of
-  `xtask/src` for the lint tasks, `xtask/src/tidy/registry.rs` and `docs/RULES.md` for the
+- **Why most of it is one line.** Almost every task shares a path with each of the others: most
+  of `xtask/src` for the lint tasks, `xtask/src/tidy/registry.rs` and `docs/RULES.md` for the
   rules, and `Cargo.toml` for `rustdoc-gate`. Unfinished tasks that may run at the same time own
   disjoint paths (ADR-0011), so these need an order, though any order would do. Only taking the
   shared files out of `owner_paths` would widen it, and the guardrails plan leaves that to the
   maintainer.
 - **The real dependencies.** The lint tasks need the two harnesses of `clippy-fixtures` and
-  `doc-example-sync`. `tidy-naming` reuses the abbreviations of `lints-ident-length`.
-  `rustdoc-gate` extends the headers of `crate-header`. `retag-style-guide` tags rules that must
-  exist, and `review-tag-ratchet` counts what it leaves. `test-integrity` creates
-  `xtask/tests/workflows.rs`, which the later CI tasks extend, and `way-out-messages` edits its
-  output. The rest of the order only keeps tasks with a shared path apart.
-- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28). Until #115 it read on:
-  "So M0's `m0-scaffold` depends on `miri`, the last task of this chain. Tasks all along the
-  chain own paths in `crates/` (the lint fixes, `kernel-shape`, `rustdoc-gate`, `miri`), so no
-  earlier task ends the overlap. The validator reports the overlapping `owner_paths` until #49
-  adds that dependency." That describes the order before #115; the next bullet says how #115
-  narrows it.
-- **Narrowed on 2026-11-29** (#115). The maintainer's chief-of-staff session asked to check
-  whether `m0-scaffold` has to wait for `miri` or only for the tasks whose rules touch `crates/`,
-  with M0's code still written under the new rules wherever that matters. So `m0-scaffold` now
-  waits for every task whose rule checks code in `crates/`, and for every task that owns a path
-  in `crates/` that M0 also edits: `rustfmt-nightly`, the lint tasks, `crate-header`,
-  `escape-hatch-bans`, `tidy-naming`, `kernel-shape`, `assertion-shape`,
-  `literal-and-cfg-forms`, `comment-sentence`, `same-type-params`, `test-cheat-lints`,
-  `cross-ref`, `repo-hygiene`, `orphan-modules`, `expect-cites-record`, `float-minmax-ban`,
-  `miri` and `rustdoc-gate`. It also waits for the guards against weakened tests, so that M0's
-  acceptance tests are held to them from the start (`test-integrity`, `way-out-messages`,
-  `mutants-required`), and for `bare-metal-build`, which catches `std` leaking into `base` and
-  `kernels` as M0 fills them.
+  `doc-example-sync`. `rustdoc-gate`'s doctest attribute is part of the crate headers that the
+  same task checks. `retag-style-guide` tags rules that must exist, and `review-tag-ratchet`
+  counts what it leaves. `test-integrity` creates `xtask/tests/workflows.rs`, which the later CI
+  tasks extend. `escape-and-float-bans` waits for `same-type-params`, so that its
+  `kernels::math::min` and `max`, two adjacent `f64` parameters that are not symmetric, are
+  written under that lint. The rest of the order only keeps tasks with a shared path apart.
+- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28), so that M0's code is
+  written under the new rules. Until #115, M0's `m0-scaffold` waited for the last task of the
+  chain.
+- **Narrowed on 2026-11-29** (#115). `m0-scaffold` waits only for the tasks whose rule checks code
+  in `crates/`, or that own a path in `crates/` that M0 also edits, and for the guards against
+  weakened tests, so that M0's acceptance tests are held to them from the start. It depends on
+  `rustdoc-gate` and `miri`, and through them on every task of this plan except `markdown-title`,
+  `retag-style-guide`, `review-tag-ratchet` and `determinism-matrix`.
+- **Regrouped on 2026-11-29,** to size tasks to one approval: 33 tasks became 21, and the owner
+  approvals went from 27 to 15. Every acceptance test is kept, and M0 still waits for every task
+  that checks `crates/`. Each merged task keeps its parts' text below. The order changed only
+  where parts had to become adjacent: `escape-hatch-bans` joined `float-minmax-ban` after
+  `same-type-params`, `crate-header` joined `rustdoc-gate` at the end of the line, and
+  `repo-hygiene` and `orphan-modules` now come before `cross-ref`, `miri` now comes after
+  `mutants-required` instead of before it, and the way-out messages, now part of
+  `test-integrity`, come before `miri` instead of after it. The kept IDs are those that
+  other plans name (`rustfmt-nightly`, `miri`, `rustdoc-gate`) and `test-integrity`.
 - **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
   check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
-- **Beside the line.** `float-minmax-ban`, `test-integrity`, `miri`, `way-out-messages`,
-  `mutants-required` and `bare-metal-build` share no path with `literal-and-cfg-forms`,
-  `comment-sentence`, `same-type-params` or the rules after it, so they run at the same time as
-  those. `expect-cites-record` waits for `miri`: both own `crates/alloc-guard/src/lib.rs`.
-  `float-minmax-ban` waits for `same-type-params`, so that its `kernels::math::min` and `max`,
-  two adjacent `f64` parameters that are not symmetric, are written under that lint.
-  `claim-session-id` edits only `xtask/src/hook.rs` and `xtask/src/task.rs`, so it runs beside
-  `clippy-fixtures`. `rustfmt-nightly` waits for it, because the reformat touches every file.
+- **Beside the line.** `test-integrity` and `mutants-required` share no path with
+  `literal-and-cfg-forms`, `same-type-params`, `test-cheat-lints` or `escape-and-float-bans`, so
+  they run at the same time as those. `miri` waits for `escape-and-float-bans`, because both own
+  `crates/kernels`, and runs beside `file-tree-rules`. `citations-exist` waits for `miri`, because
+  both own `crates/alloc-guard/src/lib.rs`. The bans of `escape-and-float-bans` check the code
+  that `test-integrity` and `mutants-required` write, and neither order is fixed: whichever lands
+  second fixes any firing, as the paragraph after this list says for firings that the scan
+  missed. `claim-session-id` edits only `xtask/src/hook.rs` and
+  `xtask/src/task.rs`, so it runs beside `clippy-fixtures`. `rustfmt-nightly` waits for it,
+  because the reformat touches every file.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
@@ -114,45 +122,41 @@ The Approval column comes from a scan of the tree on 2026-11-28 for what each ru
 files are in its `owner_paths`. If a task finds firings that the scan missed, it fixes them, adds
 their files to the PR, and asks for the owner; it never narrows the rule.
 
-| # | Task | Mechanism | Approval |
-|---|---|---|---|
-| 1 | `rustfmt-nightly` | rustfmt, hook | owner |
-| 2 | `lints-zero-cost` | lint table | owner |
-| 3 | `crate-header` | tidy rule | owner (its headers touch `crates/reference`) |
-| 4 | `lints-shadowing` | lint table | owner |
-| 5 | `lints-visibility` | lint table | owner |
-| 6 | `lints-paths` | lint table | owner |
-| 7 | `lints-docs` | lint table | owner |
-| 8 | `lints-signatures` | lint table, `clippy.toml` | owner |
-| 9 | `lints-integer-division` | lint table, `base` helpers | owner |
-| 10 | `lints-ident-length` | `clippy.toml` | owner |
-| 11 | `escape-hatch-bans` | `clippy.toml`, tidy ban tables | owner |
-| 12 | `tidy-naming` | tidy rules | owner (11 abbreviated names in `xtask/` and `lints/`) |
-| 13 | `kernel-shape` | tidy rule | ratchet |
-| 14 | `assertion-shape` | tidy rule | owner (about 140 assertions in `xtask/`) |
-| 15 | `literal-and-cfg-forms` | tidy rules | ratchet |
-| 16 | `test-integrity` | xtask command, CI | owner |
-| 17 | `comment-sentence` | tidy rule | owner (2 comments in `xtask/`) |
-| 18 | `same-type-params` | dylint lint | ratchet |
-| 19 | `float-minmax-ban` | `clippy.toml`, `kernels::math` | owner |
-| 20 | `miri` | CI | owner |
-| 21 | `way-out-messages` | hook, tidy output | owner |
-| 22 | `mutants-required` | CI | owner |
-| 23 | `test-cheat-lints` | dylint lints | ratchet |
-| 24 | `cross-ref` | tidy rule | owner (needs the tree as context) |
-| 25 | `repo-hygiene` | workspace rules | owner |
-| 26 | `orphan-modules` | workspace rule | owner |
-| 27 | `expect-cites-record` | workspace rule | owner |
-| 28 | `bare-metal-build` | CI | owner |
-| 29 | `rustdoc-gate` | CI, crate headers | owner |
-| 30 | `markdown-title` | tidy rule | ratchet |
-| 31 | `retag-style-guide` | style guide | owner |
-| 32 | `review-tag-ratchet` | tidy rule | ratchet |
-| 33 | `determinism-matrix` | CI (after `determinism-hash`) | owner |
+| # | Task | Parts (the tasks before 2026-11-29) | Mechanism | Approval |
+|---|---|---|---|---|
+| 1 | `rustfmt-nightly` | `rustfmt-nightly`, `lints-zero-cost` | rustfmt, hook, lint table | owner |
+| 2 | `lints-shadowing-visibility` | `lints-shadowing`, `lints-visibility` | lint table | owner |
+| 3 | `lints-paths-docs` | `lints-paths`, `lints-docs` | lint table | owner |
+| 4 | `lints-signatures-division` | `lints-signatures`, `lints-integer-division` | lint table, `clippy.toml`, `base` helpers | owner |
+| 5 | `naming-rules` | `lints-ident-length`, `tidy-naming` | `clippy.toml`, tidy rules | owner (fixes in `xtask/` and `lints/`) |
+| 6 | `kernel-shape` | | tidy rule | ratchet |
+| 7 | `assertion-comment-shape` | `assertion-shape`, `comment-sentence` | tidy rules | owner (about 140 assertions and 2 comments in `xtask/`) |
+| 8 | `literal-and-cfg-forms` | | tidy rules | ratchet |
+| 9 | `same-type-params` | | dylint lint | ratchet |
+| 10 | `test-cheat-lints` | | dylint lints | ratchet |
+| 11 | `escape-and-float-bans` | `escape-hatch-bans`, `float-minmax-ban` | `clippy.toml`, tidy ban table, `kernels::math` | owner |
+| 12 | `file-tree-rules` | `repo-hygiene`, `orphan-modules` | workspace rules | owner |
+| 13 | `citations-exist` | `cross-ref`, `expect-cites-record` | tidy rules | owner (needs the tree as context) |
+| 14 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
+| 15 | `mutants-required` | | CI | owner |
+| 16 | `miri` | `miri`, `bare-metal-build` | CI | owner |
+| 17 | `rustdoc-gate` | `crate-header`, `rustdoc-gate` | tidy rule, CI, crate headers | owner (its headers touch `crates/reference`) |
+| 18 | `markdown-title` | | tidy rule | ratchet |
+| 19 | `retag-style-guide` | | style guide | owner |
+| 20 | `review-tag-ratchet` | | tidy rule | ratchet |
+| 21 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
+
+`mutants-required` stays on its own: whether it fits the time budget is still to be measured, and
+if it does not, making it fit is a task of its own size.
 
 ## Tasks
 
 ### rustfmt-nightly
+
+Two parts: the nightly formatter with the reformat, then the one-form lints that fire at most a
+few times. The reformat commit holds nothing else.
+
+#### Nightly rustfmt
 
 Format with the nightly rustfmt of `lints/rust-toolchain.toml` (ADR-0033, point 6), and
 reformat the tree in the same PR.
@@ -175,7 +179,7 @@ doctor test that a missing one is reported.
 
 Out of scope: options that change code rather than layout (`use_try_shorthand` stays as it is).
 
-### lints-zero-cost
+#### Zero-cost lints
 
 Switch on the lints of ADR-0033, point 2, that fire at most a few times:
 `unseparated_literal_suffix`, `mod_module_files`, `ambiguous_negative_literals`,
@@ -187,52 +191,38 @@ parameters (one in `crates/alloc-guard`), 4 qualified paths and 2 `shadow_same`.
 Add the comment block of ADR-0033, point 4, to the lint table: each lint that is kept off, and
 why. Change the `TIGER_STYLE.md` examples that use `impl Trait` in a parameter.
 
-### crate-header
+### lints-shadowing-visibility
 
-Tidy rule `crate-header` (ADR-0033, point 1). Every nami crate root (`crates/*/src/lib.rs`, and
-`main.rs` where there is one) starts with the inner attributes fixed for its kind, in a fixed
-order, after the crate doc comment:
-
-- `base`, `kernels`: `#![cfg_attr(not(test), no_std)]`, then the nami-only lints;
-- every other nami crate, `alloc-guard` included: the nami-only lints. `GlobalAlloc` and
-  `Layout` come from `core::alloc`; `std::alloc::System` has no `core` counterpart, so the lint
-  does not report it.
-
-The nami-only lints are `#![warn(clippy::print_stdout, clippy::print_stderr,
-clippy::std_instead_of_core, clippy::std_instead_of_alloc)]`. `extern crate alloc` anywhere in
-`base` or `kernels` is a finding. Write the headers inside the rule's function, not as a new
-constant, so that the rule stays additive; `rustdoc-gate` later extends them. Fix the 4
-`std_instead_of_core` firings in `alloc-guard`.
-
-`TIGER_STYLE.md`'s `no_std` rule rests on `[compiler]` alone today, although nothing stops an
-agent deleting the attribute. `retag-style-guide` adds this rule's tag.
-
-### lints-shadowing
+#### Shadowing
 
 Switch on `shadow_reuse` and fix its 157 firings in `xtask/` by naming each stage of a value.
 Rewrite `TIGER_STYLE.md`, Scope and size: no shadowing at all (ADR-0033, point 2), tagged with
 the three `shadow_*` lints.
 
-### lints-visibility
+#### Visibility
 
 Switch on `unreachable_pub` and fix its 49 firings in `xtask/`: an item that is reachable only
 inside its crate is `pub(crate)`. Items that the integration tests in `xtask/tests` use stay
 `pub`.
 
-### lints-paths
+### lints-paths-docs
+
+#### Paths
 
 Switch on `absolute_paths` with the default `absolute-paths-max-segments` and fix its 223
 firings in `xtask/`: import the item, or its module, and write the short name. Prefer importing
 the module where the item name alone is ambiguous (`fs::read`, `io::Error`).
 
-### lints-docs
+#### Doc comments
 
 Switch on `missing_docs_in_private_items` and `too_long_first_doc_paragraph`, and fix their
 firings: 3 in the nami crates, 140 in `xtask/`. A doc comment says what the item is for, in one
 sentence first. Rewrite `TIGER_STYLE.md`'s "every public item has a doc comment" to "every
 item", tagged with both lints.
 
-### lints-signatures
+### lints-signatures-division
+
+#### Signatures
 
 `clippy.toml`: `max-fn-params-bools = 0` and `too-many-arguments-threshold = 4`. Workspace lints:
 `fn_params_excessive_bools`, `let_underscore_untyped` and `renamed_function_params`. Fix the
@@ -241,7 +231,7 @@ parameters (a parameter struct), 40 untyped `let _ =` and 43 renamed trait param
 `TIGER_STYLE.md`'s "pass options explicitly" and "make arguments impossible to mix up" rules
 where the lints now cover them.
 
-### lints-integer-division
+#### Integer division
 
 Switch on `integer_division_remainder_used` (ADR-0033, point 2). Add `div_exact` and
 `div_ceil` to `crates/base` for the count types, each asserting its contract: `div_exact`
@@ -249,7 +239,11 @@ asserts a zero remainder, and both assert a non-zero divisor. Fix the 7 firings 
 `div_euclid`, `rem_euclid` or `div_ceil`, whichever states the rounding that the code means.
 Rewrite `TIGER_STYLE.md`, Off-by-one errors, and tag it with the lint.
 
-### lints-ident-length
+### naming-rules
+
+Two parts: the identifier lints, then the tidy rules that reuse their list of abbreviations.
+
+#### Identifier length and abbreviations
 
 `clippy.toml`: `min-ident-chars-threshold = 2`, with `allowed-idents-below-min-chars` set to
 exactly the single-letter equation symbols that `TIGER_STYLE.md`, Naming, lists (`u`, `p`, `e`,
@@ -260,9 +254,9 @@ abbreviations the style guide forbids: `tmp`, `temp`, `val`, `idx`, `buf`, `ctx`
 becomes `|cell|`.
 
 Out of scope: two-letter abbreviations such as `dt` and `dx`, which are equation symbols. The
-`tidy-naming` task handles abbreviations in longer names.
+tidy rule `abbreviation` below handles abbreviations in longer names.
 
-### tidy-naming
+#### Naming rules
 
 Two tidy rules for `TIGER_STYLE.md`, Naming:
 
@@ -272,41 +266,13 @@ Two tidy rules for `TIGER_STYLE.md`, Naming:
   exempt, because their names are sentences. Today it fires once, on `count_allocation` in
   `crates/alloc-guard/src/lib.rs`.
 - `abbreviation`: a segment of a name that the code declares, split at `_` and at case changes,
-  is not one of the abbreviations of `lints-ident-length`, in any crate. Names the code only uses
-  (`cfg`, `cfg_attr`, `BufReader`) are not its to choose, so they are exempt. Today it fires 11
-  times, in `xtask/src` (the ratchet, `task/passes.rs`, tidy's registry, assertions and
-  `rust_source.rs`), `xtask/tests/ratchet.rs` and `lints/src/recursion.rs`.
+  is not one of the abbreviations above, in any crate. Names the code only uses (`cfg`,
+  `cfg_attr`, `BufReader`) are not its to choose, so they are exempt. Today it fires 11 times, in
+  `xtask/src` (the ratchet, `task/passes.rs`, tidy's registry, assertions and `rust_source.rs`),
+  `xtask/tests/ratchet.rs` and `lints/src/recursion.rs`.
 
 Also check that a closure or `Fn` parameter is the last in its function's parameter list
-(`callbacks-last`). `retag-style-guide` tags the three rules. The fixes in `xtask/` are core
-files, so this task waits for the owner.
-
-### float-minmax-ban
-
-Ban `f64::min`, `f64::max`, `f64::clamp`, `f64::minimum`, `f64::maximum` and `f64::is_nan` in
-`clippy.toml` (ADR-0033, point 5). Add `kernels::math::min` and `kernels::math::max`, which
-assert finite arguments and return the first argument when the two compare equal, so that the
-sign of a zero result is fixed. Document that in their doc comments, with a test for `+0.0` and
-`-0.0`. Fix any firings, and point the "no silent floors" rule in `TIGER_STYLE.md` at the
-wrappers.
-
-Out of scope: `f32`, which nami does not use; if it appears, the same bans apply.
-
-### escape-hatch-bans
-
-- `clippy.toml`, everywhere: `std::process::exit`, `std::process::abort`, `std::mem::forget`,
-  `std::boxed::Box::leak` and `std::thread::spawn`, each with a reason that names what to do
-  instead.
-- Tidy, nami crates only: the types `Rc`, `Arc`, `Cell`, `RefCell` and `Mutex`. `PATH_BANS`
-  matches only the leading path segment, so add a third declarative table that matches an
-  identifier anywhere in a path or type, with the same row shape. `macro_rules!` is a new row
-  in `MACRO_BANS`, allowed outside `crates/` only.
-- `Cell` is allowed in `crates/alloc-guard`, whose counter is a thread-local `Cell` (ADR-0033,
-  point 5). Nothing else in the nami crates uses these types today.
-- Add the new table to the ratchet's `TABLES` (`xtask/src/ratchet/dialect.rs`), so that the
-  ratchet proves its rows only tighten, as it does for the other ban tables.
-
-Tooling keeps `RefCell` in its test doubles; that is why the type bans are scoped.
+(`callbacks-last`). `retag-style-guide` tags the three rules.
 
 ### kernel-shape
 
@@ -322,7 +288,11 @@ Tidy rule `kernel-shape` for `crates/kernels`, checking the template of
 firing elsewhere in `kernels`. Say in the rule's detail what a syntactic check cannot see: a
 helper that asserts on the caller's behalf is not credited.
 
-### assertion-shape
+### assertion-comment-shape
+
+Two tidy rules whose fixes are in core files of `xtask/`, so this task waits for the owner.
+
+#### Assertion shape
 
 Tidy rule `assertion-shape`, everywhere: `assert!(a == b)` and `assert!(a != b)` are
 `assert_eq!` and `assert_ne!`, which print both sides, and `assert!(a && b)` is two assertions,
@@ -330,55 +300,17 @@ which say which part failed (`TIGER_STYLE.md`, Assertions). Comparisons of float
 `assert!`, because `float_cmp` already covers them; the rule skips an operand that is a float
 literal. It applies to every Rust file that tidy walks, except `lints/ui/`, whose files are
 compiler test input. Today it fires about 110 times on `&&` and 34 times on `==` or `!=`, in 29
-files of `xtask/src` and `xtask/tests`, so this task waits for the owner.
+files of `xtask/src` and `xtask/tests`.
 
-### cross-ref
+#### Comment sentences
 
-Tidy rule `cross-ref`: every reference in a Rust comment, a Markdown file or an error-message
-string names something that exists:
+Tidy rule `comment-sentence`, in `text.rs`: a `//` comment on a line of its own, and every
+comment block, starts with a capital letter or a code span and ends with `.`, `:`, `?` or a code
+block (`TIGER_STYLE.md`, Comments). End-of-line comments are exempt, as the style guide says, and
+so are `lints/ui/` and the `// path:` line of fixtures. Today it fires on 2 comments, in
+`xtask/src/ratchet/mutants.rs` and `xtask/src/task/passes.rs`.
 
-- `ADR-NNNN` or `ADR-YYYYMMDD-HHMM`: a file in `docs/design/` or `docs/decisions/` (tidy's `adr-reference` checks
-  this one already, in every file, ADR-20261128-1856);
-- a repository path in backticks or a link: an existing file or directory;
-- `TIGER_STYLE.md, <Section>`: a heading of the style guide;
-- `error[<id>]` and `tidy rule <id>`: a registered rule;
-- `cargo xtask <command>`: a command that `xtask/src/main.rs` dispatches.
-
-References inside `docs/research/` and to other repositories are exempt. Agents invent
-citations, and this codebase cites constantly.
-
-### repo-hygiene
-
-Workspace rules ported from TigerBeetle's `tidy.zig`. They read file modes, sizes and the whole
-file list, so they live in tidy's core (`workspace.rs`) and wait for the owner:
-
-- `file-kind`: every tracked file has an extension on an allow-list, or a name on a list
-  (`justfile`, `LICENSE`, `CODEOWNERS`);
-- `executable`: only files on a list have the executable bit;
-- `text-bytes`: no tab, no carriage return and no trailing whitespace in a text file, and a
-  final newline;
-- `file-size`: no tracked file over 256 KiB, unless listed.
-
-### markdown-title
-
-Tidy rule `markdown-title`, in `docs.rs`: a Markdown document has exactly one H1, on its first
-line. Lines inside fenced code blocks are not headings. Fixtures that are Markdown carry their
-`<!-- path: .. -->` line first, so the rule reads the H1 after it.
-
-It applies to the Markdown files under `docs/` and at the root, but not to:
-
-- files that start with YAML frontmatter (the agents and skills under `.claude/`);
-- GitHub templates under `.github/`;
-- `CLAUDE.md`, which only includes `AGENTS.md`.
-
-With code blocks skipped, it fires nowhere today.
-
-### orphan-modules
-
-Tidy rule `orphan-module`: every `.rs` file under `crates/`, `xtask/` and `lints/` is reached
-from a crate root through `mod` items, or is itself a root that Cargo finds (`src/main.rs`,
-`src/bin/`, `tests/`, `benches/`, `examples/`, `build.rs`), or is a fixture. Rust silently
-ignores any other file, so its tests never run and its code is never checked.
+Out of scope: a limit on file length. ADR-0033, point 10, says why it was left out.
 
 ### literal-and-cfg-forms
 
@@ -392,33 +324,119 @@ Two tidy rules:
   `crates/kernels/src/math.rs`, the one place where platform differences may be handled
   (ADR-0005). This is rust-lang's `pal` check.
 
-### comment-sentence
+### same-type-params
 
-Tidy rule `comment-sentence`, in `text.rs`: a `//` comment on a line of its own, and every
-comment block, starts with a capital letter or a code span and ends with `.`, `:`, `?` or a code
-block (`TIGER_STYLE.md`, Comments). End-of-line comments are exempt, as the style guide says, and
-so are `lints/ui/` and the `// path:` line of fixtures. Today it fires on 2 comments, in
-`xtask/src/ratchet/mutants.rs` and `xtask/src/task/passes.rs`, which are core files.
+Dylint lint `nami_same_type_params`: a function in a nami crate with two adjacent parameters of
+the same scalar type (`f64`, an integer type, `bool`) or the same newtype is reported
+(`TIGER_STYLE.md`, Naming, "make arguments impossible to mix up"). Slices are out of scope: the
+kernels take several `&[f64]` of different lengths, which their assertions check. With that
+scope, it fires nowhere today.
 
-Out of scope: a limit on file length. ADR-0033, point 10, says why it was left out.
+A symmetric function such as `minmod(a, b)` opts out with a `# Symmetric` section in its doc
+comment, which says why swapping the arguments gives the same result. An `#[expect]` would use up
+the human-owned budget and need a record to cite (the rule `expect-cites-record` of
+`citations-exist`).
 
-### retag-style-guide
+Declare it at `Deny`, so that the PR is additive. Its acceptance tests are the UI test and an
+xtask test that it is declared at `Deny`, a test that cannot pass before the lint exists.
+`retag-style-guide` tags the rule.
 
-One PR to the core: tag in `docs/TIGER_STYLE.md` every rule that the ratchet-merged tasks above
-now check (`crate-header`, `tidy-naming`, `kernel-shape`, `assertion-shape`,
-`literal-and-cfg-forms`, `comment-sentence`, `markdown-title`, `same-type-params`,
-`test-cheat-lints`), replacing `[review]` where the check covers the whole rule. Add a style-guide
-test that names each of these rules and requires its tag. If #77 has moved the tags into the
-registry by then, tag the rows there instead, and the PR may merge on the ratchet.
+### test-cheat-lints
 
-### review-tag-ratchet
+Two dylint lints against known ways of passing a test without doing the work:
 
-Tidy rule `review-ratchet`: the number of `[review]` tags in `docs/TIGER_STYLE.md` is at most the
-number written in the rule's function, after `retag-style-guide` has lowered it. A PR that
-mechanises a rule lowers the number. A PR that adds a review-only rule has to raise it, which is
-an edit of the rule, so the code owner sees it.
+- `nami_cfg_test_in_body`: `cfg!(test)` or a `#[cfg(test)]` statement inside the body of a
+  function that is not a test, so that code behaves differently under test;
+- `nami_constant_eq`: a hand-written `PartialEq::eq` (or `PartialOrd`) whose body returns a
+  constant.
+
+Both are declared at `Deny`, and as for `same-type-params`, an xtask test checks that.
+
+### escape-and-float-bans
+
+Two parts, both bans in `clippy.toml` with planted violations.
+
+#### Escape hatches
+
+- `clippy.toml`, everywhere: `std::process::exit`, `std::process::abort`, `std::mem::forget`,
+  `std::boxed::Box::leak` and `std::thread::spawn`, each with a reason that names what to do
+  instead.
+- Tidy, nami crates only: the types `Rc`, `Arc`, `Cell`, `RefCell` and `Mutex`. `PATH_BANS`
+  matches only the leading path segment, so add a third declarative table that matches an
+  identifier anywhere in a path or type, with the same row shape. `macro_rules!` is a new row
+  in `MACRO_BANS`, allowed outside `crates/` only.
+- `Cell` is allowed in `crates/alloc-guard`, whose counter is a thread-local `Cell` (ADR-0033,
+  point 5). Nothing else in the nami crates uses these types today.
+- Add the new table to the ratchet's `TABLES` (`xtask/src/ratchet/dialect.rs`), so that the
+  ratchet proves its rows only tighten, as it does for the other ban tables.
+
+Tooling keeps `RefCell` in its test doubles; that is why the type bans are scoped.
+
+#### Float selection
+
+Ban `f64::min`, `f64::max`, `f64::clamp`, `f64::minimum`, `f64::maximum` and `f64::is_nan` in
+`clippy.toml` (ADR-0033, point 5). Add `kernels::math::min` and `kernels::math::max`, which
+assert finite arguments and return the first argument when the two compare equal, so that the
+sign of a zero result is fixed. Document that in their doc comments, with a test for `+0.0` and
+`-0.0`. Fix any firings, and point the "no silent floors" rule in `TIGER_STYLE.md` at the
+wrappers.
+
+Out of scope: `f32`, which nami does not use; if it appears, the same bans apply.
+
+### file-tree-rules
+
+Workspace rules that read the whole file list, so they live in tidy's core (`workspace.rs`) and
+wait for the owner.
+
+#### Repository hygiene
+
+Rules ported from TigerBeetle's `tidy.zig`, which read file modes, sizes and contents:
+
+- `file-kind`: every tracked file has an extension on an allow-list, or a name on a list
+  (`justfile`, `LICENSE`, `CODEOWNERS`);
+- `executable`: only files on a list have the executable bit;
+- `text-bytes`: no tab, no carriage return and no trailing whitespace in a text file, and a
+  final newline;
+- `file-size`: no tracked file over 256 KiB, unless listed.
+
+#### Orphan modules
+
+Tidy rule `orphan-module`: every `.rs` file under `crates/`, `xtask/` and `lints/` is reached
+from a crate root through `mod` items, or is itself a root that Cargo finds (`src/main.rs`,
+`src/bin/`, `tests/`, `benches/`, `examples/`, `build.rs`), or is a fixture. Rust silently
+ignores any other file, so its tests never run and its code is never checked.
+
+### citations-exist
+
+Two rules that check that what a file cites exists. Agents invent citations, and this codebase
+cites constantly.
+
+#### Cross-references
+
+Tidy rule `cross-ref`: every reference in a Rust comment, a Markdown file or an error-message
+string names something that exists:
+
+- `ADR-NNNN` or `ADR-YYYYMMDD-HHMM`: a file in `docs/design/` or `docs/decisions/` (tidy's
+  `adr-reference` checks this one already, in every file, ADR-20261128-1856);
+- a repository path in backticks or a link: an existing file or directory;
+- `TIGER_STYLE.md, <Section>`: a heading of the style guide;
+- `error[<id>]` and `tidy rule <id>`: a registered rule;
+- `cargo xtask <command>`: a command that `xtask/src/main.rs` dispatches.
+
+References inside `docs/research/` and to other repositories are exempt.
+
+#### Expect reasons
+
+Tidy rule `expect-cites-record`, in its existing walk over `#[expect]`: a `reason` contains an
+ADR ID (`ADR-NNNN` or `ADR-YYYYMMDD-HHMM`) or `#<n>`, and the ADR exists (ADR-0033, point 9). Fix
+the existing attributes.
 
 ### test-integrity
+
+Two parts: the check that guards the tests, then the one sentence that every gate failure ends
+with, `test-integrity`'s own included.
+
+#### Test integrity
 
 `cargo xtask test-integrity --base <ref>` (ADR-0033, point 7). It reads the test items of the
 base and of the head with `syn` and fails if the head:
@@ -441,7 +459,7 @@ This task creates `xtask/tests/workflows.rs`: tests that read `.github/workflows
 a job runs a command, so that CI tasks have acceptance tests that CI can run. Its first test
 checks that the CI gate runs `cargo xtask test-integrity`.
 
-### way-out-messages
+#### Way-out messages
 
 The stop hook, tidy's summary line, `just check` and `cargo xtask test-integrity` end every
 failure with one sentence, defined once in `xtask` (ADR-0033, point 8): "If the check, the test
@@ -450,11 +468,6 @@ or the reference is wrong, do not work around it: stop, and file it with `cargo 
 
 Out of scope: the stop hook's number of retries. ImpossibleBench suggests fewer, but that is a
 decision for after the sentence has been measured.
-
-### expect-cites-record
-
-Tidy, in its existing walk over `#[expect]`: a `reason` contains an ADR ID (`ADR-NNNN` or
-`ADR-YYYYMMDD-HHMM`) or `#<n>`, and the ADR exists (ADR-0033, point 9). Fix the existing attributes.
 
 ### mutants-required
 
@@ -465,52 +478,14 @@ the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutant
 in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
 it there, out of `ci.yml`. A required check that fails in the merge queue needs an issue, so
 `cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and
-ADR-0023's vocabulary of job and step names must include its names. If it does not fit, make it fit first: narrow `--in-diff` to the
-crates in `crates/` and `xtask/src/tidy`, or shard it.
-
-### same-type-params
-
-Dylint lint `nami_same_type_params`: a function in a nami crate with two adjacent parameters of
-the same scalar type (`f64`, an integer type, `bool`) or the same newtype is reported
-(`TIGER_STYLE.md`, Naming, "make arguments impossible to mix up"). Slices are out of scope: the
-kernels take several `&[f64]` of different lengths, which their assertions check. With that
-scope, it fires nowhere today.
-
-A symmetric function such as `minmod(a, b)` opts out with a `# Symmetric` section in its doc
-comment, which says why swapping the arguments gives the same result. An `#[expect]` would use up
-the human-owned budget and need a record to cite (`expect-cites-record`).
-
-Declare it at `Deny`, so that the PR is additive. Its acceptance tests are the UI test and an
-xtask test that it is declared at `Deny`, a test that cannot pass before the lint exists.
-`retag-style-guide` tags the rule.
-
-### test-cheat-lints
-
-Two dylint lints against known ways of passing a test without doing the work:
-
-- `nami_cfg_test_in_body`: `cfg!(test)` or a `#[cfg(test)]` statement inside the body of a
-  function that is not a test, so that code behaves differently under test;
-- `nami_constant_eq`: a hand-written `PartialEq::eq` (or `PartialOrd`) whose body returns a
-  constant.
-
-Both are declared at `Deny`, and as for `same-type-params`, an xtask test checks that.
-
-### rustdoc-gate
-
-`just check` runs `cargo doc --workspace --no-deps --document-private-items` with
-`RUSTDOCFLAGS="-D warnings"`. The workspace lint table gains `rustdoc::missing_crate_level_docs`,
-`rustdoc::unescaped_backticks` and `rustdoc::private_doc_tests`. `crate-header` adds
-`#![doc(test(attr(deny(warnings))))]` to every nami crate's header, so that a doctest that
-compiles with warnings fails. Fix the firings.
-
-### bare-metal-build
-
-CI builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`. A dependency or
-a `cfg` that pulls in `std` then fails the build, whatever the `no_std` attribute says. Add the
-target to `rust-toolchain.toml`, a step to the CI gate and a `just` recipe that runs the same
-build.
+ADR-0023's vocabulary of job and step names must include its names. If it does not fit, make it
+fit first: narrow `--in-diff` to the crates in `crates/` and `xtask/src/tidy`, or shard it.
 
 ### miri
+
+Two CI checks of `base`, `kernels` and `alloc-guard` beyond the stable host build.
+
+#### Miri
 
 A post-merge job runs the tests of `base`, `kernels` and `alloc-guard` under Miri on the pinned
 nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` (ADR-0014). Tests
@@ -518,6 +493,77 @@ that Miri cannot run (time limits, I/O) are skipped with `cfg_attr(miri, ignore)
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
+
+#### Bare-metal build
+
+CI builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`. A dependency or
+a `cfg` that pulls in `std` then fails the build, whatever the `no_std` attribute says. Add the
+target to `rust-toolchain.toml`, a step to the CI gate and a `just` recipe that runs the same
+build.
+
+### rustdoc-gate
+
+Two parts: the crate headers and the rule that checks them, then rustdoc with warnings denied,
+which adds the doctest attribute to those headers.
+
+#### Crate headers
+
+Tidy rule `crate-header` (ADR-0033, point 1). Every nami crate root (`crates/*/src/lib.rs`, and
+`main.rs` where there is one) starts with the inner attributes fixed for its kind, in a fixed
+order, after the crate doc comment:
+
+- `base`, `kernels`: `#![cfg_attr(not(test), no_std)]`, then the nami-only lints;
+- every other nami crate, `alloc-guard` included: the nami-only lints. `GlobalAlloc` and
+  `Layout` come from `core::alloc`; `std::alloc::System` has no `core` counterpart, so the lint
+  does not report it.
+
+The nami-only lints are `#![warn(clippy::print_stdout, clippy::print_stderr,
+clippy::std_instead_of_core, clippy::std_instead_of_alloc)]`. `extern crate alloc` anywhere in
+`base` or `kernels` is a finding. Write the headers inside the rule's function, not as a new
+constant. Fix the 4 `std_instead_of_core` firings in `alloc-guard`.
+
+`TIGER_STYLE.md`'s `no_std` rule rests on `[compiler]` alone today, although nothing stops an
+agent deleting the attribute. `retag-style-guide` adds this rule's tag.
+
+#### Rustdoc
+
+`just check` runs `cargo doc --workspace --no-deps --document-private-items` with
+`RUSTDOCFLAGS="-D warnings"`. The workspace lint table gains `rustdoc::missing_crate_level_docs`,
+`rustdoc::unescaped_backticks` and `rustdoc::private_doc_tests`. Every nami crate's header gains
+`#![doc(test(attr(deny(warnings))))]`, which `crate-header` requires, so that a doctest that
+compiles with warnings fails. Fix the firings.
+
+### markdown-title
+
+Tidy rule `markdown-title`, in `docs.rs`: a Markdown document has exactly one H1, on its first
+line. Lines inside fenced code blocks are not headings. Fixtures that are Markdown carry their
+`<!-- path: .. -->` line first, so the rule reads the H1 after it.
+
+It applies to the Markdown files under `docs/` and at the root, but not to:
+
+- files that start with YAML frontmatter (the agents and skills under `.claude/`);
+- GitHub templates under `.github/`;
+- `CLAUDE.md`, which only includes `AGENTS.md`.
+
+With code blocks skipped, it fires nowhere today.
+
+### retag-style-guide
+
+One PR to the core: tag in `docs/TIGER_STYLE.md` every rule of this plan that a tidy rule or a
+dylint lint now checks and that its task did not tag (`crate-header`, `qualifier-last`,
+`abbreviation`, `callbacks-last`, `kernel-shape`, `assertion-shape`, `float-literal-form`,
+`target-cfg`, `comment-sentence`, `markdown-title`, `nami_same_type_params`,
+`nami_cfg_test_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
+whole rule. Add a style-guide test that names each of these rules and requires its tag. If #77
+has moved the tags into the registry by then, tag the rows there instead, and the PR may merge
+on the ratchet.
+
+### review-tag-ratchet
+
+Tidy rule `review-ratchet`: the number of `[review]` tags in `docs/TIGER_STYLE.md` is at most the
+number written in the rule's function, after `retag-style-guide` has lowered it. A PR that
+mechanises a rule lowers the number. A PR that adds a review-only rule has to raise it, which is
+an edit of the rule, so the code owner sees it.
 
 ### determinism-matrix
 
