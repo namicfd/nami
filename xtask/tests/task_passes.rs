@@ -199,6 +199,43 @@ fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
 }
 
+// Goal: removing or renaming a task that passes is a reopening too, refused from any branch;
+// moving its plan from `active/` to `completed/` keeps the task, and passes.
+#[test]
+fn check_pr_refuses_removing_or_renaming_a_done_task_but_not_completing_its_plan() {
+    let (root, clone, _) = setup("removed", true);
+    let _cleanup = Cleanup(root);
+    std::fs::write(clone.join(TASKS), tasks_json(true, true)).expect("written");
+    let base = commit(&clone, "b is done too");
+    let tests = FakeTests::default();
+    let refused = |reason: &str| {
+        let output = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "feature"]);
+        assert!(
+            output.contains("error: `a` passes at the base and not after"),
+            "{reason}: {output}"
+        );
+    };
+    let only_b = "{\"tasks\": [{\"id\": \"b\", \"title\": \"Task b\", \"depends_on\": [], \
+                  \"owner_paths\": [\"src/b\"], \"acceptance\": [\"b::works\"], \
+                  \"passes\": true}]}\n";
+    std::fs::write(clone.join(TASKS), only_b).expect("written");
+    let _ = commit(&clone, "Remove a");
+    refused("removed");
+    let renamed = tasks_json(true, true).replacen("true", "false", 1).replace("\"a\"", "\"a2\"");
+    std::fs::write(clone.join(TASKS), renamed).expect("written");
+    let _ = commit(&clone, "Rename a to a2");
+    refused("renamed");
+
+    std::fs::write(clone.join(TASKS), tasks_json(true, true)).expect("written");
+    let _ = commit(&clone, "Undo");
+    std::fs::create_dir_all(clone.join("docs/exec-plans/completed")).expect("writable");
+    let _ = git(&clone, &["mv", "docs/exec-plans/active/p", "docs/exec-plans/completed/p"]);
+    let _ = commit(&clone, "Complete plan p");
+    let moved = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "feature"]);
+    assert_eq!(moved, "ok: ", "completing a plan keeps its tasks");
+    assert!(tests.ran.borrow().is_empty(), "nothing ran");
+}
+
 // Goal: a task's PR cannot pass before the dependencies that the base gives it, not even by
 // dropping them from its own `depends_on`; no test runs then.
 #[test]

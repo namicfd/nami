@@ -47,9 +47,13 @@ a way to set `passes` back to false in a PR.
      judged on its own squashed commit (as ADR-0017, point 4 did).
 
    tidy's `task-graph` rule still holds: no task passes before its dependencies.
-2. **No PR sets `passes` back to false** (#129 refused). `check-pr` refuses a change in which
-   a task that passes at the base still exists and does not pass, from any branch. A task is
-   reopened only in a maintainer's PR merged with the admin bypass.
+2. **No PR sets `passes` back to false** (#129 refused). `check-pr` refuses a change after
+   which a task that passes at the base does not pass, from any branch: set back to false,
+   removed, or renamed. A task is reopened or removed only in a maintainer's PR merged with
+   the admin bypass. Moving a plan from `active/` to `completed/` keeps its tasks, and passes.
+   That removal and renaming count was a supervisor decision of 2026-11-29, under the
+   maintainer's #129 decision that nothing goes from true back to false; the maintainer may
+   overrule it at review.
 3. **A claim is the branch `task/<id>`.** `cargo xtask task claim <id>` builds an empty claim
    commit, `Claim <id>`, whose message records `$NAMI_AGENT_ID` and `$NAMI_SESSION_ID` and a
    nonce, on `HEAD`, and pushes it with a lease that the branch must not exist. Git creates a
@@ -90,6 +94,7 @@ a way to set `passes` back to false in a PR.
   `xtask/tests/task_passes.rs` tests each condition both ways:
   `check_pr_lets_a_task_set_only_its_own_passes`,
   `check_pr_never_sets_passes_back_or_starts_a_task_done`,
+  `check_pr_refuses_removing_or_renaming_a_done_task_but_not_completing_its_plan`,
   `check_pr_judges_each_queue_entry_on_its_own_commit` and
   `check_pr_takes_the_head_from_the_event`.
 - Claims: `xtask/tests/task_claims.rs` against real repositories (exclusive claims, races,
@@ -127,8 +132,6 @@ a way to set `passes` back to false in a PR.
   claim commit `status` names no holder.
 - **The claim commit can be rewritten away,** by a squash before the push for example. The
   branch still holds the claim; only its holder is unknown.
-- **Removing a passing task is no reopening.** `check-pr` judges tasks present on both sides;
-  tidy fails any task that depended on it.
 - **Old claims are not carried over.** A task or issue claimed on the `claims` branch whose
   branch was never pushed shows as ready.
 - **`status` and `ready` read the checkout's plans,** as before: a stale checkout shows stale

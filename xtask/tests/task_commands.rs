@@ -890,7 +890,7 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     std::fs::write(clone.join("outside.rs"), "").expect("outside file is written");
     // Widening its own owner paths does not help a task: the base definition counts, and the
     // edit to tasks.json is itself reported.
-    std::fs::write(&tasks, tasks_json(true).replace("\"src/a\"", "\".\"")).expect("written");
+    std::fs::write(&tasks, tasks_json(true).replace("\"src/a\"", "\"src\"")).expect("written");
     let _ = git(&clone, &["add", "."]);
     let _ = git(&clone, &["commit", "--quiet", "-m", "work on a"]);
     let output = check_pr(&clone, &[&marked, "task/a"]).expect("warnings do not fail");

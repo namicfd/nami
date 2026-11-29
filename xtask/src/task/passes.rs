@@ -241,17 +241,19 @@ pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
     lines
 }
 
-/// Tasks that pass at the base and are still in the plans at the head, but no longer pass.
+/// Tasks that pass at the base and do not pass at the head: set back to false, or gone from the
+/// plans, which a removal or a rename is. Moving a plan from `active/` to `completed/` keeps
+/// its tasks, so it reopens nothing.
 #[must_use]
 pub fn reopened(base: &[Task], head: &[Task]) -> Vec<String> {
-    let head_failing: BTreeSet<&str> =
-        head.iter().filter(|task| !task.passes).map(|task| task.id.as_str()).collect();
+    let head_passing: BTreeSet<&str> =
+        head.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
     let found: Vec<String> = base
         .iter()
-        .filter(|task| task.passes && head_failing.contains(task.id.as_str()))
+        .filter(|task| task.passes && !head_passing.contains(task.id.as_str()))
         .map(|task| task.id.clone())
         .collect();
-    assert!(found.len() <= base.len(), "at most every task is reopened");
+    assert!(found.iter().all(|id| !head_passing.contains(id.as_str())), "none passes at the head");
     found
 }
 
@@ -321,8 +323,9 @@ pub fn check_pr(
         .iter()
         .map(|id| {
             format!(
-                "`{id}` passes at the base and not after this change; no PR sets `passes` back \
-                 to false, and the maintainer reopens a task with the admin bypass"
+                "`{id}` passes at the base and not after this change, which sets it back to \
+                 false, removes it or renames it; no PR does that, and the maintainer reopens or \
+                 removes a done task with the admin bypass"
             )
         })
         .collect();
@@ -456,7 +459,7 @@ mod tests {
         let base = [task("a", true), task("b", false), task("c", true), task("gone", true)];
         let head = [task("a", true), task("b", true), task("c", false), task("new", true)];
         assert_eq!(flips(&base, &head), ["b", "new"]);
-        assert_eq!(reopened(&base, &head), ["c"], "a removed task is no reopening");
+        assert_eq!(reopened(&base, &head), ["c", "gone"], "a removed task is reopened too");
         assert_eq!(flips(&base, &base), Vec::<String>::new());
     }
 
