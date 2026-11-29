@@ -10,10 +10,11 @@
 //!
 //! - a free function, an inherent method, or a trait method whose impl is now known: the search
 //!   continues in that function, with the resolved arguments;
-//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the
-//!   search continues in the trait's own declaration. A default body there is taken to be the
-//!   one that runs, so a default method that calls itself is found; a method without a body
-//!   ends the path;
+//! - a trait method that is still too generic to name an impl: the search continues in the
+//!   trait's own declaration. A default body there is taken to be the one that runs, so a
+//!   default method that calls itself is found; a method without a body ends the path;
+//! - a call through `dyn Trait`: the search continues in the trait's declaration, as above, and
+//!   in the method of every type whose values become `dyn Trait` somewhere in this crate;
 //! - a function of another crate: the path ends.
 //!
 //! So `fn through<P: Probe>(p: &P) { p.value() }` has no cycle on its own, but
@@ -33,7 +34,25 @@
 //!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place
 //!   is mutated);
 //! - a deref that the compiler inserts through `Deref` or `DerefMut`: autoderef of a method
-//!   receiver or a field access, and deref coercion.
+//!   receiver or a field access, and deref coercion;
+//! - a value that the function owns, which it may drop: a binding by value, a parameter, or a
+//!   temporary. Dropping it calls `Drop::drop` of every type of this crate that the value holds:
+//!   its own type, and the types it holds in turn, which are the fields of a type of this crate,
+//!   the type arguments of a type of another crate (as `Vec<T>` and `Box<T>` drop their `T`),
+//!   the elements of tuples, arrays and slices, the captures of closures, and, for a
+//!   `dyn Trait`, every type whose values become `dyn Trait` in this crate.
+//!
+//! A value that is moved away is counted as dropped too. So is a type argument of another
+//! crate's type that the type never drops, such as the `T` of `ManuallyDrop<T>`. The lint does
+//! not track moves, and so over-approximates.
+//!
+//! The types whose values become `dyn Trait` are found at every unsizing coercion in the
+//! crate, written or implicit: `&value as &dyn Trait`, `Box::new(value)` where a
+//! `Box<dyn Trait>` is expected, and the same inside a `static` or a `const`. A `dyn Sub` that
+//! is upcast to a `dyn Super` brings its types along. A type that depends on the generic
+//! parameters of the function that coerces it, as in `fn boxed<T: Trait>(t: T) -> Box<dyn Trait>`,
+//! is not known there, and stands for the self type of every impl of the trait in this crate that
+//! has no generic parameters.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -44,7 +63,8 @@
 //!
 //! The search from one function is bounded in instances and in call depth. A function whose
 //! search hits a bound is reported too, because it was not shown to be free of recursion. That
-//! happens when a callee calls itself with generic arguments that grow with every call.
+//! happens when a callee calls itself with generic arguments that grow with every call. The
+//! types that one dropped value holds are bounded too, for a type that holds ever larger types.
 //!
 //! # Known gaps
 //!
@@ -52,14 +72,17 @@
 //!   crate calls a generic function of another crate, which calls back through a trait impl or
 //!   a closure of this crate, the path ends at the foreign function: its body is not available
 //!   under `cargo check`. Closures still count for the function that defines them.
-//! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
-//!   impls whose values were coerced to `dyn Trait`.
-//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is
-//!   seen only where it is named, so a pointer that is stored (in a struct, a static or a
-//!   table) and called from a function that did not name it closes no cycle. Kernels ban `dyn`
-//!   and function pointers (ADR-0003), but not `impl Fn` parameters.
-//! - `Drop` is not an edge: the compiler inserts drop glue after type checking, where this lint
-//!   does not look.
+//! - A call through a function pointer or an `Fn` bound is not an edge, and neither is a call
+//!   of a `dyn Fn`. A function value is seen only where it is named, so a pointer that is stored
+//!   (in a struct, a static or a table) and called from a function that did not name it closes
+//!   no cycle. Kernels ban `dyn` and function pointers (ADR-0003), but not `impl Fn` parameters.
+//! - A type coerced to `dyn Trait` in a generic function, where it depends on the function's
+//!   parameters, does not stand for the self types of the trait's generic impls: a call through
+//!   `dyn Trait` does not reach `impl<T> Trait for Wrapper<T>` from such a coercion.
+//! - Values coerced to `dyn Trait` in another crate are not seen.
+//! - The drop glue of a type that holds itself, such as `struct Node(Option<Box<Node>>)`,
+//!   recurses as deep as the value is, but it is generated by the compiler and is not reported.
+//!   Only a `Drop::drop` of this crate that reaches itself is.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -71,15 +94,16 @@ use rustc_data_structures::Limit;
 use rustc_data_structures::fx::{FxIndexMap, FxIndexSet};
 use rustc_hir::def::{DefKind, Namespace, Res};
 use rustc_hir::intravisit::{self, Visitor};
-use rustc_hir::{Body, Expr, ExprKind};
+use rustc_hir::{Body, ByRef, Expr, ExprKind, Pat, PatKind};
 use rustc_lint::{LateContext, Lint};
-use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
+use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind, PointerCoercion};
 use rustc_middle::ty::print::{FmtPrinter, Printer};
 use rustc_middle::ty::{
-    EarlyBinder, GenericArgs, GenericArgsRef, Instance, InstanceKind, TyCtxt, TypeckResults,
-    TypingEnv,
+    EarlyBinder, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty, TyCtxt, TyKind,
+    TypeVisitableExt, TypeckResults, TypingEnv,
 };
 use rustc_span::def_id::{DefId, LocalDefId};
+use rustc_span::sym;
 
 /// Upper bound on the instances expanded in the search from one function.
 const INSTANCES_PER_ROOT_MAX: usize = 100_000;
@@ -92,6 +116,14 @@ const CALL_DEPTH_MAX: usize = 500;
 /// Upper bound on the types printed for one function in a message. The rest is elided.
 const TYPES_PER_NAME_MAX: usize = 32;
 
+/// Upper bound on the types that one dropped value holds, itself included. A type can hold ever
+/// larger types, as `struct Tree<T>(Option<Box<Tree<(T, T)>>>)` does.
+const DROPPED_TYPES_MAX: usize = 10_000;
+
+/// Upper bound on the pairs of types compared to find the `dyn` in one unsizing coercion. Each
+/// pair is one pointer or type argument deeper than the pair it came from.
+const UNSIZE_STEPS_MAX: usize = 64;
+
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
 type CallSite<'tcx> = (DefId, GenericArgsRef<'tcx>);
@@ -103,6 +135,28 @@ type CallSites<'tcx> = FxIndexMap<LocalDefId, FxIndexSet<CallSite<'tcx>>>;
 /// A function of this crate and the generic arguments it is called with, written in the generic
 /// parameters of the function the search started from.
 type FunctionInstance<'tcx> = (LocalDefId, GenericArgsRef<'tcx>);
+
+/// Where the values of a `dyn Trait` come from, as one unsizing coercion shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DynSource<'tcx> {
+    /// A value of the type becomes a `dyn` of the trait. The type is written in the generic
+    /// parameters of the function that contains the coercion.
+    Value(DefId, Ty<'tcx>),
+    /// A `dyn` of the first trait becomes a `dyn` of the second, its supertrait.
+    Upcast(DefId, DefId),
+}
+
+/// Everything the search follows, collected once for the crate.
+struct Graph<'tcx> {
+    /// The call sites of every function of the crate that has a body.
+    calls: CallSites<'tcx>,
+    /// The types of the values that each function may drop, written in its generic parameters.
+    drops: FxIndexMap<LocalDefId, FxIndexSet<Ty<'tcx>>>,
+    /// For every trait, the types whose values become a `dyn` of it somewhere in the crate.
+    dyn_values: FxIndexMap<DefId, FxIndexSet<Ty<'tcx>>>,
+    /// `Drop::drop`, if the crate can name it.
+    drop_method: Option<DefId>,
+}
 
 /// How the search first reached an instance.
 #[derive(Clone, Copy)]
@@ -121,15 +175,17 @@ enum Outcome<'tcx> {
     Cycle(Vec<FunctionInstance<'tcx>>),
     /// The search hit `INSTANCES_PER_ROOT_MAX` or `CALL_DEPTH_MAX`, in this function.
     Unbounded(LocalDefId),
+    /// A value of the type, dropped in the function, holds more than `DROPPED_TYPES_MAX` types.
+    UnboundedDrop(LocalDefId, Ty<'tcx>),
 }
 
 /// Reports every function of the crate that can reach itself.
 pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
     let tcx = cx.tcx;
-    let sites = call_sites(tcx);
-    for &root in sites.keys() {
+    let graph = graph(tcx);
+    for &root in graph.calls.keys() {
         let name = tcx.def_path_str(root.to_def_id());
-        let message = match search(tcx, &sites, root) {
+        let message = match search(tcx, &graph, root) {
             Outcome::Acyclic => continue,
             Outcome::Cycle(path) => {
                 let names: Vec<String> =
@@ -144,6 +200,12 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
                  {INSTANCES_PER_ROOT_MAX} function instances, or nest more than {CALL_DEPTH_MAX} \
                  deep. The search stopped in `{}`, which probably calls itself with generic \
                  arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)",
+                tcx.def_path_str(stopped_in.to_def_id())
+            ),
+            Outcome::UnboundedDrop(stopped_in, dropped) => format!(
+                "`{name}` cannot be shown to be free of recursion: `{}` drops a value of type \
+                 `{dropped}`, which holds more than {DROPPED_TYPES_MAX} types, so the `Drop` \
+                 impls it runs are not known. Give the type a bounded nesting (ADR-0006)",
                 tcx.def_path_str(stopped_in.to_def_id())
             ),
         };
@@ -164,50 +226,182 @@ fn instance_name<'tcx>(tcx: TyCtxt<'tcx>, (function, args): FunctionInstance<'tc
     printer.into_buffer()
 }
 
-fn call_sites(tcx: TyCtxt<'_>) -> CallSites<'_> {
-    let mut sites = CallSites::default();
+/// Collects the calls and drops of every function, and the coercions to `dyn` of every body,
+/// including the bodies of statics and constants.
+fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
+    let mut calls = CallSites::default();
+    let mut drops: FxIndexMap<LocalDefId, FxIndexSet<Ty<'_>>> = FxIndexMap::default();
+    let mut sources = FxIndexSet::default();
     for owner in tcx.hir_body_owners() {
+        let root = tcx.typeck_root_def_id_local(owner);
+        let mut collector = CallCollector {
+            tcx,
+            typeck: tcx.typeck(owner),
+            typing_env: TypingEnv::post_analysis(tcx, root),
+            sites: FxIndexSet::default(),
+            drops: FxIndexSet::default(),
+            sources: FxIndexSet::default(),
+        };
+        collector.visit_body(tcx.hir_body_owned_by(owner));
+        sources.extend(collector.sources);
         if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) {
             continue;
         }
-        let root = tcx.typeck_root_def_id_local(owner);
-        let mut collector =
-            CallCollector { tcx, typeck: tcx.typeck(owner), sites: FxIndexSet::default() };
-        collector.visit_body(tcx.hir_body_owned_by(owner));
-        sites.entry(root).or_default().extend(collector.sites);
+        calls.entry(root).or_default().extend(collector.sites);
+        drops.entry(root).or_default().extend(collector.drops);
     }
-    sites
+    assert_eq!(calls.len(), drops.len(), "every function has its calls and its drops");
+    let drop_method = tcx.lang_items().drop_trait().and_then(|drop_trait| {
+        let methods = tcx.associated_item_def_ids(drop_trait).iter().copied();
+        methods.into_iter().find(|&method| tcx.item_name(method) == sym::drop)
+    });
+    Graph { calls, drops, dyn_values: dyn_values(tcx, &sources), drop_method }
+}
+
+/// For every trait, the types whose values become a `dyn` of it: those coerced to it, the self
+/// types of its impls without generic parameters if a coerced type was generic, and those of
+/// every trait whose `dyn` is upcast to it.
+fn dyn_values<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    sources: &FxIndexSet<DynSource<'tcx>>,
+) -> FxIndexMap<DefId, FxIndexSet<Ty<'tcx>>> {
+    let mut values: FxIndexMap<DefId, FxIndexSet<Ty<'tcx>>> = FxIndexMap::default();
+    let mut generic: FxIndexSet<DefId> = FxIndexSet::default();
+    let mut upcasts: Vec<(DefId, DefId)> = Vec::new();
+    for &source in sources {
+        match source {
+            DynSource::Value(trait_id, value) if value.has_param() => {
+                let _newly_added = generic.insert(trait_id);
+            }
+            DynSource::Value(trait_id, value) => {
+                let _newly_added = values.entry(trait_id).or_default().insert(value);
+            }
+            DynSource::Upcast(sub, sup) => upcasts.push((sub, sup)),
+        }
+    }
+    for trait_id in generic {
+        let impls = tcx.all_impls(trait_id).filter(|&impl_id| {
+            impl_id.is_local() && !tcx.generics_of(impl_id).requires_monomorphization(tcx)
+        });
+        let self_types: Vec<Ty<'tcx>> = impls
+            .map(|impl_id| tcx.type_of(impl_id).instantiate_identity().skip_normalization())
+            .map(|self_type| tcx.erase_and_anonymize_regions(self_type))
+            .collect();
+        values.entry(trait_id).or_default().extend(self_types);
+    }
+    // Each round carries the types one upcast further. A chain has at most one upcast per
+    // source, so the last round finds nothing new.
+    for _ in 0..=upcasts.len() {
+        let mut grown = false;
+        for &(sub, sup) in &upcasts {
+            let carried: Vec<Ty<'tcx>> = values.get(&sub).into_iter().flatten().copied().collect();
+            let target = values.entry(sup).or_default();
+            for value in carried {
+                grown |= target.insert(value);
+            }
+        }
+        if !grown {
+            return values;
+        }
+    }
+    unreachable!("upcasts carry types along chains of at most {} upcasts", upcasts.len());
 }
 
 struct CallCollector<'tcx> {
     tcx: TyCtxt<'tcx>,
     typeck: &'tcx TypeckResults<'tcx>,
+    /// The typing environment of the function that the body belongs to.
+    typing_env: TypingEnv<'tcx>,
     sites: FxIndexSet<CallSite<'tcx>>,
+    /// The types of the values that the body may drop.
+    drops: FxIndexSet<Ty<'tcx>>,
+    sources: FxIndexSet<DynSource<'tcx>>,
 }
 
 impl<'tcx> CallCollector<'tcx> {
-    /// Adds a call to `Deref::deref` or `DerefMut::deref_mut` for every overloaded deref that
-    /// the compiler inserts around `expression`: autoderef of a method receiver or a field
-    /// access, and deref coercion. Each step derefs the type that the step before produced.
-    fn add_overloaded_derefs(&mut self, expression: &Expr<'tcx>) {
+    /// Adds what the adjustments that the compiler inserts around `expression` do. A deref
+    /// through `Deref` or `DerefMut` (autoderef of a method receiver or a field access, and deref
+    /// coercion) is a call to `deref` or `deref_mut`. An unsizing coercion may make a value into
+    /// a `dyn`. Each step adjusts the type that the step before produced.
+    fn add_adjustments(&mut self, expression: &Expr<'tcx>) {
         let adjustments = self.typeck.expr_adjustments(expression);
         if adjustments.is_empty() {
             return;
         }
         let mut source = self.typeck.expr_ty(expression);
         for adjustment in adjustments {
-            if let Adjust::Deref(DerefAdjustKind::Overloaded(deref)) = adjustment.kind {
-                let method = deref.method_call(self.tcx);
-                // `add_call` drops a call whose arguments are incomplete, which is right only
-                // for desugared calls. These arguments are built here, so they must be complete.
-                assert_eq!(
-                    self.tcx.generics_of(method).count(),
-                    1,
-                    "`deref` and `deref_mut` have `Self` as their only generic parameter"
-                );
-                self.add_call(method, self.tcx.mk_args(&[source.into()]));
+            match adjustment.kind {
+                Adjust::Deref(DerefAdjustKind::Overloaded(deref)) => {
+                    let method = deref.method_call(self.tcx);
+                    // `add_call` drops a call whose arguments are incomplete, which is right
+                    // only for desugared calls. These arguments are built here, so they must be
+                    // complete.
+                    assert_eq!(
+                        self.tcx.generics_of(method).count(),
+                        1,
+                        "`deref` and `deref_mut` have `Self` as their only generic parameter"
+                    );
+                    self.add_call(method, self.tcx.mk_args(&[source.into()]));
+                }
+                Adjust::Pointer(PointerCoercion::Unsize) => {
+                    self.add_unsizing(source, adjustment.target);
+                }
+                _ => {}
             }
             source = adjustment.target;
+        }
+    }
+
+    /// Finds the `dyn` that an unsizing coercion from `source` to `target` creates, by walking
+    /// both types in step through pointers and the type arguments of the same type: `&S` to
+    /// `&dyn T`, `Box<S>` to `Box<dyn T>`, or `Rc<RefCell<S>>` to `Rc<RefCell<dyn T>>`.
+    fn add_unsizing(&mut self, source: Ty<'tcx>, target: Ty<'tcx>) {
+        let mut pending = vec![(source, target)];
+        for _ in 0..UNSIZE_STEPS_MAX {
+            let Some((from, to)) = pending.pop() else {
+                return;
+            };
+            match (from.kind(), to.kind()) {
+                _ if from == to => {}
+                (TyKind::Dynamic(from_bounds, _), TyKind::Dynamic(to_bounds, _)) => {
+                    if let (Some(sub), Some(sup)) =
+                        (from_bounds.principal_def_id(), to_bounds.principal_def_id())
+                        && sub != sup
+                    {
+                        let _newly_added = self.sources.insert(DynSource::Upcast(sub, sup));
+                    }
+                }
+                (_, TyKind::Dynamic(bounds, _)) => {
+                    if let Some(trait_id) = bounds.principal_def_id() {
+                        let value = self.tcx.erase_and_anonymize_regions(from);
+                        let _newly_added = self.sources.insert(DynSource::Value(trait_id, value));
+                    }
+                }
+                (TyKind::Adt(from_adt, from_args), TyKind::Adt(to_adt, to_args))
+                    if from_adt.did() == to_adt.did() =>
+                {
+                    pending.extend(from_args.types().zip(to_args.types()));
+                }
+                _ => {
+                    if let (Some(from_pointee), Some(to_pointee)) =
+                        (from.builtin_deref(true), to.builtin_deref(true))
+                    {
+                        pending.push((from_pointee, to_pointee));
+                    }
+                }
+            }
+        }
+        assert!(
+            pending.is_empty(),
+            "an unsizing coercion nests fewer than {UNSIZE_STEPS_MAX} pointers and type arguments"
+        );
+    }
+
+    /// Adds a value of type `value` that the body owns, if dropping it can run any code.
+    fn add_drop(&mut self, value: Ty<'tcx>) {
+        let value = self.tcx.erase_and_anonymize_regions(value);
+        if value.needs_drop(self.tcx, self.typing_env) {
+            let _newly_added = self.drops.insert(value);
         }
     }
 
@@ -228,7 +422,12 @@ impl<'tcx> CallCollector<'tcx> {
 
 impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
     fn visit_expr(&mut self, expression: &'tcx Expr<'tcx>) {
-        self.add_overloaded_derefs(expression);
+        self.add_adjustments(expression);
+        // A value expression makes a temporary or moves a value, which may be dropped here. A
+        // place expression (a local, a field, an index or a deref) names a value held elsewhere.
+        if !expression.is_syntactic_place_expr() {
+            self.add_drop(self.typeck.expr_ty(expression));
+        }
         match expression.kind {
             // A path to a function, called or not: `f(x)`, `T::f(x)`, and `apply(f, x)`.
             ExprKind::Path(ref path) => {
@@ -256,6 +455,18 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
         intravisit::walk_expr(self, expression);
     }
 
+    /// A binding by value owns its value, which is dropped at the end of its scope unless it is
+    /// moved. A parameter is a binding too. A binding by reference owns nothing.
+    fn visit_pat(&mut self, pattern: &'tcx Pat<'tcx>) {
+        if let PatKind::Binding(..) = pattern.kind
+            && let Some(mode) = self.typeck.pat_binding_modes().get(pattern.hir_id)
+            && mode.0 == ByRef::No
+        {
+            self.add_drop(self.typeck.node_type(pattern.hir_id));
+        }
+        intravisit::walk_pat(self, pattern);
+    }
+
     fn visit_body(&mut self, body: &Body<'tcx>) {
         intravisit::walk_body(self, body);
     }
@@ -263,12 +474,13 @@ impl<'tcx> Visitor<'tcx> for CallCollector<'tcx> {
 
 /// Breadth-first search over the instances that `root` can reach, starting from `root` with its
 /// own generic parameters, until one of them is `root` again with any arguments.
-fn search<'tcx>(tcx: TyCtxt<'tcx>, sites: &CallSites<'tcx>, root: LocalDefId) -> Outcome<'tcx> {
+fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Outcome<'tcx> {
     let typing_env = TypingEnv::post_analysis(tcx, root);
     let own = tcx.erase_and_anonymize_regions(GenericArgs::identity_for_item(tcx, root));
     // Every instance reached so far, in the order reached, which is also the order of depth.
     let mut reached: FxIndexMap<FunctionInstance<'tcx>, Reach> = FxIndexMap::default();
     reached.insert((root, own), Reach { caller: 0, depth: 0 });
+    let mut callees = Vec::new();
     for index in 0..=INSTANCES_PER_ROOT_MAX {
         let Some((&(function, args), &Reach { depth, .. })) = reached.get_index(index) else {
             return Outcome::Acyclic;
@@ -276,10 +488,13 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, sites: &CallSites<'tcx>, root: LocalDefId) ->
         if index == INSTANCES_PER_ROOT_MAX || depth == CALL_DEPTH_MAX {
             return Outcome::Unbounded(function);
         }
-        for &site in sites.get(&function).into_iter().flatten() {
-            let Some(callee) = callee_instance(tcx, typing_env, args, site) else {
-                continue;
-            };
+        callees.clear();
+        if let Err(dropped) =
+            instance_callees(tcx, graph, typing_env, (function, args), &mut callees)
+        {
+            return Outcome::UnboundedDrop(function, dropped);
+        }
+        for &callee in &callees {
             if callee.0 == root {
                 return Outcome::Cycle(cycle_path(&reached, index, callee));
             }
@@ -289,32 +504,156 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, sites: &CallSites<'tcx>, root: LocalDefId) ->
     unreachable!("the search returns at the latest when it reaches the instance bound");
 }
 
-/// The instance that a call site reaches when the function around it is instantiated with
-/// `caller_args`, or `None` if the callee has no body in this crate.
-fn callee_instance<'tcx>(
+/// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
+/// drops after them. Returns the type of a dropped value that holds too many types to search.
+fn instance_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
+    graph: &Graph<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    (function, args): FunctionInstance<'tcx>,
+    callees: &mut Vec<FunctionInstance<'tcx>>,
+) -> Result<(), Ty<'tcx>> {
+    for &site in graph.calls.get(&function).into_iter().flatten() {
+        call_callees(tcx, graph, typing_env, args, site, callees);
+    }
+    for &dropped in graph.drops.get(&function).into_iter().flatten() {
+        let dropped = EarlyBinder::bind(tcx, dropped);
+        let instantiated = tcx
+            .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
+            .unwrap_or_else(|_| dropped.instantiate(tcx, args).skip_normalization());
+        drop_callees(tcx, graph, typing_env, instantiated, callees)?;
+    }
+    Ok(())
+}
+
+/// Adds to `callees` the instance that a call site reaches when the function around it is
+/// instantiated with `caller_args`, unless the callee has no body in this crate. A call through
+/// `dyn` reaches the trait's method and the method of every type that becomes that `dyn`.
+fn call_callees<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    graph: &Graph<'tcx>,
     typing_env: TypingEnv<'tcx>,
     caller_args: GenericArgsRef<'tcx>,
     (declared, call_args): CallSite<'tcx>,
-) -> Option<FunctionInstance<'tcx>> {
+    callees: &mut Vec<FunctionInstance<'tcx>>,
+) {
     let call_args = EarlyBinder::bind(tcx, call_args);
     let normalized =
         tcx.try_instantiate_and_normalize_erasing_regions(caller_args, typing_env, call_args);
     let (callee, args) = match normalized {
         Ok(args) => match Instance::try_resolve(tcx, typing_env, declared, args) {
-            // A function with a body, or a call through `dyn`, which names the trait's method.
-            Ok(Some(Instance {
-                def: InstanceKind::Item(callee) | InstanceKind::Virtual(callee, _),
-                args,
-            })) => (callee, args),
+            // A function with a body.
+            Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => (callee, args),
+            // A call through `dyn`, which names the trait's method.
+            Ok(Some(Instance { def: InstanceKind::Virtual(callee, _), args })) => {
+                callees.extend(local_instance(tcx, callee, args));
+                virtual_callees(tcx, graph, typing_env, callee, args, callees);
+                return;
+            }
             // An intrinsic or a compiler-generated shim: no body in this crate.
-            Ok(Some(_)) => return None,
+            Ok(Some(_)) => return,
             // Too generic to name an impl: the trait's own declaration stands in.
             Ok(None) | Err(_) => (declared, args),
         },
         // Resolving needs normalized arguments, so the declared callee stands in.
         Err(_) => (declared, call_args.instantiate(tcx, caller_args).skip_normalization()),
     };
+    callees.extend(local_instance(tcx, callee, args));
+}
+
+/// Adds to `callees` the impls of `method` that a call through `dyn` can run: `args` names the
+/// `dyn` as `Self`, and each type whose values become that `dyn` takes its place.
+fn virtual_callees<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    graph: &Graph<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    method: DefId,
+    args: GenericArgsRef<'tcx>,
+    callees: &mut Vec<FunctionInstance<'tcx>>,
+) {
+    let TyKind::Dynamic(bounds, _) = args.type_at(0).kind() else {
+        unreachable!("a call through `dyn` has a `dyn` as `Self`");
+    };
+    let Some(principal) = bounds.principal_def_id() else {
+        return;
+    };
+    for &value in graph.dyn_values.get(&principal).into_iter().flatten() {
+        let value_args =
+            tcx.mk_args_from_iter(std::iter::once(value.into()).chain(args.iter().skip(1)));
+        if let Ok(Some(Instance { def: InstanceKind::Item(callee), args })) =
+            Instance::try_resolve(tcx, typing_env, method, value_args)
+        {
+            callees.extend(local_instance(tcx, callee, args));
+        }
+    }
+}
+
+/// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
+/// `dropped` runs. Returns `dropped` if it holds more than `DROPPED_TYPES_MAX` types.
+fn drop_callees<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    graph: &Graph<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    dropped: Ty<'tcx>,
+    callees: &mut Vec<FunctionInstance<'tcx>>,
+) -> Result<(), Ty<'tcx>> {
+    // Every type that the value holds, in the order found. It is also the work list.
+    let mut held: FxIndexSet<Ty<'tcx>> = FxIndexSet::default();
+    let _newly_added = held.insert(dropped);
+    for index in 0..=DROPPED_TYPES_MAX {
+        let Some(&value) = held.get_index(index) else {
+            return Ok(());
+        };
+        if index == DROPPED_TYPES_MAX {
+            return Err(dropped);
+        }
+        match *value.kind() {
+            TyKind::Adt(adt, adt_args) if adt.did().is_local() => {
+                if adt.destructor(tcx).is_some()
+                    && let Some(drop_method) = graph.drop_method
+                    && let Ok(Some(Instance { def: InstanceKind::Item(callee), args })) =
+                        Instance::try_resolve(
+                            tcx,
+                            typing_env,
+                            drop_method,
+                            tcx.mk_args(&[value.into()]),
+                        )
+                {
+                    callees.extend(local_instance(tcx, callee, args));
+                }
+                for field in adt.all_fields() {
+                    let field_type = field.ty(tcx, adt_args);
+                    let normalized = tcx
+                        .try_normalize_erasing_regions(typing_env, field_type)
+                        .unwrap_or_else(|_| field_type.skip_normalization());
+                    let _newly_added = held.insert(normalized);
+                }
+            }
+            // A type of another crate: its type arguments are taken to be dropped with it.
+            TyKind::Adt(_, adt_args) => held.extend(adt_args.types()),
+            TyKind::Tuple(elements) => held.extend(elements),
+            TyKind::Array(element, _) | TyKind::Slice(element) => {
+                let _newly_added = held.insert(element);
+            }
+            TyKind::Closure(_, closure_args) => held.extend(closure_args.as_closure().upvar_tys()),
+            TyKind::Dynamic(bounds, _) => {
+                if let Some(principal) = bounds.principal_def_id() {
+                    held.extend(graph.dyn_values.get(&principal).into_iter().flatten().copied());
+                }
+            }
+            _ => {}
+        }
+    }
+    unreachable!("the walk returns at the latest when it reaches the type bound");
+}
+
+/// The instance of the function of this crate whose body contains `callee`, with `args` cut to
+/// that function's own generic parameters, or `None` if `callee` is of another crate.
+fn local_instance<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    callee: DefId,
+    args: GenericArgsRef<'tcx>,
+) -> Option<FunctionInstance<'tcx>> {
     let root = tcx.typeck_root_def_id(callee).as_local()?;
     let generics = tcx.generics_of(root);
     assert!(args.len() >= generics.count(), "an instance has an argument for every parameter");
