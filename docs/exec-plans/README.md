@@ -150,6 +150,8 @@ A task's own PR sets its `passes` from `false` to `true`, in the same PR as the 
 - **The task existed before.** A task that is new in the change starts with `passes` false.
 - **Never back to `false`.** No change sets a passing task's `passes` back to `false`, from any branch. The maintainer reopens a task in a PR merged with the admin bypass.
 
+`check-pr` also warns, without failing, when a change drops a dependency on a task that does not pass: a later flip is judged on the new plan.
+
 tidy's `task-graph` rule adds that no task passes before its dependencies. So a stacked task's PR can set its `passes` only once the PR below it has merged.
 
 An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture`, or `<crate>::<test file>::<test>` for a file under `tests/`, such as `xtask::task_passes::check_pr_lets_a_task_set_only_its_own_passes`. `<crate>` is the package name with `-` written `_`. `cargo nextest list` shows each test's binary and name.
