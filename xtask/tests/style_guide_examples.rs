@@ -11,7 +11,9 @@
 //!   at `<path>`. That file passes the gate as part of the tree;
 //! - `rust fragment`: a piece that cannot stand alone, such as a lone expression. It is skipped.
 //!
-//! A planted canary module proves that the diagnostics are read: it must report `missing_docs`.
+//! A planted canary module proves that the output of both tools is read: clippy must report
+//! `missing_docs` in it, and rustfmt that it is not formatted. Tidy's part is proved by a test on
+//! a planted block. Every problem names the style guide's line.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -31,14 +33,19 @@ const EXCERPT: &str = "excerpt=";
 /// The marker of a block that cannot stand alone.
 const FRAGMENT: &str = "fragment";
 
-/// Where tidy files the complete examples: a nami crate, so that the full style applies.
+/// Where tidy files the complete examples: a nami crate outside `kernels`, so that the full style
+/// applies, but not the rules for kernels only. The scratch crate links `std`.
 const VIRTUAL_SOURCE: &str = "crates/style-guide-examples/src";
 
-/// The planted module, which must fire `missing_docs` and nothing else.
+/// The planted module: clippy must report `missing_docs` in it and nothing else, and rustfmt
+/// must report that it is not formatted.
 const CANARY: &str = "canary";
 
 /// The text of the canary module.
-const CANARY_TEXT: &str = "pub fn undocumented() {}\n";
+const CANARY_TEXT: &str = "pub fn undocumented( ) {}\n";
+
+/// The fewest lines that an excerpt holds, so that a lone `}` cannot pass as a copy.
+const EXCERPT_LINES_MIN: usize = 3;
 
 /// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
 const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
@@ -167,6 +174,12 @@ fn excerpts_must_equal_their_source() {
     block.text = block.text.replacen("assert_eq!", "assert!", 1);
     let drifted = excerpt_problem(&root, &block, "crates/kernels/src/update.rs");
     assert!(drifted.is_some_and(|problem| problem.contains("is not a copy")), "a changed line");
+    let short = Block { text: "}\n\n}\n".to_owned(), ..block_with_info("rust") };
+    let too_short = excerpt_problem(&root, &short, "crates/kernels/src/update.rs");
+    assert!(
+        too_short.is_some_and(|problem| problem.contains("holds 2 lines")),
+        "a lone closing brace"
+    );
     let missing = excerpt_problem(&root, &block, "crates/kernels/src/no_such_file.rs");
     assert!(missing.is_some_and(|problem| problem.contains("cannot read")), "a missing file");
     for unchecked in
@@ -176,6 +189,54 @@ fn excerpts_must_equal_their_source() {
         let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
         assert!(says, "{unchecked} is not a file that the gate checks");
     }
+}
+
+// Goal: tidy's source rules for a nami crate reach the examples, and each problem names the
+// style guide's line: the fence's line plus the line in the block.
+#[test]
+fn tidy_problems_name_the_style_guide_line() {
+    let mut block = block_with_info("rust");
+    let counting = [
+        "/// The number of values.",
+        "pub fn count(values: &[f64]) -> usize {",
+        "    let mut total = 0;",
+        "    for _ in values {",
+        "        total += 1;",
+        "    }",
+        "    total",
+        "}",
+    ];
+    block.text = counting.map(|line| format!("{line}\n")).concat();
+    let problems = tidy_problems(&[&block]);
+    let usize_problem = problems.iter().find(|problem| problem.contains("error[usize]"));
+    let usize_problem =
+        usize_problem.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
+    assert!(usize_problem.starts_with("docs/TIGER_STYLE.md:9: error[usize]: "), "{usize_problem}");
+    let density = "docs/TIGER_STYLE.md: the examples hold 0 assertions in 1 functions";
+    assert!(problems.iter().any(|problem| problem.starts_with(density)), "{problems:?}");
+    let summing = [
+        "/// The sum of a few values.",
+        "pub fn total(values: &[f64]) -> f64 {",
+        "    assert!(!values.is_empty(), \"one value at least\");",
+        "    assert!(values.len() < 8, \"a few values\");",
+        "    let mut total = 0.0;",
+        "    for value in values {",
+        "        total += value;",
+        "    }",
+        "    total",
+        "}",
+    ];
+    block.text = summing.map(|line| format!("{line}\n")).concat();
+    assert_eq!(tidy_problems(&[&block]), Vec::<String>::new(), "a clean block passes");
+}
+
+// Goal: a diagnostic in an example names the style guide's line; one in a file that the
+// harness wrote names that file.
+#[test]
+fn diagnostics_name_their_place() {
+    let block = block_with_info("rust");
+    assert_eq!(place(&[&block], "src/line_7.rs", 3), "docs/TIGER_STYLE.md:10");
+    assert_eq!(place(&[&block], "src/lib.rs", 3), "the scratch crate's src/lib.rs:3");
 }
 
 fn block_with_info(info: &str) -> Block {
@@ -280,7 +341,13 @@ fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
         }
     };
     let wanted: Vec<&str> = block.text.lines().collect();
-    assert!(!wanted.is_empty(), "{place}: an excerpt holds code");
+    let code_lines = wanted.iter().filter(|line| !line.trim().is_empty()).count();
+    if code_lines < EXCERPT_LINES_MIN {
+        return Some(format!(
+            "{place}: this excerpt holds {code_lines} lines of code; copy at least \
+             {EXCERPT_LINES_MIN}, such as a whole item, or show the code as a `rust` example"
+        ));
+    }
     let lines: Vec<&str> = source.lines().collect();
     let is_copy = lines.windows(wanted.len()).any(|window| window == wanted.as_slice());
     (!is_copy).then(|| {
@@ -324,19 +391,59 @@ fn tidy_problems(examples: &[&Block]) -> Vec<String> {
     problems
 }
 
-/// Formats and lints the examples in a scratch crate, and returns what fails. The canary must
-/// fire, so that a change in cargo's output cannot pass every example silently.
+/// Formats and lints the examples in a scratch crate, and returns what fails.
 fn compiler_problems(root: &Path, examples: &[&Block]) -> Vec<String> {
     let scratch = Scratch(root.join("target").join(format!("style-guide-{}", std::process::id())));
     write_crate(root, &scratch.0, examples);
+    let mut problems = format_problems(&scratch.0, examples);
+    problems.extend(clippy_problems(&scratch.0, examples));
+    assert!(scratch.0.join("src/lib.rs").is_file(), "the scratch crate stays until the end");
+    problems
+}
+
+/// Where the line `line` of the scratch crate's file `file` comes from: a line of the style
+/// guide for an example, or the file itself for what the harness wrote.
+fn place(examples: &[&Block], file: &str, line: u32) -> String {
+    let block = examples.iter().find(|block| file == format!("src/{}.rs", module_name(block.line)));
+    block.map_or_else(
+        || format!("the scratch crate's {file}:{line}"),
+        |block| format!("{STYLE_GUIDE}:{}", block.line + line),
+    )
+}
+
+/// What `cargo fmt --check` would change in the examples. The canary is unformatted and must be
+/// reported, so that a change in rustfmt's output cannot pass every example silently.
+fn format_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
+    let format = cargo(directory, &["fmt", "--check"]);
+    let stdout = String::from_utf8(format.stdout).expect("rustfmt writes UTF-8");
+    let prefix = format!("Diff in {}/", directory.display());
+    let mut canary_fired = false;
     let mut problems = Vec::new();
-    let format = cargo(&scratch.0, &["fmt", "--check"]);
-    if !format.status.success() {
-        let diff = String::from_utf8_lossy(&format.stdout);
-        problems.push(format!("{STYLE_GUIDE}: examples are not formatted (`cargo fmt`):\n{diff}"));
+    for chunk in stdout.split(prefix.as_str()).skip(1) {
+        let (heading, hunk) = chunk.split_once('\n').unwrap_or((chunk, ""));
+        let parsed = heading.strip_suffix(':').and_then(|rest| rest.rsplit_once(':'));
+        let (file, line) = parsed.unwrap_or_else(|| panic!("rustfmt's heading `{heading}`"));
+        let line = line.parse().unwrap_or_else(|_| panic!("rustfmt's line number `{line}`"));
+        if file == format!("src/{CANARY}.rs") {
+            canary_fired = true;
+        } else {
+            let place = place(examples, file, line);
+            problems.push(format!(
+                "{place}: not formatted; from this line, rustfmt would change it so (- is the \
+                 block, + what to write):\n{hunk}"
+            ));
+        }
     }
+    assert!(canary_fired, "rustfmt must report the canary; it said: {stdout}");
+    assert!(!format.status.success(), "rustfmt fails on the canary");
+    problems
+}
+
+/// What clippy reports on the examples. The canary must fire `missing_docs` and nothing else,
+/// so that a change in cargo's output cannot pass every example silently.
+fn clippy_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
     let clippy =
-        cargo(&scratch.0, &["clippy", "--locked", "--offline", "--quiet", "--message-format=json"]);
+        cargo(directory, &["clippy", "--locked", "--offline", "--quiet", "--message-format=json"]);
     let stdout = String::from_utf8(clippy.stdout).expect("cargo writes UTF-8 JSON");
     let diagnostics: Vec<Diagnostic> = stdout.lines().filter_map(diagnostic).collect();
     let canary_file = format!("src/{CANARY}.rs");
@@ -348,22 +455,14 @@ fn compiler_problems(root: &Path, examples: &[&Block]) -> Vec<String> {
         String::from_utf8_lossy(&clippy.stderr)
     );
     assert_eq!(canary.count(), 1, "the canary fires `missing_docs` and nothing else");
-    for found in diagnostics.iter().filter(|found| found.file != canary_file) {
-        let block = examples
-            .iter()
-            .find(|block| found.file == format!("src/{}.rs", module_name(block.line)));
-        let place = block.map_or_else(
-            || format!("the scratch crate's {}", found.file),
-            |block| format!("{STYLE_GUIDE}:{}", block.line + found.line),
-        );
-        problems.push(format!("{place}: {}", found.rendered));
-    }
+    let problems: Vec<String> = diagnostics
+        .iter()
+        .filter(|found| found.file != canary_file)
+        .map(|found| format!("{}: {}", place(examples, &found.file, found.line), found.rendered))
+        .collect();
     if problems.is_empty() {
-        assert!(
-            clippy.status.success(),
-            "clippy failed: {}",
-            String::from_utf8_lossy(&clippy.stderr)
-        );
+        let stderr = String::from_utf8_lossy(&clippy.stderr);
+        assert!(clippy.status.success(), "clippy failed: {stderr}");
     }
     problems
 }
