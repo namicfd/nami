@@ -15,7 +15,8 @@
 //!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
-//!   reviewer resolves them, ADR-0022), resolves those that the head fixes, and posts one review
+//!   reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that the head
+//!   fixes, and posts one review
 //!   on `<sha>`: `APPROVE` when nothing blocks and no earlier thread stays open, otherwise
 //!   `COMMENT` with each blocking finding as an inline thread. It posts a `COMMENT` that says
 //!   there is no verdict, and approves nothing, when the review ran over its budget or stopped
@@ -125,14 +126,16 @@ pub fn execute(
             let reviewer = reviewer_login(reviewer)?;
             let (number, head) = (parse_pull(number)?, sha(head)?);
             // The post job judges the PR itself: it never takes another job's word for it.
-            let selection = select(forge, &trust(root)?, number, &head)?;
+            let trust = trust(root)?;
+            let selection = select(forge, &trust, number, &head)?;
             if selection != Selection::Ai {
                 return Ok(format!(
                     "#{number} is not for the model's review: {}",
                     selection.output()
                 ));
             }
-            post(forge, poster, reviewer, number, &head, &findings::read_result(&text))
+            let answer = findings::read_result(&text);
+            post(forge, poster, reviewer, &trust, number, &head, &answer)
         }
         ["approve-passes", "--pr", number, "--head", head] => {
             approve_passes(forge, poster, parse_pull(number)?, &sha(head)?)
@@ -253,7 +256,8 @@ fn context(
 ) -> Result<String, String> {
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
-    let threads = forge.open_threads(number, reviewer)?;
+    let trust = trust(root)?;
+    let threads = unsettled(forge.open_threads(number, reviewer)?, &trust);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
@@ -261,7 +265,7 @@ fn context(
     let agents = agents_json(root)?;
     let written = [
         ("pr.md", describe(number, &pull, &files)),
-        ("threads.md", describe_threads(&threads, &trust(root)?)),
+        ("threads.md", describe_threads(&threads, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
         ("prompt.md", prompt),
@@ -373,11 +377,13 @@ fn definition(text: &str) -> Option<(String, String)> {
     Some((description.trim().to_owned(), prompt.trim_start().to_owned()))
 }
 
-/// Posts the review of `head` that `answer` gives (see the module's docs).
+/// Posts the review of `head` that `answer` gives (see the module's docs); `trust` names the
+/// code owners, whose resolution of a thread stands.
 fn post(
     forge: &dyn Forge,
     poster: &dyn Poster,
     reviewer: &str,
+    trust: &Trust,
     number: u32,
     head: &str,
     answer: &findings::Answer,
@@ -388,7 +394,7 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
-    let threads = forge.open_threads(number, reviewer)?;
+    let threads = unsettled(forge.open_threads(number, reviewer)?, trust);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -430,8 +436,26 @@ fn post(
     Ok(format!("{} on #{number} at {head}: {url}{note}\n", decision.event))
 }
 
+/// The reviewer's `threads` without those that a code owner resolved, which are settled: only
+/// the reviewer and the code owners that `trust` names resolve its threads (ADR-20261129-2029).
+/// `trust` comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner,
+/// and an app (a login with `[bot]`) is never one.
+fn unsettled(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
+    let count = threads.len();
+    let kept: Vec<OpenThread> = threads
+        .into_iter()
+        .filter(|thread| {
+            let by_owner = thread.resolver.as_deref().is_some_and(|login| trust.is_owner(login));
+            !(thread.resolved_by_other && by_owner)
+        })
+        .collect();
+    assert!(kept.len() <= count, "only threads that GitHub sent");
+    kept
+}
+
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
-/// only it resolves its threads (ADR-0022).
+/// only it and the code owners resolve its threads, and [`unsettled`] already dropped the
+/// code owners' (ADR-20261129-2029).
 fn reopened(threads: &[OpenThread]) -> Vec<String> {
     let ids: Vec<String> = threads
         .iter()

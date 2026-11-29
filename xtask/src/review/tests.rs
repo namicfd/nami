@@ -3,7 +3,7 @@
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullFacts, Reply};
 use super::placement::Commentable;
-use super::{Diff, Selection, decide, definition, describe_threads, execute, select};
+use super::{Diff, Selection, decide, definition, describe_threads, execute, select, unsettled};
 use crate::issue::trust::Trust;
 use std::cell::RefCell;
 
@@ -81,6 +81,7 @@ fn thread(id: &str) -> OpenThread {
         replies: vec![],
         more_replies: false,
         resolved_by_other: false,
+        resolver: None,
     }
 }
 
@@ -115,7 +116,7 @@ fn diff(files: &[Commentable]) -> Diff<'_> {
 
 // Goal: a thread that the author resolved still blocks the approval and is opened again; when
 // the head fixes it, it is opened again and resolved by the reviewer, and the review approves
-// (#98's review: only the reviewer resolves its threads).
+// (#98's review: only the reviewer and the code owners resolve its threads, ADR-20261129-2029).
 #[test]
 fn a_thread_resolved_by_the_author_stays_open() {
     let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
@@ -127,6 +128,36 @@ fn a_thread_resolved_by_the_author_stays_open() {
     assert!(kept.resolve.is_empty(), "not fixed, so not resolved");
     let fixed = decide(&findings(vec![], &["T1"]), &open, &diff(&files), HEAD, "1");
     assert_eq!((fixed.event, fixed.reopen.len(), fixed.resolve.len()), ("APPROVE", 1, 1));
+}
+
+// Goal: ADR-20261129-2029: a thread that a code owner resolved is settled: it is neither opened
+// again nor counted as open, whatever case GitHub gives the login in. One that the agents' app,
+// another app (one named like the owner included), a human who is no owner, or a deleted
+// account resolved stays open, and so does one that nobody resolved.
+#[test]
+fn a_thread_resolved_by_a_code_owner_is_settled() {
+    let resolved = |id: &str, by: Option<&str>| {
+        let mut found = thread(id);
+        found.resolved_by_other = true;
+        found.resolver = by.map(str::to_owned);
+        found
+    };
+    let threads = vec![
+        resolved("owner", Some("owner")),
+        resolved("Owner", Some("Owner")),
+        resolved("agent", Some("nami-agent[bot]")),
+        resolved("app", Some("owner[bot]")),
+        resolved("stranger", Some("stranger")),
+        resolved("deleted", None),
+        thread("open"),
+    ];
+    let kept: Vec<String> =
+        unsettled(threads, &owners()).into_iter().map(|found| found.id).collect();
+    assert_eq!(kept, ["agent", "app", "stranger", "deleted", "open"]);
+    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
+    let settled = unsettled(vec![resolved("T1", Some("owner"))], &owners());
+    let approved = decide(&findings(vec![], &[]), &settled, &diff(&files), HEAD, "1");
+    assert_eq!((approved.event, approved.reopen.len()), ("APPROVE", 0), "{approved:?}");
 }
 
 // Goal: the model sees only replies by the agents' app and the code owners: never a
