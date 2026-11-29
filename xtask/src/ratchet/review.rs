@@ -301,14 +301,18 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
                 thread.path
             ));
         } else if let Some(by) = thread.resolved_by.as_ref().filter(|by| {
-            let known = resolvers.author.is_some() && may_be_author(by, resolvers);
-            known && !by.bot && resolvers.owners.is_owner(&by.login)
+            may_be_author(by, resolvers) && !by.bot && resolvers.owners.is_owner(&by.login)
         }) {
+            let why = if resolvers.author.is_some() {
+                "who opened this pull request; an owner's resolution does not count on their own \
+                 pull request, as their approval would not"
+            } else {
+                "but the pull request's author could not be read, so no owner's resolution counts"
+            };
+            let path = &thread.path;
             problems.push(format!(
-                "a review thread on {} was resolved by {by}, a code owner who opened this pull \
-                 request; an owner's resolution does not count on their own pull request, as \
-                 their approval would not (ADR-20261129-2029)",
-                thread.path
+                "a review thread on {path} was resolved by {by}, a code owner {why} \
+                 (ADR-20261129-2029)"
             ));
         } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, resolvers)) {
             problems.push(format!(
@@ -931,7 +935,11 @@ mod tests {
         let verdict = gate(&unread, "b", REVIEWER_APP);
         assert!(verdict.failed.join("; ").contains("GitHub is down"), "{:?}", verdict.failed);
         assert_eq!(verdict.findings.len(), 1, "{verdict:?}");
-        assert!(verdict.findings[0].message.contains("resolved by owner, not by"), "{verdict:?}");
+        let message = &verdict.findings[0].message;
+        assert!(
+            message.contains("by owner, a code owner but the pull request's author could not"),
+            "{verdict:?}"
+        );
     }
 
     // Goal: the gate shows an approval, which an edit to existing rule code needs, only when the

@@ -444,8 +444,7 @@ fn post(
 fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenThread> {
     // An author that GitHub left empty could be anyone, so no owner's resolution counts then.
     let may_be_author = |login: &str| author.is_empty() || login.eq_ignore_ascii_case(author);
-    let count = threads.len();
-    let kept: Vec<OpenThread> = threads
+    threads
         .into_iter()
         .filter(|thread| {
             let settled = thread
@@ -454,9 +453,7 @@ fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenT
                 .is_some_and(|login| trust.is_owner(login) && !may_be_author(login));
             !(thread.resolved_by_other && settled)
         })
-        .collect();
-    assert!(!author.is_empty() || kept.len() == count, "without an author, every thread stays");
-    kept
+        .collect()
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because

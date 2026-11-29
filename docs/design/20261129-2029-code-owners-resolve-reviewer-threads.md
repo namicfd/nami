@@ -64,11 +64,11 @@ pull request.
 
 ## Consequences
 
-- This loosens a safeguard slightly. The safety argument: a code owner's resolution grants no
-  more than their approval would, except when they pushed the head of someone else's pull
-  request (the accepted gap below). That approval already merges protected paths and settles
-  what the ratchet cannot prove. Point 2 keeps the argument true on the owner's own pull
-  request, where GitHub refuses their approval. Agents never act with a human's credentials
+- This loosens a safeguard slightly. The safety argument: only a human whom CODEOWNERS names,
+  and whose approval already merges protected paths, can settle a finding, and only one that
+  the reviewer app raised. Point 2 keeps the author out, as GitHub keeps them from approving
+  their own pull request; the accepted gap below is the one case where an owner whose approval
+  GitHub refuses can still settle a finding. Agents never act with a human's credentials
   (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
   owner. Its own resolution, as `nami-agent[bot]`, still fails. A PR cannot add an owner,
   because the owners are read from the base, by the base's binary: `ratchet` builds the base's
@@ -76,8 +76,11 @@ pull request.
 - Owners are matched by login, as `owner_approved` already matches them. If an owner's account
   is renamed or deleted, a new account can take the old login and would count as that owner.
   Take a renamed or deleted owner out of CODEOWNERS at once.
-- A code owner who resolves a thread takes on the finding. The reviewer app does not check it
-  again.
+- **A resolution holds across later pushes,** an owner's as the reviewer app's own already
+  does; an approval does not, as a push dismisses it. This is acceptable because the reviewer
+  app reviews every new head in full and raises anything new as a new thread, so a resolution
+  settles only the finding it was given on. A code owner who resolves a thread takes on that
+  finding, and the app does not check it again.
 - **Accepted gap: the owner as the last pusher.** "Approve the last push" (ADR-20261129-0635)
   also refuses the approval of a code owner who pushed the head of someone else's pull request.
   Point 2 covers only the author, so that owner's resolution still counts, and the reviewer app
