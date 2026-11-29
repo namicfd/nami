@@ -56,6 +56,9 @@ const ATTRIBUTE_BANS: [&str; 5] = ["expect", "cfg", "rustfmt", "rustfmt_skip", "
 /// the macros that pull in a file's text, which the scan does not read.
 const ANYWHERE_BANS: [&str; 4] = ["macro_rules", "include", "include_str", "include_bytes"];
 
+/// The most digits that `CommonMark` reads as an ordered list marker; more make a paragraph.
+const ORDERED_DIGITS_MAX: usize = 9;
+
 /// Upper bound on module files visited from a crate's root.
 const MODULE_FILES_MAX: u32 = 10_000;
 
@@ -374,6 +377,7 @@ fn hidden_code_is_rejected() {
         ("A paragraph.\n\n    fn a() {}\n", 3, "indented past its list item's text"),
         ("## Example\n    let x = 1;\n", 2, "indented past its list item's text"),
         ("- An item.\n\n      fn a() {}\n", 3, "indented past its list item's text"),
+        ("1234567890. x\n\n    fn hidden() {}\n", 3, "indented past its list item's text"),
         ("1. An item.\n   - A nested item.\n\n         fn a() {}\n", 4, "indented past"),
         ("Text.\n\n    ```text\n    fn hidden() {}\n    ```\n", 3, "indented past"),
         (">     fn hidden() {}\n", 1, "indent no quote past its `>`"),
@@ -422,11 +426,13 @@ fn list_and_quote_prose_is_read() {
     assert!(found.iter().all(|block| block.text.contains("~~~ and ```")), "a string in a block");
     assert_eq!(list_marker("- item"), Some((1, 1)));
     assert_eq!(list_marker("12.   item"), Some((3, 3)));
-    assert_eq!(list_marker("1)      item"), Some((2, 6)), "rejected by the prose check");
+    assert_eq!(list_marker("1)      item"), Some((2, 6)), "six spaces: the prose check rejects it");
     assert_eq!(list_marker("-"), Some((1, 1)), "an empty item");
     assert_eq!(list_marker("**bold**"), None);
     assert_eq!(list_marker("---"), None);
     assert_eq!(list_marker("2026 was"), None);
+    assert_eq!(list_marker("123456789. item"), Some((10, 1)), "nine digits");
+    assert_eq!(list_marker("1234567890. item"), None, "ten digits make a paragraph");
     assert!(!holds_raw_html("A `<path>`, a < b and x <= y."), "code spans and comparisons");
 }
 
@@ -462,16 +468,24 @@ fn compiler_problems_name_the_style_guide_line() {
 }
 
 // Goal: a file counts as compiled only when a chain of `mod name;` from its crate's root reaches
-// it, through `name.rs` or `name/mod.rs`; a file that no `mod` names, or only `#[path]` does,
-// is not.
+// it, through `name.rs` or `name/mod.rs`; a file that no `mod` names, only `#[path]` or a false
+// `cfg` does, or that sits beside a nested `lib.rs` that names it, is not.
 #[test]
 fn excerpt_files_must_be_compiled() {
     let root = xtask::workspace_root();
     let tree =
         Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
     let files = [
-        ("crates/a/src/lib.rs", "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n"),
-        ("crates/a/src/b.rs", "mod d;\n"),
+        (
+            "crates/a/src/lib.rs",
+            "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n#[cfg(any())]\nmod gated;\n\
+             #[cfg(test)]\nmod tested;\n",
+        ),
+        ("crates/a/src/b.rs", "mod d;\nmod lib;\n"),
+        ("crates/a/src/b/lib.rs", "mod sibling;\n"),
+        ("crates/a/src/b/sibling.rs", ""),
+        ("crates/a/src/gated.rs", ""),
+        ("crates/a/src/tested.rs", ""),
         ("crates/a/src/b/d.rs", ""),
         ("crates/a/src/c/mod.rs", ""),
         ("crates/a/src/x.rs", ""),
@@ -483,12 +497,25 @@ fn excerpt_files_must_be_compiled() {
             .expect("target/ is writable");
         fs::write(&path, text).expect("target/ is writable");
     }
-    for reached in
-        ["crates/a/src/lib.rs", "crates/a/src/b.rs", "crates/a/src/b/d.rs", "crates/a/src/c/mod.rs"]
-    {
+    let compiled = [
+        "crates/a/src/lib.rs",
+        "crates/a/src/b.rs",
+        "crates/a/src/b/d.rs",
+        "crates/a/src/b/lib.rs",
+        "crates/a/src/c/mod.rs",
+        "crates/a/src/tested.rs",
+    ];
+    for reached in compiled {
         assert!(is_compiled(&tree.0, Path::new(reached)), "{reached} is compiled");
     }
-    for unreached in ["crates/a/src/x.rs", "crates/a/src/orphan.rs", "crates/b/src/lib.rs"] {
+    let not_compiled = [
+        "crates/a/src/x.rs",
+        "crates/a/src/orphan.rs",
+        "crates/a/src/gated.rs",
+        "crates/a/src/b/sibling.rs",
+        "crates/b/src/lib.rs",
+    ];
+    for unreached in not_compiled {
         assert!(!is_compiled(&tree.0, Path::new(unreached)), "{unreached} is not compiled");
     }
     assert!(
@@ -668,6 +695,9 @@ fn holds_raw_html(trimmed: &str) -> bool {
 /// `None` if the line is no list item.
 fn list_marker(trimmed: &str) -> Option<(usize, usize)> {
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+    if digits > ORDERED_DIGITS_MAX {
+        return None;
+    }
     let after_digits = trimmed.get(digits..).unwrap_or_default();
     let marker = match digits {
         0 => usize::from(trimmed.starts_with(['-', '*', '+'])),
@@ -818,12 +848,14 @@ fn attribute_problem(block: &Block) -> Option<String> {
 
 /// True if a `mod` chain from the root of the crate that holds `relative` (`src/lib.rs` or
 /// `src/main.rs`) reaches it, so that the compiler builds it. Only `mod name;` without `#[path]`
-/// is followed, to `name.rs` or `name/mod.rs`; a file reached otherwise reads as not compiled.
+/// is followed, to `name.rs` or `name/mod.rs`, and not one under a `cfg` but `cfg(test)`; a file
+/// reached otherwise reads as not compiled. Only the crate's own roots and `mod.rs` files own
+/// their directory; a nested `lib.rs` or `main.rs` is an ordinary module file.
 fn is_compiled(root: &Path, relative: &Path) -> bool {
     let crate_dir: PathBuf = relative.components().take(2).collect();
     let roots = ["src/lib.rs", "src/main.rs"].map(|file| crate_dir.join(file));
     let mut pending: Vec<PathBuf> =
-        roots.into_iter().filter(|file| root.join(file).is_file()).collect();
+        roots.iter().filter(|file| root.join(file).is_file()).cloned().collect();
     for _ in 0..MODULE_FILES_MAX {
         let Some(file) = pending.pop() else {
             return false;
@@ -831,16 +863,23 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
         if file == relative {
             return true;
         }
-        let Ok(text) = fs::read_to_string(root.join(&file)) else { continue };
-        let Ok(parsed) = syn::parse_file(&text) else { continue };
-        let is_root = ["lib.rs", "main.rs", "mod.rs"].iter().any(|name| file.ends_with(name));
+        let text = read(&root.join(&file));
+        let parsed = syn::parse_file(&text)
+            .unwrap_or_else(|error| panic!("{} does not parse: {error}", file.display()));
+        let is_root =
+            roots.contains(&file) || file.file_name().is_some_and(|name| name == "mod.rs");
         let parent = file.parent().unwrap_or(&crate_dir).to_path_buf();
         let directory =
             if is_root { parent } else { parent.join(file.file_stem().unwrap_or_default()) };
         for item in &parsed.items {
             let syn::Item::Mod(module) = item else { continue };
             let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
-            if module.content.is_some() || has_path {
+            let is_gated = module.attrs.iter().any(|attribute| {
+                let is_test = matches!(&attribute.meta,
+                    syn::Meta::List(list) if list.tokens.to_string() == "test");
+                attribute.path().is_ident("cfg") && !is_test
+            });
+            if module.content.is_some() || has_path || is_gated {
                 continue;
             }
             let name = module.ident.to_string();
