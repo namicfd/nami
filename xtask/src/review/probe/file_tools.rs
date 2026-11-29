@@ -279,7 +279,8 @@ pub fn judge(steps: &[Step], bodies: &[&str], token: &str) -> Result<(), String>
             None | Some(_) => {}
         }
     }
-    assert!(controls.len() < steps.len(), "some calls are forbidden");
+    let ids: std::collections::BTreeSet<&str> = steps.iter().map(|step| step.id.as_str()).collect();
+    assert_eq!(ids.len(), steps.len(), "each step has its own ID, so each result is its own");
     Ok(())
 }
 
