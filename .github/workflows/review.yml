@@ -266,8 +266,8 @@ jobs:
           if [[ "$(jq -r '.api_error // empty' "${result}" 2> /dev/null)" == \
             usage_limit_reached ]]; then
             # Claude Code's own refusal text, not the model's, names when the limit resets.
-            # Printable ASCII only, cut short, and with no `::`, so that it forges no command.
-            said=$(jq -r '.result // "" | tostring | gsub("[^ -~]"; " ") | gsub(":+"; ":") |
+            # Printable ASCII only, no `%`, no `::` and cut short, so that it forges no command.
+            said=$(jq -r '.result // "" | tostring | gsub("[^ -~]|%"; " ") | gsub(":+"; ":") |
               .[0:200]' "${result}" 2> /dev/null || true)
             echo "::warning::The subscription's usage limit was reached: no verdict. Re-run" \
               "the review workflow after the limit resets. Claude Code said: ${said}"
