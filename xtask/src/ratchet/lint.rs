@@ -184,12 +184,14 @@ fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
 }
 
 /// The diagnostics with a location in compiler output written for people, such as a UI case's
-/// `.stderr` or what `cargo dylint` prints.
+/// `.stderr` or what `cargo dylint` prints, in color or not: the ratchet runs its tools without
+/// color, but a head's xtask could still print some (#151).
 #[must_use]
 pub fn parse_located(text: &str) -> Vec<Located> {
+    let plain = without_escapes(text);
     let mut found = Vec::new();
     let mut level: Option<&str> = None;
-    for line in text.lines() {
+    for line in plain.lines() {
         if line.starts_with("error: ") || line.starts_with("error[") {
             level = Some("error");
         } else if line.starts_with("warning: ") || line.starts_with("warning[") {
@@ -202,6 +204,39 @@ pub fn parse_located(text: &str) -> Vec<Located> {
         }
     }
     found
+}
+
+/// Where an escape sequence is, in [`without_escapes`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Escape {
+    /// In text.
+    Outside,
+    /// After `ESC`.
+    Started,
+    /// In the parameters of a control sequence: after `ESC [`, before the final byte.
+    Control,
+}
+
+/// `text` without its ANSI escape sequences: a control sequence `ESC [ ... final`, such as the
+/// `ESC[1mESC[91m` that colors rustc's `error`, or `ESC` and the one character after it.
+fn without_escapes(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut state = Escape::Outside;
+    for character in text.chars() {
+        state = match state {
+            Escape::Outside if character == '\u{1b}' => Escape::Started,
+            Escape::Outside => {
+                plain.push(character);
+                Escape::Outside
+            }
+            Escape::Started if character == '[' => Escape::Control,
+            Escape::Control if !('\u{40}'..='\u{7e}').contains(&character) => Escape::Control,
+            Escape::Started | Escape::Control => Escape::Outside,
+        };
+    }
+    assert!(plain.len() <= text.len(), "removing escapes adds nothing");
+    assert!(!plain.contains('\u{1b}'), "every escape character is removed");
+    plain
 }
 
 /// Splits `path:line:column`.
@@ -775,6 +810,23 @@ mod tests {
         ]
         .join("\n");
         assert_eq!(parse_json(&text), [diagnostic("main.rs", 4, 9, "nami_recursion", "error")]);
+    }
+
+    // Goal: colored human output, as rustc 1.100 prints it with `--color always` (#151), gives
+    // the located diagnostics of the same output without color; other escapes are dropped too.
+    #[test]
+    fn colored_diagnostics_are_read() {
+        let plain = "error[E0308]: mismatched types\n --> c.rs:1:26\n  |\n\
+                     warning: unused\n  --> crates/a/examples/x.rs:2:3\n";
+        let colored = "\u{1b}[1m\u{1b}[91merror[E0308]\u{1b}[0m\u{1b}[1m: mismatched types\
+                       \u{1b}[0m\n \u{1b}[1m\u{1b}[94m--> \u{1b}[0mc.rs:1:26\n  \u{1b}[1m\
+                       \u{1b}[94m|\u{1b}[0m\n\u{1b}[0m\u{1b}[1m\u{1b}[33mwarning\u{1b}[0m: \
+                       unused\n\u{1b}[0m  \u{1b}[0m\u{1b}[1m\u{1b}[38;5;12m--> \u{1b}[0m\
+                       crates/a/examples/x.rs:2:3\n";
+        assert_eq!(parse_located(colored), parse_located(plain));
+        assert_eq!(parse_located(plain).len(), 2, "both diagnostics are read");
+        assert_eq!(super::without_escapes(colored), plain);
+        assert_eq!(super::without_escapes("a\u{1b}7b\u{1b}"), "ab", "short escapes are dropped");
     }
 
     // Goal: located diagnostics are read from human output, with the level of the header they

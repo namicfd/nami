@@ -63,7 +63,8 @@ exit "$code"
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports
-///   them in human form on the examples of the crates of the workspace it runs in.
+///   them in human form on the examples of the crates of the workspace it runs in, in color
+///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151).
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
@@ -159,10 +160,16 @@ if [ "$2" = --path ]; then
     [ -s "$3/src/fake-lint.txt" ] && exit 101
     exit 0
 fi
+header='error: a fake lint'
+arrow='-->'
+if [ "$CARGO_TERM_COLOR" = always ]; then
+    header=$(printf '\033[1m\033[91merror\033[0m\033[1m: a fake lint\033[0m')
+    arrow=$(printf '\033[1m\033[94m-->\033[0m')
+fi
 for file in crates/*/examples/*.rs; do
     [ -e "$file" ] || continue
     while IFS=: read -r line column; do
-        printf 'error: a fake lint\n  --> %s:%s:%s\n\n' "$file" "$line" "$column" >&2
+        printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
@@ -1670,6 +1677,51 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let (passed, passed_line) = run(&base, &honest_args);
     assert_eq!(passed, Some(0), "{passed_line}");
     assert!(passed_line.starts_with("ratchet: pass, outside the rule paths: 1"), "{passed_line}");
+}
+
+// Goal: CI's `CARGO_TERM_COLOR: always` changes no observation (#151). Run with it in its
+// environment, beside a cargo that colors what it prints for people while it is set, the
+// ratchet's `observe` records plain output, the same as with color off, so the judge can read
+// the lint diagnostics of the end-to-end runs.
+#[test]
+fn color_in_the_environment_changes_no_observation() {
+    let case = Case::new("color");
+    // A change under `lints/`, so that the lint steps run.
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let bin = case.place.path("bin");
+    fs::create_dir_all(&bin).expect("writable");
+    let _cargo = fake_cargo(&bin.join("cargo"));
+    let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
+    let path = std::env::var("PATH").expect("tests run with a PATH");
+    let observations = case.place.path("observations.json");
+    let observe = |color: &str| {
+        let output = Command::new(&real)
+            .args(["ratchet", "observe", "--out"])
+            .arg(&observations)
+            .arg("--base")
+            .arg(case.base())
+            .arg("--head")
+            .arg(case.head())
+            .args(["--no-mutants", "--seed", "5", "--head-xtask"])
+            .arg(&honest)
+            .arg("--work")
+            .arg(case.place.path("work"))
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .env("CARGO_TERM_COLOR", color)
+            .current_dir(case.base())
+            .output()
+            .expect("xtask runs");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "observe ran: {stderr}");
+        fs::read_to_string(&observations).expect("observe writes its observations")
+    };
+    let colored = observe("always");
+    assert!(colored.contains("a fake lint"), "the head's dylint ran");
+    let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
+    let escaped = escapes.iter().any(|escape| colored.contains(escape));
+    assert!(!escaped, "the observations hold the color escapes of what the tools printed");
+    assert_eq!(colored, observe("never"), "color changes no observation");
 }
 
 // Goal: an approval of the head commit by a code owner turns what the ratchet cannot prove (a

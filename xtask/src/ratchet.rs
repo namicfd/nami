@@ -103,6 +103,12 @@ use tree::Scratch;
 const WITHHELD_VARIABLES: [&str; 5] =
     ["GH_TOKEN", "GITHUB_TOKEN", "RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE", "CARGO_TARGET_DIR"];
 
+/// What the tools the ratchet runs are told about color: none. The ratchet parses what they
+/// print, so their output must not depend on the caller's environment: CI sets
+/// `CARGO_TERM_COLOR: always`, and cargo, the rustc it runs, the head's `xtask dylint` through
+/// it, and cargo-mutants (`--colors`) all read the variable (#151).
+const PLAIN_OUTPUT: (&str, &str) = ("CARGO_TERM_COLOR", "never");
+
 /// The base's CODEOWNERS, which decides whether the owner reviews a pull request anyway.
 const CODEOWNERS: &str = ".github/CODEOWNERS";
 
@@ -1311,14 +1317,20 @@ fn build_xtask(cargo: &OsStr, head: &Path) -> Result<PathBuf, String> {
     Ok(binary)
 }
 
-/// A command for `program` in `directory`, with no input and without [`WITHHELD_VARIABLES`].
+/// A command for `program` in `directory`, with no input, without [`WITHHELD_VARIABLES`], and
+/// with [`PLAIN_OUTPUT`].
 fn command(program: impl AsRef<OsStr>, directory: &Path) -> Command {
     assert!(directory.is_dir(), "commands run in a directory that exists");
     let mut command = Command::new(program);
-    let _configured = command.current_dir(directory).stdin(Stdio::null());
+    let (color, never) = PLAIN_OUTPUT;
+    let _configured = command.current_dir(directory).stdin(Stdio::null()).env(color, never);
     for variable in WITHHELD_VARIABLES {
         let _withheld = command.env_remove(variable);
     }
+    assert!(
+        command.get_envs().any(|set| set == (OsStr::new(color), Some(OsStr::new(never)))),
+        "every command the ratchet runs prints without color"
+    );
     command
 }
 
