@@ -267,7 +267,6 @@ mod tests {
         let text = fs::read_to_string(scratch.root().join(&first)).unwrap();
         assert!(text.starts_with("# ADR-20261128-1856: First rule\n\n- Date: 2026-11-28\n"));
         assert!(!text.contains("Status:"), "an ADR on main is in force: {text}");
-        assert!(text.contains("- Date: 2026-11-28\n"), "{text}");
         let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(18, 56)).unwrap();
         assert_eq!(second.to_string_lossy(), "docs/decisions/20261128-1857-second.md");
         let entries = index::entries(scratch.root()).unwrap();

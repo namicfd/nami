@@ -2,8 +2,10 @@
 
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-0000 (points 3, 4 and 5, and its enforcement), ADR-20261128-1856 (point 6: the
-  index columns), ADR-20261129-0742 (point 2: how each kind is accepted)
+- Amends: ADR-0000 (points 3, 4 and 5, and its enforcement), ADR-0015 (point 4: an ADR "with
+  status `Proposed`"), ADR-0020 ("When an ADR is needed" and the pull-request tables: the
+  `Proposed` ADR), ADR-20261128-1856 (point 6: the index columns), ADR-20261129-0742 (point 2:
+  how each kind is accepted)
 - Summary: An ADR on `main` is in force: its pull request was the proposal, and the merge was
   the decision. A rejected ADR's pull request is closed. No ADR has a `Proposed` or `Accepted`
   status; the only status is `Superseded by ADR-<id>`. An ADR on `main` changes only through a
@@ -51,7 +53,10 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
    column, an amending ADR is marked only when it is superseded.
 7. **A rule change needs a policy ADR, not a `Proposed` one.** An agent that changes a rule
    writes a policy ADR with `cargo xtask adr new --policy <slug>`. Its pull request is the
-   proposal; the maintainer decides by approving it, or rejects it by closing it.
+   proposal; the maintainer decides by approving it, or rejects it by closing it. This replaces
+   the ADR "with status `Proposed`" of ADR-0015 point 4 and of ADR-0020 ("When an ADR is
+   needed", and the `Proposed` ADR in the tables of its points 3 and 5): read each as the
+   policy ADR that the pull request adds.
 
 ## Enforcement
 
