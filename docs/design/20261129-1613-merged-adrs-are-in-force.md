@@ -60,9 +60,11 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 
 ## Enforcement
 
-- **Tidy, `adr-in-force`** (workspace rule, so `just check` and CI): every line of an ADR that
-  starts with `- Status:`, in any case and wherever it stands, is reported unless it is
-  `- Status: Superseded by ADR-…`, and the message says to delete it.
+- **Tidy, `adr-in-force`** (workspace rule, so `just check` and CI): it reads every line of an
+  ADR that starts with `- Status:`, in any case and wherever it stands. It reports any status
+  but `Superseded by ADR-<id>`, a second status line, one below the header, and a successor
+  without an ID, so that the one status line it allows is the one that `adr-kind` and the
+  index read.
 - **Tidy, `adr-status`** (source rule, so the edit hook too): a status line, if there is one,
   is well formed. An ADR no longer needs one.
 - **`cargo xtask adr new`** writes no status line.
@@ -96,7 +98,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   The ratchet (ADR-0022) holds every case that `main`'s fixtures write down, and the passing
   fixtures of `adr-index`, `adr-number` and `adr-section` carry `- Status: Accepted`. A per-file
   rule that rejected it would fail the required `ratchet` check on those cases.
-- **An indented status line is not read,** such as one in a nested list. Neither rule sees it.
+- **Other forms of a status line are not read:** an indented one, as in a nested list, another
+  bullet (`* Status:`, `+ Status:`) or emphasis (`- **Status:**`). Neither rule sees them.
 - **Prose is not parsed.** The bodies of existing ADRs still say "Proposed" or "once accepted"
   in places, and `docs/ARCHITECTURE.md`'s table keeps its own states. Point 4 says how to read
   them.
@@ -118,7 +121,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 ## Evidence
 
 - The maintainer's decision, 2026-11-29, quoted under Context.
-- The status lines this pull request deletes (point 5), as they stood on `main` at 83179fe:
+- The status lines this pull request deletes (point 5), as they stood on `main` at 2a69d9d
+  (no ADR changed since 83179fe, where this pull request started):
   - `Accepted`: ADR-0001, 0002, 0005, 0007, 0008, 0009, 0010, 0011, 0012, 0013, 0014, 0015;
   - `Accepted (amendment proposed in ADR-20261128-1856)`: ADR-0000;
   - `Accepted (amended by ADR-0013)`: ADR-0003, 0006;

@@ -98,9 +98,9 @@ reference says where the reason is written down.
    `Box<[T]>`, not `Vec<T>`. (ADR-0003)
 3. **Indices and counts are `u32` newtypes.** `usize` only inside `base::index`. No `as`
    casts. (ADR-0002)
-4. **Kernels never index slices directly.** Use `array_windows`/`chunks_exact`, `[f64; NVAR]`
-   states, or `field[CellIndex]`. (ADR-0003) ADR-0043 replaces pencils with row stencils and
-   `[f64; NVAR]` with named state structs.
+4. **Kernels never index slices directly.** Use row stencils, named state structs, or
+   `field[CellIndex]`. (ADR-0003, ADR-0043) Code written before ADR-0043's layout uses
+   `array_windows`/`chunks_exact` and `[f64; NVAR]` states.
 5. **Assert arguments, results and invariants.** Average at least 2 assertions per function, every
    assertion with a message. `debug_assert!` is only for per-cell checks inside `kernels`.
    (ADR-0004)

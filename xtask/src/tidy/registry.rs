@@ -67,11 +67,13 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "adr-in-force",
         kind: RuleKind::Workspace,
-        summary: "No ADR has a status line but `- Status: Superseded by ADR-…`: an ADR on \
-                  `main` is in force.",
+        summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
+                  Superseded by ADR-<id>`, once, in its header.",
         detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
-                 below it. An indented status line, as in a nested list, and a status named in \
-                 prose are not read.",
+                 below it, and reports any other status, a second status line, one below the \
+                 header, and a successor without an ID. An indented status line, another \
+                 bullet (`*`, `+`) or emphasis (`- **Status:**`), and a status named in prose \
+                 are not read.",
         reference: "ADR-20261129-1613",
     },
     Rule {
