@@ -1,0 +1,294 @@
+//! Planted violations prove that every clippy ban and configured lint still fires (ADR-0006).
+//!
+//! `clippy.toml` bans paths by name, and the workspace lint table switches lints on by name. A
+//! toolchain bump can rename a lint or stop a path from resolving, and the check then goes
+//! silent. `xtask/fixtures/clippy/` holds one file per lint that the lint table sets to `warn`
+//! or `deny` or that a `[clippy:..]` or `[rustc:..]` tag in the style guide names, and the
+//! banned paths of `disallowed_<kind>` in `disallowed_<kind>.rs`. Each file's first line names
+//! the diagnostic it plants (`// expect: clippy::float_cmp`); `pedantic.rs` plants one lint of
+//! the group. The test builds a crate of those files under the root's lint table and
+//! `clippy.toml`, runs clippy on it and expects every planted diagnostic in its own file.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use xtask::json::{self, Value};
+
+/// The fixtures, relative to the root.
+const FIXTURES: &str = "xtask/fixtures/clippy";
+
+/// The first line of a fixture: this prefix, then the diagnostic codes it plants.
+const MARKER: &str = "// expect: ";
+
+/// The ban lists of `clippy.toml`, each with the lint that reports its entries.
+const BAN_LISTS: [(&str, &str); 3] = [
+    ("disallowed-macros", "disallowed_macros"),
+    ("disallowed-methods", "disallowed_methods"),
+    ("disallowed-types", "disallowed_types"),
+];
+
+/// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
+const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
+
+/// One diagnostic from clippy's JSON output.
+struct Diagnostic {
+    code: String,
+    file: String,
+    message: String,
+}
+
+/// A crate under the root's `target/`, removed on drop, also when an assertion fails first.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        // A leftover directory below `target/` is harmless, so a failed removal is ignored.
+        let _removed = fs::remove_dir_all(&self.0);
+    }
+}
+
+// Goal: every lint the workspace switches on, every lint the style guide names and every path
+// that clippy.toml bans has a planted violation, and clippy reports each one.
+#[test]
+fn every_configured_lint_fires() {
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let fixtures = fixtures(&root);
+    let names: BTreeSet<&str> = fixtures.iter().map(|(name, _)| name.as_str()).collect();
+    let required =
+        required_lints(&manifest, &configuration, &read(&root.join("docs/TIGER_STYLE.md")));
+    let missing: Vec<&String> =
+        required.iter().filter(|lint| !names.contains(lint.as_str())).collect();
+    assert!(missing.is_empty(), "no fixture in {FIXTURES}/ for {missing:?}; plant one");
+    let stray: Vec<&&str> = names.iter().filter(|name| !required.contains(**name)).collect();
+    assert!(stray.is_empty(), "fixtures in {FIXTURES}/ for lints nobody configures: {stray:?}");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let mut silent = Vec::new();
+    for (name, text) in &fixtures {
+        let file = format!("src/{name}.rs");
+        for code in expected_codes(name, text) {
+            if !diagnostics.iter().any(|found| found.code == code && found.file == file) {
+                silent.push(format!("{code} in {FIXTURES}/{name}.rs"));
+            }
+        }
+    }
+    for (list, lint) in BAN_LISTS {
+        let file = format!("src/{lint}.rs");
+        for path in banned_paths(&configuration, list) {
+            let named = format!("`{path}`");
+            let fires = diagnostics.iter().any(|found| {
+                found.code == format!("clippy::{lint}")
+                    && found.file == file
+                    && found.message.contains(&named)
+            });
+            if !fires {
+                silent.push(format!("{list} entry {path} in {FIXTURES}/{lint}.rs"));
+            }
+        }
+    }
+    assert!(silent.is_empty(), "these planted violations did not fire: {silent:#?}");
+}
+
+fn read(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+}
+
+/// Every fixture, as its file stem and text, sorted by stem.
+fn fixtures(root: &Path) -> Vec<(String, String)> {
+    let directory = root.join(FIXTURES);
+    let entries = fs::read_dir(&directory).expect("the fixture directory is readable");
+    let mut found = Vec::new();
+    for entry in entries {
+        let path = entry.expect("a fixture entry is readable").path();
+        let is_rust = path.extension().is_some_and(|extension| extension == "rs");
+        assert!(is_rust, "{} is not a `.rs` fixture", path.display());
+        let stem = path.file_stem().and_then(|stem| stem.to_str()).expect("a UTF-8 file stem");
+        found.push((stem.to_owned(), read(&path)));
+    }
+    found.sort();
+    assert!(!found.is_empty(), "{FIXTURES}/ holds no fixtures");
+    found
+}
+
+/// The diagnostic codes that the fixture plants, from its first line.
+fn expected_codes(name: &str, text: &str) -> Vec<String> {
+    let first = text.lines().next().unwrap_or_default();
+    let codes = first.strip_prefix(MARKER).unwrap_or_else(|| {
+        panic!("{FIXTURES}/{name}.rs must start with `{MARKER}<code>`, the diagnostic it plants")
+    });
+    let codes: Vec<String> = codes.split(", ").map(str::to_owned).collect();
+    assert!(codes.iter().all(|code| !code.is_empty()), "{FIXTURES}/{name}.rs names an empty code");
+    codes
+}
+
+/// The lints that need a fixture: those the lint tables switch on, those the style guide's tags
+/// name, and no `disallowed_<kind>` whose list in `clippy.toml` is empty.
+fn required_lints(manifest: &str, configuration: &str, style_guide: &str) -> BTreeSet<String> {
+    let mut required = BTreeSet::new();
+    for table in LINT_TABLES {
+        required.extend(enabled_lints(manifest, &format!("[workspace.lints.{table}]")));
+    }
+    for tool in ["clippy", "rustc"] {
+        let opening = format!("`[{tool}:");
+        for piece in style_guide.split(opening.as_str()).skip(1) {
+            let (lint, _rest) = piece.split_once("]`").expect("a tag ends in ]`");
+            if lint != "<lint>" {
+                let _new = required.insert(lint.to_owned());
+            }
+        }
+    }
+    for (list, lint) in BAN_LISTS {
+        if banned_paths(configuration, list).is_empty() {
+            let _removed = required.remove(lint);
+        }
+    }
+    assert!(required.contains("pedantic"), "the lint tables switch on the pedantic group");
+    required
+}
+
+/// The lines of the manifest section that `header` opens, up to the next section.
+fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
+    let mut lines = manifest.lines().skip_while(|line| line.trim() != header);
+    assert!(lines.next().is_some(), "Cargo.toml has no {header} section");
+    lines.take_while(|line| !line.starts_with('[')).collect()
+}
+
+/// The lints that the section `header` sets to `warn`, `deny` or `forbid`.
+fn enabled_lints(manifest: &str, header: &str) -> Vec<String> {
+    let mut enabled = Vec::new();
+    for line in section(manifest, header) {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, value) = line.split_once('=').unwrap_or_else(|| {
+            panic!("{header} line `{line}` is not `lint = level`; teach this test its form")
+        });
+        let name = name.trim();
+        let is_name =
+            name.chars().all(|character| character.is_ascii_lowercase() || character == '_');
+        assert!(is_name, "{header} names the lint `{name}`, which is no lint name");
+        if ["\"warn\"", "\"deny\"", "\"forbid\""].iter().any(|level| value.contains(level)) {
+            enabled.push(name.to_owned());
+        }
+    }
+    assert!(!enabled.is_empty(), "{header} switches on no lint");
+    enabled
+}
+
+/// The `path`s of the ban list `list` in `clippy.toml`; none if the list is absent.
+fn banned_paths(configuration: &str, list: &str) -> Vec<String> {
+    let opening = format!("{list} = [");
+    let mut lines = configuration.lines().skip_while(|line| line.trim() != opening);
+    if lines.next().is_none() {
+        return Vec::new();
+    }
+    let mut paths = Vec::new();
+    for line in lines.take_while(|line| line.trim() != "]") {
+        if let Some((_before, after)) = line.split_once("path = \"") {
+            let (path, _rest) = after.split_once('"').expect("a path string is closed");
+            paths.push(path.to_owned());
+        }
+    }
+    assert!(!paths.is_empty(), "clippy.toml's {list} list holds no path");
+    paths
+}
+
+/// Runs clippy on a crate of the fixtures, under the root's lint tables and `clippy.toml`, and
+/// returns its diagnostics. `--cap-lints=warn` keeps a denied lint from ending the build early.
+fn run_clippy(
+    root: &Path,
+    manifest: &str,
+    configuration: &str,
+    fixtures: &[(String, String)],
+) -> Vec<Diagnostic> {
+    let scratch =
+        Scratch(root.join("target").join(format!("clippy-fixtures-{}", std::process::id())));
+    write_crate(&scratch.0, manifest, configuration, fixtures);
+    let output = Command::new("cargo")
+        .args(["clippy", "--locked", "--offline", "--quiet", "--message-format=json"])
+        .arg("--target-dir")
+        .arg(scratch.0.join("target"))
+        .args(["--", "--cap-lints=warn"])
+        .current_dir(&scratch.0)
+        .env_remove("RUSTFLAGS")
+        .output()
+        .expect("cargo runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "clippy failed on the fixture crate: {stderr}");
+    let stdout = String::from_utf8(output.stdout).expect("cargo writes UTF-8 JSON");
+    let diagnostics: Vec<Diagnostic> = stdout.lines().filter_map(diagnostic).collect();
+    assert!(!diagnostics.is_empty(), "clippy reported nothing on the fixture crate: {stderr}");
+    diagnostics
+}
+
+/// Writes the fixture crate to `directory`: a manifest with the root's lint tables, a lockfile
+/// for `--locked`, `clippy.toml`, and a library with each fixture as a public module.
+fn write_crate(
+    directory: &Path,
+    manifest: &str,
+    configuration: &str,
+    fixtures: &[(String, String)],
+) {
+    if directory.exists() {
+        fs::remove_dir_all(directory).expect("a stale fixture crate is removable");
+    }
+    fs::create_dir_all(directory.join("src")).expect("target/ is writable");
+    let edition = section(manifest, "[workspace.package]")
+        .into_iter()
+        .find_map(|line| line.strip_prefix("edition = "))
+        .expect("[workspace.package] sets the edition");
+    let lint_tables: Vec<String> = LINT_TABLES
+        .iter()
+        .map(|table| {
+            let lines = section(manifest, &format!("[workspace.lints.{table}]"));
+            format!("\n[lints.{table}]\n{}\n", lines.join("\n"))
+        })
+        .collect();
+    let crate_manifest = format!(
+        "[package]\nname = \"clippy-fixtures\"\nversion = \"0.0.0\"\nedition = {edition}\n\
+         publish = false\n\n# Not a member of the nami workspace.\n[workspace]\n{}",
+        lint_tables.concat()
+    );
+    let lockfile = "version = 4\n\n[[package]]\nname = \"clippy-fixtures\"\nversion = \"0.0.0\"\n";
+    let modules: Vec<String> = fixtures
+        .iter()
+        .map(|(name, _text)| format!("/// The fixture `{name}.rs`.\npub mod {name};\n"))
+        .collect();
+    let library = format!("//! Planted violations, one module per lint.\n{}", modules.concat());
+    for (name, text) in fixtures {
+        fs::write(directory.join("src").join(format!("{name}.rs")), text).expect("writable");
+    }
+    let files = [
+        ("Cargo.toml", crate_manifest.as_str()),
+        ("Cargo.lock", lockfile),
+        ("clippy.toml", configuration),
+        ("src/lib.rs", library.as_str()),
+    ];
+    for (relative, text) in files {
+        fs::write(directory.join(relative), text).expect("the fixture crate is writable");
+    }
+    assert!(directory.join("src/lib.rs").is_file(), "the fixture crate has its library");
+}
+
+/// The diagnostic in one line of cargo's JSON output, if the line holds one with a code and a
+/// primary span.
+fn diagnostic(line: &str) -> Option<Diagnostic> {
+    let value = json::parse(line).ok()?;
+    if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
+        return None;
+    }
+    let message = value.get("message")?;
+    let code = message.get("code")?.get("code")?.as_str()?;
+    let spans = message.get("spans")?.as_array()?;
+    let primary =
+        spans.iter().find(|span| span.get("is_primary").and_then(Value::as_bool) == Some(true))?;
+    Some(Diagnostic {
+        code: code.to_owned(),
+        file: primary.get("file_name")?.as_str()?.to_owned(),
+        message: message.get("message")?.as_str()?.to_owned(),
+    })
+}
