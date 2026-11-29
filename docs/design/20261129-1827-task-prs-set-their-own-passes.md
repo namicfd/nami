@@ -105,8 +105,8 @@ a way to set `passes` back to false in a PR.
   base, but runs the tests as the change has them, so a PR can weaken its own task's test and
   set its `passes`. ADR-0017 had the same gap ("Vacuous tests"): its tests ran on `main`
   after the merge. Tasks often write their own acceptance tests, so the gate cannot refuse a
-  change to them. Code-owned references (`crates/reference/`, ADR-0007), review and mutation
-  testing of the change are the defence.
+  change to them. Code-owned references (`crates/reference/`, ADR-0007) and review are the
+  defence; mutation testing of the change is advisory evidence, not a gate.
 - **A plan change moves the base.** A PR that sets no `passes` may drop a task's dependency or
   change its acceptance names, and a later flip is judged on that new base. Re-planning does
   this on purpose, so the gate does not refuse it; ADR-0017 judged flips on `main`'s plan the
@@ -117,7 +117,7 @@ a way to set `passes` back to false in a PR.
   maintainer's call.
 - **A task PR may leave its `passes` false.** `check-pr` only warns, so that a PR opened
   under ADR-0017, such as #127, still merges. The task is then ready again once its branch is
-  deleted; a PR from `task/<id>` that only sets `passes` repairs it. The warning can become
+  deleted; a PR from `task/<id>` that only sets `passes` repairs it. #139 makes the warning
   an error once no such PR is open.
 - **The admin bypass skips `check-pr`.** A PR merged with it can set any `passes`. Only the
   maintainer has it.

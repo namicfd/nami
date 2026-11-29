@@ -171,6 +171,7 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
     assert!(own.starts_with("ok: "), "{own}");
     assert_eq!(tests.ran.borrow().last().map(String::as_str), Some("a=a::works"), "base's tests");
     assert!(own.contains("warning: `docs/exec-plans/active/p/tasks.json` is outside"), "{own}");
+    assert!(own.contains("warning: the acceptance names of `a` change"), "{own}");
     assert!(offline.asked.borrow().is_empty(), "nothing asks GitHub outside the queue");
 }
 

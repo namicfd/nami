@@ -7,7 +7,7 @@
 //!   branch names the PR, and GitHub is asked for its head only when the entry sets `passes`.
 //! - **Its tests.** The task's acceptance tests, by the names the base gives them, run on the
 //!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own,
-//!   as it was under ADR-0017: review and mutation testing guard a weakened test, not this.
+//!   as it was under ADR-0017: review guards a weakened test, not this check.
 //! - **Never back.** A task that passes at the base passes after the change too (#129 was
 //!   refused). The maintainer reopens a task in a PR merged with the admin bypass.
 //!
@@ -201,12 +201,13 @@ pub fn flips(base: &[Task], head: &[Task]) -> Vec<String> {
     flipped
 }
 
-/// Advisory `warning:` lines, one per dependency edge that the change drops between two tasks
-/// that both remain, where the dependency does not pass at the base. A later flip is judged on
-/// the new plan, so this is how a task could pass before what it depended on; re-planning
-/// drops edges on purpose, so it is not refused (ADR-20261129-1827, known gaps).
+/// Advisory `warning:` lines about plan changes that move the base of a later flip: one per
+/// dependency edge that the change drops between two tasks that both remain, where the
+/// dependency does not pass at the base, and one per unfinished task whose acceptance names
+/// change. A later flip is judged on the new plan; re-planning makes such changes on purpose,
+/// so they are not refused (ADR-20261129-1827, known gaps).
 #[must_use]
-pub fn dropped_dependencies(base: &[Task], head: &[Task]) -> Vec<String> {
+pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
     let at_head: BTreeMap<&str, &Task> = head.iter().map(|task| (task.id.as_str(), task)).collect();
     let base_passing: BTreeSet<&str> =
         base.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
@@ -228,8 +229,15 @@ pub fn dropped_dependencies(base: &[Task], head: &[Task]) -> Vec<String> {
                 task.id, task.id
             )
         }));
+        if !task.passes && now.acceptance != task.acceptance {
+            lines.push(format!(
+                "warning: the acceptance names of `{}` change; a later PR that sets its \
+                 `passes` runs the new ones (ADR-20261129-1827, known gaps)\n",
+                task.id
+            ));
+        }
     }
-    assert!(lines.iter().all(|line| line.ends_with('\n')), "one line per dropped edge");
+    assert!(lines.iter().all(|line| line.ends_with('\n')), "one line per plan change");
     lines
 }
 
@@ -319,7 +327,7 @@ pub fn check_pr(
         })
         .collect();
     let mut output = super::owner_path_warnings(root, change.branch, &base, &base_tasks)?;
-    output.push_str(&dropped_dependencies(&base_tasks, &head_tasks).concat());
+    output.push_str(&plan_warnings(&base_tasks, &head_tasks).concat());
     if flipped.is_empty() {
         let own = change.head.map_or(change.branch, |head| head.branch.as_str());
         let unset = task_of_branch(own)
