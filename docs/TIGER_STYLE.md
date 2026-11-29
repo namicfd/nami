@@ -40,12 +40,12 @@ a candidate for a mechanism.
 compiles with `std` and no warning under the workspace lints, passes tidy's source rules as a
 file of a nami crate outside `kernels`, and averages two assertions per non-trivial function. It
 has no `#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]`, no `#[path]`, no
-`macro_rules!`, and no `include!`, `include_str!` or `include_bytes!`. A copy of real code is
-marked `rust excerpt=<path>`, with the path of a compiled file under `crates/`, and must equal
-lines of that file instead. Fence each block with three backticks at the start of its own line,
-and write plain Markdown, with no tabs, no raw HTML, code spans on one line and no line indented
-past its list item's text, so that no code can hide. The test is
-`xtask/tests/style_guide_examples.rs`, and its doc lists what the test does not see.
+`macro_rules!`, no `include!`, `include_str!` or `include_bytes!`, and no code block in a doc
+comment. A copy of real code is marked `rust excerpt=<path>`, with the path of a compiled file
+under `crates/`, and must equal lines of that file instead. Fence each block with three
+backticks at the start of its own line, and write plain Markdown, with no tabs, no raw HTML,
+code spans on one line and no line indented past its list item's text, so that no code can hide.
+The test is `xtask/tests/style_guide_examples.rs`, and its doc lists what the test does not see.
 
 ## Why have style?
 
