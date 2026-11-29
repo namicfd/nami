@@ -29,9 +29,12 @@ thread_local! {
 #[derive(Clone, Copy, Debug)]
 pub struct CountingAllocator;
 
+/// Counts one allocation on this thread. `try_with` fails only while the thread is shutting down,
+/// after its last `assert_no_allocations` call has returned; those allocations are not counted.
 fn count_allocation() {
-    // `try_with` fails only while the thread is shutting down; those allocations are not counted.
-    let _counted = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+    let Ok(()) = ALLOCATIONS.try_with(|count| count.set(count.get() + 1)) else {
+        return;
+    };
 }
 
 #[expect(unsafe_code, reason = "a global allocator must implement the unsafe GlobalAlloc trait")]

@@ -109,6 +109,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "sum must be finite")]
     fn sum_fixed_rejects_nan() {
-        let _sum = sum_fixed(&[1.0, f64::NAN]);
+        let sum = sum_fixed(&[1.0, f64::NAN]);
+        unreachable!("sum_fixed must panic, not return {sum}");
     }
 }
