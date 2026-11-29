@@ -372,7 +372,7 @@ The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 
 ## 11. The reviewer app, `nami-reviewer`
 
-**Set up on 2026-11-29, by the maintainer.** The bot cannot read the app's settings, the environment's secret or the federation rule; run "Check it" below to verify them. The review has run end to end: on #101, `nami-reviewer[bot]` reviewed, resolved its fixed thread and approved the head (review runs 46234798357 and 46241603790).
+**Set up on 2026-11-29, by the maintainer,** with federation for the model's sign-in. **The switch to your subscription (ADR-20261129-2019) is not set up yet:** do "Switch the model job to your subscription" below before its PR merges. The bot cannot read the app's settings, the environments' secrets or your Claude account; run "Check it" below to verify them. The review has run end to end: on #101, `nami-reviewer[bot]` reviewed, resolved its fixed thread and approved the head (review runs 46234798357 and 46241603790).
 
 `.github/workflows/review.yml` runs the AI review of ADR-0008 in CI, after `ci` passes on a pull request from this repository, and posts it as `nami-reviewer[bot]` (ADR-0023, one app per role):
 
@@ -387,7 +387,7 @@ The approval satisfies "approve the last push" (step 3), because the app never p
 - **The app's key is out of the authoring machines' reach.** It is a secret of the environment `nami-reviewer`, which only `main` may use, and the one job that holds it runs no PR code. No agent can post, resolve or approve as the reviewer.
 - **The model reads the PR, and can be misled by it.** A PR written to deceive the reviewer could be approved. The review runs only for PRs by the agents' app or a code owner, its tools only read, and `post` reads its answer as data: known reviewers, places in the PR's files, bounded text, mentions broken. Protected paths still need your approval, rule-path edits still need the ratchet's checks, and the sampled audits of ADR-0008 stand behind the rest.
 - **Contents: write, for two reasons.** The installation needs it, because third-party tests report that GitHub counts an app's approval only when the app has write access to the repository's contents. The token of the model's review needs it too, because GitHub lets only a PR's author or an account with write access resolve a review thread; the `bot/passes` approval resolves nothing, and its token keeps only `pull_requests: write`. Neither pushes anything, but a leaked key can mint contents write and push to any branch that the rulesets leave open, open PR branches included. `main` stays behind the ruleset. A push by the app makes the app the last pusher, so its own approval of that head never counts.
-- **No stored Anthropic key, and no environment for it.** The model job signs in through Anthropic's workload identity federation. GitHub gives the job an OIDC token, which Anthropic exchanges for a token that lives at most ten minutes, as a Console service account. The job names no environment, and the repository uses GitHub's immutable OIDC subject, so the token's subject is `repo:namicfd@360887709/nami@1470964610:ref:refs/heads/main`; the rule also pins `repository_id`, `ref`, `event_name` and `job_workflow_ref`. A PR's run has the subject `…:pull_request`, a push to another branch or the merge queue another `ref`, and another workflow another `job_workflow_ref`, so none of them can use the rule. The federation's IDs are written in `review.yml`: they name things, and grant nothing.
+- **The model job holds your Claude subscription's token** (ADR-20261129-2019, since 2026-11-29; before, it signed in through workload identity federation, which needed no stored key). The token comes from `claude setup-token`, lives a year, and is a secret of the environment `nami-review-model`, which only `main` may use. It is account-wide: it has no spend cap, it shares your plan's 5-hour and weekly limits with your own sessions and agents, and a revoked token may keep working for a while. What guards it: only that one step has it, the log masks it, only PRs by `nami-agent[bot]` or a code owner are reviewed, the model has read-only tools confined to two directories, and the job uploads nothing if the answer contains the token. A run that your plan's limit refuses posts **No verdict**: "subscription usage limit reached, re-run later". Re-run the `review` workflow once the limit resets, or review the PR yourself.
 
 ### Set it up, in one sitting before #98 merges
 
@@ -396,18 +396,7 @@ A job that names a missing environment makes GitHub create it with no branch rul
 1. **The GitHub App.** Create it as in step 5, named `nami-reviewer`: webhooks off, only on this account. Repository permissions: Pull requests read and write, to review and approve; Contents read and write, without which GitHub does not count its approval and which resolving its threads needs (above); Metadata read. Install it on this repository only. Give it no bypass in any ruleset, and do not make it a code owner. Generate a private key.
 2. **The environment `nami-reviewer`.** Settings → Environments → New environment. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`; no required reviewers. Add the secret `NAMI_REVIEWER_PRIVATE_KEY`: the full contents of the app's private key. Delete the downloaded file.
 3. **The repository variables.** `NAMI_REVIEWER_CLIENT_ID`, the app's client ID; and `NAMI_REVIEWER_LOGIN`, `nami-reviewer[bot]`, which also makes the ratchet count the app (step 10). Setting the login before #98 merges changes nothing until the app posts.
-4. **The Anthropic federation rule.** In the Claude Console, as an admin: Settings → Workload identity → **Connect workload** → **GitHub Actions**, or the existing rule's page. Its issuer is GitHub's, `https://token.actions.githubusercontent.com`. The rule must match exactly what the model job's token carries:
-
-   | Field | Value |
-   |---|---|
-   | Audience | `https://api.anthropic.com` |
-   | Subject (`subject_prefix`, with no trailing `*`, so an exact match) | `repo:namicfd@360887709/nami@1470964610:ref:refs/heads/main`. The repository uses GitHub's immutable subject (`gh api "repos/$REPO/actions/oidc/customization/sub"` prints `"use_immutable_subject":true`), so the owner and the repository appear with their IDs. |
-   | Claims, each an exact value | `repository_id` = `1470964610`; `ref` = `refs/heads/main`; `event_name` = `workflow_run`; `job_workflow_ref` = `namicfd/nami/.github/workflows/review.yml@refs/heads/main` |
-   | Service account | one in a single workspace that has a monthly spend limit |
-   | Scope | `workspace:developer` |
-   | Token lifetime | 600 seconds. Set it: the job refreshes its identity token every 2 minutes, so a longer lifetime gains nothing. |
-
-   The rule's ID, the service account's, the workspace's and the organization's go in the `env:` of `review.yml`'s step "Review with Claude Code", as `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_WORKSPACE_ID` and `ANTHROPIC_ORGANIZATION_ID`. For a new rule, change them there, in a PR.
+4. **The model's sign-in:** your subscription's token, as in "Switch the model job to your subscription" below. Until 2026-11-29 it was the federation rule of "Restore federation", further below.
 5. **Approve #98.**
 
 With `gh`, as the maintainer, for points 2 and 3:
@@ -424,6 +413,30 @@ gh variable set NAMI_REVIEWER_CLIENT_ID --repo "$REPO" --body "$(gh api apps/nam
 gh variable set NAMI_REVIEWER_LOGIN --repo "$REPO" --body 'nami-reviewer[bot]'
 ```
 
+### Switch the model job to your subscription (ADR-20261129-2019)
+
+Do these in order: the environment must exist before the PR reaches `main` (above).
+
+1. **Make the token.** On your own machine, signed in to Claude Code with your subscription, run `claude setup-token`. It prints a token that lives one year. Copy it; it is not shown again.
+2. **Create the environment `nami-review-model`, open to `main` only.** Settings → Environments → New environment → `nami-review-model`. Under **Deployment branches and tags**, choose **Selected branches and tags** and add `main`. No required reviewers.
+3. **Add the secret.** In that environment, add the secret `CLAUDE_CODE_OAUTH_TOKEN` with the token. Never as a repository secret: a `pull_request` run of any branch could read it.
+4. **Set a reminder** to make a new token, and replace the secret, before it expires a year after step 1. An expired token gives every review **No verdict** (could not reach the model).
+5. **Approve the PR** that makes the switch. The next PR by `nami-agent[bot]` that becomes ready is the test: `review (model)` succeeds and `nami-reviewer[bot]` posts a review.
+6. **Optionally, once that works,** disable the federation rule, or its service account, in the Claude Console (Settings → Workload identity). The repository no longer uses it.
+
+With `gh`, as you, for steps 2 and 3. `gh secret set` asks for the value, so it stays out of your shell's history:
+
+```sh
+gh api -X PUT "repos/$REPO/environments/nami-review-model" \
+  -F 'deployment_branch_policy[protected_branches]=false' \
+  -F 'deployment_branch_policy[custom_branch_policies]=true'
+gh api -X POST "repos/$REPO/environments/nami-review-model/deployment-branch-policies" \
+  -f name=main -f type=branch
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo "$REPO" --env nami-review-model
+```
+
+**To revoke the token:** claude.ai → Settings → Claude Code, and revoke it there. A revoked token may keep working for a while, so also delete the secret from `nami-review-model`. Then make a new one, as in steps 1 and 3, if the review should go on.
+
 ### Check it
 
 As the maintainer, after the setup. These print names and settings, never a secret's value:
@@ -436,8 +449,13 @@ gh api "repos/$REPO/environments/nami-reviewer" \
 gh api "repos/$REPO/environments/nami-reviewer/deployment-branch-policies" \
   --jq '[.branch_policies[] | {name, type}]'
 gh secret list --repo "$REPO" --env nami-reviewer
+gh api "repos/$REPO/environments/nami-review-model" \
+  --jq '{deployment_branch_policy, rules: [.protection_rules[].type]}'
+gh api "repos/$REPO/environments/nami-review-model/deployment-branch-policies" \
+  --jq '[.branch_policies[] | {name, type}]'
+gh secret list --repo "$REPO" --env nami-review-model
+gh secret list --repo "$REPO"
 gh variable list --repo "$REPO"
-gh api "repos/$REPO/actions/oidc/customization/sub"
 ```
 
 Expect, with keys in any order:
@@ -445,16 +463,36 @@ Expect, with keys in any order:
 - the permissions `contents` and `pull_requests` `write` and `metadata` `read`, and nothing else;
 - `nami-reviewer` in the list, with `custom_branch_policies` `true` and `protected_branches` `false`, the rules `["branch_policy"]` only, and the one branch policy `{"name":"main","type":"branch"}`. An environment without that rule is open to every branch (ADR-0023): fix it before anything else;
 - the secret `NAMI_REVIEWER_PRIVATE_KEY` in `nami-reviewer`;
-- `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` among the repository variables;
-- `"use_default":true`, `"use_immutable_subject":true` and the prefix `repo:namicfd@360887709/nami@1470964610`, which the rule's subject starts with. A changed subject template changes what the rule must match.
+- `nami-review-model` in the list too, with the same branch settings and the same one branch policy, and the secret `CLAUDE_CODE_OAUTH_TOKEN` in it;
+- no `CLAUDE_CODE_OAUTH_TOKEN` among the repository secrets: one there would be open to every branch's `pull_request` runs. Delete it, and revoke that token;
+- `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` among the repository variables.
 
-Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. Once `ci` passes, the `review` workflow's three jobs run, and `nami-reviewer[bot]` reviews it.
+Then the first PR by `nami-agent[bot]` that becomes ready is the end-to-end test. Once `ci` passes, the `review` workflow's three jobs run, and `nami-reviewer[bot]` reviews it.
 
 - **If the first app-approved PR that touches no owned path stays BLOCKED after the reviewer approves, the app's permissions are wrong.** A PR that touches an owned path, such as an ADR or a workflow, stays BLOCKED until the code owner approves it too, whatever the app does.
-- If the review says that it could not reach the model, the log of `review (model)` shows the token's `sub`, `ref`, `event_name`, `repository_id` and `job_workflow_ref`: the rule's subject and each of its claims must equal them.
+- If the review says that it could not reach the model, the token is missing, expired or revoked, or the API failed: the log of `review (model)` says which. Make a new token if needed, as in "Switch the model job to your subscription", steps 1 and 3.
+- If it says **subscription usage limit reached, re-run later**, nothing is broken: your plan's 5-hour or weekly limit was reached, by the reviews or by your own sessions. Re-run the latest `review` run after the limit resets, or review the PR yourself.
 - A missing variable or secret is named in the failed job's log, with a pointer here.
 
 ### Rotate or revoke
 
 - **The app's key:** generate a new key in the app's settings, replace the secret, delete the file, then delete the old key there. If it leaks, delete it first; tokens already issued expire within an hour. Then check the reviews, approvals and pushes by `nami-reviewer[bot]`.
-- **The Anthropic access:** there is no key to rotate. To cut it off, disable the federation rule or the service account in the Console. The model job fails, and uploads nothing, if an answer contains any identity token written during the run, or GitHub's request token.
+- **The subscription's token:** rotate it within a year, before it expires: `claude setup-token` again, replace the secret in `nami-review-model`, then revoke the old token (claude.ai → Settings → Claude Code). If it leaks, revoke it first and delete the secret; a revoked token may keep working for a while, so watch your usage. The model job fails, and uploads nothing, if its answer contains the token.
+
+### Restore federation
+
+The rollback is to revert the PR that made the switch (ADR-20261129-2019). That brings back the model job's federation sign-in, its fetch and refresh of GitHub's OIDC token, the federation's IDs in `review.yml` and the dollar cap. Before the revert merges:
+
+1. **Check the Anthropic federation rule** in the Claude Console, as an admin: Settings → Workload identity, the rule's page; enable it and its service account again if you disabled them. A new rule is made with **Connect workload** → **GitHub Actions**; its IDs then replace those in the reverted `review.yml`'s step "Review with Claude Code" (`ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID`, `ANTHROPIC_WORKSPACE_ID`, `ANTHROPIC_ORGANIZATION_ID`). Its issuer is GitHub's, `https://token.actions.githubusercontent.com`. The reverted model job names no environment, and the repository uses GitHub's immutable OIDC subject, so a PR's run, another branch or another workflow cannot use the rule. The rule must match exactly what the model job's token carries:
+
+   | Field | Value |
+   |---|---|
+   | Audience | `https://api.anthropic.com` |
+   | Subject (`subject_prefix`, with no trailing `*`, so an exact match) | `repo:namicfd@360887709/nami@1470964610:ref:refs/heads/main`. The repository uses GitHub's immutable subject (`gh api "repos/$REPO/actions/oidc/customization/sub"` prints `"use_immutable_subject":true`), so the owner and the repository appear with their IDs. |
+   | Claims, each an exact value | `repository_id` = `1470964610`; `ref` = `refs/heads/main`; `event_name` = `workflow_run`; `job_workflow_ref` = `namicfd/nami/.github/workflows/review.yml@refs/heads/main` |
+   | Service account | one in a single workspace that has a monthly spend limit |
+   | Scope | `workspace:developer` |
+   | Token lifetime | 600 seconds. Set it: the job refreshes its identity token every 2 minutes, so a longer lifetime gains nothing. |
+
+2. **Approve the revert.** If the review then says that it could not reach the model, the log of `review (model)` shows the token's `sub`, `ref`, `event_name`, `repository_id` and `job_workflow_ref`: the rule's subject and each of its claims must equal them.
+3. **After it works,** revoke the subscription's token (claude.ai → Settings → Claude Code) and delete the environment `nami-review-model`.

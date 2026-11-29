@@ -23,10 +23,12 @@
 //!   reviewer resolves them, ADR-0022), resolves those that the head fixes, and posts one review
 //!   on `<sha>`: `APPROVE` when nothing blocks and no earlier thread stays open, otherwise
 //!   `COMMENT` with each blocking finding as an inline thread. It posts a `COMMENT` that says
-//!   there is no verdict, and approves nothing, when the review ran over its budget or stopped
-//!   early, could not reach the model (an API error or a failed sign-in), gave an answer that
-//!   cannot be read in the schema's shape, did not run `numerics-verifier` although files under
-//!   `crates/` or `tools/` changed, or has a blocking finding that no line of the diff can hold.
+//!   there is no verdict, and approves nothing, when the subscription's usage limit stopped the
+//!   review (in fixed words that say to re-run later, ADR-20261129-2019), the review ran over
+//!   its turn limit or stopped early, could not reach the model (an API error or a failed
+//!   sign-in), gave an answer that cannot be read in the schema's shape, did not run
+//!   `numerics-verifier` although files under `crates/` or `tools/` changed, or has a blocking
+//!   finding that no line of the diff can hold.
 //! - `approve-passes --pr <n> --head <sha>` approves the `bot/passes` PR's head, after checking
 //!   its shape again.
 //!
@@ -777,8 +779,8 @@ fn review_body(verdict: &str, found: &Findings, ignored: usize, cost: &str) -> S
         parts.push(format!("Thread IDs marked fixed that are no open thread of mine: {ignored}. "));
     }
     parts.push(format!(
-        "Cost: {cost} USD. A push dismisses this review's approval, and the new head is \
-         reviewed again (#59)."
+        "Cost at API prices, not billed on the subscription: {cost} USD. A push dismisses this \
+         review's approval, and the new head is reviewed again (#59)."
     ));
     let body = parts.concat();
     assert!(body.starts_with(verdict), "the verdict comes first");
@@ -789,7 +791,8 @@ fn review_body(verdict: &str, found: &Findings, ignored: usize, cost: &str) -> S
 fn no_verdict(reason: &str, head: &str, cost: &str) -> Decision {
     let body = format!(
         "**No verdict** on `{head}`: {reason}. Nothing was approved. Re-run the `review` \
-         workflow for this head, or ask a code owner to review it. Cost: {cost} USD."
+         workflow for this head, or ask a code owner to review it. Cost at API prices, not \
+         billed on the subscription: {cost} USD."
     );
     assert!(!reason.is_empty(), "no verdict says why");
     Decision {

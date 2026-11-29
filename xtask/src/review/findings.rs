@@ -28,6 +28,19 @@ const SUMMARY_CHARS_MAX: usize = 2000;
 /// Most threads one review may mark as fixed: as many as the review gate reads on one page.
 const FIXED_MAX: usize = 100;
 
+/// Claude Code's `api_error` on a result whose request the account's own usage limit refused:
+/// a plan limit (5-hour, weekly or per-model) or a spend cap (ADR-20261129-2019). Claude Code
+/// sets it, never the model.
+const USAGE_LIMIT: &str = "usage_limit_reached";
+
+/// The no-verdict reason for [`USAGE_LIMIT`]. It starts with fixed words that no other reason
+/// uses, so that a reader tells it from a fault at a glance: nothing is wrong with the PR or
+/// the job, and a later re-run reviews it.
+pub const USAGE_LIMIT_REASON: &str = "subscription usage limit reached, re-run later. The \
+     maintainer's Claude subscription, which the CI review shares with the maintainer's own \
+     sessions, refused the run at its 5-hour or weekly limit; nothing is wrong with this PR or \
+     with the review job";
+
 /// The JSON schema that the review job passes to Claude Code (`--json-schema`), so that the
 /// model's last answer has the shape that [`read_result`] reads.
 pub const SCHEMA: &str = r#"{
@@ -131,11 +144,14 @@ pub fn read_result(text: &str) -> Answer {
     let subtype = value.get("subtype").and_then(Value::as_str).unwrap_or("missing");
     let failed = value.get("is_error").and_then(Value::as_bool) != Some(false);
     let terminal = value.get("terminal_reason").and_then(Value::as_str);
-    let outcome = if subtype == "error_max_budget_usd" {
-        Outcome::NoVerdict("the review ran over its budget".to_owned())
+    let api_error = value.get("api_error").and_then(Value::as_str);
+    let outcome = if failed && api_error == Some(USAGE_LIMIT) {
+        Outcome::NoVerdict(USAGE_LIMIT_REASON.to_owned())
+    } else if subtype == "error_max_turns" {
+        Outcome::NoVerdict("the review ran over its turn limit".to_owned())
     } else if failed && terminal == Some("api_error") {
         let reason = "the review could not reach the model: an API error, or a failed sign-in \
-                      through the federation rule (the model job's log says which)";
+                      with the subscription's token (the model job's log says which)";
         Outcome::NoVerdict(reason.to_owned())
     } else if subtype != "success" || failed {
         Outcome::NoVerdict(format!("the review stopped early (`{}`)", plain(subtype)))
@@ -371,6 +387,7 @@ mod tests {
         );
         let cases = [
             r#"{"subtype": "error_max_budget_usd", "is_error": true}"#.to_owned(),
+            r#"{"subtype": "error_max_turns", "is_error": true}"#.to_owned(),
             r#"{"subtype": "error_during_execution", "is_error": true}"#.to_owned(),
             r#"{"subtype": "success", "is_error": false}"#.to_owned(),
             "not json".to_owned(),
@@ -392,6 +409,35 @@ mod tests {
             let read = read_result(&case);
             assert!(matches!(read.outcome, Outcome::NoVerdict(_)), "{case}: {read:?}");
         }
+    }
+
+    // Goal: a run that the subscription's usage limit stopped is no verdict that says so in
+    // its own words, never a fault, and never a review, even with an answer in it
+    // (ADR-20261129-2019). The shape is the pinned Claude Code's: `subtype` success,
+    // `is_error` true and `api_error` `usage_limit_reached`.
+    #[test]
+    fn a_usage_limit_is_its_own_no_verdict() {
+        let limit = r#"{"subtype": "success", "is_error": true, "terminal_reason": "api_error",
+            "api_error": "usage_limit_reached", "api_error_status": 429,
+            "result": "You've hit your limit"}"#;
+        let Outcome::NoVerdict(reason) = read_result(limit).outcome else { panic!("no verdict") };
+        assert_eq!(reason, super::USAGE_LIMIT_REASON);
+        assert!(reason.starts_with("subscription usage limit reached, re-run later"), "{reason}");
+        let answered = result(CLEAN).replace(
+            r#""is_error": false"#,
+            r#""is_error": true, "api_error": "usage_limit_reached""#,
+        );
+        let Outcome::NoVerdict(also) = read_result(&answered).outcome else { panic!("no verdict") };
+        assert_eq!(also, super::USAGE_LIMIT_REASON);
+        // A throttle that is not the account's limit is a fault, worded as one.
+        let throttle = limit.replace("usage_limit_reached", "rate_limit");
+        let Outcome::NoVerdict(other) = read_result(&throttle).outcome else {
+            panic!("no verdict")
+        };
+        assert!(other.starts_with("the review could not reach the model"), "{other}");
+        let turns = r#"{"subtype": "error_max_turns", "is_error": true}"#;
+        let Outcome::NoVerdict(over) = read_result(turns).outcome else { panic!("no verdict") };
+        assert_eq!(over, "the review ran over its turn limit");
     }
 
     // Goal: the reason for no verdict never quotes the model's text beyond a plain subtype.

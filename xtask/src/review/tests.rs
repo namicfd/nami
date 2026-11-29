@@ -471,7 +471,8 @@ fn approval_needs_no_finding_and_no_open_thread() {
     let clean = decide(&findings(vec![], &[]), &[], &diff(&files), HEAD, "0.5");
     assert_eq!((clean.event, clean.comments.len()), ("APPROVE", 0));
     assert!(clean.body.starts_with("**Approved** `0123"), "{}", clean.body);
-    assert!(clean.body.contains("- Rename it.") && clean.body.contains("Cost: 0.5 USD"));
+    assert!(clean.body.contains("- Rename it."), "{}", clean.body);
+    assert!(clean.body.contains("not billed on the subscription: 0.5 USD"), "{}", clean.body);
     let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &diff(&files), HEAD, "1");
     assert_eq!(found.event, "COMMENT");
     assert_eq!(found.comments[0].0, "a.rs");
@@ -522,8 +523,8 @@ fn answer(fixed: &str) -> String {
 
 // Goal: `post` resolves the fixed threads before it approves, on the reviewed head; it posts
 // nothing when the head moved on, or for a PR that the model does not review, whatever the
-// answer says: the post job judges the PR itself; an answer over budget posts a no-verdict
-// comment.
+// answer says: the post job judges the PR itself; a run over its turn limit, or one that the
+// subscription's usage limit stopped, posts a no-verdict comment that says which.
 #[test]
 fn post_resolves_then_reviews_the_head() {
     let both = fake(pull("nami-agent[bot]", true, "fix"), vec![thread("T1")]);
@@ -541,9 +542,16 @@ fn post_resolves_then_reviews_the_head() {
         assert!(skipped.writes.borrow().is_empty(), "nothing is written: {refusal}");
     }
     let over = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
-    let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
-    assert!(post(&over, budget).starts_with("COMMENT on #1"));
-    assert!(over.writes.borrow()[0].contains("ran over its budget"));
+    let turns = r#"{"subtype": "error_max_turns", "is_error": true, "total_cost_usd": 2}"#;
+    assert!(post(&over, turns).starts_with("COMMENT on #1"));
+    assert!(over.writes.borrow()[0].contains("ran over its turn limit"));
+    let limited = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
+    let limit = r#"{"subtype": "success", "is_error": true, "terminal_reason": "api_error",
+        "api_error": "usage_limit_reached", "total_cost_usd": 0.1}"#;
+    assert!(post(&limited, limit).starts_with("COMMENT on #1"));
+    let written = &limited.writes.borrow()[0];
+    assert!(written.contains("subscription usage limit reached, re-run later"), "{written}");
+    assert!(!written.contains("APPROVE"), "{written}");
 }
 
 // Goal: `approve-passes` approves only the open bot/passes PR by the CI app at the run's
