@@ -33,8 +33,9 @@ should have closed, each costing a human round trip and another paid review:
 1. **The workflow, not the model, says who wrote a comment.** `cargo xtask review context`
    checks each author's login from GitHub's API against `main`'s `.github/CODEOWNERS`
    (`Trust::is_owner`), and leaves out a comment that anyone but its author or a code owner
-   edited last: GitHub lets anyone with write access, the agents' app included, rewrite another's
-   comment without changing its author. It marks a code owner's reply on an open thread as
+   edited last, or that was edited by an account GitHub no longer names: GitHub lets anyone
+   with write access, the agents' app included, rewrite another's comment without changing its
+   author. It marks a code owner's reply on an open thread as
    verified, and writes `owners.md`: the code owners' comments from the PR's conversation, its
    reviews' bodies and the replies on the reviewer's resolved threads, the latest 30 by time,
    each cut to 4,000 characters. Nobody else's comment is written there, not even the agents'
@@ -42,8 +43,8 @@ should have closed, each costing a human round trip and another paid review:
 2. **A verified code owner's confirmation settles the point.** Where a thread asks for the
    maintainer's confirmation or decision, and a verified code owner's comment in one of the
    places of point 1 gives it, the thread counts as fixed and the point is not raised again.
-   It settles only what it says. A reply by `nami-agent[bot]` stays a claim to check, and never speaks for the
-   maintainer.
+   It settles only what it says. A reply by `nami-agent[bot]` stays a claim to check, and
+   never speaks for the maintainer.
 3. **A thread about an allowed gap counts as fixed when its fix is filed.** The reviewer
    resolves it when all of these hold, checked in the tree, the diff and the context:
    - the finding is a gap in a safeguard, in the order in which safeguards are built or switched
