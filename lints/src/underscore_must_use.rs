@@ -48,9 +48,9 @@ pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_
         lint,
         local.span,
         format!(
-            "`{name}` binds a `#[must_use]` value of type `{ty}` and drops it unread; handle \
-             it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, \
-             name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)"
+            "`{name}` binds a `#[must_use]` value of type `{ty}` to a name that marks it \
+             unused; give it a plain name and handle it: propagate it with `?`, `match` on it, \
+             or pass it on (TIGER_STYLE.md, Errors)"
         ),
     );
 }

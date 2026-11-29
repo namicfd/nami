@@ -85,10 +85,11 @@ dylint_linting::declare_lint! {
     ///
     /// ### Why is this bad?
     ///
-    /// The value is dropped unread, as with `let _ = ...`, which clippy reports, but the name
-    /// hides it: an error goes unhandled (TIGER_STYLE.md, Errors). Propagate it with `?`,
-    /// `match` on it, or pass it on. A guard kept for its scope gets a name without the
-    /// underscore and an explicit `drop`.
+    /// A leading underscore marks a binding as unused, so the value goes unread, as with
+    /// `let _ = ...`, which clippy reports, and an error goes unhandled (TIGER_STYLE.md,
+    /// Errors). Give it a plain name and handle it: propagate it with `?`, `match` on it, or
+    /// pass it on. A later read of the `_name` is not this lint's concern: clippy's pedantic
+    /// `used_underscore_binding`, denied in the workspace, reports it.
     pub NAMI_UNDERSCORE_MUST_USE,
     Deny,
     "`#[must_use]` value bound to an `_name` and dropped (TIGER_STYLE.md, Errors)"
