@@ -3,7 +3,7 @@
 ## Goal
 
 Remove the choices that the toolchain leaves open and that agents make differently in every
-session. The decisions and their reasons are in ADR-0033 (Proposed). The plan does four things:
+session. The decisions and their reasons are in ADR-0033. The plan does four things:
 
 - switches on the lints that pick one form and ban the other, with every firing fixed;
 - adds bans and tidy rules that turn `[review]` rules of `docs/TIGER_STYLE.md` into checks;

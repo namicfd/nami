@@ -129,9 +129,10 @@ reference says where the reason is written down.
   the output, and never clamp a value to make a test pass.
 - **If a rule is wrong for your case, change it openly. Never work around it.**
   - Change the check or configuration in the same PR.
-  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) with status `Proposed` that
-    explains why.
-  - Say so under `Rule changes` in the PR description. A human decides at review.
+  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) that explains why. The PR is the
+    proposal: the maintainer decides by approving it, or rejects it by closing the PR. An ADR
+    on `main` is in force (ADR-20261129-1613).
+  - Say so under `Rule changes` in the PR description.
 
 ## When a check is missing
 

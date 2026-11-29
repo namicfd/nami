@@ -6,7 +6,7 @@
 ## Rule changes
 
 <!-- "None", or every check, threshold, lint level or rule this PR changes. For each one, say
-     whether it tightens or loosens, and link the ADR with status Proposed. -->
+     whether it tightens or loosens, and link the policy ADR that this PR adds for it. -->
 
 ## Protected files
 

@@ -41,8 +41,9 @@ Each reviewer ends with a `FINDINGS … END` block.
    pull request adds, moves there or changes, yourself. If it decides policy (review, merging,
    CI, protected paths, the rules and checks, the agents' workflow, or anything else that could
    loosen a safeguard), or a change adds policy to it, it belongs in `docs/design/`: a
-   blocking finding. A change to an `Accepted` ADR there beyond its status line and links is
-   blocking too: a new ADR supersedes it instead (ADR-0000, point 4).
+   blocking finding. A change to an ADR that is on `main` there, beyond a `Superseded by` line
+   and links, is blocking too: a new ADR amends or supersedes it instead (ADR-0000, point 4;
+   ADR-20261129-1613).
 
 ## 3. The earlier threads
 
