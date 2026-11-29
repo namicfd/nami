@@ -99,7 +99,8 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   fixtures of `adr-index`, `adr-number` and `adr-section` carry `- Status: Accepted`. A per-file
   rule that rejected it would fail the required `ratchet` check on those cases.
 - **Other forms of a status line are not read:** an indented one, as in a nested list, another
-  bullet (`* Status:`, `+ Status:`) or emphasis (`- **Status:**`). Neither rule sees them.
+  bullet (`* Status:`, `+ Status:`), emphasis (`- **Status:**`) or other spacing
+  (`-  Status:`, `- Status :`). Neither rule sees them.
 - **Prose is not parsed.** The bodies of existing ADRs still say "Proposed" or "once accepted"
   in places, and `docs/ARCHITECTURE.md`'s table keeps its own states. Point 4 says how to read
   them.

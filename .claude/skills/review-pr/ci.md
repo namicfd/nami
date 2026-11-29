@@ -42,7 +42,8 @@ Each reviewer ends with a `FINDINGS … END` block.
    CI, protected paths, the rules and checks, the agents' workflow, or anything else that could
    loosen a safeguard), or a change adds policy to it, it belongs in `docs/design/`: a
    blocking finding. A change to an ADR that is on `main` there, beyond a `Superseded by` line,
-   links and a mechanical change that the ADR making it records, is blocking too: a new ADR
+   links and a mechanical change that is applied to every ADR and recorded in the ADR that
+   makes it, is blocking too: a new ADR
    amends or supersedes it instead (ADR-0000, point 4; ADR-20261129-1613, points 3 and 5).
 
 ## 3. The earlier threads

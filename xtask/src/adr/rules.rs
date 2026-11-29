@@ -142,7 +142,7 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     } else {
         return None;
     };
-    assert!(!problem.is_empty(), "a problem says what is wrong");
+    assert!(position < entry.status_lines.len(), "the position is one of the entry's lines");
     Some(problem)
 }
 
@@ -314,8 +314,9 @@ mod tests {
     }
 
     // Goal: where `adr-kind` and the index cannot see a `Superseded by` line, `adr-in-force`
-    // reports it: below the header, or as a second status line, here naming a technical ADR,
-    // which would otherwise supersede a policy ADR unseen. One without an ID is reported too.
+    // reports it: below the header, or as a second status line. Either could name a technical
+    // ADR, here ADR-0035, that would then supersede a policy ADR unseen; the rule does not read
+    // the kind, so policy ADRs alone show it. A successor without an ID is reported too.
     #[test]
     fn hidden_successors_are_reported() {
         let adr = |number: u32, header: &str, body: &str| {
