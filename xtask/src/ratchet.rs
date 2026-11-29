@@ -1322,11 +1322,12 @@ fn build_xtask(cargo: &OsStr, head: &Path) -> Result<PathBuf, String> {
 fn command(program: impl AsRef<OsStr>, directory: &Path) -> Command {
     assert!(directory.is_dir(), "commands run in a directory that exists");
     let mut command = Command::new(program);
-    let (color, never) = PLAIN_OUTPUT;
-    let _configured = command.current_dir(directory).stdin(Stdio::null()).env(color, never);
+    let _configured = command.current_dir(directory).stdin(Stdio::null());
     for variable in WITHHELD_VARIABLES {
         let _withheld = command.env_remove(variable);
     }
+    let (color, never) = PLAIN_OUTPUT;
+    let _plain = command.env(color, never);
     assert!(
         command.get_envs().any(|set| set == (OsStr::new(color), Some(OsStr::new(never)))),
         "every command the ratchet runs prints without color"

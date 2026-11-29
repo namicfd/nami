@@ -213,13 +213,25 @@ enum Escape {
     Outside,
     /// After `ESC`.
     Started,
+    /// After `ESC` and intermediate bytes, such as the `(` of `ESC ( B`.
+    Intermediate,
     /// In the parameters of a control sequence: after `ESC [`, before the final byte.
     Control,
+    /// In an operating system command, such as a hyperlink: after `ESC ]`, before `BEL` or
+    /// `ESC \`.
+    Command,
+    /// After `ESC` in an operating system command.
+    CommandEnding,
 }
 
-/// `text` without its ANSI escape sequences: a control sequence `ESC [ ... final`, such as the
-/// `ESC[1mESC[91m` that colors rustc's `error`, or `ESC` and the one character after it.
+/// `text` without its ANSI escape sequences:
+///
+/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's
+///   `error`;
+/// - an operating system command `ESC ] ...`, ended by `BEL` or `ESC \`, such as a hyperlink;
+/// - otherwise `ESC`, any intermediate bytes (`0x20` to `0x2f`), and the character after them.
 fn without_escapes(text: &str) -> String {
+    let intermediate = |character: char| ('\u{20}'..='\u{2f}').contains(&character);
     let mut plain = String::with_capacity(text.len());
     let mut state = Escape::Outside;
     for character in text.chars() {
@@ -230,8 +242,18 @@ fn without_escapes(text: &str) -> String {
                 Escape::Outside
             }
             Escape::Started if character == '[' => Escape::Control,
+            Escape::Started if character == ']' => Escape::Command,
+            Escape::Started | Escape::Intermediate if intermediate(character) => {
+                Escape::Intermediate
+            }
             Escape::Control if !('\u{40}'..='\u{7e}').contains(&character) => Escape::Control,
-            Escape::Started | Escape::Control => Escape::Outside,
+            Escape::Command if character == '\u{1b}' => Escape::CommandEnding,
+            Escape::Command if character != '\u{7}' => Escape::Command,
+            Escape::Started
+            | Escape::Intermediate
+            | Escape::Control
+            | Escape::Command
+            | Escape::CommandEnding => Escape::Outside,
         };
     }
     assert!(plain.len() <= text.len(), "removing escapes adds nothing");
@@ -574,7 +596,8 @@ fn judge_dylint(run: &Run, expected: &[&Diagnostic]) -> Result<Vec<Finding>, Str
     if !in_a_crate || !is_plain_relative(Path::new(placement)) {
         return Err(format!("{} was planted at {placement}, not as an example", run.subject));
     }
-    let printed = format!("{}\n{}", run.stdout, run.stderr);
+    // Without escapes, so that a finding quotes no color either.
+    let printed = without_escapes(&format!("{}\n{}", run.stdout, run.stderr));
     let located = parse_located(&printed);
     let errors = located.iter().filter(|diagnostic| diagnostic.level == "error").count();
     exits_agree(&format!("the head's `xtask dylint` on {}", run.subject), run.exit, errors)?;
@@ -827,6 +850,9 @@ mod tests {
         assert_eq!(parse_located(plain).len(), 2, "both diagnostics are read");
         assert_eq!(super::without_escapes(colored), plain);
         assert_eq!(super::without_escapes("a\u{1b}7b\u{1b}"), "ab", "short escapes are dropped");
+        assert_eq!(super::without_escapes("a\u{1b}(Bb"), "ab", "with intermediate bytes too");
+        let linked = "\u{1b}]8;;file:///c.rs\u{1b}\\c.rs\u{1b}]8;;\u{7}:1:26";
+        assert_eq!(super::without_escapes(linked), "c.rs:1:26", "hyperlinks are dropped");
     }
 
     // Goal: located diagnostics are read from human output, with the level of the header they
@@ -958,6 +984,11 @@ mod tests {
         assert!(clean_exit.contains("exited 0 and printed 1 error"), "{clean_exit}");
         let broke = judge_dylint(&run(at, Some(101), "error: could not compile"), &[&expected]);
         assert!(broke.unwrap_err().contains("exited 101 without an error diagnostic"));
+        let colored = "\u{1b}[1m\u{1b}[91merror\u{1b}[0m: recursive\n  --> \
+                       crates/a/examples/r1.rs:9:9\n";
+        let quoted = judge_dylint(&run(at, Some(101), colored), &[&expected]).unwrap();
+        assert_eq!(quoted.len(), 1, "read in color, the error is at another place");
+        assert!(quoted.iter().all(|f| !f.message.contains('\u{1b}')), "quoted without color");
         assert!(judge_dylint(&run("crates/a/src/r1.rs", Some(101), printed), &[]).is_err());
         assert!(judge_dylint(&run("docs/examples/r1.rs", Some(101), printed), &[]).is_err());
         assert!(judge_dylint(&run("crates/../examples/r1.rs", Some(101), printed), &[]).is_err());
