@@ -36,7 +36,10 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        // Best effort: a leftover directory in the temporary directory is harmless.
-        let _removed = fs::remove_dir_all(&self.root);
+        // Best effort: a leftover directory in the temporary directory is harmless, so a failed
+        // removal is reported, not raised.
+        if let Err(error) = fs::remove_dir_all(&self.root) {
+            eprintln!("tidy: cannot remove the scratch tree {}: {error}", self.root.display());
+        }
     }
 }

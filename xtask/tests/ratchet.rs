@@ -192,7 +192,11 @@ impl Temporary {
 
 impl Drop for Temporary {
     fn drop(&mut self) {
-        let _removed = fs::remove_dir_all(&self.root);
+        // A leftover temporary directory is harmless, so a failed removal is reported, not
+        // raised: a panic here would hide the test's own failure.
+        if let Err(error) = fs::remove_dir_all(&self.root) {
+            eprintln!("cannot remove the temporary directory {}: {error}", self.root.display());
+        }
     }
 }
 
