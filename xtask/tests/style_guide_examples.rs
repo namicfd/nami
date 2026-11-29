@@ -14,6 +14,18 @@
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tidy's part is proved by a test on
 //! a planted block. Every problem names the style guide's line.
+//!
+//! What else is held, beyond the code's own gate: each example averages two assertions per
+//! non-trivial function on its own, not per crate, and an example may not use `expect` to
+//! silence a lint, because the expect budget does not count examples. Rejected, so that Rust
+//! cannot slip past: a `~~~` fence, an info string whose first word could read as Rust (`rs`,
+//! `Rust`, `rust,ignore`, or a rustdoc word such as `ignore` or `edition2021`) unless it is
+//! exactly `rust`, an unknown marker, and an excerpt of fewer than three lines of code.
+//!
+//! What is not seen: a `rust fragment` block is not parsed at all; an excerpt is not compiled
+//! on its own, only its file is; a block labelled with another language, such as `text`, is
+//! trusted to hold no Rust; the rules for `crates/kernels` alone do not apply, and the scratch
+//! crate links `std`.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -26,6 +38,17 @@ const STYLE_GUIDE: &str = "docs/TIGER_STYLE.md";
 
 /// The fence of a code block.
 const FENCE: &str = "```";
+
+/// The other fence of `CommonMark`, which the style guide does not use.
+const TILDE_FENCE: &str = "~~~";
+
+/// Words of rustdoc's info strings, which rustdoc reads as Rust even alone. The style guide
+/// writes none of them: a block names one of this test's kinds instead.
+const RUSTDOC_WORDS: [&str; 6] =
+    ["ignore", "no_run", "should_panic", "compile_fail", "test_harness", "standalone_crate"];
+
+/// Upper bound on token groups visited in one example.
+const TOKEN_GROUPS_MAX: u32 = 100_000;
 
 /// The marker of a block that copies real code, followed by the file's path.
 const EXCERPT: &str = "excerpt=";
@@ -75,6 +98,7 @@ enum Kind<'a> {
 }
 
 /// One diagnostic from clippy's JSON output, with its primary span.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Diagnostic {
     /// The lint or error code, if the diagnostic has one.
     code: Option<String>,
@@ -149,7 +173,25 @@ fn blocks_are_read_with_their_lines_and_kinds() {
 // with the forms to use instead.
 #[test]
 fn unknown_info_strings_are_reported() {
-    let rejected = ["", "rs", "rust,ignore", "Rust", "rust fragmnet", "rust excerpt=", "rust a b"];
+    let rejected = [
+        "",
+        "rs",
+        "RS",
+        "Rs",
+        "rs,ignore",
+        "rust,ignore",
+        "Rust",
+        "{.rust}",
+        "ignore",
+        "no_run",
+        "should_panic",
+        "compile_fail",
+        "edition2021",
+        "text,no_run",
+        "rust fragmnet",
+        "rust excerpt=",
+        "rust a b",
+    ];
     for info in rejected {
         let problem = kind(&block_with_info(info)).expect_err(info);
         assert!(problem.starts_with("docs/TIGER_STYLE.md:7: "), "{info}: {problem}");
@@ -212,7 +254,7 @@ fn tidy_problems_name_the_style_guide_line() {
     let usize_problem =
         usize_problem.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
     assert!(usize_problem.starts_with("docs/TIGER_STYLE.md:9: error[usize]: "), "{usize_problem}");
-    let density = "docs/TIGER_STYLE.md: the examples hold 0 assertions in 1 functions";
+    let density = "docs/TIGER_STYLE.md:7: this example holds 0 assertions in 1 non-trivial";
     assert!(problems.iter().any(|problem| problem.starts_with(density)), "{problems:?}");
     let summing = [
         "/// The sum of a few values.",
@@ -230,12 +272,59 @@ fn tidy_problems_name_the_style_guide_line() {
     assert_eq!(tidy_problems(&[&block]), Vec::<String>::new(), "a clean block passes");
 }
 
+// Goal: an example that silences a lint with `expect`, in any attribute form, is reported,
+// because the expect budget does not count the examples; the word elsewhere is not.
+#[test]
+fn examples_that_silence_a_lint_are_reported() {
+    let silenced = [
+        "#[expect(missing_docs, reason = \"r\")]\npub fn f() {}\n",
+        "#![expect(missing_docs)]\n",
+        "#[cfg_attr(all(), expect(missing_docs))]\npub fn f() {}\n",
+        "/// Doc.\npub fn f() {\n    #[expect(unused_variables)]\n    let x = 1;\n}\n",
+    ];
+    for text in silenced {
+        assert!(silences_a_lint(text), "silenced: {text}");
+        let block = Block { text: text.to_owned(), ..block_with_info("rust") };
+        let problems = tidy_problems(&[&block, &counting_block()]);
+        let says = "docs/TIGER_STYLE.md:7: this example silences a lint with `expect`";
+        assert!(problems.iter().any(|problem| problem.starts_with(says)), "{problems:?}");
+    }
+    let clean = "/// Doc.\npub fn f(x: Option<u32>) -> u32 {\n    x.expect(\"some\")\n}\n";
+    assert!(!silences_a_lint(clean), "a method named `expect` is no attribute");
+    assert!(!silences_a_lint("#[should_panic(expected = \"x\")]\nfn f() {}\n"), "`expected`");
+}
+
+// Goal: a `~~~` fence would hide its code from the gate, so it is rejected with the fix.
+#[test]
+#[should_panic(expected = "docs/TIGER_STYLE.md:3: a `~~~` fence is not read")]
+fn tilde_fences_are_rejected() {
+    let found = blocks("# Title\n\n~~~rust\nfn a() {}\n~~~\n");
+    assert!(found.is_empty(), "never reached: the tilde fence panics first");
+}
+
+/// A clean example with one non-trivial function, so that `tidy_problems` has a function.
+fn counting_block() -> Block {
+    let lines = [
+        "/// The sum of a few values.",
+        "pub fn total(values: &[f64]) -> f64 {",
+        "    assert!(!values.is_empty(), \"one value at least\");",
+        "    assert!(values.len() < 8, \"a few values\");",
+        "    let mut total = 0.0;",
+        "    for value in values {",
+        "        total += value;",
+        "    }",
+        "    total",
+        "}",
+    ];
+    Block { text: lines.map(|line| format!("{line}\n")).concat(), ..block_with_info("rust") }
+}
+
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
 // harness wrote names that file.
 #[test]
 fn diagnostics_name_their_place() {
     let block = block_with_info("rust");
-    assert_eq!(place(&[&block], "src/line_7.rs", 3), "docs/TIGER_STYLE.md:10");
+    assert_eq!(place(&[&block], "src/line_00007.rs", 3), "docs/TIGER_STYLE.md:10");
     assert_eq!(place(&[&block], "src/lib.rs", 3), "the scratch crate's src/lib.rs:3");
 }
 
@@ -256,6 +345,12 @@ fn blocks(text: &str) -> Vec<Block> {
     for (index, line) in text.lines().enumerate() {
         let number = u32::try_from(index + 1).expect("documents have < 2^32 lines");
         let trimmed = line.trim_start();
+        let is_tilde_fence = open.is_none() && trimmed.starts_with(TILDE_FENCE);
+        assert!(
+            !is_tilde_fence,
+            "{STYLE_GUIDE}:{number}: a `{TILDE_FENCE}` fence is not read, so its code would skip \
+             the gate; fence code blocks with `{FENCE}`"
+        );
         let fence = trimmed.strip_prefix(FENCE);
         open = match (open.take(), fence) {
             (None, None) => None,
@@ -286,11 +381,10 @@ fn dedent(line: &str, indent: usize, number: u32) -> &str {
         return "";
     }
     let prefix = " ".repeat(indent);
-    let dedented = line.strip_prefix(prefix.as_str()).unwrap_or_else(|| {
+    assert!(!line.starts_with('\t'), "{STYLE_GUIDE}:{number}: indent code blocks with spaces");
+    line.strip_prefix(prefix.as_str()).unwrap_or_else(|| {
         panic!("{STYLE_GUIDE}:{number}: indent each line of a code block as far as its fence")
-    });
-    assert!(dedented.len() + indent == line.len(), "only the fence's indentation is removed");
-    dedented
+    })
 }
 
 /// What the info string of `block` makes it, or what is wrong with the info string.
@@ -304,8 +398,7 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
          cannot stand alone, or another language's name",
         block.line, block.info
     );
-    let looks_like_rust = language == "rs" || language.to_lowercase().contains("rust");
-    if language.is_empty() || (looks_like_rust && language != "rust") {
+    if language.is_empty() || (reads_as_rust(language) && language != "rust") {
         return Err(advice);
     }
     if language != "rust" {
@@ -320,6 +413,55 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
         },
         _ => Err(advice),
     }
+}
+
+/// True if a renderer or rustdoc could read the first word of an info string as Rust: `rs` or
+/// anything containing `rust`, in any case, or a rustdoc word, alone or before a comma.
+fn reads_as_rust(language: &str) -> bool {
+    assert!(!language.is_empty(), "an empty language is reported before this");
+    let lower = language.to_lowercase();
+    let words: Vec<&str> = lower.split(',').collect();
+    let is_rustdoc_word =
+        |word: &str| RUSTDOC_WORDS.contains(&word) || word.starts_with("edition20");
+    lower.contains("rust") || words.iter().any(|word| *word == "rs" || is_rustdoc_word(word))
+}
+
+/// True if the example has an `expect` attribute, as `#[expect(..)]`, `#![expect(..)]` or
+/// inside `cfg_attr`: it would silence a lint, and the expect budget does not count examples.
+fn silences_a_lint(text: &str) -> bool {
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return false; // The compiler reports what does not tokenize.
+    };
+    let mut pending = vec![(stream, false)];
+    for _ in 0..TOKEN_GROUPS_MAX {
+        let Some((group_stream, in_attribute)) = pending.pop() else {
+            return false;
+        };
+        let mut after_hash = false;
+        for tree in group_stream {
+            match tree {
+                proc_macro2::TokenTree::Ident(ident) if in_attribute && ident == "expect" => {
+                    return true;
+                }
+                proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '#' => {
+                    after_hash = true;
+                    continue;
+                }
+                proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '!' && after_hash => {
+                    continue;
+                }
+                proc_macro2::TokenTree::Group(group) => {
+                    let opens = after_hash && group.delimiter() == proc_macro2::Delimiter::Bracket;
+                    pending.push((group.stream(), in_attribute || opens));
+                }
+                proc_macro2::TokenTree::Ident(_)
+                | proc_macro2::TokenTree::Punct(_)
+                | proc_macro2::TokenTree::Literal(_) => {}
+            }
+            after_hash = false;
+        }
+    }
+    panic!("an example holds more than {TOKEN_GROUPS_MAX} token groups");
 }
 
 /// Why `block` is not a copy of consecutive whole lines of the file at `path`, if it is not.
@@ -358,13 +500,14 @@ fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
     })
 }
 
-/// The module that holds the example whose fence is on line `line`.
+/// The module that holds the example whose fence is on line `line`. The number is padded, so
+/// that the modules sort by name in the order of their fences, as rustfmt orders them.
 fn module_name(line: u32) -> String {
-    format!("line_{line}")
+    format!("line_{line:05}")
 }
 
-/// Tidy's source rules on each example, filed in a nami crate, and the assertion density of
-/// the examples together.
+/// Tidy's source rules on each example, filed in a nami crate; the assertion density of each
+/// example on its own, which is stricter than the crate-wide average; and no `expect`.
 fn tidy_problems(examples: &[&Block]) -> Vec<String> {
     let mut problems = Vec::new();
     let mut stats = AssertionStats::zero();
@@ -380,12 +523,20 @@ fn tidy_problems(examples: &[&Block]) -> Vec<String> {
                 violation.rule, violation.message
             ));
         }
-    }
-    if !stats.meets_density() {
-        problems.push(format!(
-            "{STYLE_GUIDE}: the examples hold {} assertions in {} functions; average at least two",
-            stats.assertions, stats.functions
-        ));
+        if !block_stats.meets_density() {
+            problems.push(format!(
+                "{STYLE_GUIDE}:{}: this example holds {} assertions in {} non-trivial functions; \
+                 average at least two",
+                block.line, block_stats.assertions, block_stats.functions
+            ));
+        }
+        if silences_a_lint(&block.text) {
+            problems.push(format!(
+                "{STYLE_GUIDE}:{}: this example silences a lint with `expect`; show code that \
+                 needs no suppression",
+                block.line
+            ));
+        }
     }
     assert!(stats.functions > 0, "the examples hold a function, so the density means something");
     problems
@@ -397,7 +548,7 @@ fn compiler_problems(root: &Path, examples: &[&Block]) -> Vec<String> {
     write_crate(root, &scratch.0, examples);
     let mut problems = format_problems(&scratch.0, examples);
     problems.extend(clippy_problems(&scratch.0, examples));
-    assert!(scratch.0.join("src/lib.rs").is_file(), "the scratch crate stays until the end");
+    assert!(problems.iter().all(|problem| !problem.is_empty()), "every problem says what it is");
     problems
 }
 
@@ -442,10 +593,15 @@ fn format_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
 /// What clippy reports on the examples. The canary must fire `missing_docs` and nothing else,
 /// so that a change in cargo's output cannot pass every example silently.
 fn clippy_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
-    let clippy =
-        cargo(directory, &["clippy", "--locked", "--offline", "--quiet", "--message-format=json"]);
+    let clippy = cargo(
+        directory,
+        &["clippy", "--all-targets", "--locked", "--offline", "--quiet", "--message-format=json"],
+    );
     let stdout = String::from_utf8(clippy.stdout).expect("cargo writes UTF-8 JSON");
-    let diagnostics: Vec<Diagnostic> = stdout.lines().filter_map(diagnostic).collect();
+    let mut diagnostics: Vec<Diagnostic> = stdout.lines().filter_map(diagnostic).collect();
+    // `--all-targets` lints the library twice, once as its test target.
+    diagnostics.sort();
+    diagnostics.dedup();
     let canary_file = format!("src/{CANARY}.rs");
     let canary = diagnostics.iter().filter(|found| found.file == canary_file);
     let canary_fired = canary.clone().any(|found| found.code.as_deref() == Some("missing_docs"));
