@@ -279,9 +279,7 @@ fn is_none(line: &str) -> bool {
 #[must_use]
 pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     let lines = section(body, HEADING_FOLLOW_UPS).unwrap_or_default();
-    let numbers = issue_numbers(&lines.join("\n"));
-    assert!(numbers.iter().all(|&number| number > 0), "GitHub numbers issues from 1");
-    numbers
+    issue_numbers(&lines.join("\n"))
 }
 
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.

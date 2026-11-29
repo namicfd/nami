@@ -85,6 +85,19 @@ pub struct Reply {
     pub body: String,
 }
 
+/// A comment on the pull request outside the reviewer's open threads: a comment on its
+/// conversation, the body of a review, or a reply on a thread that the reviewer resolved. The
+/// review keeps only the code owners' before the model sees any (ADR-20261129-1954).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullComment {
+    /// Its author's login, with `[bot]` for an app, as GitHub's API names it.
+    pub author: String,
+    /// Where it is, in the review's words: never the author's.
+    pub place: String,
+    /// Its text.
+    pub body: String,
+}
+
 /// What the review commands read from GitHub. Every error says what failed.
 pub trait Forge {
     /// Pull request `number`.
@@ -116,6 +129,15 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked, or has no issue `number`.
     fn issue(&self, number: u32) -> Result<Issue, String>;
+
+    /// Every [`PullComment`] on pull request `number`, oldest first within each kind: its
+    /// conversation's comments, its reviews' bodies, and the replies on the threads that the
+    /// app `reviewer` opened and resolved.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or answers in another shape.
+    fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String>;
 }
 
 /// What the review commands do as the reviewer app.
@@ -193,6 +215,24 @@ impl Forge for Gh {
 
     fn issue(&self, number: u32) -> Result<Issue, String> {
         GitHub::issue(self, number)
+    }
+
+    fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
+        let mut found = Vec::new();
+        for comment in GitHub::comments(self, number)? {
+            let place = "a comment on the pull request's conversation".to_owned();
+            found.push(PullComment { author: comment.author, place, body: comment.body });
+        }
+        let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page=100");
+        for review in self.list(&path)? {
+            found.extend(review_comment(&review)?);
+        }
+        let query = format!("query={}", threads_query());
+        let number = format!("number={number}");
+        let arguments =
+            ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
+        found.extend(settled_replies_from_json(&self.one(&arguments, None)?, reviewer)?);
+        Ok(found)
     }
 }
 
@@ -306,7 +346,7 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
     let nodes = threads.get("nodes").and_then(Value::as_array).ok_or("GitHub sent no threads")?;
     let mut open = Vec::new();
     for node in nodes {
-        if let Some(thread) = open_thread(node, bare, reviewer)? {
+        if let Some(thread) = reviewer_thread(node, bare, reviewer, false)? {
             open.push(thread);
         }
     }
@@ -314,9 +354,56 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
     Ok(open)
 }
 
-/// The thread `node` if the app (`bare` login, `reviewer` with `[bot]`) opened it and has not
-/// resolved it.
-fn open_thread(node: &Value, bare: &str, reviewer: &str) -> Result<Option<OpenThread>, String> {
+/// The threads of the answer to [`threads_query`] that the app `reviewer` opened and resolved
+/// itself, as one [`PullComment`] per reply: what was said on a settled thread.
+///
+/// # Errors
+///
+/// As [`threads_from_json`].
+pub fn settled_replies_from_json(
+    answer: &Value,
+    reviewer: &str,
+) -> Result<Vec<PullComment>, String> {
+    let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
+    let path = ["data", "repository", "pullRequest", "reviewThreads", "nodes"];
+    let nodes = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let nodes = nodes.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
+    let mut replies = Vec::new();
+    for node in nodes {
+        let Some(thread) = reviewer_thread(node, bare, reviewer, true)? else { continue };
+        for reply in thread.replies {
+            let place = format!("a reply on the reviewer's resolved thread on `{}`", thread.path);
+            replies.push(PullComment { author: reply.author, place, body: reply.body });
+        }
+    }
+    assert!(replies.iter().all(|reply| !reply.place.is_empty()), "every reply says where");
+    Ok(replies)
+}
+
+/// A review's body as a [`PullComment`], or `None` for a review without one.
+///
+/// # Errors
+///
+/// When the review has no author.
+pub fn review_comment(review: &Value) -> Result<Option<PullComment>, String> {
+    let author = string_at(review, &["user", "login"])?;
+    let body = optional_string(review, "body")?;
+    if body.trim().is_empty() {
+        return Ok(None);
+    }
+    let state = optional_string(review, "state")?.to_ascii_lowercase().replace('_', " ");
+    let place = format!("the body of a review ({state})");
+    Ok(Some(PullComment { author, place, body }))
+}
+
+/// The thread `node` if the app (`bare` login, `reviewer` with `[bot]`) opened it, and the app
+/// resolved it itself exactly when `settled`.
+fn reviewer_thread(
+    node: &Value,
+    bare: &str,
+    reviewer: &str,
+    settled: bool,
+) -> Result<Option<OpenThread>, String> {
     let comments = node.get("comments").and_then(|comments| comments.get("nodes"));
     let comments = comments.and_then(Value::as_array).unwrap_or_default();
     let Some((first, later)) = comments.split_first() else { return Ok(None) };
@@ -330,7 +417,8 @@ fn open_thread(node: &Value, bare: &str, reviewer: &str) -> Result<Option<OpenTh
     let resolved = node.get("isResolved").and_then(Value::as_bool);
     let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
     let resolver = node.get("resolvedBy").and_then(|by| by.get("login")).and_then(Value::as_str);
-    if resolved && resolver == Some(reviewer) {
+    let resolved_by_reviewer = resolved && resolver == Some(reviewer);
+    if resolved_by_reviewer != settled {
         return Ok(None);
     }
     let more = node.get("comments").and_then(|listing| listing.get("pageInfo"));
@@ -351,7 +439,7 @@ fn open_thread(node: &Value, bare: &str, reviewer: &str) -> Result<Option<OpenTh
         body: optional_string(first, "body")?,
         replies,
         more_replies: more_replies != Some(false),
-        resolved_by_other: resolved,
+        resolved_by_other: resolved && !resolved_by_reviewer,
     }))
 }
 
@@ -395,7 +483,10 @@ pub fn review_request(
 
 #[cfg(test)]
 mod tests {
-    use super::{Reply, file_from_json, pull_from_json, review_request, threads_from_json};
+    use super::{
+        Reply, file_from_json, pull_from_json, review_comment, review_request,
+        settled_replies_from_json, threads_from_json,
+    };
     use crate::json::parse;
 
     // Goal: a pull request is read with its author's kind, its draft state and both
@@ -475,6 +566,26 @@ mod tests {
         assert!(super::threads_query().contains("comments(first:30)"));
         assert!(threads_from_json(&answer(true, &nodes), "nami-reviewer[bot]").is_err());
         assert!(threads_from_json(&answer(false, &nodes), "nami-reviewer").is_err());
+        let settled = settled_replies_from_json(&answer(false, &nodes), "nami-reviewer[bot]");
+        let settled = settled.unwrap();
+        assert_eq!(settled.len(), 1, "only T2, the thread the reviewer resolved: {settled:?}");
+        assert_eq!(settled[0].author, "nami-agent[bot]");
+        assert!(settled[0].place.ends_with("resolved thread on `a.rs`"), "{settled:?}");
+    }
+
+    // Goal: a review's body is read with its author and state; an empty body is no comment.
+    #[test]
+    fn review_bodies_are_read() {
+        let review = parse(
+            r#"{"user": {"login": "owner", "type": "User"}, "state": "CHANGES_REQUESTED",
+            "body": "Confirmed."}"#,
+        )
+        .unwrap();
+        let found = review_comment(&review).unwrap().unwrap();
+        assert_eq!((found.author.as_str(), found.body.as_str()), ("owner", "Confirmed."));
+        assert_eq!(found.place, "the body of a review (changes requested)");
+        let empty = parse(r#"{"user": {"login": "owner"}, "state": "APPROVED", "body": ""}"#);
+        assert_eq!(review_comment(&empty.unwrap()).unwrap(), None);
     }
 
     // Goal: a review request is valid JSON with the commit, the event and every comment on
