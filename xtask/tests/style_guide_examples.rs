@@ -26,12 +26,11 @@
 //! reader accepts only a subset of Markdown on which it and `CommonMark` agree, so that no code can
 //! hide from it: no white space but spaces and newlines; no line indented past its list item's text
 //! or a quote's `>`, nor a list item whose text starts five columns after its marker; no list
-//! marker inside a quote, none on a line that is also a thematic break, and, straight after
-//! paragraph text, no empty item and no numbered item other than 1 that continues no numbered list
-//! at its indentation; fences of exactly three backticks at the start of a line, with no backtick
-//! in the info string, closed bare at the opener's indentation; no other fence; code spans that
-//! open and close on one line, with single backticks and none escaped; and no raw HTML outside code
-//! spans.
+//! marker inside a quote, none on a line that is also a thematic break, no empty item, and,
+//! straight after any text, no numbered item other than 1 that continues no numbered list at its
+//! indentation; fences of exactly three backticks at the start of a line, with no backtick in the
+//! info string, closed bare at the opener's indentation; no other fence; code spans that open and
+//! close on one line, with single backticks and none escaped; and no raw HTML outside code spans.
 //!
 //! What is not seen: functions under `#[test]` or `#[cfg(test)]` are not counted for the
 //! density, as in the crates; an excerpt of an item under a `cfg` is not compiled when its
@@ -398,6 +397,8 @@ fn hidden_code_is_rejected() {
         ("*   * * *\n\n    fn hidden() {}\n", 1, "a thematic break and as a list item"),
         ("Text.\n2.  x\n\n    fn hidden() {}\n", 2, "a numbered item other than 1"),
         ("Text.\n-   \n\n    fn hidden() {}\n", 2, "an empty list item"),
+        ("-   \n\n    fn hidden() {}\n", 1, "an empty list item"),
+        ("#hashtag\n2.  x\n\n    fn hidden() {}\n", 2, "a numbered item other than 1"),
         ("> Text.\n> - item\n", 2, "a list inside a quote"),
         ("1. An item.\n   - A nested item.\n\n         fn a() {}\n", 4, "indented past"),
         ("Text.\n\n    ```text\n    fn hidden() {}\n    ```\n", 3, "indented past"),
@@ -713,7 +714,8 @@ fn check_prose_line(trimmed: &str, indent: usize, lists: &mut Lists, number: u32
         });
         contents.extend(opened);
     }
-    lists.after_text = !is_fence && !trimmed.starts_with('#');
+    // A heading counts as text too: that rejects more, and spares telling a heading from `#text`.
+    lists.after_text = !is_fence;
 }
 
 /// The list items open at a line, and whether the line before it was paragraph text.
@@ -736,7 +738,7 @@ struct ListItem {
 
 /// Panics at a list marker whose reading depends on more of `CommonMark` than the reader models,
 /// so that it fails closed: a marker inside a quote, a line that is also a thematic break such as
-/// `* * *`, and, straight after paragraph text, an empty item or a numbered item other than 1
+/// `* * *`, an empty item anywhere, and, straight after any text, a numbered item other than 1
 /// that continues no numbered list open at its indentation. `CommonMark` starts no list there,
 /// so the reader's list column would be wrong.
 fn check_list_marker(trimmed: &str, indent: usize, lists: &Lists, code_advice: &str) {
@@ -756,19 +758,23 @@ fn check_list_marker(trimmed: &str, indent: usize, lists: &Lists, code_advice: &
         !is_rule,
         "{code_advice}: it reads as a thematic break and as a list item; write a heading"
     );
+    let is_empty = trimmed.get(marker..).is_none_or(|text| text.trim().is_empty());
+    assert!(
+        !is_empty,
+        "{code_advice}: an empty list item, whose text column CommonMark sets apart from the \
+         reader's; give the item its text on the marker's line"
+    );
     if !lists.after_text {
         return;
     }
-    let is_empty = trimmed.get(marker..).is_none_or(|text| text.trim().is_empty());
     let number =
         trimmed.get(..marker.saturating_sub(1)).and_then(|digits| digits.parse::<u32>().ok());
     let continues = lists.items.iter().any(|item| item.ordered && item.marker == indent);
     let is_late_number = number.is_some_and(|number| number != 1) && !continues;
     assert!(
-        !is_empty && !is_late_number,
-        "{code_advice}: straight after paragraph text, {} starts no list in CommonMark; put a \
-         blank line before it, or number the list from 1",
-        if is_empty { "an empty list item" } else { "a numbered item other than 1" }
+        !is_late_number,
+        "{code_advice}: straight after text, a numbered item other than 1 starts no list in \
+         CommonMark; put a blank line before it, or number the list from 1"
     );
 }
 
