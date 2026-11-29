@@ -96,7 +96,7 @@ dylint_linting::declare_lint! {
 
 dylint_linting::declare_lint_pass!(NamiUnboundedFor => [NAMI_UNBOUNDED_FOR]);
 
-/// Registers both lints. dylint calls this once per compiler session.
+/// Registers the lints. dylint calls this once per compiler session.
 ///
 /// dylint finds this function by its symbol name, so the name must not be mangled, and no other
 /// symbol in the library has it. `declare_late_lint!` generated the same attribute while the

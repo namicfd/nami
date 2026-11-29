@@ -51,7 +51,9 @@ use rustc_span::sym;
 enum Kind {
     /// An endless source.
     Source(DefId),
-    /// Bounded, whatever it holds: `Take`, and every type that is not an iterator of `core`.
+    /// Bounded, whatever it holds: `Take`, the iterators of `core::iter::sources` other than
+    /// the endless ones (`Once`, `Empty`, `RepeatN`, ...), and every type outside `core::iter`
+    /// other than `RangeFrom`, `&mut` and `Box`.
     Bounded,
     /// Endless if every one of its iterators is: `Zip`.
     Every,
@@ -146,7 +148,13 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
     match *ty.kind() {
         ty::Ref(_, inner, ty::Mutability::Mut) => (Kind::Any, vec![inner]),
         ty::Alias(_, ty::AliasTy { kind: ty::Opaque { def_id }, args, .. }) => {
-            let hidden = cx.tcx.type_of(def_id).instantiate(cx.tcx, args).skip_norm_wip();
+            // The hidden type may hold projections of the opaque type's generic arguments,
+            // such as `<RangeFrom<u32> as IntoIterator>::IntoIter`: normalize them away.
+            let unnormalized = cx.tcx.type_of(def_id).instantiate(cx.tcx, args);
+            let hidden = cx
+                .tcx
+                .try_normalize_erasing_regions(cx.typing_env(), unnormalized)
+                .unwrap_or_else(|_| unnormalized.skip_norm_wip());
             (Kind::Any, vec![hidden])
         }
         ty::Adt(adt, args) if adt.is_box() => (Kind::Any, vec![args.type_at(0)]),
@@ -176,7 +184,7 @@ fn classify<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> (Kind, Vec<Ty<'tcx>>)
             };
             let inner: Vec<Ty<'tcx>> =
                 args.types().filter(|&arg| implements_trait(cx, arg, iterator, &[])).collect();
-            assert!(inner.len() <= args.len(), "the inner iterators are type arguments");
+            assert!(kind != Kind::Every || inner.len() == 2, "a `Zip` holds two iterators");
             (kind, inner)
         }
         _ => (Kind::Bounded, Vec::new()),

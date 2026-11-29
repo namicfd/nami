@@ -31,6 +31,11 @@ fn ones() -> impl Iterator<Item = u32> {
     repeat(1)
 }
 
+// The hidden type of this `impl Iterator` is a projection of `T` until `T` is known.
+fn wrap<T: IntoIterator<Item = u32>>(values: T) -> impl Iterator<Item = u32> {
+    values.into_iter().map(|value| value + 1)
+}
+
 fn from_returns() -> u32 {
     let mut last = 0;
     for count in counter() {
@@ -38,6 +43,9 @@ fn from_returns() -> u32 {
     }
     for one in ones() {
         last = one;
+    }
+    for count in wrap(0_u32..) {
+        last = count;
     }
     last
 }
@@ -72,8 +80,8 @@ fn from_a_field(stream: &mut Stream) -> u32 {
     last
 }
 
-// Fires: every source, under adaptors that do not bound it. Each is bound to a variable first,
-// which the syntax rule does not follow.
+// Fires: every source, bare or under adaptors that do not bound it. Each is bound to a variable
+// first, which the syntax rule does not follow.
 fn every_source(numbers: &[u32]) -> u32 {
     let mut last = 0;
     let mapped = repeat_with(|| 1).map(|value| value + 1);
@@ -171,6 +179,9 @@ fn zipped(numbers: &[u32]) -> u32 {
 // Silent: ranges with an end, collections, `repeat_n` and `once`.
 fn bounded(numbers: &[u32]) -> u32 {
     let mut last = 0;
+    for value in wrap(vec![1, 2]) {
+        last = value;
+    }
     for value in 0_u32..10 {
         last = value;
     }
