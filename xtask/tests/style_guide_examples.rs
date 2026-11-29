@@ -5,10 +5,12 @@
 //! other info string, another language among them, is rejected with the fix:
 //!
 //! - `rust`, a complete example: it becomes a module of a scratch crate under the root's lint
-//!   tables, `clippy.toml` and `rustfmt.toml`. It must be formatted, compile with no diagnostic
-//!   from clippy, and pass tidy's source rules as a file of a nami crate;
-//! - `rust excerpt=<path>`: a copy of at least three lines of a source file under `crates/`,
-//!   which must equal consecutive lines of that file. Tidy reads the file in the tree.
+//!   tables, its `edition` and `rust-version`, `clippy.toml` and `rustfmt.toml`. It must be
+//!   formatted, compile with no diagnostic from clippy, and pass tidy's source rules as a file of
+//!   a nami crate;
+//! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from
+//!   a source file under `crates/`, which must equal consecutive lines of that file. Tidy reads
+//!   the file in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
@@ -23,8 +25,8 @@
 //! that no code can hide from it: no white space but spaces and newlines; no line indented past
 //! its list item's text or a quote's `>`, nor a list item whose text starts five columns after
 //! its marker; fences of exactly three backticks at the start of a line, with no backtick in the
-//! info string, closed bare at the opener's indentation; no other fence; and no raw HTML outside
-//! code spans.
+//! info string, closed bare at the opener's indentation; no other fence; code spans that open
+//! and close on one line, with no escaped backtick; and no raw HTML outside code spans.
 //!
 //! What is not seen: an excerpt is not compiled on its own, and its file is compiled only if a
 //! `mod` reaches it; the rules for `crates/kernels` alone do not apply, and the scratch crate
@@ -247,6 +249,9 @@ fn excerpts_must_equal_their_source() {
     block.text = block.text.replacen("assert_eq!", "assert!", 1);
     let drifted = excerpt_problem(&root, &block, "crates/kernels/src/update.rs");
     assert!(drifted.is_some_and(|problem| problem.contains("is not a copy")), "a changed line");
+    let comments = Block { text: "/// a\n// b\n/// c\n".to_owned(), ..block_with_info("rust") };
+    let only_comments = excerpt_problem(&root, &comments, "crates/kernels/src/update.rs");
+    assert!(only_comments.is_some_and(|problem| problem.contains("holds 0 lines")), "comments");
     let short = Block { text: "}\n\n}\n".to_owned(), ..block_with_info("rust") };
     let too_short = excerpt_problem(&root, &short, "crates/kernels/src/update.rs");
     assert!(
@@ -368,6 +373,8 @@ fn hidden_code_is_rejected() {
         ("> 1.     fn hidden() {}\n", 1, "starts 5 columns after its marker"),
         ("<div>\n```text\n</div>\n", 1, "raw HTML"),
         ("Text <!-- a comment -->\n", 1, "raw HTML"),
+        ("A `span\nthat closes` <div> `x` y`\n", 1, "do not pair up"),
+        ("An escaped \\`<div>\\` tag.\n", 1, "or one is escaped"),
         ("````\nfn f() {}\n```\n", 1, "more than three backticks"),
         (
             "```rust\nfn a() {}\n    ```\nfn hidden() {}\n```\n",
@@ -558,6 +565,11 @@ fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, num
          their own line, and describe fences in words"
     );
     assert!(
+        is_fence || (trimmed.matches('`').count().is_multiple_of(2) && !trimmed.contains("\\`")),
+        "{code_advice}: its backticks do not pair up, or one is escaped, so a code span may run \
+         across lines or not be one; open and close each code span on one line"
+    );
+    assert!(
         !holds_raw_html(trimmed),
         "{code_advice}: raw HTML, which a renderer may show as code or as a block the reader \
          cannot follow; write Markdown, and put a `<` that starts no tag in a code span"
@@ -586,7 +598,7 @@ fn unquoted<'a>(trimmed: &'a str, code_advice: &str) -> &'a str {
 /// True if `trimmed`, outside its code spans, holds a `<` that may start an HTML tag, comment or
 /// declaration. A line whose backticks do not pair up is read as if none were code.
 fn holds_raw_html(trimmed: &str) -> bool {
-    let pairs = trimmed.matches('`').count().is_multiple_of(2);
+    let pairs = trimmed.matches('`').count().is_multiple_of(2) && !trimmed.contains("\\`");
     let prose = trimmed.split('`').enumerate().filter(|(index, _)| !pairs || index % 2 == 0);
     let starts_tag = |piece: &str| {
         let after = piece.split('<').skip(1);
@@ -767,7 +779,8 @@ fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
         }
     };
     let wanted: Vec<&str> = block.text.lines().collect();
-    let code_lines = wanted.iter().filter(|line| !line.trim().is_empty()).count();
+    let is_code = |line: &&&str| !line.trim().is_empty() && !line.trim_start().starts_with("//");
+    let code_lines = wanted.iter().filter(is_code).count();
     if code_lines < EXCERPT_LINES_MIN {
         return Some(format!(
             "{place}: this excerpt holds {code_lines} lines of code; copy at least \
@@ -926,10 +939,13 @@ fn write_crate(root: &Path, directory: &Path, examples: &[&Block]) {
         fs::remove_dir_all(directory).expect("a stale scratch crate is removable");
     }
     fs::create_dir_all(directory.join("src")).expect("target/ is writable");
-    let edition = section(&manifest, "[workspace.package]")
-        .into_iter()
-        .find_map(|line| line.strip_prefix("edition = "))
-        .expect("[workspace.package] sets the edition");
+    let package = section(&manifest, "[workspace.package]");
+    let setting = |key: &str| {
+        let prefix = format!("{key} = ");
+        let value = package.iter().find_map(|line| line.strip_prefix(prefix.as_str()));
+        value.unwrap_or_else(|| panic!("[workspace.package] sets {key}")).to_owned()
+    };
+    let (edition, rust_version) = (setting("edition"), setting("rust-version"));
     let lint_tables: Vec<String> = LINT_TABLES
         .iter()
         .map(|table| {
@@ -939,7 +955,8 @@ fn write_crate(root: &Path, directory: &Path, examples: &[&Block]) {
         .collect();
     let crate_manifest = format!(
         "[package]\nname = \"style-guide-examples\"\nversion = \"0.0.0\"\nedition = {edition}\n\
-         publish = false\n\n# Not a member of the nami workspace.\n[workspace]\n{}",
+         rust-version = {rust_version}\npublish = false\n\n\
+         # Not a member of the nami workspace.\n[workspace]\n{}",
         lint_tables.concat()
     );
     let lockfile =
