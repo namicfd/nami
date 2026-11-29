@@ -1,4 +1,5 @@
-//! Which paths the ratchet vouches for: the rule paths (ADR-0022).
+//! Which paths the ratchet vouches for: the rule paths (ADR-0022), and the added-only paths
+//! of the tooling's tests and fixtures (ADR-20261129-1054).
 //!
 //! A rule path holds code or data that decides *what a rule reports on given input*: the tidy
 //! rule tables and the modules that implement source rules, the dylint lints, their fixtures and
@@ -6,8 +7,9 @@
 //! checked, how results become exit codes, or how CI and hooks run* is the trusted core, and so
 //! is the code of the workspace rules, which the corpus does not cover.
 //!
-//! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
-//! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+//! `.github/CODEOWNERS` leaves exactly the added-only paths and the rule paths without an
+//! owner, and a test of `pr.rs` checks that the file parses to the same lines as
+//! [`flipped_codeowners`] of its owned lines.
 
 use crate::pr::Pattern;
 
@@ -48,8 +50,8 @@ const DYLINT_WRAPPER: &str = "xtask/src/dylint.rs";
 /// The CODEOWNERS that the policy flips of ADR-0022 and ADR-20261129-1054 give: `today`'s file
 /// with a line without an owner for each added-only path and then each rule path appended, so
 /// that on GitHub, where the last matching line wins, those paths lose their owner and every
-/// other path keeps it. The "after ADR-0022" verdict is computed with it, and the real file must
-/// equal it.
+/// other path keeps it. The "after ADR-0022" verdict is computed with it, and the real file
+/// must parse to the same lines.
 #[must_use]
 pub fn flipped_codeowners(today: &str) -> String {
     let mut flipped = today.trim_end().to_owned();
@@ -117,8 +119,8 @@ pub fn is_added_only(path: &str) -> bool {
 /// The names of the files that configure a tool for the directory they sit in and the ones
 /// below it, besides the manifests and build files of [`super::class::is_build_file`]: rustfmt
 /// and clippy read the nearest one, and cargo-deny its own.
-const TOOL_CONFIGURATIONS: [&str; 5] =
-    [".clippy.toml", ".rustfmt.toml", "clippy.toml", "deny.toml", "rustfmt.toml"];
+const TOOL_CONFIGURATIONS: [&str; 6] =
+    [".clippy.toml", ".deny.toml", ".rustfmt.toml", "clippy.toml", "deny.toml", "rustfmt.toml"];
 
 /// True for a manifest, build file or tool configuration, by its name, or for anything below a
 /// `.cargo` or `.config` directory. Below an added-only path such a file waits for a code
@@ -189,6 +191,7 @@ mod tests {
             "xtask/tests/.rustfmt.toml",
             "xtask/fixtures/clippy/clippy.toml",
             "xtask/fixtures/deny.toml",
+            "xtask/tests/.deny.toml",
             "xtask/tests/sub/Cargo.toml",
             "xtask/tests/build.rs",
             "xtask/fixtures/.cargo/anything",

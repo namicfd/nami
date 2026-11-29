@@ -178,6 +178,7 @@ The protected paths are:
 - **Tool configuration:** `deny.toml`, `clippy.toml`, `rustfmt.toml`, `rust-toolchain.toml`,
   `.cargo/` and `.config/`.
 - **Tooling and automation:** `xtask/`, `lints/`, `justfile`, `.github/` and `.claude/`, except
+  the added-only paths `xtask/tests/` and `xtask/fixtures/` (ADR-20261129-1054, below) and
   the rule paths (ADR-0022): the files that define what a tidy rule or a dylint lint reports, their
   fixtures and UI cases, and `docs/RULES.md`. A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new

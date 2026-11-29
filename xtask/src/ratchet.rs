@@ -972,8 +972,8 @@ fn changed_tests(base: &Path, verdict: &mut Verdict) {
     let changed: Vec<String> =
         verdict.changed.iter().filter(|path| scope::is_added_only(path)).cloned().collect();
     assert!(
-        changed.is_empty() || verdict.progress.scoped,
-        "only the changed paths of a read scope are judged"
+        changed.iter().all(|path| !path.starts_with('/') && !path.contains("..")),
+        "changed paths are relative to the root and stay below it"
     );
     for path in changed {
         if scope::configures_tools(&path) {
@@ -1585,9 +1585,12 @@ mod tests {
         super::changed_tests(base.root(), &mut approved);
         assert!(approved.unproven.is_empty() && approved.notes.len() == 1, "{approved:?}");
         base.write("xtask/fixtures/was-a-file", "text\n");
-        let mut swapped = scoped(&["xtask/fixtures/was-a-file/new.rs"]);
+        let mut swapped =
+            scoped(&["xtask/fixtures/was-a-file", "xtask/fixtures/was-a-file/new.rs"]);
         super::changed_tests(base.root(), &mut swapped);
-        assert!(swapped.unproven.is_empty() && swapped.failed.is_empty(), "{swapped:?}");
+        assert!(swapped.failed.is_empty(), "the new file below it is new: {swapped:?}");
+        assert_eq!(swapped.unproven.len(), 1, "only the deleted file is held: {swapped:?}");
+        assert!(swapped.unproven[0].starts_with("xtask/fixtures/was-a-file changes"));
         let mut configured = scoped(&["xtask/tests/rustfmt.toml"]);
         configured.progress.app_approved = true;
         super::changed_tests(base.root(), &mut configured);
@@ -1596,6 +1599,11 @@ mod tests {
         let mut other = scoped(&["xtask/fixtures/tidy/a.fires.fixture", "xtask/src/hook.rs"]);
         super::changed_tests(base.root(), &mut other);
         assert!(other.unproven.is_empty(), "rule paths and core are judged elsewhere");
+        let mut owned = scoped(&["xtask/tests/old.rs"]);
+        owned.owner_reviews = true;
+        super::changed_tests(base.root(), &mut owned);
+        assert!(owned.unproven.is_empty() && owned.notes.len() == 1, "{owned:?}");
+        assert!(owned.notes[0].ends_with("the code owner's review stands in."), "{owned:?}");
     }
 
     // Goal: the tail keeps the last non-blank lines on one line.

@@ -109,8 +109,12 @@ already does what the rest needs (ADR-0022):
     `scope::configures_tools` covers cargo, rustup, rustfmt, clippy, cargo-deny and nextest.
 
   A Rust module cannot be shadowed by a new file. Both `x.rs` and `x/mod.rs`, or both
-  `tests/x.rs` and `tests/x/main.rs`, fail the build. ADR-0033's `test-integrity` check reads
-  the test items inside files, and it will cover the inline tests that this ADR leaves owned.
+  `tests/x.rs` and `tests/x/main.rs`, fail the build.
+- **ADR-0033's planned `test-integrity` check is separate, and both apply.** That check is not
+  built yet. It will read the test items inside files, everywhere, the inline tests that this
+  ADR leaves owned included, and its `changes-tests` label, added by a code owner, lifts only
+  that check. This ADR holds whole files below the added-only paths, and only a code owner's
+  approval of the head settles that hold. A PR that weakens a test there needs both.
 
 ## Alternatives considered
 
