@@ -51,11 +51,11 @@
 # CLAUDE_CONFIG_DIR. Before the token is in the job, `cargo xtask review probe` plants a
 # hostile tree and, on this very install, shows that every channel it watches takes effect
 # with no flags, and that none does with the review's flags less either layer, or with the
-# review's flags and layout (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`, which would do much the same
-# but signs in only with an API key, and ignores CLAUDE_CODE_OAUTH_TOKEN. The working
-# directory is the context directory, not the tree, and the tree is an export of the head
-# commit, not a checkout. The token is masked in the log, and the job fails rather than
-# upload an answer that contains it.
+# review's flags and layout (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`,
+# which would do much the same but signs in only with an API key, and ignores
+# CLAUDE_CODE_OAUTH_TOKEN. The working directory is the context directory, not the tree, and
+# the tree is an export of the head commit, not a checkout. The token is masked in the log,
+# and the job fails rather than upload an answer that contains it.
 #
 # The subscription's 5-hour and weekly limits are shared with the maintainer's own sessions.
 # A run refused at a limit is no verdict, worded so that it reads as "re-run later", never as
@@ -108,8 +108,9 @@ env:
   REVIEW_EFFORT: xhigh
   REVIEW_MAX_TURNS: "80"
   # The flags that keep the PR's tree from loading, split on spaces. The probe step and the
-  # review step both read this one variable, so the probe proves what the review uses, and it
-  # fails unless both `--restricted` and `--setting-sources user` are here.
+  # review step both read this one variable, so the probe proves what the review uses. It
+  # fails unless `--restricted` and `--setting-sources user` are each here exactly once, with
+  # no other `--setting-sources`, and it runs these flags with each of the two taken out.
   REVIEW_ISOLATION: >-
     --restricted --setting-sources user --settings {"disableAllHooks":true}
     --strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob,Agent
