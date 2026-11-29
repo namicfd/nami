@@ -363,8 +363,7 @@ impl Forge for Gh {
         let present: Vec<String> =
             listed.iter().map(|entry| string_at(entry, &["path"])).collect::<Result<_, _>>()?;
         let mut names = Vec::new();
-        for directory in super::clashes::ADR_DIRECTORIES {
-            let directory = directory.trim_end_matches('/');
+        for directory in crate::tidy::ADR_DIRECTORIES {
             if !present.iter().any(|path| path == directory) {
                 continue;
             }
@@ -373,8 +372,12 @@ impl Forge for Gh {
                 names.push(string_at(&entry, &["name"])?);
             }
         }
-        assert!(names.iter().all(|name| !name.contains('/')), "GitHub lists names, not paths");
-        Ok(names)
+        match names.iter().find(|name| name.contains('/')) {
+            Some(name) => {
+                Err(format!("GitHub listed `{name}` in an ADR directory, not a file name"))
+            }
+            None => Ok(names),
+        }
     }
 
     fn open_pulls(&self) -> Result<Vec<Pull>, String> {

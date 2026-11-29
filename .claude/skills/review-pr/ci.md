@@ -36,10 +36,12 @@ Each reviewer ends with a `FINDINGS … END` block.
 2. **Merge duplicates** that both reviewers report.
 3. **Blocking or not.** A finding blocks when a careful maintainer would not merge the pull
    request without its fix. Everything else is a suggestion.
-4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR that the pull request adds to
-   `docs/decisions/` or moves there yourself. If it decides policy (review, merging, CI,
-   protected paths, the rules and checks, the agents' workflow, or anything else that could
-   loosen a safeguard) it belongs in `docs/design/`, and that is a blocking finding on it.
+4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
+   pull request adds, moves there or changes, yourself. If it decides policy (review, merging,
+   CI, protected paths, the rules and checks, the agents' workflow, or anything else that could
+   loosen a safeguard), or a change adds policy to it, it belongs in `docs/design/`: a
+   blocking finding. A change to an `Accepted` ADR there beyond its status line and links is
+   blocking too: a new ADR supersedes it instead (ADR-0000, point 4).
 
 ## 3. The earlier threads
 

@@ -16,10 +16,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::forge::PullFile;
 
-/// The directories that hold the ADRs, policy and technical, relative to the repository root.
-/// Both kinds share one ID space (ADR-20261129-0742).
-pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design/", "docs/decisions/"];
-
 /// The first line of the comment that this check posts, so that it finds the comment again.
 pub const MARKER: &str = "<!-- nami:adr-clashes -->";
 
@@ -68,9 +64,12 @@ pub fn adr_id(name: &str) -> Option<AdrId> {
     id
 }
 
-/// The file name of `path` if it is an ADR directly in one of [`ADR_DIRECTORIES`].
+/// The file name of `path` if it is an ADR directly in one of tidy's ADR directories, policy
+/// or technical, which share one ID space (ADR-20261129-0742).
 fn adr_name(path: &str) -> Option<&str> {
-    let mut names = ADR_DIRECTORIES.iter().filter_map(|directory| path.strip_prefix(directory));
+    let mut names = crate::tidy::ADR_DIRECTORIES
+        .iter()
+        .filter_map(|directory| path.strip_prefix(directory)?.strip_prefix('/'));
     let name = names.next().filter(|name| !name.contains('/'))?;
     adr_id(name).map(|_| name)
 }

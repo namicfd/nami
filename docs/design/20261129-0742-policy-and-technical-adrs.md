@@ -88,9 +88,12 @@ decision that changes policy out of the unowned directory.
   directories on `main` and in every pull request.
 - **`cargo xtask adr new`** refuses to write an ADR without `--policy` or `--technical`, and
   its message says what each kind covers.
-- **The AI review checks the classification.** The lead prompt of CI's review
-  (`.claude/skills/review-pr/ci.md`) and the local `review-pr` skill make a new or moved ADR
-  in `docs/decisions/` that decides policy a blocking finding.
+- **The AI review checks the classification and the edits.** The lead prompt of CI's review
+  (`.claude/skills/review-pr/ci.md`) and the local `review-pr` skill read every ADR in
+  `docs/decisions/` that a pull request adds, moves there or changes. One that decides policy,
+  or that the change gives policy, is a blocking finding, and so is a change to an accepted
+  technical ADR beyond its status line and links (ADR-0000, point 4). For a policy ADR,
+  CODEOWNERS enforces point 4; for a technical ADR, this review is the only mechanism.
 
 ## Consequences
 
@@ -107,6 +110,9 @@ decision that changes policy out of the unowned directory.
 - **Classification is judgment.** A policy decision written as a technical ADR, with no
   `- Amends` line, passes tidy. The AI review is the check, with the maintainer's sampled
   audits (ADR-0008) behind it.
+- **No check but the review holds an accepted technical ADR fixed.** No tidy rule compares an
+  ADR with its accepted text, so a rewrite of an accepted technical ADR that the AI review
+  misses merges on the reviewer app's approval. For a policy ADR, CODEOWNERS still holds.
 - **Prose is not parsed.** A technical ADR that changes a policy ADR without saying so in its
   `- Amends` line, or a supersession written anywhere but the policy ADR's status line, is
   not seen by `adr-kind`.

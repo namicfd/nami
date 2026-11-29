@@ -66,6 +66,8 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
 /// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
+    // One ID in both directories keeps only the later kind here; `adr-number` reports that
+    // clash, so this rule need not.
     let kinds: BTreeMap<AdrId, Kind> = entries.iter().map(|entry| (entry.id, entry.kind)).collect();
     let technical =
         |id: AdrId| entries.iter().find(|entry| entry.id == id && entry.kind == Kind::Technical);

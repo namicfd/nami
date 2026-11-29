@@ -434,7 +434,8 @@ mod tests {
 {"number": 61, "user": {"login": "Owner"}, "title": "t"}
 "#;
 
-    /// `gh api --jq '.[]' repos/o/r/contents/docs/design?ref=main`.
+    /// The ADR file names on main, as `adr_names_on` returns them from `docs/design/` and
+    /// `docs/decisions/`.
     const MAIN: &str = r#"{"name": "0000-records.md", "type": "file"}
 {"name": "0021-issues.md", "type": "file"}
 {"name": "README.md", "type": "file"}
