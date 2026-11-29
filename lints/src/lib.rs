@@ -2,6 +2,8 @@
 //!
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
+//! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
+//!   (TIGER_STYLE.md, Errors).
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
@@ -17,6 +19,7 @@ extern crate rustc_span;
 
 mod float_reduction;
 mod recursion;
+mod underscore_must_use;
 
 use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass, LintStore};
@@ -69,7 +72,31 @@ dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 
 dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
 
-/// Registers both lints. dylint calls this once per compiler session.
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a `let` whose pattern is a single binding named with a leading underscore
+    /// (`_written`, `mut _result`) and whose initialiser is a value of a `#[must_use]` type,
+    /// such as a `Result` or a tuple holding one, or the result of a `#[must_use]` function or
+    /// method, also in a `let` that a macro writes. Test code is not exempt. Not seen: a
+    /// pattern of several bindings (`let (_a, _b) = ...`), a borrow of a temporary
+    /// (`let _borrowed = &fallible();`), and a binding outside a `let`, such as a match arm
+    /// `Err(_error) => {}`.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// The value is dropped unread, as with `let _ = ...`, which clippy reports, but the name
+    /// hides it: an error goes unhandled (TIGER_STYLE.md, Errors). Propagate it with `?`,
+    /// `match` on it, or pass it on. A guard kept for its scope gets a name without the
+    /// underscore and an explicit `drop`.
+    pub NAMI_UNDERSCORE_MUST_USE,
+    Deny,
+    "`#[must_use]` value bound to an `_name` and dropped (TIGER_STYLE.md, Errors)"
+}
+
+dylint_linting::declare_lint_pass!(NamiUnderscoreMustUse => [NAMI_UNDERSCORE_MUST_USE]);
+
+/// Registers the lints. dylint calls this once per compiler session.
 ///
 /// dylint finds this function by its symbol name, so the name must not be mangled, and no other
 /// symbol in the library has it. `declare_late_lint!` generated the same attribute while the
@@ -77,9 +104,10 @@ dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION])
 #[unsafe(no_mangle)]
 pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
     dylint_linting::init_config(session);
-    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);
+    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_UNDERSCORE_MUST_USE]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnderscoreMustUse)));
 }
 
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
@@ -91,6 +119,12 @@ impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
 impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, expression);
+    }
+}
+
+impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
+    fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx rustc_hir::LetStmt<'tcx>) {
+        underscore_must_use::check_local(cx, NAMI_UNDERSCORE_MUST_USE, local);
     }
 }
 

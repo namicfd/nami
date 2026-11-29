@@ -1,0 +1,16 @@
+error: `_checked` binds a `#[must_use]` value of type `u32` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use_test.rs:20:5
+   |
+LL |     let _checked = checked(0);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_underscore_must_use)]` on by default
+
+error: `_result` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use_test.rs:26:5
+   |
+LL |     let _result = fallible();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

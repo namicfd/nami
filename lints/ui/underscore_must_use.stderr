@@ -1,0 +1,81 @@
+error: `_written` binds a `#[must_use]` value of type `std::result::Result<(), std::io::Error>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:44:5
+   |
+LL |     let _written = buffer.write_all(b"payload");
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_underscore_must_use)]` on by default
+
+error: `_result` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:45:5
+   |
+LL |     let _result = fallible();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_mutable` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:46:5
+   |
+LL |     let mut _mutable = fallible();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_typed` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:47:5
+   |
+LL |     let _typed: Result<u32, String> = fallible();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `__double` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:48:5
+   |
+LL |     let __double = fallible();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_pair` binds a `#[must_use]` value of type `(std::result::Result<u32, std::string::String>, i32)` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:49:5
+   |
+LL |     let _pair = (fallible(), 1);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_token` binds a `#[must_use]` value of type `Token` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:50:5
+   |
+LL |     let _token = Token;
+   |     ^^^^^^^^^^^^^^^^^^^
+
+error: `_count` binds a `#[must_use]` value of type `u32` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:51:5
+   |
+LL |     let _count = counted();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_flushed` binds a `#[must_use]` value of type `bool` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:52:5
+   |
+LL |     let _flushed = sink.flushed();
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_array` binds a `#[must_use]` value of type `[std::result::Result<u32, std::string::String>; 1]` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:53:5
+   |
+LL |     let _array = [fallible()];
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_formatted` binds a `#[must_use]` value of type `std::result::Result<(), std::io::Error>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:54:5
+   |
+LL |     let _formatted = write!(buffer, "{}", 5);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `_bound` binds a `#[must_use]` value of type `std::result::Result<u32, std::string::String>` and drops it unread; handle it (`?`, `match`, or pass it on), or, for a guard held to the end of its scope, name it without the underscore and end it with `drop` (TIGER_STYLE.md, Errors)
+  --> $DIR/underscore_must_use.rs:38:9
+   |
+LL |         let _bound = fallible();
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^
+...
+LL |     bind_fallible!();
+   |     ---------------- in this macro invocation
+   |
+   = note: this error originates in the macro `bind_fallible` (in Nightly b$DIRlds, run with -Z macro-backtrace for more info)
+
+error: aborting due to 12 previous errors
+
