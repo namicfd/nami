@@ -30,9 +30,11 @@
 //! and close on one line, with single backticks and none escaped; and no raw HTML outside code
 //! spans.
 //!
-//! What is not seen: an excerpt is not compiled on its own, only its file is; the rules for
-//! `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints
-//! (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
+//! What is not seen: no example is run, so its tests and runtime assertions are compiled and
+//! linted, never executed; a copy of real code that is not marked as an excerpt is checked as an
+//! example, not against its source; an excerpt is not compiled on its own, only its file is; the
+//! rules for `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint
+//! lints (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -168,8 +170,12 @@ fn every_code_block_passes_the_gate() {
             Err(problem) => problems.push(problem),
         }
     }
-    let excerpts = blocks.iter().filter(|block| matches!(kind(block), Ok(Kind::Excerpt(_))));
-    assert!(excerpts.count() > 0, "{STYLE_GUIDE} shows real code, so it has an excerpt block");
+    let shows_update = |block: &&Block| {
+        let is_update = matches!(kind(block), Ok(Kind::Excerpt("crates/kernels/src/update.rs")));
+        is_update && block.text.contains("pub fn update_pencil")
+    };
+    let update = blocks.iter().filter(shows_update).count();
+    assert_eq!(update, 1, "{STYLE_GUIDE} shows `update_pencil` as an excerpt of its source");
     assert!(!examples.is_empty(), "{STYLE_GUIDE} has complete examples to compile");
     problems.extend(tidy_problems(&examples));
     problems.extend(compiler_problems(&root, &examples, "guide"));
@@ -465,6 +471,11 @@ fn compiler_problems_name_the_style_guide_line() {
     assert!(starts("docs/TIGER_STYLE.md:8: not formatted"), "rustfmt's hunk: {problems:?}");
     assert!(starts("docs/TIGER_STYLE.md:11: warning[missing_docs]"), "clippy: {problems:?}");
     assert_eq!(problems.len(), 2, "nothing else, and nothing from the canary: {problems:?}");
+    block.text = "/// Broken.\npub fn broken() -> u32 {\n    \"x\"\n}\n".to_owned();
+    let broken = compiler_problems(&root, &[&block], "broken");
+    let mismatched = "docs/TIGER_STYLE.md:10: error[E0308]: mismatched types";
+    let says = broken.iter().any(|problem| problem.starts_with(mismatched));
+    assert!(says, "a compile error at its line, not a canary failure: {broken:?}");
 }
 
 // Goal: a file counts as compiled only when a chain of `mod name;` from its crate's root reaches
@@ -479,12 +490,15 @@ fn excerpt_files_must_be_compiled() {
         (
             "crates/a/src/lib.rs",
             "mod b;\nmod c;\n#[path = \"x.rs\"]\nmod hidden;\n#[cfg(any())]\nmod gated;\n\
-             #[cfg(test)]\nmod tested;\n",
+             #[cfg(test)]\nmod tested;\n#[cfg_attr(all(), cfg(any()))]\nmod attr_gated;\n\
+             mod inner_gated;\n",
         ),
         ("crates/a/src/b.rs", "mod d;\nmod lib;\n"),
         ("crates/a/src/b/lib.rs", "mod sibling;\n"),
         ("crates/a/src/b/sibling.rs", ""),
         ("crates/a/src/gated.rs", ""),
+        ("crates/a/src/attr_gated.rs", ""),
+        ("crates/a/src/inner_gated.rs", "#![cfg(any())]\n"),
         ("crates/a/src/tested.rs", ""),
         ("crates/a/src/b/d.rs", ""),
         ("crates/a/src/c/mod.rs", ""),
@@ -512,6 +526,8 @@ fn excerpt_files_must_be_compiled() {
         "crates/a/src/x.rs",
         "crates/a/src/orphan.rs",
         "crates/a/src/gated.rs",
+        "crates/a/src/attr_gated.rs",
+        "crates/a/src/inner_gated.rs",
         "crates/a/src/b/sibling.rs",
         "crates/b/src/lib.rs",
     ];
@@ -522,6 +538,11 @@ fn excerpt_files_must_be_compiled() {
         is_compiled(&root, Path::new("crates/kernels/src/update.rs")),
         "the real excerpt's file"
     );
+    let orphan =
+        Block { text: "fn a() {}\nfn b() {}\nfn c() {}\n".to_owned(), ..block_with_info("rust") };
+    let problem = excerpt_problem(&tree.0, &orphan, "crates/a/src/orphan.rs");
+    let says = "docs/TIGER_STYLE.md:7: no `mod` from its crate's root reaches the excerpt's file";
+    assert!(problem.is_some_and(|problem| problem.starts_with(says)), "the orphan's report");
 }
 
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
@@ -848,9 +869,10 @@ fn attribute_problem(block: &Block) -> Option<String> {
 
 /// True if a `mod` chain from the root of the crate that holds `relative` (`src/lib.rs` or
 /// `src/main.rs`) reaches it, so that the compiler builds it. Only `mod name;` without `#[path]`
-/// is followed, to `name.rs` or `name/mod.rs`, and not one under a `cfg` but `cfg(test)`; a file
-/// reached otherwise reads as not compiled. Only the crate's own roots and `mod.rs` files own
-/// their directory; a nested `lib.rs` or `main.rs` is an ordinary module file.
+/// is followed, to `name.rs` or `name/mod.rs`, and neither it nor the file may be gated
+/// ([`is_gated`]); a file reached otherwise reads as not compiled. Only the crate's own roots
+/// and `mod.rs` files own their directory; a nested `lib.rs` or `main.rs` is an ordinary module
+/// file.
 fn is_compiled(root: &Path, relative: &Path) -> bool {
     let crate_dir: PathBuf = relative.components().take(2).collect();
     let roots = ["src/lib.rs", "src/main.rs"].map(|file| crate_dir.join(file));
@@ -860,12 +882,15 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
         let Some(file) = pending.pop() else {
             return false;
         };
-        if file == relative {
-            return true;
-        }
         let text = read(&root.join(&file));
         let parsed = syn::parse_file(&text)
             .unwrap_or_else(|error| panic!("{} does not parse: {error}", file.display()));
+        if is_gated(&parsed.attrs) {
+            continue;
+        }
+        if file == relative {
+            return true;
+        }
         let is_root =
             roots.contains(&file) || file.file_name().is_some_and(|name| name == "mod.rs");
         let parent = file.parent().unwrap_or(&crate_dir).to_path_buf();
@@ -874,12 +899,7 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
         for item in &parsed.items {
             let syn::Item::Mod(module) = item else { continue };
             let has_path = module.attrs.iter().any(|attribute| attribute.path().is_ident("path"));
-            let is_gated = module.attrs.iter().any(|attribute| {
-                let is_test = matches!(&attribute.meta,
-                    syn::Meta::List(list) if list.tokens.to_string() == "test");
-                attribute.path().is_ident("cfg") && !is_test
-            });
-            if module.content.is_some() || has_path || is_gated {
+            if module.content.is_some() || has_path || is_gated(&module.attrs) {
                 continue;
             }
             let name = module.ident.to_string();
@@ -891,6 +911,20 @@ fn is_compiled(root: &Path, relative: &Path) -> bool {
     }
     panic!("the crate of {} holds more than {MODULE_FILES_MAX} module files", relative.display());
 }
+/// True if `attributes` may switch their item off: a `cfg` other than `cfg(test)`, which
+/// `--all-targets` compiles, or a `cfg_attr` that applies a `cfg`.
+fn is_gated(attributes: &[syn::Attribute]) -> bool {
+    attributes.iter().any(|attribute| {
+        let syn::Meta::List(list) = &attribute.meta else { return false };
+        let applies_cfg = list.tokens.clone().into_iter().any(
+            |tree| matches!(tree, proc_macro2::TokenTree::Ident(ident) if is_named(&ident, "cfg")),
+        );
+        let path = attribute.path();
+        let is_test = list.tokens.to_string() == "test";
+        (path.is_ident("cfg") && !is_test) || (path.is_ident("cfg_attr") && applies_cfg)
+    })
+}
+
 /// Why `block` is not a copy of consecutive whole lines of the file at `path`, if it is not.
 fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
     let place = format!("{STYLE_GUIDE}:{}", block.line);
@@ -1019,7 +1053,12 @@ fn format_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
             ));
         }
     }
-    assert!(canary_fired, "rustfmt must report the canary; it said: {stdout}");
+    if !canary_fired {
+        // rustfmt reports nothing when an example does not parse: say so at the examples.
+        let stderr = String::from_utf8_lossy(&format.stderr);
+        assert!(!stderr.trim().is_empty(), "rustfmt must report the canary; it said: {stdout}");
+        problems.push(format!("{STYLE_GUIDE}: rustfmt cannot read the examples:\n{stderr}"));
+    }
     assert!(!format.status.success(), "rustfmt fails on the canary");
     problems
 }
@@ -1037,23 +1076,22 @@ fn clippy_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
     diagnostics.sort();
     diagnostics.dedup();
     let canary_file = format!("src/{CANARY}.rs");
-    let canary = diagnostics.iter().filter(|found| found.file == canary_file);
-    let canary_fired = canary.clone().any(|found| found.code.as_deref() == Some("missing_docs"));
-    assert!(
-        canary_fired,
-        "the canary must fire `missing_docs`; cargo said: {}{stdout}",
-        String::from_utf8_lossy(&clippy.stderr)
-    );
-    assert_eq!(canary.count(), 1, "the canary fires `missing_docs` and nothing else");
     let problems: Vec<String> = diagnostics
         .iter()
         .filter(|found| found.file != canary_file)
         .map(|found| found.problem(examples))
         .collect();
-    if problems.is_empty() {
-        let stderr = String::from_utf8_lossy(&clippy.stderr);
-        assert!(clippy.status.success(), "clippy failed: {stderr}");
+    // An error in an example can stop the build before the canary's lint runs: report the
+    // examples' problems first, and hold the canary to firing only when there are none.
+    if !problems.is_empty() {
+        return problems;
     }
+    let canary = diagnostics.iter().filter(|found| found.file == canary_file);
+    let canary_fired = canary.clone().any(|found| found.code.as_deref() == Some("missing_docs"));
+    let stderr = String::from_utf8_lossy(&clippy.stderr);
+    assert!(canary_fired, "the canary must fire `missing_docs`; cargo said: {stderr}{stdout}");
+    assert_eq!(canary.count(), 1, "the canary fires `missing_docs` and nothing else");
+    assert!(clippy.status.success(), "clippy failed: {stderr}");
     problems
 }
 
