@@ -1,17 +1,19 @@
 //! `cargo xtask task`: plans, ready tasks and claims (ADR-0011), and issues claimed like tasks
-//! (ADR-0021).
+//! (ADR-0021), as ADR-20261129-1827 amends both: a claim is the branch `task/<id>`, and a
+//! task's own PR sets its `passes`.
 //!
 //! - `status`: every active task with its state, then every claimed issue.
 //! - `ready`: what can start now and nobody holds, one `id<TAB>title` per line: the plan tasks
 //!   in plan order, then the issues that agents may work on, oldest first, as `issue-<number>`.
-//! - `claim <id>` and `release <id>`: take or give back a task or an issue through the `claims`
-//!   branch.
+//! - `claim <id>`: take a task or an issue by pushing its branch `task/<id>`, with a claim
+//!   commit on `HEAD`. A task whose unfinished dependencies are claimed may be claimed on top of
+//!   their branches (a stack); otherwise `HEAD` must be on `main`.
+//! - `release <id>`: give it back by deleting the branch on the remote.
 //! - `validate`: the plan checks that `cargo xtask tidy` also runs.
-//! - `passes [--output <file> | --open-pr <file>]`: the post-merge workflow that sets `passes`
-//!   through a PR from `bot/passes` (`passes`, ADR-0017).
-//! - `check-pr <base> [<branch> [<pull request>]]`: CI's check that a change sets `passes`
-//!   only as the `nami-ci` bot's PR from `bot/passes`, plus an advisory list of files outside
-//!   the task's `owner_paths` when the branch is `task/<id>`.
+//! - `test <id>`: run a task's acceptance tests as `check-pr` does.
+//! - `check-pr <base> [<branch> [<pull request>]]`: CI's check that a change sets only its own
+//!   task's `passes`, from false to true, with its tests passing, plus advisory lines on a
+//!   branch `task/<id>` ([`passes`]).
 //!
 //! The remote is `origin`, or `$NAMI_TASK_REMOTE`. A claim records `$NAMI_AGENT_ID` (default:
 //! git's `user.name`) and `$NAMI_SESSION_ID`. Issues come from GitHub through `gh`
@@ -28,18 +30,14 @@ use crate::issue::{self, trust};
 use crate::queue;
 use acceptance::Nextest;
 use claims::Claim;
-use passes::{Change, Services};
+use passes::Services;
 use plan::Task;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | release <id> | \
-                     validate | passes [--output <file> | --open-pr <file>] | check-pr <base> \
-                     [<branch> [<pull request>]]";
-
-/// Branches named `task/<id>` belong to that task.
-const TASK_BRANCH_PREFIX: &str = "task/";
+                     validate | test <id> | check-pr <base> [<branch> [<pull request>]]";
 
 /// Runs one `cargo xtask task` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
@@ -47,13 +45,11 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     let github = Gh::new(&root);
     let result = match arguments.first() {
-        Some(&("passes" | "check-pr")) => {
+        Some(&("test" | "check-pr")) => {
             let process = pulls::GhProcess::new(&root);
             let pulls = pulls::GitHubPulls::new(&process);
-            let variables = |name: &str| std::env::var(name).ok();
             let tests = Nextest::new(&root);
-            let services = Services { pulls: &pulls, tests: &tests, variables: &variables };
-            passes::execute(&root, &remote, services, arguments)
+            passes::execute(&root, Services { pulls: &pulls, tests: &tests }, arguments)
         }
         _ => execute(&root, &remote, &github, arguments),
     };
@@ -70,8 +66,8 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 }
 
 /// Runs one command against the checkout at `root`, the claims on `remote` and the issues on
-/// `github`. Returns what the command prints on success, or the error to report. `passes`
-/// and `check-pr` are [`passes::execute`]'s.
+/// `github`. Returns what the command prints on success, or the error to report. `test` and
+/// `check-pr` are [`passes::execute`]'s.
 ///
 /// # Errors
 ///
@@ -90,8 +86,15 @@ pub fn execute(
         ["status"] => status(root, remote, github),
         ["ready"] => ready(root, remote, github),
         ["claim", id] => claim(root, remote, github, id),
-        ["release", id] => claims::release(root, remote, &[], id)
-            .map(|()| format!("released {id}\n"))
+        ["release", id] => claims::release(root, remote, id)
+            .map(|local_too| {
+                let branch = format!("{}{id}", claims::PREFIX);
+                let local = if local_too { ", and the local one, which held no work" } else { "" };
+                format!(
+                    "released {id}: deleted `{branch}` on {remote}{local}, which closes an open \
+                     PR from it\n"
+                )
+            })
             .map_err(|error| format!("cannot release `{id}`: {error}")),
         ["validate"] => valid_tasks(root).map(|_| "tasks are valid\n".to_owned()),
         _ => Err(USAGE.to_owned()),
@@ -159,29 +162,35 @@ fn valid_tasks(root: &Path) -> Result<Vec<Task>, String> {
     Err(format!("{}\n{} problem(s) in the plans; fix them first", report.join("\n"), report.len()))
 }
 
-/// Every active task with its state, and every claim on the claims branch.
-type Snapshot = (Vec<(Task, State)>, Vec<Claim>);
+/// Every active task with its state, every claim (every branch `task/<id>` on the remote), and
+/// the tip of the remote's `main`, if it has one.
+type Snapshot = (Vec<(Task, State)>, Vec<Claim>, Option<String>);
 
 /// The current [`Snapshot`]. States are computed over all plans, so a dependency on a task in
 /// a completed plan counts as passing.
 fn snapshot(root: &Path, remote: &str) -> Result<Snapshot, String> {
     let tasks = valid_tasks(root)?;
-    let tip = claims::fetch(root, remote).map_err(|error| error.to_string())?;
-    let current = claims::list(root, tip.as_deref()).map_err(|error| error.to_string())?;
-    let all_states = states(&tasks, &current);
+    let found = claims::list(root, remote).map_err(|error| error.to_string())?;
+    let all_states = states(&tasks, &found.claims);
     let active: Vec<(Task, State)> =
         tasks.into_iter().zip(all_states).filter(|(task, _)| task.active).collect();
-    Ok((active, current))
+    Ok((active, found.claims, found.main))
 }
 
 fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
-    let (tasks, current) = snapshot(root, remote)?;
+    let (tasks, current, _) = snapshot(root, remote)?;
     let mut lines = Vec::with_capacity(tasks.len());
+    let is_claimed = |id: &String| current.iter().any(|claim| claim.task == *id);
     for (task, state) in tasks {
         let description = match state {
             State::Done => "done".to_owned(),
             State::Claimed(claim) => claimed(&claim),
             State::Ready => "ready".to_owned(),
+            State::Blocked(waiting) if waiting.iter().all(is_claimed) => {
+                let branches: Vec<String> =
+                    waiting.iter().map(|id| format!("{}{id}", claims::PREFIX)).collect();
+                format!("blocked on {}; can stack on {}", waiting.join(", "), branches.join(", "))
+            }
             State::Blocked(waiting) => format!("blocked on {}", waiting.join(", ")),
         };
         lines.push(format!("{:<32} {:<10} {}\n", task.id, description, task.title));
@@ -229,7 +238,7 @@ fn claimed(claim: &Claim) -> String {
 }
 
 fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
-    let (tasks, current) = snapshot(root, remote)?;
+    let (tasks, current, _) = snapshot(root, remote)?;
     let ready: Vec<String> = tasks
         .iter()
         .filter(|(_, state)| *state == State::Ready)
@@ -324,23 +333,107 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
     if let Some(number) = issue::number_of_id(id)? {
         return claim_issue(root, remote, github, id, number);
     }
-    let (tasks, _) = snapshot(root, remote)?;
-    let (_, state) = tasks
+    let (tasks, current, main) = snapshot(root, remote)?;
+    let (task, state) = tasks
         .into_iter()
         .find(|(task, _)| task.id == id)
         .ok_or_else(|| format!("no active task `{id}`"))?;
-    match state {
-        State::Ready => {}
+    let waiting = match state {
+        State::Ready => Vec::new(),
         State::Done => return Err(format!("`{id}` is already done")),
         State::Claimed(claim) => return Err(format!("`{id}` is claimed by {}", claim.holder)),
-        State::Blocked(waiting) => {
-            return Err(format!("`{id}` is blocked on {}", waiting.join(", ")));
+        State::Blocked(waiting) => waiting,
+    };
+    let head = head_commit(root)?;
+    let tip_of = |dependency: &str| current.iter().find(|claim| claim.task == dependency);
+    let ancestor = |tip: &str| claims::is_ancestor_here(root, tip, &head);
+    for dependency in &waiting {
+        let on_its_branch = match tip_of(dependency) {
+            Some(claim) => ancestor(&claim.tip).map_err(|error| error.to_string())?,
+            None => false,
+        };
+        if !on_its_branch {
+            return Err(format!(
+                "`{id}` is blocked on {}: `{dependency}` does not pass, and `HEAD` is not on its \
+                 branch `{}{dependency}`; to stack `{id}` on it, claim from a checkout of that \
+                 branch",
+                waiting.join(", "),
+                claims::PREFIX
+            ));
         }
     }
+    let stacked: Vec<&str> = task
+        .depends_on
+        .iter()
+        .filter_map(|dependency| tip_of(dependency))
+        .map(|claim| claim.tip.as_str())
+        .collect();
+    take(root, remote, id, &head, &bases(remote, main.as_deref(), &stacked)?)
+}
+
+/// The commit that `HEAD` names.
+fn head_commit(root: &Path) -> Result<String, String> {
+    let head = claims::git(root, &["rev-parse", "--verify", "HEAD^{commit}"], &[], None);
+    let head = head.map_err(|error| format!("cannot read HEAD: {error}"))?.trim().to_owned();
+    assert!(!head.is_empty(), "rev-parse --verify names a commit");
+    Ok(head)
+}
+
+/// The commits a claim may stand on: the remote's `main`, `main`, and the tips of the task's
+/// claimed dependencies, `stacked`.
+fn bases<'tips>(
+    remote: &str,
+    main: Option<&'tips str>,
+    stacked: &[&'tips str],
+) -> Result<Vec<&'tips str>, String> {
+    let main = main.ok_or_else(|| format!("{remote} has no `main` to claim on"))?;
+    let all: Vec<&str> = std::iter::once(main).chain(stacked.iter().copied()).collect();
+    assert_eq!(all.len(), stacked.len() + 1, "main and every stacked branch");
+    Ok(all)
+}
+
+/// Claims `id` with a claim commit on `head`, and points the local branch `task/<id>` at it.
+/// Every commit of `head` must be on one of `bases` ([`bases`]), so that a claim never
+/// publishes other work.
+fn take(root: &Path, remote: &str, id: &str, head: &str, bases: &[&str]) -> Result<String, String> {
+    assert!(!bases.is_empty(), "a claim stands on main at least");
+    let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
+    let mut range = vec!["rev-list", "--count", head];
+    let excluded: Vec<String> = bases.iter().map(|commit| format!("^{commit}")).collect();
+    range.extend(excluded.iter().map(String::as_str));
+    let extra = git(&range).map_err(|error| error.to_string())?;
+    if extra.trim() != "0" {
+        return Err(format!(
+            "cannot claim `{id}`: `HEAD` has {} commit(s) that are neither on {remote}'s `main` \
+             nor on a claimed dependency's branch, and a claim would publish them; claim from a \
+             checkout of `main`, or of the branch you stack on",
+            extra.trim()
+        ));
+    }
+    let local = format!("refs/heads/{}{id}", claims::PREFIX);
+    let current = git(&["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
+    let on_it = current.trim() == local;
+    if !on_it && git(&["rev-parse", "--verify", "--quiet", &local]).is_ok() {
+        return Err(format!(
+            "cannot claim `{id}`: the local branch `{}{id}` exists; claim from it, or delete it",
+            claims::PREFIX
+        ));
+    }
     let holder = holder(root);
-    claims::claim(root, remote, &[], id, &holder)
+    let commit = claims::claim(root, remote, &[], id, &holder, head)
         .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
-    Ok(format!("claimed {id}\n"))
+    // The claim commit has `head`'s tree, so moving the branch changes no file.
+    let moved = git(&["update-ref", "-m", "claim", &local, &commit, if on_it { head } else { "" }]);
+    let _ = moved.map_err(|error| format!("claimed `{id}`, but cannot set `{local}`: {error}"))?;
+    let next = if on_it {
+        String::new()
+    } else {
+        format!(
+            "; work on it with `git switch {0}{id}`, or `git worktree add <dir> {0}{id}`",
+            claims::PREFIX
+        )
+    };
+    Ok(format!("claimed {id}: `{}{id}` is at the claim commit {commit}{next}\n", claims::PREFIX))
 }
 
 /// Claims issue `number`, whose claim ID is `id`, if agents may work on it (ADR-0021).
@@ -352,7 +445,7 @@ fn claim_issue(
     number: u32,
 ) -> Result<String, String> {
     assert_eq!(issue::id_of(number), id, "the ID names the issue");
-    let (_, current) = snapshot(root, remote)?;
+    let (_, current, main) = snapshot(root, remote)?;
     if let Some(claim) = current.iter().find(|claim| claim.task == id) {
         return Err(format!("`{id}` is claimed by {}", claim.holder));
     }
@@ -369,22 +462,21 @@ fn claim_issue(
     if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
-    let holder = holder(root);
-    claims::claim(root, remote, &[], id, &holder)
-        .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
+    let claimed =
+        take(root, remote, id, &head_commit(root)?, &bases(remote, main.as_deref(), &[])?)?;
     let work = match queue_failure_pull(&found) {
         Some(pull) => format!(
             "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \
-             re-queue #{pull}, and keep the claim: #{pull}'s merge closes the issue (ADR-0021, \
-             point 6){}",
+             re-queue #{pull}, and keep the claim: #{pull}'s merge closes the issue, and then \
+             `cargo xtask task release {id}` deletes the claim's branch (ADR-0021, point 6){}",
             unnamed_note(&unnamed_siblings(&found, pull, &siblings), pull)
         ),
         None => format!(
-            "work on the branch `task/{id}`, and write `Fixes #{number}` in the PR \
-                         description"
+            "work on the branch `{}{id}`, and write `Fixes #{number}` in the PR description",
+            claims::PREFIX
         ),
     };
-    Ok(format!("claimed {id}\nread it with `cargo xtask issue show {number}`, {work}\n"))
+    Ok(format!("{claimed}read it with `cargo xtask issue show {number}`, {work}\n"))
 }
 
 /// The PR that `found` reports as failed in the merge queue, if the bot or the CI app filed it
@@ -554,7 +646,7 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
     )
 }
 
-/// The text of a claim file: who holds the task and from which session.
+/// Who holds a claim and from which session, for the claim commit's message.
 fn holder(root: &Path) -> String {
     let agent = std::env::var("NAMI_AGENT_ID").ok().filter(|value| !value.is_empty());
     let agent = agent.or_else(|| {
@@ -565,58 +657,42 @@ fn holder(root: &Path) -> String {
     format!("agent: {}\nsession: {session}", agent.unwrap_or_else(|| "unknown".to_owned()))
 }
 
-/// CI: fail if the change sets `passes` on any task, unless it is the `nami-ci` bot's PR that
-/// [`passes::flip_problems`] accepts, and list the files outside the task's `owner_paths` when
-/// the branch is `task/<id>` (advisory). The task's definition comes from the base, so a
-/// branch cannot widen its own `owner_paths`. In the merge queue, the base is the parent of
-/// the PR's own commit ([`passes::own_base`]).
-fn check_pr(root: &Path, change: &Change<'_>, services: Services<'_>) -> Result<String, String> {
-    let (head_tasks, _) =
-        plan::load(root).map_err(|error| format!("cannot read the plans: {error}"))?;
-    let base = passes::own_base(root, change.base, change.branch)?;
-    let base_tasks = tasks_at(root, &base)?;
-    let base_passing: BTreeSet<String> =
-        base_tasks.iter().filter(|task| task.passes).map(|task| task.id.clone()).collect();
-    let flipped = passes_flips(&head_tasks, &base_passing);
-    let mut output = String::new();
-    // An issue has no owner paths: its PR is one small change (ADR-0021).
-    let task_id = change.branch.strip_prefix(TASK_BRANCH_PREFIX);
-    if let Some(id) = task_id.filter(|id| !id.starts_with(issue::ID_PREFIX)) {
-        let changed = claims::git(root, &["diff", "--name-only", &base, "HEAD"], &[], None)
-            .map_err(|error| error.to_string())?;
-        let changed: Vec<&str> = changed.lines().collect();
-        let warnings = outside_owner_paths(&base_tasks, id, &changed);
-        let lines: Vec<String> =
-            warnings.iter().map(|warning| format!("warning: {warning}\n")).collect();
-        output = lines.concat();
-    }
-    if flipped.is_empty() {
-        let problems = passes::no_flip_problems(change, services.pulls);
-        if problems.is_empty() {
-            return Ok(output);
+/// Advisory, on a branch `task/<id>`: one `warning:` line per file the change from `base` to
+/// `HEAD` touches outside the task's `owner_paths`, as `base_tasks` define them. An issue has
+/// no owner paths: its PR is one small change (ADR-0021). The task's `tasks.json` counts as
+/// inside when its only change is a `passes` set to true, which `check-pr` judges itself.
+fn owner_path_warnings(
+    root: &Path,
+    branch: &str,
+    base: &str,
+    base_tasks: &[Task],
+) -> Result<String, String> {
+    let Some(id) = passes::task_of_branch(branch) else {
+        return Ok(String::new());
+    };
+    let git = |arguments: &[&str]| {
+        claims::git(root, arguments, &[], None).map_err(|error| error.to_string())
+    };
+    let changed = git(&["diff", "--name-only", base, "HEAD"])?;
+    let own_file = base_tasks.iter().find(|task| task.id == id).map(|task| &task.file);
+    let own_file = own_file.map(|file| file.to_string_lossy().into_owned());
+    let only_its_flip = |file: &str| {
+        let before = git(&["show", &format!("{base}:{file}")]);
+        let after = git(&["show", &format!("HEAD:{file}")]);
+        match (before, after) {
+            (Ok(before), Ok(after)) => passes::only_passes_set(file, &before, &after).is_ok(),
+            _ => false,
         }
-        let errors: Vec<String> =
-            problems.iter().map(|problem| format!("error: {problem}")).collect();
-        return Err(format!("{output}{}", errors.join("\n")));
-    }
-    let own = Change { base: &base, ..*change };
-    let problems = passes::flip_problems(root, &own, &head_tasks, &flipped, services);
-    if problems.is_empty() {
-        return Ok(format!(
-            "{output}the bot's PR from `{}` sets `passes` on {}: their acceptance tests passed \
-             in this run\n",
-            passes::BOT_BRANCH,
-            flipped.join(", ")
-        ));
-    }
-    let errors: Vec<String> = problems.iter().map(|problem| format!("error: {problem}")).collect();
-    Err(format!(
-        "{output}{}\nthis change sets `passes` on {}; only the bot's PR from `{}` may, and agents \
-         never do (ADR-0011, ADR-0017)",
-        errors.join("\n"),
-        flipped.join(", "),
-        passes::BOT_BRANCH
-    ))
+    };
+    let kept: Vec<&str> = changed
+        .lines()
+        .filter(|file| own_file.as_deref() != Some(*file) || !only_its_flip(file))
+        .collect();
+    let warnings = outside_owner_paths(base_tasks, id, &kept);
+    let lines: Vec<String> =
+        warnings.iter().map(|warning| format!("warning: {warning}\n")).collect();
+    assert_eq!(lines.len(), warnings.len(), "one line per warning");
+    Ok(lines.concat())
 }
 
 /// Every task in the plans at commit `base`.
@@ -637,21 +713,10 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
     Ok(tasks)
 }
 
-/// Tasks that pass now but did not pass at the base.
-#[must_use]
-pub fn passes_flips(head: &[Task], base_passing: &BTreeSet<String>) -> Vec<String> {
-    let flipped: Vec<String> = head
-        .iter()
-        .filter(|task| task.passes && !base_passing.contains(&task.id))
-        .map(|task| task.id.clone())
-        .collect();
-    assert!(flipped.len() <= head.len(), "at most every task flips");
-    flipped
-}
-
 /// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
 /// The task's `plan.md` is exempt, so that a task may record notes there; its `tasks.json` is
-/// not, so that a change to the task's own definition is always reported.
+/// not, so that a change to the task's own definition is always reported (the caller leaves
+/// out a change that only sets its `passes`).
 #[must_use]
 pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<String> {
     let Some(task) = tasks.iter().find(|task| task.id == id) else {
@@ -670,10 +735,9 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 
 #[cfg(test)]
 mod tests {
-    use super::{State, outside_owner_paths, passes_flips, states};
+    use super::{State, outside_owner_paths, states};
     use crate::task::claims::Claim;
     use crate::task::plan::Task;
-    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     fn task(id: &str, depends_on: &[&str], passes: bool) -> Task {
@@ -704,6 +768,7 @@ mod tests {
             holder: "agent: x".to_owned(),
             claimed_at: "2026-11-25T00:00:00Z".to_owned(),
             age: "now".to_owned(),
+            tip: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
         let result = states(&tasks, std::slice::from_ref(&claim));
         assert_eq!(
@@ -714,18 +779,6 @@ mod tests {
                 State::Blocked(vec!["b".to_owned()]),
                 State::Claimed(claim)
             ]
-        );
-    }
-
-    // Goal: only tasks that pass now and did not pass at the base count as flipped.
-    #[test]
-    fn passes_flips_are_detected() {
-        let head = [task("a", &[], true), task("b", &[], true), task("c", &[], false)];
-        let base: BTreeSet<String> = ["a".to_owned()].into();
-        assert_eq!(passes_flips(&head, &base), ["b"]);
-        assert_eq!(
-            passes_flips(&head, &["a".to_owned(), "b".to_owned()].into()),
-            Vec::<String>::new()
         );
     }
 
