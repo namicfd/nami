@@ -36,6 +36,13 @@ file alone. Tidy rejects rule prose that names a checking tool (rule `doc-tool-n
 If a rule has no mechanism, it is marked `[review]`. A rule that keeps getting broken in review is
 a candidate for a mechanism.
 
+**The examples are code.** The test `xtask/tests/style_guide_examples.rs` holds every fenced
+block in this file to the gate of a nami source file, so an example cannot break the rule beside
+it. Every block names its language. A `rust` block must be formatted, compile without a single
+warning under the workspace lints and pass tidy. A block that copies real code is marked
+`rust excerpt=<path>` and must equal consecutive lines of that file. A piece that cannot stand
+alone is marked `rust fragment` and is not compiled.
+
 ## Why have style?
 
 Another word for style is design. Our design goals are **safety, performance and developer
@@ -184,7 +191,9 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   program runs:
 
   ```rust
+  /// Ghost cells on each side of a pencil.
   pub const GHOST_LAYERS: u32 = 2;
+  /// Cells that the reconstruction of one cell reads, the cell itself included.
   pub const STENCIL_WIDTH: u32 = 5;
   const _: () = assert!(STENCIL_WIDTH == 2 * GHOST_LAYERS + 1, "stencil must fit the ghost layers");
   ```
@@ -297,10 +306,13 @@ finite-volume codes, and especially in agent-written ones.
   neighbouring cells. Discrete conservation then holds to round-off, and the references assert it.
   `[planned:reference-suite]`
 
-  ```rust
+  ```rust excerpt=crates/kernels/src/update.rs
   /// Applies the conservative update `u_next = u - (dt/dx) (F_right - F_left)` to one pencil.
   ///
-  /// `flux` holds one value per face, so it is one longer than `state`.
+  /// `flux` holds one value per face, so it is one longer than `state`. Each face flux is used by
+  /// both of its neighbouring cells, so the total of `state_next` differs from the total of `state`
+  /// only by the two boundary fluxes: discrete conservation holds to round-off
+  /// (`TIGER_STYLE.md`, Conservation and form).
   pub fn update_pencil(state: &[f64], flux: &[f64], dt_over_dx: f64, state_next: &mut [f64]) {
       assert_eq!(flux.len(), state.len() + 1, "one flux per face");
       assert_eq!(state_next.len(), state.len(), "state buffers must match");
