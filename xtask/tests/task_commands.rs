@@ -889,6 +889,39 @@ fn check_pr_rejects_passes_set_outside_ci() {
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: a PR's test merge is judged against its first parent, so a `passes` flip that `main`
+// gained after the PR forked is not the PR's (#125). Method: `main` flips `a` after `feature`
+// forks, and the test merge is made the way GitHub makes it, with `main` as first parent. The
+// fork point, which `pull_request.base.sha` can be, blames the PR; `HEAD^1` does not, and
+// `ci.yml` passes the latter.
+#[test]
+fn check_pr_compares_a_test_merge_with_its_first_parent() {
+    let (root, clone) = setup("check-pr-merge");
+    let fork = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    let _ = git(&clone, &["checkout", "--quiet", "-b", "feature"]);
+    std::fs::write(clone.join("feature.rs"), "").expect("feature file is written");
+    let _ = git(&clone, &["add", "."]);
+    let _ = git(&clone, &["commit", "--quiet", "-m", "feature work"]);
+    let _ = git(&clone, &["checkout", "--quiet", "--detach", &fork]);
+    let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
+    std::fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
+    let _ = git(&clone, &["commit", "--quiet", "-am", "Set passes: a"]);
+    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    let parent = git(&clone, &["rev-parse", "HEAD^1"]).trim().to_owned();
+    assert_ne!(parent, fork, "main moved after the fork");
+
+    let stale = check_pr(&clone, &[&fork, "feature"]).expect_err("the stale base blames the PR");
+    assert!(stale.contains("this change sets `passes` on a;"), "{stale}");
+    assert_eq!(check_pr(&clone, &[&parent, "feature"]), Ok(String::new()), "main's flip");
+
+    let workflow =
+        std::fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
+            .expect("ci.yml is readable");
+    assert!(!workflow.contains("pull_request.base.sha"), "ci.yml names no stale base");
+    assert!(workflow.contains("base=\"${QUEUE_BASE:-$(git rev-parse HEAD^1)}\""), "{workflow}");
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
 // Goal: a dependency on a task in a completed plan counts as passing. Method: a completed plan
 // holds the passing task `c`, and the active task `d` depends on it.
 #[test]

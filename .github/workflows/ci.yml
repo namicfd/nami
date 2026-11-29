@@ -32,7 +32,8 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # Two commits deep: in the merge queue, the PR's own commit is compared with its parent.
+      # Two commits deep: a PR's test merge and, in the merge queue, the PR's own commit are
+      # compared with their first parent.
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
@@ -45,20 +46,24 @@ jobs:
       - name: Only the bot's PR sets passes
         if: github.event_name != 'push'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
           HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
+        # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
+        # merges into. The event's base commit can be older than that tip, and then every file
+        # `main` gained since counts as the PR's change (#125). A merge group names its base.
         run: |
-          git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"
+          base="${QUEUE_BASE:-$(git rev-parse HEAD^1)}"
+          git fetch --quiet --no-tags --depth=1 origin "$base"
           if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
-            cargo xtask task check-pr "$BASE_SHA" "$HEAD_REF" "$PR_NUMBER" \
+            cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
               --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
           else
-            cargo xtask task check-pr "$BASE_SHA" "${HEAD_REF#refs/heads/}" ""
+            cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
           fi
 
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
