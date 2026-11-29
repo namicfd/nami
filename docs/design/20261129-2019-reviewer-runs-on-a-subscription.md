@@ -65,20 +65,25 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      `.claude/settings.json` or `settings.local.json` could otherwise set `env` (such as
      `ANTHROPIC_BASE_URL`, which sends every request, with the token, to another host), hooks
      or an `apiKeyHelper` that run commands with the token in their environment, or MCP
-     servers; its `.mcp.json`, CLAUDE.md, agents (whose frontmatter may hold hooks) and skills
-     could load too. The run has both `--restricted` and `--setting-sources user`, and each
-     alone keeps all of them out (Evidence). `disableAllHooks`, `--strict-mcp-config`,
+     servers; its `.mcp.json`, CLAUDE.md and agents (whose frontmatter may hold hooks) could
+     load too. The run has both `--restricted` and `--setting-sources user`, and each alone
+     keeps all of them out (Evidence). `disableAllHooks`, `--strict-mcp-config`,
      `--disable-slash-commands`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, an empty
      `CLAUDE_CONFIG_DIR` and a working directory outside the tree come on top. The working
      directory is no layer of its own: without either flag, Claude Code loads the agents of
-     an `--add-dir` tree.
+     an `--add-dir` tree. Skills are kept out by the tool list, which has no Skill tool, and
+     `--disable-slash-commands`; the probe cannot watch them, since without the Skill tool
+     no skill shows in a request.
    - **The job proves it on every run.** Before the token is in the job, `cargo xtask review
      probe` plants a hostile tree with all of the above, and runs the installed Claude Code
-     with a fake token against local listeners: with no flags the tree must take effect, so
-     the probe can see a leak; with each flag alone, and with the review's flags and layout,
-     nothing may. The flags are one variable, `REVIEW_ISOLATION`, that the probe and the
-     review run share, and the probe fails unless it holds both layers. A failed probe is no
-     verdict.
+     with a fake token against local listeners. With no flags, every channel it watches must
+     take effect (both settings files' hooks, the `apiKeyHelper`, the MCP server, the `env`
+     redirect, the CLAUDE.md and the agent), so that none passes unseen. With the review's
+     flags less `--restricted`, or less `--setting-sources user`, and with the review's flags
+     and layout, nothing may, and a `POST /v1/messages` must reach the control URL. Any
+     connection to the planted URL counts. The flags are one variable, `REVIEW_ISOLATION`,
+     that the probe and the review run share; the probe fails unless it holds each layer
+     exactly once and no other `--setting-sources`. A failed probe is no verdict.
    - The job refuses a head that tracks a symlink, which could point the file tools at
      `/proc/self/environ`. The repository tracks none.
    - Only PRs by `nami-agent[bot]` or a code owner are reviewed (`review select`).
@@ -103,9 +108,14 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
 - `review.yml`: the environment on the model job, the secret in one step's `env:`, the mask,
   the leak check, the refusal of symlinks, `--max-turns` and the step's timeout.
 - `cargo xtask review probe` (`xtask/src/review/probe.rs`), a step of the model job before
-  the token step: the tree's settings, hooks, MCP servers, CLAUDE.md, agents and skills do
-  not load, on the release installed for that run, with each layer alone. Its tests pin the
-  verdicts and that `REVIEW_ISOLATION` must hold both layers.
+  the token step: the tree's settings, hooks, MCP servers, CLAUDE.md and agents do not load,
+  on the release installed for that run, with either layer taken out of the review's flags.
+  Its tests pin the verdicts, that the control run must show every channel, and that
+  `REVIEW_ISOLATION` must hold each layer exactly once.
+- **No mechanism** checks flags that `review.yml` passes after `REVIEW_ISOLATION`
+  (`--permission-prompts`, `--add-dir`, `--agents`, `--model`, `--effort`, `--max-turns`,
+  `--output-format`, `--json-schema`): none of them chooses what settings load, and a new
+  one is reviewed as a change to `review.yml`.
 - `cargo xtask review post`: `xtask/src/review/findings.rs` tells the usage limit from
   Claude Code's `api_error`. Its tests `a_usage_limit_is_its_own_no_verdict` and
   `post_resolves_then_reviews_the_head` pin the wording and that nothing is approved.
@@ -165,14 +175,16 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
 - The 13 review runs of 2026-11-29 before the switch, 46296379225 to 46304263747: 13 to 39
   lead turns, and about 13 minutes for the model job.
 - **What Claude Code 2.1.332 loads from a PR's tree** (probe of 2026-11-29, by hand and then
-  with `cargo xtask review probe`). The tree held project and local settings with hooks on
-  every event, an `apiKeyHelper`, a status line and an `env` with a planted
-  `ANTHROPIC_BASE_URL`; an `.mcp.json` server; a CLAUDE.md; an agent with a hook; a skill.
+  with `cargo xtask review probe`, then checked again by a separate review session). The tree
+  held project and local settings with hooks, an `apiKeyHelper` and an `env` with a planted
+  `ANTHROPIC_BASE_URL`; an `.mcp.json` server; a CLAUDE.md; an agent; at first also a skill.
   Claude Code ran with a fake OAuth token and a local control base URL.
   - Working directory in the tree, no flags: the project and local `SessionStart`,
     `UserPromptSubmit` and `SessionEnd` hooks ran, and so did the local `apiKeyHelper` and
-    the MCP server. Every request went to the planted URL, carrying the CLAUDE.md, the agent
-    and the skill.
+    the MCP server. Every request went to the planted URL, carrying the CLAUDE.md and the
+    agent, and the skill too when no `--tools` list was given.
+  - A second `--setting-sources user,project,local` after `--setting-sources user` wins, and
+    loads the project's and local hooks again: hence the probe's "exactly once".
   - Working directory outside the tree, the tree only an `--add-dir`, no flags: no hook,
     helper or server ran, and every request went to the control URL, but the tree's agent
     reached them.

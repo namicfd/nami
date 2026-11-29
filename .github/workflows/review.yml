@@ -43,14 +43,15 @@
 # Claude Code runs with REVIEW_ISOLATION below: `--restricted` (no tool that runs commands or
 # code, no settings file of the user, the project or `local`, file tools confined to the
 # context and tree directories) and `--setting-sources user` (no project or local settings,
-# CLAUDE.md, agents or skills), each of which alone keeps a PR tree's settings, `env`, hooks,
-# `apiKeyHelper`, MCP servers, CLAUDE.md, agents and skills out; `--settings
+# CLAUDE.md or agents), each of which alone keeps a PR tree's settings, `env`, hooks,
+# `apiKeyHelper`, MCP servers, CLAUDE.md and agents out; `--settings
 # '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server) and
-# `--disable-slash-commands` (no skills) on top; and CLAUDE_CODE_DISABLE_CLAUDE_MDS,
-# CLAUDE_CODE_DISABLE_AUTO_MEMORY, an empty CLAUDE_CONFIG_DIR, and only Read, Grep, Glob and
-# Agent. Before the token is in the job, `cargo xtask review probe` plants a hostile tree and
-# proves each of the two flags alone, and the review's whole set, on this very install
-# (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`, which would do much the same
+# `--disable-slash-commands` on top; only Read, Grep, Glob and Agent, so no Skill tool and no
+# skills; and CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY and an empty
+# CLAUDE_CONFIG_DIR. Before the token is in the job, `cargo xtask review probe` plants a
+# hostile tree and, on this very install, shows that every channel it watches takes effect
+# with no flags, and that none does with the review's flags less either layer, or with the
+# review's flags and layout (xtask/src/review/probe.rs; ADR-20261129-2019). Not `--bare`, which would do much the same
 # but signs in only with an API key, and ignores CLAUDE_CODE_OAUTH_TOKEN. The working
 # directory is the context directory, not the tree, and the tree is an export of the head
 # commit, not a checkout. The token is masked in the log, and the job fails rather than
@@ -111,7 +112,7 @@ env:
   # fails unless both `--restricted` and `--setting-sources user` are here.
   REVIEW_ISOLATION: >-
     --restricted --setting-sources user --settings {"disableAllHooks":true}
-    --strict-mcp-config --disable-slash-commands
+    --strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob,Agent
 
 jobs:
   select:
@@ -272,7 +273,7 @@ jobs:
           # What keeps the model from reading it is `--restricted`: no tool runs a command, and
           # the file tools stay inside the context and tree directories, so not `/proc`.
           "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p "${isolation[@]}" \
-            --tools Read,Grep,Glob,Agent --permission-prompts none --no-session-persistence \
+            --permission-prompts none --no-session-persistence \
             --add-dir "${RUNNER_TEMP}/review/tree" --agents agents.json \
             --model "${REVIEW_MODEL}" --effort "${REVIEW_EFFORT}" \
             --max-turns "${REVIEW_MAX_TURNS}" \
