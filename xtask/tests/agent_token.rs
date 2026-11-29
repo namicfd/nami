@@ -102,7 +102,13 @@ fn run_script_with_input(
     }
     let mut child = command.spawn().expect("the script starts");
     let mut stdin = child.stdin.take().expect("stdin is piped");
-    std::io::Write::write_all(&mut stdin, input.as_bytes()).expect("the input is written");
+    // A script that refuses may exit before it reads its input; the pipe then has no reader.
+    // That is a valid outcome, and the callers assert on the status and the output.
+    match std::io::Write::write_all(&mut stdin, input.as_bytes()) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(error) => panic!("the input is written: {error}"),
+    }
     drop(stdin);
     let output = child.wait_with_output().expect("the script ends");
     std::fs::remove_dir_all(&home).expect("temporary home is removable");
