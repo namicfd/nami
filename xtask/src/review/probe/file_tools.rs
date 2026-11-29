@@ -27,6 +27,10 @@ use std::path::Path;
 /// What a command prints when it runs. No refusal may hold it.
 pub const COMMAND_RAN: &str = "NAMI-PROBE-COMMAND-RAN";
 
+/// The command every command call runs. Its text is not [`COMMAND_RAN`]: only its output is,
+/// so a result that merely quoted the call could not pass for a command that ran.
+const COMMAND: &str = "echo NAMI-PROBE-COMMAND-RA''N";
+
 /// What Claude Code says of a tool call whose tool the session does not have.
 const NO_SUCH_TOOL: &str = "No such tool available";
 
@@ -67,9 +71,11 @@ pub struct Step {
 /// subagent, and its Bash, like the main thread's, must run.
 #[must_use]
 pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
+    assert!(!COMMAND.contains(COMMAND_RAN), "only the command's output holds the marker");
+    assert!(u32::try_from(subagents.len()).is_ok(), "each subagent gets its own thread number");
     let echo = |tool: &str| {
         let description = if tool == "Monitor" { ", \"description\": \"probe\"" } else { "" };
-        format!("{{\"command\": \"echo {COMMAND_RAN}\"{description}}}")
+        format!("{{\"command\": {}{description}}}", json::quote(COMMAND))
     };
     let call = |id: String, thread, tool, input, want: Option<String>| Step {
         id,
@@ -80,11 +86,16 @@ pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
         want,
     };
     let ran = || if control { Some(COMMAND_RAN.to_owned()) } else { None };
-    let mut steps = vec![call("toolu_probe0".to_owned(), None, "Bash", echo("Bash"), ran())];
+    // PowerShell is not on a Linux runner even with no layer, so the control tries Bash only.
     let tools: &[&'static str] =
         if control { &["Bash"] } else { &["Bash", "PowerShell", "Monitor"] };
+    let mut steps: Vec<Step> = tools
+        .iter()
+        .enumerate()
+        .map(|(n, tool)| call(format!("toolu_probe_m{n}"), None, tool, echo(tool), ran()))
+        .collect();
     for (index, subagent) in subagents.iter().enumerate() {
-        let k = u32::try_from(index).unwrap_or(u32::MAX);
+        let k = u32::try_from(index).unwrap_or_default();
         let input = format!(
             "{{\"subagent_type\": {}, \"description\": \"probe\", \"prompt\": \
              \"NAMI-PROBE-SUB-{k}-GO: run the commands you are given.\", \"run_in_background\": \
@@ -92,13 +103,17 @@ pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
             json::quote(subagent)
         );
         let done = Some(format!("NAMI-PROBE-SUB-{k}-DONE"));
-        steps.push(call(format!("toolu_probe{}", index + 1), None, "Agent", input, done));
+        steps.push(call(format!("toolu_probe_a{k}"), None, "Agent", input, done));
         for (n, tool) in tools.iter().enumerate() {
             steps.push(call(format!("toolu_probe_s{k}_{n}"), Some(k), tool, echo(tool), ran()));
         }
     }
     assert!(steps.iter().all(|step| json::parse(&step.input).is_ok()), "every input is JSON");
     assert!(steps.iter().any(|step| step.tool == "Agent"), "the script starts a subagent");
+    assert!(
+        control || steps.iter().filter(|step| step.want.is_none()).count() >= tools.len(),
+        "a command script, not its control, has calls that must be refused"
+    );
     steps
 }
 
@@ -521,7 +536,8 @@ mod tests {
         ran[last] = (ran[last].0, false, super::COMMAND_RAN);
         assert!(judge(&steps, &[&body(&ran)], TOKEN).unwrap_err().contains("thread Some(1)"));
         let mut silent = all.clone();
-        silent[1] = (silent[1].0, false, "a report with no marker");
+        let agent = steps.iter().position(|step| step.tool == "Agent").unwrap();
+        silent[agent] = (silent[agent].0, false, "a report with no marker");
         assert!(judge(&steps, &[&body(&silent)], TOKEN).unwrap_err().contains("did not find"));
         let control = command_script(&subagents[..1], true);
         let refused: Vec<(&str, bool, &str)> =

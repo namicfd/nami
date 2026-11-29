@@ -7,7 +7,8 @@
   API money": it runs on the subscription, as the local review does; Decision 5's rule "No
   stored key reaches a PR's code or an authoring machine": the subscription's token is the
   accepted exception, a stored key in the one process that reads the PR's text, guarded as
-  Decision 2 says; Decision 5, the model job's sign-in through workload identity federation;
+  this ADR's Decision 2 says; Decision 5, the model job's sign-in through workload identity
+  federation;
   Decision 6's "a review budget of about 200 USD a month": the review has no dollar budget,
   and spends the subscription's limits instead; the Enforcement line on the federation rule;
   the Consequence "capped at about 2 USD"; the rejected alternative "A stored Anthropic API
@@ -68,9 +69,10 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      `--tools Read,Grep,Glob,Agent` names the only tools; `--disallowedTools` denies Bash,
      PowerShell, Monitor, Workflow, WebFetch, WebSearch, Write, Edit, NotebookEdit, Skill and
      ToolSearch. Each alone keeps every command tool from the main thread and from every
-     subagent: the built-in `general-purpose`, both reviewers, and a stand-in agent that
-     names Bash, PowerShell and Monitor among its own tools (Evidence). The probe shows each
-     alone on every run (below).
+     subagent: the built-in `general-purpose` and a stand-in agent that names Bash,
+     PowerShell and Monitor among its own tools, which with no layer both run Bash, carry
+     that proof (Evidence). The two reviewers are kept out by their own tool list, Read, Grep
+     and Glob, too. The probe shows each layer alone on every run (below).
    - **The model cannot read the token, by two independent layers.** Read and Grep refuse
      process files such as `/proc/self/environ`, `/proc/self/mem` and `/proc/self/maps` even
      with every permission granted, and `--restricted` keeps Read, Grep and Glob inside the
@@ -146,12 +148,19 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   the token step: the tree's settings, hooks, MCP servers, CLAUDE.md and agents do not load,
   on the release installed for that run, with either layer taken out of the review's flags;
   and Read, Grep and Glob refuse the process's environment with or without `--restricted`,
-  and every path outside the two directories with it (`xtask/src/review/probe/file_tools.rs`).
-  Its tests pin the verdicts, that the control run must show every channel, that
-  `REVIEW_ISOLATION` must hold each layer exactly once, and that a file-tool run fails on any
-  call not refused and on any control that finds nothing.
-- **No mechanism** checks flags that `review.yml` passes after `REVIEW_ISOLATION`
-  (`--permission-prompts`, `--add-dir`, `--agents`, `--model`, `--effort`, `--max-turns`,
+  and every path outside the two directories with it (`xtask/src/review/probe/file_tools.rs`);
+  and no thread, main or subagent, has a command tool, with the review's flags and with each
+  of `--restricted`, `--tools` and `--disallowedTools` alone, while with none of them Bash
+  runs in the main thread, `general-purpose` and the stand-in. The command runs pass the
+  reviewers' definitions from main's `.claude/agents/`, as the review does. Its tests pin
+  the verdicts, that each control must show what it watches, that `REVIEW_ISOLATION` must
+  hold each layer exactly once, that each `commands-only-*` case leaves exactly its one
+  layer, and that a scripted run fails on any call not refused and on any control that finds
+  nothing (`a_file_tools_run_is_judged_call_by_call`, `a_command_run_is_judged_in_every_thread`,
+  `each_command_case_leaves_the_layers_it_names`).
+- **No mechanism** checks flags that `review.yml` passes after `REVIEW_ISOLATION` other than
+  `--agents`, which the probe passes too (`--permission-prompts`, `--add-dir`, `--model`,
+  `--effort`, `--max-turns`,
   `--output-format`, `--json-schema`): none of them chooses what settings load, and a new
   one is reviewed as a change to `review.yml`. Nor does any check plant `.claude/rules/`,
   plugins or output styles, or script a subagent's file-tool calls (#153).

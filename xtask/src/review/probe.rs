@@ -292,7 +292,7 @@ pub fn check_layers(flags: &[&str]) -> Result<(), String> {
             ));
         }
     }
-    assert!(!flags.is_empty(), "the layers above are in the flags");
+    assert_eq!(COMMAND_LAYERS[0], LAYERS[0], "the loop checks `--restricted` once, for both");
     Ok(())
 }
 
@@ -509,7 +509,10 @@ fn prepare(
             extra.extend(["--agents".to_owned(), "agents.json".to_owned()]);
             let mut subagents = vec!["general-purpose".to_owned()];
             let control = layer == file_tools::Layer::CommandsControl;
-            if !control {
+            if control {
+                // The stand-in names the command tools itself, so with no layer it runs them.
+                subagents.push(STAND_IN.to_owned());
+            } else {
                 let parsed = crate::json::parse(agents).map_err(|error| format!("{error:?}"))?;
                 let names = parsed.as_object().unwrap_or_default().iter();
                 subagents.extend(names.map(|(name, _)| name.clone()));
@@ -909,6 +912,43 @@ mod tests {
             };
             assert!(judge(*case, &counted).unwrap_err().contains("proves nothing"));
         }
+    }
+
+    // Goal: each `commands-only-*` case leaves exactly one command layer, a different one each,
+    // the control none, and `commands` all three: "each layer shown alone" rests on these lists.
+    #[test]
+    fn each_command_case_leaves_the_layers_it_names() {
+        let mut review = vec!["--setting-sources", "user", "--strict-mcp-config"];
+        for layer in super::COMMAND_LAYERS {
+            review.extend(layer);
+        }
+        let left = |case: &super::Case| -> Vec<&str> {
+            let flags = match case.flags {
+                super::Flags::Without(layers) => {
+                    layers.iter().fold(review.clone(), |kept, layer| without(&kept, layer))
+                }
+                super::Flags::Review => review.clone(),
+                super::Flags::None => Vec::new(),
+            };
+            super::COMMAND_LAYERS
+                .iter()
+                .filter(|layer| flags.windows(layer.len()).any(|window| window == **layer))
+                .map(|layer| layer[0])
+                .collect()
+        };
+        let commands = |name: &str| CASES.iter().find(|case| case.name == name).unwrap();
+        assert_eq!(left(commands("commands")).len(), 3);
+        assert_eq!(left(commands("commands-control")), Vec::<&str>::new());
+        let mut alone = Vec::new();
+        for (name, layer) in [
+            ("commands-only-restricted", "--restricted"),
+            ("commands-only-tools", "--tools"),
+            ("commands-only-disallowed", "--disallowedTools"),
+        ] {
+            assert_eq!(left(commands(name)), [layer], "{name}");
+            alone.push(layer);
+        }
+        assert_eq!(alone.len(), super::COMMAND_LAYERS.len(), "every layer has its own case");
     }
 
     // Goal: the review's flags hold each layer exactly once, with no second
