@@ -33,13 +33,16 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
 
 ## Order
 
-The tasks form one chain: each depends on the one before it.
+The tasks form one chain: each depends on the one before it, and the `strict-rust` plan's
+shared line sits between `doc-example-sync` and `usize-alias`.
 
 - **Why a chain.** Steps 1 to 3 above edit `xtask/src/tidy/registry.rs`, `docs/TIGER_STYLE.md`
   and `docs/RULES.md` in every task. Two unfinished tasks may not own the same path (ADR-0011),
   so the tasks cannot run side by side.
-- **Why this order.** The first six need nothing that does not exist yet. The rest need the
-  reference crate or the solver's time loop, which belong to the first equation-system plan.
+- **Why this order.** The first six need no code that does not exist yet. `usize-alias` waits
+  for `review-tag-ratchet`, the end of `strict-rust`'s shared line, only because both edit
+  those three files. The rest need the reference crate or the solver's time loop, which belong
+  to the first equation-system plan.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside

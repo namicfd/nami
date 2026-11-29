@@ -255,6 +255,8 @@ maintainer put that plan first (2026-11-28), and #115 narrowed the wait on 2026-
 plan records. By then every rule of that plan that checks code in `crates/`, and its guards
 against weakened tests, have landed, so M0's code is written under them. Only three rules that
 check documents land beside M0, and no later task of that plan owns a path of M0's code.
+Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
+also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
 `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).

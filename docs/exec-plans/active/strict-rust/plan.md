@@ -75,7 +75,12 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   exist, and `review-tag-ratchet` counts what it leaves. `test-integrity` creates
   `xtask/tests/workflows.rs`, which the later CI tasks extend, and `way-out-messages` edits its
   output. The rest of the order only keeps tasks with a shared path apart.
-- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28).
+- **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28). Until #115 it read on:
+  "So M0's `m0-scaffold` depends on `miri`, the last task of this chain. Tasks all along the
+  chain own paths in `crates/` (the lint fixes, `kernel-shape`, `rustdoc-gate`, `miri`), so no
+  earlier task ends the overlap. The validator reports the overlapping `owner_paths` until #49
+  adds that dependency." That describes the order before #115; the next bullet says how #115
+  narrows it.
 - **Narrowed on 2026-11-29** (#115). The maintainer's chief-of-staff session asked to check
   whether `m0-scaffold` has to wait for `miri` or only for the tasks whose rules touch `crates/`,
   with M0's code still written under the new rules wherever that matters. So `m0-scaffold` now
