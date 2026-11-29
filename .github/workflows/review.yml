@@ -80,9 +80,10 @@ env:
   # owner.
   #
   # The model was chosen by replaying this review on #101 at 88b19f3 and #103 at 1f0d813,
-  # whose real blocking findings are known. Haiku 5.5 at xhigh caught them in every run, as
-  # Opus 5.5 at high did, for about 0.29 USD a run instead of 0.61 to 1.23 USD. Haiku at high
-  # missed one in three on #101, and Sonnet 5.5 at high missed both (replays of 2026-11-29).
+  # whose real blocking findings are known. Haiku 5.5 at xhigh caught them in all 4 runs, two
+  # per PR, as Opus 5.5 at high did, for 0.06 to 0.30 USD a run instead of 0.61 to 1.23 USD.
+  # Haiku at high missed one in three on #101, and Sonnet 5.5 at high missed both. The choice
+  # and its known gap, numerical PRs, are ADR-20261129-0635, Decision 6.
   CLAUDE_CODE_VERSION: 2.1.332
   REVIEW_MODEL: claude-haiku-5-5
   REVIEW_EFFORT: xhigh
@@ -207,9 +208,10 @@ jobs:
           # Subagents in the foreground: run in the background, the lead could answer before a
           # reviewer reported, which a replay showed ("this supersedes my earlier submission"),
           # and an early answer could approve with no findings. At most two subagents, the two
-          # reviewers: no extra built-in agent spends the budget.
+          # reviewers, and no built-in Explore or Plan agent, so none spends the budget.
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
           CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
+          CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
         run: |
           # A key in the environment would win over federation without a word.
           unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
