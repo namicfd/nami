@@ -551,7 +551,17 @@ fn post_resolves_then_reviews_the_head() {
     assert!(post(&limited, limit).starts_with("COMMENT on #1"));
     let written = &limited.writes.borrow()[0];
     assert!(written.contains("subscription usage limit reached, re-run later"), "{written}");
+    assert!(written.contains("after the limit resets"), "{written}");
     assert!(!written.contains("APPROVE"), "{written}");
+    // A clean answer that names the limit, with `is_error` false, is never approved either.
+    let unflagged = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
+    let clean = answer("").replace(
+        r#""is_error": false"#,
+        r#""is_error": false, "api_error":
+        "usage_limit_reached""#,
+    );
+    assert!(post(&unflagged, &clean).starts_with("COMMENT on #1"));
+    assert!(!unflagged.writes.borrow()[0].contains("APPROVE"));
 }
 
 // Goal: `approve-passes` approves only the open bot/passes PR by the CI app at the run's

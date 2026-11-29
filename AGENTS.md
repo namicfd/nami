@@ -251,8 +251,9 @@ The authoritative list is `.github/CODEOWNERS`.
   - `just check-full` passes;
   - the task's acceptance tests pass;
   - no new `#[expect]` without a real reason;
-  - the AI review has approved the PR's head. **Review once, at the end:** the CI review costs
-    API money on every push to a PR that is ready for review, and the local one does not.
+  - the AI review has approved the PR's head. **Review once, at the end:** the CI review runs on
+    every push to a PR that is ready for review, and each run spends the maintainer's shared
+    Claude subscription limits (ADR-20261129-2019).
     1. Open the PR as a draft: `gh pr create --draft`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        a fresh session, never the one that wrote the PR, fix, push, and re-review.

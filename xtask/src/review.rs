@@ -789,12 +789,20 @@ fn review_body(verdict: &str, found: &Findings, ignored: usize, cost: &str) -> S
 
 /// A `COMMENT` that says the review gave no verdict, and why.
 fn no_verdict(reason: &str, head: &str, cost: &str) -> Decision {
+    // At the usage limit a re-run now would be refused again, and would spend the limit that
+    // the maintainer's own sessions share (ADR-20261129-2019).
+    let next = if reason == findings::USAGE_LIMIT_REASON {
+        "Re-run the `review` workflow for this head after the limit resets (the log of \
+         `review (model)` says when), or ask a code owner to review it"
+    } else {
+        "Re-run the `review` workflow for this head, or ask a code owner to review it"
+    };
     let body = format!(
-        "**No verdict** on `{head}`: {reason}. Nothing was approved. Re-run the `review` \
-         workflow for this head, or ask a code owner to review it. Cost at API prices, not \
-         billed on the subscription: {cost} USD."
+        "**No verdict** on `{head}`: {reason}. Nothing was approved. {next}. Cost at API \
+         prices, not billed on the subscription: {cost} USD."
     );
     assert!(!reason.is_empty(), "no verdict says why");
+    assert!(body.starts_with("**No verdict**"), "the body says first that there is none");
     Decision {
         event: "COMMENT",
         body,

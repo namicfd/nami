@@ -30,15 +30,16 @@ const FIXED_MAX: usize = 100;
 
 /// Claude Code's `api_error` on a result whose request the account's own usage limit refused:
 /// a plan limit (5-hour, weekly or per-model) or a spend cap (ADR-20261129-2019). Claude Code
-/// sets it, never the model.
+/// sets it, never the model. A result that names it is no verdict whatever its `is_error`
+/// says, so that it never becomes a review.
 const USAGE_LIMIT: &str = "usage_limit_reached";
 
 /// The no-verdict reason for [`USAGE_LIMIT`]. It starts with fixed words that no other reason
 /// uses, so that a reader tells it from a fault at a glance: nothing is wrong with the PR or
-/// the job, and a later re-run reviews it.
+/// the job, and a re-run after the limit resets reviews it.
 pub const USAGE_LIMIT_REASON: &str = "subscription usage limit reached, re-run later. The \
      maintainer's Claude subscription, which the CI review shares with the maintainer's own \
-     sessions, refused the run at its 5-hour or weekly limit; nothing is wrong with this PR or \
+     sessions, refused the run at one of its usage limits; nothing is wrong with this PR or \
      with the review job";
 
 /// The JSON schema that the review job passes to Claude Code (`--json-schema`), so that the
@@ -145,7 +146,7 @@ pub fn read_result(text: &str) -> Answer {
     let failed = value.get("is_error").and_then(Value::as_bool) != Some(false);
     let terminal = value.get("terminal_reason").and_then(Value::as_str);
     let api_error = value.get("api_error").and_then(Value::as_str);
-    let outcome = if failed && api_error == Some(USAGE_LIMIT) {
+    let outcome = if api_error == Some(USAGE_LIMIT) {
         Outcome::NoVerdict(USAGE_LIMIT_REASON.to_owned())
     } else if subtype == "error_max_turns" {
         Outcome::NoVerdict("the review ran over its turn limit".to_owned())
@@ -429,6 +430,15 @@ mod tests {
         );
         let Outcome::NoVerdict(also) = read_result(&answered).outcome else { panic!("no verdict") };
         assert_eq!(also, super::USAGE_LIMIT_REASON);
+        // Also when `is_error` says false: a result that names the limit is never a review.
+        let unflagged = result(CLEAN).replace(
+            r#""is_error": false"#,
+            r#""is_error": false, "api_error": "usage_limit_reached""#,
+        );
+        let Outcome::NoVerdict(still) = read_result(&unflagged).outcome else {
+            panic!("no verdict")
+        };
+        assert_eq!(still, super::USAGE_LIMIT_REASON);
         // A throttle that is not the account's limit is a fault, worded as one.
         let throttle = limit.replace("usage_limit_reached", "rate_limit");
         let Outcome::NoVerdict(other) = read_result(&throttle).outcome else {

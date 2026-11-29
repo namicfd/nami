@@ -3,7 +3,8 @@
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2, "the run went over its budget": the run is bounded
-  by turns and time, and a usage limit is its own no verdict; Decision 5, the model job's
+  by turns and time, and a usage limit is its own no verdict; Decision 2's "the CI review on
+  API money": it runs on the subscription, as the local review does; Decision 5, the model job's
   sign-in through workload identity federation; the Enforcement line on the federation rule;
   the Consequence "capped at about 2 USD"; the rejected alternative "A stored Anthropic API
   key in CI"), ADR-0023 (the `nami-reviewer` row's "The model job holds no Anthropic key";
@@ -98,6 +99,8 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   instead, which the maintainer's own sessions and agents share: a busy day of agents can
   leave PRs with "usage limit reached", and a burst of reviews can slow the maintainer's
   sessions.
+- `--max-turns` counts the lead's turns only. The two reviewer subagents, at most, are
+  bounded by the step's 30-minute timeout alone.
 - The review body's cost line is Claude Code's estimate at API prices, marked as not billed
   on the subscription. The model job's log prints Claude Code's refusal text at the limit,
   which says when the limit resets.
