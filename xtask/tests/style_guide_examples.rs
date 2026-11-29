@@ -1,37 +1,35 @@
 //! The code blocks of the style guide pass the same gate as the code (ADR-0013).
 //!
 //! An example that breaks the rule beside it teaches the opposite of the rule. Every code block
-//! in `docs/TIGER_STYLE.md` is fenced with backticks and names its language. A `rust` block is
-//! one of two kinds:
+//! in `docs/TIGER_STYLE.md` is Rust, fenced with three backticks, and is one of two kinds; any
+//! other info string, another language among them, is rejected with the fix:
 //!
-//! - a complete example, with nothing after `rust`: it becomes a module of a scratch crate under
-//!   the root's lint tables, `clippy.toml` and `rustfmt.toml`. It must be formatted, compile
-//!   with no diagnostic from clippy, and pass tidy's source rules as a file of a nami crate;
+//! - `rust`, a complete example: it becomes a module of a scratch crate under the root's lint
+//!   tables, `clippy.toml` and `rustfmt.toml`. It must be formatted, compile with no diagnostic
+//!   from clippy, and pass tidy's source rules as a file of a nami crate;
 //! - `rust excerpt=<path>`: a copy of at least three lines of a source file under `crates/`,
-//!   which must equal consecutive lines of that file. The file passes the gate in the tree.
+//!   which must equal consecutive lines of that file. Tidy reads the file in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
-//! `missing_docs` in it, and rustfmt that it is not formatted. Tidy's part is proved by a test on
-//! a planted block. Every problem names the style guide's line.
+//! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
+//! that the tidy and compiler paths report an example's own problems at the style guide's line.
 //!
 //! Beyond the code's own gate, each example averages two assertions per non-trivial function on
 //! its own. No attribute of an example may hold `expect` (the expect budget does not count
-//! examples), `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked) or
-//! `rustfmt` (as in `rustfmt::skip`), and no example may define a macro with `macro_rules!`,
-//! whose body is compiled only where it expands. An info string whose first word could read as
-//! Rust (`rs`, `.rs`, `Rust`, `rust,ignore`, a rustdoc word such as `ignore`,
-//! `ignore-<target>` or `edition2021`) is rejected unless it is exactly `rust`, and so is an
-//! unknown marker. The reader accepts only a subset of Markdown on which it and every renderer
-//! agree, so that no code can hide from it: no white space but spaces and newlines; no line
-//! indented past its list item's text or a quote's `>`, nor a list item whose text starts five
-//! columns after its marker; fences of exactly three backticks at the start of a line, with no
-//! backtick in the info string, closed bare at the opener's indentation; no other fence; and no
-//! raw HTML outside code spans.
+//! examples), `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked),
+//! `rustfmt` or `rustfmt_skip`; no example may define a macro with `macro_rules!`, whose body
+//! is compiled only where it expands; and an example must tokenize, so that this scan can read
+//! it. The reader accepts only a subset of Markdown on which it and every renderer agree, so
+//! that no code can hide from it: no white space but spaces and newlines; no line indented past
+//! its list item's text or a quote's `>`, nor a list item whose text starts five columns after
+//! its marker; fences of exactly three backticks at the start of a line, with no backtick in the
+//! info string, closed bare at the opener's indentation; no other fence; and no raw HTML outside
+//! code spans.
 //!
-//! What is not seen: a block labelled with another language, such as `text`, is trusted to hold
-//! no Rust; an excerpt is not compiled on its own, only its file is; the rules for
-//! `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints
-//! (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
+//! What is not seen: an excerpt is not compiled on its own, and its file is compiled only if a
+//! `mod` reaches it; the rules for `crates/kernels` alone do not apply, and the scratch crate
+//! links `std`; the dylint lints (`nami_recursion`, `nami_float_reduction`) do not run on the
+//! scratch crate.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -48,14 +46,8 @@ const FENCE: &str = "```";
 /// The other fence of `CommonMark`, which the style guide does not use.
 const TILDE_FENCE: &str = "~~~";
 
-/// Words of rustdoc's info strings, which rustdoc reads as Rust even alone. The style guide
-/// writes none of them: a block names one of this test's kinds instead. `ignore-<target>` is
-/// matched by its prefix.
-const RUSTDOC_WORDS: [&str; 6] =
-    ["ignore", "no_run", "should_panic", "compile_fail", "test_harness", "standalone_crate"];
-
 /// Words that no attribute of an example may hold ([`forbidden_construct`]).
-const ATTRIBUTE_BANS: [&str; 3] = ["expect", "cfg", "rustfmt"];
+const ATTRIBUTE_BANS: [&str; 4] = ["expect", "cfg", "rustfmt", "rustfmt_skip"];
 
 /// Upper bound on nested quote markers read on one line.
 const QUOTE_DEPTH_MAX: u32 = 16;
@@ -110,8 +102,6 @@ enum Kind<'a> {
     Example,
     /// A copy of the file at this path, relative to the root.
     Excerpt(&'a str),
-    /// A block in another language.
-    Other,
 }
 
 /// One diagnostic from clippy's JSON output, with its primary span.
@@ -162,7 +152,6 @@ fn every_code_block_passes_the_gate() {
         match kind(block) {
             Ok(Kind::Example) => examples.push(block),
             Ok(Kind::Excerpt(path)) => problems.extend(excerpt_problem(&root, block, path)),
-            Ok(Kind::Other) => {}
             Err(problem) => problems.push(problem),
         }
     }
@@ -170,7 +159,7 @@ fn every_code_block_passes_the_gate() {
     assert!(excerpts.count() > 0, "{STYLE_GUIDE} shows real code, so it has an excerpt block");
     assert!(!examples.is_empty(), "{STYLE_GUIDE} has complete examples to compile");
     problems.extend(tidy_problems(&examples));
-    problems.extend(compiler_problems(&root, &examples));
+    problems.extend(compiler_problems(&root, &examples, "guide"));
     assert!(
         problems.is_empty(),
         "code blocks of {STYLE_GUIDE} fail the gate:\n{}",
@@ -196,8 +185,10 @@ fn blocks_are_read_with_their_lines_and_kinds() {
         Block { line: 15, info: "toml".to_owned(), text: "[a]\n".to_owned() },
     ];
     assert_eq!(found, expected);
-    let kinds: Vec<Kind<'_>> = found.iter().map(|block| kind(block).expect("valid")).collect();
-    assert_eq!(kinds, [Kind::Example, Kind::Excerpt("crates/a.rs"), Kind::Other]);
+    let kinds: Vec<Result<Kind<'_>, String>> = found.iter().map(kind).collect();
+    assert_eq!(kinds.first(), Some(&Ok(Kind::Example)));
+    assert_eq!(kinds.get(1), Some(&Ok(Kind::Excerpt("crates/a.rs"))));
+    assert!(kinds.get(2).is_some_and(Result::is_err), "another language is rejected");
 }
 
 // Goal: an info string that hides Rust from the gate, or names an unknown marker, is reported
@@ -235,7 +226,9 @@ fn unknown_info_strings_are_reported() {
         let says = problem.contains("`rust excerpt=<path>`");
         assert!(says, "{info}: says what to write: {problem}");
     }
-    assert_eq!(kind(&block_with_info("text")), Ok(Kind::Other), "other languages are allowed");
+    for other in ["text", "toml", "sh", "&#114;ust"] {
+        assert!(kind(&block_with_info(other)).is_err(), "{other}: no other language");
+    }
 }
 
 // Goal: an excerpt passes only when it equals consecutive whole lines of its file.
@@ -327,6 +320,8 @@ fn forbidden_attributes_are_reported() {
         ("#[cfg_attr(all(), cfg(any()))]\npub fn broken() -> u32 { \"x\" }\n", "cfg"),
         ("#[cfg_attr(all(), rustfmt::skip)]\npub fn  f() {}\n", "rustfmt"),
         ("macro_rules! gated { () => {} }\ngated!();\n", "macro_rules"),
+        ("#[rustfmt_skip]\npub fn  f() {}\n", "rustfmt_skip"),
+        ("fn f( {\n", "tokens"),
     ];
     for (text, name) in forbidden {
         assert_eq!(forbidden_construct(text), Some(name), "{text}");
@@ -340,7 +335,6 @@ fn forbidden_attributes_are_reported() {
         "#[should_panic(expected = \"x\")]\nfn f() {}\n",
         "#[cfg(test)]\nmod tests {}\n",
         "fn f() -> bool { cfg!(test) }\n",
-        "fn f( {\n",
     ];
     for text in allowed {
         assert_eq!(forbidden_construct(text), None, "{text}");
@@ -413,6 +407,7 @@ fn list_and_quote_prose_is_read() {
     assert_eq!(list_marker("2026 was"), None);
     assert!(!holds_raw_html("A `<path>`, a < b and x <= y."), "code spans and comparisons");
 }
+
 /// A clean example with one non-trivial function, so that `tidy_problems` has a function.
 fn counting_block() -> Block {
     let lines = [
@@ -428,6 +423,20 @@ fn counting_block() -> Block {
         "}",
     ];
     Block { text: lines.map(|line| format!("{line}\n")).concat(), ..block_with_info("rust") }
+}
+
+// Goal: the compiler path reports an example's own problems at the style guide's lines, beside
+// the canary's: a line that rustfmt would change and a lint that clippy reports.
+#[test]
+fn compiler_problems_name_the_style_guide_line() {
+    let root = xtask::workspace_root();
+    let mut block = block_with_info("rust");
+    block.text = "/// Documented.\npub fn  spaced() {}\n\npub fn undocumented() {}\n".to_owned();
+    let problems = compiler_problems(&root, &[&block], "planted");
+    let starts = |prefix: &str| problems.iter().any(|problem| problem.starts_with(prefix));
+    assert!(starts("docs/TIGER_STYLE.md:8: not formatted"), "rustfmt's hunk: {problems:?}");
+    assert!(starts("docs/TIGER_STYLE.md:11: warning[missing_docs]"), "clippy: {problems:?}");
+    assert_eq!(problems.len(), 2, "nothing else, and nothing from the canary: {problems:?}");
 }
 
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
@@ -604,6 +613,7 @@ fn list_marker(trimmed: &str) -> Option<(usize, usize)> {
     }
     Some((marker, spaces.max(1)))
 }
+
 /// `line` without the `indent` spaces of its fence. A blank line may be shorter.
 fn dedent(line: &str, indent: usize, number: u32) -> &str {
     if line.trim().is_empty() {
@@ -622,16 +632,14 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
     let language = words.next().unwrap_or_default();
     let markers: Vec<&str> = words.collect();
     let advice = format!(
-        "{STYLE_GUIDE}:{}: code block info string `{}`: write `rust` for a complete example, \
-         `rust {EXCERPT}<path>` for a copy of real code under `{EXCERPT_ROOT}/`, or another \
-         language's name",
+        "{STYLE_GUIDE}:{}: code block info string `{}`: write `rust` for a complete example, or \
+         `rust {EXCERPT}<path>` for a copy of real code under `{EXCERPT_ROOT}/`. No other \
+         language is allowed: the gate would trust its block to hold no Rust. Describe it in \
+         prose, or add the language to this test with a check of its own",
         block.line, block.info
     );
-    if language.is_empty() || (reads_as_rust(language) && language != "rust") {
-        return Err(advice);
-    }
     if language != "rust" {
-        return Ok(Kind::Other);
+        return Err(advice);
     }
     match markers.as_slice() {
         [] => Ok(Kind::Example),
@@ -643,23 +651,6 @@ fn kind(block: &Block) -> Result<Kind<'_>, String> {
     }
 }
 
-/// True if a renderer or rustdoc could read the first word of an info string as Rust: `rs` or
-/// anything containing `rust`, in any case, or a rustdoc word, alone or before a comma.
-fn reads_as_rust(language: &str) -> bool {
-    assert!(!language.is_empty(), "an empty language is reported before this");
-    let lower = language.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(',')
-        .map(|word| word.trim_matches(|mark| matches!(mark, '{' | '}' | '.')))
-        .collect();
-    let is_rustdoc_word = |word: &str| {
-        RUSTDOC_WORDS.contains(&word)
-            || word.starts_with("edition20")
-            || word.starts_with("ignore-")
-    };
-    lower.contains("rust") || words.iter().any(|word| *word == "rs" || is_rustdoc_word(word))
-}
-
 /// The construct that an example may not use, if it uses one, found on tokens without
 /// recursion: in any attribute, inner or outer, at any depth (so inside `cfg_attr` too),
 /// `expect`, which silences a lint and which the expect budget does not count; `cfg`, whose item
@@ -668,7 +659,9 @@ fn reads_as_rust(language: &str) -> bool {
 /// `macro_rules`: a macro's body is compiled only where it expands, and it can build attributes
 /// that this scan does not see. Text that does not tokenize is left to the compiler.
 fn forbidden_construct(text: &str) -> Option<&'static str> {
-    let stream = text.parse::<proc_macro2::TokenStream>().ok()?;
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return Some("tokens");
+    };
     // Each pending stream says whether it is inside an attribute, and whether it is the whole
     // of one, which may be `cfg(test)`.
     let mut pending = vec![(stream, false, false)];
@@ -730,6 +723,7 @@ fn is_cfg_test(attribute: proc_macro2::TokenStream) -> bool {
     };
     trees.len() == 2 && trees.first().is_some_and(is_cfg) && trees.last().is_some_and(is_test)
 }
+
 /// True for the identifier `name`, raw or not.
 fn is_named(ident: &proc_macro2::Ident, name: &str) -> bool {
     let text = ident.to_string();
@@ -742,7 +736,8 @@ fn attribute_problem(block: &Block) -> Option<String> {
     let reason = match name {
         "expect" => "it silences a lint, and the expect budget does not count examples",
         "cfg" => "the compiler drops an item that is configured out unchecked",
-        "rustfmt" => "it exempts the item from formatting",
+        "rustfmt" | "rustfmt_skip" => "it exempts the item from formatting",
+        "tokens" => "its text does not tokenize, so the scan cannot read it",
         _ => "a macro's body is compiled only where it expands, and may build hidden attributes",
     };
     Some(format!(
@@ -750,6 +745,7 @@ fn attribute_problem(block: &Block) -> Option<String> {
         block.line
     ))
 }
+
 /// Why `block` is not a copy of consecutive whole lines of the file at `path`, if it is not.
 fn excerpt_problem(root: &Path, block: &Block, path: &str) -> Option<String> {
     let place = format!("{STYLE_GUIDE}:{}", block.line);
@@ -825,8 +821,9 @@ fn tidy_problems(examples: &[&Block]) -> Vec<String> {
 }
 
 /// Formats and lints the examples in a scratch crate, and returns what fails.
-fn compiler_problems(root: &Path, examples: &[&Block]) -> Vec<String> {
-    let scratch = Scratch(root.join("target").join(format!("style-guide-{}", std::process::id())));
+fn compiler_problems(root: &Path, examples: &[&Block], label: &str) -> Vec<String> {
+    let name = format!("style-guide-{label}-{}", std::process::id());
+    let scratch = Scratch(root.join("target").join(name));
     write_crate(root, &scratch.0, examples);
     let mut problems = format_problems(&scratch.0, examples);
     problems.extend(clippy_problems(&scratch.0, examples));
