@@ -17,7 +17,7 @@ ADR-0000 gave every ADR a status: `Proposed` when an agent wrote it, `Accepted` 
 accepted it. In practice the pull request did that job twice. Policy ADRs merged with status
 `Proposed` after the code owner approved their pull request, and then waited for a second edit
 that set `Accepted`, which mostly never came: on 2026-11-29, 20 of the 38 ADRs on `main` said
-`Proposed`, and ADR-0021 said that only its point 6 was accepted. Agents and reviewers could
+`Proposed`, and a 21st, ADR-0021, said that only its point 6 was accepted. Agents and reviewers could
 not tell which rules bound them, and some ADRs wrote their effect as conditional ("Amends,
 once accepted: ADR-0001").
 
@@ -60,8 +60,9 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
 
 ## Enforcement
 
-- **Tidy, `adr-in-force`** (workspace rule, so `just check` and CI): an ADR whose `- Status:`
-  line is anything but `Superseded by ADR-…` is reported, and the message says to delete it.
+- **Tidy, `adr-in-force`** (workspace rule, so `just check` and CI): every line of an ADR that
+  starts with `- Status:`, in any case and wherever it stands, is reported unless it is
+  `- Status: Superseded by ADR-…`, and the message says to delete it.
 - **Tidy, `adr-status`** (source rule, so the edit hook too): a status line, if there is one,
   is well formed. An ADR no longer needs one.
 - **`cargo xtask adr new`** writes no status line.
@@ -80,7 +81,10 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   can no longer merge an ADR to discuss it later; an ADR that is not decided stays in an open
   pull request.
 - AGENTS.md, the pull request template, the reviewer prompts and the guardrail playbook ask for
-  a policy ADR where they asked for a `Proposed` one.
+  a policy ADR where they asked for a `Proposed` one. AGENTS.md's one-line rules name the
+  amendments that point 4 puts in force where they change a rule it states: ADR-0043's row
+  stencils and named state structs, ADR-0039's exact accumulator, and ADR-0040's `libibverbs`
+  and `fabric` crate.
 - ADR-20261129-0742 point 7 lets ADRs 0034 to 0043 move to `docs/decisions/` once their policy
   part is accepted or split out. Their policy parts are now in force; a move still deletes a
   code-owned file and waits for the code owner.
@@ -92,6 +96,7 @@ is the proposal, and approving, merging or rejecting it is deciding the ADR."
   The ratchet (ADR-0022) holds every case that `main`'s fixtures write down, and the passing
   fixtures of `adr-index`, `adr-number` and `adr-section` carry `- Status: Accepted`. A per-file
   rule that rejected it would fail the required `ratchet` check on those cases.
+- **An indented status line is not read,** such as one in a nested list. Neither rule sees it.
 - **Prose is not parsed.** The bodies of existing ADRs still say "Proposed" or "once accepted"
   in places, and `docs/ARCHITECTURE.md`'s table keeps its own states. Point 4 says how to read
   them.

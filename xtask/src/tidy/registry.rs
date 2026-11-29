@@ -69,8 +69,9 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "No ADR has a status line but `- Status: Superseded by ADR-…`: an ADR on \
                   `main` is in force.",
-        detail: "The pull request is the proposal and the merge is the decision, so `Proposed`, \
-                 `Accepted` and `Deprecated` say nothing that is true of an ADR on `main`.",
+        detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
+                 below it. An indented status line, as in a nested list, and a status named in \
+                 prose are not read.",
         reference: "ADR-20261129-1613",
     },
     Rule {

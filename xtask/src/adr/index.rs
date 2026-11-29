@@ -38,6 +38,10 @@ pub struct Entry {
     /// The text of the `- Status:` line, or empty. The only status is `Superseded by ADR-<id>`
     /// (ADR-20261129-1613).
     pub status: String,
+    /// Every status line of the file, wherever it stands and whatever its case: each line that
+    /// starts with `- status:` in any case, with its number. The rule `adr-in-force` judges
+    /// them all, so that a second status line, or one below the header, is seen too.
+    pub status_lines: Vec<(u32, String)>,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
     /// The ADRs that the `- Amends` lines name.
@@ -109,9 +113,27 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         file: file.to_owned(),
         title,
         status: value_of("Status:").unwrap_or_default().to_owned(),
+        status_lines: status_lines(text),
         summary: value_of("Summary:").map(str::to_owned),
         amends,
     }
+}
+
+/// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
+#[must_use]
+pub fn status_lines(text: &str) -> Vec<(u32, String)> {
+    const PREFIX: &str = "- status:";
+    let is_status = |line: &str| {
+        line.get(..PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
+    };
+    let found: Vec<(u32, String)> = text
+        .lines()
+        .zip(1_u32..)
+        .filter(|(line, _)| is_status(line))
+        .map(|(line, number)| (number, line.to_owned()))
+        .collect();
+    assert!(found.is_sorted(), "the lines are in file order");
+    found
 }
 
 /// The items of an ADR's header: each top-level `- ` line between the title and the first
@@ -172,14 +194,15 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
             .filter(|other| other.id != entry.id && other.amends.contains(&entry.id))
             .map(|other| {
                 let link = format!("[{}]({})", other.id, other.link_from(kind));
-                match other.status.split_whitespace().next() {
-                    Some(word) => format!("{link} ({})", word.to_lowercase()),
-                    None => link,
+                if other.status.starts_with("Superseded by") {
+                    format!("{link} (superseded)")
+                } else {
+                    link
                 }
             })
             .collect();
         let link = format!("[{}]({})", entry.id, entry.file);
-        let successors = entry.status.strip_prefix("Superseded by").unwrap_or(&entry.status);
+        let successors = entry.status.strip_prefix("Superseded by").unwrap_or_default();
         let summary = entry.summary.as_deref().unwrap_or_default();
         lines.push(row(&[&link, &entry.title, successors.trim(), &amenders.join(", "), summary]));
     }
@@ -356,6 +379,22 @@ mod tests {
         assert_eq!(bare.summary, None);
     }
 
+    // Goal: every status line counts, in the header or below it and in any case, with its line
+    // number; an indented one, or one that only mentions a status, does not.
+    #[test]
+    fn status_lines_are_found_anywhere() {
+        let text = "# ADR-0001: T\n\n- Status: Superseded by ADR-0002\n- STATUS: Accepted\n\n\
+                    ## Context\n\n- status: proposed\n  - Status: quoted\n- A status: no\n";
+        let found = super::status_lines(text);
+        let expected = [
+            (3, "- Status: Superseded by ADR-0002"),
+            (4, "- STATUS: Accepted"),
+            (8, "- status: proposed"),
+        ];
+        assert_eq!(found, expected.map(|(number, line)| (number, line.to_owned())));
+        assert_eq!(super::status_lines("- Stat"), Vec::new(), "a short line is no status");
+    }
+
     // Goal: references are read after each prefix, and placeholders are skipped.
     #[test]
     fn references_are_found_in_text() {
@@ -375,6 +414,7 @@ mod tests {
             file: format!("{number:04}-x.md"),
             title: format!("Title {number}"),
             status: status.to_owned(),
+            status_lines: Vec::new(),
             summary: Some(format!("Rule {number} | piped")),
             amends: amends.iter().map(|&amended| AdrId::Legacy(amended)).collect(),
         }
@@ -382,15 +422,16 @@ mod tests {
 
     // Goal: a row links the ADR and shows its title, the successors that its status names, and
     // its summary, with pipes escaped, and names the ADRs of either kind that amend it, a
-    // superseded one marked so. An ADR on `main` is in force, so no other status shows. Each
-    // index lists only its own kind, and links into the other directory.
+    // superseded one marked so. An ADR on `main` is in force, so no other status shows, not even
+    // a stray `Proposed` that `adr-in-force` reports. Each index lists only its own kind, and
+    // links into the other directory.
     #[test]
     fn rows_name_the_amending_adrs() {
         let entries = [
             entry(1, Kind::Policy, "", &[]),
             entry(2, Kind::Policy, "", &[1]),
             entry(3, Kind::Technical, "Superseded by ADR-0004", &[1, 3]),
-            entry(4, Kind::Technical, "", &[]),
+            entry(4, Kind::Technical, "Proposed", &[1]),
         ];
         let text = render(&entries, Kind::Policy);
         assert!(text.starts_with("# Architecture decision records: policy\n"), "{text}");
@@ -399,7 +440,8 @@ mod tests {
         assert!(
             text.contains(
                 "| [0001](0001-x.md) | Title 1 |  | [0002](0002-x.md), \
-                 [0003](../decisions/0003-x.md) (superseded) | Rule 1 \\| piped |\n"
+                 [0003](../decisions/0003-x.md) (superseded), [0004](../decisions/0004-x.md) \
+                 | Rule 1 \\| piped |\n"
             ),
             "{text}"
         );

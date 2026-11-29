@@ -536,10 +536,10 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
-                .chain(["adr-in-force", "adr-kind", "adr-index-doc"])
+                .chain(["adr-kind", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-index", "adr-number"])
                 .chain(["adr-section"; 6])
-                .chain(["adr-summary", "adr-index-doc", "adr-id"])
+                .chain(["adr-summary", "adr-in-force", "adr-index-doc", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
                 .chain(["adr-reference", "expect-budget"])
@@ -655,6 +655,7 @@ mod tests {
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
         let broken = check_with_policy(tree.root(), policy.root()).unwrap();
         let expected = [
+            "adr-in-force",
             "adr-index",
             "adr-number",
             "adr-section",
