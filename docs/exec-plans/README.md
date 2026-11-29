@@ -148,7 +148,7 @@ A task's own PR sets its `passes` from `false` to `true`, in the same PR as the 
 - **Its own task only.** The PR's branch is `task/<id>` in this repository, and `<id>` is the only task whose `passes` the change sets. In a PR, the branch comes from the event; in the merge queue, GitHub is asked for the PR's head, and only when the entry sets `passes`. Each queue entry is judged on its own squashed commit.
 - **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review guards a weakened test, and the advisory mutation testing is evidence for it. A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
 - **The task existed before.** A task that is new in the change starts with `passes` false.
-- **Never back to `false`.** No change sets a passing task's `passes` back to `false`, from any branch. The maintainer reopens a task in a PR merged with the admin bypass.
+- **Never back to `false`.** No change sets a passing task's `passes` back to `false`, removes it or renames it, from any branch. The maintainer reopens or removes a done task in a PR merged with the admin bypass. Moving a plan from `active/` to `completed/` keeps its tasks, and passes.
 
 `check-pr` also warns, without failing, when a change drops a dependency on a task that does not pass: a later flip is judged on the new plan.
 
