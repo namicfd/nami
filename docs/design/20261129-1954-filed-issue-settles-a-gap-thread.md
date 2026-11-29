@@ -3,7 +3,8 @@
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed, and whose
-  comments the review reads)
+  comments the review reads), ADR-0021 (point 2: the CI review reads follow-up issues' facts
+  through its own filter, not through `cargo xtask issue show`)
 - Summary: A thread settles when a code owner, verified by the workflow, gives the
   confirmation or decision it asks for on the PR, or when it is about a gap that
   AGENTS.md ("Be pragmatic") allows and the PR lists the gap's fix as an open issue by
@@ -63,9 +64,10 @@ paid review:
    title cut to one line of 120 characters, of an issue by `nami-agent[bot]` or a code owner. Any
    other number gets fixed words saying it is not described, without its author's login. No
    issue's body or comments are ever written. The job reads with the workflow's own token, which
-   gains `issues: read` (ADR-0023, rule 2). This is the CI's own read, under the trust rule of
-   `cargo xtask issue show` (ADR-0021, point 2); agents still read issues only through that
-   command.
+   gains `issues: read` (ADR-0023, rule 2). This amends ADR-0021, point 2, which has agents
+   read issues only through `cargo xtask issue show`: the CI review is a second reader, with the
+   same trust rule and a narrower output, since it writes no body and no comment. Agents in
+   sessions still read issues only through that command.
 5. **A follow-up issue that cannot be read fails closed for its thread, not for the review.**
    Its error goes to the job's log, and `issues.md` says it was not found, so a thread that cites
    it stays open. A wrong number in a description is the author's mistake, not an outage, and it
