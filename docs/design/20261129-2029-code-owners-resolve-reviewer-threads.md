@@ -75,6 +75,10 @@ overrule it at the review of this ADR.
   Take a renamed or deleted owner out of CODEOWNERS at once.
 - A code owner who resolves a thread takes on the finding. The reviewer app does not check it
   again.
+- **Known gap: the owner as the last pusher.** "Approve the last push" (ADR-20261129-0635) also
+  refuses the approval of a code owner who pushed the head of someone else's pull request.
+  Point 2 covers only the author, so that owner's resolution still counts. Agents push their
+  own branches, so this needs an owner to push to an agent's PR and then resolve its findings.
 - **Known gap:** `ratchet-review.yml` does not count a code owner's thread resolution as an
   event that can change the gate, so that resolution starts no `ratchet` run. Until it does,
   re-run the latest `guardrails` run for the head (ADR-0023); #142 tracks the fix.
