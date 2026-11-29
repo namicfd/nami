@@ -224,7 +224,8 @@ fn owner_and_stranger_threads() -> Vec<OpenThread> {
 
 // Goal: ADR-20261129-2029, through the commands: `post` leaves the thread that a code owner of
 // `main` resolved as it is, and opens again only the stranger's; `context` shows the model only
-// the stranger's. On a pull request that the code owner opened, `post` opens both again.
+// the stranger's. On a pull request that the code owner opened, `post` opens both again and
+// `context` shows both.
 #[test]
 fn the_commands_leave_a_code_owner_s_resolution_standing() {
     let posted = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
@@ -240,9 +241,14 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
     let shown = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
     let _ = execute(&crate::workspace_root(), &shown, &shown, REVIEWER, &arguments).unwrap();
     let threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
-    std::fs::remove_dir_all(&out).unwrap();
     assert!(threads.contains("## Thread `T2`"), "{threads}");
     assert!(!threads.contains("`T1`"), "{threads}");
+    let own_shown = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
+    let _ =
+        execute(&crate::workspace_root(), &own_shown, &own_shown, REVIEWER, &arguments).unwrap();
+    let own_threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
+    std::fs::remove_dir_all(&out).unwrap();
+    assert!(own_threads.contains("## Thread `T1`"), "on the owner's own PR: {own_threads}");
     let own = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
     let refused = post(&own, &answer(""));
     assert!(refused.starts_with("COMMENT on #1"), "{refused}");

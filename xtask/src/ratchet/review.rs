@@ -269,11 +269,15 @@ struct Resolvers<'a> {
 /// other bot included, may not.
 fn may_resolve(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
     assert!(resolvers.reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
-    assert!(!by.login.is_empty(), "GitHub names every account it reports");
-    let author = resolvers.author.map(|author| author.login.to_ascii_lowercase());
-    let is_author = author.is_none_or(|author| author == by.login.to_ascii_lowercase());
-    let owner = !by.bot && resolvers.owners.is_owner(&by.login) && !is_author;
-    by.is_app(resolvers.reviewer) || owner
+    assert!(resolvers.reviewer != AUTHOR_APP, "the agents' app is never the reviewer");
+    let owner = !by.bot && resolvers.owners.is_owner(&by.login);
+    by.is_app(resolvers.reviewer) || (owner && !may_be_author(by, resolvers))
+}
+
+/// True if `by` may have opened the pull request: its author, matched without regard to case
+/// as GitHub matches logins, or anyone when the author could not be read.
+fn may_be_author(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
+    resolvers.author.is_none_or(|author| author.login.eq_ignore_ascii_case(&by.login))
 }
 
 /// What is wrong with the threads that the reviewer opened: one that is open, or that someone
@@ -294,11 +298,20 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
                  finding is wrong, and have the reviewer resolve it (ADR-0008)",
                 thread.path
             ));
+        } else if let Some(by) = thread.resolved_by.as_ref().filter(|by| {
+            let known = resolvers.author.is_some() && may_be_author(by, resolvers);
+            known && !by.bot && resolvers.owners.is_owner(&by.login)
+        }) {
+            problems.push(format!(
+                "a review thread on {} was resolved by {by}, a code owner who opened this pull \
+                 request; an owner's resolution does not count on their own pull request, as \
+                 their approval would not (ADR-20261129-2029)",
+                thread.path
+            ));
         } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, resolvers)) {
             problems.push(format!(
                 "a review thread on {} was resolved by {}, not by {reviewer} or a code owner; \
-                 only they resolve the reviewer's threads for the ratchet, and a code owner not \
-                 on a pull request they opened (ADR-20261129-2029)",
+                 only they resolve the reviewer's threads for the ratchet (ADR-20261129-2029)",
                 thread.path,
                 resolver.unwrap_or_else(|| "a deleted account".to_owned())
             ));
@@ -885,8 +898,38 @@ mod tests {
                 Fixed { author, ..fixed(vec![review(reviewer(), "b", "COMMENTED")], threads) };
             let found = messages(&own);
             assert_eq!(found.len(), 1, "an owner does not settle their own PR's thread: {found:?}");
-            assert!(found[0].contains("was resolved by Owner, not by"), "{found:?}");
+            assert!(found[0].contains("by Owner, a code owner who opened this"), "{found:?}");
         }
+    }
+
+    /// [`Fixed`], but the pull request cannot be read.
+    struct NoPull(Fixed);
+
+    impl Reviews for NoPull {
+        fn pull(&self, _pull: u32) -> Result<Pull, String> {
+            Err("GitHub is down".to_owned())
+        }
+        fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
+            self.0.reviews(pull)
+        }
+        fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
+            self.0.threads(pull, after)
+        }
+        fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
+            self.0.dismissed(pull)
+        }
+    }
+
+    // Goal: when the pull request cannot be read, its author is not known, so no code owner's
+    // resolution counts: the step fails, and the owner's thread is still a finding.
+    #[test]
+    fn an_unknown_author_settles_no_owner_s_thread() {
+        let threads = vec![thread(Some(Actor::user("owner")))];
+        let unread = NoPull(fixed(vec![review(reviewer(), "b", "COMMENTED")], threads));
+        let verdict = gate(&unread, "b", REVIEWER_APP);
+        assert!(verdict.failed.join("; ").contains("GitHub is down"), "{:?}", verdict.failed);
+        assert_eq!(verdict.findings.len(), 1, "{verdict:?}");
+        assert!(verdict.findings[0].message.contains("resolved by owner, not by"), "{verdict:?}");
     }
 
     // Goal: the gate shows an approval, which an edit to existing rule code needs, only when the

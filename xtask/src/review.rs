@@ -442,7 +442,6 @@ fn post(
 /// comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner, and an
 /// app (a login with `[bot]`) is never one.
 fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenThread> {
-    assert!(!author.is_empty(), "a pull request has an author");
     for thread in &threads {
         let consistent = thread.resolver.is_none() || thread.resolved_by_other;
         assert!(consistent, "only a thread that someone else resolved names its resolver");
