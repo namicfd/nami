@@ -157,6 +157,8 @@ fn a_thread_resolved_by_a_code_owner_is_settled() {
         .map(|found| found.id)
         .collect();
     assert_eq!(kept, ["agent", "app", "stranger", "deleted", "open"]);
+    let unknown = unsettled(threads.clone(), &owners(), "");
+    assert_eq!(unknown.len(), 7, "an empty author could be anyone, so no owner settles a thread");
     let own = unsettled(threads, &owners(), "OWNER");
     assert_eq!(own.len(), 7, "an owner does not settle their own pull request's threads");
     let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];

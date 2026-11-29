@@ -1,9 +1,8 @@
 # ADR-20261129-2029: A code owner may resolve the reviewer app's threads
 
 - Date: 2026-11-29
-- Deciders: maintainer; point 2 and the accepted gap of the last pusher were proposed by the
-  supervisor (the maintainer's chief-of-staff session), and the maintainer confirms them on
-  this ADR's pull request
+- Deciders: maintainer (point 2 and the accepted gap of the last pusher proposed by the
+  supervisor)
 - Amends: ADR-0022 (the review gate: "every review thread that the app opened is resolved, and
   resolved by that app"), ADR-20261129-0635 (point 4: "Only the reviewer resolves its threads")
 - Summary: A thread of the reviewer app counts as resolved when the app resolved it, or a code
@@ -66,10 +65,10 @@ pull request.
 ## Consequences
 
 - This loosens a safeguard slightly. The safety argument: a code owner's resolution grants no
-  more than the owner's approval, which already merges protected paths and settles what the
-  ratchet cannot prove, except when the owner pushed the head of someone else's pull request
-  (the accepted gap below). Point 2 keeps it true on the owner's own pull request, where GitHub
-  refuses their approval. Agents never act with a human's credentials
+  more than their approval would, except when they pushed the head of someone else's pull
+  request (the accepted gap below). That approval already merges protected paths and settles
+  what the ratchet cannot prove. Point 2 keeps the argument true on the owner's own pull
+  request, where GitHub refuses their approval. Agents never act with a human's credentials
   (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
   owner. Its own resolution, as `nami-agent[bot]`, still fails. A PR cannot add an owner,
   because the owners are read from the base, by the base's binary: `ratchet` builds the base's

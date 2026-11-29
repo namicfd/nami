@@ -442,16 +442,21 @@ fn post(
 /// comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner, and an
 /// app (a login with `[bot]`) is never one.
 fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenThread> {
-    threads
+    // An author that GitHub left empty could be anyone, so no owner's resolution counts then.
+    let may_be_author = |login: &str| author.is_empty() || login.eq_ignore_ascii_case(author);
+    let count = threads.len();
+    let kept: Vec<OpenThread> = threads
         .into_iter()
         .filter(|thread| {
             let settled = thread
                 .resolver
                 .as_deref()
-                .is_some_and(|login| trust.is_owner(login) && !login.eq_ignore_ascii_case(author));
+                .is_some_and(|login| trust.is_owner(login) && !may_be_author(login));
             !(thread.resolved_by_other && settled)
         })
-        .collect()
+        .collect();
+    assert!(!author.is_empty() || kept.len() == count, "without an author, every thread stays");
+    kept
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
