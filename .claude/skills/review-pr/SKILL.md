@@ -9,7 +9,7 @@ Usage: `/review-pr <number>`.
 
 This review is the AI half of ADR-0008, run locally. It never approves, merges or pushes. Only the PR's author fixes things, and only a human approves protected paths.
 
-- **The CI review comes first.** After `ci` passes, `.github/workflows/review.yml` runs the same two reviewers in CI and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill when that review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so the PR then also needs the code owner's approval.
+- **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking; it runs on the subscription, not on API money. Then the author marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers once in CI and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing.
 
 - **Fresh session.** Run it in a session that did not write the change. A reviewer that shares the author's context tends to agree with it.
 - **Blocking findings** become inline review threads. The `main` ruleset requires every conversation to be resolved before merge, so they block the merge queue until they are fixed.
@@ -32,7 +32,7 @@ git fetch --quiet origin "pull/<n>/head:refs/nami/review/<n>"
 git worktree add --detach "$TMPDIR/nami-review-<n>" "refs/nami/review/<n>"
 ```
 
-- If the PR is a draft, stop. Drafts are not reviewed.
+- Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
 
 ## 3. Run both reviewers in parallel
