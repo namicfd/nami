@@ -1,6 +1,5 @@
 # ADR-20261129-0742: Policy ADRs and technical ADRs
 
-- Status: Proposed
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-0000 (points 1, 5 and 6: where an ADR lives, who accepts it, the index),

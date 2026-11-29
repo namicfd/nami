@@ -1,6 +1,5 @@
 # ADR-0034: Purpose, users and success criteria
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0001 (pinned Athena++ and AthenaK added to its list of tools)

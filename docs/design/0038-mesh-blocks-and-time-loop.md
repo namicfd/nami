@@ -1,6 +1,5 @@
 # ADR-0038: Mesh, blocks and the time loop
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Summary: Blocks of one size in a linear Morton-key octree. Fixed-capacity pools from a memory

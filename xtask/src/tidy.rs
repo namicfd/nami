@@ -454,8 +454,8 @@ mod tests {
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
-        // A technical ADR that passes the per-file rules but amends a policy ADR, and a stale
-        // technical index that lists it.
+        // A technical ADR that passes the per-file rules but amends a policy ADR and has a
+        // status that no ADR on `main` has, and a stale technical index that lists it.
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
         let technical = format!(
@@ -536,7 +536,7 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
-                .chain(["adr-kind", "adr-index-doc"])
+                .chain(["adr-in-force", "adr-kind", "adr-index-doc"])
                 .chain(["adr-index", "adr-number"])
                 .chain(["adr-section"; 6])
                 .chain(["adr-summary", "adr-index-doc", "adr-id"])
@@ -582,10 +582,8 @@ mod tests {
         let adr_sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                             ## Alternatives considered\n## Evidence\n";
         for entry in crate::adr::index::entries(&crate::workspace_root()).unwrap() {
-            let text = format!(
-                "# ADR-{}: A decision\n\n- Status: Accepted\n- Summary: A rule.\n\n{adr_sections}",
-                entry.id
-            );
+            let text =
+                format!("# ADR-{}: A decision\n\n- Summary: A rule.\n\n{adr_sections}", entry.id);
             scratch.write(&entry.path().to_string_lossy(), &text);
         }
         let entries = crate::adr::index::entries(scratch.root()).unwrap();

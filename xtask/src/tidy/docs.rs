@@ -18,7 +18,10 @@ const ADR_SECTIONS: [&str; 6] = [
     "## Evidence",
 ];
 
-/// Valid beginnings of an ADR status line (ADR-0000).
+/// Well-formed beginnings of an ADR status line (ADR-0000). An ADR needs none: one on `main` is
+/// in force, and the workspace rule `adr-in-force` allows only `Superseded by` in the tree
+/// (ADR-20261129-1613). The other forms stay well-formed here so that this per-file rule judges
+/// the form alone.
 const ADR_STATUSES: [&str; 4] = [
     "- Status: Proposed",
     "- Status: Accepted",
@@ -41,7 +44,8 @@ pub fn adr_index(root: &Path, relative: &Path) -> io::Result<String> {
     }
 }
 
-/// Checks one ADR: it is indexed, has a valid status and has every section (ADR-0000).
+/// Checks one ADR: it is indexed, any status line it has is well formed, and it has every
+/// section (ADR-0000, ADR-20261129-1613).
 pub fn check_adr(relative: &Path, text: &str, index: &str) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
@@ -51,11 +55,13 @@ pub fn check_adr(relative: &Path, text: &str, index: &str) -> Vec<Violation> {
                        index --write`, which generates the index (ADR-0000, ADR-20261128-1856)";
         violations.push(Violation::new(relative, 0, "adr-index", message));
     }
-    let has_status =
-        text.lines().any(|line| ADR_STATUSES.iter().any(|status| line.starts_with(status)));
-    if !has_status {
-        let message = "ADR has no valid status line; use `- Status: Proposed`, `Accepted`, \
-                       `Superseded by ADR-NNNN` or `Deprecated` (ADR-0000)";
+    let is_malformed = |line: &&str| {
+        line.starts_with("- Status:") && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
+    };
+    if text.lines().any(|line| is_malformed(&line)) {
+        let message = "ADR has a malformed status line; delete it, because an ADR on `main` is \
+                       in force, or write `- Status: Superseded by ADR-<id>` once a later ADR \
+                       supersedes it (ADR-0000, ADR-20261129-1613)";
         violations.push(Violation::new(relative, 0, "adr-status", message));
     }
     for section in ADR_SECTIONS.iter().filter(|section| !text.lines().any(|line| line == **section))
@@ -223,15 +229,18 @@ mod tests {
         assert!(read("docs/decisions/0035-x.md").is_err(), "an unreadable index is an error");
     }
 
-    // Goal: an ADR must be indexed, have a status and have every section.
+    // Goal: an ADR must be indexed and have every section, and a status line, which it needs
+    // no longer, must be well formed.
     #[test]
     fn adr_rules_fire() {
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
-        let good = format!("# ADR-0001: x\n\n- Status: Accepted\n\n{sections}");
+        let good = format!("# ADR-0001: x\n\n- Date: 2026-11-29\n\n{sections}");
         let index = "| [0001](0001-x.md) |";
         let path = Path::new("docs/design/0001-x.md");
         assert_eq!(rules(&check_adr(path, &good, index)), Vec::<&str>::new());
+        let superseded = good.replace("- Date:", "- Status: Superseded by ADR-0002\n- Date:");
+        assert_eq!(rules(&check_adr(path, &superseded, index)), Vec::<&str>::new());
         let bad = "# ADR-0002: y\n\n- Status: Maybe\n## Context\n";
         let violations = check_adr(Path::new("docs/design/0002-y.md"), bad, index);
         assert_eq!(rules(&violations)[..2], ["adr-index", "adr-status"]);

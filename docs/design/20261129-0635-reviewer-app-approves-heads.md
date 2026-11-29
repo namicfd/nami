@@ -1,6 +1,5 @@
 # ADR-20261129-0635: The reviewer app's approval of the head stands in for a human's
 
-- Status: Proposed
 - Date: 2026-11-29
 - Deciders: maintainer
 - Amends: ADR-0008 ("Everything else merges automatically", the AI review), ADR-0017 (point 8,

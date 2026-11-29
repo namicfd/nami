@@ -1,6 +1,5 @@
 # ADR-0036: Numerical methods
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Summary: Standard methods with Athena++'s menu as the yardstick. Positivity from named, counted

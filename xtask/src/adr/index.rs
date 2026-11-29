@@ -1,11 +1,13 @@
 //! `docs/design/README.md` and `docs/decisions/README.md`: the indexes of the policy and the
 //! technical ADRs, generated from their files (ADR-20261128-1856, ADR-20261129-0742).
 //!
-//! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, its
-//! `- Status:` line, its `- Summary:` line, and, from every other ADR's `- Amends` line, the
-//! ADRs that amend it, of either kind. Two pull requests that add an ADR each then change no
-//! common line, and an amendment needs no edit of the ADR it amends. The rule `adr-index-doc`
-//! fails when a committed index differs from what [`render`] generates, so it cannot drift.
+//! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, the ADRs
+//! that its `- Status: Superseded by` line names, its `- Summary:` line, and, from every other
+//! ADR's `- Amends` line, the ADRs that amend it, of either kind. An ADR on `main` is in force,
+//! so no other status is shown (ADR-20261129-1613). Two pull requests that add an ADR each then
+//! change no common line, and an amendment needs no edit of the ADR it amends. The rule
+//! `adr-index-doc` fails when a committed index differs from what [`render`] generates, so it
+//! cannot drift.
 
 use super::Kind;
 use super::id::{AdrId, Reference};
@@ -33,7 +35,8 @@ pub struct Entry {
     pub file: String,
     /// The title after `# ADR-<id>: `, or the whole first heading if it has another form.
     pub title: String,
-    /// The text of the `- Status:` line, or empty.
+    /// The text of the `- Status:` line, or empty. The only status is `Superseded by ADR-<id>`
+    /// (ADR-20261129-1613).
     pub status: String,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
@@ -161,7 +164,7 @@ pub fn references(text: &str) -> Vec<Reference> {
 #[must_use]
 pub fn render(entries: &[Entry], kind: Kind) -> String {
     let mut lines = header(kind);
-    lines.push(row(&["ADR", "Title", "Status", "Amended by", "Summary"]));
+    lines.push(row(&["ADR", "Title", "Superseded by", "Amended by", "Summary"]));
     lines.push(row(&["---"; 5]));
     for entry in entries.iter().filter(|entry| entry.kind == kind) {
         let amenders: Vec<String> = entries
@@ -170,14 +173,15 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
             .map(|other| {
                 let link = format!("[{}]({})", other.id, other.link_from(kind));
                 match other.status.split_whitespace().next() {
-                    Some(word) if word != "Accepted" => format!("{link} ({})", word.to_lowercase()),
-                    _ => link,
+                    Some(word) => format!("{link} ({})", word.to_lowercase()),
+                    None => link,
                 }
             })
             .collect();
         let link = format!("[{}]({})", entry.id, entry.file);
+        let successors = entry.status.strip_prefix("Superseded by").unwrap_or(&entry.status);
         let summary = entry.summary.as_deref().unwrap_or_default();
-        lines.push(row(&[&link, &entry.title, &entry.status, &amenders.join(", "), summary]));
+        lines.push(row(&[&link, &entry.title, successors.trim(), &amenders.join(", "), summary]));
     }
     lines.push(String::new());
     lines.push(
@@ -217,18 +221,21 @@ fn header(kind: Kind) -> Vec<String> {
         String::new(),
         scope.to_owned(),
         String::new(),
-        "The process is defined in ADR-0000, amended by ADR-20261128-1856 and ADR-20261129-0742. \
-         Accepted ADRs are not edited; a new ADR supersedes them. The exceptions are the status \
-         line, links, and a mechanical change that is applied to every ADR and recorded in the \
-         ADR that makes it (ADR-0015, ADR-20261128-1856). Agents may propose ADRs."
+        "The process is defined in ADR-0000, amended by ADR-20261128-1856, ADR-20261129-0742 and \
+         ADR-20261129-1613. Every ADR on `main` is in force: its pull request was the proposal, \
+         and the merge was the decision. An ADR on `main` is not edited; a new ADR amends or \
+         supersedes it. The exceptions are a `- Status: Superseded by ADR-…` line, links, and a \
+         mechanical change that is applied to every ADR and recorded in the ADR that makes it \
+         (ADR-0015, ADR-20261128-1856, ADR-20261129-1613)."
             .to_owned(),
         String::new(),
         "**A new ADR** starts with `cargo xtask adr new --policy <slug>` or `cargo xtask adr new \
          --technical <slug>`. Its ID is the UTC minute it was started, `ADR-YYYYMMDD-HHMM`, and \
          its file is `YYYYMMDD-HHMM-<slug>.md`. ADRs 0000 to 0043 keep their numbers. Each row \
-         below comes from one ADR: its title, its `- Status:` line and its `- Summary:` line. An \
-         ADR that changes another says so in a `- Amends: ADR-…` line, which fills the other's \
-         Amended by column. After changing any of these, run `cargo xtask adr index --write`."
+         below comes from one ADR: its title, its `- Summary:` line, and the successors that its \
+         `- Status: Superseded by ADR-…` line names, if it has one. An ADR that changes another \
+         says so in a `- Amends: ADR-…` line, which fills the other's Amended by column. After \
+         changing any of these, run `cargo xtask adr index --write`."
             .to_owned(),
         String::new(),
     ]
@@ -373,23 +380,26 @@ mod tests {
         }
     }
 
-    // Goal: a row links the ADR and shows its title, status and summary, with pipes escaped, and
-    // names the ADRs of either kind that amend it, marked with their status unless they are
-    // accepted. Each index lists only its own kind, and links into the other directory.
+    // Goal: a row links the ADR and shows its title, the successors that its status names, and
+    // its summary, with pipes escaped, and names the ADRs of either kind that amend it, a
+    // superseded one marked so. An ADR on `main` is in force, so no other status shows. Each
+    // index lists only its own kind, and links into the other directory.
     #[test]
     fn rows_name_the_amending_adrs() {
         let entries = [
-            entry(1, Kind::Policy, "Accepted", &[]),
-            entry(2, Kind::Policy, "Accepted (2026-11-28)", &[1]),
-            entry(3, Kind::Technical, "Proposed (point 6 Accepted)", &[1, 3]),
+            entry(1, Kind::Policy, "", &[]),
+            entry(2, Kind::Policy, "", &[1]),
+            entry(3, Kind::Technical, "Superseded by ADR-0004", &[1, 3]),
+            entry(4, Kind::Technical, "", &[]),
         ];
         let text = render(&entries, Kind::Policy);
         assert!(text.starts_with("# Architecture decision records: policy\n"), "{text}");
-        assert!(text.contains("| ADR | Title | Status | Amended by | Summary |\n"), "{text}");
+        let head = "| ADR | Title | Superseded by | Amended by | Summary |\n";
+        assert!(text.contains(head), "{text}");
         assert!(
             text.contains(
-                "| [0001](0001-x.md) | Title 1 | Accepted | [0002](0002-x.md), \
-                 [0003](../decisions/0003-x.md) (proposed) | Rule 1 \\| piped |\n"
+                "| [0001](0001-x.md) | Title 1 |  | [0002](0002-x.md), \
+                 [0003](../decisions/0003-x.md) (superseded) | Rule 1 \\| piped |\n"
             ),
             "{text}"
         );
@@ -397,8 +407,9 @@ mod tests {
         assert!(text.ends_with("readiness-notes/).\n"), "{text}");
         let technical = render(&entries, Kind::Technical);
         assert!(technical.starts_with("# Architecture decision records: technical\n"));
-        let row = "| [0003](0003-x.md) | Title 3 | Proposed (point 6 Accepted) |  |";
+        let row = "| [0003](0003-x.md) | Title 3 | ADR-0004 |  |";
         assert!(technical.contains(row), "{technical}");
+        assert!(technical.contains("| [0004](0004-x.md) | Title 4 |  |  |"), "{technical}");
         assert!(!technical.contains("| [0001]"), "{technical}");
     }
 }

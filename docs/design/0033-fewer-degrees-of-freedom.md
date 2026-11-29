@@ -1,6 +1,5 @@
 # ADR-0033: Fewer degrees of freedom: one strict lint level, nightly rustfmt, and tests that agents cannot quietly weaken
 
-- Status: Proposed
 - Date: 2026-11-28
 - Deciders: maintainer
 - Amends: ADR-0006, ADR-0008, ADR-0013, ADR-0019

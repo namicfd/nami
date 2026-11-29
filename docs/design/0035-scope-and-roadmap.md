@@ -1,6 +1,5 @@
 # ADR-0035: Scope and roadmap
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Summary: One block-based, coordinate-aware data model from M0. Compile-time extension points.

@@ -1,6 +1,5 @@
 # ADR-0017: CI sets `passes` through the bot's PR
 
-- Status: Accepted (2026-11-28, by the maintainer)
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends: ADR-0011 (point 2, "Only CI may set `passes`")

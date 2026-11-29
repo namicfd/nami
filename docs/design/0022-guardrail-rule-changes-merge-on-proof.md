@@ -1,6 +1,5 @@
 # ADR-0022: Guardrail rule changes merge on proof
 
-- Status: Proposed
 - Date: 2026-11-27
 - Deciders: maintainer
 - Amends: ADR-0008, ADR-0009 (the ratchet job in the merge queue, point 5), ADR-0015, ADR-0020

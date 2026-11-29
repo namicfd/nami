@@ -1,6 +1,5 @@
 # ADR-0039: Parallelism and communication
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends, once accepted: ADR-0005 point 4 (conservation totals across blocks and ranks use an

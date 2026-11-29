@@ -1,6 +1,5 @@
 # ADR-0037: Extension points and how a run is composed
 
-- Status: Proposed
 - Date: 2026-11-26
 - Deciders: maintainer
 - Summary: A run is a combination compiled in a problem crate; runtime configuration sets

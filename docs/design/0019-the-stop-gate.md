@@ -1,6 +1,5 @@
 # ADR-0019: The stop hook is a gate, and sessions start with working tools
 
-- Status: Proposed
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0006, ADR-0015

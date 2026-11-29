@@ -1,6 +1,5 @@
 # ADR-0015: Unprefixed crate names, "references", and protected paths gated at review
 
-- Status: Accepted
 - Date: 2026-11-25
 - Deciders: maintainer
 - Amends: ADR-0007, ADR-0008, ADR-0010
