@@ -1,4 +1,4 @@
-error: `_written` binds a value of the `#[must_use]` type `std::result::Result<(), std::io::Error>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_written` binds a value of the `#[must_use]` type `std::result::Result<(), std::io::Error>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:45:5
    |
 LL |     let _written = buffer.write_all(b"payload");
@@ -6,67 +6,67 @@ LL |     let _written = buffer.write_all(b"payload");
    |
    = note: `#[deny(nami_underscore_must_use)]` on by default
 
-error: `_result` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_result` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:46:5
    |
 LL |     let _result = fallible();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_mutable` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_mutable` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:47:5
    |
 LL |     let mut _mutable = fallible();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_typed` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_typed` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:48:5
    |
 LL |     let _typed: Result<u32, String> = fallible();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `__double` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `__double` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:49:5
    |
 LL |     let __double = fallible();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_pair` binds a value of the `#[must_use]` type `(std::result::Result<u32, std::string::String>, i32)` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_pair` binds a value of the `#[must_use]` type `(std::result::Result<u32, std::string::String>, i32)` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:50:5
    |
 LL |     let _pair = (fallible(), 1);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_token` binds a value of the `#[must_use]` type `Token` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_token` binds a value of the `#[must_use]` type `Token` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:51:5
    |
 LL |     let _token = Token;
    |     ^^^^^^^^^^^^^^^^^^^
 
-error: `_count` binds the result of a `#[must_use]` call, of type `u32`, to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_count` binds the result of a `#[must_use]` call, of type `u32`, to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:52:5
    |
 LL |     let _count = counted();
    |     ^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_flushed` binds the result of a `#[must_use]` call, of type `bool`, to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_flushed` binds the result of a `#[must_use]` call, of type `bool`, to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:53:5
    |
 LL |     let _flushed = sink.flushed();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_array` binds a value of the `#[must_use]` type `[std::result::Result<u32, std::string::String>; 1]` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_array` binds a value of the `#[must_use]` type `[std::result::Result<u32, std::string::String>; 1]` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:54:5
    |
 LL |     let _array = [fallible()];
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_formatted` binds a value of the `#[must_use]` type `std::result::Result<(), std::io::Error>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_formatted` binds a value of the `#[must_use]` type `std::result::Result<(), std::io::Error>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:55:5
    |
 LL |     let _formatted = write!(buffer, "{}", 5);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error: `_bound` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: read it, propagate it with `?`, `match` on it, or pass it on (TIGER_STYLE.md, Errors)
+error: `_bound` binds a value of the `#[must_use]` type `std::result::Result<u32, std::string::String>` to a name that marks it unused; give it a plain name and handle it: propagate it with `?`, `match` on it, or return it (TIGER_STYLE.md, Errors)
   --> $DIR/underscore_must_use.rs:39:9
    |
 LL |         let _bound = fallible();

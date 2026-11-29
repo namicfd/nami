@@ -19,6 +19,8 @@
 //!   `_result: Result<(), Error>`, is not seen.
 //! - A value dropped explicitly is not seen: `let result = fallible(); drop(result);` and
 //!   `drop(fallible())` hand the value to `drop`, so no check reports the error left unread.
+//! - A read that discards the value is not seen: `if fallible().is_ok() {}` reads the
+//!   `Result` and throws the answer away, and no check reports it.
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_must_use_func_call;
@@ -55,7 +57,7 @@ pub fn check_local(cx: &LateContext<'_>, lint: &'static Lint, local: &LetStmt<'_
         local.span,
         format!(
             "`{name}` binds {value} to a name that marks it unused; give it a plain name and \
-             handle it: read it, propagate it with `?`, `match` on it, or pass it on \
+             handle it: propagate it with `?`, `match` on it, or return it \
              (TIGER_STYLE.md, Errors)"
         ),
     );

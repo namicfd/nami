@@ -81,15 +81,16 @@ dylint_linting::declare_lint! {
     /// method, also in a `let` that a macro writes. Test code is not exempt. Not seen: a
     /// pattern of several bindings (`let (_a, _b) = ...`), a borrow of a temporary
     /// (`let _borrowed = &fallible();`), a binding outside a `let`, such as a match arm
-    /// `Err(_error) => {}`, and a value handed to `drop` (`let result = fallible();
-    /// drop(result);`, `drop(fallible())`), which no check reports.
+    /// `Err(_error) => {}`, a value handed to `drop` (`let result = fallible();
+    /// drop(result);`, `drop(fallible())`), and a read that discards the value
+    /// (`if fallible().is_ok() {}`); no check reports these.
     ///
     /// ### Why is this bad?
     ///
     /// A leading underscore marks a binding as unused, so the value goes unread, as with
     /// `let _ = ...`, which clippy reports, and an error goes unhandled (TIGER_STYLE.md,
-    /// Errors). Give it a plain name and handle it: read it, propagate it with `?`, `match` on
-    /// it, or pass it on. A later read of the `_name` is not this lint's concern: clippy's
+    /// Errors). Give it a plain name and handle it: propagate it with `?`, `match` on it, or
+    /// return it. A later read of the `_name` is not this lint's concern: clippy's
     /// `used_underscore_binding` reports it, a pedantic lint that `Cargo.toml` sets to `warn`
     /// and `just clippy` denies with `-D warnings`.
     pub NAMI_UNDERSCORE_MUST_USE,

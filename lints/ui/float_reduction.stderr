@@ -794,7 +794,7 @@ error: naive float sum; use `kernels::reduce::sum_fixed`, or `sum_compensated` f
 LL |       values.iter().copied().fold(0.0, |mut total, value| {
    |  ____________________________^
 LL | |         if total - value > 1.0e300 {}
-LL | |         if std::mem::replace(&mut total, value).is_nan() {}
+LL | |         std::mem::swap(&mut total, &mut { value });
 LL | |         total
 LL | |     })
    | |______^
