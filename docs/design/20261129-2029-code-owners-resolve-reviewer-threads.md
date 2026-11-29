@@ -4,10 +4,11 @@
 - Deciders: maintainer
 - Amends: ADR-0022 (the review gate: "every review thread that the app opened is resolved, and
   resolved by that app"), ADR-20261129-0635 (point 4: "Only the reviewer resolves its threads")
-- Summary: A thread of the reviewer app counts as resolved when the app or a code owner
-  resolved it. The code owners come from the base branch's `.github/CODEOWNERS`, never the PR's
-  head; a team entry names no one. Anyone else's resolution, the agents' app included, still
-  fails the `ratchet` check, and the app opens that thread again.
+- Summary: A thread of the reviewer app counts as resolved when the app resolved it, or a code
+  owner who did not open the pull request. The code owners come from the base branch's
+  `.github/CODEOWNERS`, never the PR's head; a team entry names no one. Anyone else's
+  resolution, the agents' app and the PR's author included, still fails the `ratchet` check,
+  and the app opens that thread again.
 
 ## Context
 
@@ -15,44 +16,63 @@ ADR-0022 lets only the reviewer app resolve its own threads, so that an agent ca
 finding by resolving it. On #130 the maintainer resolved a `nami-reviewer[bot]` thread that they
 had already settled. The required `ratchet` check then failed with "a review thread on
 docs/design/20261129-1613-merged-adrs-are-in-force.md was resolved by cxkoda, not by
-nami-reviewer[bot]", and the PR needed an admin bypass. The code owner is the final authority on
-every PR (ADR-0008). A rule that the owner cannot settle without a bypass only teaches bypasses.
+nami-reviewer[bot]", and the PR, which `nami-agent[bot]` had opened, needed an admin bypass.
+Humans approve guardrails, references and ADRs (ADR-0008), and `.github/CODEOWNERS` names the
+code owner who does. A finding that the owner cannot settle without a bypass only teaches
+bypasses.
 
-The maintainer decided on 2026-11-29 that a code owner's resolution should count.
+The maintainer decided on 2026-11-29 that a code owner's resolution should count. The CI review
+of this ADR's pull request then found that an owner could resolve the reviewer's findings on a
+pull request they opened, which GitHub would never let them approve. On 2026-11-29 the
+maintainer's chief-of-staff session decided against that case (point 2); the maintainer may
+overrule it at the review of this ADR.
 
 ## Decision
 
 1. **The reviewer app or a code owner resolves the app's threads.** The ratchet's review gate
    accepts a thread that either resolved. Every other account fails it: `nami-agent[bot]`,
    every other app, and every human who is not a code owner.
-2. **The code owners come from the base branch.** They are the users that `.github/CODEOWNERS`
+2. **Not on the owner's own pull request.** A code owner's resolution does not count on a pull
+   request that they opened, as GitHub never lets an author approve their own. The author is
+   the account that GitHub reports as the pull request's author, matched without regard to case.
+3. **The code owners come from the base branch.** They are the users that `.github/CODEOWNERS`
    on the base (`main`) names. A CODEOWNERS that only the PR's head changes grants nothing.
    A team entry (`@org/team`) names no one, because the gate does not ask GitHub who is in a
-   team. That fails closed.
-3. **The resolver is the account that GitHub reports** in the thread's `resolvedBy`, never a
+   team. That fails closed. The ratchet reads the CODEOWNERS of the base it judges, the first
+   parent of the merge that `guardrails` observed, which is `main` as it was then. The reviewer
+   app reads `main`'s CODEOWNERS when it runs. An owner added to `main` in between counts for the
+   app before the ratchet, which fails closed; an owner removed counts for the ratchet until
+   the next `guardrails` run, and no longer for the app, which opens the thread again.
+4. **The resolver is the account that GitHub reports** in the thread's `resolvedBy`, never a
    name in any text. An app is never a code owner, even if CODEOWNERS names it.
-4. **The reviewer app leaves a code owner's resolution standing.** Its next run does not open
-   that thread again and does not count it as open. It still opens again a thread that anyone
-   else resolved.
+5. **The reviewer app leaves a code owner's resolution standing,** except as point 2 says. Its
+   next run does not open that thread again and does not count it as open. It still opens again
+   a thread that anyone else resolved.
 
 ## Enforcement
 
-- `xtask/src/ratchet/review.rs` (`may_resolve`, `thread_problems`) and `xtask/src/ratchet.rs`
+- `xtask/src/ratchet/review.rs` (`may_resolve`, `thread_problems`, with the PR's author from
+  the pull request the gate reads) and `xtask/src/ratchet.rs`
   (`review_gate`, which reads the base tree's CODEOWNERS), with tests in that module and in
-  `xtask/tests/ratchet.rs`. The last of these also covers a CODEOWNERS that only the head changes.
+  `xtask/tests/ratchet.rs`. The last of these also covers a CODEOWNERS that only the head
+  changes, and a base without one.
 - `xtask/src/review.rs` (`unsettled`) and `xtask/src/review/forge.rs` (`OpenThread::resolver`)
-  for point 4. `review.yml` runs them from `main`'s checkout, so the trust comes from `main`'s
+  for point 5. `review.yml` runs them from `main`'s checkout, so the trust comes from `main`'s
   CODEOWNERS.
 
 ## Consequences
 
 - This loosens a safeguard slightly. The safety argument: a code owner's resolution grants no
   more than the owner's approval, which already merges protected paths and settles what the
-  ratchet cannot prove. Agents never act with a human's credentials
+  ratchet cannot prove. Point 2 keeps that true on the owner's own pull request, where GitHub
+  refuses their approval. Agents never act with a human's credentials
   (`docs/operations/github-setup.md`, step 6), so an agent cannot resolve a thread as a code
-  owner. Its own resolution, as `nami-agent[bot]`,
-  still fails. A PR cannot add an owner, because the owners are read from the base, by the
-  base's binary: `ratchet` builds the base's binary and runs no head code (ADR-0022).
+  owner. Its own resolution, as `nami-agent[bot]`, still fails. A PR cannot add an owner,
+  because the owners are read from the base, by the base's binary: `ratchet` builds the base's
+  binary and runs no head code (ADR-0022).
+- Owners are matched by login, as `owner_approved` already matches them. If an owner's account
+  is renamed or deleted, a new account can take the old login and would count as that owner.
+  Take a renamed or deleted owner out of CODEOWNERS at once.
 - A code owner who resolves a thread takes on the finding. The reviewer app does not check it
   again.
 - **Known gap:** `ratchet-review.yml` does not count a code owner's thread resolution as an
