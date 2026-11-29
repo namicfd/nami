@@ -133,7 +133,7 @@ fn check(clone: &Path, pulls: &FakePulls, tests: &FakeTests, arguments: &[&str])
 }
 
 // Goal: a PR sets `passes` only on its own task, the one its branch `task/<id>` names, and
-// only when that task's tests, as the base defines them, pass in this run. Every other branch,
+// only when the tests that the base names for that task pass in this run. Every other branch,
 // another task's, an issue's, a new task and failing tests are refused, and no test runs unless
 // the rest holds. The flip in the task's own tasks.json is no owner-path warning.
 #[test]
@@ -214,6 +214,27 @@ fn check_pr_keeps_the_bases_dependencies() {
         "{output}"
     );
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
+}
+
+// Goal: a plan change that drops a dependency on a task that does not pass is not refused,
+// since re-planning does that on purpose, but `check-pr` warns about it; and the next PR's
+// flip is judged on the new plan, as ADR-20261129-1827's known gap says.
+#[test]
+fn check_pr_warns_when_a_plan_change_drops_an_open_dependency() {
+    let (root, clone, base) = setup("dropped", false);
+    let _cleanup = Cleanup(root);
+    let dropped = tasks_json(false, false).replace("[\"a\"]", "[]");
+    std::fs::write(clone.join(TASKS), &dropped).expect("written");
+    let replanned = commit(&clone, "Re-plan: b no longer needs a");
+    let tests = FakeTests::default();
+    let plan = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "plan/x"]);
+    let warning = "ok: warning: `b` no longer depends on `a`, which does not pass";
+    assert!(plan.starts_with(warning), "{plan}");
+    std::fs::write(clone.join(TASKS), tasks_json(false, true).replace("[\"a\"]", "[]"))
+        .expect("written");
+    let _ = commit(&clone, "Do b");
+    let flip = check(&clone, &FakePulls::default(), &tests, &["check-pr", &replanned, "task/b"]);
+    assert!(flip.starts_with("ok: `b` sets its own"), "judged on the new plan: {flip}");
 }
 
 // Goal: a runner that returns no verdict for the flipped task never lets the flip through:

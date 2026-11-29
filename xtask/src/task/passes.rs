@@ -18,7 +18,7 @@ use super::acceptance::Acceptance;
 use super::claims::{self, git};
 use super::plan::Task;
 use crate::queue::failure::{pull_of_message, queue_entry};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The line that marks a task as not passing yet, as the plans write it.
@@ -201,6 +201,38 @@ pub fn flips(base: &[Task], head: &[Task]) -> Vec<String> {
     flipped
 }
 
+/// Advisory `warning:` lines, one per dependency edge that the change drops between two tasks
+/// that both remain, where the dependency does not pass at the base. A later flip is judged on
+/// the new plan, so this is how a task could pass before what it depended on; re-planning
+/// drops edges on purpose, so it is not refused (ADR-20261129-1827, known gaps).
+#[must_use]
+pub fn dropped_dependencies(base: &[Task], head: &[Task]) -> Vec<String> {
+    let at_head: BTreeMap<&str, &Task> = head.iter().map(|task| (task.id.as_str(), task)).collect();
+    let base_passing: BTreeSet<&str> =
+        base.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
+    let mut lines = Vec::new();
+    for task in base {
+        let Some(now) = at_head.get(task.id.as_str()) else {
+            continue;
+        };
+        let dropped = task.depends_on.iter().filter(|dependency| {
+            let id = dependency.as_str();
+            at_head.contains_key(id)
+                && !base_passing.contains(id)
+                && !now.depends_on.contains(dependency)
+        });
+        lines.extend(dropped.map(|dependency| {
+            format!(
+                "warning: `{}` no longer depends on `{dependency}`, which does not pass; a later \
+                 PR may set `{}`'s `passes` before it (ADR-20261129-1827, known gaps)\n",
+                task.id, task.id
+            )
+        }));
+    }
+    assert!(lines.iter().all(|line| line.ends_with('\n')), "one line per dropped edge");
+    lines
+}
+
 /// Tasks that pass at the base and are still in the plans at the head, but no longer pass.
 #[must_use]
 pub fn reopened(base: &[Task], head: &[Task]) -> Vec<String> {
@@ -261,7 +293,8 @@ fn head_branch(change: &Change<'_>, pulls: &dyn Pulls) -> Result<String, String>
 /// task but its own branch's, or on its own without that task's tests passing in this run.
 /// On a branch `task/<id>`, also list the files outside the task's `owner_paths`, and say so
 /// when it leaves its own `passes` unset (both advisory). The task's definition comes from
-/// the base, so a branch cannot widen its own `owner_paths` or change its own tests.
+/// the base, so a branch cannot widen its own `owner_paths` or swap its own test names; the
+/// test code is the change's own (ADR-20261129-1827, known gaps).
 ///
 /// # Errors
 ///
@@ -286,6 +319,7 @@ pub fn check_pr(
         })
         .collect();
     let mut output = super::owner_path_warnings(root, change.branch, &base, &base_tasks)?;
+    output.push_str(&dropped_dependencies(&base_tasks, &head_tasks).concat());
     if flipped.is_empty() {
         let own = change.head.map_or(change.branch, |head| head.branch.as_str());
         let unset = task_of_branch(own)

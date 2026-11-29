@@ -69,6 +69,11 @@ fn claims_are_exclusive_and_releasable() {
     let (root, clones, main) = setup("sequence", 2);
     let (first, second) = (&clones[0], &clones[1]);
     assert_eq!(claimed(first), Vec::<String>::new(), "no claim branch yet");
+    // `ls-remote` matches by tail, and this branch sorts first: it must not read as `t1`'s.
+    let _ = git(
+        first,
+        &["push", "--quiet", "origin", &format!("{main}:refs/heads/a/refs/heads/task/t1")],
+    );
     let commit = claim(first, "t1", "agent: one", &main).expect("the first claim succeeds");
     assert_eq!(git(first, &["rev-parse", &format!("{commit}^")]), main, "on its parent");
     let conflict = claim(second, "t1", "agent: two", &main);

@@ -112,7 +112,7 @@ fn check_task_id(id: &str) -> Result<(), String> {
 /// Where a task stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
-    /// CI has marked it as passing.
+    /// It passes: its own PR set `passes` (ADR-20261129-1827).
     Done,
     /// Someone holds it.
     Claimed(Claim),

@@ -244,7 +244,7 @@ pub fn claim(
 pub fn release(root: &Path, remote: &str, task: &str) -> Result<bool, ClaimError> {
     let reference = branch(task);
     let heads = git(root, &["ls-remote", remote, &reference], &[], None)?;
-    let Some(tip) = heads.split_whitespace().next() else {
+    let Some(tip) = exact_tip(&heads, &reference) else {
         return Err(ClaimError::NotClaimed);
     };
     let lease = format!("--force-with-lease={reference}:{tip}");
@@ -291,7 +291,7 @@ fn read_back(
              read back: {error}. Check with `cargo xtask task status`. git push said: {stderr}"
         ))
     })?;
-    let tip = heads.split_whitespace().next().map(str::to_owned);
+    let tip = exact_tip(&heads, reference).map(str::to_owned);
     assert!(tip.as_deref().is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
     Ok(tip)
 }
@@ -326,6 +326,18 @@ pub fn is_ancestor_here(root: &Path, ancestor: &str, commit: &str) -> Result<boo
             String::from_utf8_lossy(&output.stderr).trim()
         ))),
     }
+}
+
+/// The tip that `git ls-remote` printed for exactly `reference`. It matches patterns by their
+/// tail, so `refs/heads/task/x` also lists a branch such as `refs/heads/a/refs/heads/task/x`.
+fn exact_tip<'heads>(heads: &'heads str, reference: &str) -> Option<&'heads str> {
+    assert!(reference.starts_with("refs/heads/"), "a full branch reference: {reference}");
+    let tip = heads.lines().find_map(|line| {
+        let (tip, name) = line.split_once('\t')?;
+        (name == reference).then_some(tip)
+    });
+    assert!(tip.is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
+    tip
 }
 
 /// A line that sets this commit apart from every other claim, even one built on the same
