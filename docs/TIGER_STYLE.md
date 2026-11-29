@@ -41,9 +41,8 @@ warning under the workspace lints, passes tidy's source rules as a file of a nam
 `kernels`, averages two assertions per function, and silences no lint with `expect`. The rules
 for `kernels` alone and the dylint lints do not see it. Open each block with backticks at the
 start of its own line, and name its language: a block in another language, such as `text`, is
-trusted to hold no Rust. Two markers change what is checked: `rust excerpt=<path>` marks a copy
-of real code, which must equal lines of that file instead, and `rust fragment` marks a piece that
-cannot stand alone, which is checked for `expect` only. `xtask/tests/style_guide_examples.rs` is
+trusted to hold no Rust. A copy of real code is marked `rust excerpt=<path>`, with a path under
+`crates/`, and must equal lines of that file instead. `xtask/tests/style_guide_examples.rs` is
 the test, and its doc lists what it misses.
 
 ## Why have style?
