@@ -36,16 +36,16 @@ file alone. Tidy rejects rule prose that names a checking tool (rule `doc-tool-n
 If a rule has no mechanism, it is marked `[review]`. A rule that keeps getting broken in review is
 a candidate for a mechanism.
 
-**The examples are code.** A `rust` block in this file is formatted, compiles with `std` and no
-warning under the workspace lints, passes tidy's source rules as a file of a nami crate outside
-`kernels`, and averages two assertions per non-trivial function. It holds no `expect`, no `cfg`
-but `cfg(test)`, no `rustfmt::skip` and no `macro_rules!`. The rules for `kernels` alone and
-the dylint lints do not see it. Fence each block with three backticks at the start of its own
-line, and name its language: a block in another language, such as `text`, is trusted to hold no
-Rust. Write plain Markdown, with no tabs, no raw HTML and no line indented past its list item's
-text, so that no code can hide. A copy of real code is marked `rust excerpt=<path>`, with a path
-under `crates/`, and must equal lines of that file instead. `xtask/tests/style_guide_examples.rs`
-is the test, and its doc lists what it misses.
+**The examples are code.** Every code block in this file is Rust. A `rust` block is formatted,
+compiles with `std` and no warning under the workspace lints, passes tidy's source rules as a
+file of a nami crate outside `kernels`, and averages two assertions per non-trivial function. It
+has no `#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]` and no
+`macro_rules!`. The dylint lints and the rules for `kernels` alone do not see it. A copy of real
+code is marked `rust excerpt=<path>`, with a path under `crates/`, and must equal lines of that
+file instead. Fence each block with three backticks at the start of its own line, and write
+plain Markdown, with no tabs, no raw HTML and no line indented past its list item's text, so
+that no code can hide. The test is `xtask/tests/style_guide_examples.rs`, and its doc lists what
+it misses.
 
 ## Why have style?
 
