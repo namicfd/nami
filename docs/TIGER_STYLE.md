@@ -36,11 +36,15 @@ file alone. Tidy rejects rule prose that names a checking tool (rule `doc-tool-n
 If a rule has no mechanism, it is marked `[review]`. A rule that keeps getting broken in review is
 a candidate for a mechanism.
 
-**The examples are code.** Every `rust` block in this file passes the gate of a nami source
-file, so an example cannot break the rule beside it. Fence blocks with backticks, and name the
-language. Two markers exempt a block: `rust excerpt=<path>` for a copy of real code, which must
-equal lines of that file, and `rust fragment` for a piece that cannot stand alone, which is not
-checked. What the test (`xtask/tests/style_guide_examples.rs`) sees and misses is in its doc.
+**The examples are code.** A `rust` block in this file is formatted, compiles with `std` and no
+warning under the workspace lints, passes tidy's source rules as a file of a nami crate outside
+`kernels`, averages two assertions per function, and silences no lint with `expect`. The rules
+for `kernels` alone and the dylint lints do not see it. Open each block with backticks at the
+start of its own line, and name its language: a block in another language, such as `text`, is
+trusted to hold no Rust. Two markers change what is checked: `rust excerpt=<path>` marks a copy
+of real code, which must equal lines of that file instead, and `rust fragment` marks a piece that
+cannot stand alone, which is checked for `expect` only. `xtask/tests/style_guide_examples.rs` is
+the test, and its doc lists what it misses.
 
 ## Why have style?
 
