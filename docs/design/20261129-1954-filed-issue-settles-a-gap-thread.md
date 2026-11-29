@@ -1,71 +1,104 @@
-# ADR-20261129-1954: A filed issue settles a thread about an allowed gap
+# ADR-20261129-1954: What settles a review thread besides a fix
 
 - Status: Proposed
 - Date: 2026-11-29
 - Deciders: maintainer
-- Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed)
-- Summary: A review thread whose finding is a gap that AGENTS.md ("Be pragmatic") allows counts
-  as fixed when the PR lists the gap's fix as an open issue by `nami-agent[bot]` or a code
-  owner, and the review sees that issue's facts from GitHub. Anything else is still fixed in the
-  PR.
+- Amends: ADR-20261129-0635 (Decisions 2 and 4: when a thread counts as fixed, and whose
+  comments the review reads)
+- Summary: A thread settles when a code owner, verified by the workflow, gives the
+  confirmation or decision it asks for anywhere on the PR, or when it is about a gap that
+  AGENTS.md ("Be pragmatic") allows and the PR lists the gap's fix as an open issue by
+  `nami-agent[bot]` or a code owner. The model sees code owners' comments and those issues'
+  facts only, never anyone else's text.
 
 ## Context
 
-AGENTS.md ("Be pragmatic") allows "a short, known gap in a safeguard ... during a migration when
-its fix is already filed as an issue or task and comes soon. Name that issue or task in the PR,
-and do not build a workaround to close the gap meanwhile." ADR-20261129-0635 has the reviewer
-app approve a head only when none of its threads stays open (Decision 2), and only the reviewer
-resolves them (Decision 4). The CI review could not read issues, so it never confirmed a
-filed fix: on #130 a thread about such a gap stayed open until the maintainer vouched that #132
-existed (#137). Each case cost a human round trip and another paid review.
+ADR-20261129-0635 has the reviewer app approve a head only when none of its threads stays open
+(Decision 2), and only the reviewer resolves them; it reads replies on its open threads only,
+from `nami-agent[bot]` and the code owners (Decision 4). Two cases kept threads open that
+should have closed, each costing a human round trip and another paid review:
+
+- **A filed fix.** AGENTS.md allows "a short, known gap in a safeguard ... during a migration
+  when its fix is already filed as an issue or task and comes soon. Name that issue or task in
+  the PR, and do not build a workaround to close the gap meanwhile." The review could not read
+  issues, so on #130 a thread about such a gap stayed open until the maintainer vouched that #132
+  existed (#137).
+- **The maintainer's confirmation.** On #130 the maintainer replied on the reviewer's thread to
+  confirm its point. The next review saw the reply and kept the thread open: "A reply is text I
+  cannot verify". A confirmation in a top-level comment, or on an older thread, was not read at
+  all.
 
 ## Decision
 
-1. **A thread about an allowed gap counts as fixed when its fix is filed.** The lead of the CI
-   review (`.claude/skills/review-pr/ci.md`) and the local `/review-pr` resolve such a thread
-   when all of these hold. The reviewer checks them in the tree, the diff and the context:
-   - the finding is a gap in a safeguard, in the order in which safeguards are built or
-     switched on. It is not a bug that the PR adds, nor a check that the PR silences, nor a gap
-     that the PR's own task needs closed (ADR-0021, point 1);
+1. **The workflow, not the model, says who wrote a comment.** `cargo xtask review context`
+   checks each author's login from GitHub's API against `main`'s `.github/CODEOWNERS`
+   (`Trust::is_owner`). It marks a code owner's reply on an open thread as verified, and writes
+   `owners.md`: the code owners' comments anywhere else on the PR, from its conversation, its
+   reviews' bodies and the replies on the reviewer's resolved threads, the latest 30, each cut
+   to 4,000 characters. Nobody else's comment is written there, not even the agents' app's.
+2. **A verified code owner's confirmation settles the point.** Where a thread asks for the
+   maintainer's confirmation or decision, and a verified code owner's comment gives it anywhere
+   on the PR, the thread counts as fixed and the point is not raised again. It settles only what
+   it says. A reply by `nami-agent[bot]` stays a claim to check, and never speaks for the
+   maintainer.
+3. **A thread about an allowed gap counts as fixed when its fix is filed.** The reviewer
+   resolves it when all of these hold, checked in the tree, the diff and the context:
+   - the finding is a gap in a safeguard, in the order in which safeguards are built or switched
+     on, which is what AGENTS.md means by "during a migration". It is not a bug that the PR
+     adds, nor a check that the PR silences, nor a gap that the PR's own task needs closed
+     (ADR-0021, point 1);
    - the diff builds no workaround to close the gap meanwhile;
    - the description lists the issue under `## Follow-up issues`;
-   - GitHub shows the issue open, opened by `nami-agent[bot]` or a code owner, with a title that
-     names the gap.
-2. **The CI review sees only an issue's facts.** `cargo xtask review context` writes
-   `issues.md`: for each number under `## Follow-up issues`, at most 20, the number, state,
-   author and title, cut to one line of 120 characters, of an issue by `nami-agent[bot]` or a
-   code owner. For any other number it writes only that it is not described. It never writes
-   an issue's body or comments. It reads through the workflow's own token, with `issues: read`
-   (ADR-0023, rule 2). This is the CI's own read, under the same trust rule as `cargo xtask
-   issue show` (ADR-0021, point 2); agents still read issues only through that command.
-3. **"Short" and "comes soon" are not checked by the review.** Nothing in the tree says when an
-   issue will be fixed. These two conditions rest on the agent that files the issue, as they
-   did before. The open issue stays in `cargo xtask task ready`, where the maintainer sees it.
+   - GitHub shows the issue open, without `needs-decision`, opened by `nami-agent[bot]` or a
+     code owner, with a title that names the gap.
+4. **The CI review sees only an issue's facts.** `issues.md` holds, for each number under
+   `## Follow-up issues`, at most 20, the number, state, `needs-decision` and author, and the
+   title cut to one line of 120 characters, of an issue by `nami-agent[bot]` or a code owner. Any
+   other number gets fixed words saying it is not described, without its author's login. No
+   issue's body or comments are ever written. The job reads with the workflow's own token, which
+   gains `issues: read` (ADR-0023, rule 2). This is the CI's own read, under the trust rule of
+   `cargo xtask issue show` (ADR-0021, point 2); agents still read issues only through that
+   command.
+5. **A follow-up issue that cannot be read fails closed for its thread, not for the review.**
+   Its error goes to the job's log, and `issues.md` says it was not found, so a thread that cites
+   it stays open. A wrong number in a description is the author's mistake, not an outage, and it
+   should not cost the whole review its verdict.
+6. **"Short" and "comes soon" are not checked by the review.** Nothing in the tree says when an
+   issue will be fixed. These two conditions rest on the agent that files the issue, as before.
+   The open issue stays in `cargo xtask task ready`, where the maintainer sees it.
 
 ## Enforcement
 
-- `cargo xtask review context` (`xtask/src/review.rs`, `describe_follow_ups`) and its test
-  `only_trusted_follow_up_issues_reach_the_model`: only a trusted issue's facts, never a body.
+- `cargo xtask review context` (`xtask/src/review.rs`: `describe_threads`, `who`,
+  `describe_owner_comments`, `describe_follow_ups`) and its tests:
+  `a_code_owner_s_confirmation_reaches_the_model_as_verified` (modelled on #130),
+  `only_code_owners_comments_reach_the_model` and `only_trusted_follow_up_issues_reach_the_model`.
 - `.github/workflows/review.yml`: `issues: read` on the model job's read-only token only.
-- Point 1 is the reviewer's judgement, from `ci.md` and the `review-pr` skill. No check sees it.
-- Point 3 has no mechanism.
+- Points 2 and 3 are the model's judgement, from `.claude/skills/review-pr/ci.md` and the
+  `review-pr` skill. No check sees it.
+- Point 6 has no mechanism.
 
 ## Consequences
 
-- A thread about an allowed gap closes in the same review round as the filing, with no human.
+- A thread closes in the review round after the filing or the maintainer's comment, with no
+  further human step.
 - An agent could file an issue for a gap that is not short, and the review would let it close
-  the thread. The PR still names the issue, and the issue stays open where the maintainer sees
-  it.
+  the thread. The PR names the issue, and the issue stays open where the maintainer sees it.
+- A trusted author's issue title, and a code owner's comment, reach the model that approves.
+  A trusted author could paste a stranger's words into either. That is the trust ADR-0021
+  already gives those authors, and edits by others are the gap that #76 tracks.
 
 ## Alternatives considered
 
-- **The maintainer vouches for each filed issue.** The status quo; it costs a human round trip
+- **The maintainer vouches by hand each time.** The status quo; it costs a human round trip
   per case.
-- **The model reads the issue's body.** Rejected: the repository is public, and an issue's text
-  could steer the run that approves. The title, from a trusted author only, is enough to match
-  the gap.
+- **The model reads issue bodies, or every comment.** Rejected: the repository is public, and a
+  stranger's text could steer the run that approves.
+- **The model decides who wrote a comment.** Rejected: it cannot verify a login, and on #130 it
+  rightly refused to.
 
 ## Evidence
 
-- #130: the thread that stayed open until #132 was confirmed by hand (#137).
+- #130: the thread that stayed open until #132 was confirmed by hand (#137), and the
+  maintainer's confirmation that the next review would not accept.
 - #138: this change, and its reviews.
