@@ -288,7 +288,7 @@ files of `xtask/src` and `xtask/tests`, so this task waits for the owner.
 Tidy rule `cross-ref`: every reference in a Rust comment, a Markdown file or an error-message
 string names something that exists:
 
-- `ADR-NNNN` or `ADR-YYYYMMDD-HHMM`: a file in `docs/design/` (tidy's `adr-reference` checks
+- `ADR-NNNN` or `ADR-YYYYMMDD-HHMM`: a file in `docs/design/` or `docs/decisions/` (tidy's `adr-reference` checks
   this one already, in every file, ADR-20261128-1856);
 - a repository path in backticks or a link: an existing file or directory;
 - `TIGER_STYLE.md, <Section>`: a heading of the style guide;

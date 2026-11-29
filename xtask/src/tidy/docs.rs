@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
-pub use super::{ADR_DIRECTORY, is_adr_file_name};
+pub use super::is_adr_file_name;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -26,9 +26,19 @@ const ADR_STATUSES: [&str; 4] = [
     "- Status: Deprecated",
 ];
 
-/// The ADR index, which every ADR must be listed in.
-pub fn adr_index(root: &Path) -> io::Result<String> {
-    fs::read_to_string(root.join(ADR_DIRECTORY).join("README.md"))
+/// The index of the ADR at `relative`, in its own directory, which it must be listed in. A
+/// missing index is empty, so that the rule `adr-index` says how to write it.
+///
+/// # Errors
+///
+/// When the index exists but cannot be read.
+pub fn adr_index(root: &Path, relative: &Path) -> io::Result<String> {
+    let directory = relative.parent().expect("an ADR is inside an ADR directory");
+    assert!(super::is_adr_directory(directory), "adr_index is called on ADR files only");
+    match fs::read_to_string(root.join(directory).join("README.md")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        read => read,
+    }
 }
 
 /// Checks one ADR: it is indexed, has a valid status and has every section (ADR-0000).
@@ -37,8 +47,8 @@ pub fn check_adr(relative: &Path, text: &str, index: &str) -> Vec<Violation> {
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
     let mut violations = Vec::new();
     if !index.contains(&format!("({name})")) {
-        let message = "ADR is missing from docs/design/README.md; run `cargo xtask adr index \
-                       --write`, which generates the index (ADR-0000, ADR-20261128-1856)";
+        let message = "ADR is missing from the README.md of its directory; run `cargo xtask adr \
+                       index --write`, which generates the index (ADR-0000, ADR-20261128-1856)";
         violations.push(Violation::new(relative, 0, "adr-index", message));
     }
     let has_status =
@@ -56,31 +66,41 @@ pub fn check_adr(relative: &Path, text: &str, index: &str) -> Vec<Violation> {
     violations
 }
 
-/// The names of the ADR files in the tree, sorted: the context of the rule `adr-number`.
+/// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
+/// context of the rule `adr-number`. Both kinds share one ID space (ADR-20261129-0742).
 pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
-    let names: Vec<String> = super::entries_of(root, ADR_DIRECTORY)?
+    let is_adr = |path: &&std::path::PathBuf| {
+        path.file_name().is_some_and(|name| is_adr_file_name(&name.to_string_lossy()))
+    };
+    let mut paths: Vec<String> = super::adr_directory_entries(root)?
         .iter()
-        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
-        .filter(|name| is_adr_file_name(name))
+        .filter(is_adr)
+        .map(|path| path.display().to_string())
         .collect();
-    assert!(names.is_sorted(), "entries are sorted, so the names are too");
-    Ok(names)
+    paths.sort();
+    assert!(paths.iter().all(|path| path.starts_with("docs/")), "the paths are relative");
+    Ok(paths)
 }
 
-/// Checks that an ADR's ID is its own (ADR-0000, ADR-20261128-1856): no other ADR file has the
-/// same ID, and the title repeats the ID of the file name.
+/// Checks that an ADR's ID is its own (ADR-0000, ADR-20261128-1856): no other ADR file of
+/// either kind has the same ID, and the title repeats the ID of the file name. `adr_paths` are
+/// the ADR files' paths, relative to the root.
 ///
 /// Two branches that each start an ADR in the same UTC minute merge without a conflict,
 /// because the slugs differ. This rule sees the clash, in the merge queue at the latest. The
 /// title check catches an ADR that was moved by renaming its file alone.
-pub fn check_adr_number(relative: &Path, text: &str, adr_names: &[String]) -> Vec<Violation> {
+pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     let id = crate::adr::id::AdrId::of_file_name(&name);
     let id = id.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
+    let id_of = |path: &str| {
+        let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());
+        crate::adr::id::AdrId::of_file_name(&file)
+    };
     let is_same =
-        |other: &&String| **other != name && crate::adr::id::AdrId::of_file_name(other) == Some(id);
-    for other in adr_names.iter().filter(is_same) {
+        |other: &&String| Path::new(other.as_str()) != relative && id_of(other) == Some(id);
+    for other in adr_paths.iter().filter(is_same) {
         let message = format!(
             "ADR ID {id} is also used by `{other}`; move the newer ADR to a free UTC minute: \
              rename its file, change its title and every reference, then run `cargo xtask adr \
@@ -110,27 +130,36 @@ mod tests {
         violations.iter().map(|violation| violation.rule).collect()
     }
 
-    // Goal: two ADR files with the same number are both reported, each naming the other, because
-    // git merges them without a conflict. A number that is used once passes.
+    // Goal: two ADR files with the same number, of either kind, are both reported, each naming
+    // the other, because git merges them without a conflict. A number that is used once passes.
     #[test]
     fn adr_numbers_are_unique() {
-        let names = ["0001-first.md", "0002-clash.md", "0002-second.md"].map(str::to_owned);
+        let names = [
+            "docs/design/0001-first.md",
+            "docs/design/0002-clash.md",
+            "docs/decisions/0002-second.md",
+        ]
+        .map(str::to_owned);
         let first = Path::new("docs/design/0001-first.md");
         assert_eq!(check_adr_number(first, "# ADR-0001: A title\n", &names), Vec::new());
         let text = "# ADR-0002: A title\n";
         let clash = check_adr_number(Path::new("docs/design/0002-clash.md"), text, &names);
         assert_eq!(rules(&clash), ["adr-number"]);
-        assert!(clash[0].to_string().contains("`0002-second.md`"), "the other file is named");
-        let second = check_adr_number(Path::new("docs/design/0002-second.md"), text, &names);
+        assert!(clash[0].to_string().contains("`docs/decisions/0002-second.md`"), "{}", clash[0]);
+        let second = check_adr_number(Path::new("docs/decisions/0002-second.md"), text, &names);
         assert_eq!(rules(&second), ["adr-number"]);
-        assert!(second[0].to_string().contains("`0002-clash.md`"), "both files are reported");
+        assert!(second[0].to_string().contains("`docs/design/0002-clash.md`"), "both are reported");
+        let copied =
+            ["docs/design/0002-clash.md", "docs/decisions/0002-clash.md"].map(str::to_owned);
+        let both = check_adr_number(Path::new("docs/design/0002-clash.md"), text, &copied);
+        assert_eq!(rules(&both), ["adr-number"], "one file in both directories clashes");
     }
 
     // Goal: the title repeats the number of the file name, so that an ADR cannot be renumbered
     // by renaming its file alone. A missing or malformed title is reported too.
     #[test]
     fn adr_title_repeats_the_file_number() {
-        let names = ["0003-renamed.md".to_owned()];
+        let names = ["docs/design/0003-renamed.md".to_owned()];
         let path = Path::new("docs/design/0003-renamed.md");
         let fired = |text: &str| rules(&check_adr_number(path, text, &names));
         assert_eq!(fired("# ADR-0003: A title\n"), Vec::<&str>::new());
@@ -147,7 +176,7 @@ mod tests {
     fn adr_stamps_are_unique() {
         let names =
             ["2026-old.md", "20261128-1903-a.md", "20261128-1903-b.md", "20261128-1904-c.md"]
-                .map(str::to_owned);
+                .map(|name| format!("docs/design/{name}"));
         // The titles are built at run time, so that this file cites no missing ADR itself.
         let check = |name: &str, id: &str| {
             let text = format!("# ADR-{id}: A title\n");
@@ -156,7 +185,7 @@ mod tests {
         assert_eq!(check("2026-old.md", "2026"), Vec::new(), "no prefix match");
         let clash = check("20261128-1903-a.md", "20261128-1903");
         assert_eq!(rules(&clash), ["adr-number"]);
-        assert!(clash[0].to_string().contains("`20261128-1903-b.md`"), "{}", clash[0]);
+        assert!(clash[0].to_string().contains("`docs/design/20261128-1903-b.md`"), "{}", clash[0]);
         assert_eq!(check("20261128-1904-c.md", "20261128-1904"), Vec::new());
         let moved = check("20261128-1904-c.md", "20261128-1903");
         assert_eq!(rules(&moved), ["adr-number"], "the title has another minute");
@@ -164,12 +193,14 @@ mod tests {
         assert_eq!(rules(&short), ["adr-number"], "the title has no time");
     }
 
-    // Goal: the ADR names come from the tree, sorted, without the index.
+    // Goal: the ADR paths come from the tree, sorted, without the indexes. The tree has no
+    // technical ADR yet; the scratch trees of `adr::rules` and `tidy`'s workspace tests cover
+    // `docs/decisions/`.
     #[test]
     fn adr_file_names_are_listed() {
         let names = adr_file_names(&crate::workspace_root()).unwrap();
-        assert!(names.contains(&"0000-architecture-decision-records.md".to_owned()));
-        assert!(!names.contains(&"README.md".to_owned()), "the index is not an ADR");
+        assert!(names.contains(&"docs/design/0000-architecture-decision-records.md".to_owned()));
+        assert!(!names.iter().any(|name| name.ends_with("README.md")), "an index is no ADR");
         assert!(names.is_sorted(), "the names are sorted");
         let own = check_adr_number(
             Path::new("docs/design/0000-architecture-decision-records.md"),
@@ -177,6 +208,19 @@ mod tests {
             &names,
         );
         assert_eq!(own, Vec::new(), "no ADR in this repository shares number 0000");
+    }
+
+    // Goal: an ADR's index is the README.md of its own directory; a missing one reads as empty,
+    // so that `adr-index` says how to write it, and one that cannot be read is an error.
+    #[test]
+    fn adr_index_is_read_from_the_adr_directory() {
+        let scratch = crate::tidy::scratch::Scratch::new("adr-index-read");
+        scratch.write("docs/design/README.md", "policy\n");
+        let read = |path: &str| super::adr_index(scratch.root(), Path::new(path));
+        assert_eq!(read("docs/design/0001-x.md").unwrap(), "policy\n");
+        assert_eq!(read("docs/decisions/0035-x.md").unwrap(), "", "a missing index is empty");
+        std::fs::create_dir_all(scratch.root().join("docs/decisions/README.md")).unwrap();
+        assert!(read("docs/decisions/0035-x.md").is_err(), "an unreadable index is an error");
     }
 
     // Goal: an ADR must be indexed, have a status and have every section.

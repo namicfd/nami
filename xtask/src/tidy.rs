@@ -52,9 +52,36 @@ const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 /// the nested-checkout rule alone does not catch them there.
 const ROOT_AGENT_DIRECTORY: &str = ".claude";
 
-/// Directory of the ADRs and their index (ADR-0000). File kinds are core: they decide which
-/// files the rules check (ADR-0022).
-pub const ADR_DIRECTORY: &str = "docs/design";
+/// The directories of the ADRs, each with its own index: the policy ADRs, which the code owner
+/// approves, and the technical ADRs, which merge like any change (ADR-0000, ADR-20261129-0742).
+/// File kinds are core: they decide which files the rules check (ADR-0022).
+pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design", "docs/decisions"];
+
+/// True if `directory`, relative to the root, is one of [`ADR_DIRECTORIES`].
+#[must_use]
+pub fn is_adr_directory(directory: &Path) -> bool {
+    ADR_DIRECTORIES.iter().any(|adrs| directory == Path::new(adrs))
+}
+
+/// The files directly inside the ADR directories that exist below `root`, as paths relative
+/// to `root`, sorted by directory and then by name. The policy directory must exist.
+///
+/// # Errors
+///
+/// When a directory cannot be read, or the policy directory is missing.
+pub(crate) fn adr_directory_entries(root: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for (position, directory) in ADR_DIRECTORIES.iter().enumerate() {
+        if position == 0 || root.join(directory).is_dir() {
+            paths.extend(entries_of(root, directory)?);
+        }
+    }
+    assert!(
+        paths.iter().all(|path| path.parent().is_some_and(is_adr_directory)),
+        "every entry is directly inside an ADR directory"
+    );
+    Ok(paths)
+}
 
 /// The style guide, relative to the root.
 pub const STYLE_GUIDE: &str = "docs/TIGER_STYLE.md";
@@ -166,7 +193,7 @@ enum FileKind {
     CrateManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
-    /// `docs/design/YYYYMMDD-HHMM-<title>.md` or `docs/design/NNNN-<title>.md`.
+    /// `YYYYMMDD-HHMM-<title>.md` or `NNNN-<title>.md` in one of [`ADR_DIRECTORIES`].
     Adr,
     /// `docs/TIGER_STYLE.md`.
     StyleGuide,
@@ -188,7 +215,7 @@ impl FileKind {
             Self::CrateManifest
         } else if relative == Path::new("Cargo.toml") {
             Self::WorkspaceManifest
-        } else if directory == Path::new(ADR_DIRECTORY) && is_adr_file_name(&name) {
+        } else if is_adr_directory(directory) && is_adr_file_name(&name) {
             Self::Adr
         } else if relative == Path::new(STYLE_GUIDE) {
             Self::StyleGuide
@@ -313,7 +340,7 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
             report.violations = manifest::check_workspace_manifest(relative, text);
         }
         FileKind::Adr => {
-            report.violations = docs::check_adr(relative, text, &docs::adr_index(root)?);
+            report.violations = docs::check_adr(relative, text, &docs::adr_index(root, relative)?);
             let names = docs::adr_file_names(root)?;
             report.violations.extend(docs::check_adr_number(relative, text, &names));
         }
@@ -342,7 +369,7 @@ pub fn check_rust_source(relative: &Path, text: &str) -> (Vec<Violation>, Assert
 /// The documents that have rules. They live under `docs/`, which the source walk skips. The
 /// ADR directory must exist.
 fn document_files(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut paths = entries_of(root, ADR_DIRECTORY)?;
+    let mut paths = adr_directory_entries(root)?;
     paths.push(PathBuf::from(STYLE_GUIDE));
     paths.retain(|relative| root.join(relative).is_file());
     Ok(paths)
@@ -390,7 +417,7 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
 #[must_use]
 pub fn is_walked(root: &Path, relative: &Path) -> bool {
     let is_document =
-        relative.parent() == Some(Path::new(ADR_DIRECTORY)) || relative == Path::new(STYLE_GUIDE);
+        relative.parent().is_some_and(is_adr_directory) || relative == Path::new(STYLE_GUIDE);
     let mut directories = relative.ancestors().skip(1).filter(|path| !path.as_os_str().is_empty());
     is_document || !directories.any(|directory| is_skipped(root, directory))
 }
@@ -427,6 +454,15 @@ mod tests {
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
+        // A technical ADR that passes the per-file rules but amends a policy ADR, and a stale
+        // technical index that lists it.
+        let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
+                        ## Alternatives considered\n## Evidence\n";
+        let technical = format!(
+            "# ADR-0035: y\n\n- Status: Proposed\n- Amends: ADR-0001\n- Summary: S.\n\n{sections}"
+        );
+        scratch.write("docs/decisions/0035-y.md", &technical);
+        scratch.write("docs/decisions/README.md", "| [0035](0035-y.md) |\n");
         // Built at run time, so that this file cites no missing ADR itself.
         scratch.write("docs/notes.md", &format!("See ADR-{}.\n", "0044"));
         scratch.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
@@ -500,6 +536,7 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
+                .chain(["adr-kind", "adr-index-doc"])
                 .chain(["adr-index", "adr-number"])
                 .chain(["adr-section"; 6])
                 .chain(["adr-summary", "adr-index-doc", "adr-id"])
@@ -549,10 +586,13 @@ mod tests {
                 "# ADR-{}: A decision\n\n- Status: Accepted\n- Summary: A rule.\n\n{adr_sections}",
                 entry.id
             );
-            scratch.write(&format!("docs/design/{}", entry.file), &text);
+            scratch.write(&entry.path().to_string_lossy(), &text);
         }
-        let index = crate::adr::index::render(&crate::adr::index::entries(scratch.root()).unwrap());
-        scratch.write(crate::adr::index::INDEX, &index);
+        let entries = crate::adr::index::entries(scratch.root()).unwrap();
+        for kind in crate::adr::Kind::ALL {
+            let index = crate::adr::index::render(&entries, kind);
+            scratch.write(&kind.index().to_string_lossy(), &index);
+        }
         scratch.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[review]`\n");
         let tasks: Vec<String> = registry::PLANNED
             .iter()
@@ -584,8 +624,10 @@ mod tests {
         policy.write("xtask/expect-budget.txt", "0\n");
         assert_eq!(check(tree.root()).unwrap(), Vec::new(), "the tree starts clean");
         tree.write(rules_doc::RULES_DOC, "# Rules of another revision\n");
-        let index = std::fs::read_to_string(tree.root().join(crate::adr::index::INDEX)).unwrap();
-        tree.write(crate::adr::index::INDEX, &index.replace("| A rule. |", "| Another rule. |"));
+        let path = crate::adr::Kind::Policy.index();
+        let index = std::fs::read_to_string(tree.root().join(&path)).unwrap();
+        let stale = index.replace("| A rule. |", "| Another rule. |");
+        tree.write(&path.to_string_lossy(), &stale);
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy:rule-of-the-future]`\n");
         tree.write("docs/exec-plans/active/all/tasks.json", "{\"tasks\": []}\n");
         let own = check(tree.root()).unwrap();
@@ -724,6 +766,7 @@ mod tests {
         let walked = |path: &str| super::is_walked(&root, Path::new(path));
         assert!(walked("crates/solver/src/r1.rs") && walked("xtask/src/r1.rs") && walked("r1.rs"));
         assert!(walked("docs/design/0099-x.md") && walked("docs/TIGER_STYLE.md"));
+        assert!(walked("docs/decisions/0099-x.md"), "both ADR directories are documents");
         assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
         assert!(!walked("crates/a/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
@@ -753,6 +796,8 @@ mod tests {
         assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::Other);
         assert_eq!(kind("docs/design/0001-dependency-policy.md"), FileKind::Adr);
         assert_eq!(kind("docs/design/README.md"), FileKind::Other);
+        assert_eq!(kind("docs/decisions/0035-scope-and-roadmap.md"), FileKind::Adr);
+        assert_eq!(kind("docs/decisions/README.md"), FileKind::Other);
         assert_eq!(kind("docs/0001-dependency-policy.md"), FileKind::Other);
         assert_eq!(kind("docs/learnings/2026-11-25-a.md"), FileKind::Other, "retired (ADR-0021)");
         assert_eq!(kind("docs/TIGER_STYLE.md"), FileKind::StyleGuide);

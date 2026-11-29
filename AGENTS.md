@@ -3,7 +3,7 @@
 nami is a finite-volume framework for hyperbolic conservation laws (advection, Burgers, shallow
 water, Euler, MHD), written in Rust in TigerStyle. Most of its code is written by agents. This file
 lists the commands and rules you cannot infer from the code. The reasons behind the rules are in
-`docs/design/` (ADRs) and `docs/TIGER_STYLE.md`. Read those when a rule surprises you.
+`docs/design/` (policy ADRs) and `docs/TIGER_STYLE.md`. Read those when a rule surprises you.
 
 ## Commands
 
@@ -21,6 +21,12 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   the reviews the review check is skipped, which is missing evidence, so for a change to rule
   paths the local verdict line says `no verdict` even when CI would pass. Read the findings and
   the unproven items above it.
+- `cargo xtask adr new --policy <slug>` or `--technical <slug>`: start an ADR (ADR-20261129-0742).
+  **Policy** goes in `docs/design/` and waits for the code owner: review, merging, CI, protected
+  paths, the rules and checks, the agents' workflow, or anything that could loosen a safeguard.
+  **Technical** goes in `docs/decisions/` and merges like any change: numerics, data layout,
+  architecture and interfaces, within the rules. When in doubt, it is policy. A technical ADR
+  never amends or supersedes a policy ADR.
 - `cargo xtask issue file` and `cargo xtask issue show <n>`: file a finding outside your task as
   a GitHub issue, and read an issue (ADR-0021). They run gh, so prefix them with
   `GH_TOKEN=$(xtask/agent-token.sh)`, like `cargo xtask task ready` and `claim`.
@@ -49,7 +55,8 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and `agent-token.sh`, which makes git and gh act as the `nami-agent[bot]` GitHub App. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
 | `.claude/` | Claude Code configuration: hooks, the reviewer agents and the `review-pr` skill (ADR-0008). |
-| `docs/design/` | ADRs: every rule, its reason and how it is enforced. |
+| `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
+| `docs/decisions/` | Technical ADRs: numerics, data layout, architecture and interfaces, decided within the rules. |
 | `docs/operations/` | Runbooks: how GitHub and the `nami-agent` bot are set up, and how to set them up again. |
 | `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check; tidy verifies the tags. |
 | `docs/RULES.md` | Generated: every tidy rule and dylint lint, and the mechanisms that are planned but not built. |
@@ -122,7 +129,8 @@ reference says where the reason is written down.
   the output, and never clamp a value to make a test pass.
 - **If a rule is wrong for your case, change it openly. Never work around it.**
   - Change the check or configuration in the same PR.
-  - Add an ADR in `docs/design/` with status `Proposed` that explains why.
+  - Add a policy ADR (`cargo xtask adr new --policy <slug>`) with status `Proposed` that
+    explains why.
   - Say so under `Rule changes` in the PR description. A human decides at review.
 
 ## When a check is missing
@@ -197,7 +205,8 @@ The protected paths are:
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
   `docs/RULES.md` lists it.
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
-- **Policy:** `docs/design/`, `docs/TIGER_STYLE.md` and `docs/operations/`.
+- **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
+  The technical ADRs in `docs/decisions/` are not protected.
 - **References:** `crates/reference/` and `tools/`.
 
 The authoritative list is `.github/CODEOWNERS`.

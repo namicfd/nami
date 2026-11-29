@@ -17,7 +17,7 @@ You review one pull request to nami, a finite-volume framework in Rust written i
 Read these before reviewing:
 - `AGENTS.md`;
 - `docs/TIGER_STYLE.md`;
-- the ADRs the diff touches or relies on, in `docs/design/`.
+- the ADRs the diff touches or relies on, in `docs/design/` (policy) and `docs/decisions/` (technical).
 
 Read the full files around each hunk, not only the diff. Use `git diff <base>...HEAD` and `git log <base>..HEAD` in the checkout. You may run read-only commands, `just check` and individual tests. Do not edit files, commit or push.
 

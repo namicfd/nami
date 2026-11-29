@@ -1,16 +1,16 @@
-//! The workspace rules about ADR IDs (ADR-20261128-1856): every file in `docs/design/` is
-//! named by a valid ID (`adr-id`), and every `ADR-` reference in the repository names an ADR
-//! that exists (`adr-reference`).
+//! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742): every
+//! file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
+//! `ADR-` reference in the repository names an ADR of either kind that exists
+//! (`adr-reference`), and no technical ADR amends or supersedes a policy ADR (`adr-kind`).
 
 use super::id::{AdrId, Reference, is_slug};
-use crate::tidy::{ADR_DIRECTORY, Violation};
-use std::collections::BTreeSet;
+use super::index::{Entry, references};
+use super::{INDEX_NAME, Kind};
+use crate::tidy::Violation;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-
-/// The index, the one file in [`ADR_DIRECTORY`] that is no ADR.
-const INDEX_NAME: &str = "README.md";
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
 /// are other checkouts.
@@ -26,7 +26,7 @@ const SCRATCH_EXTENSIONS: [&str; 4] = ["diff", "orig", "patch", "rej"];
 /// The directories that cargo-mutants writes its output and logs to, which quote old text too.
 const SCRATCH_DIRECTORIES: [&str; 2] = ["mutants.out", "mutants.out.old"];
 
-/// The rule `adr-id`: every file in [`ADR_DIRECTORY`] but the index is named
+/// The rule `adr-id`: every file in an ADR directory but its index is named
 /// `YYYYMMDD-HHMM-<slug>.md`, after a valid UTC minute, or carries one of the legacy numbers.
 ///
 /// # Errors
@@ -34,7 +34,7 @@ const SCRATCH_DIRECTORIES: [&str; 2] = ["mutants.out", "mutants.out.old"];
 /// When the directory cannot be read.
 pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for path in crate::tidy::entries_of(root, ADR_DIRECTORY)? {
+    for path in crate::tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         if name == INDEX_NAME || !root.join(&path).is_file() {
             continue;
@@ -58,6 +58,53 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
         violations.push(Violation::new(&path, 0, "adr-id", message));
     }
     Ok(violations)
+}
+
+/// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
+/// merges without the code owner, so one that changed a policy ADR would change policy
+/// without them (ADR-20261129-0742). It amends one when its `- Amends` line names it outside
+/// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+#[must_use]
+pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
+    // One ID in both directories keeps only the later kind here; `adr-number` reports that
+    // clash, so this rule need not.
+    let kinds: BTreeMap<AdrId, Kind> = entries.iter().map(|entry| (entry.id, entry.kind)).collect();
+    let technical =
+        |id: AdrId| entries.iter().find(|entry| entry.id == id && entry.kind == Kind::Technical);
+    let mut violations = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.kind == Kind::Technical) {
+        for amended in entry.amends.iter().filter(|id| kinds.get(id) == Some(&Kind::Policy)) {
+            violations.push(kind_violation(entry, &format!("amends the policy ADR-{amended}")));
+        }
+    }
+    for policy in entries.iter().filter(|entry| entry.kind == Kind::Policy) {
+        let Some(successors) = policy.status.strip_prefix("Superseded by") else {
+            continue;
+        };
+        for reference in references(successors) {
+            let Reference::Id(successor) = reference else {
+                continue;
+            };
+            if let Some(entry) = technical(successor) {
+                let what = format!("supersedes the policy ADR-{}", policy.id);
+                violations.push(kind_violation(entry, &what));
+            }
+        }
+    }
+    assert!(violations.iter().all(|v| v.rule == "adr-kind"), "only this rule is reported");
+    violations
+}
+
+/// The violation of `adr-kind` for the technical ADR `entry`, which does `what` to a policy ADR.
+fn kind_violation(entry: &Entry, what: &str) -> Violation {
+    assert!(entry.kind == Kind::Technical, "only a technical ADR is misfiled this way");
+    let message = format!(
+        "this technical ADR {what}, and a decision that changes policy is a policy ADR: move it \
+         to {}/, where the code owner approves it, or split the change to the policy ADR into a \
+         policy ADR of its own (ADR-20261129-0742)",
+        Kind::Policy.directory()
+    );
+    Violation::new(&entry.path(), 0, "adr-kind", message)
 }
 
 /// The rule `adr-reference`: every `ADR-` followed by a digit, in every text file that tidy
@@ -92,8 +139,9 @@ pub fn references_in(relative: &Path, text: &str, ids: &BTreeSet<AdrId>) -> Vec<
                 None => continue,
                 Some(Reference::Id(id)) if ids.contains(&id) => continue,
                 Some(Reference::Id(id)) => format!(
-                    "`ADR-{id}` names no ADR in docs/design/; cite one that exists. For an ADR \
-                     of another repository or a closed pull request, drop the `ADR-` prefix"
+                    "`ADR-{id}` names no ADR in docs/design/ or docs/decisions/; cite one that \
+                     exists. For an ADR of another repository or a closed pull request, drop \
+                     the `ADR-` prefix"
                 ),
                 Some(Reference::Malformed) => {
                     let digits: String = after
@@ -150,14 +198,68 @@ fn is_reference_source(file: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{check_file_names, check_references, references_in};
+    use super::{check_file_names, check_kinds, check_references, references_in};
+    use crate::adr::Kind;
     use crate::adr::id::AdrId;
+    use crate::adr::index::entry_of;
     use crate::tidy::scratch::Scratch;
     use std::collections::BTreeSet;
     use std::path::Path;
 
     fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
+    }
+
+    // Goal: the technical directory's names are checked like the policy directory's, its index
+    // is no ADR, and a tree without it passes.
+    #[test]
+    fn technical_file_names_are_checked() {
+        let scratch = Scratch::new("adr-technical-names");
+        scratch.write("docs/design/README.md", "");
+        assert_eq!(check_file_names(scratch.root()).unwrap(), Vec::new(), "no technical ADRs");
+        for name in ["README.md", "0035-scope.md", "notes.md"] {
+            scratch.write(&format!("docs/decisions/{name}"), "");
+        }
+        let violations = check_file_names(scratch.root()).unwrap();
+        let named: Vec<String> = violations.iter().map(|v| v.path.display().to_string()).collect();
+        assert_eq!(named, ["docs/decisions/notes.md"]);
+    }
+
+    // Goal: a technical ADR that amends a policy ADR outside parentheses, or that a policy ADR
+    // names as its successor, is reported; one that amends a technical ADR, or cites a policy
+    // ADR as context, passes, and so does a policy ADR that amends either kind.
+    #[test]
+    fn technical_adrs_never_change_policy() {
+        let adr = |number: u32, kind: Kind, header: &str| {
+            let text = format!("# ADR-{number:04}: T\n\n{header}\n- Summary: S.\n");
+            entry_of(AdrId::Legacy(number), kind, &format!("{number:04}-x.md"), &text)
+        };
+        let clean = [
+            adr(1, Kind::Policy, "- Status: Accepted\n- Amends: ADR-0035"),
+            adr(2, Kind::Policy, "- Status: Superseded by ADR-0003"),
+            adr(3, Kind::Policy, "- Status: Accepted"),
+            adr(35, Kind::Technical, "- Status: Proposed\n- Amends: ADR-0036 (see ADR-0001)"),
+            adr(36, Kind::Technical, "- Status: Superseded by ADR-0035"),
+        ];
+        assert_eq!(check_kinds(&clean), Vec::new());
+        let misfiled = [
+            adr(1, Kind::Policy, "- Status: Superseded by ADR-0037"),
+            adr(2, Kind::Policy, "- Status: Accepted"),
+            adr(36, Kind::Technical, "- Status: Proposed\n- Amends, once accepted: ADR-0002 (a)"),
+            adr(37, Kind::Technical, "- Status: Proposed"),
+        ];
+        let violations = check_kinds(&misfiled);
+        let found: Vec<(String, &str)> =
+            violations.iter().map(|v| (v.path.display().to_string(), v.rule)).collect();
+        let expected =
+            [("docs/decisions/0036-x.md", "adr-kind"), ("docs/decisions/0037-x.md", "adr-kind")];
+        assert_eq!(found, expected.map(|(path, rule)| (path.to_owned(), rule)));
+        assert!(violations[0].message.contains("amends the policy ADR-0002"), "{}", violations[0]);
+        assert!(
+            violations[1].message.contains("supersedes the policy ADR-0001"),
+            "{}",
+            violations[1]
+        );
     }
 
     // Goal: the index and well-formed names pass; a name without an ID, a number that no ADR had,
