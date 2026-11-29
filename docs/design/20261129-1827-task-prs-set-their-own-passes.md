@@ -39,6 +39,8 @@ a way to set `passes` back to false in a PR.
      PR's branch comes from the `pull_request` event; in the merge queue, GitHub is asked for
      the PR's head, and only when the entry sets `passes`;
    - the task exists at the base: a task that is new in the change starts with `false`;
+   - every dependency that the base gives the task passes after the change, so that dropping
+     one from its own `depends_on` does not help;
    - the task's acceptance tests, as the base defines them, run and pass in this run. They
      run in the PR's `gate` and again in the merge queue, where each entry is judged on its
      own squashed commit (as ADR-0017, point 4 did).

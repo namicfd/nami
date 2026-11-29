@@ -198,6 +198,24 @@ fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
 }
 
+// Goal: a task's PR cannot pass before the dependencies that the base gives it, not even by
+// dropping them from its own `depends_on`; no test runs then.
+#[test]
+fn check_pr_keeps_the_bases_dependencies() {
+    let (root, clone, base) = setup("dependencies", false);
+    let _cleanup = Cleanup(root);
+    let dropped = tasks_json(false, true).replace("[\"a\"]", "[]");
+    std::fs::write(clone.join(TASKS), dropped).expect("written");
+    let _ = commit(&clone, "Do b without a");
+    let tests = FakeTests::default();
+    let output = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/b"]);
+    assert!(
+        output.contains("error: `b` depends on `a` at the base, which does not pass"),
+        "{output}"
+    );
+    assert!(tests.ran.borrow().is_empty(), "nothing ran");
+}
+
 // Goal: a runner that returns no verdict for the flipped task never lets the flip through:
 // `check-pr` panics on it instead.
 #[test]

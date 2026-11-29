@@ -139,7 +139,8 @@ fn pull_number(text: &str) -> Result<Option<u32>, String> {
 }
 
 /// `test <id>`: runs task `id`'s acceptance tests as `check-pr` does, so that its PR knows
-/// before it sets `passes`.
+/// before it sets `passes`. The names come from this checkout's plans; `check-pr` takes them
+/// from the base, so a PR that edits its own list is judged on `main`'s.
 fn test(root: &Path, tests: &dyn Acceptance, id: &str) -> Result<String, String> {
     let tasks = super::valid_tasks(root)?;
     let task = tasks.iter().find(|task| task.id == id);
@@ -298,7 +299,12 @@ pub fn check_pr(
         }
     } else {
         match head_branch(change, services.pulls) {
-            Ok(branch) => problems.extend(flip_problems(&branch, &base_tasks, &flipped, services)),
+            Ok(branch) => problems.extend(flip_problems(
+                &branch,
+                (&base_tasks, &head_tasks),
+                &flipped,
+                services,
+            )),
             Err(error) => problems.push(error),
         }
     }
@@ -320,14 +326,16 @@ pub fn check_pr(
     ))
 }
 
-/// Why the change from `branch` may not set `passes` on the tasks `flipped`, whose definitions
-/// at the base are `base_tasks`. Empty means it may: exactly one task flips, its branch is
-/// `task/<id>` in this repository, it exists at the base, and its acceptance tests run and
-/// pass now. They run only when the rest holds, and a name that matches no test fails.
+/// Why the change from `branch` may not set `passes` on the tasks `flipped`, given the tasks
+/// at the base and at the head. Empty means it may: exactly one task flips, its branch is
+/// `task/<id>` in this repository, it exists at the base, every dependency the base gives it
+/// passes at the head (so dropping one from `depends_on` does not help), and its acceptance
+/// tests, as the base has them, run and pass now. They run only when the rest holds, and a
+/// name that matches no test fails.
 #[must_use]
 pub fn flip_problems(
     branch: &str,
-    base_tasks: &[Task],
+    (base_tasks, head_tasks): (&[Task], &[Task]),
     flipped: &[String],
     services: Services<'_>,
 ) -> Vec<String> {
@@ -351,6 +359,19 @@ pub fn flip_problems(
         problems.push(format!("`{id}` is new in this change; a task starts with `passes` false"));
         return problems;
     };
+    let head_passing: BTreeSet<&str> =
+        head_tasks.iter().filter(|other| other.passes).map(|other| other.id.as_str()).collect();
+    problems.extend(
+        task.depends_on
+            .iter()
+            .filter(|dependency| !head_passing.contains(dependency.as_str()))
+            .map(|dependency| {
+                format!(
+                    "`{id}` depends on `{dependency}` at the base, which does not pass after \
+                     this change; a task passes only after its dependencies"
+                )
+            }),
+    );
     if !problems.is_empty() {
         return problems;
     }
