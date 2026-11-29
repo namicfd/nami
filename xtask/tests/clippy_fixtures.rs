@@ -3,11 +3,12 @@
 //! `clippy.toml` bans paths by name, and the workspace lint table switches lints on by name. A
 //! toolchain bump can rename a lint or stop a path from resolving, and the check then goes
 //! silent. `xtask/fixtures/clippy/` holds one file per lint that the lint table sets to `warn`
-//! or `deny` or that a `[clippy:..]` or `[rustc:..]` tag in the style guide names, and the
-//! banned paths of `disallowed_<kind>` in `disallowed_<kind>.rs`. Each file's first line names
-//! the diagnostic it plants (`// expect: clippy::float_cmp`); `pedantic.rs` plants one lint of
-//! the group. The test builds a crate of those files under the root's lint table and
-//! `clippy.toml`, runs clippy on it and expects every planted diagnostic in its own file.
+//! or `deny`, which must cover every lint that a `[clippy:..]` or `[rustc:..]` tag in the style
+//! guide names, and the banned paths of `disallowed_<kind>` in `disallowed_<kind>.rs`. Each
+//! file's first line names the diagnostic it plants (`// expect: clippy::float_cmp`);
+//! `pedantic.rs` plants one lint of the group. The test builds a crate of those files under the
+//! root's lint table and `clippy.toml`, runs clippy on it and expects every planted diagnostic
+//! in its own file.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -124,8 +125,9 @@ fn expected_codes(name: &str, text: &str) -> Vec<String> {
     codes
 }
 
-/// The lints that need a fixture: those the lint tables switch on, those the style guide's tags
-/// name, and no `disallowed_<kind>` whose list in `clippy.toml` is empty.
+/// The lints that need a fixture: those the lint tables switch on, but no `disallowed_<kind>`
+/// whose list in `clippy.toml` is empty. Every lint that a style-guide tag names must be one of
+/// them, so a tag is always backed by the table and not by a lint's default level.
 fn required_lints(manifest: &str, configuration: &str, style_guide: &str) -> BTreeSet<String> {
     let mut required = BTreeSet::new();
     for table in LINT_TABLES {
@@ -135,9 +137,11 @@ fn required_lints(manifest: &str, configuration: &str, style_guide: &str) -> BTr
         let opening = format!("`[{tool}:");
         for piece in style_guide.split(opening.as_str()).skip(1) {
             let (lint, _rest) = piece.split_once("]`").expect("a tag ends in ]`");
-            if lint != "<lint>" {
-                let _new = required.insert(lint.to_owned());
-            }
+            let is_configured = lint == "<lint>" || required.contains(lint);
+            assert!(
+                is_configured,
+                "the style guide tags `[{tool}:{lint}]`, which no table enables"
+            );
         }
     }
     for (list, lint) in BAN_LISTS {
@@ -184,6 +188,12 @@ fn banned_paths(configuration: &str, list: &str) -> Vec<String> {
     let opening = format!("{list} = [");
     let mut lines = configuration.lines().skip_while(|line| line.trim() != opening);
     if lines.next().is_none() {
+        let is_written_otherwise = configuration.lines().any(|line| line.starts_with(list));
+        assert!(
+            !is_written_otherwise,
+            "clippy.toml's {list} does not open with `{opening}` on a line of its own; write it \
+             so, or teach this test its form"
+        );
         return Vec::new();
     }
     let mut paths = Vec::new();
