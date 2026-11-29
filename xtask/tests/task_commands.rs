@@ -915,9 +915,11 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let own = check_pr(&clone, &[&parent, "feature"]);
     assert_eq!(own, Ok(String::new()), "against HEAD^1, main's own flip of `a` is not the PR's");
 
-    // A flip that the PR makes itself is still caught against HEAD^1.
+    // A flip that the PR makes itself is still caught against HEAD^1. The PR also writes the
+    // `true` that `main` already holds for `a`: its merge changes nothing there, so, as in the
+    // merge queue, which judges the squashed commit against its parent, only `b` is its flip.
     let _ = git(&clone, &["checkout", "--quiet", "feature"]);
-    let b_passes = tasks_json(false)
+    let b_passes = tasks_json(true)
         .replace(r#"["b::works"], "passes": false"#, r#"["b::works"], "passes": true"#);
     std::fs::write(&tasks, b_passes).expect("tasks.json is written");
     let _ = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
@@ -931,7 +933,9 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
             .expect("ci.yml is readable");
     assert!(!workflow.contains("pull_request.base.sha"), "ci.yml names no stale base");
     assert!(workflow.contains("base=\"$(git rev-parse HEAD^1)\""), "a PR's base is HEAD^1");
-    assert!(workflow.contains("--verify 'HEAD^2'"), "a checkout that is no merge fails closed");
+    let is_merge_of_head = "\"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\"";
+    assert!(workflow.contains(is_merge_of_head), "a checkout that is no test merge fails closed");
+    assert!(workflow.contains("has no base for check-pr"), "an unknown event fails closed");
     let calls = workflow.matches("cargo xtask task check-pr ").count();
     let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
     assert!(
