@@ -56,16 +56,17 @@ decision that changes policy out of the unowned directory.
    `adr-index-doc`. The Amended by column names the amending ADRs of either kind, with a link
    into the other directory where needed.
 7. **No existing ADR moves now.** ADRs 0000 to 0033 are policy. The architecture ADRs of #45,
-   0034 to 0043, are mostly technical, but each also holds policy, and point 1 keeps a mixed
-   ADR with policy:
+   0034 to 0043, are mostly technical, but each also holds policy. Point 1 has a mixed decision
+   split; until it is, "when in doubt, it is policy" keeps it in `docs/design/`:
    - 0034, 0039, 0040, 0041, 0042 and 0043 amend a policy ADR once accepted (ADR-0001, 0003,
      0005, 0007 or 0014: pinned tools, conservation sums, a system library and `unsafe`, a
      Python reader, thresholds and reference data, row stencils and named state structs), which
      point 3 forbids to a technical ADR;
    - 0036 and 0037 require every selectable combination to pass its reference tiers, a
-     verification rule that no code-owned file holds;
-   - 0038 enforces that `kernels` depends only on `base` and `libm`, and makes a new block
-     design need a new ADR at review;
+     verification rule that no policy ADR outside #45 holds (ADR-0007 does not);
+   - 0038 enforces that `kernels` depends only on `base` and `libm`, and at review makes a
+     design that changes the block size per block, or allocates in the time loop, need a new
+     ADR;
    - 0035 and 0037 make a new extension point need an ADR, a workflow rule, and 0035 has the
      maintainer accept M3's ADR.
 

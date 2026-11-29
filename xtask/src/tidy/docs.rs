@@ -193,7 +193,9 @@ mod tests {
         assert_eq!(rules(&short), ["adr-number"], "the title has no time");
     }
 
-    // Goal: the ADR paths of both kinds come from the tree, sorted, without the indexes.
+    // Goal: the ADR paths come from the tree, sorted, without the indexes. The tree has no
+    // technical ADR yet; the scratch trees of `adr::rules` and `tidy`'s workspace tests cover
+    // `docs/decisions/`.
     #[test]
     fn adr_file_names_are_listed() {
         let names = adr_file_names(&crate::workspace_root()).unwrap();
