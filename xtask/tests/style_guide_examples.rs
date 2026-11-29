@@ -15,15 +15,18 @@
 //! a planted block. Every problem names the style guide's line.
 //!
 //! Beyond the code's own gate, each example averages two assertions per non-trivial function on
-//! its own, and none may use `expect` to silence a lint, because the expect budget does not
-//! count examples, nor carry a `cfg` other than `cfg(test)` (its item is dropped unchecked) or
-//! `rustfmt::skip`. An info string whose first word could read as Rust (`rs`, `.rs`, `Rust`,
-//! `rust,ignore`, a rustdoc word such as `ignore`, `ignore-<target>` or `edition2021`) is
-//! rejected unless it is exactly `rust`, and so is an unknown marker. The reader accepts only a
-//! subset of Markdown on which it and every renderer agree, so that no code can hide from it:
-//! no tabs, no line indented past its list item's text or a quote's `>`, fences of exactly
-//! three backticks at the start of a line, closed at the opener's indentation, and no other
-//! fence or HTML code element.
+//! its own. No attribute of an example may hold `expect` (the expect budget does not count
+//! examples), `cfg` other than a whole `cfg(test)` (its item would be dropped unchecked) or
+//! `rustfmt` (as in `rustfmt::skip`), and no example may define a macro with `macro_rules!`,
+//! whose body is compiled only where it expands. An info string whose first word could read as
+//! Rust (`rs`, `.rs`, `Rust`, `rust,ignore`, a rustdoc word such as `ignore`,
+//! `ignore-<target>` or `edition2021`) is rejected unless it is exactly `rust`, and so is an
+//! unknown marker. The reader accepts only a subset of Markdown on which it and every renderer
+//! agree, so that no code can hide from it: no white space but spaces and newlines; no line
+//! indented past its list item's text or a quote's `>`, nor a list item whose text starts five
+//! columns after its marker; fences of exactly three backticks at the start of a line, with no
+//! backtick in the info string, closed bare at the opener's indentation; no other fence; and no
+//! raw HTML outside code spans.
 //!
 //! What is not seen: a block labelled with another language, such as `text`, is trusted to hold
 //! no Rust; an excerpt is not compiled on its own, only its file is; the rules for
@@ -51,6 +54,9 @@ const TILDE_FENCE: &str = "~~~";
 const RUSTDOC_WORDS: [&str; 6] =
     ["ignore", "no_run", "should_panic", "compile_fail", "test_harness", "standalone_crate"];
 
+/// Words that no attribute of an example may hold ([`forbidden_construct`]).
+const ATTRIBUTE_BANS: [&str; 3] = ["expect", "cfg", "rustfmt"];
+
 /// Upper bound on nested quote markers read on one line.
 const QUOTE_DEPTH_MAX: u32 = 16;
 
@@ -63,7 +69,7 @@ const EXCERPT: &str = "excerpt=";
 /// Where an excerpt's file lives: the sources of the nami crates, which the gate checks.
 const EXCERPT_ROOT: &str = "crates";
 
-/// The widest gap after a list marker; a wider one starts code, and the item's text after one.
+/// The widest gap after a list marker; a wider one starts the item with code.
 const LIST_GAP_MAX: usize = 4;
 
 /// Where tidy files the complete examples: a nami crate outside `kernels`, so that the full style
@@ -318,12 +324,15 @@ fn forbidden_attributes_are_reported() {
         ("#[cfg(target_os = \"windows\")]\npub fn f() {}\n", "cfg"),
         ("#[cfg(not(test))]\npub fn f() {}\n", "cfg"),
         ("#[rustfmt::skip]\npub fn  f() {}\n", "rustfmt"),
+        ("#[cfg_attr(all(), cfg(any()))]\npub fn broken() -> u32 { \"x\" }\n", "cfg"),
+        ("#[cfg_attr(all(), rustfmt::skip)]\npub fn  f() {}\n", "rustfmt"),
+        ("macro_rules! gated { () => {} }\ngated!();\n", "macro_rules"),
     ];
     for (text, name) in forbidden {
-        assert_eq!(forbidden_attribute(text), Some(name), "{text}");
+        assert_eq!(forbidden_construct(text), Some(name), "{text}");
         let block = Block { text: text.to_owned(), ..block_with_info("rust") };
         let problems = tidy_problems(&[&block, &counting_block()]);
-        let says = format!("docs/TIGER_STYLE.md:7: this example carries the attribute `{name}`");
+        let says = format!("docs/TIGER_STYLE.md:7: this example uses `{name}`");
         assert!(problems.iter().any(|problem| problem.starts_with(&says)), "{problems:?}");
     }
     let allowed = [
@@ -334,7 +343,7 @@ fn forbidden_attributes_are_reported() {
         "fn f( {\n",
     ];
     for text in allowed {
-        assert_eq!(forbidden_attribute(text), None, "{text}");
+        assert_eq!(forbidden_construct(text), None, "{text}");
     }
 }
 
@@ -356,7 +365,15 @@ fn hidden_code_is_rejected() {
         ("Text.\n\n    ```text\n    fn hidden() {}\n    ```\n", 3, "indented past"),
         (">     fn hidden() {}\n", 1, "indent no quote past its `>`"),
         ("> >     fn hidden() {}\n", 1, "indent no quote past its `>`"),
-        ("\tfn hidden() {}\n", 1, "a tab"),
+        (">>>>>>>>>>>>>>>>>     fn hidden() {}\n", 1, "quotes nested deeper than 16"),
+        ("\tfn hidden() {}\n", 1, "the white space"),
+        ("Text.\r\r    fn hidden() {}\n", 1, "the white space"),
+        ("- a\n\n\u{a0}```text\n", 3, "the white space"),
+        ("```x``` shows an inline fence.\n\n```\nfn hidden() {}\n", 1, "a backtick after a fence"),
+        ("-     fn hidden() {}\n", 1, "starts 5 columns after its marker"),
+        ("> 1.     fn hidden() {}\n", 1, "starts 5 columns after its marker"),
+        ("<div>\n```text\n</div>\n", 1, "raw HTML"),
+        ("Text <!-- a comment -->\n", 1, "raw HTML"),
         ("````\nfn f() {}\n```\n", 1, "more than three backticks"),
         (
             "```rust\nfn a() {}\n    ```\nfn hidden() {}\n```\n",
@@ -364,8 +381,8 @@ fn hidden_code_is_rejected() {
             "at the indentation of its opener",
         ),
         ("```rust\nfn a() {}\n``` x\n", 3, "close a code block with a bare"),
-        ("Text <pre>fn a() {}</pre>\n", 1, "an HTML code element"),
-        ("<CODE>fn a() {}</CODE>\n", 1, "an HTML code element"),
+        ("Text <pre>fn a() {}</pre>\n", 1, "raw HTML"),
+        ("<CODE>fn a() {}</CODE>\n", 1, "raw HTML"),
     ];
     for (text, line, phrase) in hidden {
         let payload = std::panic::catch_unwind(|| blocks(text)).expect_err(text);
@@ -387,12 +404,14 @@ fn list_and_quote_prose_is_read() {
     let found = blocks(prose);
     assert_eq!(found.len(), 1, "one fenced block");
     assert!(found.iter().all(|block| block.text.contains("~~~ and ```")), "a string in a block");
-    assert_eq!(list_marker_width("- item"), Some(2));
-    assert_eq!(list_marker_width("12.   item"), Some(6));
-    assert_eq!(list_marker_width("1)      item"), Some(3), "five spaces or more: code after one");
-    assert_eq!(list_marker_width("**bold**"), None);
-    assert_eq!(list_marker_width("---"), None);
-    assert_eq!(list_marker_width("2026 was"), None);
+    assert_eq!(list_marker("- item"), Some((1, 1)));
+    assert_eq!(list_marker("12.   item"), Some((3, 3)));
+    assert_eq!(list_marker("1)      item"), Some((2, 6)), "rejected by the prose check");
+    assert_eq!(list_marker("-"), Some((1, 1)), "an empty item");
+    assert_eq!(list_marker("**bold**"), None);
+    assert_eq!(list_marker("---"), None);
+    assert_eq!(list_marker("2026 was"), None);
+    assert!(!holds_raw_html("A `<path>`, a < b and x <= y."), "code spans and comparisons");
 }
 /// A clean example with one non-trivial function, so that `tidy_problems` has a function.
 fn counting_block() -> Block {
@@ -440,10 +459,12 @@ fn blocks(text: &str) -> Vec<Block> {
     let mut contents: Vec<usize> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let number = u32::try_from(index + 1).expect("documents have < 2^32 lines");
+        let odd_space = line.chars().find(|mark| mark.is_whitespace() && *mark != ' ');
         assert!(
-            !line.contains('\t'),
-            "{STYLE_GUIDE}:{number}: a tab, which Markdown counts as up to four columns; indent \
-             and align with spaces"
+            odd_space.is_none(),
+            "{STYLE_GUIDE}:{number}: the white space {odd_space:?}, which Markdown may count as a \
+             line break or as more columns than this reader does (a tab, a carriage return or a \
+             no-break space); use only spaces and newlines"
         );
         let trimmed = line.trim_start();
         let indent = line.len() - trimmed.len();
@@ -483,13 +504,19 @@ fn fence_info(trimmed: &str, number: u32) -> Option<&str> {
         !info.starts_with('`'),
         "{STYLE_GUIDE}:{number}: a fence of more than three backticks; fence with exactly three"
     );
+    assert!(
+        !info.contains('`'),
+        "{STYLE_GUIDE}:{number}: a backtick after a fence makes the line prose with a code span \
+         to a renderer; start a code block's line with `{FENCE}` and its language only"
+    );
     Some(info)
 }
 
 /// Panics at a line outside code blocks that Markdown might show as code: a line indented past
 /// the content of its list item (an indented code block, whatever comes before it, and a fence
 /// inside one), a quote indented past its marker, a fence the reader does not open (`~~~`, after
-/// a list or quote marker, or inside prose), and an HTML `<pre>` or `<code>` element.
+/// a list or quote marker, or inside prose), a list item whose text starts five or more
+/// columns after its marker, and raw HTML.
 /// `contents` holds the content columns of the open list items, innermost last.
 fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, number: u32) {
     if trimmed.is_empty() {
@@ -506,12 +533,13 @@ fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, num
         "{code_advice}: it is indented past its list item's text, at column {content}; indent a \
          continuation as far as the item's text, and fence code with `{FENCE}`"
     );
-    let mut quoted = trimmed;
-    for _ in 0..QUOTE_DEPTH_MAX {
-        let Some(rest) = quoted.strip_prefix('>') else { break };
-        quoted = rest.strip_prefix(' ').unwrap_or(rest);
-        assert!(!quoted.starts_with(' '), "{code_advice}: indent no quote past its `>`");
-    }
+    let quoted = unquoted(trimmed, &code_advice);
+    let gap = list_marker(quoted).map_or(1, |(_, spaces)| spaces);
+    assert!(
+        gap <= LIST_GAP_MAX,
+        "{code_advice}: a list item whose text starts {gap} columns after its marker begins \
+         with code; leave one space after the marker"
+    );
     let is_fence = trimmed.starts_with(FENCE);
     let holds_a_fence = trimmed.contains(FENCE) || trimmed.contains(TILDE_FENCE);
     assert!(
@@ -520,18 +548,49 @@ fn check_prose_line(trimmed: &str, indent: usize, contents: &mut Vec<usize>, num
          quote marker, or one inside prose. Open code blocks with `{FENCE}` at the start of \
          their own line, and describe fences in words"
     );
-    let lower = trimmed.to_lowercase();
     assert!(
-        !lower.contains("<pre") && !lower.contains("<code"),
-        "{code_advice}: an HTML code element; fence code with `{FENCE}` and name its language"
+        !holds_raw_html(trimmed),
+        "{code_advice}: raw HTML, which a renderer may show as code or as a block the reader \
+         cannot follow; write Markdown, and put a `<` that starts no tag in a code span"
     );
-    if !is_fence {
-        contents.extend(list_marker_width(trimmed).map(|width| indent + width));
+    if !is_fence && quoted.len() == trimmed.len() {
+        contents.extend(list_marker(trimmed).map(|(marker, spaces)| indent + marker + spaces));
     }
 }
-/// The width of the list marker that starts `trimmed`, with the spaces after it: where the
-/// item's content starts, counted from the marker. `None` if the line is no list item.
-fn list_marker_width(trimmed: &str) -> Option<usize> {
+
+/// `trimmed` without its quote markers, each with one optional space. Panics if the text of a
+/// quote is indented, or if there are more markers than the reader follows.
+fn unquoted<'a>(trimmed: &'a str, code_advice: &str) -> &'a str {
+    let mut quoted = trimmed;
+    for _ in 0..QUOTE_DEPTH_MAX {
+        let Some(rest) = quoted.strip_prefix('>') else { break };
+        quoted = rest.strip_prefix(' ').unwrap_or(rest);
+        assert!(!quoted.starts_with(' '), "{code_advice}: indent no quote past its `>`");
+    }
+    assert!(
+        !quoted.starts_with('>'),
+        "{code_advice}: quotes nested deeper than {QUOTE_DEPTH_MAX}; nest them less"
+    );
+    quoted
+}
+
+/// True if `trimmed`, outside its code spans, holds a `<` that may start an HTML tag, comment or
+/// declaration. A line whose backticks do not pair up is read as if none were code.
+fn holds_raw_html(trimmed: &str) -> bool {
+    let pairs = trimmed.matches('`').count().is_multiple_of(2);
+    let prose = trimmed.split('`').enumerate().filter(|(index, _)| !pairs || index % 2 == 0);
+    let starts_tag = |piece: &str| {
+        let after = piece.split('<').skip(1);
+        after
+            .filter_map(|rest| rest.chars().next())
+            .any(|next| next.is_ascii_alphabetic() || matches!(next, '/' | '!' | '?'))
+    };
+    prose.map(|(_, piece)| piece).any(starts_tag)
+}
+
+/// The list marker that starts `trimmed`, as its width and the number of spaces after it, or
+/// `None` if the line is no list item.
+fn list_marker(trimmed: &str) -> Option<(usize, usize)> {
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
     let after_digits = trimmed.get(digits..).unwrap_or_default();
     let marker = match digits {
@@ -543,10 +602,8 @@ fn list_marker_width(trimmed: &str) -> Option<usize> {
     if spaces == 0 && !rest.is_empty() {
         return None;
     }
-    let gap = if (1..=LIST_GAP_MAX).contains(&spaces) { spaces } else { 1 };
-    Some(marker + gap)
+    Some((marker, spaces.max(1)))
 }
-
 /// `line` without the `indent` spaces of its fence. A blank line may be shorter.
 fn dedent(line: &str, indent: usize, number: u32) -> &str {
     if line.trim().is_empty() {
@@ -603,28 +660,30 @@ fn reads_as_rust(language: &str) -> bool {
     lower.contains("rust") || words.iter().any(|word| *word == "rs" || is_rustdoc_word(word))
 }
 
-/// The attribute that an example may not carry, if it carries one, found on tokens without
-/// recursion, also as an inner attribute and inside `cfg_attr`: `expect`, which silences a lint
-/// and which the expect budget does not count; `cfg` other than `cfg(test)`, whose item the
-/// compiler drops unchecked; and `rustfmt`, as in `rustfmt::skip`, which exempts it from
-/// formatting. Text that does not tokenize is left to the compiler, which reports it.
-fn forbidden_attribute(text: &str) -> Option<&'static str> {
+/// The construct that an example may not use, if it uses one, found on tokens without
+/// recursion: in any attribute, inner or outer, at any depth (so inside `cfg_attr` too),
+/// `expect`, which silences a lint and which the expect budget does not count; `cfg`, whose item
+/// the compiler drops unchecked, except a whole `#[cfg(test)]`, which `--all-targets` compiles;
+/// and `rustfmt`, as in `rustfmt::skip`, which exempts it from formatting. Anywhere,
+/// `macro_rules`: a macro's body is compiled only where it expands, and it can build attributes
+/// that this scan does not see. Text that does not tokenize is left to the compiler.
+fn forbidden_construct(text: &str) -> Option<&'static str> {
     let stream = text.parse::<proc_macro2::TokenStream>().ok()?;
     // Each pending stream says whether it is inside an attribute, and whether it is the whole
-    // of one, whose head is checked.
+    // of one, which may be `cfg(test)`.
     let mut pending = vec![(stream, false, false)];
     for _ in 0..TOKEN_GROUPS_MAX {
         let (group_stream, in_attribute, is_attribute) = pending.pop()?;
-        if is_attribute && let Some(found) = forbidden_head(group_stream.clone()) {
-            return Some(found);
+        if is_attribute && is_cfg_test(group_stream.clone()) {
+            continue;
         }
         let mut after_hash = false;
         for tree in group_stream {
             match tree {
                 proc_macro2::TokenTree::Ident(ident)
-                    if in_attribute && is_named(&ident, "expect") =>
+                    if banned_name(&ident, in_attribute).is_some() =>
                 {
-                    return Some("expect");
+                    return banned_name(&ident, in_attribute);
                 }
                 proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '#' => {
                     after_hash = true;
@@ -647,45 +706,47 @@ fn forbidden_attribute(text: &str) -> Option<&'static str> {
     panic!("an example holds more than {TOKEN_GROUPS_MAX} token groups");
 }
 
-/// `cfg` other than `cfg(test)`, or `rustfmt`, at the head of an attribute's tokens.
-fn forbidden_head(attribute: proc_macro2::TokenStream) -> Option<&'static str> {
+/// The forbidden name that `ident` is: `macro_rules` anywhere, and an [`ATTRIBUTE_BANS`] word
+/// inside an attribute.
+fn banned_name(ident: &proc_macro2::Ident, in_attribute: bool) -> Option<&'static str> {
+    let banned = if in_attribute { ATTRIBUTE_BANS.as_slice() } else { &[] };
+    banned.iter().chain(&["macro_rules"]).find(|name| is_named(ident, name)).copied()
+}
+
+/// True if an attribute's tokens are exactly `cfg(test)`.
+fn is_cfg_test(attribute: proc_macro2::TokenStream) -> bool {
     let trees: Vec<proc_macro2::TokenTree> = attribute.into_iter().collect();
-    let Some(proc_macro2::TokenTree::Ident(head)) = trees.first() else {
-        return None;
-    };
-    if is_named(head, "rustfmt") {
-        return Some("rustfmt");
-    }
     let is_test = |tree: &proc_macro2::TokenTree| match tree {
         proc_macro2::TokenTree::Group(group) => group.stream().to_string() == "test",
         proc_macro2::TokenTree::Ident(_)
         | proc_macro2::TokenTree::Punct(_)
         | proc_macro2::TokenTree::Literal(_) => false,
     };
-    let is_cfg_test = trees.len() == 2 && trees.last().is_some_and(is_test);
-    (is_named(head, "cfg") && !is_cfg_test).then_some("cfg")
+    let is_cfg = |tree: &proc_macro2::TokenTree| match tree {
+        proc_macro2::TokenTree::Ident(ident) => is_named(ident, "cfg"),
+        proc_macro2::TokenTree::Group(_)
+        | proc_macro2::TokenTree::Punct(_)
+        | proc_macro2::TokenTree::Literal(_) => false,
+    };
+    trees.len() == 2 && trees.first().is_some_and(is_cfg) && trees.last().is_some_and(is_test)
 }
-
 /// True for the identifier `name`, raw or not.
 fn is_named(ident: &proc_macro2::Ident, name: &str) -> bool {
     let text = ident.to_string();
     text.strip_prefix("r#").unwrap_or(&text) == name
 }
 
-/// The problem with an example that carries a forbidden attribute, if it carries one.
+/// The problem with an example that uses a forbidden construct, if it uses one.
 fn attribute_problem(block: &Block) -> Option<String> {
-    let name = forbidden_attribute(&block.text)?;
+    let name = forbidden_construct(&block.text)?;
     let reason = match name {
         "expect" => "it silences a lint, and the expect budget does not count examples",
-        "cfg" => {
-            "the compiler drops an item that is configured out unchecked; only `cfg(test)` is \
-                  compiled, by `--all-targets`"
-        }
-        _ => "it exempts the item from formatting",
+        "cfg" => "the compiler drops an item that is configured out unchecked",
+        "rustfmt" => "it exempts the item from formatting",
+        _ => "a macro's body is compiled only where it expands, and may build hidden attributes",
     };
     Some(format!(
-        "{STYLE_GUIDE}:{}: this example carries the attribute `{name}`: {reason}. Show code that \
-         needs none",
+        "{STYLE_GUIDE}:{}: this example uses `{name}`: {reason}. Show code that needs none",
         block.line
     ))
 }
@@ -916,8 +977,8 @@ fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
 }
 
 /// The diagnostic in one line of cargo's JSON output, if the line holds a compiler message that
-/// is not a summary. A summary, such as "2 warnings emitted", has neither a primary span nor a
-/// code; any other message without a primary span is kept, at [`NO_SPAN`]. Every line of the
+/// is not a summary ([`is_summary`]), which has neither a primary span nor a code. Any other
+/// message without a primary span is kept, at [`NO_SPAN`]. Every line of the
 /// output must be JSON, so that nothing is dropped unread.
 fn diagnostic(output_line: &str) -> Option<Diagnostic> {
     let value = json::parse(output_line).unwrap_or_else(|_| {
@@ -931,7 +992,8 @@ fn diagnostic(output_line: &str) -> Option<Diagnostic> {
     let spans = message.get("spans").and_then(Value::as_array).unwrap_or_default();
     let primary =
         spans.iter().find(|span| span.get("is_primary").and_then(Value::as_bool) == Some(true));
-    if primary.is_none() && code.is_none() {
+    let text = |key: &str| message.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+    if primary.is_none() && code.is_none() && is_summary(&text("level"), &text("message")) {
         return None;
     }
     let file = primary.and_then(|span| span.get("file_name")).and_then(Value::as_str);
@@ -939,7 +1001,6 @@ fn diagnostic(output_line: &str) -> Option<Diagnostic> {
         Some(Value::Number(number)) => number.parse().ok(),
         _ => None,
     });
-    let text = |key: &str| message.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
     Some(Diagnostic {
         code: code.map(str::to_owned),
         file: file.unwrap_or(NO_SPAN).to_owned(),
@@ -947,4 +1008,12 @@ fn diagnostic(output_line: &str) -> Option<Diagnostic> {
         level: text("level"),
         message: text("message"),
     })
+}
+
+/// True for rustc's summary of a build: "2 warnings emitted", "aborting due to 1 previous
+/// error", or a `failure-note` such as "For more information about this error, try ...".
+fn is_summary(level: &str, message: &str) -> bool {
+    let counts_warnings =
+        message.ends_with(" warning emitted") || message.ends_with(" warnings emitted");
+    level == "failure-note" || message.starts_with("aborting due to ") || counts_warnings
 }
