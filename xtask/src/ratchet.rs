@@ -71,7 +71,13 @@
 //!   ([`tree`]);
 //! - where no code owner reviews or has approved the head commit: something the ratchet cannot
 //!   vouch for though its evidence is complete, a hunk without a mutant, an edit without the
-//!   reviewer app's approval, or a build file.
+//!   reviewer app's approval, a build file, or a changed or deleted test or fixture below an
+//!   added-only path (ADR-20261129-1054).
+//!
+//! **Added-only paths.** The tooling's tests and fixtures (`scope::ADDED_ONLY_PATHS`) have no
+//! code owner either: a new file there merges like any change, and a change to a file that the
+//! base has, or a deletion, waits for a code owner's approval of the head, which the reviewer
+//! app's never replaces (ADR-20261129-1054).
 
 pub mod canonical;
 pub mod carry;
@@ -278,6 +284,10 @@ pub enum Reason {
     NoMutant,
     /// A manifest or build file in the rule paths.
     BuildFile,
+    /// A test or fixture file below an added-only path that the base already has, changed or
+    /// deleted (ADR-20261129-1054). Only a code owner's approval settles it, never the reviewer
+    /// app's: an edited test can weaken the check it pins.
+    ChangedTest,
     /// A form the ratchet refuses to read: a file outside the dialect, a symbolic link, a diff
     /// the class does not read.
     Refused,
@@ -295,7 +305,11 @@ impl Reason {
     pub fn settleable(self) -> bool {
         match self {
             Self::Evidence | Self::CarriedDiff => false,
-            Self::UnapprovedEdit | Self::NoMutant | Self::BuildFile | Self::Refused => true,
+            Self::UnapprovedEdit
+            | Self::NoMutant
+            | Self::BuildFile
+            | Self::ChangedTest
+            | Self::Refused => true,
         }
     }
 }
@@ -891,6 +905,7 @@ pub fn judge_with(
     }
     rule_set_step(base, head, tools, &mut verdict);
     owner_approval_step(base, tools, &mut verdict);
+    changed_tests(base, &mut verdict);
     observations_step(base, observed, tools, &mut verdict);
     let here = observed.ok().filter(|_| verdict.progress.observed);
     corpus::judge(base, head, here, tools, &mut verdict);
@@ -944,6 +959,36 @@ fn owner_approval_step(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     match verdict.inject(Step::OwnerApproval, tools, owner_approval(base, source)) {
         Ok(approved) => verdict.owner_approved = approved,
         Err(reason) => verdict.fail(Step::OwnerApproval, reason),
+    }
+}
+
+/// Holds every changed test or fixture file below an added-only path that the base already
+/// has, changed or deleted, for a code owner's approval of the head (ADR-20261129-1054). A new
+/// file there needs none. The changed paths come from comparing the two trees, which knows no
+/// renames: a renamed or moved file is the deletion of a file the base has. A path whose kind
+/// in the base cannot be read fails the scope.
+fn changed_tests(base: &Path, verdict: &mut Verdict) {
+    let changed: Vec<String> =
+        verdict.changed.iter().filter(|path| scope::is_added_only(path)).cloned().collect();
+    assert!(
+        changed.is_empty() || verdict.progress.scoped,
+        "only the changed paths of a read scope are judged"
+    );
+    for path in changed {
+        match fs::symlink_metadata(base.join(&path)) {
+            Ok(_) => verdict.unprovable(
+                Reason::ChangedTest,
+                format!(
+                    "{path} changes or deletes a test or fixture that the base has; only a code \
+                     owner's approval of the head commit settles that (ADR-20261129-1054). To \
+                     add a case, add a new file instead"
+                ),
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                verdict.fail(Step::Scope, format!("cannot read the base's {path}: {error}"));
+            }
+        }
     }
 }
 
@@ -1446,6 +1491,7 @@ mod tests {
     fn only_complete_evidence_settles() {
         let settleable =
             [Reason::UnapprovedEdit, Reason::NoMutant, Reason::BuildFile, Reason::Refused];
+        assert!(Reason::ChangedTest.settleable(), "a code owner's approval settles a test change");
         assert!(settleable.iter().all(|why| why.settleable()));
         assert!(!Reason::Evidence.settleable() && !Reason::CarriedDiff.settleable());
         let mut refused = Verdict::default();
@@ -1486,6 +1532,44 @@ mod tests {
         );
         let additive = Verdict { class: Some(Class::default()), ..Verdict::default() };
         assert_eq!(additive.line(), "ratchet: pass (additive)");
+    }
+
+    // Goal: ADR-20261129-1054: a new test or fixture file needs no approval; a changed or
+    // deleted one, a renamed one among them, is held until a code owner approves the head, and
+    // the reviewer app's approval does not stand in. A tidy fixture stays the ratchet's to
+    // prove, and a changed test under an owned path is the owner's review anyway.
+    #[test]
+    fn changed_tests_wait_for_a_code_owner() {
+        let base = crate::tidy::scratch::Scratch::new("ratchet-changed-tests");
+        base.write("xtask/tests/old.rs", "#[test]\nfn old() {}\n");
+        base.write("xtask/fixtures/clippy/kept.rs", "// expect: clippy::todo\n");
+        base.write("xtask/fixtures/tidy/a.fires.fixture", "// path: crates/a.rs\n");
+        let scoped = |changed: &[&str]| {
+            let mut verdict = Verdict {
+                changed: changed.iter().map(|path| (*path).to_owned()).collect(),
+                ..Verdict::default()
+            };
+            verdict.progress.scoped = true;
+            verdict
+        };
+        let mut added = scoped(&["xtask/tests/new.rs", "xtask/fixtures/clippy/new.rs"]);
+        super::changed_tests(base.root(), &mut added);
+        assert!(added.unproven.is_empty() && added.unproven_after.is_empty(), "{added:?}");
+        let renamed = ["xtask/tests/old.rs", "xtask/tests/renamed.rs"];
+        let mut held = scoped(&renamed);
+        held.progress.app_approved = true;
+        super::changed_tests(base.root(), &mut held);
+        assert_eq!(held.unproven.len(), 1, "the deleted half of a rename: {:?}", held.unproven);
+        assert!(held.unproven[0].starts_with("xtask/tests/old.rs changes or deletes"));
+        assert!(held.line().starts_with("ratchet: no verdict"), "{}", held.line());
+        assert!(held.is_settleable(), "a code owner's approval settles it");
+        let mut approved = scoped(&renamed);
+        approved.owner_approved = true;
+        super::changed_tests(base.root(), &mut approved);
+        assert!(approved.unproven.is_empty() && approved.notes.len() == 1, "{approved:?}");
+        let mut other = scoped(&["xtask/fixtures/tidy/a.fires.fixture", "xtask/src/hook.rs"]);
+        super::changed_tests(base.root(), &mut other);
+        assert!(other.unproven.is_empty(), "rule paths and core are judged elsewhere");
     }
 
     // Goal: the tail keeps the last non-blank lines on one line.

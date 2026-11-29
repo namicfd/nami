@@ -200,6 +200,13 @@ The protected paths are:
     `GH_TOKEN=$(xtask/agent-token.sh) gh pr edit <n> --add-reviewer cxkoda` (the login in
     `.github/CODEOWNERS`), and say in the description why the edit is needed.
 
+  The tooling's tests and fixtures, `xtask/tests/` and `xtask/fixtures/`, are not protected
+  either (ADR-20261129-1054). A **new file** there merges like any change. A **change to a file
+  that exists there, or a deletion** (a rename is one) makes the `ratchet` say `no verdict`
+  until a code owner approves the head; the reviewer app's approval does not count. So add a
+  case as a new file, and request the owner's review, as for an edit, when you must change one.
+  A rule path below them, such as `xtask/fixtures/tidy/`, follows the rules above.
+
   A PR that also touches a path outside the rule paths waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:

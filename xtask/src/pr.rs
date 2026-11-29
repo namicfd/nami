@@ -89,11 +89,12 @@ pub struct Line {
 /// # Errors
 ///
 /// Returns the line and the reason if a pattern is not in one of the three supported forms, or
-/// has no owner although it is not one of the ratchet's rule paths. An unsupported form is an
-/// error, not skipped, and only the rule paths may be unowned (ADR-0022), so that no path loses
-/// its protection silently.
+/// has no owner although it is neither one of the ratchet's rule paths nor an added-only path.
+/// An unsupported form is an error, not skipped, and only the paths that the ratchet judges may
+/// be unowned (ADR-0022, ADR-20261129-1054), so that no path loses its protection silently.
 pub fn parse_codeowners(text: &str) -> Result<Vec<Line>, String> {
-    let rule_paths = crate::ratchet::scope::rule_patterns();
+    let mut unownable = crate::ratchet::scope::rule_patterns();
+    unownable.extend(crate::ratchet::scope::added_only_patterns());
     let mut lines = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let mut words = line.split_whitespace().take_while(|word| !word.starts_with('#'));
@@ -108,11 +109,11 @@ pub fn parse_codeowners(text: &str) -> Result<Vec<Line>, String> {
             ));
         };
         let is_owned = words.next().is_some();
-        if !is_owned && !rule_paths.contains(&parsed) {
+        if !is_owned && !unownable.contains(&parsed) {
             return Err(format!(
                 "{CODEOWNERS_FILE}:{line_number}: pattern `{pattern}` has no owner, and only \
-                 the ratchet's rule paths may be unowned (ADR-0022); name the owner, or remove \
-                 the line"
+                 the ratchet's rule paths and added-only paths may be unowned (ADR-0022, \
+                 ADR-20261129-1054); name the owner, or remove the line"
             ));
         }
         lines.push(Line { pattern: parsed, is_owned });
@@ -670,10 +671,12 @@ mod tests {
             "lints/Cargo.toml",
             "lints/src/lib.rs",
             "lints/ui/main.rs",
+            "xtask/fixtures/clippy/float_cmp.rs",
             "xtask/fixtures/tidy/usize.fires.fixture",
             "xtask/src/hook.rs",
             "xtask/src/tidy.rs",
             "xtask/src/tidy/registry.rs",
+            "xtask/tests/ratchet.rs",
         ]);
         let unprotected = paths(&[
             "README.md",
@@ -681,32 +684,38 @@ mod tests {
             "docs/research/notes.md",
             "lints/src/lib.rs",
             "lints/ui/main.rs",
+            "xtask/fixtures/clippy/float_cmp.rs",
             "xtask/fixtures/tidy/usize.fires.fixture",
             "xtask/src/tidy/registry.rs",
+            "xtask/tests/ratchet.rs",
         ]);
         let expected: Vec<String> =
             changed.iter().filter(|path| !unprotected.contains(path)).cloned().collect();
         assert_eq!(protected_paths(&patterns, &changed), expected);
     }
 
-    // Goal: CODEOWNERS leaves exactly the ratchet's rule paths without an owner, as the policy
-    // flip of ADR-0022 does, and protects everything else as before.
+    // Goal: CODEOWNERS leaves exactly the added-only paths and then the ratchet's rule paths
+    // without an owner, as the policy flips of ADR-0022 and ADR-20261129-1054 do, and protects
+    // everything else as before.
     #[test]
-    fn real_codeowners_unowns_exactly_the_rule_paths() {
+    fn real_codeowners_unowns_exactly_the_ratchets_paths() {
         let lines = real_codeowners();
         let unowned: Vec<&Pattern> =
             lines.iter().filter(|line| !line.is_owned).map(|line| &line.pattern).collect();
-        let rule_paths = crate::ratchet::scope::rule_patterns();
-        assert_eq!(unowned, rule_paths.iter().collect::<Vec<_>>(), "unowned lines, in order");
+        let mut judged = crate::ratchet::scope::added_only_patterns();
+        judged.extend(crate::ratchet::scope::rule_patterns());
+        assert_eq!(unowned, judged.iter().collect::<Vec<_>>(), "unowned lines, in order");
         let examples = paths(&[
             "docs/RULES.md",
             "lints/Cargo.toml",
             "lints/src/lib.rs",
             "lints/ui/main.stderr",
+            "xtask/fixtures/ratchet/a.frozen",
             "xtask/fixtures/tidy/usize.fires.fixture",
             "xtask/src/tidy.rs",
             "xtask/src/tidy/registry.rs",
             "xtask/src/tidy/rust_source.rs",
+            "xtask/tests/support/mod.rs",
         ]);
         assert_eq!(
             protected_paths(&lines, &examples),
@@ -784,8 +793,12 @@ mod tests {
         }
         let error = parse_codeowners("/a # @owner\n").expect_err("a comment is not an owner");
         assert!(error.starts_with(".github/CODEOWNERS:1: pattern `/a` has no owner"), "{error}");
+        let only = "only the ratchet's rule paths and added-only paths may be unowned";
         let near = parse_codeowners("/lints/\n").expect_err("only the rule paths themselves");
-        assert!(near.contains("only the ratchet's rule paths may be unowned"), "{near}");
+        assert!(near.contains(only), "{near}");
+        let above = parse_codeowners("/xtask/\n").expect_err("only the added-only paths");
+        assert!(above.contains(only), "{above}");
+        assert!(parse_codeowners("/xtask/tests/\n/xtask/fixtures/\n").is_ok(), "added-only");
     }
 
     // Goal: each form covers exactly its paths. Method: for each pattern, paths on both sides of

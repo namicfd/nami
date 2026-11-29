@@ -27,6 +27,13 @@ pub const RULE_PATHS: [&str; 12] = [
     "/xtask/src/tidy/tokens.rs",
 ];
 
+/// The directories of tooling tests and fixtures, in CODEOWNERS form, where a new file needs no
+/// code owner (ADR-20261129-1054). `.github/CODEOWNERS` leaves them without an owner, and the
+/// ratchet holds every change to a file that the base already has, or a deletion, until a code
+/// owner approves the head commit. A rule path below them, such as `xtask/fixtures/tidy/`,
+/// stays the ratchet's to prove (ADR-0022).
+pub const ADDED_ONLY_PATHS: [&str; 2] = ["/xtask/fixtures/", "/xtask/tests/"];
+
 /// Directories whose changes make the ratchet run its checks, even when no rule path changed:
 /// a change to the core of the tooling can loosen a rule as well, and the owner who reviews it
 /// gets the ratchet's findings.
@@ -38,14 +45,20 @@ const LINT_DIRECTORY: &str = "lints/";
 /// The xtask module that runs dylint over the workspace.
 const DYLINT_WRAPPER: &str = "xtask/src/dylint.rs";
 
-/// The CODEOWNERS that the policy flip of ADR-0022 gives: `today`'s file with a line without an
-/// owner for each rule path appended, so that on GitHub, where the last matching line wins, the
-/// rule paths lose their owner and every other path keeps it. The "after ADR-0022" verdict is
-/// computed with it, and the flipped file in the policy PR must equal it.
+/// The CODEOWNERS that the policy flips of ADR-0022 and ADR-20261129-1054 give: `today`'s file
+/// with a line without an owner for each added-only path and then each rule path appended, so
+/// that on GitHub, where the last matching line wins, those paths lose their owner and every
+/// other path keeps it. The "after ADR-0022" verdict is computed with it, and the real file must
+/// equal it.
 #[must_use]
 pub fn flipped_codeowners(today: &str) -> String {
     let mut flipped = today.trim_end().to_owned();
-    flipped.push_str("\n\n# Rule paths: they merge on the ratchet's proof (ADR-0022).\n");
+    flipped.push_str("\n\n# Added-only paths: a new file needs no owner (ADR-20261129-1054).\n");
+    for path in ADDED_ONLY_PATHS {
+        flipped.push_str(path);
+        flipped.push('\n');
+    }
+    flipped.push_str("\n# Rule paths: they merge on the ratchet's proof (ADR-0022).\n");
     for path in RULE_PATHS {
         flipped.push_str(path);
         flipped.push('\n');
@@ -70,11 +83,35 @@ pub fn rule_patterns() -> Vec<Pattern> {
     patterns
 }
 
+/// The added-only paths as patterns.
+#[must_use]
+pub fn added_only_patterns() -> Vec<Pattern> {
+    let patterns: Vec<Pattern> = ADDED_ONLY_PATHS
+        .iter()
+        .map(|path| {
+            crate::pr::parse_pattern(path).expect("added-only paths are in CODEOWNERS form")
+        })
+        .collect();
+    assert!(
+        rule_patterns().iter().all(|rule| !patterns.contains(rule)),
+        "no added-only path is also a rule path"
+    );
+    patterns
+}
+
 /// True if `path`, relative to the root with `/` separators, is a rule path.
 #[must_use]
 pub fn is_rule_path(path: &str) -> bool {
     assert!(!path.starts_with('/'), "paths are relative to the root");
     rule_patterns().iter().any(|pattern| pattern.matches(path))
+}
+
+/// True if `path` lies below an added-only path and is no rule path: a new file there needs no
+/// owner, and a change to an existing one needs a code owner's approval of the head.
+#[must_use]
+pub fn is_added_only(path: &str) -> bool {
+    assert!(!path.starts_with('/'), "paths are relative to the root");
+    !is_rule_path(path) && added_only_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
 /// True if a change to `path` can change what tidy or dylint reports.
@@ -91,7 +128,36 @@ pub fn is_lint_tooling(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, rule_patterns};
+    use super::{
+        ADDED_ONLY_PATHS, RULE_PATHS, is_added_only, is_lint_tooling, is_rule_path, is_tooling,
+        rule_patterns,
+    };
+
+    // Goal: the tooling's tests and fixtures are added-only, except the tidy fixtures, which
+    // are rule paths, and nothing else is: not the tooling's code, its inline tests, nor the
+    // tests of the nami crates.
+    #[test]
+    fn added_only_paths_are_the_tooling_tests_and_fixtures() {
+        for path in [
+            "xtask/tests/ratchet.rs",
+            "xtask/tests/support/mod.rs",
+            "xtask/fixtures/clippy/float_cmp.rs",
+            "xtask/fixtures/ratchet/xtask/src/tidy/registry.rs.frozen",
+        ] {
+            assert!(is_added_only(path), "{path} is added-only");
+        }
+        for path in [
+            "xtask/fixtures/tidy/usize.fires.fixture",
+            "xtask/src/ratchet.rs",
+            "xtask/Cargo.toml",
+            "xtask/testsuite.rs",
+            "crates/alloc-guard/tests/counting.rs",
+            "lints/ui/main.rs",
+        ] {
+            assert!(!is_added_only(path), "{path} is not added-only");
+        }
+        assert!(ADDED_ONLY_PATHS.is_sorted(), "keep the added-only paths sorted");
+    }
 
     // Goal: the rule paths are what decides what a rule reports; the walk, the command line,
     // the fixture harness, the workspace rules and the lint library's manifests are not.

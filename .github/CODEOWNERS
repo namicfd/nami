@@ -1,5 +1,7 @@
-# Paths that need maintainer review (ADR-0008, ADR-0009). The rule paths at the end have no owner:
-# the required `ratchet` check proves a change to them, and an edit to existing rule code also
+# Paths that need maintainer review (ADR-0008, ADR-0009). The added-only paths and the rule
+# paths at the end have no owner: the required `ratchet` check judges a change to them. A new
+# test or fixture file merges like any change; a change to one that exists, or a deletion,
+# needs a code owner's approval of the head (ADR-20261129-1054). An edit to existing rule code
 # needs the reviewer app's or a code owner's approval (ADR-0022).
 
 # Manifests, lockfile and tool configuration.
@@ -31,6 +33,14 @@
 # Reference solutions, their generators and reference data (ADR-0007).
 /crates/reference/         @cxkoda
 /tools/                    @cxkoda
+
+# Added-only paths: the tooling's tests and fixtures. They have no owner, and the required
+# `ratchet` check holds every change to a file the base already has, and every deletion, until
+# a code owner approves the head commit; a renamed file is a deletion (ADR-20261129-1054). They
+# must be what `flipped_codeowners` in `xtask/src/ratchet/scope.rs` appends before the rule
+# paths.
+/xtask/fixtures/
+/xtask/tests/
 
 # Rule paths: what a tidy rule or a dylint lint reports, its fixtures and UI cases, and the
 # generated rule list. They have no owner: a PR that changes only these merges once the
