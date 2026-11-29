@@ -6,8 +6,10 @@
   by turns and time, and a usage limit is its own no verdict; Decision 5, the model job's
   sign-in through workload identity federation; the Enforcement line on the federation rule;
   the Consequence "capped at about 2 USD"; the rejected alternative "A stored Anthropic API
-  key in CI"), ADR-0023 (the `nami-reviewer` row's "The model job holds no Anthropic key",
-  and the Consequence that the review job "holds no stored key at all")
+  key in CI"), ADR-0023 (the `nami-reviewer` row's "The model job holds no Anthropic key";
+  the Consequence that the review job "holds no stored key at all"; rule 1, "an environment
+  named after the app", for a secret that is no app's key; rule 3, that the step that names
+  the secret only writes it to a file, for the model job's step, Decision 2)
 - Summary: The CI review's model job signs in with the maintainer's Claude subscription,
   through a year-long OAuth token from `claude setup-token`, stored as a secret of the
   main-only environment `nami-review-model`. This reverses the choice of no stored Anthropic
@@ -33,7 +35,9 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
 - Anthropic's Claude Code documentation allows this for one person's own subscription.
 - The token shares the subscription's 5-hour and weekly limits with the maintainer's own
   sessions and their agents.
-- `--max-budget-usd` caps nothing on a subscription.
+- A subscription bills no spend per run, so there is none for `--max-budget-usd` to cap; it
+  would only count Claude Code's estimate at API prices. Runs past the plan's limit are
+  billed only if the account has extra usage (usage credits) turned on.
 - The token is account-wide: no spend cap, no scope narrower than the account, and a revoked
   token may keep working for a while.
 
@@ -46,15 +50,24 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
    fetch and refresh are removed; reverting the PR that made this change is the rollback, and
    runbook step 11, "Restore federation", says what the Console rule must match.
 2. **The token is guarded as a stored key.**
-   - Only that one step has it (ADR-0023, rule 3); the job has no `id-token: write`.
+   - Only that one step names it. **This amends ADR-0023, rule 3,** for that step: the rule
+     has the step only write a key to a file, which the next step deletes before any other
+     program runs. Here the program that needs the token is Claude Code itself, so the token
+     stays in its process's environment for the whole run, while the model reads the PR. The
+     environment is named for its job, not for an app (rule 1), because the token is no
+     app's key. The job has no `id-token: write`.
    - The step masks it in the log (`::add-mask::`), on top of GitHub's own masking.
    - The job uploads nothing, and fails, when the model's answer contains it.
    - The model's tools stay as they are: Read, Grep, Glob and Agent, under `--restricted`,
      which runs no command and keeps the file tools inside the context and tree directories.
      No hooks, no settings files, no MCP servers, no CLAUDE.md.
+   - The job refuses a head that tracks a symlink, which could point the file tools at
+     `/proc/self/environ`. The repository tracks none.
    - Only PRs by `nami-agent[bot]` or a code owner are reviewed (`review select`).
    - The maintainer makes a new token within a year, and revokes the old one (runbook,
      step 11).
+   - The maintainer keeps extra usage off, so that a review past the plan's limit stops
+     rather than bills; with it on, those runs bill usage credits.
 3. **A run is bounded by turns and time, not dollars.** `--max-turns 80` for the lead, about
    twice the most turns seen (39), and `timeout-minutes: 30` on the step, about twice the
    longest job. A run over either is no verdict.
@@ -70,7 +83,7 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
 ## Enforcement
 
 - `review.yml`: the environment on the model job, the secret in one step's `env:`, the mask,
-  the leak check, `--max-turns` and the step's timeout.
+  the leak check, the refusal of symlinks, `--max-turns` and the step's timeout.
 - `cargo xtask review post`: `xtask/src/review/findings.rs` tells the usage limit from
   Claude Code's `api_error`. Its tests `a_usage_limit_is_its_own_no_verdict` and
   `post_resolves_then_reviews_the_head` pin the wording and that nothing is approved.
@@ -85,16 +98,20 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   instead, which the maintainer's own sessions and agents share: a busy day of agents can
   leave PRs with "usage limit reached", and a burst of reviews can slow the maintainer's
   sessions.
-- The review body's cost line is Claude Code's estimate at API prices, marked as not billed.
+- The review body's cost line is Claude Code's estimate at API prices, marked as not billed
+  on the subscription. The model job's log prints Claude Code's refusal text at the limit,
+  which says when the limit resets.
 - **The risks this accepts:**
   - **A year-long, account-wide secret.** A leaked token gives the maintainer's whole Claude
     account to whoever holds it, with no spend cap, until it is revoked, and a revoked token
     may keep working for a while. Federation had no such secret.
   - **The model that holds the token reads PR text from a public repository.** Only trusted
     authors' PRs are reviewed, but a PR's diff can quote anything. The model cannot read its
-    own environment, run a command or reach the network, and an answer that contains the
-    token is never uploaded. An answer that encodes the token would pass the leak check, but
-    the model has no way to read it in the first place.
+    own environment, run a command or reach the network, a head with a symlink is refused,
+    and an answer that contains the token is never uploaded. An answer that encodes the
+    token would pass the leak check. What stops that is that the model cannot read the token
+    at all, and that rests on `--restricted` keeping the file tools inside two directories,
+    which no test in the repository checks.
   - **Shared limits.** At the limit a PR gets no verdict and waits.
 - Claude Code's behaviour at the limit is not documented. The detection rests on the pinned
   release's result shape (Evidence). If a later release changes it, a limit reads as

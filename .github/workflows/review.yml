@@ -28,8 +28,10 @@
 #   file reaches main: a job that names a missing environment makes GitHub create it with no
 #   branch rule, and a `pull_request` run of any branch could then read its secret. Never a
 #   repository secret, for the same reason;
-# - in each job, one step has the secret in its environment (rule 3); no job has
-#   `id-token: write`;
+# - in each job, one step names the secret in its `env:` (rule 3); no job has `id-token: write`.
+#   The post job's step only writes the key to a file. The model job's step cannot: Claude Code
+#   itself needs the token, so it stays in that process's environment while the model reads
+#   the PR. ADR-20261129-2019 amends rule 3 for that step;
 # - two tokens, each narrow (rule 2): every read uses the workflow's own token, GH_TOKEN; the
 #   reviewer app's token, NAMI_REVIEW_TOKEN, has `pull_requests: write`, plus `contents: write`
 #   for the model's review, which resolves threads (only the PR's author or a writer may), and
@@ -82,8 +84,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The pinned Claude Code release, the model and the bounds of one review run. On a
-  # subscription `--max-budget-usd` caps nothing, so a run is bounded by the lead's turns and
-  # the step's time instead (ADR-20261129-2019). The lead took 13 to 39 turns and the job
+  # subscription there is no per-run spend to cap: `--max-budget-usd` would only count Claude
+  # Code's estimate at API prices. So a run is bounded by the lead's turns and the step's time
+  # instead (ADR-20261129-2019). The lead took 13 to 39 turns and the job
   # about 13 minutes in the 13 runs before the switch (2026-11-29); the bounds are about
   # twice that. A run over either is no verdict, and the PR falls back to a code owner.
   #
@@ -185,6 +188,16 @@ jobs:
           git fetch --quiet --no-tags origin "${HEAD_SHA}"
           mkdir -p "${RUNNER_TEMP}/review/tree" "${RUNNER_TEMP}/review/context"
           git archive "${HEAD_SHA}" | tar -x -C "${RUNNER_TEMP}/review/tree"
+          # A symlink in the PR could point the model's file tools at `/proc/self/environ`,
+          # which holds the subscription's token in the next step. The repository tracks none,
+          # so any is refused (ADR-20261129-2019).
+          # Only the count is printed: a path is the PR's text, and could forge a workflow
+          # command in the log.
+          links=$(find "${RUNNER_TEMP}/review/tree" -type l -printf x | wc -c)
+          if [[ "${links}" != 0 ]]; then
+            echo "::error::The head tracks ${links} symlink(s), which the review refuses."
+            exit 1
+          fi
           base=$(git merge-base origin/main "${HEAD_SHA}")
           git diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/review/context/diff.patch"
       - name: cargo xtask review context
@@ -252,8 +265,12 @@ jobs:
             echo "::warning::the run's subagent counts could not be read"
           if [[ "$(jq -r '.api_error // empty' "${result}" 2> /dev/null)" == \
             usage_limit_reached ]]; then
+            # Claude Code's own refusal text, not the model's, names when the limit resets.
+            # Printable ASCII only, cut short, and with no `::`, so that it forges no command.
+            said=$(jq -r '.result // "" | tostring | gsub("[^ -~]"; " ") | gsub(":+"; ":") |
+              .[0:200]' "${result}" 2> /dev/null || true)
             echo "::warning::The subscription's usage limit was reached: no verdict. Re-run" \
-              "the review workflow after the limit resets."
+              "the review workflow after the limit resets. Claude Code said: ${said}"
           fi
           # grep exits 1 for no match; a match (0) or its own error (2) counts as a leak, so
           # that the check never fails open.
