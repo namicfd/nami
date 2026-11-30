@@ -149,7 +149,8 @@ pub enum Check {
     EndToEnd,
     /// Mutation testing of the rule-path diff misses nothing.
     Mutants,
-    /// The reviewer app reviewed the head, and resolved every thread.
+    /// The reviewer app reviewed the head, and every thread it opened is resolved, by it or by a
+    /// code owner.
     Review,
 }
 
@@ -1095,7 +1096,7 @@ fn judge_proof(
     let class = class.as_ref();
     let inputs = mutants::Inputs { base, head, rule_paths: &rule_paths, evidence, tools, class };
     mutants::judge(&inputs, verdict);
-    review_gate(tools, verdict);
+    review_gate(base, tools, verdict);
     conclude(verdict);
 }
 
@@ -1203,8 +1204,9 @@ fn unapproved_edit(class: &class::Class) -> Option<String> {
 /// The step [`Step::ReviewGate`] ([`review::check`]): its findings go into `verdict`. An
 /// additive diff needs nothing more, so a head that the reviewer app has not reviewed, or a
 /// repository without the app, is a note. An edit to existing rule code needs the app's
-/// approval of the head commit with no finding, which the step records for [`conclude`].
-fn review_gate(tools: &Tools<'_>, verdict: &mut Verdict) {
+/// approval of the head commit with no finding, which the step records for [`conclude`]. The
+/// code owners who may resolve the reviewer's threads come from the CODEOWNERS of `base`.
+fn review_gate(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::ReviewGate);
     let Some(source) = &tools.review else {
         verdict.skip(Step::ReviewGate, "no reviews are read (`--no-review`)");
@@ -1223,7 +1225,20 @@ fn review_gate(tools: &Tools<'_>, verdict: &mut Verdict) {
             review::REVIEWER_APP
         ));
     };
-    review::check(source.reviews, source.pull, &source.head, reviewer, tools, verdict);
+    // The code owners come from the base's CODEOWNERS, never the head's: a pull request cannot
+    // make its own author an owner. If it cannot be read, nobody is one, and the step fails.
+    let owners = match fs::read_to_string(base.join(CODEOWNERS)) {
+        Ok(text) => crate::issue::trust::Trust::from_codeowners(&text),
+        Err(error) => {
+            verdict.fail(
+                Step::ReviewGate,
+                format!("cannot read the base's {CODEOWNERS}: {error}; restore the file"),
+            );
+            crate::issue::trust::Trust::from_codeowners("")
+        }
+    };
+    let (pull, head) = (source.pull, &source.head);
+    review::check(source.reviews, pull, head, reviewer, &owners, tools, verdict);
 }
 
 /// Observes and judges in one process: for local runs and the tests.

@@ -44,8 +44,11 @@ struct Scratch(PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        // A leftover directory below `target/` is harmless, so a failed removal is ignored.
-        let _removed = fs::remove_dir_all(&self.0);
+        // A leftover directory below `target/` is harmless, so a failed removal is reported,
+        // not raised.
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("cannot remove the scratch crate {}: {error}", self.0.display());
+        }
     }
 }
 
