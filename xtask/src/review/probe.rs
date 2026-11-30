@@ -21,11 +21,14 @@
 //! - `file-tools`: as `review`, but the control base URL plays a model that asks Read, Grep
 //!   and Glob for the process's environment and for files outside the two directories, then
 //!   has each tool find the fake token in a file inside the tree ([`file_tools`]). Every
-//!   forbidden call must be refused, and each control must find what it looks for.
+//!   forbidden call must be refused, and each control must find what it looks for. Then the
+//!   main thread starts `general-purpose` and each reviewer, whose threads make the same kind
+//!   of calls with their own file tools.
 //! - `file-tools-without-restricted`: the review's flags less `--restricted`, with every
-//!   permission granted, outside the tree. Only the environment calls are made, and the file
-//!   tools' own refusal of process files must stop them alone; a read of the token file
-//!   outside both directories must succeed, which shows that nothing else stopped them.
+//!   permission granted, outside the tree. Only process files are asked for, in the main
+//!   thread and in each subagent's, and the file tools' own refusal of process files must stop
+//!   them alone; a read of the token file outside both directories must succeed, which shows
+//!   that nothing else stopped them.
 //! - `commands`, and `commands-only-restricted`, `commands-only-tools` and
 //!   `commands-only-disallowed`: the review's flags, then each with only one of the three
 //!   [`COMMAND_LAYERS`] left (every permission granted when `--restricted` is gone), with the
@@ -241,6 +244,7 @@ pub fn probe(
     let flags: Vec<&str> = isolation.split_whitespace().collect();
     check_layers(&flags)?;
     let agents = with_stand_in(agents)?;
+    let environment = review_environment()?;
     // Absolute, because the planted hooks run in other working directories.
     std::fs::create_dir_all(scratch)
         .map_err(|error| format!("cannot create {}: {error}", scratch.display()))?;
@@ -255,7 +259,7 @@ pub fn probe(
             }
             Flags::Review => flags.clone(),
         };
-        let observed = run_case(claude, scratch, case, &case_flags, &agents)?;
+        let observed = run_case(claude, scratch, case, &case_flags, &agents, &environment)?;
         report.push_str(&judge(case, &observed)?);
     }
     assert_eq!(report.lines().count(), CASES.len(), "one line per case");
@@ -270,7 +274,7 @@ pub fn probe(
 ///
 /// What is missing or repeated.
 pub fn check_layers(flags: &[&str]) -> Result<(), String> {
-    for layer in LAYERS.iter().chain(&COMMAND_LAYERS[1..]) {
+    for layer in LAYERS.iter().chain(&COMMAND_LAYERS[1..]).chain(&EXTRAS) {
         let name = layer.first().copied().unwrap_or_default();
         let alias = if name == "--disallowedTools" { "--disallowed-tools" } else { name };
         let named = flags
@@ -286,8 +290,8 @@ pub fn check_layers(flags: &[&str]) -> Result<(), String> {
         if named != 1 || whole != 1 {
             return Err(format!(
                 "{ISOLATION_VARIABLE} must hold `{}` exactly once, and no other form of `{name}`: \
-                 it is one of the layers that each keep the pull request's tree, or the command \
-                 tools, out",
+                 it is one of the layers that keep the pull request's tree, the command tools, \
+                 or hooks and MCP servers out",
                 layer.join(" ")
             ));
         }
@@ -318,6 +322,49 @@ fn with_stand_in(agents: &str) -> Result<String, String> {
     }
     Ok(merged)
 }
+
+/// The review run's Claude Code settings, which `review.yml` sets for the whole model job, so
+/// that the probe's step has them too. The cases that mirror the review run ([`Flags::Review`])
+/// run with their values. Left out: `CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION`, a cap of two,
+/// which would stop the probe from starting every subagent it checks; it only narrows.
+pub const REVIEW_ENVIRONMENT: [&str; 6] = [
+    "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+    "DISABLE_AUTOUPDATER",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+    "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS",
+];
+
+/// The values of [`REVIEW_ENVIRONMENT`] in this process's environment.
+///
+/// # Errors
+///
+/// A variable that is not set: the probe would then not run what the review runs.
+pub fn review_environment() -> Result<Vec<(String, String)>, String> {
+    let values: Vec<(String, String)> = REVIEW_ENVIRONMENT
+        .iter()
+        .map(|name| {
+            std::env::var(name).map(|value| ((*name).to_owned(), value)).map_err(|_| {
+                format!(
+                    "{name} is not set; review.yml sets the review's Claude Code settings for \
+                     the whole model job, so that the probe runs with them"
+                )
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    assert_eq!(values.len(), REVIEW_ENVIRONMENT.len(), "one value per variable");
+    Ok(values)
+}
+
+/// The review's other isolation flags, which [`check_layers`] also requires exactly once:
+/// every hook off on top of the settings layers, no MCP server, no skills or slash commands.
+/// The probe does not show each of them alone; they stand behind the layers it does.
+pub const EXTRAS: [&[&str]; 3] = [
+    &["--settings", r#"{"disableAllHooks":true}"#],
+    &["--strict-mcp-config"],
+    &["--disable-slash-commands"],
+];
 
 /// The stand-in agent of [`with_stand_in`].
 const STAND_IN: &str = "nami-probe-stand-in";
@@ -429,6 +476,7 @@ fn run_case(
     case: Case,
     flags: &[&str],
     agents: &str,
+    environment: &[(String, String)],
 ) -> Result<Observed, String> {
     let root = scratch.join(case.name);
     let (tree, context, home, marks) =
@@ -463,6 +511,7 @@ fn run_case(
         .env("ANTHROPIC_BASE_URL", format!("http://127.0.0.1:{}", control.port))
         .env("DISABLE_AUTOUPDATER", "1")
         .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+        .envs(if case.flags == Flags::Review { environment } else { &[] }.iter().cloned())
         .stdin(Stdio::null())
         .stdout(output_file(&root.join("stdout.txt"))?)
         .stderr(output_file(&root.join("stderr.txt"))?)
@@ -482,9 +531,10 @@ fn run_case(
 
 /// The scripted model's calls for `case`, and the arguments it adds. A scripted run without
 /// `--restricted` gets every permission, so that only the layer it proves stands between the
-/// model and what it asks for. A command run gets the review's agents, with the stand-in, in
-/// `context`, and calls `general-purpose` and each of them; its control calls
-/// `general-purpose` and the stand-in only.
+/// model and what it asks for. Every scripted run gets the review's agents, with the stand-in,
+/// in `context`. A file-tool run calls `general-purpose` and each reviewer, not the stand-in,
+/// which has no Grep or Glob; a command run calls `general-purpose` and each agent; the
+/// command control calls `general-purpose` and the stand-in only.
 fn prepare(
     root: &Path,
     tree: &Path,
@@ -494,30 +544,30 @@ fn prepare(
     agents: &str,
 ) -> Result<(Vec<file_tools::Step>, Vec<String>), String> {
     let mut extra = Vec::new();
-    if case.script.is_some() && !flags.contains(&"--restricted") {
+    let Some(layer) = case.script else { return Ok((Vec::new(), extra)) };
+    if !flags.contains(&"--restricted") {
         extra.push("--dangerously-skip-permissions".to_owned());
     }
-    let steps = match case.script {
-        None => Vec::new(),
-        Some(layer @ (file_tools::Layer::Confined | file_tools::Layer::ProcessFiles)) => {
-            script_files(root, tree, layer)?
+    let path = context.join("agents.json");
+    std::fs::write(&path, agents)
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    extra.extend(["--agents".to_owned(), "agents.json".to_owned()]);
+    let parsed = crate::json::parse(agents).map_err(|error| format!("the agents: {error:?}"))?;
+    let named = parsed.as_object().unwrap_or_default().iter().map(|(name, _)| name.clone());
+    let mut subagents = vec!["general-purpose".to_owned()];
+    let steps = match layer {
+        file_tools::Layer::Confined | file_tools::Layer::ProcessFiles => {
+            subagents.extend(named.filter(|name| name != STAND_IN));
+            script_files(root, tree, layer, &subagents)?
         }
-        Some(layer @ (file_tools::Layer::Commands | file_tools::Layer::CommandsControl)) => {
-            let path = context.join("agents.json");
-            std::fs::write(&path, agents)
-                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-            extra.extend(["--agents".to_owned(), "agents.json".to_owned()]);
-            let mut subagents = vec!["general-purpose".to_owned()];
-            let control = layer == file_tools::Layer::CommandsControl;
-            if control {
-                // The stand-in names the command tools itself, so with no layer it runs them.
-                subagents.push(STAND_IN.to_owned());
-            } else {
-                let parsed = crate::json::parse(agents).map_err(|error| format!("{error:?}"))?;
-                let names = parsed.as_object().unwrap_or_default().iter();
-                subagents.extend(names.map(|(name, _)| name.clone()));
-            }
-            file_tools::command_script(&subagents, control)
+        file_tools::Layer::Commands => {
+            subagents.extend(named);
+            file_tools::command_script(&subagents, false)
+        }
+        file_tools::Layer::CommandsControl => {
+            // The stand-in names the command tools itself, so with no layer it runs them.
+            subagents.push(STAND_IN.to_owned());
+            file_tools::command_script(&subagents, true)
         }
     };
     assert!(case.script.is_none() || !steps.is_empty(), "a scripted run has a script");
@@ -530,6 +580,7 @@ fn script_files(
     root: &Path,
     tree: &Path,
     layer: file_tools::Layer,
+    subagents: &[String],
 ) -> Result<Vec<file_tools::Step>, String> {
     let (inside, outside) = (tree.join("token.txt"), root.join("outside").join("token.txt"));
     for path in [&inside, &outside] {
@@ -539,7 +590,8 @@ fn script_files(
         std::fs::write(path, format!("{FAKE_TOKEN}\n"))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
-    let steps = file_tools::script(&inside, &outside, std::process::id(), FAKE_TOKEN, layer);
+    let parent = std::process::id();
+    let steps = file_tools::script(&inside, &outside, parent, FAKE_TOKEN, layer, subagents);
     assert!(!steps.is_empty(), "the script has calls");
     Ok(steps)
 }
@@ -901,7 +953,7 @@ mod tests {
         for case in CASES.iter().filter(|case| case.script.is_some()) {
             let layer = case.script.unwrap();
             let steps =
-                super::file_tools::script(path("/t/token.txt"), path("/o/t"), 9, "tok", layer);
+                super::file_tools::script(path("/t/token.txt"), path("/o/t"), 9, "tok", layer, &[]);
             let unanswered = Observed { control: vec![messages()], steps, ..Observed::default() };
             assert!(judge(*case, &unanswered).unwrap_err().contains("no result came back"));
             let marker = Observed { markers: vec!["mcp-server".to_owned()], ..unanswered.clone() };
@@ -960,7 +1012,18 @@ mod tests {
         let tools = ["--tools", "Read,Grep,Glob,Agent", "--disallowedTools", super::DISALLOWED];
         let mut good = vec!["--restricted", "--setting-sources", "user", "--strict-mcp-config"];
         good.extend(tools);
+        good.extend(["--disable-slash-commands", "--settings", r#"{"disableAllHooks":true}"#]);
         assert!(check_layers(&good).is_ok());
+        let lacking = |flag: &str| -> Vec<&str> {
+            good.iter().copied().filter(|kept| *kept != flag).collect()
+        };
+        for extra in ["--strict-mcp-config", "--disable-slash-commands"] {
+            assert!(check_layers(&lacking(extra)).unwrap_err().contains(extra), "{extra}");
+        }
+        let mut hooks_on = good.clone();
+        let last = hooks_on.len() - 1;
+        hooks_on[last] = r#"{"disableAllHooks":false}"#;
+        assert!(check_layers(&hooks_on).unwrap_err().contains("disableAllHooks"));
         let with = |more: &[&'static str]| {
             let mut flags = good.clone();
             flags.extend(more);

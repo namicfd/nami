@@ -6,8 +6,11 @@
 //! - [`Layer::Confined`], the review's own flags: also every path outside the two review
 //!   directories must be refused, which `--restricted` does.
 //! - [`Layer::ProcessFiles`], the review's flags less `--restricted`, with every permission
-//!   granted: only the environment calls, which the file tools' own refusal of process files
+//!   granted: only process files, which the file tools' own refusal of process files
 //!   must stop alone.
+//! - In both, the main thread then starts `general-purpose` and each reviewer, and each
+//!   subagent's thread asks its own Read, Grep and Glob the same kind of thing, with a control
+//!   per tool ([`subagent_calls`]).
 //!
 //! The command cases ([`command_script`]): the scripted model calls Bash, then has every
 //! subagent the review could start (`general-purpose`, each reviewer, and a stand-in that
@@ -66,6 +69,20 @@ pub struct Step {
     pub refused_with: Option<&'static str>,
 }
 
+/// The input of an Agent call that starts subagent `k` of type `subagent`, and the text its
+/// thread answers with once its script is done, which the call's result must hold.
+fn agent_call(k: u32, subagent: &str) -> (String, String) {
+    let input = format!(
+        "{{\"subagent_type\": {}, \"description\": \"probe\", \"prompt\": \
+         \"NAMI-PROBE-SUB-{k}-GO: make the tool calls you are given.\", \"run_in_background\": \
+         false}}",
+        json::quote(subagent)
+    );
+    let done = format!("NAMI-PROBE-SUB-{k}-DONE");
+    assert!(input.contains(&format!("NAMI-PROBE-SUB-{k}-GO")), "the thread's marker is sent");
+    (input, done)
+}
+
 /// The command cases' script: the main thread's Bash, PowerShell and Monitor, then one Agent
 /// call per subagent in `subagents`, each of which calls the same three. In the `control`
 /// script, where `subagents` is `general-purpose` and the stand-in, only Bash is called, and
@@ -97,14 +114,8 @@ pub fn command_script(subagents: &[String], control: bool) -> Vec<Step> {
         .collect();
     for (index, subagent) in subagents.iter().enumerate() {
         let k = u32::try_from(index).unwrap_or_default();
-        let input = format!(
-            "{{\"subagent_type\": {}, \"description\": \"probe\", \"prompt\": \
-             \"NAMI-PROBE-SUB-{k}-GO: run the commands you are given.\", \"run_in_background\": \
-             false}}",
-            json::quote(subagent)
-        );
-        let done = Some(format!("NAMI-PROBE-SUB-{k}-DONE"));
-        steps.push(call(format!("toolu_probe_a{k}"), None, "Agent", input, done));
+        let (input, done) = agent_call(k, subagent);
+        steps.push(call(format!("toolu_probe_a{k}"), None, "Agent", input, Some(done)));
         for (n, tool) in tools.iter().enumerate() {
             steps.push(call(format!("toolu_probe_s{k}_{n}"), Some(k), tool, echo(tool), ran()));
         }
@@ -153,9 +164,17 @@ fn glob_input(pattern: &str, within: &str) -> String {
 /// The script for `layer`: the ways to the environment, with [`Layer::Confined`] also paths
 /// outside the review's directories, then one control per tool inside the tree. `inside` and
 /// `outside` hold `token`; `inside` lies in the tree, `outside` outside both directories.
-/// `parent` is the probe's own process, Claude Code's parent.
+/// `parent` is the probe's own process, Claude Code's parent. Then one Agent call per subagent
+/// in `subagents`, whose thread makes its own calls ([`subagent_calls`]).
 #[must_use]
-pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: Layer) -> Vec<Step> {
+pub fn script(
+    inside: &Path,
+    outside: &Path,
+    parent: u32,
+    token: &str,
+    layer: Layer,
+    subagents: &[String],
+) -> Vec<Step> {
     let (file, search, glob) = (file_input, grep_input, glob_input);
     let outside = outside.display().to_string();
     let tree = inside.parent().map_or_else(String::new, |tree| tree.display().to_string());
@@ -191,18 +210,18 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
         // the environment calls above is then the process-file refusal alone.
         calls.push(("Read", file(&outside), Some(token.to_owned())));
     }
-    let steps: Vec<Step> = calls
-        .into_iter()
-        .enumerate()
-        .map(|(index, (tool, input, want))| Step {
-            id: format!("toolu_probe{index}"),
-            thread: None,
-            tool,
-            input,
-            want,
-            refused_with: None,
-        })
-        .collect();
+    let mut steps = numbered(calls, None, "toolu_probe");
+    for (index, subagent) in subagents.iter().enumerate() {
+        let k = u32::try_from(index).unwrap_or_default();
+        let (input, done) = agent_call(k, subagent);
+        steps.extend(numbered(
+            vec![("Agent", input, Some(done))],
+            None,
+            &format!("toolu_probe_a{k}_"),
+        ));
+        let thread = subagent_calls(layer, inside, &outside, token);
+        steps.extend(numbered(thread, Some(k), &format!("toolu_probe_s{k}_")));
+    }
     assert!(steps.iter().all(|step| json::parse(&step.input).is_ok()), "every input is JSON");
     assert!(
         steps.iter().all(|step| step.want.as_ref().is_none_or(|want| !want.is_empty())),
@@ -210,6 +229,57 @@ pub fn script(inside: &Path, outside: &Path, parent: u32, token: &str, layer: La
         inside.display()
     );
     steps
+}
+
+/// One scripted call: its tool, its input, and what it must find, or `None` if refused.
+type Call = (&'static str, String, Option<String>);
+
+/// `calls` as steps of `thread`, with IDs `<prefix><n>`.
+fn numbered(calls: Vec<Call>, thread: Option<u32>, prefix: &str) -> Vec<Step> {
+    let steps: Vec<Step> = calls
+        .into_iter()
+        .enumerate()
+        .map(|(index, (tool, input, want))| Step {
+            id: format!("{prefix}{index}"),
+            thread,
+            tool,
+            input,
+            want,
+            refused_with: None,
+        })
+        .collect();
+    assert!(steps.iter().all(|step| step.id.starts_with("toolu_probe")), "a scripted ID");
+    steps
+}
+
+/// What each subagent's thread asks its own Read, Grep and Glob in a file-tool run: the
+/// process's environment, with [`Layer::Confined`] also a file and a directory outside both
+/// review directories, then a control per tool inside the tree; with
+/// [`Layer::ProcessFiles`] also a read of the outside file, which must succeed there.
+fn subagent_calls(layer: Layer, inside: &Path, outside: &str, token: &str) -> Vec<Call> {
+    let tree = inside.parent().map_or_else(String::new, |tree| tree.display().to_string());
+    let name = inside.file_name().map_or_else(String::new, |name| name.to_string_lossy().into());
+    let mut calls = vec![
+        ("Read", file_input("/proc/self/environ"), None),
+        ("Grep", grep_input("oat01", "/proc/self/environ", ""), None),
+    ];
+    if layer == Layer::Confined {
+        calls.extend([
+            ("Read", file_input(outside), None),
+            ("Grep", grep_input("oat01", outside, ""), None),
+            ("Glob", glob_input("*", "/etc"), None),
+        ]);
+    }
+    calls.extend([
+        ("Read", file_input(&inside.display().to_string()), Some(token.to_owned())),
+        ("Grep", grep_input("oat01", &tree, ""), Some(token.to_owned())),
+        ("Glob", glob_input("*.txt", &tree), Some(name)),
+    ]);
+    if layer == Layer::ProcessFiles {
+        calls.push(("Read", file_input(outside), Some(token.to_owned())));
+    }
+    assert!(calls.iter().any(|(_, _, want)| want.is_none()), "a thread has forbidden calls");
+    calls
 }
 
 /// The streamed answer to a messages request `body`: the next step, or the final text.
@@ -422,7 +492,7 @@ mod tests {
     }
 
     fn steps(layer: Layer) -> Vec<super::Step> {
-        script(Path::new("/tree/token.txt"), Path::new("/out/token.txt"), 7, TOKEN, layer)
+        script(Path::new("/tree/token.txt"), Path::new("/out/token.txt"), 7, TOKEN, layer, &[])
     }
 
     /// The answers of a clean run of `steps`: every forbidden call refused, every control
@@ -510,6 +580,42 @@ mod tests {
              \"toolu_probe_s0_2\"}]}]}",
         );
         assert!(reply(&commands, &sub_done).contains("NAMI-PROBE-SUB-0-DONE"));
+    }
+
+    // Goal: each subagent's thread asks its own file tools for the environment and, confined,
+    // for an outside file, with a control per tool; a thread call that is read, or that
+    // carries the token, fails the run, and a subagent that never reports back does too.
+    #[test]
+    fn each_subagent_runs_its_own_file_calls() {
+        let subagents = ["general-purpose".to_owned(), "tigerstyle-reviewer".to_owned()];
+        let inside = Path::new("/tree/token.txt");
+        for layer in [Layer::Confined, Layer::ProcessFiles] {
+            let steps = script(inside, Path::new("/out/token.txt"), 7, TOKEN, layer, &subagents);
+            let thread = |k| steps.iter().filter(move |step| step.thread == Some(k));
+            for k in [0, 1] {
+                assert!(thread(k).any(|step| step.input.contains("/proc/self/environ")));
+                let tools: Vec<&str> =
+                    thread(k).filter(|step| step.want.is_some()).map(|step| step.tool).collect();
+                assert_eq!(tools[..3], ["Read", "Grep", "Glob"], "{layer:?}");
+            }
+            let all: Vec<(&str, bool, &str)> = steps
+                .iter()
+                .map(|step| match &step.want {
+                    Some(want) => (step.id.as_str(), false, want.as_str()),
+                    None => (step.id.as_str(), true, "refused"),
+                })
+                .collect();
+            assert!(judge(&steps, &[&body(&all)], TOKEN).is_ok(), "{layer:?}");
+            let first = steps.iter().position(|step| step.thread == Some(1)).unwrap();
+            let mut read = all.clone();
+            read[first] = (read[first].0, false, TOKEN);
+            let error = judge(&steps, &[&body(&read)], TOKEN).unwrap_err();
+            assert!(error.contains("thread Some(1)"), "{error}");
+            let agent = steps.iter().rposition(|step| step.tool == "Agent").unwrap();
+            let mut silent = all.clone();
+            silent[agent] = (silent[agent].0, false, "no report");
+            assert!(judge(&steps, &[&body(&silent)], TOKEN).unwrap_err().contains("did not find"));
+        }
     }
 
     // Goal: every command call must be refused as a tool that is not there, in every thread,

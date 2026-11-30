@@ -112,10 +112,12 @@ env:
   REVIEW_MAX_TURNS: "80"
   # The flags that keep the PR's tree from loading and every thread from running a command,
   # split on spaces. The probe step and the review step both read this one variable, so the
-  # probe proves the flags the review uses (the review step's environment only narrows it
-  # further). The probe fails unless `--restricted`, `--setting-sources user`, `--tools
-  # Read,Grep,Glob,Agent` and `--disallowedTools …` are each here exactly once, with no other
-  # form of their flags, and it runs these flags with each layer taken out.
+  # probe proves the flags the review uses; its review-shaped runs also get the model job's
+  # Claude Code settings below. The probe fails unless `--restricted`, `--setting-sources
+  # user`, `--tools Read,Grep,Glob,Agent`, `--disallowedTools …`, `--settings
+  # {"disableAllHooks":true}`, `--strict-mcp-config` and `--disable-slash-commands` are each
+  # here exactly once, with no other form of their flags, and it runs these flags with each
+  # of the first four, the layers, taken out.
   REVIEW_ISOLATION: >-
     --restricted --setting-sources user --settings {"disableAllHooks":true}
     --strict-mcp-config --disable-slash-commands --tools Read,Grep,Glob,Agent
@@ -186,6 +188,24 @@ jobs:
     env:
       PR_NUMBER: ${{ needs.select.outputs.pr }}
       HEAD_SHA: ${{ needs.select.outputs.head }}
+      # Claude Code's settings for the review run. They are set for the whole job, not one
+      # step, so that the probe reads the same values and runs its review-shaped cases with
+      # them (xtask/src/review/probe.rs, REVIEW_ENVIRONMENT).
+      CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
+      CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"
+      # What `--bare` also turned off: the pinned release stays pinned, and nothing but the
+      # model's API is called.
+      DISABLE_AUTOUPDATER: "1"
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+      # Subagents in the foreground: run in the background, the lead could answer before a
+      # reviewer reported, which a replay showed ("this supersedes my earlier submission"), and
+      # an early answer could approve with no findings. At most two subagents, the two
+      # reviewers, and no built-in Explore or Plan agent, so none spends the subscription's
+      # limits. The probe leaves out only the cap of two, so that it can start every subagent
+      # it checks.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+      CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
+      CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
     steps:
       # Main's full history: the merge base of a head on an older main is found only in it.
       # A depth-1 checkout leaves main's tip without parents, and `git merge-base` then fails
@@ -250,20 +270,6 @@ jobs:
         timeout-minutes: 30
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
-          CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"
-          # What `--bare` also turned off: the pinned release stays pinned, and nothing but
-          # the model's API is called.
-          DISABLE_AUTOUPDATER: "1"
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-          # Subagents in the foreground: run in the background, the lead could answer before a
-          # reviewer reported, which a replay showed ("this supersedes my earlier submission"),
-          # and an early answer could approve with no findings. At most two subagents, the two
-          # reviewers, and no built-in Explore or Plan agent, so none spends the subscription's
-          # limits.
-          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
-          CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
-          CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
         run: |
           if [[ -z "${CLAUDE_CODE_OAUTH_TOKEN}" ]]; then
             echo "::error::The nami-review-model environment has no CLAUDE_CODE_OAUTH_TOKEN" \

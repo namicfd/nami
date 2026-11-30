@@ -76,8 +76,8 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
    - **The model cannot read the token, by two independent layers.** Read and Grep refuse
      process files such as `/proc/self/environ`, `/proc/self/mem` and `/proc/self/maps` even
      with every permission granted, and `--restricted` keeps Read, Grep and Glob inside the
-     two directories (Evidence). The probe shows each alone on every run (below), from the
-     main thread. The runner's own tokens are unset for the Claude process.
+     two directories (Evidence). The probe shows each alone on every run (below), in the
+     main thread and in each subagent. The runner's own tokens are unset for the Claude process.
    - **The channels the probe watches do not load from the PR's tree, by two independent
      layers.** A PR's
      `.claude/settings.json` or `settings.local.json` could otherwise set `env` (such as
@@ -104,11 +104,14 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      `/proc/self/environ`, `/proc/thread-self/environ`, the parent's `/proc/<pid>/environ`,
      `/proc/self/task`, `/etc` and a token file outside both directories, and every call
      must be refused. In `file-tools-without-restricted`, with the review's flags less
-     `--restricted` and every permission granted, it asks only for the environment, and every
+     `--restricted` and every permission granted, it asks only for process files, and every
      call must still be refused, while a read of the outside token file must succeed: so the
      process-file refusal is shown alone. Both end with each tool finding the token, or its
      file, inside the tree, so that a leak is shown to be seen and a refusal is not a broken
-     call. Five command runs have the scripted model call Bash, then an Agent call to each
+     call. In both, the main thread then starts `general-purpose` and each reviewer, and each
+     subagent's own Read, Grep and Glob make the same kind of calls in its thread, with a
+     control per tool, and must report back. Five command runs have the scripted model call
+     Bash, then an Agent call to each
      subagent (`general-purpose`, each reviewer from `--agents`, and the stand-in) whose
      thread calls Bash, PowerShell and Monitor. In `commands` (the review's flags) and in
      each run that keeps only one of the three command layers, with every permission
@@ -118,7 +121,14 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
      `general-purpose`, so that a command is shown to be seen. The flags are one variable,
      `REVIEW_ISOLATION`, that the probe and the review run share; the probe fails unless it
      holds each layer exactly once and no other form of its flag (`--setting-sources=…`,
-     `--disallowed-tools`). A failed probe is no verdict. Channels the probe does not plant
+     `--disallowed-tools`), and likewise `--settings {"disableAllHooks":true}`,
+     `--strict-mcp-config` and `--disable-slash-commands`, which stand behind the layers but
+     are not shown alone. The runs that mirror the review (`review`, `file-tools`, `commands`)
+     also get the model job's Claude Code settings (`CLAUDE_CODE_DISABLE_CLAUDE_MDS` and the
+     rest), which `review.yml` sets for the whole job so that the probe reads the same values;
+     only the cap of two subagents is left out, so that the probe can start every subagent.
+     The runs that show a layer alone get none of them, so that nothing else stands in for
+     the layer. A failed probe is no verdict. Channels the probe does not plant
      (`.claude/rules/`, plugins, output styles) rest on the two flags as documented, not on
      the probe.
    - The job refuses a head that tracks a symlink, which could point the file tools at
@@ -163,7 +173,7 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
   `--effort`, `--max-turns`,
   `--output-format`, `--json-schema`): none of them chooses what settings load, and a new
   one is reviewed as a change to `review.yml`. Nor does any check plant `.claude/rules/`,
-  plugins or output styles, or script a subagent's file-tool calls (#153).
+  plugins or output styles (#153).
 - `cargo xtask review post`: `xtask/src/review/findings.rs` tells the usage limit from
   Claude Code's `api_error`. Its tests `a_usage_limit_is_its_own_no_verdict` and
   `post_resolves_then_reviews_the_head` pin the wording and that nothing is approved.
@@ -195,8 +205,7 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
     stops that is that the model cannot read the token at all. The probe checks each of
     those layers alone, and that the tree's own settings, hooks and agents cannot load, on
     every run (Decision 2). A release that changed any of them would fail the probe, and the
-    review would give no verdict. Not shown: that a subagent's Read and Grep are confined as
-    the main thread's are (#153); a subagent has no command tool, which is shown.
+    review would give no verdict.
   - **Shared limits.** At the limit a PR gets no verdict and waits.
 - Claude Code's behaviour at the limit is not documented. The detection rests on the pinned
   release's result shape (Evidence). If a later release changes it, a limit reads as
