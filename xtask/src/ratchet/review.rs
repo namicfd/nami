@@ -283,7 +283,8 @@ fn may_be_author(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
 }
 
 /// What is wrong with the threads that the reviewer opened: one that is open, or that someone
-/// resolved who [`may_resolve`] not. Everyone else's threads are left to the ruleset.
+/// someone resolved whom [`may_resolve`] refuses. Everyone else's threads are left to the
+/// ruleset.
 fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String> {
     let reviewer = resolvers.reviewer;
     let mut problems = Vec::new();
@@ -330,9 +331,9 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
 /// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`, whose head
 /// must still be `judged`, for the reviewer app `reviewer`, into `verdict`; `owners` are the
 /// code owners of the base, who may resolve the reviewer's threads too, except on a pull
-/// request they opened. It records the
-/// finding that the reviewer opened the PR, then those of its requests for changes, then those
-/// of its threads, page by page, each as soon as it is read. Whatever cannot be read fails the
+/// request they opened. It records the finding that the reviewer opened the PR, then those of
+/// its requests for changes, then those of its threads, page by page, each as soon as it is
+/// read. Whatever cannot be read fails the
 /// step without dropping a finding read before or after it (review of #57, round 13): GitHub
 /// cannot be asked, the head has moved on from `judged`, or `reviewer` is not an app other than
 /// the agents' own. It records the app's approval, which an edit needs, only when the

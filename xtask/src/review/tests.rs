@@ -449,8 +449,11 @@ fn post_reopens_before_it_resolves() {
 fn real_owner() -> String {
     let path = crate::workspace_root().join(".github/CODEOWNERS");
     let text = std::fs::read_to_string(path).unwrap();
-    let mut owners = text.split_whitespace().filter_map(|word| word.strip_prefix('@'));
-    owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user").to_owned()
+    let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
+    let mut owners = lines.flat_map(str::split_whitespace).filter_map(|w| w.strip_prefix('@'));
+    let owner = owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user");
+    assert!(Trust::from_codeowners(&text).is_owner(owner), "{owner} is a code owner");
+    owner.to_owned()
 }
 
 /// The reviewer's threads `T1`, which a code owner resolved, and `T2`, which a stranger did.

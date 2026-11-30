@@ -1,0 +1,15 @@
+# path: .github/workflows/example.yml
+# Issue #140: a webhook event that no workflow can trigger on turns the whole file off.
+name: example
+
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+  pull_request_review_thread:
+    types: [resolved, unresolved]
+
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo example

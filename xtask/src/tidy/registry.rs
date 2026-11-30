@@ -413,6 +413,22 @@ pub const RULES: &[Rule] = &[
         detail: "",
         reference: "ADR-0003",
     },
+    Rule {
+        id: "workflow-event",
+        kind: RuleKind::Source,
+        summary: "Every event under the top-level `on:` of a workflow in `.github/workflows/` is \
+                  one that can trigger a GitHub Actions workflow. GitHub rejects a file that \
+                  names any other, and the workflow never runs.",
+        detail: "Reads `.yml` and `.yaml` files directly in `.github/workflows/`, without a YAML \
+                 parser: `on: <event>`, a one-line `[a, b]` list, or a block of `event:` keys or \
+                 `- event` items at the indentation of the first, which may be column 0 for \
+                 items. Any other shape, such as one event on the line below `on:` or an \
+                 indented line below a one-line `on:`, a missing or empty `on:` and a second \
+                 `on:` are reported. The events are those of GitHub's \"Events that trigger \
+                 workflows\", read on 2026-11-29. Activity types (`types:`) and filters are not \
+                 checked.",
+        reference: "ADR-0020",
+    },
 ];
 
 /// Which files a ban applies to, before its `allowed` list is consulted.

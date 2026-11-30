@@ -52,9 +52,10 @@ pub struct ChangedFile {
 }
 
 /// A review thread that the reviewer app opened and has not resolved itself. A thread that
-/// someone else resolved is still open unless a code owner resolved it, which the commands
-/// decide from [`OpenThread::resolver`]: only the reviewer and the code owners resolve its
-/// threads (ADR-20261129-2029), so the author cannot clear a finding by resolving it.
+/// someone else resolved is among them, a code owner's included: the commands drop the
+/// code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the reviewer
+/// and the code owners resolve its threads (ADR-20261129-2029), so the author cannot clear
+/// a finding by resolving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
@@ -78,7 +79,8 @@ pub struct OpenThread {
     /// True when the thread has more comments than were read ([`COMMENTS_MAX`]).
     pub more_replies: bool,
     /// True when someone other than the reviewer resolved it: the reviewer opens it again,
-    /// or resolves it itself if the head fixes it, unless a code owner resolved it.
+    /// or resolves it itself if the head fixes it. A code owner's resolution sets it too; the
+    /// commands then drop the thread (`review::unsettled`).
     pub resolved_by_other: bool,
     /// Who resolved it, if someone other than the reviewer did, as GitHub reports the account:
     /// an app's login ends in `[bot]`. `None` while it is open, or for a deleted account.

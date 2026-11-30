@@ -1,8 +1,9 @@
 # ADR-20261129-2029: A code owner may resolve the reviewer app's threads
 
 - Date: 2026-11-29
-- Deciders: maintainer (point 2 and the accepted gap of the last pusher proposed by the
-  supervisor)
+- Deciders: maintainer (point 2, the accepted gap of the last pusher and resolutions that
+  hold across pushes were proposed by the supervisor and decided by the maintainer on this
+  ADR's pull request)
 - Amends: ADR-0022 (the review gate: "every review thread that the app opened is resolved, and
   resolved by that app"), ADR-20261129-0635 (point 4: "Only the reviewer resolves its threads")
 - Summary: A thread of the reviewer app counts as resolved when the app resolved it, or a code
@@ -26,7 +27,7 @@ The maintainer decided on 2026-11-29 that a code owner's resolution should count
 of this ADR's pull request then found that an owner could resolve the reviewer's findings on a
 pull request they opened, which GitHub would never let them approve. On 2026-11-29 the
 supervisor, the maintainer's chief-of-staff session, proposed to refuse that case (point 2) and
-to accept the gap of the last pusher (Consequences). The maintainer confirms both on this ADR's
+to accept the gap of the last pusher (Consequences). The maintainer decided both on this ADR's
 pull request.
 
 ## Decision
@@ -90,11 +91,16 @@ pull request.
   Point 2 covers only the author, so that owner's resolution still counts, and the reviewer app
   stops showing that thread to its model. Accepted, because agents push their own branches: the
   case needs an owner to push to an agent's pull request and then resolve its findings, which
-  the owner then answers for. Proposed by the supervisor; the maintainer confirms on this ADR's
-  pull request.
-- **Known gap:** `ratchet-review.yml` does not count a code owner's thread resolution as an
-  event that can change the gate, so that resolution starts no `ratchet` run. Until it does,
-  re-run the latest `guardrails` run for the head (ADR-0023); #142 tracks the fix.
+  the owner then answers for. The gap reaches any head such an owner pushed, rule code and
+  protected paths included: a finding they settle stops blocking the reviewer app's approval
+  of that head, and only a later review that raises it again blocks. Proposed by the
+  supervisor and decided by the maintainer on this ADR's pull request.
+- **Any code owner settles any thread.** An owner's resolution is not matched to the paths
+  that CODEOWNERS gives that owner. Today it names one owner for every owned path; before a
+  second owner is added, match the thread's path to the owner's lines, or keep this rule.
+- **A resolution alone starts no `ratchet` run.** No workflow can trigger on a resolved
+  thread (ADR-20261129-2041). A code owner who resolves a thread submits a review after it,
+  a Comment is enough, and `ratchet-review.yml` then judges the head again (#142).
 
 ## Alternatives considered
 
