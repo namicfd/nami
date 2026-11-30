@@ -51,6 +51,7 @@ What each tool checks today, and what is only promised so far. `docs/TIGER_STYLE
 | `unsafe` | source | `unsafe` appears only in `crates/alloc-guard`. |  | ADR-0014 |
 | `usize` | source | In nami crates, `usize` appears in function signatures, fields, public constants and statics, and type aliases only in `base::index`. | Trait impls and const generics are exempt. | ADR-0002 |
 | `vec-field` | source | No `Vec` anywhere inside a field type in nami crates: fixed-size storage is `Box<[T]>`. |  | ADR-0003 |
+| `workflow-event` | source | Every event under the top-level `on:` of a workflow in `.github/workflows/` is one that can trigger a GitHub Actions workflow. GitHub rejects a file that names any other, and the workflow never runs. | Reads `.yml` and `.yaml` files directly in `.github/workflows/`, without a YAML parser: `on: <event>`, a one-line `[a, b]` list, or a block of `event:` keys or `- event` items at the indentation of the first, which may be column 0 for items. Any other shape, such as one event on the line below `on:` or an indented line below a one-line `on:`, a missing or empty `on:` and a second `on:` are reported. The events are those of GitHub's "Events that trigger workflows", read on 2026-11-29. Activity types (`types:`) and filters are not checked. | ADR-0020 |
 
 ## Tidy bans
 
