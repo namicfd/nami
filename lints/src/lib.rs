@@ -2,6 +2,8 @@
 //!
 //! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
+//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a
+//!   limit on everything).
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
@@ -17,6 +19,7 @@ extern crate rustc_span;
 
 mod float_reduction;
 mod recursion;
+mod unbounded_for;
 
 use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass, LintStore};
@@ -69,7 +72,33 @@ dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 
 dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
 
-/// Registers both lints. dylint calls this once per compiler session.
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
+    /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
+    /// with a bounded side follows. The type is read through any other adaptor of
+    /// `core::iter`, `&mut` and `Box`, with every `impl Trait` revealed, so an iterator bound to
+    /// a variable, held in a field or returned by a function, also as `impl IntoIterator`, is
+    /// seen. A type of more than 256 types in all, and one that cannot be normalized, are
+    /// reported too. A `scan` state is not walked. Not seen, and for review: a generic or `dyn`
+    /// iterator, a custom iterator that never ends, a struct that wraps an endless iterator, an
+    /// endless iterator that is an item (`once(repeat(1)).flatten()`), and consuming methods
+    /// other than `for` (`for_each`, `count`).
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A loop without a fixed upper bound can run forever on bad input. Every loop names its
+    /// limit, and asserts after the loop that it ended for the expected reason (TIGER_STYLE.md,
+    /// Put a limit on everything).
+    pub NAMI_UNBOUNDED_FOR,
+    Deny,
+    "`for` over an iterator that never ends (TIGER_STYLE.md, Put a limit on everything)"
+}
+
+dylint_linting::declare_lint_pass!(NamiUnboundedFor => [NAMI_UNBOUNDED_FOR]);
+
+/// Registers the lints. dylint calls this once per compiler session.
 ///
 /// dylint finds this function by its symbol name, so the name must not be mangled, and no other
 /// symbol in the library has it. `declare_late_lint!` generated the same attribute while the
@@ -77,9 +106,10 @@ dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION])
 #[unsafe(no_mangle)]
 pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
     dylint_linting::init_config(session);
-    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);
+    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_UNBOUNDED_FOR]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
 }
 
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
@@ -91,6 +121,12 @@ impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
 impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, expression);
+    }
+}
+
+impl<'tcx> LateLintPass<'tcx> for NamiUnboundedFor {
+    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
+        unbounded_for::check_expr(cx, NAMI_UNBOUNDED_FOR, expression);
     }
 }
 
