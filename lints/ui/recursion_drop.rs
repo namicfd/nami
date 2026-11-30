@@ -35,7 +35,7 @@ struct Keep(u32);
 
 impl Drop for Keep {
     fn drop(&mut self) {
-        let _kept = ManuallyDrop::new(Keep(self.0));
+        let kept = ManuallyDrop::new(Keep(self.0));
     }
 }
 
@@ -194,7 +194,7 @@ struct Ticket(u32);
 impl Drop for Ticket {
     fn drop(&mut self) {
         if self.0 > 0 {
-            let _hold = holder(self.0 - 1);
+            let hold = holder(self.0 - 1);
         }
     }
 }
