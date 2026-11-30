@@ -48,7 +48,8 @@
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
-//!   call counts as a drop of the value.
+//!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
+//!   own body drops its captures or moves them out.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -117,8 +118,8 @@ use rustc_middle::mir::{Operand, TerminatorKind};
 use rustc_middle::ty::adjustment::{Adjust, DerefAdjustKind};
 use rustc_middle::ty::print::{FmtPrinter, Printer};
 use rustc_middle::ty::{
-    EarlyBinder, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty, TyCtxt, TyKind,
-    TypeckResults, TypingEnv,
+    ClosureKind, EarlyBinder, GenericArgs, GenericArgsRef, Instance, InstanceKind, Ty, TyCtxt,
+    TyKind, TypeckResults, TypingEnv,
 };
 use rustc_span::def_id::{DefId, LocalDefId};
 use rustc_span::sym;
@@ -155,9 +156,10 @@ type FunctionInstance<'tcx> = (LocalDefId, GenericArgsRef<'tcx>);
 struct Graph<'tcx> {
     /// The call sites of every function of the crate that has a body.
     calls: CallSites<'tcx>,
-    /// The types of the values that each function may drop, written in its generic parameters.
-    /// Closures are merged into the function that defines them.
-    drops: FxIndexMap<LocalDefId, FxIndexSet<Ty<'tcx>>>,
+    /// The types of the values that each function may drop, written in its generic parameters,
+    /// each with whether the drop is a call through `FnOnce::call_once`. Closures are merged
+    /// into the function that defines them.
+    drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'tcx>, bool)>>,
     /// `Drop::drop`.
     drop_method: DefId,
 }
@@ -256,7 +258,7 @@ fn instance_name<'tcx>(tcx: TyCtxt<'tcx>, (function, args): FunctionInstance<'tc
 /// Collects the calls and the drops of every function of the crate that has a body.
 fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
     let mut calls = CallSites::default();
-    let mut drops: FxIndexMap<LocalDefId, FxIndexSet<Ty<'_>>> = FxIndexMap::default();
+    let mut drops: FxIndexMap<LocalDefId, FxIndexSet<(Ty<'_>, bool)>> = FxIndexMap::default();
     for owner in tcx.hir_body_owners() {
         if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn | DefKind::Closure) {
             continue;
@@ -281,19 +283,25 @@ fn graph(tcx: TyCtxt<'_>) -> Graph<'_> {
 /// `root`, the function that defines it. Drop elaboration has run, so a value that is moved
 /// away, returned or passed on has no drop here.
 ///
-/// A call through `FnOnce::call_once` counts as a drop of the value it calls. When that value
-/// is a closure of kind `Fn` or `FnMut`, the compiler runs it in a shim that drops its captures
-/// after the call, and the shim has no MIR in this crate. A closure of kind `FnOnce` drops them
-/// in its own body, so counting it here too only repeats that drop.
-fn body_drops<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: LocalDefId) -> Vec<Ty<'tcx>> {
+/// A call through `FnOnce::call_once` counts as a drop of the value it calls, and is marked as
+/// one. When that value is a closure of kind `Fn` or `FnMut`, the compiler runs it in a shim
+/// that drops its captures after the call, and the shim has no MIR in this crate. A closure of
+/// kind `FnOnce` handles its captures in its own body, which may move them out instead, so
+/// `instance_callees` skips the marked drop once it knows the value is such a closure.
+fn body_drops<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: LocalDefId,
+    root: LocalDefId,
+) -> Vec<(Ty<'tcx>, bool)> {
     let body = tcx.optimized_mir(owner.to_def_id());
     let root_parameters = tcx.generics_of(root).count();
     let mut dropped = Vec::new();
     for block in body.basic_blocks.iter() {
-        let value = match &block.terminator().kind {
-            TerminatorKind::Drop { place, .. } => place.ty(body, tcx).ty,
+        let (value, called) = match &block.terminator().kind {
+            TerminatorKind::Drop { place, .. } => (place.ty(body, tcx).ty, false),
             TerminatorKind::Call { func, args, .. } if is_call_once(tcx, func) => {
-                args.first().expect("`call_once` takes the value it calls").node.ty(body, tcx)
+                let called = args.first().expect("`call_once` takes the value it calls");
+                (called.node.ty(body, tcx), true)
             }
             _ => continue,
         };
@@ -310,17 +318,16 @@ fn body_drops<'tcx>(tcx: TyCtxt<'tcx>, owner: LocalDefId, root: LocalDefId) -> V
             }),
             "a dropped value's type uses only the parameters of the function that defines it"
         );
-        dropped.push(value);
+        dropped.push((value, called));
     }
     dropped
 }
 
 /// Whether `func`, the callee of a MIR call, is `FnOnce::call_once`.
 fn is_call_once(tcx: TyCtxt<'_>, func: &Operand<'_>) -> bool {
-    func.const_fn_def().is_some_and(|(callee, _)| {
-        tcx.item_name(callee) == sym::call_once
-            && tcx.lang_items().fn_once_trait() == Some(tcx.parent(callee))
-    })
+    // `call_once` is the only method of `FnOnce`.
+    func.const_fn_def()
+        .is_some_and(|(callee, _)| tcx.lang_items().fn_once_trait() == Some(tcx.parent(callee)))
 }
 
 struct CallCollector<'tcx> {
@@ -449,13 +456,21 @@ fn instance_callees<'tcx>(
     for &site in graph.calls.get(&function).into_iter().flatten() {
         callees.extend(callee_instance(tcx, typing_env, args, site));
     }
-    for &dropped in graph.drops.get(&function).into_iter().flatten() {
+    for &(dropped, called) in graph.drops.get(&function).into_iter().flatten() {
         // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize
         // leaves the drops unknown, and the search fails closed.
         let dropped = EarlyBinder::bind(tcx, dropped);
         let instantiated = tcx
             .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
             .map_err(|_| DropUnknown::Unnormalized)?;
+        // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
+        // body, which the search reaches through the function that defines it.
+        if called
+            && let TyKind::Closure(_, closure_args) = instantiated.kind()
+            && closure_args.as_closure().kind() == ClosureKind::FnOnce
+        {
+            continue;
+        }
         drop_callees(tcx, graph, typing_env, instantiated, callees)?;
     }
     Ok(())
@@ -539,8 +554,7 @@ fn drop_callees<'tcx>(
                         }
                         // Believed unreachable: a `Drop` impl may not add bounds (E0367), so it
                         // resolves for every instance of its type. If not, fail closed.
-                        _ if adt.did().is_local() => return Err(DropUnknown::Unnormalized),
-                        _ => {}
+                        _ => return Err(DropUnknown::Unnormalized),
                     }
                 }
                 // Only a type of another crate owns values behind a pointer: a type of this crate
