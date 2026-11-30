@@ -33,7 +33,9 @@
 //!   its shape again.
 //! - `probe --claude <bin> --scratch <dir>` proves that the review run's isolation flags, from
 //!   `REVIEW_ISOLATION`, and its layout keep a PR tree's settings, hooks, MCP servers and
-//!   instructions from loading ([`probe`]; ADR-20261129-2019).
+//!   instructions from loading, that the file tools cannot read the process's environment or
+//!   files outside the two review directories, and that no thread, subagents included, has a
+//!   command tool ([`probe`]; ADR-20261129-2019).
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as

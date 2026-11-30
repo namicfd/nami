@@ -211,7 +211,7 @@ jobs:
       # command layer alone. The probe reads the reviewers' definitions from main's
       # `.claude/agents/`, as `review context` does. A failure stops the job before the token
       # step, and the post job gives no verdict (ADR-20261129-2019).
-      - name: Prove that a pull request's tree cannot load
+      - name: Prove the review's isolation before the token is in the job
         run: |
           cargo xtask review probe --claude "${RUNNER_TEMP}/claude/node_modules/.bin/claude" \
             --scratch "${RUNNER_TEMP}/probe"
