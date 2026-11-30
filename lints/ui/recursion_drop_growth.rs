@@ -45,7 +45,34 @@ fn start_deeper() {
     deeper(String::new(), 3);
 }
 
+// Recursive: every call deepens a projection, until the compiler gives up normalizing the type
+// of the value that `climb` drops. The walk then fails closed: the drops of that value are not
+// known, so the caller is reported, not passed.
+trait Grow {
+    type Out;
+}
+
+impl Grow for u8 {
+    type Out = u8;
+}
+
+impl<T: Grow> Grow for Option<T> {
+    type Out = Option<T::Out>;
+}
+
+fn climb<T: Grow>(n: u32, value: T) {
+    let _held: Option<T::Out> = None;
+    if n > 0 {
+        climb(n - 1, Some(value));
+    }
+}
+
+fn start_climb() {
+    climb(3, 0_u8);
+}
+
 fn main() {
     start_widen();
     start_deeper();
+    start_climb();
 }

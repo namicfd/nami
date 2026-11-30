@@ -30,7 +30,7 @@ impl Drop for Child {
     }
 }
 
-// Not recursive: a `ManuallyDrop<Keep>` never drops its `Keep`.
+// Not recursive: a `ManuallyDrop<Keep>` local has no drop glue, so its MIR drops nothing.
 struct Keep(u32);
 
 impl Drop for Keep {

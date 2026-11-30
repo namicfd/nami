@@ -55,8 +55,8 @@
 //! search hits a bound is reported too, because it was not shown to be free of recursion. That
 //! happens when a callee calls itself with generic arguments that grow with every call. The
 //! types that one dropped value holds are bounded too, and a function whose search meets a
-//! value past that bound is reported in the same way: a type that holds that many types grew
-//! with such generic arguments.
+//! value past that bound is reported in the same way, as is one whose search meets a dropped
+//! value, or a type it holds, that does not normalize: the walk fails closed.
 //!
 //! The drops are read from optimized MIR. With the MIR inliner on (opt-level 2 or more, without
 //! incremental builds), a drop inside an inlined function of another crate, such as
@@ -81,25 +81,24 @@
 //!   Only a `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list
 //!   in a loop, inside `impl Drop for Node`, is reported, because each round drops a `Node`.
 //!   Put the `Drop` impl on a type that owns the head instead, such as `struct List(Option<..>)`.
+//!   (#160)
 //! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the
 //!   elements of a `Vec` inside `Vec::clear`, whose body is not in this crate, so
 //!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
 //!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
-//!   and for `drop(value)`: `std::mem::drop` is a function of another crate too.
+//!   and for `drop(value)`: `std::mem::drop` is a function of another crate too. (#157)
 //! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
 //!   `PhantomData` of them among its fields, is not followed into those values, and neither is
 //!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
 //!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
-//!   `[MaybeUninit<T>; N]`.
+//!   `[MaybeUninit<T>; N]`. (#158)
 //! - The other way round, a `PhantomData<T>` below a `Drop` impl holds a `T` even when the impl
 //!   never drops one, as in `struct Handle<T> { id: u32, _marker: PhantomData<T> }` with a
 //!   `Drop` impl of its own. An `impl Drop for Entity` that drops a `Handle<Entity>` is then
 //!   reported. The compiler's drop check reads the field the same way; leave the marker out of
-//!   a handle that owns no `T`, or use `PhantomData<fn() -> T>`.
+//!   a handle that owns no `T`, or use `PhantomData<fn() -> T>`. (#159)
 //! - Dropping an `async` block or a coroutine does not drop what it captured, as far as the
 //!   lint sees. nami bans `async` (tidy's `async`), so its code has none.
-//! - A type that cannot be normalized is not followed into: a dropped value of it, or a field of
-//!   it. Under `cargo check` of a crate that compiles, this does not happen.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -181,6 +180,16 @@ enum Outcome<'tcx> {
     Unbounded(LocalDefId),
     /// A value that the function drops holds more than `DROPPED_TYPES_MAX` types.
     UnboundedDrop(LocalDefId),
+    /// A value that the function drops, or a type it holds, does not normalize.
+    UnnormalizedDrop(LocalDefId),
+}
+
+/// Why the drops of a value are not known.
+enum DropUnknown {
+    /// The value holds more than `DROPPED_TYPES_MAX` types.
+    TooLarge,
+    /// The value's type, or a type it holds, does not normalize.
+    Unnormalized,
 }
 
 /// Reports every function of the crate that can reach itself.
@@ -209,9 +218,18 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
             // The type is not printed: it is what grew too large.
             Outcome::UnboundedDrop(stopped_in) => format!(
                 "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
-                 which drops a value whose type holds more than {DROPPED_TYPES_MAX} types. Its \
-                 type probably grows with generic arguments that grow with every call. Rewrite \
-                 it as a bounded loop (ADR-0006)",
+                 which drops a value whose type holds more than {DROPPED_TYPES_MAX} types. \
+                 If the type grows with generic arguments that grow with every call, rewrite \
+                 the call as a bounded loop; if it is simply that large, split it (ADR-0006)",
+                tcx.def_path_str(stopped_in.to_def_id())
+            ),
+            Outcome::UnnormalizedDrop(stopped_in) => format!(
+                "`{name}` cannot be shown to be free of recursion: the search reached `{}`, \
+                 which drops a value whose type, or a type that it holds, does not normalize, \
+                 so the `Drop` impls that the drop runs are not known. Most likely the type \
+                 grows with generic arguments that grow with every call until the compiler \
+                 gives up on it, then rewrite the call as a bounded loop. If not, this is a gap \
+                 in the lint: file it with `cargo xtask issue file --kind bug` (ADR-0006)",
                 tcx.def_path_str(stopped_in.to_def_id())
             ),
         };
@@ -383,8 +401,10 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
             return Outcome::Unbounded(function);
         }
         callees.clear();
-        if !instance_callees(tcx, graph, typing_env, (function, args), &mut callees) {
-            return Outcome::UnboundedDrop(function);
+        match instance_callees(tcx, graph, typing_env, (function, args), &mut callees) {
+            Ok(()) => {}
+            Err(DropUnknown::TooLarge) => return Outcome::UnboundedDrop(function),
+            Err(DropUnknown::Unnormalized) => return Outcome::UnnormalizedDrop(function),
         }
         for &callee in &callees {
             if callee.0 == root {
@@ -397,30 +417,27 @@ fn search<'tcx>(tcx: TyCtxt<'tcx>, graph: &Graph<'tcx>, root: LocalDefId) -> Out
 }
 
 /// Adds to `callees` the instances of this crate that an instance calls, its calls first and its
-/// drops after them. Returns `false` if a dropped value holds more than `DROPPED_TYPES_MAX` types.
-#[must_use]
+/// drops after them. Fails if the drops of a value are not known.
 fn instance_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
     typing_env: TypingEnv<'tcx>,
     (function, args): FunctionInstance<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
-) -> bool {
+) -> Result<(), DropUnknown> {
     for &site in graph.calls.get(&function).into_iter().flatten() {
         callees.extend(callee_instance(tcx, typing_env, args, site));
     }
     for &dropped in graph.drops.get(&function).into_iter().flatten() {
-        // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize is
-        // not followed.
+        // Resolving `Drop::drop` needs a normalized type, so a type that does not normalize
+        // leaves the drops unknown, and the search fails closed.
         let dropped = EarlyBinder::bind(tcx, dropped);
-        if let Ok(instantiated) =
-            tcx.try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
-            && !drop_callees(tcx, graph, typing_env, instantiated, callees)
-        {
-            return false;
-        }
+        let instantiated = tcx
+            .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
+            .map_err(|_| DropUnknown::Unnormalized)?;
+        drop_callees(tcx, graph, typing_env, instantiated, callees)?;
     }
-    true
+    Ok(())
 }
 
 /// The instance that a call site reaches when the function around it is instantiated with
@@ -453,7 +470,8 @@ fn callee_instance<'tcx>(
 }
 
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
-/// `dropped` runs. Returns `false` if the value holds more than `DROPPED_TYPES_MAX` types.
+/// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, or a type that
+/// does not normalize.
 ///
 /// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
 /// `Vec<T>` and `Rc<T>` do. Such a type says so with a `PhantomData<T>` among its fields,
@@ -466,7 +484,7 @@ fn drop_callees<'tcx>(
     typing_env: TypingEnv<'tcx>,
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
-) -> bool {
+) -> Result<(), DropUnknown> {
     // Every type that the value holds, in the order found, and whether it is a part of a type
     // with a `Drop` impl. It is also the work list. A type without drop glue is walked too: it
     // holds no `Drop` impl, except behind the markers and pointers the walk stops at, and
@@ -475,10 +493,10 @@ fn drop_callees<'tcx>(
     let _newly_added = held.insert((dropped, false));
     for index in 0..=DROPPED_TYPES_MAX {
         let Some(&(value, below_drop_impl)) = held.get_index(index) else {
-            return true;
+            return Ok(());
         };
         if index == DROPPED_TYPES_MAX {
-            return false;
+            return Err(DropUnknown::TooLarge);
         }
         if let Some(marked) = marker_holds(value, below_drop_impl) {
             held.extend(marked.map(|owned| (owned, false)));
@@ -500,11 +518,12 @@ fn drop_callees<'tcx>(
                 {
                     callees.extend(local_instance(tcx, callee, args));
                 }
-                let fields = adt.all_fields().map(|field| field.ty(tcx, adt_args));
-                let normalized = fields.filter_map(|field_type| {
-                    tcx.try_normalize_erasing_regions(typing_env, field_type).ok()
-                });
-                held.extend(normalized.map(|field| (field, below_drop_impl || has_drop_impl)));
+                for field in adt.all_fields() {
+                    let field_type = tcx
+                        .try_normalize_erasing_regions(typing_env, field.ty(tcx, adt_args))
+                        .map_err(|_| DropUnknown::Unnormalized)?;
+                    let _newly_added = held.insert((field_type, below_drop_impl || has_drop_impl));
+                }
             }
             TyKind::Tuple(elements) => {
                 held.extend(elements.iter().map(|element| (element, below_drop_impl)));

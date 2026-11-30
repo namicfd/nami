@@ -33,7 +33,9 @@ dylint_linting::declare_lint! {
     /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
     /// It misses, among others, calls through `dyn Trait` into impls, calls through stored
     /// function pointers, and drops inside functions of other crates (`Vec::clear`, `drop`); the
-    /// module doc of `lints/src/recursion.rs` lists every known gap.
+    /// module doc of `lints/src/recursion.rs` lists every known gap. Drops are read from optimized
+    /// MIR, so its verdict holds for the dev profile that `just dylint` uses: the MIR inliner
+    /// (opt-level 2 or more) makes some drops inside other crates visible.
     ///
     /// ### Why is this bad?
     ///
