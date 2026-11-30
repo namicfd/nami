@@ -99,8 +99,12 @@
 //!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
 //!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
 //!   `[MaybeUninit<T>; N]`. (#158)
-//! - Dropping an `async` block or a coroutine does not drop what it captured, as far as the
-//!   lint sees. nami bans `async` (tidy's `async`), so its code has none.
+//! - Dropping an `async` block, an async closure's future or another coroutine does not drop
+//!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
+//!   ban misses async closures. (#163)
+//! - Two false positives remain: a boxed closure of kind `FnOnce` called through `FnOnce` is
+//!   read as dropping its captures, and a `Drop` type of a sibling nami crate reads its
+//!   `PhantomData<T>` as owning a `T`. (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
