@@ -274,6 +274,14 @@ fn is_none(line: &str) -> bool {
     word.strip_suffix('.').unwrap_or(word).eq_ignore_ascii_case("none")
 }
 
+/// The issue numbers that the description `body` lists under `## Follow-up issues`, sorted
+/// and without duplicates: none when the section is missing or says `None`.
+#[must_use]
+pub fn follow_up_numbers(body: &str) -> Vec<u32> {
+    let lines = section(body, HEADING_FOLLOW_UPS).unwrap_or_default();
+    issue_numbers(&lines.join("\n"))
+}
+
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
 fn issue_numbers(text: &str) -> Vec<u32> {
     let mut numbers: Vec<u32> = text

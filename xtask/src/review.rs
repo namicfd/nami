@@ -10,9 +10,14 @@
 //!   `gate` runs `check-pr`, passed on its head, and that is its review. Anything else is
 //!   `none`: nothing runs, and nothing is spent.
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
-//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the two
-//!   reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema and the lead's
-//!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`.
+//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the
+//!   facts of the trusted issues that the description lists as follow-ups (never an issue's
+//!   body or comments; ADR-20261129-1954), the code owners' comments anywhere else on the PR,
+//!   with no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the
+//!   answer's schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`.
+//!   The PR's tree is at `<tree>`. A follow-up issue that
+//!   cannot be read is reported to the job's log and described as not found: the thread that
+//!   cites it stays open, so the review fails closed.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
 //!   reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that the head
@@ -40,7 +45,7 @@ pub mod placement;
 use crate::issue::github::Gh;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 use findings::{Findings, Outcome};
-use forge::{ChangedFile, Forge, OpenThread, Poster, PullFacts};
+use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
 use std::path::Path;
 use std::process::ExitCode;
@@ -135,7 +140,7 @@ pub fn execute(
                 ));
             }
             let answer = findings::read_result(&text);
-            post(forge, poster, reviewer, &trust, number, &head, &answer)
+            post(forge, poster, (reviewer, &trust), number, &head, &answer)
         }
         ["approve-passes", "--pr", number, "--head", head] => {
             approve_passes(forge, poster, parse_pull(number)?, &sha(head)?)
@@ -257,7 +262,8 @@ fn context(
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
     let trust = trust(root)?;
-    let threads = unsettled(forge.open_threads(number, reviewer)?, &trust, &pull.author);
+    let threads = owner_edits(forge.open_threads(number, reviewer)?, &trust);
+    let threads = unsettled(threads, &trust, &pull.author);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
@@ -266,6 +272,8 @@ fn context(
     let written = [
         ("pr.md", describe(number, &pull, &files)),
         ("threads.md", describe_threads(&threads, &trust)),
+        ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
+        ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
         ("prompt.md", prompt),
@@ -292,7 +300,13 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
          - Base: {}\n",
         pull.title, pull.author, pull.head_ref, pull.head_sha, pull.base_sha
     )];
-    if let Some(id) = pull.head_ref.strip_prefix("task/") {
+    let task = pull.head_ref.strip_prefix("task/");
+    if let Some(issue) = task.and_then(|id| id.strip_prefix("issue-")) {
+        parts.push(format!(
+            "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
+             no `owner_paths` (docs/exec-plans/README.md).\n"
+        ));
+    } else if let Some(id) = task {
         parts.push(format!(
             "- Task: `{id}`. Its section is `### {id}` in `docs/exec-plans/active/*/plan.md`, \
              and its `owner_paths` are in that plan's `tasks.json`, in the tree.\n"
@@ -325,27 +339,220 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
         } else {
             ""
         };
+        // A finding that someone else rewrote is not the reviewer's: withheld, it stays open.
+        let finding = if thread.body_edited_by_other {
+            "(The finding's text is withheld: someone other than the reviewer app edited it \
+             last, so it is not the reviewer's. This thread stays open.)"
+        } else {
+            thread.body.as_str()
+        };
         parts.push(format!(
-            "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{}\n",
-            thread.id, thread.path, thread.body
+            "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{finding}\n",
+            thread.id, thread.path
         ));
-        let trusted: Vec<_> =
-            thread.replies.iter().filter(|reply| trust.is_trusted(&reply.author)).collect();
+        let trusted: Vec<_> = thread
+            .replies
+            .iter()
+            .filter(|reply| {
+                trust.is_trusted(&reply.author)
+                    && still_authors(&reply.author, reply.editor.as_deref(), trust)
+            })
+            .collect();
         for reply in &trusted {
-            parts.push(format!(
-                "\n### Reply by `{}`, a trusted account\n\n{}\n",
-                reply.author, reply.body
-            ));
+            parts.push(format!("\n### Reply by {}\n\n{}\n", who(&reply.author, trust), reply.body));
         }
         let left_out = thread.replies.len() - trusted.len();
         if left_out > 0 || thread.more_replies {
             let more = if thread.more_replies { ", and later comments were not read" } else { "" };
-            parts.push(format!("\n({left_out} replies by other accounts were left out{more}.)\n"));
+            parts.push(format!(
+                "\n({left_out} replies by other accounts, or edited by them, were left \
+                 out{more}.)\n"
+            ));
         }
     }
     let text = parts.concat();
     assert!(text.contains("## Thread"), "every thread is listed");
     text
+}
+
+/// True when a comment by `author` is still its author's: nobody edited it, or its author or
+/// a code owner did last. GitHub lets anyone with write access, the agents' app included,
+/// rewrite another's comment without changing its author, so a code owner's comment edited
+/// by anyone else is not theirs.
+fn still_authors(author: &str, editor: Option<&str>, trust: &Trust) -> bool {
+    let Some(editor) = editor else { return true };
+    let kept = editor == author || trust.is_owner(editor);
+    assert!(!editor.is_empty(), "GitHub names whoever edited a comment");
+    kept
+}
+
+/// Who wrote a trusted reply, for the model: a code owner as the workflow verified it, or the
+/// agents' app, whose reply is the author's claim.
+fn who(author: &str, trust: &Trust) -> String {
+    let text = if trust.is_owner(author) {
+        format!(
+            "`{author}`, a code owner: verified by the workflow from GitHub's login and main's \
+             `.github/CODEOWNERS`"
+        )
+    } else {
+        format!("`{author}`, the agents' app: its claim, to check")
+    };
+    assert!(trust.is_trusted(author), "only trusted replies are shown");
+    text
+}
+
+/// Most code owners' comments that the model reads, the latest ones; the rest are counted.
+const OWNER_COMMENTS_MAX: usize = 30;
+
+/// Most characters of one code owner's comment that the model reads.
+const OWNER_COMMENT_MAX: usize = 4_000;
+
+/// The code owners' comments anywhere on the pull request outside the reviewer's open threads
+/// (those are in `threads.md`): its conversation, its reviews' bodies and the replies on the
+/// reviewer's resolved threads. A decision that a code owner recorded there counts, so the
+/// review does not ask for it again (ADR-20261129-1954). The workflow, not the model, decides
+/// who wrote each one, from GitHub's login and `main`'s CODEOWNERS; nobody else's text is
+/// written, not even the agents' app's.
+fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
+    let mut owned: Vec<&PullComment> =
+        comments.iter().filter(|comment| trust.is_owner(&comment.author)).collect();
+    let edited = owned.len();
+    owned.retain(|comment| still_authors(&comment.author, comment.editor.as_deref(), trust));
+    let edited = edited - owned.len();
+    owned.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+    let edited_note = if edited > 0 {
+        format!(
+            "\n({edited} code owners' comments were left out: someone else edited them last, \
+             so their text is not the code owner's.)\n"
+        )
+    } else {
+        String::new()
+    };
+    if owned.is_empty() {
+        return format!(
+            "No code owner has commented on this pull request outside the open threads.\n\
+             {edited_note}"
+        );
+    }
+    let kept: Vec<&PullComment> =
+        owned.iter().skip(owned.len().saturating_sub(OWNER_COMMENTS_MAX)).copied().collect();
+    let mut parts = vec![format!(
+        "The code owners' comments on this pull request outside the open threads ({}). The \
+         workflow verified each author from GitHub's login and main's `.github/CODEOWNERS`, \
+         and that nobody else edited it last; nobody else's comments are shown, oldest first.\n",
+        owned.len()
+    )];
+    if kept.len() < owned.len() {
+        parts.push(format!("\n({} earlier ones were left out.)\n", owned.len() - kept.len()));
+    }
+    parts.push(edited_note);
+    for comment in &kept {
+        let mut body: String = comment.body.chars().take(OWNER_COMMENT_MAX).collect();
+        if comment.body.chars().count() > OWNER_COMMENT_MAX {
+            body.push_str("\n\n(cut here: the rest was not read)");
+        }
+        parts.push(format!(
+            "\n## By `{}`, a code owner, in {}\n\n{body}\n",
+            comment.author, comment.place
+        ));
+    }
+    // Counted on the parts, not on the text: a comment may itself contain a heading.
+    assert!(parts.len() > kept.len(), "a header and one part per comment");
+    parts.concat()
+}
+
+/// Most follow-up issues looked up for one pull request; the rest are counted, not read.
+const FOLLOW_UPS_MAX: usize = 20;
+
+/// Most characters of a follow-up issue's title that the model reads.
+const TITLE_MAX: usize = 120;
+
+/// The issues that the description lists under `## Follow-up issues`, as GitHub has them, so
+/// that the lead can close a thread whose fix is a filed issue (#137). An issue by
+/// `nami-agent[bot]` or a code owner gets its number, state, author and title, the title cut
+/// to one line of at most [`TITLE_MAX`] characters; any other gets only its number and why it
+/// is not described, in fixed words. The CI app's issues are not described either: they are
+/// queue failures, never follow-ups. No body, no comment and no untrusted login is ever
+/// written: the repository is public, and a stranger's text must not reach the model.
+fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
+    let numbers = crate::pr::follow_up_numbers(body);
+    if numbers.is_empty() {
+        return "The description lists no follow-up issue.\n".to_owned();
+    }
+    let mut parts = vec![format!(
+        "The issues that the description lists under `## Follow-up issues` ({}), as GitHub has \
+         them now. Only an issue opened by `nami-agent[bot]` or a code owner is described.\n\n",
+        numbers.len()
+    )];
+    for &number in numbers.iter().take(FOLLOW_UPS_MAX) {
+        parts.push(follow_up(forge, trust, number));
+    }
+    let left_out = numbers.len().saturating_sub(FOLLOW_UPS_MAX);
+    if left_out > 0 {
+        parts.push(format!("- {left_out} more numbers were not looked up.\n"));
+    }
+    let text = parts.concat();
+    let described = text.lines().filter(|line| line.starts_with("- #")).count();
+    assert_eq!(described, numbers.len().min(FOLLOW_UPS_MAX), "one line per issue looked up");
+    text
+}
+
+/// One line on follow-up issue `number` (see [`describe_follow_ups`]).
+fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
+    // GitHub's error goes to the job's log, not to the model: a missing `issues: read` or an
+    // outage then shows there, and the model sees only that the issue was not confirmed.
+    let issue = match forge.issue(number) {
+        Ok(issue) if issue.number == number => issue,
+        Ok(other) => {
+            eprintln!("review: GitHub answered #{} for follow-up issue #{number}", other.number);
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
+        Err(error) => {
+            eprintln!("review: cannot look up follow-up issue #{number}: {error}");
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
+    };
+    // Our own words, never the author's login: a stranger chose it.
+    if issue.is_pull_request {
+        return format!("- #{number}: not described: a pull request, not an issue\n");
+    }
+    if !trust.is_trusted(&issue.author) {
+        return format!(
+            "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
+        );
+    }
+    // Only an issue that `cargo xtask task ready` lists stays in the maintainer's sight, so the
+    // check is `ready`'s own (ADR-0021): open, one kind label, and no decision pending, from
+    // the label's history too. The history and the comments it reads never reach the model,
+    // and its reasons, for a trusted author's issue, quote none of its text.
+    let (events, comments) = match forge.issue_history(number) {
+        Ok(history) => history,
+        Err(error) => {
+            eprintln!("review: cannot read the history of follow-up issue #{number}: {error}");
+            return format!("- #{number}: not found, or GitHub could not be asked\n");
+        }
+    };
+    if let Some(reason) = crate::issue::trust::unworkable(&issue, &events, &comments, trust) {
+        return format!(
+            "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
+        );
+    }
+    let state = "open, and listed by `cargo xtask task ready`";
+    let one_line =
+        issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
+    let title: String = if issue.title.chars().count() > TITLE_MAX {
+        one_line.take(TITLE_MAX - 1).chain(['…']).collect()
+    } else {
+        one_line.collect()
+    };
+    assert!(title.chars().count() <= TITLE_MAX, "a title is cut to at most TITLE_MAX");
+    let line = format!(
+        "- #{number}: {state}, opened by `{}`, title {}\n",
+        issue.author,
+        crate::json::quote(&title)
+    );
+    assert_eq!(line.lines().count(), 1, "one line per issue");
+    line
 }
 
 /// The `--agents` JSON for the two reviewers: each one's description and prompt from `main`'s
@@ -382,8 +589,7 @@ fn definition(text: &str) -> Option<(String, String)> {
 fn post(
     forge: &dyn Forge,
     poster: &dyn Poster,
-    reviewer: &str,
-    trust: &Trust,
+    (reviewer, trust): (&str, &Trust),
     number: u32,
     head: &str,
     answer: &findings::Answer,
@@ -394,7 +600,8 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
-    let threads = unsettled(forge.open_threads(number, reviewer)?, trust, &pull.author);
+    let threads = owner_edits(forge.open_threads(number, reviewer)?, trust);
+    let threads = unsettled(threads, trust, &pull.author);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -456,6 +663,24 @@ fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenT
         .collect()
 }
 
+/// The open `threads`, with a finding that a code owner edited last no longer withheld: the
+/// maintainer may fix a finding's wording, and such a thread can then be judged and resolved.
+/// An edit by anyone else still withholds it, and the thread stays open until a code owner
+/// settles the pull request (ADR-20261129-1954).
+fn owner_edits(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
+    let count = threads.len();
+    let threads: Vec<OpenThread> = threads
+        .into_iter()
+        .map(|thread| {
+            let by_owner =
+                thread.body_editor.as_deref().is_some_and(|editor| trust.is_owner(editor));
+            OpenThread { body_edited_by_other: thread.body_edited_by_other && !by_owner, ..thread }
+        })
+        .collect();
+    assert_eq!(threads.len(), count, "no thread is dropped");
+    threads
+}
+
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
 /// only it and the code owners resolve its threads, and [`unsettled`] already dropped the
 /// code owners' (ADR-20261129-2029).
@@ -511,7 +736,10 @@ pub fn decide(
         let reason = "files under `crates/` or `tools/` changed, and numerics-verifier did not run";
         return Decision { reopen, ..no_verdict(reason, head, cost) };
     }
-    let is_open = |id: &String| threads.iter().any(|thread| &thread.id == id);
+    // A thread whose finding was withheld, because someone else edited it, is never resolved:
+    // the model did not see it, so its word that it is fixed counts for nothing.
+    let is_open =
+        |id: &String| threads.iter().any(|thread| &thread.id == id && !thread.body_edited_by_other);
     let resolve: Vec<String> =
         found.fixed_threads.iter().filter(|id| is_open(id)).cloned().collect();
     let ignored = found.fixed_threads.len() - resolve.len();
