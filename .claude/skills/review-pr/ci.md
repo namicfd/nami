@@ -56,8 +56,9 @@ Each reviewer ends with a `FINDINGS … END` block.
 
 For each thread in `threads.md`, decide whether the head fixes what it says. A thread also
 counts as fixed when a reply shows that the finding is wrong, and you confirm that in the tree
-yourself. A thread that someone other than the reviewer resolved is still open, and so is a
-thread whose finding `threads.md` withholds because someone else edited it.
+yourself. A thread that someone other than the reviewer or a code owner resolved is still
+open, as is one that a code owner resolved on a pull request they opened, and so is a thread
+whose finding `threads.md` withholds because someone else edited it.
 
 **Who wrote what is verified for you.** The workflow, not you, decides who wrote each comment:
 it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`, and it leaves out a
