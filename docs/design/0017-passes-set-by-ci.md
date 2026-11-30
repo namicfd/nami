@@ -1,5 +1,6 @@
 # ADR-0017: CI sets `passes` through the bot's PR
 
+- Status: Superseded by ADR-20261129-1827
 - Date: 2026-11-26
 - Deciders: maintainer
 - Amends: ADR-0011 (point 2, "Only CI may set `passes`")

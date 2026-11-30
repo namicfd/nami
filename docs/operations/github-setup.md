@@ -18,7 +18,7 @@ Every command below was run against `namicfd/nami` on 2026-11-25.
 | `.github/CODEOWNERS` | The ruleset (step 3) |
 | `xtask/agent-token.sh` | The GitHub App and its installation (step 5) |
 | `.claude/settings.json` (`env`): the bot's git identity (step 6) | The app's private key on each machine, at `$NAMI_AGENT_KEY` or `~/.config/nami/nami-agent.pem` |
-| `.github/workflows/queue.yml` and `.github/workflows/passes.yml`: the jobs that act as `nami-ci[bot]` in CI | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
+| `.github/workflows/queue.yml`: the job that acts as `nami-ci[bot]` in CI | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
 | `.github/workflows/review.yml`: the CI-hosted AI review, which posts and approves as `nami-reviewer[bot]` | The `nami-reviewer` app, its environment `nami-reviewer` with the secret `NAMI_REVIEWER_PRIVATE_KEY`, Anthropic's federation rule and its service account in the Claude Console, and the repository variables `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` (step 11) |
 
 When you change a setting on GitHub, update this file.
@@ -31,7 +31,8 @@ When you change a setting on GitHub, update this file.
 ```sh
 REPO=namicfd/nami
 
-# Merging: squash only, auto-merge for the queue, delete merged branches.
+# Merging: squash only, auto-merge for the queue, delete merged branches. Deleting a task's
+# branch `task/<id>` on merge is what ends its claim (ADR-20261129-1827).
 gh api -X PATCH "repos/$REPO" -F allow_squash_merge=true -F allow_merge_commit=false \
   -F allow_rebase_merge=false -F allow_auto_merge=true -F delete_branch_on_merge=true
 
@@ -73,7 +74,7 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 | | merge methods: squash | |
 | Required status checks | `gate`, `lints (UI tests)`, `ratchet`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). |
 | Merge queue | squash; build 5; group of 1–5; wait 5 min; all green; timeout 30 min | ADR-0009. The ratchet's two jobs fit in it: in a merge group they have 15 and 10 minutes, against about 2 each measured, which leaves time for runners to pick them up, and they carry the PR's mutation evidence over instead of mutating again (ADR-0022, point 5, which amends ADR-0009 for them). |
-| Bypass | Repository admin, **pull requests only** | The maintainer can merge PRs past the rules: their own, since GitHub never allows approving your own PR, and, as an exception, a `tasks.json` flip that the `passes` workflow cannot make (ADR-0017). Nobody can push to `main` directly, not even with the maintainer's credentials. In an emergency, open a PR and merge it with the bypass. |
+| Bypass | Repository admin, **pull requests only** | The maintainer can merge PRs past the rules: their own, since GitHub never allows approving your own PR, and, as an exception, a PR that reopens a task by setting its `passes` back to `false`, which `check-pr` refuses (ADR-20261129-1827). Nobody can push to `main` directly, not even with the maintainer's credentials. In an emergency, open a PR and merge it with the bypass. |
 
 To check the live ruleset against this table, print it with `gh api "repos/$REPO/rulesets"`, then `gh api "repos/$REPO/rulesets/<id>"`.
 
@@ -111,7 +112,7 @@ Agents act as `nami-agent[bot]`, never as the maintainer. GitHub does not let an
    | Pull requests | read and write | Open and update PRs. |
    | Workflows | read and write | Pushes that touch `.github/workflows/` need it. Agents may change protected paths (ADR-0015). |
    | Issues | read and write | Read and answer intake issues. |
-   | Actions | read and write | Read CI results, and re-run or dispatch a workflow run that failed for a passing reason, such as the `passes` job (granted 2026-11-28, ADR-0023). |
+   | Actions | read and write | Read CI results, and re-run or dispatch a workflow run that failed for a passing reason (granted 2026-11-28, ADR-0023). |
    | Checks | read | Read CI results. |
    | Metadata | read | Set automatically. |
 
@@ -209,7 +210,7 @@ Which issues agents act on depends on who opened them, never on labels: only the
 
 Workflow tokens act as `github-actions[bot]`, whom agents do not trust (ADR-0021). A CI job whose output agents must act on therefore acts as a GitHub App. CI has its own app, `nami-ci`, separate from the agents' `nami-agent` (step 5): one app per role, each with the least permissions its role needs (ADR-0023). The agents' key is never in CI.
 
-Two jobs use it. `file queue failure` in `.github/workflows/queue.yml`: when the required checks fail on a merge-queue branch and the PR has really left the queue, it files an issue `PR #<n> failed in the merge queue (run <id>)` of kind `bug`, so that `cargo xtask task ready` lists it (issue #51, ADR-0021, point 6). Agents trust `nami-ci[bot]` for an issue with that title and the body that `queue failed` writes for it, linking only into this repository, and work on it only while the PR was opened by `nami-agent[bot]` with its branch here. `open passes PR` in `.github/workflows/passes.yml` (#70, ADR-0017) opens the one PR from `bot/passes` that sets `passes`, which `check-pr` judges in the `gate`. The CI-hosted reviewer (#59) gets an app of its own.
+One job uses it. `file queue failure` in `.github/workflows/queue.yml`: when the required checks fail on a merge-queue branch and the PR has really left the queue, it files an issue `PR #<n> failed in the merge queue (run <id>)` of kind `bug`, so that `cargo xtask task ready` lists it (issue #51, ADR-0021, point 6). Agents trust `nami-ci[bot]` for an issue with that title and the body that `queue failed` writes for it, linking only into this repository, and work on it only while the PR was opened by `nami-agent[bot]` with its branch here. Until ADR-20261129-1827, a second job, `open passes PR`, opened a PR from `bot/passes` that set `passes`; now each task's own PR sets it. The CI-hosted reviewer (#59) gets an app of its own.
 
 ADR-0023 sets the rules for every CI job that holds an app's key. Read it before you add one. The queue-failure job follows them:
 
@@ -229,46 +230,23 @@ The other job in that workflow, `adr clashes`, comments with the workflow's own 
 | GitHub App | `nami-ci`, client ID `Iv23ctUmyQzRCojbV2Em`, webhooks off |
 | Bot | `nami-ci[bot]`, user ID 361707243 |
 | Installation | `namicfd/nami` only |
-| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. Contents and pull requests write are for the `bot/passes` PR (ADR-0017); the queue-failure job never asks for them. No Actions permission: jobs read runs and logs with the workflow's own token. |
+| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. Contents and pull requests write were for the `bot/passes` PR, which is gone (ADR-20261129-1827): no job asks for them, and they can be removed. No Actions permission: jobs read runs and logs with the workflow's own token. |
 | Environment | `nami-ci`, deployment branches limited to `main`, no required reviewers |
 | Environment secret | `NAMI_CI_PRIVATE_KEY`: the full contents of a private key of `nami-ci` |
 | Repository variable | `NAMI_CI_CLIENT_ID`: `Iv23ctUmyQzRCojbV2Em` |
 
 There is no `nami-agent` environment, and there must not be one. A job that names a missing environment makes GitHub create it with no branch rule, so that every branch may use any secret added to it later. Create an environment, and limit it to `main`, before any job names it. Until ADR-0023's PR (#64) merged, `main`'s `queue.yml` named `environment: nami-agent`, so a merge-queue failure before then may have created one. After that merge, run "Check it" below, and delete any `nami-agent` environment it lists.
 
-### The `bot/passes` ruleset
+### Retired: the `bot/passes` ruleset and the `claims` branch
 
-**Requested of the maintainer, not set yet:** a branch ruleset on `bot/passes` that restricts creations, updates and deletions, with the `nami-ci` app as its only bypass actor. Then only `nami-ci[bot]` can push the branch whose PR sets `passes` (ADR-0017). Until it exists, anyone with write access can push there, agents included. `check-pr` judges such a push by its content, so safety does not depend on the ruleset, but liveness does: the next `passes` run rebuilds the branch, unless the push is exactly the wanted flips on a commit of `main`, which is what the run would push itself, and until then the PR is out of the queue.
-
-In Settings → Rules → Rulesets → New ruleset → **New branch ruleset**:
-
-- **Name:** `bot/passes`, with enforcement **Active**.
-- **Bypass list:** Add bypass → the `nami-ci` app → **Always allow**. Nothing else, not even the admin role.
-- **Target branches:** Add target → Include by pattern → `bot/passes`.
-- **Rules:** **Restrict creations**, **Restrict updates** and **Restrict deletions** on; every other rule off. In particular leave "Block force pushes" off: the job force-pushes the branch every time it rebuilds it.
-- **Create.**
-
-Or with `gh`. The bypass actor's ID is the app's ID, `gh api apps/nami-ci --jq .id`, which was 5942623 on 2026-11-28; it is neither the bot's user ID nor the installation's. Save this as `bot-passes-ruleset.json`:
-
-```json
-{"name": "bot/passes", "target": "branch", "enforcement": "active",
- "conditions": {"ref_name": {"include": ["refs/heads/bot/passes"], "exclude": []}},
- "rules": [{"type": "creation"},
-           {"type": "update", "parameters": {"update_allows_fetch_and_merge": false}},
-           {"type": "deletion"}],
- "bypass_actors": [{"actor_id": 5942623, "actor_type": "Integration", "bypass_mode": "always"}]}
-```
-
-Then create the ruleset and delete the file:
+ADR-20261129-1827 removed the `bot/passes` PR and the `claims` branch. Once its PR has merged, as the maintainer, delete the ruleset that only let `nami-ci` push `bot/passes`, and the two branches:
 
 ```sh
-gh api -X POST "repos/$REPO/rulesets" --input bot-passes-ruleset.json
-rm bot-passes-ruleset.json
+gh api -X DELETE "repos/$REPO/rulesets/28302351"   # the ruleset named `bot/passes`
+git push origin --delete claims bot/passes          # if they still exist
 ```
 
-**Check it.** As the maintainer, `gh api "repos/$REPO/rulesets" --jq '.[] | select(.name == "bot/passes") | .id'`, then `gh api "repos/$REPO/rulesets/<id>" --jq '{enforcement, conditions, rules: [.rules[].type], bypass_actors}'` must print enforcement `active`, the one include `refs/heads/bot/passes`, the rules `["creation","update","deletion"]`, and the one bypass actor `{"actor_id":5942623,"actor_type":"Integration","bypass_mode":"always"}`. An agent can check the rules without admin rights: `GH_TOKEN=$(xtask/agent-token.sh) gh api repos/$REPO/rules/branches/bot/passes --jq '[.[].type]'` must print `["creation","update","deletion"]`. The next `passes` run that pushes must still succeed; if its push is refused with `GH013`, the bypass names the wrong actor.
-
-The job never deletes the branch. If GitHub's deletion of a merged head branch is refused under this ruleset, the branch stays after the merge. That is harmless: the next run that has flips to make force-pushes over it, and a run with none changes nothing.
+`gh api "repos/$REPO/rulesets" --jq '.[].name'` must then list `main` only.
 
 ### Set it up again
 
@@ -366,7 +344,7 @@ gh api "repos/$REPO/rulesets/$id" --jq '.rules[] | select(.type == "required_sta
 
 The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 
-**A deliberate loosening.** The ratchet cannot pass a PR that loosens a rule on purpose, approved through an ADR. Merge such a PR with the admin bypass (step 3, Bypass), as for `passes` flips (ADR-0017).
+**A deliberate loosening.** The ratchet cannot pass a PR that loosens a rule on purpose, approved through an ADR. Merge such a PR with the admin bypass (step 3, Bypass), as for reopening a task (ADR-20261129-1827).
 
 **Turning it off.** Remove the owner-less lines from `.github/CODEOWNERS` first, in a PR of its own, and only then the required check. That PR must change the two tests of `xtask/src/pr.rs` that hold the file to the flip, `real_codeowners_unowns_exactly_the_rule_paths` and `the_real_codeowners_is_the_ratchets_flip`, in the same PR.
 
@@ -377,7 +355,6 @@ The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 `.github/workflows/review.yml` runs the AI review of ADR-0008 in CI, after `ci` passes on a pull request from this repository, and posts it as `nami-reviewer[bot]` (ADR-0023, one app per role):
 
 - **A PR by `nami-agent[bot]` or a code owner** is reviewed by Claude Code, with the `tigerstyle-reviewer` and `numerics-verifier` definitions from `main`'s `.claude/agents/`, the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md` and read-only tools. The app approves the head when nothing blocks and none of its earlier threads stays open. Otherwise it comments, with a thread per blocking finding. Its next run, on the next head, reads the replies by `nami-agent[bot]` and the code owners on its threads, never anyone else's, and resolves the ones that head fixes, or that a reply shows to be wrong. A thread that a code owner resolved is settled, except on a PR that the owner opened. One that anyone else resolved stays open, and the app opens it again: only it and the code owners resolve its threads (ADR-20261129-2029). A resolution alone starts no `ratchet` run: after resolving a thread, a code owner submits a review, a Comment is enough, and `ratchet` judges the head again (ADR-20261129-2041). It gives no verdict when files under `crates/` or `tools/` changed and `numerics-verifier` did not run. It reviews only PRs into `main`.
-- **The `bot/passes` PR by `nami-ci[bot]`** is approved once `ci` passed on its head, with no model run: its review is `cargo xtask task check-pr` in `ci`'s `gate`, which judges every `passes` flip (ADR-0017). `nami-ci` cannot approve it itself, because GitHub never lets a PR's author approve it.
 - **Every other PR** gets nothing: an outsider's PR never costs a model run.
 
 The approval satisfies "approve the last push" (step 3), because the app never pushes. A push dismisses it, and the new head is reviewed again. The ratchet counts the same app's reviews for rule paths (ADR-0022, `NAMI_REVIEWER_LOGIN`).
@@ -386,7 +363,7 @@ The approval satisfies "approve the last push" (step 3), because the app never p
 
 - **The app's key is out of the authoring machines' reach.** It is a secret of the environment `nami-reviewer`, which only `main` may use, and the one job that holds it runs no PR code. No agent can post, resolve or approve as the reviewer.
 - **The model reads the PR, and can be misled by it.** A PR written to deceive the reviewer could be approved. The review runs only for PRs by the agents' app or a code owner, its tools only read, and `post` reads its answer as data: known reviewers, places in the PR's files, bounded text, mentions broken. Protected paths still need your approval, rule-path edits still need the ratchet's checks, and the sampled audits of ADR-0008 stand behind the rest.
-- **Contents: write, for two reasons.** The installation needs it, because third-party tests report that GitHub counts an app's approval only when the app has write access to the repository's contents. The token of the model's review needs it too, because GitHub lets only a PR's author or an account with write access resolve a review thread; the `bot/passes` approval resolves nothing, and its token keeps only `pull_requests: write`. Neither pushes anything, but a leaked key can mint contents write and push to any branch that the rulesets leave open, open PR branches included. `main` stays behind the ruleset. A push by the app makes the app the last pusher, so its own approval of that head never counts.
+- **Contents: write, for two reasons.** The installation needs it, because third-party tests report that GitHub counts an app's approval only when the app has write access to the repository's contents. The token of the model's review needs it too, because GitHub lets only a PR's author or an account with write access resolve a review thread. Neither pushes anything, but a leaked key can mint contents write and push to any branch that the rulesets leave open, open PR branches included. `main` stays behind the ruleset. A push by the app makes the app the last pusher, so its own approval of that head never counts.
 - **No stored Anthropic key, and no environment for it.** The model job signs in through Anthropic's workload identity federation. GitHub gives the job an OIDC token, which Anthropic exchanges for a token that lives at most ten minutes, as a Console service account. The job names no environment, and the repository uses GitHub's immutable OIDC subject, so the token's subject is `repo:namicfd@360887709/nami@1470964610:ref:refs/heads/main`; the rule also pins `repository_id`, `ref`, `event_name` and `job_workflow_ref`. A PR's run has the subject `…:pull_request`, a push to another branch or the merge queue another `ref`, and another workflow another `job_workflow_ref`, so none of them can use the rule. The federation's IDs are written in `review.yml`: they name things, and grant nothing.
 
 ### Set it up, in one sitting before #98 merges

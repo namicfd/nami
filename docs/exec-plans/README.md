@@ -35,7 +35,7 @@ The fields are exactly these six, in this order:
 | `depends_on` | Task IDs that must pass before this one can start. The graph has no cycles. |
 | `owner_paths` | The files and directories the task may touch, as clean relative paths. |
 | `acceptance` | Names of the tests that must pass on `main`. Test names, never prose. |
-| `passes` | `false` until CI sees the acceptance tests pass on `main`. **Only CI sets it.** |
+| `passes` | `false` until the task's own PR sets it to `true`, which `check-pr` lets through only with the acceptance tests passing. Never set back to `false`. |
 
 The details of a task live in its `### <task-id>` section in `plan.md`:
 
@@ -59,29 +59,30 @@ The JSON holds only what tools read. That gives agents little reason to edit it,
 - **Disjoint owner paths:** two unfinished tasks that may run at the same time own disjoint paths. Neither depends on the other, so the PRs would otherwise conflict. Make one depend on the other, or split the path. A directory overlaps everything inside it.
 - **Completed plans:** a plan under `completed/` has no unfinished task.
 
-In pull requests and the merge queue, `cargo xtask task check-pr` fails if the change sets `passes` on any task, unless it is the bot's PR described in [Setting `passes`](#setting-passes). On a branch named `task/<id>`, it also lists changed files outside that task's `owner_paths`. The task's own plan directory is exempt, so the task can note findings there. That list is advisory for now, and becomes blocking later (ADR-0011). A branch `task/issue-<n>` has no owner paths to check.
+In pull requests and the merge queue, `cargo xtask task check-pr` judges every change to `passes`, as [Setting `passes`](#setting-passes) says. On a branch named `task/<id>`, it also lists changed files outside that task's `owner_paths`. The task's own plan directory is exempt, so the task can note findings there, and so is its `tasks.json` when the only change there is its own `passes`. That list is advisory for now, and becomes blocking later (ADR-0011). A branch `task/issue-<n>` has no owner paths to check.
 
 ## Commands
 
 ```sh
 cargo xtask task status          # every active task: done, claimed, ready or blocked; claimed issues
 cargo xtask task ready           # what can start now: `id<TAB>title`, plan tasks, then issues
-cargo xtask task claim <id>      # take a ready task, or an issue as `issue-<n>`
-cargo xtask task release <id>    # give it back: abandoned or stale, never after the PR merged
+cargo xtask task claim <id>      # take a ready task, or an issue as `issue-<n>`: push `task/<id>`
+cargo xtask task release <id>    # give it back: delete `task/<id>`, which closes its open PR
+cargo xtask task test <id>       # run its acceptance tests as check-pr does (this checkout's list)
 cargo xtask task validate        # the plan checks on their own
 ```
 
 `just task <command>` is the same.
 
-Claims are files `claims/<task-id>` on the `claims` branch.
-- **Claiming:** a claim pushes a commit to that branch, leased on the tip it was built on. Every claim commit carries a nonce, and a claim counts only if, after the push, the remote's branch holds that commit, whatever git push printed or returned. So when two agents claim the same task at once, exactly one push wins, even with the same identity in the same second.
-- **Holder:** the claim file records `$NAMI_AGENT_ID` (default: git's `user.name`) and `$NAMI_SESSION_ID`.
-- **Age:** `status` shows how old each claim is.
-- **After the PR merges, the claim stays.** It keeps the task from being picked up again until `passes` is set. Then `status` shows the task as done, whatever the claim says.
-- **Stale claims** are claims older than about two hours whose task has **no open or merged PR**. Check that with `gh pr list --head task/<id> --state all`. Only stale claims may be released.
-  - A claim on a task whose PR merged is not stale, however old: it is what keeps the task from being done twice until `passes` is set.
+A task, or an issue, is claimed while the remote has the branch `task/<id>` (ADR-20261129-1827).
+- **Claiming:** `claim` builds an empty claim commit on your `HEAD` and pushes it as `task/<id>`, with a lease that the branch must not exist yet. Git creates a branch only once, so when two agents claim the same task at once, exactly one push wins. Every claim commit carries a nonce, and a claim counts only if, after the push, the remote's branch holds that commit, whatever git push printed or returned. `claim` then points your local branch `task/<id>` at the claim commit: work on it, and push to it with `git push origin task/<id>`. If you are on that branch already, it moves with the claim.
+- **Where a claim stands:** every commit of `HEAD` must be on the remote's `main`, or on the pushed branch of a dependency it stacks on (below). So claim from a fresh checkout of `main`; a claim never publishes other work.
+- **Stacking:** a task whose unfinished dependencies are all claimed can be claimed from a checkout of their pushed branches, `task/<dependency>`: their tips must be ancestors of `HEAD`. `status` says `can stack on task/<dependency>`. Open the stacked task's PR only after the PR below it merged, then rebase onto `main`.
+- **Holder:** the claim commit's message, `Claim <id>`, records `$NAMI_AGENT_ID` (default: git's `user.name`) and `$NAMI_SESSION_ID`. `status` shows it and the claim's age. A branch without a claim commit, pushed by hand, counts as claimed all the same.
+- **The merge ends the claim.** The PR sets the task's `passes`, so the task is done on `main`, and GitHub deletes the merged branch. A task PR that leaves its `passes` false makes the task ready again once its branch is gone; `check-pr` warns about that.
+- **Releasing** deletes the remote branch, which closes an open PR from it. Your local branch stays, unless it holds nothing but the claim commit.
+- **Stale claims** are claims older than about two hours whose branch has **no open PR**. Check that with `gh pr list --head task/<id> --state all`. Only stale claims may be released.
   - Nothing releases claims automatically yet. A human, or the runner (ADR-0010, phase 2), applies this rule.
-  - `status` shows each claim's time, taken from the claim commit.
 
 ## Issues
 
@@ -113,7 +114,7 @@ Tidy, in `unbounded-loop`: report a `for` whose iterable is a range without an e
 
 **Working on one.** `cargo xtask task ready` lists an issue as `issue-<n>` when it is open, trusted, has exactly one kind label, and has no `needs-decision`. A removal of that label counts only if a code owner removed it, or, where the bot opened the issue and only the bot ever added or removed the label, the bot removed it with a record of a code owner's decision posted after the label was last added and no later than the removal (below). Then:
 
-1. `cargo xtask task claim issue-<n>`. The claim is the same lock file as a task's, so two sessions never fix the same issue.
+1. `cargo xtask task claim issue-<n>`. The claim is the branch `task/issue-<n>`, like a task's, so two sessions never fix the same issue.
 2. `cargo xtask issue show <n>`, and fix it on the branch `task/issue-<n>`.
 3. Open one small PR whose description says `Fixes #<n>`. `cargo xtask pr-body` checks this. The merge closes the issue, and `status` then shows it as done.
 
@@ -132,7 +133,7 @@ It posts a comment in a fixed form, checks that the comment counts, and only the
 1. Claim `issue-<m>` as usual. While #n is open and its description says `Fixes #<m>`, its fix is in flight, whether #n is queued or not: `ready` leaves the issue out and `claim` refuses it. Take other work, and push nothing to #n.
 2. Check out #n's branch, not `task/issue-<m>`. Rebase it onto `main` and run `just check-full`. Two ADRs with one ID are the usual cause: move #n's ADR to a free UTC minute, meaning its file name, its title and every reference, then run `cargo xtask adr index --write` (ADR-20261128-1856).
 3. Push to #n's branch, add `Fixes #<m>` to #n's description, and add #n to the merge queue again. If #n changes protected paths, the push dismisses its approval, and it waits for the code owner again.
-4. Keep the claim. The issue closes when #n merges, or when a human closes it.
+4. Keep the claim. Its branch `task/issue-<m>` holds only the claim commit and is never merged. The issue closes when #n merges, or when a human closes it; then `cargo xtask task release issue-<m>` deletes the branch.
 
 A claim on such an issue is stale only if #n has had no push since the claim and does not say `Fixes #<m>`. A PR from `task/issue-<m>` does not count, because none is expected.
 
@@ -142,15 +143,18 @@ The issue names only jobs, steps, tidy rules and lints that `main` defines. Read
 
 ## Setting `passes`
 
-CI sets `passes`, never an agent (ADR-0011, ADR-0017). The workflow `.github/workflows/passes.yml` runs after every push to `main`:
+A task's own PR sets its `passes` from `false` to `true`, in the same PR as the work (ADR-20261129-1827, which replaces ADR-0017's `bot/passes` PR). Before you set it, run `cargo xtask task test <id>`. `check-pr`, in the required `gate` job, lets a change to `passes` through only when all of these hold:
 
-1. **`acceptance`** runs `cargo xtask task passes`. For each active task that does not pass yet and whose dependencies pass, it runs the task's acceptance tests, each by its exact name. A name that matches no test fails the task, as does a test that is ignored or fails. It prints one verdict per task, `passes<TAB><id>` or `fails<TAB><id><TAB><reason>`, and hands the IDs of the tasks that passed to the next job.
-2. **`open passes PR`** runs `cargo xtask task passes --open-pr` as `nami-ci[bot]`. It keeps the tasks whose PR from `task/<id>` has merged, sets their `passes` to `true` on the branch `bot/passes`, and opens or updates one PR from it with auto-merge on. It builds the commit that `bot/passes` should hold, those flips on top of the current `main`, and pushes it only when the branch's own change is not those flips, no longer merges cleanly into `main`, or sits on a commit that is not on `main`. A branch on an older `main` is left alone, so the PR keeps its place in the merge queue, unless a check that `main` requires failed on it: then a new commit with the same flips is pushed, so that the checks run again. Pending checks push nothing. Every run reconciles the PR: its title and description match the flips, and auto-merge is on. It closes the PR when no task is left. It reads GitHub with the workflow's own token, and uses the bot's token only to push and write the PR. If someone else holds an open PR from `bot/passes`, the job fails and names it for a human to close.
-3. **`check-pr`** in the bot's PR, and again in the merge queue, runs the flipped tasks' acceptance tests once more. It lets the PR through only if it comes from `bot/passes`, `nami-ci[bot]` opened it, it changes nothing but `"passes": false` lines to `true` in active plans' `tasks.json`, each flipped task's PR has merged, and the tests pass. A PR from `bot/passes` or by `nami-ci[bot]` that sets no `passes` is rejected.
+- **Its own task only.** The PR's branch is `task/<id>` in this repository, and `<id>` is the only task whose `passes` the change sets. In a PR, the branch comes from the event; in the merge queue, GitHub is asked for the PR's head, and only when the entry sets `passes`. Each queue entry is judged on its own squashed commit.
+- **Its tests pass in this run.** `check-pr` runs the tests that the base names as the task's acceptance tests, each by its exact name, so that a branch cannot swap in other names. The test code is the change's own: review guards a weakened test, and the advisory mutation testing is evidence for it. A name that matches no test fails, as does a test that is ignored or fails. They run in the PR and again in the merge queue.
+- **The task existed before.** A task that is new in the change starts with `passes` false.
+- **Never back to `false`.** No change sets a passing task's `passes` back to `false`, removes it or renames it, from any branch. The maintainer reopens or removes a done task in a PR merged with the admin bypass. Moving a plan from `active/` to `completed/` keeps its tasks, and passes.
 
-So a task becomes done, and its dependants ready, one merge-queue trip after its PR merges. Nothing needs a human: a bot PR whose checks failed once, from an outage, a flaky test or a timeout, is pushed again by the next run, after the next merge to `main`. Only a check that fails on every rerun, or one that never reports, needs a human (ADR-0017). One optional maintainer step exists: the `bot/passes` ruleset in step 8 of `docs/operations/github-setup.md`, so that only the `nami-ci` app can update the branch. Without it, safety still holds, because `check-pr` judges the PR's content, but liveness depends on no one rewriting the branch. When a task's PR came from another branch than `task/<id>`, the workflow skips it; the maintainer then flips it in a PR that changes only `tasks.json` and merges it with the admin bypass. That is the only exception.
+`check-pr` also warns, without failing, when a change drops a dependency on a task that does not pass: a later flip is judged on the new plan.
 
-An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture`, or `<crate>::<test file>::<test>` for a file under `tests/`, such as `xtask::task_passes::check_pr_lets_only_the_bots_flip_through`. `<crate>` is the package name with `-` written `_`. `cargo nextest list` shows each test's binary and name. To see what the workflow would find, run `cargo xtask task passes` on `main`.
+tidy's `task-graph` rule adds that no task passes before its dependencies. So a stacked task's PR can set its `passes` only once the PR below it has merged.
+
+An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture`, or `<crate>::<test file>::<test>` for a file under `tests/`, such as `xtask::task_passes::check_pr_lets_a_task_set_only_its_own_passes`. `<crate>` is the package name with `-` written `_`. `cargo nextest list` shows each test's binary and name.
 
 ## Writing a plan
 

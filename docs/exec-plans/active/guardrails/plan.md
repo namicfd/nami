@@ -27,7 +27,8 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
    table) with its two fixtures in `xtask/fixtures/tidy/`;
 2. retags the style guide from `[planned:<id>]` to the real mechanism;
 3. regenerates `docs/RULES.md` with `cargo xtask rules --write`;
-4. leaves `passes` alone: only CI sets it (ADR-0011).
+4. sets its own task's `passes` once `cargo xtask task test <id>` passes, and no other
+   (ADR-20261129-1827).
 
 `docs/playbooks/add-a-guardrail.md` has the steps in full.
 
