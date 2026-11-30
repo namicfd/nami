@@ -3,9 +3,33 @@
 // the end of its body, so its MIR drops a value of the closure's own type. That type must be
 // written in the parameters of the function that defines the closure, also when that function
 // is generic and when the closure is nested in another, or the lint's assertion in
-// `body_drops` would crash. None of these is recursive, so the expected output is empty.
+// `body_drops` would crash. None of these is recursive.
 
 fn run_once<F: FnOnce() -> usize>(f: F) -> usize {
+    f()
+}
+
+// Recursive: a closure of kind `Fn` called as `FnOnce` runs in a compiler shim that drops its
+// captures after the call. So `take` drops the `Bell` that `ring` moved into the closure, and
+// `Bell::drop` calls `ring` again.
+struct Bell;
+
+impl Drop for Bell {
+    fn drop(&mut self) {
+        let _ = ring();
+    }
+}
+
+fn ring() -> u32 {
+    let bell = Bell;
+    let closure = move || {
+        let _ = &bell;
+        1
+    };
+    take(closure)
+}
+
+fn take<F: FnOnce() -> u32>(f: F) -> u32 {
     f()
 }
 
@@ -35,4 +59,5 @@ fn main() {
     let _ = generic_once("a", String::new());
     let _ = plain_once();
     let _ = nested_once(String::new());
+    let _ = ring();
 }

@@ -263,6 +263,27 @@ struct Aligned {
     _name: String,
 }
 
+// Not recursive: a `PhantomData<Entity>` in a type of this crate owns no `Entity`, even when
+// that type has a `Drop` impl of its own (#159).
+struct Handle<T> {
+    _id: u32,
+    _marker: PhantomData<T>,
+}
+
+impl<T> Drop for Handle<T> {
+    fn drop(&mut self) {}
+}
+
+struct Entity {
+    _handle: Handle<Entity>,
+}
+
+impl Drop for Entity {
+    fn drop(&mut self) {
+        let _other = Handle::<Entity> { _id: 0, _marker: PhantomData };
+    }
+}
+
 fn main() {
     let _guard = Guard(1);
     let _ = relay(Spark(1));
@@ -281,5 +302,6 @@ fn main() {
     let _keep = Keep(1);
     let _note = Note(1);
     let _pad = Pad(1);
+    let _entity = Entity { _handle: Handle { _id: 0, _marker: PhantomData } };
     let _ = deferred(Keep(2));
 }
