@@ -147,8 +147,8 @@ What is known about that sign-in (research of 2026-11-29, Evidence):
 - `cargo xtask review probe` (`xtask/src/review/probe.rs`), a step of the model job before
   the token step: the tree's settings, hooks, MCP servers, CLAUDE.md and agents do not load,
   on the release installed for that run, with either layer taken out of the review's flags;
-  and Read, Grep and Glob refuse the process's environment with or without `--restricted`,
-  and every path outside the two directories with it (`xtask/src/review/probe/file_tools.rs`);
+  and Read and Grep refuse process files with or without `--restricted`, and Read, Grep and
+  Glob every path outside the two directories with it (`xtask/src/review/probe/file_tools.rs`);
   and no thread, main or subagent, has a command tool, with the review's flags and with each
   of `--restricted`, `--tools` and `--disallowedTools` alone, while with none of them Bash
   runs in the main thread, `general-purpose` and the stand-in. The command runs pass the
