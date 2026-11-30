@@ -29,9 +29,16 @@ thread_local! {
 #[derive(Clone, Copy, Debug)]
 pub struct CountingAllocator;
 
+/// Counts one allocation on this thread.
+///
+/// With native thread-locals, `try_with` cannot fail for this const-initialised key without a
+/// destructor. The `else` is defensive, for a target where the key lives in OS storage: there
+/// it fails only while the thread shuts down, after its last `assert_no_allocations` call has
+/// returned, and the allocation goes uncounted, because an allocator must not panic.
 fn count_allocation() {
-    // `try_with` fails only while the thread is shutting down; those allocations are not counted.
-    let _counted = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+    let Ok(()) = ALLOCATIONS.try_with(|count| count.set(count.get() + 1)) else {
+        return;
+    };
 }
 
 #[expect(unsafe_code, reason = "a global allocator must implement the unsafe GlobalAlloc trait")]

@@ -517,7 +517,7 @@ fn fold_call_argument_in_a_guard(values: &[f64]) -> f64 {
         let mut out = 0.0;
         match value {
             v if {
-                let _old = std::mem::replace(&mut out, total + v);
+                std::mem::swap(&mut out, &mut (total + v));
                 true
             } =>
             {
@@ -630,7 +630,7 @@ fn fold_add_assign_into_the_item(values: &[f64]) -> f64 {
 // a call that takes `&mut`. Three of these fire even without the mutation guard, because the
 // update is itself a difference with the accumulator that is not only compared: the `mut`
 // parameter, the item field and the `SubAssign::sub_assign` path call. The reborrow, the
-// `mem::replace`, the `&mut self` method and the `reduce` cases fire only because of the
+// `mem::swap`, the `&mut self` method and the `reduce` cases fire only because of the
 // guard (checked by deleting it).
 struct Point {
     x: f64,
@@ -671,10 +671,10 @@ fn fold_sub_assign_into_an_item_field(points: &mut [Point]) -> f64 {
     })
 }
 
-fn fold_sub_through_mem_replace(values: &[f64]) -> f64 {
+fn fold_sub_through_mem_swap(values: &[f64]) -> f64 {
     values.iter().copied().fold(0.0, |mut total, value| {
         if total - value > 1.0e300 {}
-        let _old = std::mem::replace(&mut total, value);
+        std::mem::swap(&mut total, &mut { value });
         total
     })
 }

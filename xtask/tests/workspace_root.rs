@@ -56,8 +56,11 @@ impl Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
-        // Removal is best effort: a failed removal must not hide the test's own failure.
-        let _removed = fs::remove_dir_all(&self.0);
+        // Removal is best effort: a failed removal must not hide the test's own failure, so it
+        // is reported, not raised.
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("cannot remove the scratch workspace {}: {error}", self.0.display());
+        }
     }
 }
 

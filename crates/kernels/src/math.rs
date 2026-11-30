@@ -33,13 +33,15 @@ mod tests {
     #[test]
     #[should_panic(expected = "sqrt argument must be non-negative")]
     fn sqrt_rejects_negative_arguments() {
-        let _root = sqrt(-1.0);
+        let root = sqrt(-1.0);
+        unreachable!("sqrt must panic, not return {root}");
     }
 
     // Goal: a NaN argument fails at the call, not three kernels later.
     #[test]
     #[should_panic(expected = "sqrt argument must be finite")]
     fn sqrt_rejects_nan() {
-        let _root = sqrt(f64::NAN);
+        let root = sqrt(f64::NAN);
+        unreachable!("sqrt must panic, not return {root}");
     }
 }
