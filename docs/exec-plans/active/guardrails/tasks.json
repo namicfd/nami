@@ -53,7 +53,7 @@
       "acceptance": [
         "xtask::style_guide_examples::every_code_block_passes_the_gate"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "usize-alias",

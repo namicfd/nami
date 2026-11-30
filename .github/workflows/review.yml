@@ -145,9 +145,12 @@ jobs:
     # `workflow_run` job is `refs/heads/main`. The repository uses GitHub's immutable subject,
     # so it starts `repo:namicfd@360887709/nami@1470964610`. Anthropic's federation rule
     # matches that subject, and this file's `job_workflow_ref` on main. `id-token: write` lets
-    # this job, and only it, ask GitHub for that token.
+    # this job, and only it, ask GitHub for that token. `issues: read` lets `review context`
+    # look up the issues under the description's `## Follow-up issues`; it writes only the
+    # number, state, author and title of those by nami-agent[bot] or a code owner (#137).
     permissions:
       contents: read
+      issues: read
       pull-requests: read
       id-token: write
     env:

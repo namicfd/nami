@@ -82,7 +82,6 @@ Promised in the documents and not built yet. The style guide tags the rules they
 | --- | --- | --- | --- |
 | `alloc-after-init` | test | A counting-allocator test around the time loop proves that nothing allocates after init. The counting allocator (`crates/alloc-guard`) already fails any test that allocates inside `assert_no_allocations`; wrapping the time loop in it is still to do. | ADR-0003 |
 | `determinism-hash` | ci | CI hashes the output of a canonical problem set and compares Linux, macOS and a same-seed rerun. | ADR-0005 |
-| `doc-example-sync` | test | The code blocks in `docs/TIGER_STYLE.md` are compiled and linted, so the examples cannot drift from the rules. | ADR-0013 |
 | `floor-activation-count` | test | A floor or limiter that is part of a scheme counts its activations, and a reference test fails on an unexpected count. | TIGER_STYLE.md, Physical admissibility |
 | `glossary` | docs | `docs/glossary.md` records the one meaning of each word that could be overloaded. | TIGER_STYLE.md, Naming |
 | `recursion-cross-crate` | dylint | Detect call cycles that cross crates through a generic callback; `nami_recursion` checks each crate on its own. | ADR-0006 |

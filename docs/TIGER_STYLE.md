@@ -184,7 +184,9 @@ multiply the bug-finding power of fuzzing and seeded simulation.
   program runs:
 
   ```rust
+  /// Ghost cells on each side of a pencil.
   pub const GHOST_LAYERS: u32 = 2;
+  /// Cells that the reconstruction of one cell reads, the cell itself included.
   pub const STENCIL_WIDTH: u32 = 5;
   const _: () = assert!(STENCIL_WIDTH == 2 * GHOST_LAYERS + 1, "stencil must fit the ghost layers");
   ```
@@ -297,10 +299,13 @@ finite-volume codes, and especially in agent-written ones.
   neighbouring cells. Discrete conservation then holds to round-off, and the references assert it.
   `[planned:reference-suite]`
 
-  ```rust
+  ```rust excerpt=crates/kernels/src/update.rs
   /// Applies the conservative update `u_next = u - (dt/dx) (F_right - F_left)` to one pencil.
   ///
-  /// `flux` holds one value per face, so it is one longer than `state`.
+  /// `flux` holds one value per face, so it is one longer than `state`. Each face flux is used by
+  /// both of its neighbouring cells, so the total of `state_next` differs from the total of `state`
+  /// only by the two boundary fluxes: discrete conservation holds to round-off
+  /// (`TIGER_STYLE.md`, Conservation and form).
   pub fn update_pencil(state: &[f64], flux: &[f64], dt_over_dx: f64, state_next: &mut [f64]) {
       assert_eq!(flux.len(), state.len() + 1, "one flux per face");
       assert_eq!(state_next.len(), state.len(), "state buffers must match");
@@ -514,6 +519,18 @@ finite-volume codes, and especially in agent-written ones.
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[tidy:line-length]`
 - **Functions are at most 70 lines.** `[tidy:function-length]`
+
+**The examples are code.** Every code block in this file is Rust, and is held to the gate of a nami
+source file by `xtask/tests/style_guide_examples.rs`. A `rust` block is formatted, compiles with
+`std` and no warning under the workspace lint table, passes the source rules as a file of a nami
+crate outside `kernels`, and averages two assertions per non-trivial function. It has no
+`#[expect]`, no `#[cfg]` but `#[cfg(test)]`, no `#[rustfmt::skip]`, no `#[path]`, no `macro_rules!`,
+no `include!`, `include_str!` or `include_bytes!`, and no code block in a doc comment. A copy of
+real code is marked `rust excerpt=<path>`, with the path of a compiled file under `crates/`, and
+must equal lines of that file instead. Open each block with three backticks at the start of its own
+line, indented as far as the list item it belongs to, and write plain Markdown, with no tabs, no raw
+HTML, code spans on one line and no line indented past its list item's text, so that no code can
+hide.
 
 ### Dependencies
 
