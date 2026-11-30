@@ -188,7 +188,8 @@ enum Outcome<'tcx> {
 enum DropUnknown {
     /// The value holds more than `DROPPED_TYPES_MAX` types.
     TooLarge,
-    /// The value's type, or a type it holds, does not normalize.
+    /// The value's type, or a type it holds, does not normalize, or (believed unreachable) the
+    /// `Drop` impl of a type of this crate that it holds does not resolve.
     Unnormalized,
 }
 
@@ -507,16 +508,17 @@ fn drop_callees<'tcx>(
                 // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a
                 // trait method is resolved. An impl of another crate has no body here.
                 let has_drop_impl = adt.destructor(tcx).is_some();
-                if has_drop_impl
-                    && let Ok(Some(Instance { def: InstanceKind::Item(callee), args })) =
-                        Instance::try_resolve(
-                            tcx,
-                            typing_env,
-                            graph.drop_method,
-                            tcx.mk_args(&[value.into()]),
-                        )
-                {
-                    callees.extend(local_instance(tcx, callee, args));
+                if has_drop_impl {
+                    let args = tcx.mk_args(&[value.into()]);
+                    match Instance::try_resolve(tcx, typing_env, graph.drop_method, args) {
+                        Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
+                            callees.extend(local_instance(tcx, callee, args));
+                        }
+                        // Believed unreachable: a `Drop` impl may not add bounds (E0367), so it
+                        // resolves for every instance of its type. If not, fail closed.
+                        _ if adt.did().is_local() => return Err(DropUnknown::Unnormalized),
+                        _ => {}
+                    }
                 }
                 for field in adt.all_fields() {
                     let field_type = tcx
