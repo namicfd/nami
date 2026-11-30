@@ -1,14 +1,26 @@
-# The ratchet's judge again after a review or a resolved thread (ADR-0022): the review check
-# reads the reviews, which arrive after the push. Only the judge runs, on exactly the commit
+# The ratchet's judge again after a review (ADR-0022): the review check reads the reviews and
+# their threads, which arrive after the push. Only the judge runs, on exactly the commit
 # that the latest `guardrails` run for the PR head observed, so a review never starts or
 # cancels the slow `ratchet (head)` job, and never judges a newer merge than was observed.
 name: ratchet review
 
+# No workflow can trigger on a resolved or unresolved thread: `pull_request_review_thread` is a
+# webhook event only, and naming it made GitHub reject this whole file, so it never ran (#140,
+# ADR-20261129-2041; tidy's `workflow-event` now rejects it). The reviewer app resolves the
+# threads that a head fixes and then submits its review, so that review judges the resolution.
+# A code owner who resolves a thread submits a review after it, of type Comment if nothing else
+# (Review changes, then Comment; a comment in the conversation runs nothing), and that review
+# counts (#142). A thread resolved or unresolved by anyone else is judged at the next
+# counted review or push, or when someone re-runs this head's `guardrails` run; the merge queue
+# judges every head again anyway.
+#
+# A review runs this file as it is in the PR's merge commit, so its shell steps are the PR's,
+# with the read-only token below and no secrets. The verdict comes from the base's ratchet: it
+# is built from the first parent of the commit that `guardrails` observed, and reads the PR's
+# tree as data.
 on:
   pull_request_review:
     types: [submitted, dismissed]
-  pull_request_review_thread:
-    types: [resolved, unresolved]
 
 permissions:
   contents: read
@@ -17,10 +29,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Only events that can change the review gate count: the reviewer app's reviews and thread
-  # resolutions, reviews by accounts with write access (the code owners among them),
-  # dismissals, which only writers can make, and threads unresolved, which only the PR's author
-  # and writers can do. Any other account's review leaves the verdict as it is: its job gets
+  # Only reviews that can change the review gate count: the reviewer app's, those whose author
+  # is the repository's owner, a member of its organisation or an invited collaborator (the
+  # code owners among them), and dismissals, which only writers can make. A counted review only
+  # judges the head again. Any other account's review leaves the verdict as it is: its job gets
   # another name, so it never becomes the latest `ratchet` check.
   classify:
     name: ratchet review (does this event count)
@@ -47,11 +59,6 @@ jobs:
           if [ "${EVENT}" = pull_request_review ]; then
             case "${ASSOCIATION}" in OWNER | MEMBER | COLLABORATOR) counted=true ;; esac
             if [ "${ACTION}" = dismissed ]; then counted=true; fi
-          fi
-          # Only the PR's author and writers can unresolve a thread, and an app thread that is
-          # open again changes the gate.
-          if [ "${EVENT}" = pull_request_review_thread ] && [ "${ACTION}" = unresolved ]; then
-            counted=true
           fi
           echo "counted=${counted}" >> "${GITHUB_OUTPUT}"
 
@@ -110,13 +117,16 @@ jobs:
           # The observed commit must still exist, be the merge of the PR head into a commit of
           # the base branch, and be checked out here; otherwise the previous verdict stands.
           judge=false
-          if [ -n "${commit}" ] && git fetch --quiet --no-tags origin "${commit}" \
+          # The record comes from a job that ran the PR's tools: only a full hash reaches git.
+          if [[ "${commit}" =~ ^[0-9a-f]{40}$ ]] && git fetch --quiet --no-tags origin "${commit}" \
             && [ "$(git rev-parse "${commit}^2" 2> /dev/null)" = "${PR_HEAD}" ] \
             && git merge-base --is-ancestor "${commit}^1" "origin/${BASE_REF}"; then
             git checkout --quiet --detach "${commit}"
             git worktree add --detach "${RUNNER_TEMP}/base" "${commit}^1"
             judge=true
           fi
+          # Only a checked hash reaches the outputs, so the record cannot add an output line.
+          if [ "${judge}" != true ]; then commit=""; fi
           echo "judge=${judge}" >> "${GITHUB_OUTPUT}"
           echo "commit=${commit}" >> "${GITHUB_OUTPUT}"
       # A previous verdict is never reused: a green one would hide a request for changes or a
