@@ -1,0 +1,87 @@
+# ADR-20261201-2011: The admin bypass may repair a broken main
+
+- Date: 2026-12-01
+- Deciders: maintainer
+- Amends: ADR-0022 (point 3: "the admin bypass is for deliberate loosenings"; point 8)
+- Summary: When `main`'s own cases make the ratchet give no verdict on every pull request of a
+  kind, the maintainer may merge the pull request that repairs `main` with the admin bypass,
+  once a local ratchet run from the repaired base proves it and the decision is recorded on the
+  pull request.
+
+## Context
+
+ADR-0022 keeps the ruleset's admin bypass for deliberate loosenings (point 8). Point 3 says
+that missing evidence is never settled by an approval, and that an honest pull request's remedy
+is a change to the pull request or a re-run, not the bypass.
+
+That assumes the base can be judged. It could not after #147, which added a lint UI case
+(`lints/ui/recursion_drop.rs`, `holder`) whose expected output was right only in edition 2015,
+the edition the lint library's UI test then compiled its cases in. The ratchet compiles the
+cases in edition 2024, and before it judges anything it checks that the base's library
+reproduces the base's `.stderr` files. From then on the lint corpus gave every pull request
+below `lints/` no verdict (#185): missing evidence, which no approval settles. The fix, #186,
+was a pull request below `lints/` too, so it got the same no verdict, and so would a revert of
+#147. No change to a pull request and no re-run could help, because the broken part was `main`.
+
+The reviewer app approved #186's code and blocked on the route: the bypass was not allowed for
+this. The maintainer decided to merge #186 with the bypass, and to record that use here
+(https://github.com/namicfd/nami/pull/186#discussion_r4760178645).
+
+#187 closes the hole that let #147 through: the ratchet now also runs the head's lint library
+on the head's own UI cases, and a case whose `.stderr` it does not reproduce is a finding before
+it merges. `main` can still break in ways no pull request's own check sees, such as a toolchain
+or `dylint_testing` update that changes what the harness or the UI test prints.
+
+## Decision
+
+1. **The admin bypass may repair a broken `main`.** When `main`'s own cases make the ratchet give
+   no verdict on every pull request of a kind, such as every pull request below `lints/`, so
+   that no pull request of that kind can prove itself, the maintainer may merge the pull request
+   that repairs `main` with the ruleset's admin bypass. All three conditions must hold:
+   - **It repairs `main`.** The pull request fixes the cases or the harness that break the
+     base's check, and changes nothing else that the repair does not need.
+   - **A local ratchet run from a fixed base proves it.** The author runs `cargo xtask ratchet`
+     with a base that is `main` with the repair of its cases applied, and the pull request's
+     head as the head. Every step that `main`'s cases stopped reaches a result there, with no
+     finding. The pull request description gives the command and its verdict line.
+   - **The maintainer's decision is recorded on the pull request,** by a code owner, naming
+     the broken base and the issue that tracks it.
+2. **Nothing else changes.** Any other no verdict, and any finding, is not bypassed this way:
+   point 3's invariant, that a verdict with a finding fails whoever approved, stands. Deliberate
+   loosenings keep point 8's route.
+3. **The first use was #186** (fixing #185), decided at the link above.
+
+## Enforcement
+
+- Point 1 is the maintainer's judgement: only the maintainer holds the bypass, and no check can
+  tell a repair from another use of it. The three conditions are on the pull request, where the
+  reviewer app and the sampled audits (ADR-0008) read them.
+- The cause of the first use is checked: the ratchet's `lint head cases` step
+  (`xtask/src/ratchet/lint.rs`, test `the_head_s_own_ui_cases_must_reproduce_their_stderr`)
+  finds a pull request's UI case that the UI test and the ratchet compile differently (#187).
+
+## Consequences
+
+- A broken `main` is repaired by one pull request, instead of waiting for a route that does not
+  exist.
+- The repair merges without the ratchet's proof in CI. The local run from the fixed base and the
+  review stand in for it, and the bypass shows on the pull request.
+- A repair should be rare: each one means a check let a broken case through, which is a
+  guardrail gap to file and close, as #187 closes #147's.
+
+## Alternatives considered
+
+- **Let a pull request judge with its own cases when the base's are broken.** The pull request
+  would choose the corpus that judges it. Rejected.
+- **Revert the pull request that broke `main`.** A revert is a pull request of the same kind and
+  gets the same no verdict, so it needs the bypass as well, and it throws away the work.
+- **Let a code owner's approval settle this no verdict.** Point 3 never settles missing
+  evidence, so that a broken run is fixed rather than approved. An exception would let an
+  approval stand in for a lint corpus that was never judged, on every pull request while `main`
+  stays broken, not only on the one that repairs it.
+
+## Evidence
+
+- #147 added the case; #185 found that every pull request below `lints/` got no verdict after
+  it; #186 fixed it and was merged with the bypass on the maintainer's decision; #187 is the
+  guardrail gap and its fix.
