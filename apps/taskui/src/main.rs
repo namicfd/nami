@@ -23,10 +23,10 @@ struct Board {
 
 fn state_colour(state: &str) -> u32 {
     match state {
-        "done" => 0x2f7d4f,
-        "claimed" => 0xb7791f,
-        "ready" => 0x2b6cb0,
-        _ => 0x4a5568,
+        "done" => 0x002f_7d4f,
+        "claimed" => 0x00b7_791f,
+        "ready" => 0x002b_6cb0,
+        _ => 0x004a_5568,
     }
 }
 
@@ -39,11 +39,11 @@ impl Render for Board {
                     .flex_col()
                     .p_2()
                     .rounded_md()
-                    .bg(rgb(0x1f2430))
+                    .bg(rgb(0x001f_2430))
                     .border_l_4()
                     .border_color(rgb(state_colour(task.state)))
-                    .child(div().text_sm().text_color(rgb(0xe2e8f0)).child(task.id))
-                    .child(div().text_xs().text_color(rgb(0xa0aec0)).child(task.state))
+                    .child(div().text_sm().text_color(rgb(0x00e2_e8f0)).child(task.id))
+                    .child(div().text_xs().text_color(rgb(0x00a0_aec0)).child(task.state))
             });
             div()
                 .flex()
@@ -52,11 +52,11 @@ impl Render for Board {
                 .w(px(260.0))
                 .p_3()
                 .rounded_lg()
-                .bg(rgb(0x161a22))
-                .child(div().text_color(rgb(0xf7fafc)).child(lane.plan))
+                .bg(rgb(0x0016_1a22))
+                .child(div().text_color(rgb(0x00f7_fafc)).child(lane.plan))
                 .children(cards)
         });
-        div().flex().flex_row().gap_4().p_4().size_full().bg(rgb(0x0d1017)).children(lanes)
+        div().flex().flex_row().gap_4().p_4().size_full().bg(rgb(0x000d_1017)).children(lanes)
     }
 }
 
