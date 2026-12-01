@@ -237,7 +237,7 @@ pub fn render(pull: u32, clashes: &BTreeSet<Clash>, taken: &BTreeSet<AdrId>) -> 
          without a conflict, and tidy's `adr-number` rule then fails the second PR in the merge \
          queue. This check fails the PR that moves: the one whose clash is with `main` or with \
          an older PR. To move an ADR, rename its file, change its `# ADR-…:` title and every \
-         reference to it, and run `cargo xtask adr index --write` (ADR-20261128-1856). \
+         reference to it (ADR-20261128-1856). \
          `cargo xtask queue clashes --pr <n>` checks again, and names another minute if another \
          PR took this one first.\n",
         lines.join("\n")
@@ -418,7 +418,7 @@ mod tests {
         );
         assert!(text.contains(&moved), "{text}");
         assert!(text.contains("by #60, which is newer and moves its ADR."), "{text}");
-        assert!(text.contains("cargo xtask adr index --write"), "{text}");
+        assert!(text.contains("change its `# ADR-…:` title and every reference"), "{text}");
         assert!(resolved().starts_with(MARKER) && resolved().contains("No clashes"));
     }
 }

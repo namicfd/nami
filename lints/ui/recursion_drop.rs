@@ -188,7 +188,7 @@ fn slabs(n: u32) -> Box<[Slab]> {
     vec![Slab(n)].into_boxed_slice()
 }
 
-// Recursive: dropping a closure drops what it captured by value.
+// Recursive: dropping a closure drops what it captured by value, here the whole `ticket`.
 struct Ticket(u32);
 
 impl Drop for Ticket {
@@ -201,7 +201,7 @@ impl Drop for Ticket {
 
 fn holder(n: u32) -> impl Fn() -> u32 {
     let ticket = Ticket(n);
-    move || ticket.0
+    move || (&ticket).0
 }
 
 // Not recursive: a `Drop` impl that touches only its own fields, through references.

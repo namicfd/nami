@@ -10,7 +10,7 @@ use std::{fs, io};
 
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
-use super::{INDEX_NAME, Kind};
+use super::{Kind, README_NAME};
 use crate::tidy::Violation;
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
@@ -37,7 +37,7 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
     for path in crate::tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-        if name == INDEX_NAME || !root.join(&path).is_file() {
+        if name == README_NAME || !root.join(&path).is_file() {
             continue;
         }
         let id = AdrId::of_file_name(&name);

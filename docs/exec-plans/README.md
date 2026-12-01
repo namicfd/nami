@@ -78,7 +78,7 @@ A task, or an issue, is claimed while the remote has the branch `task/<id>` (ADR
 - **Claiming:** `claim` builds an empty claim commit on your `HEAD` and pushes it as `task/<id>`, with a lease that the branch must not exist yet. Git creates a branch only once, so when two agents claim the same task at once, exactly one push wins. Every claim commit carries a nonce, and a claim counts only if, after the push, the remote's branch holds that commit, whatever git push printed or returned. `claim` then points your local branch `task/<id>` at the claim commit: work on it, and push to it with `git push origin task/<id>`. If you are on that branch already, it moves with the claim.
 - **Where a claim stands:** every commit of `HEAD` must be on the remote's `main`, or on the pushed branch of a dependency it stacks on (below). So claim from a fresh checkout of `main`; a claim never publishes other work.
 - **Stacking:** a task whose unfinished dependencies are all claimed can be claimed from a checkout of their pushed branches, `task/<dependency>`: their tips must be ancestors of `HEAD`. `status` says `can stack on task/<dependency>`. Open the stacked task's PR only after the PR below it merged, then rebase onto `main`.
-- **Holder:** the claim commit's message, `Claim <id>`, records `$NAMI_AGENT_ID` (default: git's `user.name`) and `$NAMI_SESSION_ID`. `status` shows it and the claim's age. A branch without a claim commit, pushed by hand, counts as claimed all the same.
+- **Holder:** the claim commit's message, `Claim <id>`, records `$NAMI_AGENT_ID` (default: git's `user.name`) and `$NAMI_SESSION_ID`, which the session-start hook exports (ADR-0019, amended by ADR-20261201-1512). Under Claude Code, `claim` refuses to run without it. Never make an ID up: ask the human for a new session, and say so if that session's start reports that the hook could not export one. `status` shows the holder and the claim's age. A branch without a claim commit, pushed by hand, counts as claimed all the same.
 - **The merge ends the claim.** The PR sets the task's `passes`, so the task is done on `main`, and GitHub deletes the merged branch. A task PR that leaves its `passes` false makes the task ready again once its branch is gone; `check-pr` warns about that.
 - **Releasing** deletes the remote branch, which closes an open PR from it. Your local branch stays, unless it holds nothing but the claim commit.
 - **Stale claims** are claims older than about two hours whose branch has **no open PR**. Check that with `gh pr list --head task/<id> --state all`. Only stale claims may be released.
@@ -131,7 +131,7 @@ It posts a comment in a fixed form, checks that the comment counts, and only the
 **A merge-queue failure** is the one exception to steps 2 and 3 (ADR-0021, point 6). CI files `PR #<n> failed in the merge queue (run <id>)` when PR #n failed the required checks in the queue and left it, one issue per failed run. Only #n's branch can take the fix, so:
 
 1. Claim `issue-<m>` as usual. While #n is open and its description says `Fixes #<m>`, its fix is in flight, whether #n is queued or not: `ready` leaves the issue out and `claim` refuses it. Take other work, and push nothing to #n.
-2. Check out #n's branch, not `task/issue-<m>`. Rebase it onto `main` and run `just check-full`. Two ADRs with one ID are the usual cause: move #n's ADR to a free UTC minute, meaning its file name, its title and every reference, then run `cargo xtask adr index --write` (ADR-20261128-1856).
+2. Check out #n's branch, not `task/issue-<m>`. Rebase it onto `main` and run `just check-full`. Two ADRs with one ID are the usual cause: move #n's ADR to a free UTC minute, meaning its file name, its title and every reference (ADR-20261128-1856).
 3. Push to #n's branch, add `Fixes #<m>` to #n's description, and add #n to the merge queue again. If #n changes protected paths, the push dismisses its approval, and it waits for the code owner again.
 4. Keep the claim. Its branch `task/issue-<m>` holds only the claim commit and is never merged. The issue closes when #n merges, or when a human closes it; then `cargo xtask task release issue-<m>` deletes the branch.
 
@@ -159,6 +159,6 @@ An acceptance name is `<crate>::<module path>::<test>`, such as `xtask::tidy::fi
 ## Writing a plan
 
 - Start with the references (ADR-0007). A reference task comes before the feature it tests, and a different session writes it.
-- Keep tasks small: one PR each, reviewable in minutes.
+- Size tasks to one approval: one PR each. Tasks that wait for the code owner anyway and share files are one task, as long as a reviewer can read the PR in one sitting. Every other task stays on its own, as small as before, such as one that merges on the ratchet's proof or edits existing rule code (ADR-20261129-1827, amended by ADR-20261201-1512).
 - Give every task acceptance tests that a no-op or half-done implementation fails.
 - Order tasks that touch the same file. If many tasks would touch one file (`lib.rs` module lists, for example), add an early scaffold task that creates the modules.

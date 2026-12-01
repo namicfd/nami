@@ -2,7 +2,7 @@
 //!
 //! - `cargo xtask tidy --file <path>` checks one file in the checkout around it.
 //! - `cargo xtask tidy --root <dir> [--policy <dir>]` checks another tree with this binary.
-//! - `cargo xtask rules [--write]` prints or writes `docs/RULES.md`.
+//! - `cargo xtask rules` prints the rules document, which is not committed (ADR-20261201-1517).
 //!
 //! This is process glue: it validates the arguments, calls the library and maps the result to
 //! an exit code. Everything it calls is tested on its own.
@@ -65,27 +65,28 @@ pub fn tidy_file(argument: &str) -> ExitCode {
     }
 }
 
-/// Prints `docs/RULES.md` as the registry generates it for the workspace at `root`, or writes
-/// it with `write`.
-pub fn rules(root: &Path, write: bool) -> ExitCode {
-    let text = match rules_doc::render(root) {
-        Ok(text) => text,
-        Err(error) => {
-            eprintln!("rules: cannot read the workspace: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if !write {
-        print!("{text}");
-        return ExitCode::SUCCESS;
-    }
-    match fs::write(root.join(rules_doc::RULES_DOC), text) {
-        Ok(()) => {
-            eprintln!("rules: wrote {}", rules_doc::RULES_DOC);
+/// The message of `cargo xtask rules --write`, which writes nothing.
+pub const RULES_WRITE_REFUSAL: &str = "rules: the rules document is no longer written to a file, \
+     because a committed copy made every two open rule pull requests invalidate each other in \
+     the merge queue; `cargo xtask rules` prints it (ADR-20261201-1517)";
+
+/// Refuses `cargo xtask rules --write`, which wrote the document until ADR-20261201-1517.
+pub fn refuse_rules_write() -> ExitCode {
+    assert!(RULES_WRITE_REFUSAL.contains("`cargo xtask rules`"), "the message names the command");
+    eprintln!("{RULES_WRITE_REFUSAL}");
+    ExitCode::FAILURE
+}
+
+/// Prints the rules document as the registry generates it for the workspace at `root`. It is
+/// not committed (ADR-20261201-1517).
+pub fn rules(root: &Path) -> ExitCode {
+    match rules_doc::render(root) {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(error) => {
-            eprintln!("rules: cannot write {}: {error}", rules_doc::RULES_DOC);
+            eprintln!("rules: cannot read the workspace: {error}");
             ExitCode::FAILURE
         }
     }
@@ -158,27 +159,19 @@ mod tests {
         assert!(!is(ExitCode::SUCCESS, ExitCode::FAILURE), "the comparison tells them apart");
     }
 
-    // Goal: `rules` prints without touching the tree, `rules --write` writes exactly what the
-    // registry generates, and a tree without a style guide is a failure.
+    // Goal: `rules` prints without touching the tree, `rules --write` is refused, and a tree
+    // without a style guide is a failure.
     #[test]
-    fn rules_prints_or_writes_the_document() {
+    fn rules_prints_the_document() {
         let scratch = Scratch::new("cli-rules");
-        assert!(is(rules(scratch.root(), false), ExitCode::FAILURE), "no style guide to count");
+        assert!(is(rules(scratch.root()), ExitCode::FAILURE), "no style guide to count");
         scratch.write("docs/TIGER_STYLE.md", "## Rules\n\n- A rule. `[review]`\n");
+        assert!(is(rules(scratch.root()), ExitCode::SUCCESS));
         let document = scratch.root().join(rules_doc::RULES_DOC);
-        assert!(is(rules(scratch.root(), false), ExitCode::SUCCESS));
         assert!(!document.exists(), "printing writes nothing");
-        assert!(is(rules(scratch.root(), true), ExitCode::SUCCESS));
-        let written = std::fs::read_to_string(&document).unwrap();
-        assert_eq!(written, rules_doc::render(scratch.root()).unwrap());
-        assert_eq!(rules_doc::check(scratch.root()).unwrap(), Vec::new(), "it is current");
-        std::fs::remove_file(&document).unwrap();
-        std::fs::create_dir(&document).unwrap();
-        assert!(is(rules(scratch.root(), true), ExitCode::FAILURE), "the file cannot be written");
+        assert!(is(super::refuse_rules_write(), ExitCode::FAILURE), "`--write` is refused");
+        assert!(!document.exists(), "and writes nothing");
         let workspace = crate::workspace_root();
-        assert!(
-            is(rules(&workspace, false), ExitCode::SUCCESS),
-            "this workspace has a style guide"
-        );
+        assert!(is(rules(&workspace), ExitCode::SUCCESS), "this workspace has a style guide");
     }
 }
