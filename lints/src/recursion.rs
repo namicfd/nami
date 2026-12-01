@@ -110,7 +110,10 @@
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
 //!   drops. Nor is such an impl followed into the parts of a value it holds through a
 //!   `PhantomData`: that value is taken to be dropped as a whole, as `Rc` drops its
-//!   `RcInner<T>`'s `value`, so a `ManuallyDrop` or a `MaybeUninit` inside it holds nothing.
+//!   `RcInner<T>`'s `value`, and is walked as a type of its own. So a type inside it with a
+//!   `Drop` impl of its own is still followed, as in `Rc<array::IntoIter<T, 1>>`, which reaches
+//!   the `T`. Missed is only a `ManuallyDrop` or a `MaybeUninit` in that value that no `Drop`
+//!   impl of the value's own types holds, which the outer impl alone could reach into.
 //! - Below a `Drop` impl of another crate, a `ManuallyDrop` or a `MaybeUninit` inside a value
 //!   that the impl holds inline, in a `ManuallyDrop` of its own, counts as dropping what it
 //!   holds, though the impl may drop the value as a whole and drop nothing inside it.
@@ -577,11 +580,11 @@ fn callee_instance<'tcx>(
 /// A type without a `Drop` impl drops only its fields. A type of this crate cannot make its own
 /// `PhantomData<T>` own a `T` without `unsafe` (ADR-0014), so there a `PhantomData<T>` holds
 /// nothing. Nor does its `ManuallyDrop<T>`: dropping the value around it does not drop the `T`.
-/// The `T` is dropped only by code that reaches it: in place, by assigning through `DerefMut` or
-/// with the `unsafe` `ManuallyDrop::drop`, or after moving it out with `into_inner` or the
-/// `unsafe` `take`. In a body of this crate the walk sees that drop. Inside a function of
-/// another crate, as in `drop(ManuallyDrop::into_inner(value))`, it does not: the module doc
-/// lists that gap.
+/// The `T` is dropped only by code that reaches it. The walk sees the drop where it happens in a
+/// body of this crate: when code assigns through `DerefMut`, or moves the `T` out with
+/// `into_inner` or the `unsafe` `take` and drops it there. It does not see a drop inside a
+/// function of another crate: the `unsafe` `ManuallyDrop::drop` drops the `T` inside `core`, and
+/// so does `drop(ManuallyDrop::into_inner(value))`. The module doc lists that gap.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
