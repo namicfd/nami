@@ -49,8 +49,10 @@
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
-//!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
-//!   own body drops its captures or moves them out. A `Box<F>` is called by moving the `F` out
+//!   call counts as a drop of the value, unless the value is a closure of this crate of kind
+//!   `FnOnce`, whose own body drops its captures or moves them out, and is searched as part of
+//!   the function that defines it. A closure of another crate has no body here, so calling it
+//!   counts as dropping its captures, whatever its kind. A `Box<F>` is called by moving the `F` out
 //!   and calling it, so a boxed closure counts as the closure it holds. `Box` is the only owning
 //!   pointer that implements `FnOnce`. A box with an allocator other than the global one counts
 //!   as dropped, because the call drops the allocator with the box.
@@ -483,9 +485,11 @@ fn instance_callees<'tcx>(
             .map_err(|_| DropUnknown::Unnormalized)?;
         // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
         // body, which the search reaches through the function that defines it. So does one in
-        // a box, which the call moves out and calls.
+        // a box, which the call moves out and calls. Only a closure of this crate has its body
+        // in the graph: one of another crate counts as dropping its captures.
         if called
-            && let TyKind::Closure(_, closure_args) = unboxed(tcx, instantiated).kind()
+            && let TyKind::Closure(closure, closure_args) = unboxed(tcx, instantiated).kind()
+            && closure.is_local()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
