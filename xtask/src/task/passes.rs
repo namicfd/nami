@@ -73,6 +73,13 @@ pub struct Services<'services> {
     pub tests: &'services dyn Acceptance,
 }
 
+/// Both services are trait objects without `Debug`, so only the type is named.
+impl std::fmt::Debug for Services<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Services").finish_non_exhaustive()
+    }
+}
+
 /// The change that `check-pr` checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change<'change> {

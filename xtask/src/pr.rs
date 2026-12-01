@@ -215,12 +215,12 @@ fn without_comments(text: &str) -> String {
 /// `issue_problem` says why an issue that the description lists is not a follow-up issue, or
 /// `None` if it is one; it is asked about each number under `## Follow-up issues`.
 #[must_use]
-pub fn check_body(
+pub fn check_body<IssueProblem: Fn(u32) -> Option<String>>(
     body: &str,
     protected: &[String],
     branch: &str,
     repository: Option<&str>,
-    issue_problem: impl Fn(u32) -> Option<String>,
+    issue_problem: IssueProblem,
 ) -> Vec<String> {
     let follow_ups = section(body, HEADING_FOLLOW_UPS);
     let mut problems = follow_up_problems(follow_ups.as_deref(), issue_problem);

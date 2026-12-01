@@ -293,6 +293,8 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
             "- Task: `{id}`. Its section is `### {id}` in `docs/exec-plans/active/*/plan.md`, \
              and its `owner_paths` are in that plan's `tasks.json`, in the tree.\n"
         ));
+    } else {
+        // Not a task branch: the description says what the change is for.
     }
     parts.push(format!("\n## Changed files ({})\n\n", files.len()));
     for file in files {

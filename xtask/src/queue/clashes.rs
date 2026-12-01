@@ -151,7 +151,7 @@ pub fn clashes(
 
 /// The IDs of the ADR file names in `names`.
 #[must_use]
-pub fn ids_of<'names>(names: impl IntoIterator<Item = &'names String>) -> BTreeSet<AdrId> {
+pub fn ids_of<'names, Names: IntoIterator<Item = &'names String>>(names: Names) -> BTreeSet<AdrId> {
     names.into_iter().filter_map(|name| adr_id(name)).collect()
 }
 

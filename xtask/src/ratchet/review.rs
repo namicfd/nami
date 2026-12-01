@@ -323,6 +323,8 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
                 thread.path,
                 resolver.unwrap_or_else(|| "a deleted account".to_owned())
             ));
+        } else {
+            // Resolved by the reviewer, or by a code owner who may resolve it: no problem.
         }
     }
     assert!(problems.len() <= threads.len(), "at most one problem per thread");
@@ -507,7 +509,7 @@ pub fn owner_approved(
     judged: &str,
     codeowners: &str,
 ) -> Result<bool, String> {
-    let owners = crate::issue::trust::Trust::from_codeowners(codeowners);
+    let owners = Trust::from_codeowners(codeowners);
     same_head(&reviews.pull(pull)?, judged, pull)?;
     let all = reviews.reviews(pull)?;
     let mut approved = false;

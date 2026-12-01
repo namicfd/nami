@@ -421,6 +421,8 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
                 found.push(relative.to_path_buf());
             } else if !is_skipped(root, relative) {
                 pending.push(path);
+            } else {
+                // A skipped directory: nothing below it is listed.
             }
         }
     }

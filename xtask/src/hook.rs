@@ -476,7 +476,7 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
         return ExitCode::SUCCESS;
     };
     // A deleted file, a directory or a binary file has nothing to check.
-    let Ok(original) = std::fs::read_to_string(&file) else {
+    let Ok(original) = fs::read_to_string(&file) else {
         return ExitCode::SUCCESS;
     };
     let Ok(file) = std::path::absolute(&file) else {
@@ -585,7 +585,7 @@ fn format_in_place(
             return Err(ExitCode::from(EXIT_FEEDBACK));
         }
     };
-    if text != original && std::fs::write(file, &text).is_err() {
+    if text != original && fs::write(file, &text).is_err() {
         eprintln!("cannot write the formatted {}", file.display());
         return Err(ExitCode::FAILURE);
     }

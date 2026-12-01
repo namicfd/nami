@@ -51,7 +51,7 @@ const EXTEND: &str = "extend";
 const FIELDS_MAX: u32 = 64;
 
 /// The texts of a file's two sides, which the spans point into.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Sides<'a> {
     /// The base's text.
     pub base: &'a str,

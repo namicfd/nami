@@ -134,8 +134,8 @@ fn racing_claims_have_one_winner() {
             .enumerate()
             .map(|(index, clone)| {
                 let task = format!("own-{index}");
-                let main = &main;
-                scope.spawn(move || claim(clone, &task, "a", main))
+                let borrowed_main = &main;
+                scope.spawn(move || claim(clone, &task, "a", borrowed_main))
             })
             .collect();
         handles.into_iter().map(|handle| handle.join().expect("thread finishes")).collect()

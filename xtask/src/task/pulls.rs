@@ -74,6 +74,13 @@ pub struct GitHubPulls<'api> {
     api: &'api dyn Api,
 }
 
+/// The API is a trait object without `Debug`, so only the type is named.
+impl std::fmt::Debug for GitHubPulls<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("GitHubPulls").finish_non_exhaustive()
+    }
+}
+
 impl<'api> GitHubPulls<'api> {
     /// Pull requests through `api`.
     #[must_use]

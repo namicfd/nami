@@ -128,7 +128,10 @@ instead of hanging.
   const PRESSURE_TOLERANCE_RELATIVE: f64 = 1.0e-12;
 
   /// Solves `f(p) = 0` for the star-region pressure by Newton iteration.
-  pub fn pressure_star(pressure_guess: f64, residual: impl Fn(f64) -> (f64, f64)) -> f64 {
+  pub fn pressure_star<Residual: Fn(f64) -> (f64, f64)>(
+      pressure_guess: f64,
+      residual: Residual,
+  ) -> f64 {
       assert!(pressure_guess > 0.0, "initial pressure guess must be positive");
 
       let mut pressure = pressure_guess;

@@ -68,7 +68,11 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
                 hunk.added.push(added.to_owned());
             } else if let Some(removed) = line.strip_prefix('-') {
                 hunk.removed.push(removed.to_owned());
+            } else {
+                // A zero-context hunk holds no other line but a `\ No newline` note.
             }
+        } else {
+            // The diff's file header, before its first hunk.
         }
     }
     hunks

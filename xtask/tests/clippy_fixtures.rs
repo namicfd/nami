@@ -8,7 +8,8 @@
 //! file's first line names the diagnostic it plants (`// expect: clippy::float_cmp`);
 //! `pedantic.rs` plants one lint of the group. The test builds a crate of those files under the
 //! root's lint table and `clippy.toml`, runs clippy on it and expects every planted diagnostic
-//! in its own file.
+//! in its own file. `mod_module_files.rs` is planted as `src/mod_module_files/mod.rs`, since its
+//! lint reports the file's name.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -32,6 +33,26 @@ const BAN_LISTS: [(&str, &str); 3] = [
 
 /// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
 const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
+
+/// Fixtures planted as a directory module, `src/<name>/mod.rs`, not as `src/<name>.rs`: their
+/// lint reports the file's name.
+const MOD_FILE_FIXTURES: [&str; 1] = ["mod_module_files"];
+
+/// The lints that leave one form for each choice and fired at most a few times when they were
+/// switched on (ADR-0033, point 2; strict-rust task `rustfmt-nightly`).
+const ONE_FORM_LINTS: [&str; 11] = [
+    "unseparated_literal_suffix",
+    "mod_module_files",
+    "ambiguous_negative_literals",
+    "else_if_without_else",
+    "impl_trait_in_params",
+    "doc_paragraphs_missing_punctuation",
+    "unused_qualifications",
+    "shadow_same",
+    "missing_debug_implementations",
+    "redundant_lifetimes",
+    "unused_lifetimes",
+];
 
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
@@ -70,15 +91,7 @@ fn every_configured_lint_fires() {
     let stray: Vec<&&str> = names.iter().filter(|name| !required.contains(**name)).collect();
     assert!(stray.is_empty(), "fixtures in {FIXTURES}/ for lints nobody configures: {stray:?}");
     let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
-    let mut silent = Vec::new();
-    for (name, text) in &fixtures {
-        let file = format!("src/{name}.rs");
-        for code in expected_codes(name, text) {
-            if !diagnostics.iter().any(|found| found.code == code && found.file == file) {
-                silent.push(format!("{code} in {FIXTURES}/{name}.rs"));
-            }
-        }
-    }
+    let mut silent = silent_fixtures(&fixtures, &diagnostics);
     for (list, lint) in BAN_LISTS {
         let file = format!("src/{lint}.rs");
         for path in banned_paths(&configuration, list) {
@@ -94,6 +107,56 @@ fn every_configured_lint_fires() {
         }
     }
     assert!(silent.is_empty(), "these planted violations did not fire: {silent:#?}");
+}
+
+// Goal: the one-form lints of ADR-0033, point 2, stay switched on and keep firing. Dropping one
+// from the lint table, or a toolchain that renames one, fails here by name. Method: a crate of
+// their fixtures alone, under the root's lint tables and `clippy.toml`.
+#[test]
+fn one_form_lints_fire() {
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let mut enabled = Vec::new();
+    for table in LINT_TABLES {
+        enabled.extend(enabled_lints(&manifest, &format!("[workspace.lints.{table}]")));
+    }
+    let off: Vec<&str> =
+        ONE_FORM_LINTS.into_iter().filter(|lint| !enabled.iter().any(|on| on == lint)).collect();
+    assert!(off.is_empty(), "the lint table does not switch on {off:?} (ADR-0033, point 2)");
+    let fixtures: Vec<(String, String)> = fixtures(&root)
+        .into_iter()
+        .filter(|(name, _text)| ONE_FORM_LINTS.contains(&name.as_str()))
+        .collect();
+    assert_eq!(fixtures.len(), ONE_FORM_LINTS.len(), "a fixture for each one-form lint");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let silent = silent_fixtures(&fixtures, &diagnostics);
+    assert!(silent.is_empty(), "these one-form lints did not fire: {silent:#?}");
+}
+
+/// The planted diagnostics of `fixtures` that are not among `diagnostics`, each in its own file.
+fn silent_fixtures(fixtures: &[(String, String)], diagnostics: &[Diagnostic]) -> Vec<String> {
+    assert!(!fixtures.is_empty(), "there are fixtures to check");
+    let mut silent = Vec::new();
+    for (name, text) in fixtures {
+        let file = planted_file(name);
+        for code in expected_codes(name, text) {
+            if !diagnostics.iter().any(|found| found.code == code && found.file == file) {
+                silent.push(format!("{code} in {FIXTURES}/{name}.rs"));
+            }
+        }
+    }
+    silent
+}
+
+/// Where the fixture crate holds the fixture `name`, relative to the crate.
+fn planted_file(name: &str) -> String {
+    assert!(!name.is_empty(), "a fixture has a name");
+    if MOD_FILE_FIXTURES.contains(&name) {
+        format!("src/{name}/mod.rs")
+    } else {
+        format!("src/{name}.rs")
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -274,7 +337,10 @@ fn write_crate(
         .collect();
     let library = format!("//! Planted violations, one module per lint.\n{}", modules.concat());
     for (name, text) in fixtures {
-        fs::write(directory.join("src").join(format!("{name}.rs")), text).expect("writable");
+        let file = directory.join(planted_file(name));
+        let parent = file.parent().expect("a planted file is in a directory");
+        fs::create_dir_all(parent).expect("the fixture crate is writable");
+        fs::write(file, text).expect("writable");
     }
     let files = [
         ("Cargo.toml", crate_manifest.as_str()),

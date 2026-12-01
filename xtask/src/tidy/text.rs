@@ -233,6 +233,9 @@ fn block_triggers<'text>(lines: &[&'text str], on_index: usize) -> Vec<Trigger<'
         } else if items {
             // A `- event` item is a plain scalar, so YAML folds a deeper line into its name.
             triggers.push((index, Err("a line indented below a `- event` item")));
+        } else {
+            // In a block of `event:` keys, a deeper line, or a `- ` line at the keys'
+            // indentation, is the value of the key above it.
         }
     }
     let mut pairs = triggers.array_windows::<2>();

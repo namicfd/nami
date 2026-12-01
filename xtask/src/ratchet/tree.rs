@@ -102,6 +102,8 @@ fn visit(
         pending.push(relative);
     } else if !kind.is_dir() {
         insert(found, key, Entry::File(fs::read(entry.path())?));
+    } else {
+        // A skipped directory, such as build output: nothing below it is read.
     }
     Ok(())
 }

@@ -58,7 +58,7 @@ pub struct Observations {
 
 impl Observations {
     /// Records that the phase of `observe` for `step` failed, for `reason`.
-    pub fn fail(&mut self, step: Step, reason: impl std::fmt::Display) {
+    pub fn fail<Message: std::fmt::Display>(&mut self, step: Step, reason: Message) {
         let reason = reason.to_string();
         assert!(!reason.is_empty(), "a failure says why");
         self.failures.push((step, reason));

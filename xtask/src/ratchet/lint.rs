@@ -213,6 +213,8 @@ pub fn parse_located(text: &str) -> Vec<Located> {
             && let Some((path, line_number, column)) = split_location(location)
         {
             found.push(Located { level: current.to_owned(), path, line: line_number, column });
+        } else {
+            // Any other line of a diagnostic, or a location with no diagnostic before it.
         }
     }
     found

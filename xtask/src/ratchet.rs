@@ -348,7 +348,20 @@ pub struct ReviewSource<'a> {
     pub reviewer: Option<String>,
 }
 
+/// The source of the reviews is a trait object without `Debug`, so it is left out.
+impl fmt::Debug for ReviewSource<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReviewSource")
+            .field("pull", &self.pull)
+            .field("head", &self.head)
+            .field("reviewer", &self.reviewer)
+            .finish_non_exhaustive()
+    }
+}
+
 /// What the ratchet needs besides the two trees.
+#[derive(Debug)]
 pub struct Tools<'a> {
     /// The head's xtask binary. `None` builds it from the head.
     pub head_xtask: Option<PathBuf>,
@@ -460,12 +473,12 @@ impl Verdict {
     /// Records that `step` could not reach a result, for `reason`: no verdict, beside whatever
     /// the other steps found. Its evidence is missing or broken ([`Reason::Evidence`]), which no
     /// approval settles.
-    pub fn fail(&mut self, step: Step, reason: impl fmt::Display) {
+    pub fn fail<Message: fmt::Display>(&mut self, step: Step, reason: Message) {
         self.fail_for(step, Reason::Evidence, reason);
     }
 
     /// Records that `step` could not reach a result, for `reason`, of the kind `why`.
-    pub fn fail_for(&mut self, step: Step, why: Reason, reason: impl fmt::Display) {
+    pub fn fail_for<Message: fmt::Display>(&mut self, step: Step, why: Reason, reason: Message) {
         let why = self.progress.injected_as.take().unwrap_or(why);
         let reason = reason.to_string();
         assert!(!reason.is_empty(), "a failure says why");

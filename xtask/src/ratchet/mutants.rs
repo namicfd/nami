@@ -524,6 +524,8 @@ fn mutation_run(
              about it (a changed constant or a deleted line makes none); {first}",
             workspace.name
         ));
+    } else {
+        // No mutant and no uncovered change: the workspace has nothing to prove.
     }
 }
 

@@ -448,7 +448,7 @@ pub(crate) mod tests {
         let line = format!("- Job `gate` failed {url}. Read the log for the error.");
         let read = super::job_of_line(&line, &vocabulary).expect("a job line");
         assert_eq!((read.job.id, read.job.name.as_str()), (7, "gate"));
-        assert_eq!(read.codes, Some(super::Codes::default()));
+        assert_eq!(read.codes, Some(Codes::default()));
         let stray = format!("- Job `gate` failed!{url}. Read the log for the error.");
         assert!(super::job_of_line(&stray, &vocabulary).is_none(), "no blank before the link");
         assert!(

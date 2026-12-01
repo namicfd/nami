@@ -323,7 +323,7 @@ mod tests {
     // fix, rather than applied somewhere else.
     #[test]
     fn a_drifted_anchor_is_named() {
-        let diff = super::Diff {
+        let diff = Diff {
             name: "drifted",
             edits: &[super::Edit { path: "xtask/src/tidy/text.rs", from: "no such text", to: "" }],
             files: &[],

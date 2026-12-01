@@ -170,6 +170,9 @@ pub fn classify(base: &Path, head: &Path, rule_paths: &[String]) -> Result<Class
         } else if path != RULES_DOC && before.is_some() {
             let what = if after.is_some() { "changed" } else { "deleted" };
             class.edits.push(format!("{path}: an existing file of the rule paths is {what}"));
+        } else {
+            // A new file that is neither code nor a build file, or the generated rule list, which
+            // is additive whatever changed in it: no edit.
         }
     }
     let new = new_names(&code)?;
@@ -306,6 +309,8 @@ impl Code {
             } else if is_declaration(item) {
                 let lines = (line_of(item.span().start().line), line_of(item.span().end().line));
                 class.declarations.entry(self.path.clone()).or_default().push(lines);
+            } else {
+                // A new item without a problem that declares nothing: nothing to record.
             }
         }
         let Some(base) = &self.base else {
@@ -364,6 +369,8 @@ impl NewNames {
             let _new = if is_pass { self.types.insert(at(name)) } else { self.lints.insert(name) };
         } else if let Some(name) = type_name(item) {
             let _new = self.types.insert(at(name));
+        } else {
+            // Any other item defines no function, type or lint.
         }
         let after = self.functions.len() + self.types.len() + self.lints.len();
         assert!(after <= before + 1, "an item defines at most one name");

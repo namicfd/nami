@@ -1282,7 +1282,7 @@ fn findings_without_observations_still_fail() {
     let requested = other.tools(NOTHING, "any", NOTHING, &changes);
     let observed = observed_cleanly(&other.base(), &other.head(), &requested);
     write(&other.head(), "docs/later.md", "Written after the observation.\n");
-    let raw = xtask::ratchet::judge_all(&other.base(), &other.head(), &observed, &requested);
+    let raw = judge_all(&other.base(), &other.head(), &observed, &requested);
     let mismatched = settled(&other.base(), &requested, raw).expect("a verdict with a finding");
     assert!(mismatched.line().starts_with("ratchet: fail"), "{}", mismatched.summary());
     assert!(mismatched.findings.iter().any(|finding| finding.check == Check::Review));
@@ -1638,8 +1638,7 @@ fn the_judge_draws_the_placements_again() {
     assert!(
         judge(&case.base(), &case.head(), &extra, &tools).unwrap_err().contains("does not draw")
     );
-    let reseeded =
-        xtask::ratchet::observations::Observations { seed: observed.seed ^ 1, ..observed.clone() };
+    let reseeded = Observations { seed: observed.seed ^ 1, ..observed.clone() };
     assert!(judge(&case.base(), &case.head(), &reseeded, &tools).unwrap_err().contains("seed"));
     tools.commits = Some(format!("{}..{}", "b".repeat(40), "c".repeat(40)));
     let other = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();

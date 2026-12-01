@@ -317,6 +317,8 @@ impl Parser<'_> {
             // A leading zero stands alone.
         } else if self.digits() == 0 {
             return Err("invalid number".to_owned());
+        } else {
+            // The integer part was one or more digits, not starting with zero.
         }
         if self.eat(b'.') && self.digits() == 0 {
             return Err("invalid number: no digits after `.`".to_owned());
