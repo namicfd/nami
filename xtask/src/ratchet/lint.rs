@@ -9,9 +9,11 @@
 //!
 //! - **corpus:** every `(lint, line, column)` that the base's library reports, the head's
 //!   library reports too, at the same level. More diagnostics are a tightening.
-//! - **end to end:** each case is planted as an example with a random name in a crate drawn
-//!   from the head tree, and the head's own `cargo xtask dylint` must report every one of those
-//!   locations. This catches a head whose wrapper or workspace no longer lints a crate.
+//! - **end to end:** each case is planted with a random name in a crate drawn from the head
+//!   tree, and the head's own `cargo xtask dylint` must report every one of those locations.
+//!   This catches a head whose wrapper or workspace no longer lints a crate. A case is planted
+//!   where cargo compiles it as the UI test does: as an example, or as a benchmark if it is a
+//!   test harness (#167).
 //!
 //! The head's library and xtask run in one job ([`observe`], under a random package name); the
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
@@ -33,6 +35,15 @@ const COMPILE_FLAGS: &str = "// compile-flags:";
 
 /// The one compiler flag that UI cases use: compile the case as a test harness.
 const TEST_FLAG: &str = "--test";
+
+/// Where a case that is not a test harness is planted in a crate: `cargo check --all-targets`
+/// compiles an example as a program, as the UI test compiles the case.
+const EXAMPLES: &str = "examples";
+
+/// Where a test-harness case is planted in a crate: `cargo check --all-targets` compiles a
+/// benchmark with `--test`, as the UI test compiles the case, so its `#[test]` functions are
+/// linted. Not `tests/`, because the lints treat a whole integration test as test code (#167).
+const BENCHES: &str = "benches";
 
 /// The edition the UI cases are compiled with: the lint library's, which `dylint_testing`
 /// passes on to its UI tests.
@@ -270,7 +281,7 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 
 /// The phases of `observe` for [`Step::LintLibrary`] and [`Step::LintCases`]: runs the head's
 /// lint library on the base's UI cases, and the head's `cargo xtask dylint` on each case
-/// planted as an example of a crate drawn from the head tree, into `observed`. Runs head code;
+/// planted in a crate drawn from the head tree, into `observed`. Runs head code;
 /// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
 /// runs gathered, are kept (review of #57, round 14).
 pub fn observe(
@@ -323,10 +334,10 @@ pub fn observe(
     }
 }
 
-/// The head package's random name, and where each case is planted as an example: a crate of
-/// `crates` and a random file name, drawn from `rng`, or why the crates are not known. The
-/// judge draws them again; the name is drawn first, so that the head's library runs under it
-/// whatever the crates.
+/// The head package's random name, and where each case is planted: a crate of `crates` and a
+/// random file name, drawn from `rng`, in the directory of [`directory_of`], or why the crates
+/// are not known. The judge draws them again; the name is drawn first, so that the head's
+/// library runs under it whatever the crates.
 fn plan(
     cases: &[UiCase],
     crates: Result<Vec<String>, String>,
@@ -336,15 +347,21 @@ fn plan(
     let placements = crates.map(|crates| {
         let placements: Vec<String> = cases
             .iter()
-            .map(|_| {
+            .map(|case| {
                 let crate_directory = rng.pick(&crates);
-                format!("{crate_directory}/examples/{}.rs", rng.stem())
+                format!("{crate_directory}/{}/{}.rs", directory_of(case), rng.stem())
             })
             .collect();
         assert_eq!(placements.len(), cases.len(), "one placement per case");
         placements
     });
     (name, placements)
+}
+
+/// The directory of a crate that `case` is planted in: [`BENCHES`] for a test harness,
+/// [`EXAMPLES`] otherwise.
+fn directory_of(case: &UiCase) -> &'static str {
+    if case.is_test { BENCHES } else { EXAMPLES }
 }
 
 /// The crates of the tree at `root` that a case can be planted in: `crates/<name>` with a
@@ -373,7 +390,7 @@ fn run_dylint(
     tools: &Tools<'_>,
 ) -> Result<Run, String> {
     let planted = scratch
-        .plant(&PathBuf::from(placement), &as_example(case))
+        .plant(&PathBuf::from(placement), &case.text)
         .map_err(|error| format!("cannot plant {placement}: {error}"))?;
     let mut command = super::command(head_xtask, scratch.root());
     let _command = command
@@ -543,7 +560,8 @@ fn cases_step(
             verdict.fail(Step::LintCases, reason);
             continue;
         };
-        match verdict.inject(Step::LintCases, tools, judge_dylint(run, &of_case)) {
+        let judged = judge_dylint(run, directory_of(case), &of_case);
+        match verdict.inject(Step::LintCases, tools, judged) {
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
             Err(problem) => verdict.fail(Step::LintCases, problem),
         }
@@ -589,12 +607,19 @@ fn exits_agree(what: &str, exit: Option<i32>, errors: usize) -> Result<(), Strin
     }
 }
 
-/// Judges one end-to-end run against the base's diagnostics of its case.
-fn judge_dylint(run: &Run, expected: &[&Diagnostic]) -> Result<Vec<Finding>, String> {
+/// Judges one end-to-end run against the base's diagnostics of its case, which is planted in
+/// `directory` of a crate.
+fn judge_dylint(
+    run: &Run,
+    directory: &str,
+    expected: &[&Diagnostic],
+) -> Result<Vec<Finding>, String> {
+    assert!(directory == EXAMPLES || directory == BENCHES, "a case is planted in {directory}");
     let placement = &run.placement;
-    let in_a_crate = placement.starts_with("crates/") && placement.contains("/examples/");
+    let in_a_crate =
+        placement.starts_with("crates/") && placement.contains(&format!("/{directory}/"));
     if !in_a_crate || !is_plain_relative(Path::new(placement)) {
-        return Err(format!("{} was planted at {placement}, not as an example", run.subject));
+        return Err(format!("{} was planted at {placement}, not in {directory}/", run.subject));
     }
     // Without escapes, so that a finding quotes no color either.
     let printed = without_escapes(&format!("{}\n{}", run.stdout, run.stderr));
@@ -759,27 +784,11 @@ fn missing_diagnostics(
     findings
 }
 
-/// The text of a UI case as an example program, which `cargo xtask dylint` checks with
-/// `--all-targets`. A case compiled as a test harness has no `main`, and gets an empty one
-/// after its last line, so that no line moves. It is not planted below `tests/`, because the
-/// lints treat a whole integration test as test code. Its `#[test]` functions and
-/// `#[cfg(test)]` items are left out as an example; the base's diagnostics are outside them.
-fn as_example(case: &UiCase) -> String {
-    let has_main = case.text.lines().any(|line| line.starts_with("fn main("));
-    if !case.is_test || has_main {
-        return case.text.clone();
-    }
-    let separator = if case.text.ends_with('\n') { "" } else { "\n" };
-    let text = format!("{}{separator}fn main() {{}}\n", case.text);
-    assert!(text.starts_with(&case.text), "the case's lines stay where they are");
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        Diagnostic, Located, UiCase, as_example, cases, is_test_case, judge_dylint,
-        missing_diagnostics, parse_json, parse_located, reproduces_expectations,
+        Diagnostic, Located, UiCase, cases, is_test_case, judge_dylint, missing_diagnostics,
+        parse_json, parse_located, plan, reproduces_expectations,
     };
     use crate::tidy::scratch::Scratch;
 
@@ -902,20 +911,28 @@ mod tests {
         assert!(cases(base.root()).is_err(), "not a target name");
     }
 
-    // Goal: a test-harness case becomes an example by an empty `main` after its last line; a
-    // case with a `main`, or one that is not a test harness, is planted as it is.
+    // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
+    // as the UI test does, so that a lint that fires only inside `#[test]` is checked (#167);
+    // any other case as an example. The same seed draws the same placements.
     #[test]
-    fn cases_become_examples() {
-        let case = |text: &str, is_test: bool| UiCase {
-            stem: "a".to_owned(),
+    fn test_harness_cases_are_planted_as_benchmarks() {
+        let case = |stem: &str, is_test: bool| UiCase {
+            stem: stem.to_owned(),
             is_test,
-            text: text.to_owned(),
+            text: String::new(),
             stderr: String::new(),
         };
-        assert_eq!(as_example(&case("fn a() {}\n", true)), "fn a() {}\nfn main() {}\n");
-        assert_eq!(as_example(&case("fn a() {}", true)), "fn a() {}\nfn main() {}\n");
-        assert_eq!(as_example(&case("fn main() {}\n", true)), "fn main() {}\n");
-        assert_eq!(as_example(&case("fn a() {}\n", false)), "fn a() {}\n");
+        let cases = [case("main", false), case("in_test", true)];
+        let crates = || Ok(vec!["crates/a".to_owned(), "crates/b".to_owned()]);
+        let (_, drawn) = plan(&cases, crates(), &mut super::rng(5));
+        let placements = drawn.unwrap();
+        let directories: Vec<&str> = placements
+            .iter()
+            .map(|placement| placement.split('/').nth(2).unwrap_or_default())
+            .collect();
+        assert_eq!(directories, ["examples", "benches"], "{placements:?}");
+        assert_eq!(plan(&cases, crates(), &mut super::rng(5)).1, Ok(placements));
+        assert!(plan(&cases, Err("none".to_owned()), &mut super::rng(5)).1.is_err());
     }
 
     // Goal: the base's run is trusted only if it reproduces the base's `.stderr`: a located
@@ -958,12 +975,15 @@ mod tests {
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
     }
 
-    // Goal: an end-to-end run counts only as an example of a crate at a plain path, and only
-    // when its exit code agrees with the errors it printed: not when it was killed, exited 0
-    // beside an error, or failed without one. There, each expected diagnostic must be at the
-    // planted path.
+    // Goal: an end-to-end run counts only in its case's directory of a crate at a plain path,
+    // and only when its exit code agrees with the errors it printed: not when it was killed,
+    // exited 0 beside an error, or failed without one. There, each expected diagnostic must be
+    // at the planted path.
     #[test]
     fn end_to_end_runs_are_read_strictly() {
+        let judge_dylint = |run: &crate::ratchet::observations::Run, expected: &[&Diagnostic]| {
+            judge_dylint(run, "examples", expected)
+        };
         let run =
             |placement: &str, exit: Option<i32>, stderr: &str| crate::ratchet::observations::Run {
                 subject: "lints/ui/main.rs".to_owned(),
@@ -992,5 +1012,13 @@ mod tests {
         assert!(judge_dylint(&run("crates/a/src/r1.rs", Some(101), printed), &[]).is_err());
         assert!(judge_dylint(&run("docs/examples/r1.rs", Some(101), printed), &[]).is_err());
         assert!(judge_dylint(&run("crates/../examples/r1.rs", Some(101), printed), &[]).is_err());
+        let bench = "crates/a/benches/r1.rs";
+        let in_bench = "error: recursive\n  --> crates/a/benches/r1.rs:4:1\n";
+        let as_bench =
+            super::judge_dylint(&run(bench, Some(101), in_bench), "benches", &[&expected]);
+        assert_eq!(as_bench, Ok(Vec::new()), "a test harness is judged in benches/");
+        assert!(judge_dylint(&run(bench, Some(101), in_bench), &[]).is_err(), "not an example");
+        let example = super::judge_dylint(&run(at, Some(101), printed), "benches", &[]);
+        assert!(example.unwrap_err().contains("not in benches/"), "not a benchmark");
     }
 }
