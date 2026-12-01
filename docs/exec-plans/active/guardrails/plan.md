@@ -5,7 +5,7 @@
 The ADRs and `docs/TIGER_STYLE.md` name checks that nobody has built. Until one exists, the style
 guide tags its rule `[planned:<id>]` instead of claiming enforcement, and the rule is held by
 review only. This plan is the backlog of those mechanisms: one task per row of `PLANNED` in
-`xtask/src/tidy/registry.rs`, with the same id. `docs/RULES.md` lists them with their references.
+`xtask/src/tidy/registry.rs`, with the same id. `cargo xtask rules` lists them with their references.
 
 Gaps that nobody has promised a check for are not here. They are GitHub issues of kind
 `guardrail-gap` (ADR-0021), which `cargo xtask task ready` lists next to these tasks. An issue
