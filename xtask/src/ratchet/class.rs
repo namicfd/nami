@@ -1104,9 +1104,7 @@ fn keyed<'s>(path: &str, side: &'s Side) -> Result<Vec<(String, &'s syn::Item)>,
     Ok(found)
 }
 
-/// The key by which [`keyed`] matches one item across the two sides: `fn name`, `struct Name`
-/// and so on, an `impl` by its header, the test module as such, and any other item by its
-/// normalised tokens.
+/// The key of one item, by which [`keyed`] matches it across the two sides.
 fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> {
     let named = |kind: &str, ident: &syn::Ident| Ok(format!("{kind} {ident}"));
     match item {

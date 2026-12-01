@@ -501,7 +501,7 @@ mod tests {
         issue_line_with_body(number, title, author, state, "")
     }
 
-    /// Like [`issue_line`], but the issue's description is `body`, quoted as JSON, not empty.
+    /// Like [`issue_line`], with the description `body`, quoted as JSON.
     fn issue_line_with_body(
         number: u32,
         title: &str,

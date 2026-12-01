@@ -28,11 +28,11 @@ pub struct Run {
     pub mode: String,
     /// The exit code, or `None` if the program was killed by a signal.
     pub exit: Option<i32>,
-    /// What it printed on stdout; a mutation or null-mutant run keeps only its last 40
-    /// non-blank lines, joined by ` | `.
+    /// What it printed on stdout, or why a tidy run could not start; a mutation or null-mutant
+    /// run keeps only its last 40 non-blank lines, joined by ` | `.
     pub stdout: String,
-    /// What it printed on stderr; a mutation or null-mutant run keeps only its last 40
-    /// non-blank lines, joined by ` | `.
+    /// What it printed on stderr, plus stdout's non-JSON lines for the lint library's run; a
+    /// mutation or null-mutant run keeps only its last 40 non-blank lines, joined by ` | `.
     pub stderr: String,
     /// Files it left, by name; `None` for a file that was not there.
     pub files: BTreeMap<String, Option<String>>,

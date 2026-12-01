@@ -23,7 +23,8 @@ const TIME_DIGITS: usize = 4;
 /// The earliest year a stamp may name: ADR IDs became minutes in 2026.
 const YEAR_MIN: u32 = 2026;
 
-/// Splits seconds since the Unix epoch into whole days and the seconds into the day.
+/// Seconds in a day, by which `from_unix_seconds` splits epoch seconds into days and the time
+/// of day.
 const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Seconds from the Unix epoch to 10000-01-01, the first minute a stamp cannot name.
@@ -89,8 +90,7 @@ impl Stamp {
         Self::new(year, month, day, hour, minute)
     }
 
-    /// The minute after this one, carried into the hour, day, month and year as needed:
-    /// `adr new` steps to it while an ID is taken.
+    /// The minute after this one, carried into the hour, day, month and year as needed.
     #[must_use]
     pub fn next_minute(self) -> Self {
         let Self { mut year, mut month, mut day, mut hour, mut minute } = self;

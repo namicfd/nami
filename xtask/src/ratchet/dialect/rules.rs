@@ -105,7 +105,7 @@ pub fn literals(relative: &str, text: &str) -> Result<BTreeSet<String>, String> 
 struct Definitions {
     /// The names of the top-level `check_*` functions.
     functions: BTreeSet<String>,
-    /// The inherent methods, as `(type, method)` pairs of names.
+    /// The inherent `check_*` methods, as `(type, method)` pairs of names.
     methods: BTreeSet<(String, String)>,
 }
 

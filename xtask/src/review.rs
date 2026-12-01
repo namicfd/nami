@@ -701,8 +701,8 @@ pub struct Diff<'f> {
 pub struct Decision {
     /// `APPROVE` or `COMMENT`.
     pub event: &'static str,
-    /// The review's text, verdict first: the reviewers, the summary, the suggestions and the
-    /// counts.
+    /// The review's text, verdict first: with a verdict, the reviewers, the summary, the
+    /// suggestions and the counts; without one, why, and what to do.
     pub body: String,
     /// The inline threads: path, head-side line and text.
     pub comments: Vec<(String, u32, String)>,

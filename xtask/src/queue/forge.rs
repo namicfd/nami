@@ -38,7 +38,8 @@ pub struct PullComment {
     pub id: u64,
     /// The login of whoever wrote it.
     pub author: String,
-    /// Its Markdown text; the queue's own clash comment is the one that starts with its marker.
+    /// Its Markdown text; the queue's own clash comment is the one by one of the queue's
+    /// comment authors that starts with [`MARKER`](super::clashes::MARKER).
     pub body: String,
 }
 
@@ -79,8 +80,10 @@ pub struct Job {
     pub failed_steps: Vec<String>,
 }
 
-/// What decides whether a pull request whose queue run failed is still in play: merged,
-/// closed, queued again, and who opened it.
+/// Where a pull request whose queue run failed stands.
+///
+/// Merged, closed or queued again decides whether it is still in play, and its author whether
+/// agents may push to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullState {
     /// The login of whoever opened it.

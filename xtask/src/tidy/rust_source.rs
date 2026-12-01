@@ -109,8 +109,8 @@ struct Visitor<'a> {
 struct Function<'a> {
     /// Its attributes, such as `#[test]`.
     attributes: &'a [Attribute],
-    /// Its signature: the name in messages, the `fn` token where its first line and its reports
-    /// are, and the parameters' float types.
+    /// Its signature: its name goes in messages, its `fn` token marks its first line and where
+    /// reports go, and its typed parameters seed the float-equality check.
     signature: &'a Signature,
     /// Its body, whose closing brace is its last line, and in which assertions and float
     /// comparisons are found.

@@ -32,8 +32,8 @@ pub enum RuleKind {
     Workspace,
 }
 
-/// A row of [`RULES`]: a rule's ID, its reach and its reason, from which `cargo xtask rules`
-/// prints its entry in the rules document.
+/// A row of [`RULES`]: a rule's ID, what it requires, its reach and where its reason is
+/// written, from which `cargo xtask rules` prints its entry in the rules document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
