@@ -520,17 +520,16 @@ fn numerical_changes_need_numerics_verifier() {
 }
 
 // Goal: the model reviews only an open, non-draft PR at the run's head, from this repository,
-// by the agents' app or a code owner; the bot/passes PR by the CI app is `passes`; everything
-// else is `none`: another app or user, a look-alike user named like an app, the CI app on
-// another branch, a draft, a fork, a closed PR, a head that moved on and a base that is not
-// main.
+// by the agents' app or a code owner; everything else is `none`: another app or user, a
+// look-alike user named like an app, the CI app on any branch, a draft, a fork, a closed PR, a
+// head that moved on and a base that is not main.
 #[test]
 fn only_trusted_authors_are_reviewed() {
     let selected = |pull: PullFacts| select(&fake(pull, vec![]), &owners(), 1, HEAD).unwrap();
     assert_eq!(selected(pull("nami-agent[bot]", true, "task/x")), Selection::Ai);
     assert_eq!(selected(pull("owner", false, "fix")), Selection::Ai);
-    assert_eq!(selected(pull("nami-ci[bot]", true, "bot/passes")), Selection::Passes);
     let mut cases = vec![
+        pull("nami-ci[bot]", true, "bot/passes"),
         pull("someone", false, "fix"),
         pull("nami-agent[bot]", false, "fix"),
         pull("other[bot]", true, "fix"),
@@ -637,26 +636,6 @@ fn post_resolves_then_reviews_the_head() {
     let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
     assert!(post(&over, budget).starts_with("COMMENT on #1"));
     assert!(over.writes.borrow()[0].contains("ran over its budget"));
-}
-
-// Goal: `approve-passes` approves only the open bot/passes PR by the CI app at the run's
-// head; any other PR or head is left alone.
-#[test]
-fn only_the_passes_pull_request_is_approved_without_a_review() {
-    let arguments = ["approve-passes", "--pr", "7", "--head", HEAD];
-    let approve = |pull: PullFacts| {
-        let fake = fake(pull, vec![]);
-        let printed = execute(std::path::Path::new("."), &fake, &fake, "", &arguments).unwrap();
-        let writes = fake.writes.borrow().clone();
-        (printed, writes)
-    };
-    let (printed, writes) = approve(pull("nami-ci[bot]", true, "bot/passes"));
-    assert!(printed.starts_with("APPROVE on #7"), "{printed}");
-    assert!(writes[0].contains(r#""event": "APPROVE""#), "{writes:?}");
-    for other in [pull("nami-agent[bot]", true, "bot/passes"), pull("nami-ci[bot]", true, "x")] {
-        let (refusal, none) = approve(other);
-        assert!(refusal.contains("approved nothing") && none.is_empty(), "{refusal}");
-    }
 }
 
 // Goal: options are checked: a short SHA, a bad number and a reviewer login that is not an

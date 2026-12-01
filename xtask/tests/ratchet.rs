@@ -63,8 +63,10 @@ exit "$code"
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports
-///   them in human form on the examples of the crates of the workspace it runs in, in color
-///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151).
+///   them in human form on the examples and benchmarks of the crates of the workspace it runs
+///   in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As
+///   `cargo check --all-targets` compiles an example without `--test`, it reports nothing in an
+///   example from its first `#[test]` line on; a benchmark is compiled with `--test` (#167).
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
@@ -166,9 +168,13 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
     header=$(printf '\033[1m\033[91merror\033[0m\033[1m: a fake lint\033[0m')
     arrow=$(printf '\033[1m\033[94m-->\033[0m')
 fi
-for file in crates/*/examples/*.rs; do
+for file in crates/*/examples/*.rs crates/*/benches/*.rs; do
     [ -e "$file" ] || continue
+    # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
+    first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
+    case "$file" in */benches/*) first_test= ;; esac
     while IFS=: read -r line column; do
+        [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
     done < lints/src/fake-lint.txt
 done
@@ -716,6 +722,26 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
     }
     let end_to_end = judge(&case.base(), &case.head(), &library_agrees, &tools).unwrap_err();
     assert!(end_to_end.contains("`xtask dylint` on lints/ui/main.rs exited 0"), "{end_to_end}");
+}
+
+// Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`
+// function, is planted where cargo compiles it with `--test`, so an honest head reports it end
+// to end (#167); planted as an example, those lines would be compiled out.
+#[test]
+fn a_test_harness_case_is_checked_end_to_end() {
+    let case = Case::new("lint-test-harness");
+    let text = "// compile-flags: --test\n#[test]\nfn fires() {\n    loop {}\n}\n";
+    let stderr = "error: a fake lint\n  --> $DIR/in_test.rs:2:5\n\nerror: a fake lint\n  --> \
+                  $DIR/in_test.rs:4:1\n\nerror: aborting due to 2 previous errors\n";
+    for root in [case.base(), case.head()] {
+        write(&root, "lints/ui/in_test.rs", text);
+        write(&root, "lints/ui/in_test.stderr", stderr);
+    }
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let verdict = check(&case.base(), &case.head(), &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    assert!(verdict.checks.contains(&Check::EndToEnd), "{:?}", verdict.checks);
 }
 
 // Goal: on a rule-path-only diff, the "after ADR-0022" verdict under today's CODEOWNERS, which

@@ -7,8 +7,7 @@
 # review runs once the PR is ready, and again on each later push while it stays ready.
 #
 # - `review (select)` decides what the head gets: the model's review for a PR by
-#   nami-agent[bot] or a code owner, a mechanical approval for the nami-ci bot's `bot/passes`
-#   PR, whose review is `check-pr` in `ci`'s `gate` (ADR-0017), and nothing for anyone else.
+#   nami-agent[bot] or a code owner, and nothing for anyone else.
 # - `review (model)` runs Claude Code on the PR with read-only tools and writes its answer as
 #   data. It holds no stored key: it signs in to Anthropic through workload identity
 #   federation, with GitHub's OIDC token for this job, and never holds an app's key.
@@ -298,8 +297,7 @@ jobs:
     # Also when the model job failed: then the post says that there is no verdict. Never
     # after a cancellation: a newer run handles the newer head.
     if: >-
-      !cancelled() &&
-      (needs.select.outputs.kind == 'ai' || needs.select.outputs.kind == 'passes')
+      !cancelled() && needs.select.outputs.kind == 'ai'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: nami-reviewer
@@ -353,17 +351,12 @@ jobs:
           NAMI_REVIEWER_CLIENT_ID: ${{ vars.NAMI_REVIEWER_CLIENT_ID }}
           NAMI_REVIEWER_LOGIN: ${{ vars.NAMI_REVIEWER_LOGIN }}
         run: |
-          # Each kind gets exactly what it needs (ADR-0023, rule 2). The `bot/passes` approval
-          # only posts a review: pull requests write. The model's review also resolves its
-          # threads, and GitHub lets only the PR's author or an account with write access do
-          # that, so it needs contents write too. With pull requests write alone,
-          # `resolveReviewThread` fails with "Resource not accessible by integration" (#101's
-          # review run 46238158246). Neither kind pushes anything.
-          if [[ "${KIND}" == passes ]]; then
-            permissions='{"pull_requests":"write"}'
-          else
-            permissions='{"pull_requests":"write","contents":"write"}'
-          fi
+          # The token gets exactly what the review needs (ADR-0023, rule 2): pull requests
+          # write to post it, and contents write because it resolves its threads, which GitHub
+          # lets only the PR's author or an account with write access do. With pull requests
+          # write alone, `resolveReviewThread` fails with "Resource not accessible by
+          # integration" (#101's review run 46238158246). It pushes nothing.
+          permissions='{"pull_requests":"write","contents":"write"}'
           key="${RUNNER_TEMP}/reviewer.pem"
           trap 'rm -f "${key}"' EXIT
           NAMI_REVIEW_TOKEN=$(NAMI_REVIEWER_KEY="${key}" NAMI_AGENT_REPO="${GITHUB_REPOSITORY}" \
@@ -372,12 +365,8 @@ jobs:
           rm -f "${key}"
           echo "::add-mask::${NAMI_REVIEW_TOKEN}"
           export NAMI_REVIEW_TOKEN
-          if [[ "${KIND}" == passes ]]; then
-            cargo xtask review approve-passes --pr "${PR_NUMBER}" --head "${HEAD_SHA}"
-          else
-            cargo xtask review post --pr "${PR_NUMBER}" --head "${HEAD_SHA}" \
-              --result "${RUNNER_TEMP}/result/result.json"
-          fi
+          cargo xtask review post --pr "${PR_NUMBER}" --head "${HEAD_SHA}" \
+            --result "${RUNNER_TEMP}/result/result.json"
       - name: Delete the reviewer app's key
         if: always()
         run: rm -f "${RUNNER_TEMP}/reviewer.pem"

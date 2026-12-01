@@ -3,12 +3,11 @@
 //!
 //! `.github/workflows/review.yml` runs these after `ci` passes on a pull request's head:
 //!
-//! - `select --pr <n> --head <sha>` prints `kind=<ai|passes|none>` and a `reason=` line, for
+//! - `select --pr <n> --head <sha>` prints `kind=<ai|none>` and a `reason=` line, for
 //!   `$GITHUB_OUTPUT`. `ai` is an open, non-draft PR whose head is still `<sha>`, whose branch
 //!   is in this repository and whose author is `nami-agent[bot]` or a code owner: the model
-//!   reviews it. `passes` is the `nami-ci[bot]` PR from `bot/passes` (ADR-0017): `ci`, whose
-//!   `gate` runs `check-pr`, passed on its head, and that is its review. Anything else is
-//!   `none`: nothing runs, and nothing is spent.
+//!   reviews it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci`
+//!   bot opens no pull requests (ADR-20261129-1827).
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
 //!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the
 //!   facts of the trusted issues that the description lists as follow-ups (never an issue's
@@ -28,8 +27,6 @@
 //!   early, could not reach the model (an API error or a failed sign-in), gave an answer that
 //!   cannot be read in the schema's shape, did not run `numerics-verifier` although files under
 //!   `crates/` or `tools/` changed, or has a blocking finding that no line of the diff can hold.
-//! - `approve-passes --pr <n> --head <sha>` approves the `bot/passes` PR's head, after checking
-//!   its shape again.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -51,17 +48,13 @@ use std::path::Path;
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
-                     --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file> | \
-                     approve-passes --pr <n> --head <sha>";
+                     --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file>";
 
 /// The variable that holds the reviewer app's token, for the writes only.
 const REVIEW_TOKEN: &str = "NAMI_REVIEW_TOKEN";
 
 /// The variable that names the reviewer app's login, with `[bot]`.
 const REVIEWER_LOGIN: &str = "NAMI_REVIEWER_LOGIN";
-
-/// The branch of the PR that sets `passes` (ADR-0017).
-const PASSES_BRANCH: &str = "bot/passes";
 
 /// The only base branch whose pull requests are reviewed.
 const MAIN: &str = "main";
@@ -142,9 +135,6 @@ pub fn execute(
             let answer = findings::read_result(&text);
             post(forge, poster, (reviewer, &trust), number, &head, &answer)
         }
-        ["approve-passes", "--pr", number, "--head", head] => {
-            approve_passes(forge, poster, parse_pull(number)?, &sha(head)?)
-        }
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -188,8 +178,6 @@ fn trust(root: &Path) -> Result<Trust, String> {
 pub enum Selection {
     /// The model reviews it.
     Ai,
-    /// It is the `bot/passes` PR: it is approved once `ci` passed on its head.
-    Passes,
     /// Nothing runs, for this reason.
     None(String),
 }
@@ -200,7 +188,6 @@ impl Selection {
     pub fn output(&self) -> String {
         let (kind, reason) = match self {
             Self::Ai => ("ai", "a trusted author's pull request"),
-            Self::Passes => ("passes", "the nami-ci bot's pull request from bot/passes"),
             Self::None(reason) => ("none", reason.as_str()),
         };
         assert!(!reason.contains('\n'), "one line per output");
@@ -236,12 +223,6 @@ pub fn select(
     // The model job diffs the head against `main`; another base would review the wrong diff.
     if pull.base_ref != MAIN {
         return skip("only pull requests into main are reviewed");
-    }
-    if pull.author == CI_LOGIN && pull.author_is_app {
-        if pull.head_ref == PASSES_BRANCH {
-            return Ok(Selection::Passes);
-        }
-        return skip("the nami-ci bot opens no pull request but bot/passes");
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
@@ -824,36 +805,6 @@ fn no_verdict(reason: &str, head: &str, cost: &str) -> Decision {
         reopen: Vec::new(),
         resolve: Vec::new(),
     }
-}
-
-/// Approves the `bot/passes` PR's head, if it still has that shape and head.
-fn approve_passes(
-    forge: &dyn Forge,
-    poster: &dyn Poster,
-    number: u32,
-    head: &str,
-) -> Result<String, String> {
-    let pull = forge.pull(number)?;
-    let shaped = pull.is_open
-        && !pull.is_draft
-        && pull.author == CI_LOGIN
-        && pull.author_is_app
-        && pull.head_ref == PASSES_BRANCH
-        && pull.head_repository.as_deref() == Some(pull.base_repository.as_str());
-    if !shaped || pull.head_sha != head {
-        return Ok(format!(
-            "#{number} is not the open bot/passes PR at {head}; approved nothing\n"
-        ));
-    }
-    let body = format!(
-        "**Approved** `{head}`: the `{PASSES_BRANCH}` pull request by `{CI_LOGIN}`. `ci` passed \
-         on this head, and its `gate` runs `cargo xtask task check-pr`, which judges every \
-         `passes` flip (ADR-0017). That check is this pull request's review; the model does not \
-         run on it. A push dismisses this approval (#59)."
-    );
-    let url = poster.review(number, &forge::review_request(head, "APPROVE", &body, &[]))?;
-    assert!(!url.is_empty(), "GitHub names the review it posted");
-    Ok(format!("APPROVE on #{number} at {head}: {url}\n"))
 }
 
 #[cfg(test)]

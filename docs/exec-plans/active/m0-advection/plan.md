@@ -205,8 +205,8 @@ New in M0:
 `thresholds-file`, `reference-suite` and `m0-reference-advection` are references (ADR-0007). They
 are written by sessions that claim no other task of this plan, with no shared context with an
 implementer, and merge only with the maintainer's approval. That is checked in review: the claim
-records each session. Today it cannot, because nothing sets `NAMI_SESSION_ID` and every claim
-reads `session: -`, so `claim-session-id` comes first: the session-start hook exports the Claude
+commit of each task's branch records its session. Today it cannot, because nothing sets
+`NAMI_SESSION_ID` and every claim reads `session: -`, so `claim-session-id` comes first: the session-start hook exports the Claude
 Code session id (through `CLAUDE_ENV_FILE`), and `cargo xtask task claim` records it. The
 reference tasks depend on it.
 
@@ -290,13 +290,17 @@ The manifests and `Cargo.lock` are protected: put them in a commit of their own.
 
 ### claim-session-id
 
-Make a claim record which session holds it, so that review can check "Sessions".
+Make a claim record which session holds it, so that review can check "Sessions". Since
+ADR-20261129-1827, a claim is the branch `task/<id>`, and the holder and session are in the
+message of its first commit, the claim commit (`Claim <id>`), which `holder` in
+`xtask/src/task.rs` writes. Only the session ID is missing: every claim commit says
+`session: -`.
 
 - The session-start hook (`cargo xtask hook`, ADR-0019) reads `session_id` from its payload and
   appends `export NAMI_SESSION_ID=<id>` to the file named by `CLAUDE_ENV_FILE`, so that every
   later command of the session sees it. Without `CLAUDE_ENV_FILE` it does nothing and says so.
 - `cargo xtask task claim` refuses to claim without `NAMI_SESSION_ID` when it runs under Claude
-  Code (`CLAUDECODE` is set), instead of writing `session: -`.
+  Code (`CLAUDECODE` is set), instead of writing `session: -` into the claim commit.
 
 `xtask/` is protected: the PR waits for the code owner.
 

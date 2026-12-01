@@ -26,8 +26,8 @@ jobs:
     name: gate
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Reading pull requests lets check-pr tell the nami-ci bot's PR from any other: in the merge
-    # queue, and for a PR that sets `passes`. A PR's own head comes from the event.
+    # Reading pull requests lets check-pr find the head branch of a merge-queue entry that sets
+    # `passes`. A PR's own head comes from the event.
     permissions:
       contents: read
       pull-requests: read
@@ -40,10 +40,12 @@ jobs:
       - uses: ./.github/actions/setup
       - name: just check-full
         run: just check-full
-      # Only the nami-ci bot's PR from `bot/passes` may set `passes` in a plan's tasks.json, and
-      # only when the flipped tasks' acceptance tests pass in this run (ADR-0011, ADR-0017). On
-      # `task/<id>` branches this also lists files outside the task's owner_paths (advisory).
-      - name: Only the bot's PR sets passes
+      # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
+      # false to true, and only when that task's acceptance tests pass in this run; no change
+      # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
+      # files outside the task's owner_paths, and a PR that leaves its `passes` unset
+      # (advisory).
+      - name: A PR sets only its own task's passes
         if: github.event_name != 'push'
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
@@ -58,7 +60,7 @@ jobs:
         # merges into. The event's base commit can be older than that tip, and then every file
         # `main` gained since counts as the PR's change (#125). Against `HEAD^1` the PR is
         # judged on what its merge changes on `main`, as the merge queue judges each entry on
-        # its squashed commit (ADR-0017, point 4). The step fails closed unless the second
+        # its squashed commit (ADR-20261129-1827). The step fails closed unless the second
         # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
         # merge group names its base, which can be older than the checkout.
         run: |

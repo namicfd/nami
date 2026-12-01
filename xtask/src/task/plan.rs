@@ -31,9 +31,9 @@ pub struct Task {
     pub depends_on: Vec<String>,
     /// Files and directories the task may touch.
     pub owner_paths: Vec<String>,
-    /// Test names that must pass on `main` before CI marks the task done.
+    /// Test names that must pass before the task's own PR may set `passes`.
     pub acceptance: Vec<String>,
-    /// Set only by CI.
+    /// Set to true only by the task's own PR, with its tests passing (ADR-20261129-1827).
     pub passes: bool,
     /// The `tasks.json` holding the task, relative to the workspace root.
     pub file: PathBuf,
