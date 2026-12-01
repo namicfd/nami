@@ -44,7 +44,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
 use std::{fs, panic, process};
 
-use xtask::fmt;
+use xtask::fmt::{pinned_nightly, toolchain_argument};
 use xtask::json::{self, Value};
 use xtask::tidy::{self, AssertionStats};
 
@@ -1162,8 +1162,8 @@ fn place(examples: &[&Block], file: &str, line: u32) -> String {
 /// unformatted and must be reported, so that a change in rustfmt's output cannot pass every
 /// example silently.
 fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<String> {
-    let nightly = fmt::pinned_nightly(root).expect("the checkout pins a nightly");
-    let toolchain = fmt::toolchain_argument(&nightly);
+    let nightly = pinned_nightly(root).expect("the checkout pins a nightly");
+    let toolchain = toolchain_argument(&nightly);
     let format = cargo(directory, &[toolchain.as_str(), "fmt", "--check"]);
     let stdout = String::from_utf8(format.stdout).expect("rustfmt writes UTF-8");
     let prefix = format!("Diff in {}/", directory.display());

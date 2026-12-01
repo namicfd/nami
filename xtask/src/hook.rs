@@ -55,6 +55,7 @@
 //! is skipped. CI checks every pushed state regardless (ADR-0009).
 
 use std::io::{self, Read, Write};
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
@@ -62,8 +63,9 @@ use std::str::Chars;
 use std::time::Duration;
 use std::{env, fs, path, process, thread};
 
+use crate::fmt::{EDITION, pinned_nightly, toolchain_argument};
 use crate::tidy::cli::EXIT_VIOLATIONS;
-use crate::{doctor, fmt, tidy};
+use crate::{doctor, tidy};
 
 /// Exit code that makes Claude Code show stderr to the agent.
 const EXIT_FEEDBACK: u8 = 2;
@@ -995,10 +997,10 @@ fn git(root: &Path, index: Option<&Path>, arguments: &[&str]) -> Option<String> 
 /// the rustfmt of the nightly that `root` pins ([`crate::fmt::pinned_nightly`]), picked by a
 /// `+<nightly>` argument, which outranks any toolchain override in this process's environment.
 fn format_source(root: &Path, source: &str) -> Result<String, String> {
-    let nightly = fmt::pinned_nightly(root)?;
+    let nightly = pinned_nightly(root)?;
     let mut child = Command::new("rustfmt")
-        .arg(fmt::toolchain_argument(&nightly))
-        .args(["--edition", fmt::EDITION, "--emit", "stdout"])
+        .arg(toolchain_argument(&nightly))
+        .args(["--edition", EDITION, "--emit", "stdout"])
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1025,14 +1027,14 @@ fn format_with_checkout_toolchain(
     source: &str,
     work: &mut WorktreeWork<'_>,
 ) -> Result<String, String> {
-    let nightly = fmt::pinned_nightly(root)?;
+    let nightly = pinned_nightly(root)?;
     let input = output_log(root, "format-input");
     let written = fs::write(&input, source);
     written.map_err(|error| format!("cannot write {}: {error}", input.display()))?;
     let mut rustfmt = Command::new(work.rustfmt);
     let command = rustfmt
-        .arg(fmt::toolchain_argument(&nightly))
-        .args(["--edition", fmt::EDITION, "--emit", "stdout"])
+        .arg(toolchain_argument(&nightly))
+        .args(["--edition", EDITION, "--emit", "stdout"])
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1]);
@@ -1052,14 +1054,14 @@ pub fn gate_state(root: &Path) -> PathBuf {
     root.join(GATE_STATE_DIRECTORY)
 }
 
-/// The nami checkout or worktree that holds `path`.
+/// The nami checkout or worktree that holds `start`.
 ///
 /// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
-/// `path` may be a file, or not exist yet. Needs no git, so a checkout is found even where git
+/// `start` may be a file, or not exist yet. Needs no git, so a checkout is found even where git
 /// cannot run, and a git repository nested in a checkout belongs to the checkout around it.
 #[must_use]
-pub fn checkout_around(path: &Path) -> Option<PathBuf> {
-    let absolute = path::absolute(path).ok()?;
+pub fn checkout_around(start: &Path) -> Option<PathBuf> {
+    let absolute = path::absolute(start).ok()?;
     let mut candidate = Some(absolute.as_path());
     for _ in 0..ANCESTORS_MAX {
         let directory = candidate?;

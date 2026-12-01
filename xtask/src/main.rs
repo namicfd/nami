@@ -5,7 +5,6 @@
 use std::env;
 use std::process::ExitCode;
 
-use xtask::tidy::cli;
 use xtask::{adr, doctor, dylint, fmt, hook, issue, pr, queue, ratchet, review, task, tidy};
 
 fn main() -> ExitCode {
@@ -13,11 +12,11 @@ fn main() -> ExitCode {
     let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["tidy"] => run_tidy(),
-        ["tidy", "--file", file] => cli::tidy_file(file),
-        ["tidy", "--root", root] => cli::tidy(root, None),
-        ["tidy", "--root", root, "--policy", policy] => cli::tidy(root, Some(policy)),
-        ["rules"] => cli::rules(&xtask::workspace_root()),
-        ["rules", "--write"] => cli::refuse_rules_write(),
+        ["tidy", "--file", file] => tidy::cli::tidy_file(file),
+        ["tidy", "--root", root] => tidy::cli::tidy(root, None),
+        ["tidy", "--root", root, "--policy", policy] => tidy::cli::tidy(root, Some(policy)),
+        ["rules"] => tidy::cli::rules(&xtask::workspace_root()),
+        ["rules", "--write"] => tidy::cli::refuse_rules_write(),
         ["adr", rest @ ..] => adr::run(rest),
         ["ratchet", options @ ..] => ratchet::cli::run(options),
         ["doctor"] => doctor::run(),

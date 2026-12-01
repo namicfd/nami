@@ -388,7 +388,7 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
     Ok(ChangedFile { path, patch })
 }
 
-/// Reads the answer to [`THREADS_QUERY`]: the threads that the app `reviewer` opened.
+/// Reads the answer to [`THREADS_QUERY`]: the open threads that the app `reviewer` started.
 ///
 /// Those are the threads whose first comment's author is that app, and which it has not
 /// resolved ([`OpenThread`]). GraphQL names an author app as `__typename` `Bot` with its login

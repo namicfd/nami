@@ -423,7 +423,7 @@ mod tests {
         unworkable,
     };
     use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
-    use crate::queue::shape::tests;
+    use crate::queue::shape;
 
     /// A decision record by `@owner`.
     const RECORD: &str = "<!-- nami:decision -->\nDecision: Do it.\n\
@@ -748,7 +748,7 @@ mod tests {
     /// The CI app's issue with the title and body that `queue failed` writes for run `run` of
     /// PR `pull`.
     fn ci_issue(pull: u32, run: u64) -> Issue {
-        let (title, body) = tests::queue_failure(pull, run, &[]);
+        let (title, body) = shape::tests::queue_failure(pull, run, &[]);
         Issue { title, body, ..issue(CI_LOGIN, &["bug"]) }
     }
 
@@ -759,7 +759,7 @@ mod tests {
     // (ADR-0023).
     #[test]
     fn the_ci_app_is_trusted_for_queue_failures_only() {
-        let vocabulary = tests::vocabulary;
+        let vocabulary = shape::tests::vocabulary;
         let trust = trust().with_ci(vocabulary(), "namicfd/nami");
         let unchecked = trust.clone().without_ci("the vocabulary could not be loaded: x".into());
         let elsewhere = Trust::from_codeowners("").with_ci(vocabulary(), "fork/nami");
@@ -771,7 +771,7 @@ mod tests {
             let foreign = refused(&filed, &elsewhere).expect("it links to another repository");
             assert!(foreign.contains("linking to `fork/nami`"), "{foreign}");
         }
-        for hostile in tests::hostile_bodies() {
+        for hostile in shape::tests::hostile_bodies() {
             let filed = Issue { body: hostile, ..ci_issue(51, 9) };
             assert!(refused(&filed, &trust).is_some(), "refused, not a panic: {}", filed.body);
         }
@@ -826,7 +826,7 @@ mod tests {
     // only a code owner lifts the label.
     #[test]
     fn a_ci_filed_label_is_lifted_only_by_a_code_owner() {
-        let trust = trust().with_ci(tests::vocabulary(), "namicfd/nami");
+        let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
         let failure = ci_issue(51, 9);
         let events = [event(CI_LOGIN, true, 2), event(BOT_LOGIN, false, 10)];
         let records = [comment(BOT_LOGIN, RECORD, 5, 5)];

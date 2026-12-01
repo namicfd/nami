@@ -12,13 +12,13 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
-use crate::fmt;
+use crate::fmt::NIGHTLY_FILE;
 
 /// The file that pins the tool versions, relative to the workspace root.
 const ACTION_FILE: &str = ".github/actions/setup/action.yml";
 
 /// The file that names the dylint library's nightly, relative to the workspace root.
-const LINTS_TOOLCHAIN_FILE: &str = fmt::NIGHTLY_FILE;
+const LINTS_TOOLCHAIN_FILE: &str = NIGHTLY_FILE;
 
 /// How a line that installs pinned tools starts.
 const INSTALL_COMMAND: &str = "cargo install";

@@ -489,11 +489,11 @@ finite-volume codes, and especially in agent-written ones.
 - **Say how.** Every test starts with a comment stating its goal and method. For reference tests this
   includes the tier (ADR-0007), the expected order of accuracy and its source. `[tidy:test-goal]`
   `[planned:tier-tag]`
-- **Every item outside tests has a doc comment,** private ones and fields too. It says what the
-  item is for, in one short sentence first: the first paragraph is that sentence, and the detail
-  follows after a blank line. Doc comments put identifiers and formulas in backticks
-  (`doc_markdown`). (ADR-0033) `[rustc:missing_docs]` `[clippy:missing_docs_in_private_items]`
-  `[clippy:too_long_first_doc_paragraph]` `[clippy:pedantic]`
+- **Every item outside tests has a doc comment,** private ones and fields too. Doc comments put
+  identifiers and formulas in backticks (`doc_markdown`). (ADR-0033) `[rustc:missing_docs]`
+  `[clippy:missing_docs_in_private_items]` `[clippy:pedantic]`
+- **A doc comment says what the item is for, in one short sentence first.** The detail follows
+  after a blank line. (ADR-0033) `[clippy:too_long_first_doc_paragraph]` `[review]`
 - **Comments are sentences,** with a capital letter and a full stop, or a colon if something follows.
   End-of-line comments can be phrases. `[review]`
 - **Commit messages are descriptive and say why.** A PR description is not stored in git and does

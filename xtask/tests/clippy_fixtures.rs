@@ -66,8 +66,8 @@ const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
 /// strict-rust task `lints-paths-docs`).
 const PATH_LINTS: [&str; 1] = ["absolute_paths"];
 
-/// The lints that make every item, private ones too, carry a doc comment that starts with one
-/// short sentence (ADR-0033, point 2; strict-rust task `lints-paths-docs`).
+/// The lints that make every item, private ones too, carry a doc comment, and keep a public
+/// item's first doc paragraph short (ADR-0033, point 2; strict-rust task `lints-paths-docs`).
 const DOC_LINTS: [&str; 2] = ["missing_docs_in_private_items", "too_long_first_doc_paragraph"];
 
 /// One diagnostic from clippy's JSON output.
@@ -156,8 +156,8 @@ fn path_lints_fire() {
     assert_lints_fire(&PATH_LINTS, "path");
 }
 
-// Goal: every item, private ones too, has a doc comment whose first paragraph is one short
-// sentence (ADR-0033, point 2): both doc lints stay switched on and keep firing. Method: as
+// Goal: every item, private ones too, has a doc comment, and a public item's first paragraph
+// is short (ADR-0033, point 2): both doc lints stay switched on and keep firing. Method: as
 // `one_form_lints_fire`.
 #[test]
 fn doc_lints_fire() {
