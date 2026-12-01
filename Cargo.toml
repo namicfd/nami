@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "xtask"]
+members = ["crates/*", "xtask", "apps/*"]
 # The dylint library is its own workspace on a pinned nightly (ADR-0006).
 exclude = ["lints"]
 
@@ -90,3 +90,4 @@ upper_case_acronyms = "warn"
 # Standard mathematical notation: u_l / u_r, rho_l / rho_r, and x, y, u, v, p.
 similar_names = "allow"
 many_single_char_names = "allow"
+
