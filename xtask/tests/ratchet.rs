@@ -226,6 +226,28 @@ fn write(root: &Path, relative: &str, text: &str) {
     fs::write(path, text).expect("writable");
 }
 
+/// Darwin's `EILSEQ` (`errno.h`): APFS keeps names in UTF-8 and refuses any other name.
+const EILSEQ_MACOS: i32 = 92;
+
+/// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
+/// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name there,
+/// and a test checks what it can without one (#189). Any other error, or a refusal on another
+/// platform, fails the test. The unit tests of `ratchet::tree` hold the same helper.
+fn write_odd(path: &Path, text: &str) -> bool {
+    let name = path.file_name().expect("the path names a file");
+    assert!(name.to_str().is_none(), "the name is not valid UTF-8: {}", path.display());
+    match fs::write(path, text) {
+        Ok(()) => {
+            assert_eq!(fs::read(path).expect("readable"), text.as_bytes(), "the file holds it");
+            true
+        }
+        Err(error) if cfg!(target_os = "macos") && error.raw_os_error() == Some(EILSEQ_MACOS) => {
+            false
+        }
+        Err(error) => panic!("cannot write {}: {error}", path.display()),
+    }
+}
+
 fn executable(path: &Path, text: &str) -> PathBuf {
     fs::write(path, text).expect("writable");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
@@ -1409,24 +1431,27 @@ fn the_reviewer_s_round_14_probes_fail() {
 // which is not valid UTF-8, no longer panics the judge or the carry check. It is a form the
 // ratchet refuses: beside a tidy loosening, with the code owner's approval, the verdict fails
 // on the corpus's findings; without one, the approval settles it into a pass that names it.
+// Where the file system refuses the name (macOS), the head holds no such file to refuse.
 #[test]
 fn a_name_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt;
     let case = Case::new("round-15-utf8");
     let odd = std::ffi::OsStr::from_bytes(b"\xff.rs");
-    fs::write(case.head().join("lints/src").join(odd), "fn hidden() {}\n").expect("writable");
+    let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
     let refusal = "scope: the head's path `lints/src/\\xff.rs` is not valid UTF-8";
     let loose = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
     let loosened = check_all(&case.base(), &case.head(), &loose);
     let failed = settled(&case.base(), &loose, loosened).expect("a verdict with findings");
     assert!(failed.line().starts_with("ratchet: fail"), "{}", failed.summary());
     assert!(failed.findings.iter().any(|finding| finding.check == Check::TidyCorpus));
-    assert!(failed.failed.iter().any(|why| why.starts_with(refusal)), "{:?}", failed.failed);
+    let refused = failed.failed.iter().any(|why| why.starts_with(refusal));
+    assert_eq!(refused, held, "{:?}", failed.failed);
     let honest = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     let raw = check_all(&case.base(), &case.head(), &honest);
-    let passed = settled(&case.base(), &honest, raw).expect("the approval settles a refused form");
+    let passed = settled(&case.base(), &honest, raw).expect("the honest head reaches a verdict");
     assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
-    assert!(passed.notes.iter().any(|note| note.contains(refusal)), "{}", passed.summary());
+    let named = passed.notes.iter().any(|note| note.contains(refusal));
+    assert_eq!(named, held, "{}", passed.summary());
     let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
     let paths: Vec<&str> = diff.iter().map(|(path, _, _)| path.as_str()).collect();
     assert_eq!(paths, ["docs/RULES.md"], "the refused name is not compared");
@@ -1438,6 +1463,8 @@ fn a_name_that_is_not_utf8_is_refused() {
 // no changed path, and the head is refused for the clash, as for a new rule path whose name is
 // not ASCII. A Rust file that `lib.rs` does not declare is outside the dialect in the base, so
 // no approval settles that probe; with a text file, a code owner's approval settles both.
+// Where the file system refuses the name (macOS), the head refuses the valid name alone, as a
+// rule path that spells an escape, and everything else holds as before.
 #[test]
 fn a_clash_against_the_base_is_refused() {
     use std::os::unix::ffi::OsStrExt;
@@ -1449,13 +1476,15 @@ fn a_clash_against_the_base_is_refused() {
         }
         let odd_bytes = [b"\xff.", extension.as_bytes()].concat();
         let odd = std::ffi::OsStr::from_bytes(&odd_bytes);
-        fs::write(case.head().join("lints/src").join(odd), "fn hidden() {}\n").expect("writable");
+        let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
         let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
         let paths: Vec<&str> = diff.iter().map(|(path, _, _)| path.as_str()).collect();
         assert_eq!(paths, ["docs/RULES.md"], "no refused key is compared");
+        let spelled_why =
+            if held { "is the key of two names" } else { "is a rule path whose name" };
         let refusals = [
-            format!("scope: the head's path `{spelled}` is the key of two names"),
+            format!("scope: the head's path `{spelled}` {spelled_why}"),
             format!(
                 "scope: the head's path `lints/src/caf\u{e9}.{extension}` is a rule path whose"
             ),

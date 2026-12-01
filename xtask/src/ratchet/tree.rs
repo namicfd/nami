@@ -398,10 +398,35 @@ mod tests {
         assert_eq!(found.get("xtask/src/a.rs"), Some(&Entry::File(b"a".to_vec())));
     }
 
+    /// Darwin's `EILSEQ` (`errno.h`): APFS keeps names in UTF-8 and refuses any other name.
+    const EILSEQ_MACOS: i32 = 92;
+
+    /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
+    /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name
+    /// there, and a test checks what it can without one (#189). Any other error, or a refusal on
+    /// another platform, fails the test.
+    fn write_odd(path: &Path, text: &str) -> bool {
+        let name = path.file_name().expect("the path names a file");
+        assert!(name.to_str().is_none(), "the name is not valid UTF-8: {}", path.display());
+        match std::fs::write(path, text) {
+            Ok(()) => {
+                assert_eq!(std::fs::read(path).unwrap(), text.as_bytes(), "the file holds it");
+                true
+            }
+            Err(error)
+                if cfg!(target_os = "macos") && error.raw_os_error() == Some(EILSEQ_MACOS) =>
+            {
+                false
+            }
+            Err(error) => panic!("cannot write {}: {error}", path.display()),
+        }
+    }
+
     // Goal: review of #57, round 15: a name that is not valid UTF-8 is keyed by its escaped
     // bytes and refused, never turned into lossy text; a valid name that spells the same key is
     // refused with it, whichever the directory lists first. Refused paths are no changed paths,
-    // no copied files, and still count in the fingerprint.
+    // no copied files, and still count in the fingerprint. Where the file system refuses the
+    // name (macOS), the valid name is refused alone, as a rule path that spells an escape.
     #[test]
     fn names_that_are_not_utf8_are_refused() {
         use std::os::unix::ffi::OsStrExt;
@@ -410,18 +435,23 @@ mod tests {
         for tree in [&base, &head] {
             tree.write("lints/src/lib.rs", "kept");
         }
-        let odd = std::ffi::OsStr::from_bytes(b"\xff.rs");
-        std::fs::write(head.root().join("lints/src").join(odd), "hidden").unwrap();
+        let odd = head.root().join("lints/src").join(std::ffi::OsStr::from_bytes(b"\xff.rs"));
+        let held = write_odd(&odd, "hidden");
         let refused = super::refused(head.root()).unwrap();
-        assert_eq!(refused, [("lints/src/\\xff.rs".to_owned(), "is not valid UTF-8".to_owned())]);
+        let odd_refused = ("lints/src/\\xff.rs".to_owned(), "is not valid UTF-8".to_owned());
+        let expected = if held { vec![odd_refused] } else { Vec::new() };
+        assert_eq!(refused, expected, "held: {held}");
         assert_eq!(changed_paths(base.root(), head.root()).unwrap(), Vec::<String>::new());
-        let before = super::fingerprint(head.root()).unwrap().0;
-        std::fs::write(head.root().join("lints/src").join(odd), "changed").unwrap();
-        assert_ne!(super::fingerprint(head.root()).unwrap().0, before, "its bytes count");
+        if held {
+            let before = super::fingerprint(head.root()).unwrap().0;
+            std::fs::write(&odd, "changed").unwrap();
+            assert_ne!(super::fingerprint(head.root()).unwrap().0, before, "its bytes count");
+        }
         head.write("lints/src/\\xff.rs", "spelled like the escape");
         let clash = super::refused(head.root()).unwrap();
         assert_eq!(clash.len(), 1, "{clash:?}");
-        assert!(clash[0].1.starts_with("is the key of two names"), "{clash:?}");
+        let why = if held { "is the key of two names" } else { "is a rule path whose name" };
+        assert!(clash[0].1.starts_with(why), "{clash:?}");
         let clashed = super::fingerprint(head.root()).unwrap().0;
         head.write("lints/src/\\xff.rs", "spelled like the escape, edited");
         assert_ne!(super::fingerprint(head.root()).unwrap().0, clashed, "both names' bytes count");
@@ -435,7 +465,8 @@ mod tests {
     // the head keeps it and adds the name that is not valid UTF-8 with the same key. In the
     // rule paths the base refuses the valid name already; outside them the base holds it as a
     // file. Either way the key is no changed path, since a key that either tree refuses is
-    // dropped from both, and the head refuses it as a clash.
+    // dropped from both, and the head refuses it as a clash. Where the file system refuses the
+    // name (macOS), the head is the base, and refuses only the rule path, as the base does.
     #[test]
     fn a_clash_against_the_base_is_no_changed_path() {
         use std::os::unix::ffi::OsStrExt;
@@ -447,9 +478,10 @@ mod tests {
             tree.write("lints/src/\\xff.rs", "spelled like the escape");
             tree.write("crates/a/\\xff.rs", "spelled like the escape");
         }
-        for directory in ["lints/src", "crates/a"] {
-            std::fs::write(head.root().join(directory).join(odd), "hidden").unwrap();
-        }
+        let held = ["lints/src", "crates/a"]
+            .map(|directory| write_odd(&head.root().join(directory).join(odd), "hidden"));
+        assert_eq!(held[0], held[1], "one file system holds both names or neither");
+        let held = held[0];
         let found = entries(base.root()).unwrap();
         let outside = found.get("crates/a/\\xff.rs");
         assert_eq!(outside, Some(&Entry::File(b"spelled like the escape".to_vec())), "outside");
@@ -458,8 +490,14 @@ mod tests {
         assert_eq!(refused_in_base, ["lints/src/\\xff.rs"], "the base refuses the rule path");
         let clashes = super::refused(head.root()).unwrap();
         let keys: Vec<&str> = clashes.iter().map(|(path, _)| path.as_str()).collect();
-        assert_eq!(keys, ["crates/a/\\xff.rs", "lints/src/\\xff.rs"], "{clashes:?}");
-        assert!(clashes.iter().all(|(_, why)| why.starts_with("is the key of two names")));
+        let expected: &[&str] = if held {
+            &["crates/a/\\xff.rs", "lints/src/\\xff.rs"]
+        } else {
+            &["lints/src/\\xff.rs"]
+        };
+        assert_eq!(keys, expected, "{clashes:?}");
+        let why = if held { "is the key of two names" } else { "is a rule path whose name" };
+        assert!(clashes.iter().all(|(_, reason)| reason.starts_with(why)), "{clashes:?}");
         assert_eq!(changed_paths(base.root(), head.root()).unwrap(), Vec::<String>::new());
         assert_eq!(changed_paths(head.root(), base.root()).unwrap(), Vec::<String>::new());
     }
