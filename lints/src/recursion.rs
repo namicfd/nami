@@ -554,14 +554,17 @@ fn callee_instance<'tcx>(
 /// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
 /// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
 /// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
-/// holds a `T`, and so does a `ManuallyDrop<T>`, which such an impl may drop (`marker_holds`).
-/// `Weak<T>` has neither, and holds no `T`. A type without a `Drop` impl drops only its fields.
-/// A type of this crate cannot own a value behind a pointer without `unsafe` (ADR-0014), so its
-/// `PhantomData<T>` holds nothing. Nor does its `ManuallyDrop<T>`: dropping the `T` in place
-/// needs the `unsafe` `ManuallyDrop::drop` or `take`, and the safe route, `into_inner` of a value
-/// taken out with `mem::replace`, drops the `T` in the walked body. A `ManuallyDrop<T>` that
-/// the body hands to a function of another crate is not followed there, as no drop inside such
-/// a function is.
+/// holds a `T`. Such an impl may also drop a value that it holds inline but not as itself, in a
+/// `ManuallyDrop<T>`, as `array::IntoIter` drops the elements of its `[MaybeUninit<T>; N]`
+/// (`MaybeUninit<T>` holds a `ManuallyDrop<T>`), so there a `ManuallyDrop<T>` holds a `T` too
+/// (`marker_holds`). `Weak<T>` has neither, and holds no `T`. A type without a `Drop` impl
+/// drops only its fields. A type of this crate cannot own a value behind a pointer without
+/// `unsafe` (ADR-0014), so its `PhantomData<T>` holds nothing. Nor does its `ManuallyDrop<T>`:
+/// dropping the value around it does not drop the `T`. The `T` is dropped only where code takes
+/// it out, in a body the walk reads: in place, that needs the `unsafe` `ManuallyDrop::drop` or
+/// `take`, and the safe `into_inner` moves it into the body that calls it, which drops it. A
+/// `ManuallyDrop<T>` handed to a function of another crate is not followed there, as no drop
+/// inside such a function is.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -604,8 +607,9 @@ fn drop_callees<'tcx>(
                     }
                 }
                 // Only a type of another crate owns values behind a pointer: a type of this crate
-                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing, and its
-                // `ManuallyDrop` drops nothing outside its walked `Drop` body (`drop_callees`).
+                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing. Dropping
+                // it does not drop the `T` of its `ManuallyDrop` either: that `T` is dropped only
+                // where code takes it out, in a body the walk reads (`drop_callees`).
                 let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
@@ -632,16 +636,17 @@ fn drop_callees<'tcx>(
     unreachable!("the walk returns at the latest when it reaches the type bound");
 }
 
-/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` and a
-/// `ManuallyDrop<T>` hold a `T` below a `Drop` impl of another crate, which may drop the `T`,
-/// and nothing elsewhere: a `ManuallyDrop<T>` never drops its `T` itself. `MaybeUninit<T>`
-/// holds a `ManuallyDrop<T>`, so it follows.
+/// What a `PhantomData<T>` or a `ManuallyDrop<T>` holds for the walk, or `None` if `value` is
+/// neither. Neither drops a `T` when it is dropped: a `PhantomData<T>` has none, and a
+/// `ManuallyDrop<T>` holds one but leaves it. Both count as holding a `T` below a `Drop` impl of
+/// another crate, which may drop one, and as holding nothing elsewhere. `MaybeUninit<T>` holds a
+/// `ManuallyDrop<T>`, so it follows.
 fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
         return None;
     };
-    let is_marker = adt.is_phantom_data() || adt.is_manually_drop();
-    is_marker.then(|| below_drop_impl.then(|| adt_args.type_at(0)))
+    let leaves_its_value = adt.is_phantom_data() || adt.is_manually_drop();
+    leaves_its_value.then(|| below_drop_impl.then(|| adt_args.type_at(0)))
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to
