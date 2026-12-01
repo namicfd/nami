@@ -22,6 +22,7 @@ What each tool checks today, and what is only promised so far. `docs/TIGER_STYLE
 | `adr-summary` | workspace | Every ADR has a `- Summary:` line in its header: the one line its index row shows. | The placeholder summary that `cargo xtask adr new` writes is rejected too, so an unedited template cannot merge. | ADR-20261128-1856 |
 | `assertion-density` | workspace | Each nami crate averages at least two assertions per non-trivial function. |  | ADR-0004 |
 | `async` | source | No `async` functions or blocks: functions run to completion. |  | TIGER_STYLE.md, Control flow |
+| `async-closure` | source | No `async` closures: functions run to completion. | The `async` rule's closure half: it reports every closure marked `async`, `move` or not, in test code too. A separate id, so that it came with fixtures of its own (#163). Like `async`, it does not see code inside a macro call, whose arguments `syn` does not parse. | TIGER_STYLE.md, Control flow |
 | `debt-marker` | source | No unfinished-work markers in Rust sources; unfinished work is a task. |  | TIGER_STYLE.md, Zero technical debt |
 | `default` | source | No `Default` derives or impls in nami crates: every field is spelled out. |  | TIGER_STYLE.md, External events and control flow |
 | `dependency-override` | source | The workspace manifest has no `[patch]` or `[replace]`: no dependency is swapped for other source code under its own name. | `cargo deny` rejects a git override but not a path override. | ADR-0001 |
