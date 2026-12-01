@@ -12,8 +12,8 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
   - Give it a title that says the job: "Fix #190: ratchet misreads coloured output", or
     "Task miri (strict-rust)".
 - **Give it its own git worktree** under `<checkout>/.claude/worktrees/<name>`. Never share a
-  checkout between sessions, including yours. The sandbox's `$HOME` is a tmpfs, so a worktree
-  anywhere else vanishes.
+  checkout between sessions, including yours. The sandbox's `$HOME` is a tmpfs (ADR-0032),
+  so a worktree anywhere else vanishes.
 - **Adopting an existing worktree:** when you start an agent in a worktree with
   `create_workspace`, pass nami's Paseo `projectId` from memory. Without it, Paseo makes a new
   project for every worktree, and the maintainer's sidebar fills up.
@@ -31,8 +31,10 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 
 - **Send follow-ups to the agent that wrote the PR,** with `mcp__paseo__send_agent_prompt`. It
   keeps its context and its worktree. Start the message with "Supervisor:".
-  - When you relay a decision, quote the maintainer's words. An agent's safety checks may
-    refuse your own "go ahead" for a risky step, such as a push over an approved head.
+  - When you relay a decision, quote the maintainer's words.
+  - If an agent's safety checks refuse a risky step, such as a push over an approved head,
+    take it back to the maintainer, who decides, naming the exact head. Never re-send their
+    words to get past a refusal.
   - When you wake an agent to queue a PR, give it the full 40-character head SHA.
 - **Messages queue.** A prompt to a busy agent lands only at its next turn, so send
   coordination news early. Before you relay something, check `get_agent_activity`, in case
@@ -59,6 +61,9 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 
 ## Fix rounds
 
+Fix-round caps, stacking, parking and agents queueing their own PRs are policy, in
+ADR-20261201-2148.
+
 - **Cap the rounds:** usually "at most two more rounds", after which the agent reports.
   - If a new kind of finding appears, the agent reports it instead of starting another round.
   - If only threads that ask for the maintainer's decision remain, it stops pushing.
@@ -77,19 +82,20 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 
 When a PR waits for the maintainer, its follow-up task may start at once:
 
-- Claim it from a checkout of the pending branch (T1 allows stacked claims).
-- Open its PR only after the one below has merged (ADR-20261129-1827).
+- Claim it from a checkout of the pending branch (ADR-20261129-1827, point 4).
+- Open its PR only after the one below has merged.
 - Merge `main` into it once the dependency lands. Don't rewrite a branch that is already
   pushed.
 
-Two or three levels deep is fine. Meanwhile, keep independent work running: issue fixes, and
-rule PRs that merge on the bot's approval alone.
+Stack at most three levels deep (ADR-20261201-2148). Meanwhile, keep independent work
+running: issue fixes, and rule PRs that merge on the bot's approval alone.
 
 ## The brief template
 
-Every brief has the parts below. The template only restates AGENTS.md, the ADRs and the
-sandbox's known limits (ADR-0032) for one agent; it adds no rule of its own. A new rule that
-every agent needs goes into AGENTS.md through its own PR. The "Rules" block comes from real
+Every brief has the parts below. The template restates AGENTS.md, the ADRs (among them
+ADR-20261201-2148 for the supervisor's briefs) and the sandbox's limits (ADR-0032) for one
+agent. It adds no rule of its own. A new rule for agents goes into AGENTS.md or a policy ADR
+through its own PR. The "Rules" block comes from real
 failures: copy it whole.
 
 ```markdown
@@ -119,9 +125,10 @@ technical ADR if one is needed. What done looks like.>
    turn while waiting. At most two more fix rounds. Then report instead of looping.
 6. Before reporting, check: mergeable, required checks green, `nami-reviewer[bot]` approved
    the exact head, no open threads.
-7. Queue it yourself only if `nami-reviewer[bot]` approved its head, and it touches no
-   protected path (`cargo xtask protected`), loosens no safeguard, and changes no output bits
-   (`changes-results`):
+7. Queue it yourself only if `nami-reviewer[bot]` approved its head and AGENTS.md sends it
+   to no human (ADR-20261201-2148, point 5). That means it touches none of AGENTS.md's
+   "Protected paths", manifests included, its rule-path changes are additive, it loosens no
+   safeguard, and it changes no output bits (`changes-results`):
    `gh pr merge <n> --match-head-commit <full sha>`. Otherwise report and stop: the
    supervisor wakes you to queue once the maintainer has approved. Don't wait or poll for a
    human.

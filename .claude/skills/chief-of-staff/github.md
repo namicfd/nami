@@ -35,7 +35,8 @@ Comment, and not on a head that has since been dismissed.
 - **Assume any push dismisses every approval,** the bot's and the code owner's. A clean merge of
   `main` once kept an approval; don't rely on that.
   - So finish all pushes, let the bot approve the final head, then ask the maintainer.
-  - A bot suggestion that arrives after the approval becomes a filed issue, not a push.
+  - A non-blocking bot suggestion that arrives after the approval becomes a filed issue, not
+    a push. A blocking finding is fixed, or the PR does not merge.
 - **Editing a PR's description dismisses nothing,** and re-runs only the `pr body` check.
 - **Before you ask for several approvals at once, predict the merge order.** PRs that share a
   file conflict as each one lands, and the rebase dismisses approvals. Order them, or have one
@@ -78,13 +79,16 @@ decision.
     `expectedHeadOid`.
 - **Rule-path PRs that touch the same files invalidate each other in the queue.** The
   ratchet's carried evidence fails with "another rule-path diff". You set their order: one at a
-  time, and the next one merges `main` and pushes. The queue order is yours to decide.
+  time. The next one merges `main` and pushes, which dismisses its approvals, so it waits for
+  the bot's approval of the new head, and the maintainer's if AGENTS.md requires it, before
+  it is queued again. The queue order is yours to decide.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.
 - **A test failure in the queue is a bug, never a flake to retry** (ADR-0009). The queue
   files one issue per failed merge group. Have an agent fix it before the PR is queued again.
-- **Squash merges never put branch commits on `main`.** `git branch -d` refuses on merged
-  branches, and anything that must name a merged commit is a follow-up.
+- **Squash merges never put branch commits on `main`.** `git branch -d` refuses a
+  squash-merged branch, because git does not see it as merged. Anything that must name a
+  merged commit is a follow-up.
 
 ## CI runs
 
