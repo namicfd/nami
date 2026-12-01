@@ -63,8 +63,8 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
 /// merges without the code owner, so one that changed a policy ADR would change policy
-/// without them (ADR-20261129-0742). It amends one when its `- Amends` line names it outside
-/// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+/// without them (ADR-20261129-0742). It amends one when its `- Amends` line, in any case, names it
+/// outside parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
