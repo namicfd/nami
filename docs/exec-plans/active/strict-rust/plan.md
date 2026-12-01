@@ -56,7 +56,8 @@ marks the tasks that merge on the ratchet's proof:
 ```
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
-lints-shadowing-visibility ── lints-paths-docs ── lints-signatures-division ── naming-rules
+lints-shadowing-visibility ── taskui-scaffold (tracking-view) ── lints-paths-docs
+lints-paths-docs ── lints-signatures-division ── naming-rules
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
                          └─ test-integrity ── mutants-required (beside them)
@@ -90,6 +91,9 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   weakened tests, so that M0's acceptance tests are held to them from the start. It depends on
   `rustdoc-gate` and `miri`, and through them on every task of this plan except `markdown-title`,
   `retag-style-guide`, `review-tag-ratchet` and `determinism-matrix`.
+- **`taskui-scaffold` joined the line on 2026-12-01** (the tracking-view plan). It changes the
+  root `Cargo.toml`, the `justfile`, `lints/` and CI, which the tasks after
+  `lints-shadowing-visibility` own too, so it sits between that task and `lints-paths-docs`.
 - **Regrouped on 2026-11-29,** to size tasks to one approval: 33 tasks became 21, and the owner
   approvals went from 27 to 15. Every acceptance test is kept, and M0 still waits for every task
   that checks `crates/`. Each merged task keeps its parts' text below. The order changed only

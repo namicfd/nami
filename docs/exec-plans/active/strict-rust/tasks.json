@@ -53,7 +53,7 @@
       "id": "lints-paths-docs",
       "title": "Switch on absolute_paths and the doc-comment lints: import names instead of writing paths inline, and document every item (ADR-0033)",
       "depends_on": [
-        "lints-shadowing-visibility"
+        "taskui-scaffold"
       ],
       "owner_paths": [
         "Cargo.toml",
