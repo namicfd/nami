@@ -967,6 +967,52 @@ fn an_additive_diff_needs_no_review_and_an_edit_the_app_s_approval() {
     assert_eq!(check(&case.base(), &case.head(), &tools).unwrap().unproven.len(), 1, "no app");
 }
 
+// Goal: ADR-20261129-2029: a thread of the reviewer app that a code owner of the base resolved
+// passes, as one the app resolved does; one that the agents' app or a human who is no owner
+// resolved fails. A CODEOWNERS that only the head changes makes no one an owner: the owners
+// come from the base, so a pull request cannot name its own author.
+#[test]
+fn a_code_owner_of_the_base_may_resolve_the_reviewer_s_threads() {
+    let case = Case::new("owner-resolves");
+    let run = |reviews: &FakeReviews| {
+        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, reviews)).unwrap()
+    };
+    for resolver in [REVIEWER_APP, "owner"] {
+        let settled = run(&FakeReviews { resolved_by: Some(resolver), ..REVIEWED });
+        assert_eq!(settled.line(), "ratchet: pass (additive)", "{resolver}: {}", settled.summary());
+    }
+    for resolver in [AUTHOR_APP, "stranger"] {
+        let refused = run(&FakeReviews { resolved_by: Some(resolver), ..REVIEWED });
+        let expected = format!("resolved by {resolver}, not by {REVIEWER_APP} or a code owner");
+        assert!(refused.findings[0].message.contains(&expected), "{}", refused.summary());
+        assert!(refused.line().starts_with("ratchet: fail (additive)"), "{}", refused.line());
+    }
+    let added = format!("{}/docs/ @intruder\n", codeowners());
+    write(&case.head(), ".github/CODEOWNERS", &added);
+    let intruder = run(&FakeReviews { resolved_by: Some("intruder"), ..REVIEWED });
+    let expected = format!("resolved by intruder, not by {REVIEWER_APP} or a code owner");
+    assert!(
+        intruder.findings.iter().any(|found| found.message.contains(&expected)),
+        "{intruder:?}"
+    );
+    assert!(intruder.line().starts_with("ratchet: fail"), "{}", intruder.summary());
+}
+
+// Goal: a base without a readable CODEOWNERS fails the review gate, and nobody is a code owner
+// then: a thread that `owner` resolved is still a finding.
+#[test]
+fn an_unreadable_base_codeowners_fails_the_review_gate() {
+    let case = Case::new("no-codeowners");
+    fs::remove_file(case.base().join(".github/CODEOWNERS")).unwrap();
+    let reviews = FakeReviews { resolved_by: Some("owner"), ..REVIEWED };
+    let verdict =
+        check_all(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &reviews));
+    let failed = verdict.failed.join("; ");
+    assert!(failed.contains("review gate: cannot read the base's .github/CODEOWNERS"), "{failed}");
+    let expected = format!("resolved by owner, not by {REVIEWER_APP} or a code owner");
+    assert!(verdict.findings.iter().any(|found| found.message.contains(&expected)), "{verdict:?}");
+}
+
 // Goal: the observer and the judge read one head: a head with a symbolic link is no verdict,
 // and so are observations of a head whose files changed before the judge read it.
 #[test]
