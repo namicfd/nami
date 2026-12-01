@@ -1102,7 +1102,7 @@ mod tests {
         let head = Scratch::new("ratchet-ui-linked");
         head.write("lints/src/lib.rs", "\n");
         let link = |from: &std::path::Path, to: &str| {
-            std::os::unix::fs::symlink(from, head.root().join(to)).expect("a link")
+            std::os::unix::fs::symlink(from, head.root().join(to)).expect("a link");
         };
         link(&elsewhere.root().join("ui"), "lints/ui");
         let directory = cases(head.root(), "head").expect_err("lints/ui is a link");
@@ -1209,9 +1209,9 @@ mod tests {
         assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
         assert!(found[0].problem.contains("the head's library does not report"), "{found:?}");
         assert!(found[0].missing, "an expected error that the run lacks: {found:?}");
-        let unwritten = &found[1];
-        assert!(unwritten.problem.contains("which the head's .stderr does not expect"));
-        assert!(!unwritten.missing, "a diagnostic that no .stderr holds: {found:?}");
+        let not_written = &found[1];
+        assert!(not_written.problem.contains("which the head's .stderr does not expect"));
+        assert!(!not_written.missing, "a diagnostic that no .stderr holds: {found:?}");
         let reproduced = super::mismatches(&cases[1..], &all[..1], &all[..1], "head");
         assert_eq!(reproduced, Vec::new(), "a run that reproduces the `.stderr` has none");
     }
