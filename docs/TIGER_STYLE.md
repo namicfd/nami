@@ -13,13 +13,14 @@ behind them are in `docs/design/` (ADRs).
 
 **How rules are enforced.** Each rule ends with tags naming the mechanisms that enforce it.
 Tidy checks every tag (rule `doc-tag`): a tag must name a rule or a lint that exists and is
-switched on, so a tag can claim only what the tooling does today. `docs/RULES.md` lists what is
-behind the tags.
+switched on, so a tag can claim only what the tooling does today. `cargo xtask rules` prints what
+is behind the tags.
 
 A rule here states the rule, its reason and its tags, with an example where one helps. What a
-mechanism sees and misses, its exemptions and its known gaps, is in `docs/RULES.md`, generated
-from each rule's registry row and each lint's doc comment. Tightening a check then leaves this
-file alone. Tidy rejects rule prose that names a checking tool (rule `doc-tool-name`).
+mechanism sees and misses, its exemptions and its known gaps, is in what `cargo xtask rules`
+prints, generated from each rule's registry row and each lint's doc comment. Tightening a check
+then leaves this file alone. Tidy rejects rule prose that names a checking tool (rule
+`doc-tool-name`).
 
 | Tag | Mechanism |
 |---|---|

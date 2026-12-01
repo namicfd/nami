@@ -1910,9 +1910,10 @@ struct Canonical {
 }
 
 /// The full ratchet as CI runs it, with the real tools. The base is a copy of this checkout,
-/// and the head a copy with the canonical `diff` applied and `docs/RULES.md` written by the
-/// head's xtask. The pull request's run observes with mutation testing and the null mutant
-/// and judges. The merge group's run then observes the queued merge without them, as
+/// and the head a copy with the canonical `diff` applied; no rules document is written, since
+/// none is committed (ADR-20261201-1517). The pull request's run observes with mutation
+/// testing and the null mutant and judges. The merge group's run then observes the queued
+/// merge without them, as
 /// `guardrails.yml` does, and judges with the pull request's observation carried over; its
 /// base has moved on outside the rule paths (review of #55, thread 7).
 fn run_canonical(diff: &canonical::Diff) -> Canonical {
@@ -1924,13 +1925,6 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     };
     let (base, head) = (copy("base"), copy("head"));
     apply(&head, diff);
-    let rules = Command::new("cargo")
-        .args(["run", "--locked", "--quiet", "--package", "xtask", "--", "rules", "--write"])
-        .current_dir(&head)
-        .env("CARGO_TARGET_DIR", place.path("rules-target"))
-        .status()
-        .expect("cargo runs");
-    assert!(rules.success(), "the head's xtask writes docs/RULES.md");
     let tools = real_tools(place.path("work-pr"), true, None);
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
@@ -1945,8 +1939,6 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
         write(tree, "docs/queued-meanwhile.md", "Another PR merged ahead in the queue.\n");
     }
     apply(&queue_head, diff);
-    let listed = fs::read_to_string(head.join("docs/RULES.md")).expect("the head's rule list");
-    write(&queue_head, "docs/RULES.md", &listed);
     // The clock is no input of a test (ADR-0005); whoever measures the queue's cost timestamps
     // these two lines of the output.
     println!("canonical {}: the merge group starts", diff.name);

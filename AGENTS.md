@@ -13,7 +13,9 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   float sums) and the tests in the `release-checked` profile. This is what CI runs.
 - `just fmt`: format everything.
 - `cargo nextest run -p <crate> <filter>`: run some tests while iterating.
-- `cargo xtask tidy`: style rules that clippy cannot express. `docs/RULES.md` lists them.
+- `cargo xtask tidy`: style rules that clippy cannot express. `cargo xtask rules` prints them,
+  with the dylint lints and the planned mechanisms. `cargo xtask adr index` prints the ADR index.
+  Neither is committed (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
 - `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
 - `cargo xtask ratchet --base . --head <your tree> --no-review`: run inside a checkout of `main` to
@@ -35,8 +37,11 @@ The toolchain is pinned in `rust-toolchain.toml`. Always pass `--locked`.
 
 Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0019):
 
-- **At session start,** `$HOME/.cargo/bin` is put on `PATH`, and `cargo xtask doctor` reports any
-  tool whose version is wrong.
+- **At session start,** `$HOME/.cargo/bin` is put on `PATH`, the session's ID is exported as
+  `NAMI_SESSION_ID`, and `cargo xtask doctor` reports any tool whose version is wrong. A claim
+  records the ID, and under Claude Code refuses without it. Never make an ID up: ask the human
+  for a new session, and say so if that session's start reports that the hook could not
+  export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
@@ -59,7 +64,6 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `docs/decisions/` | Technical ADRs: numerics, data layout, architecture and interfaces, decided within the rules. |
 | `docs/operations/` | Runbooks: how GitHub and the `nami-agent` bot are set up, and how to set them up again. |
 | `docs/TIGER_STYLE.md` | The full style guide. Each rule ends with a tag that names its check; tidy verifies the tags. |
-| `docs/RULES.md` | Generated: every tidy rule and dylint lint, and the mechanisms that are planned but not built. |
 | `docs/playbooks/` | Steps for recurring jobs, such as adding a guardrail. |
 | `docs/exec-plans/` | Plans and `tasks.json` task lists (ADR-0011). |
 | `docs/research/` | Background research. |
@@ -184,7 +188,8 @@ The protected paths are:
   `.cargo/` and `.config/`.
 - **Tooling and automation:** `xtask/`, `lints/`, `justfile`, `.github/` and `.claude/`, except
   the rule paths (ADR-0022): the files that define what a tidy rule or a dylint lint reports, their
-  fixtures and UI cases, and `docs/RULES.md`. A PR that changes only rule paths is either:
+  fixtures and UI cases, and `docs/RULES.md`, which is no longer committed (`rules-doc` keeps it
+  out, ADR-20261201-1517). A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
     fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,
@@ -208,7 +213,7 @@ The protected paths are:
   A PR that also touches a path outside the rule paths waits for the owner as before. Until
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
-  `docs/RULES.md` lists it.
+  `cargo xtask rules` lists it.
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.

@@ -75,6 +75,7 @@ pub fn check(path: &Path, text: &str, scope: Scope) -> Report {
         violations: Vec::new(),
     };
     visitor.visit_file(&file);
+    visitor.violations.extend(async_closures(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     Report { violations: visitor.violations }
@@ -1072,6 +1073,38 @@ fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
     panic!("an operand is wrapped in more than {FLOAT_WRAPPERS_MAX} operators or parentheses");
 }
 
+/// Reports every `async` closure in `file`, test code included, at the path of the file that
+/// `visitor` checks (#163). `syn` does not parse macro arguments, so one written inside a
+/// macro call is not seen.
+fn async_closures(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let mut finder = AsyncClosureFinder { lines: Vec::new() };
+    finder.visit_file(file);
+    let message = "async closures are banned; write a plain closure that runs to completion \
+                   (TIGER_STYLE.md, Control flow)";
+    let mut violations = Vec::new();
+    for line in &finder.lines {
+        assert!(*line > 0, "a closure's `async` keyword lies on a line of the file");
+        violations.push(Violation::new(path, *line, "async-closure", message));
+    }
+    assert!(finder.lines.is_sorted(), "syn visits the closures in source order");
+    violations
+}
+
+/// Collects the line of each `async` closure's `async` keyword.
+struct AsyncClosureFinder {
+    lines: Vec<u32>,
+}
+
+impl<'ast> Visit<'ast> for AsyncClosureFinder {
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        if let Some(asyncness) = &node.asyncness {
+            self.lines.push(line_of(asyncness.span));
+        }
+        visit::visit_expr_closure(self, node);
+    }
+}
+
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
 }
@@ -1581,5 +1614,28 @@ mod tests {
         assert_eq!(rules_at("crates/solver/tests/eq.rs", literal), NONE);
         assert_eq!(rules_at("xtask/src/example.rs", literal), NONE);
         assert_eq!(rules_at("crates/kernels/src/example.rs", literal), ["float-eq-in-eq-fn"]);
+    }
+
+    // Goal: an `async` closure is rejected everywhere, test code included, however it captures
+    // and wherever it is nested; a plain closure and a `move` closure are not (#163).
+    #[test]
+    fn async_closures_are_reported() {
+        let fires = [
+            "fn a() { let _f = async || {}; }",
+            "fn a() { let _f = async move |x: u32| x; }",
+            "fn a() { let _f = |x: u32| async move || x; }",
+            "const F: () = { let _f = async || (); };",
+            "#[cfg(test)]\nmod tests { fn a() { let _f = async || {}; } }",
+        ];
+        for text in fires {
+            assert_eq!(rules(text, Scope::Tooling), ["async-closure"], "{text}");
+            assert_eq!(rules_in_crate(text), ["async-closure"], "{text}");
+        }
+        let both = "fn a() { let _f = async || async {}; }";
+        assert_eq!(rules(both, Scope::Tooling), ["async", "async-closure"]);
+        assert_eq!(
+            rules("fn a() { let _f = || {}; let _g = move |x: u32| x; }", Scope::Tooling),
+            NONE
+        );
     }
 }

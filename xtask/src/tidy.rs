@@ -309,10 +309,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
     violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
     violations.extend(crate::task::plan::check(root)?);
     violations.extend(crate::adr::check(root)?);
+    violations.extend(rules_doc::check(root)?);
     if !is_foreign {
-        violations.extend(rules_doc::check(root)?);
         violations.extend(rules_doc::check_planned_tasks(root)?);
-        violations.extend(crate::adr::index::check(root)?);
     }
     assert!(
         !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
@@ -354,7 +353,7 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
             report.violations = manifest::check_workspace_manifest(relative, text);
         }
         FileKind::Adr => {
-            report.violations = docs::check_adr(relative, text, &docs::adr_index(root, relative)?);
+            report.violations = docs::check_adr(relative, text);
             let names = docs::adr_file_names(root)?;
             report.violations.extend(docs::check_adr_number(relative, text, &names));
         }
@@ -475,7 +474,7 @@ mod tests {
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
         // A technical ADR that passes the per-file rules but amends a policy ADR and has a
-        // status that no ADR on `main` has, and a stale technical index that lists it.
+        // status that no ADR on `main` has, and a committed technical index that lists it.
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
         let technical = format!(
@@ -483,6 +482,7 @@ mod tests {
         );
         scratch.write("docs/decisions/0035-y.md", &technical);
         scratch.write("docs/decisions/README.md", "| [0035](0035-y.md) |\n");
+        scratch.write("docs/RULES.md", "A committed copy of the rules document.\n");
         // Built at run time, so that this file cites no missing ADR itself.
         scratch.write("docs/notes.md", &format!("See ADR-{}.\n", "0044"));
         scratch.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
@@ -556,10 +556,9 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
-                .chain(["adr-kind", "adr-in-force", "adr-index-doc"])
-                .chain(["adr-index", "adr-number"])
+                .chain(["adr-kind", "adr-in-force", "adr-index-doc", "adr-number"])
                 .chain(["adr-section"; 6])
-                .chain(["adr-summary", "adr-in-force", "adr-index-doc", "adr-id"])
+                .chain(["adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
                 .chain(["adr-reference", "expect-budget"])
@@ -591,9 +590,7 @@ mod tests {
     }
 
     /// A tree on which every rule passes: one planned task per planned mechanism, a style guide
-    /// with a valid tag, the generated rules document, and a budget of zero suppressions. It
-    /// holds a short ADR for each of the repository's, because the rules document cites them,
-    /// and their generated index.
+    /// with a valid tag, an ADR with a `README.md` of prose, and a budget of zero suppressions.
     fn clean_workspace(name: &str) -> Scratch {
         let scratch = Scratch::new(name);
         scratch.write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
@@ -601,16 +598,9 @@ mod tests {
         scratch.write("xtask/expect-budget.txt", "0\n");
         let adr_sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                             ## Alternatives considered\n## Evidence\n";
-        for entry in crate::adr::index::entries(&crate::workspace_root()).unwrap() {
-            let text =
-                format!("# ADR-{}: A decision\n\n- Summary: A rule.\n\n{adr_sections}", entry.id);
-            scratch.write(&entry.path().to_string_lossy(), &text);
-        }
-        let entries = crate::adr::index::entries(scratch.root()).unwrap();
-        for kind in crate::adr::Kind::ALL {
-            let index = crate::adr::index::render(&entries, kind);
-            scratch.write(&kind.index().to_string_lossy(), &index);
-        }
+        let adr = format!("# ADR-0000: A decision\n\n- Summary: A rule.\n\n{adr_sections}");
+        scratch.write("docs/design/0000-a-decision.md", &adr);
+        scratch.write("docs/design/README.md", "# Policy\n\nRun `cargo xtask adr index`.\n");
         scratch.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[review]`\n");
         let tasks: Vec<String> = registry::PLANNED
             .iter()
@@ -623,7 +613,6 @@ mod tests {
             "docs/exec-plans/active/all/tasks.json",
             &format!("{{\"tasks\": [{}]}}\n", tasks.join(", ")),
         );
-        scratch.write(rules_doc::RULES_DOC, &rules_doc::render(scratch.root()).unwrap());
         scratch
     }
 
@@ -632,20 +621,14 @@ mod tests {
     }
 
     // Goal: a foreign gate skips exactly the rules that are bound to the registry. A tree with a
-    // stale `docs/RULES.md` and ADR index, a tag for a rule that this binary does not know and
-    // no tasks fails those four rules on its own, and passes when it is judged against a policy
-    // directory.
+    // tag for a rule that this binary does not know and no tasks fails those two rules on its
+    // own, and passes when it is judged against a policy directory.
     #[test]
     fn foreign_gate_skips_the_registry_bound_rules() {
         let tree = clean_workspace("foreign-tree");
         let policy = Scratch::new("foreign-policy");
         policy.write("xtask/expect-budget.txt", "0\n");
         assert_eq!(check(tree.root()).unwrap(), Vec::new(), "the tree starts clean");
-        tree.write(rules_doc::RULES_DOC, "# Rules of another revision\n");
-        let path = crate::adr::Kind::Policy.index();
-        let index = std::fs::read_to_string(tree.root().join(&path)).unwrap();
-        let stale = index.replace("| A rule. |", "| Another rule. |");
-        tree.write(&path.to_string_lossy(), &stale);
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy:rule-of-the-future]`\n");
         tree.write("docs/exec-plans/active/all/tasks.json", "{\"tasks\": []}\n");
         let own = check(tree.root()).unwrap();
@@ -654,8 +637,9 @@ mod tests {
         assert_eq!(foreign, Vec::new(), "a foreign gate does not judge another registry");
     }
 
-    // Goal: a foreign gate still runs every other rule, and reads the `#[expect]` budget from the
-    // policy directory, not from the tree it judges.
+    // Goal: a foreign gate still runs every other rule, the guards against a committed rules
+    // document or ADR index included, and reads the `#[expect]` budget from the policy
+    // directory, not from the tree it judges.
     #[test]
     fn foreign_gate_runs_the_other_rules_with_the_policy_budget() {
         let tree = clean_workspace("policy-tree");
@@ -673,14 +657,17 @@ mod tests {
         tree.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
         tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
+        tree.write(rules_doc::RULES_DOC, "# Rules of another revision\n");
+        tree.write("docs/design/README.md", "| ADR | Title |\n");
         let broken = check_with_policy(tree.root(), policy.root()).unwrap();
         let expected = [
             "adr-in-force",
-            "adr-index",
+            "adr-index-doc",
             "adr-number",
             "adr-section",
             "adr-summary",
             "doc-tool-name",
+            "rules-doc",
             "runtime-dependency",
             "unbounded-loop",
         ];
@@ -699,7 +686,7 @@ mod tests {
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n").len(), 1);
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\ndemo = \"1\"\n").len(), 0);
         assert_eq!(rules("crates/demo/src/lib.rs", "fn a() { loop {} }"), ["unbounded-loop"]);
-        assert_eq!(rules("docs/design/0001-x.md", "- Status: Accepted\n").len(), 8);
+        assert_eq!(rules("docs/design/0001-x.md", "- Status: Accepted\n").len(), 7);
         assert_eq!(rules("crates/demo/src/a.snap.new", ""), ["snapshot-draft"]);
         assert_eq!(
             rules("Cargo.toml", "[workspace.dependencies.libm]\npackage = \"a\"\n").len(),

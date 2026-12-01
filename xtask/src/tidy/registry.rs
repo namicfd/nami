@@ -16,7 +16,7 @@
 //! entry has a task, so the backlog is visible and cannot be forgotten.
 //!
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
-//! checks the rows. `docs/RULES.md` is generated from them (`cargo xtask rules --write`).
+//! checks the rows. `cargo xtask rules` prints the rules document from them.
 
 use std::path::Path;
 
@@ -42,7 +42,7 @@ pub struct Rule {
     /// One line that says what the rule requires.
     pub summary: &'static str,
     /// What the rule sees and what it misses: its exact reach, its exemptions and its known
-    /// gaps, or empty if the summary says it all. This text lives here and in `docs/RULES.md`,
+    /// gaps, or empty if the summary says it all. This text lives here and in the rules document,
     /// not in `docs/TIGER_STYLE.md`, which states only the rule, its reason and its tag, so that
     /// tightening a rule changes only the rule paths (ADR-0022; issue #53).
     pub detail: &'static str,
@@ -78,20 +78,14 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-20261129-1613",
     },
     Rule {
-        id: "adr-index",
-        kind: RuleKind::Source,
-        summary: "Every ADR is listed in the `README.md` of its directory.",
-        detail: "",
-        reference: "ADR-0000",
-    },
-    Rule {
         id: "adr-index-doc",
         kind: RuleKind::Workspace,
-        summary: "`docs/design/README.md` and `docs/decisions/README.md` are what `cargo xtask \
-                  adr index --write` generates from the ADRs.",
-        detail: "Skipped by a foreign gate, like `rules-doc`: another revision's generator \
-                 writes another index.",
-        reference: "ADR-20261128-1856",
+        summary: "`docs/design/README.md` and `docs/decisions/README.md` hold no table: the ADR \
+                  index is not committed, and `cargo xtask adr index` prints it.",
+        detail: "Reports the first line of each that starts with a pipe, indented or not, or \
+                 that is a delimiter row, as a table without outer pipes has. A list of ADRs \
+                 written as anything but a table is not seen.",
+        reference: "ADR-20261201-1517",
     },
     Rule {
         id: "adr-kind",
@@ -161,6 +155,16 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "No `async` functions or blocks: functions run to completion.",
         detail: "",
+        reference: "TIGER_STYLE.md, Control flow",
+    },
+    Rule {
+        id: "async-closure",
+        kind: RuleKind::Source,
+        summary: "No `async` closures: functions run to completion.",
+        detail: "The `async` rule's closure half: it reports every closure marked `async`, \
+                 `move` or not, in test code too. Separate from `async` so that adding it \
+                 changed no existing rule code (ADR-0022). Like `async`, it does not see code \
+                 inside a macro call, whose arguments `syn` does not parse.",
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
@@ -317,9 +321,11 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "rules-doc",
         kind: RuleKind::Workspace,
-        summary: "`docs/RULES.md` matches what `cargo xtask rules` generates from the registry.",
-        detail: "",
-        reference: "ADR-0018",
+        summary: "Nothing is committed at `docs/RULES.md`: `cargo xtask rules` prints the rules \
+                  document.",
+        detail: "Sees a file, a directory or a link at that path. A copy committed under \
+                 another name is not seen.",
+        reference: "ADR-20261201-1517",
     },
     Rule {
         id: "runtime-dependency",
@@ -588,12 +594,10 @@ pub const PLANNED: &[Planned] = &[
     ),
 ];
 
-/// The tidy rules that compare the tree's documents with this binary's own registry, or with
-/// what this binary generates. A tree from another revision, whose registry or generator
-/// differs, fails them by construction, so they are skipped when tidy judges such a tree
-/// (`cargo xtask tidy --root <dir> --policy <dir>`).
-pub const REGISTRY_BOUND_RULES: [&str; 4] =
-    ["adr-index-doc", "doc-tag", "planned-task", "rules-doc"];
+/// The tidy rules that compare the tree's documents with this binary's own registry. A tree
+/// from another revision, whose registry differs, fails them by construction, so they are
+/// skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
+pub const REGISTRY_BOUND_RULES: [&str; 2] = ["doc-tag", "planned-task"];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]

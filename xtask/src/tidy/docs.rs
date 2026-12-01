@@ -1,7 +1,7 @@
 //! Rules about documents: the ADRs (ADR-0000).
 
+use std::io;
 use std::path::Path;
-use std::{fs, io};
 
 use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
@@ -28,32 +28,13 @@ const ADR_STATUSES: [&str; 4] = [
     "- Status: Deprecated",
 ];
 
-/// The index of the ADR at `relative`, in its own directory, which it must be listed in. A
-/// missing index is empty, so that the rule `adr-index` says how to write it.
-///
-/// # Errors
-///
-/// When the index exists but cannot be read.
-pub fn adr_index(root: &Path, relative: &Path) -> io::Result<String> {
-    let directory = relative.parent().expect("an ADR is inside an ADR directory");
-    assert!(super::is_adr_directory(directory), "adr_index is called on ADR files only");
-    match fs::read_to_string(root.join(directory).join("README.md")) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-        read => read,
-    }
-}
-
-/// Checks one ADR: it is indexed, any status line it has is well formed, and it has every
-/// section (ADR-0000, ADR-20261129-1613).
-pub fn check_adr(relative: &Path, text: &str, index: &str) -> Vec<Violation> {
+/// Checks one ADR: any status line it has is well formed, and it has every section (ADR-0000,
+/// ADR-20261129-1613). Whether it is indexed is no longer checked: the index is printed from
+/// the ADR files, so it lists every one (ADR-20261201-1517).
+pub fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
     let mut violations = Vec::new();
-    if !index.contains(&format!("({name})")) {
-        let message = "ADR is missing from the README.md of its directory; run `cargo xtask adr \
-                       index --write`, which generates the index (ADR-0000, ADR-20261128-1856)";
-        violations.push(Violation::new(relative, 0, "adr-index", message));
-    }
     let is_malformed = |line: &&str| {
         line.starts_with("- Status:") && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
     };
@@ -108,8 +89,7 @@ pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Ve
     for other in adr_paths.iter().filter(is_same) {
         let message = format!(
             "ADR ID {id} is also used by `{other}`; move the newer ADR to a free UTC minute: \
-             rename its file, change its title and every reference, then run `cargo xtask adr \
-             index --write` (ADR-20261128-1856)"
+             rename its file, and change its title and every reference (ADR-20261128-1856)"
         );
         violations.push(Violation::new(relative, 0, "adr-number", message));
     }
@@ -216,35 +196,21 @@ mod tests {
         assert_eq!(own, Vec::new(), "no ADR in this repository shares number 0000");
     }
 
-    // Goal: an ADR's index is the README.md of its own directory; a missing one reads as empty,
-    // so that `adr-index` says how to write it, and one that cannot be read is an error.
-    #[test]
-    fn adr_index_is_read_from_the_adr_directory() {
-        let scratch = crate::tidy::scratch::Scratch::new("adr-index-read");
-        scratch.write("docs/design/README.md", "policy\n");
-        let read = |path: &str| super::adr_index(scratch.root(), Path::new(path));
-        assert_eq!(read("docs/design/0001-x.md").unwrap(), "policy\n");
-        assert_eq!(read("docs/decisions/0035-x.md").unwrap(), "", "a missing index is empty");
-        std::fs::create_dir_all(scratch.root().join("docs/decisions/README.md")).unwrap();
-        assert!(read("docs/decisions/0035-x.md").is_err(), "an unreadable index is an error");
-    }
-
-    // Goal: an ADR must be indexed and have every section, and a status line, which it needs
-    // no longer, must be well formed.
+    // Goal: an ADR must have every section, and a status line, which it needs no longer, must
+    // be well formed. No index is read (ADR-20261201-1517).
     #[test]
     fn adr_rules_fire() {
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
         let good = format!("# ADR-0001: x\n\n- Date: 2026-11-29\n\n{sections}");
-        let index = "| [0001](0001-x.md) |";
         let path = Path::new("docs/design/0001-x.md");
-        assert_eq!(rules(&check_adr(path, &good, index)), Vec::<&str>::new());
+        assert_eq!(rules(&check_adr(path, &good)), Vec::<&str>::new());
         let superseded = good.replace("- Date:", "- Status: Superseded by ADR-0002\n- Date:");
-        assert_eq!(rules(&check_adr(path, &superseded, index)), Vec::<&str>::new());
+        assert_eq!(rules(&check_adr(path, &superseded)), Vec::<&str>::new());
         let bad = "# ADR-0002: y\n\n- Status: Maybe\n## Context\n";
-        let violations = check_adr(Path::new("docs/design/0002-y.md"), bad, index);
-        assert_eq!(rules(&violations)[..2], ["adr-index", "adr-status"]);
-        assert_eq!(violations.len(), 7, "index, status and five missing sections");
+        let violations = check_adr(Path::new("docs/design/0002-y.md"), bad);
+        assert_eq!(rules(&violations)[..1], ["adr-status"]);
+        assert_eq!(violations.len(), 6, "status and five missing sections");
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.
