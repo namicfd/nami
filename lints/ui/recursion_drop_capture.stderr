@@ -1,0 +1,16 @@
+error: `<Stub as std::ops::Drop>::drop` is recursive: <Stub as std::ops::Drop>::drop -> stub -> <Stub as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_capture.rs:12:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `stub` is recursive: stub -> <Stub as std::ops::Drop>::drop -> stub. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_capture.rs:19:1
+   |
+LL | fn stub(n: u32) -> impl Fn() -> u32 {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+
