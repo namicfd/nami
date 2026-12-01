@@ -126,15 +126,14 @@ pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
 /// What is wrong with `line`, the status line at `position` among `entry`'s, if anything.
 fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'static str> {
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
-    const SUCCESSOR: [&str; 2] = ["superseded", "by"];
+    const SUCCESSOR: &str = "superseded";
     let status = super::index::status_value(line).expect("each status line has a value");
-    let mut words = status
+    // A successor in any wording is one, so that no message tells its author to drop it.
+    let first_word = status
         .split_whitespace()
-        .map(|word| word.trim_matches(['*', '_']))
-        .filter(|word| !word.is_empty());
-    let is_successor = SUCCESSOR
-        .iter()
-        .all(|expected| words.next().is_some_and(|word| word.eq_ignore_ascii_case(expected)));
+        .map(|word| word.trim_matches(['*', '_', '`', ':', ',']))
+        .find(|word| !word.is_empty());
+    let is_successor = first_word.is_some_and(|word| word.eq_ignore_ascii_case(SUCCESSOR));
     let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
     let in_header = line
         .strip_prefix("- Status: ")
@@ -146,8 +145,8 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
         "an ADR has one status line at most. Delete this one"
     } else if !line.starts_with(SUPERSEDED) {
         "this rule asks for the one form `- Status: Superseded by ADR-<id>`, which `adr-kind` and \
-         the index read: a dash at the start of the line, this case, without emphasis. Rewrite \
-         the line in that form"
+         the index read: a dash and one space at the start of the line, this case, wording and \
+         spacing, without emphasis. Rewrite the line in that form"
     } else if !in_header {
         "a status line below the header is not read by `adr-kind` or the index. Move it into \
          the header"
@@ -408,15 +407,21 @@ mod tests {
             adr(9, "- **Status:** Superseded  by ADR-0035"),
             adr(10, "- Status: **Superseded** by ADR-0035"),
             adr(11, "- **Status:** **Superseded by ADR-0035**"),
+            adr(12, "- Status: Superseded by: ADR-0035"),
+            adr(13, "- Status: `Superseded by ADR-0035`"),
+            adr(14, "- Status:Superseded by ADR-0035"),
+            adr(15, "- Status: Superseded"),
         ];
         let violations = check_in_force(&entries);
         let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
-        assert_eq!(lines, [3; 11], "one violation for each ADR, at its status line");
+        assert_eq!(lines, [3; 15], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
         for rewritten in &violations[4..] {
-            assert!(rewritten.message.contains("asks for the one form"), "{rewritten}");
+            let message = &rewritten.message;
+            assert!(message.contains("asks for the one form"), "{rewritten}");
+            assert!(message.contains("Rewrite the line in that form"), "{rewritten}");
         }
     }
 
