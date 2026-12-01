@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 anyhow = "1"
 gpui = { git = "https://github.com/zed-industries/zed", rev = "e09d1f018fca98faff8e8eb3c8beddf9d29e2231", default-features = false, features = ["test-support"] }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "e09d1f018fca98faff8e8eb3c8beddf9d29e2231", default-features = false, features = ["test-support", "font-kit"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "e09d1f018fca98faff8e8eb3c8beddf9d29e2231", default-features = false, features = ["test-support", "font-kit", "runtime_shaders"] }
 image = { version = "0.25.1", default-features = false, features = ["png"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
