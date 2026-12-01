@@ -484,6 +484,13 @@ finite-volume codes, and especially in agent-written ones.
   formulas in backticks (`doc_markdown`). `[rustc:missing_docs]` `[clippy:pedantic]`
 - **Comments are sentences,** with a capital letter and a full stop, or a colon if something follows.
   End-of-line comments can be phrases. `[review]`
+- **Comments describe the code as it is, not how it got there.** A review round, an issue or pull
+  request number, or an earlier version ("used to", "no longer") goes in the commit message, where
+  `git blame` finds it. A reason that outlives the change cites an ADR, and open work is a task.
+  Agents act on what comments say: a reference to a closed issue sends them after work that is
+  done. `[review]`
+- **A comment is part of the change.** Whoever changes code makes the comments and doc comments on
+  it true again. A wrong comment is a bug: it misleads more than a missing one. `[review]`
 - **Commit messages are descriptive and say why.** A PR description is not stored in git and does
   not show in `git blame`, so it is no substitute for a commit message. `[review]`
 
