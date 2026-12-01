@@ -369,7 +369,9 @@ mod tests {
     fn the_repository_document_renders() {
         let root = crate::workspace_root();
         let text = render(&root).unwrap();
-        for lint in crate::tidy::lints::declared(&root).unwrap() {
+        let lints = crate::tidy::lints::declared(&root).unwrap();
+        assert!(!lints.is_empty(), "the repository declares dylint lints");
+        for lint in lints {
             assert!(text.contains(&format!("| `{}` |", lint.name)), "lint `{}`", lint.name);
         }
         assert_eq!(check(&root).unwrap(), Vec::new(), "the repository commits no copy");

@@ -279,6 +279,9 @@ mod tests {
         assert_eq!(code(&["index", "--write"]), failure, "`--write` is refused");
         assert_eq!(fs::read_to_string(root.join(Kind::Policy.readme())).unwrap(), readme);
         assert_ne!(code(&["index"]), failure, "printing succeeds");
+        let printed = super::print_index(&root).unwrap();
+        let row = "| [0000](0000-architecture-decision-records.md) |";
+        assert!(printed.contains(row), "the printed index lists the ADRs: {printed}");
     }
 
     // Goal: the template has the six sections and the header that the per-file ADR rules ask
