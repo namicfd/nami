@@ -13,21 +13,21 @@
 # shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
 # cannot be read) turns this advisory workflow red too. What keeps it from failing when nothing
 # is wrong:
-# - each mutant's limit follows the runner. The time of xtask's suite varies with the runner by
-#   a factor of two, so a fixed limit near it turns a missed mutant on a slow runner into a
-#   timed-out one. Each mutant may take twice the baseline's test time on the same runner
-#   (`--timeout-multiplier 2`; cargo-mutants 27.1.0 takes the larger of that and
+# - each mutant's limit follows the runner (ADR-20261201-2343). The time of xtask's suite varies
+#   with the runner by a factor of two, so a fixed limit near it turns a missed mutant on a slow
+#   runner into a timed-out one. Each mutant may take twice the baseline's test time on the same
+#   runner (`--timeout-multiplier 2`; cargo-mutants 27.1.0 takes the larger of that and
 #   `--minimum-test-timeout`, 20 seconds by default). A missed mutant runs the suite once, about
-#   as long as the baseline, so it is reported as missed. A mutant that hangs a test is stopped
-#   by whichever comes first: this limit, which reports it as timed out and fails the shard, or
+#   as long as the baseline, so it is reported as missed, unless it slows the suite to more than
+#   twice the baseline, which reports it as timed out. A mutant that hangs a test is stopped by
+#   whichever comes first: this limit, which reports it as timed out and fails the shard, or
 #   nextest's `terminate-after` (`.config/nextest.toml`), which fails the test, so that the
 #   mutant counts as caught. The baseline has no limit of its own (`--timeout` would limit it
 #   too), only the step's.
-# - the suite's time: xtask's ratchet tests spend most of it in `syn` and the other dependencies,
-#   which a debug build leaves unoptimised. The shards build the dependencies at `opt-level = 2`
-#   (`--cargo-arg`, for both the build and the test run), which about halves the suite's time
-#   and runs every test as before. Only the workspace's own crates are rebuilt for each mutant,
-#   and they keep the debug build, with its checks.
+# - the suite's time: the shards build the dependencies, `syn` among them, at `opt-level = 2`
+#   (`--cargo-arg`, for both the build and the test run). That about halves the time of xtask's
+#   suite, and every test runs. Only the workspace's own crates are rebuilt for each mutant, and
+#   they keep the debug build, with its checks.
 # - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, more
 #   than one job's budget. `shards` counts the mutants and splits them into slices of at most
 #   `PER_SHARD`, each tested by its own job, which may take 17 minutes.
@@ -59,8 +59,7 @@ jobs:
       # Mutants per shard: 30 caught ones at 15 to 20 seconds each and a baseline of up to three
       # minutes leave about four to six of the step's 17 minutes. A missed mutant runs the whole
       # suite and a timed-out one twice that, so a shard with more than a few of them may run
-      # out of time, which fails it as they would. These are upper bounds, from suites built
-      # without optimised dependencies.
+      # out of time, which fails it as they would. The times are upper bounds.
       PER_SHARD: 30
       # At most this many shards, so that one PR does not hold every runner. A larger diff gets
       # fuller shards, which may run out of their budget and say so.
