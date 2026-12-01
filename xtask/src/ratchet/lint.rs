@@ -672,10 +672,11 @@ fn head_cases_step(
     verdict.ran(Check::LintCorpus);
     for (place, problem) in mismatches(&cases, &all, &lints, "head") {
         let message = format!(
-            "{problem}: the lint library's UI test and the ratchet, which compiles the cases \
-             in edition {UI_EDITION}, disagree on this case, and once it merges every PR below \
-             `lints/` would get no verdict (#187); make the case compile alike in both, or the \
-             UI test's flags in `lints/src/lib.rs` match the ratchet's"
+            "{problem}. Once merged, this would give every PR below `lints/` no verdict \
+             (#187). Either the `.stderr` is stale, and the UI test fails too: bless it again; \
+             or the UI test and the ratchet, which compiles the cases in edition \
+             {UI_EDITION}, compile this case differently: make it compile alike in both, or \
+             make the UI test's flags in `lints/src/lib.rs` match the ratchet's"
         );
         verdict.record(Finding::new(&place, Check::LintCorpus, message));
     }
