@@ -62,8 +62,8 @@ exec "$NAMI_TEST_XTASK" "$@"
 /// A stand-in for `rustfmt`: it records where it runs, the toolchain overrides it inherits and
 /// its arguments, and "formats" stdin by putting a line in front that names the toolchain it ran
 /// with, chosen as rustup chooses: a `+<toolchain>` first argument, else the inherited override,
-/// else the one the checkout pins. While `rustfmt-fails` exists, it fails like rustup without
-/// that toolchain, unless an override is inherited.
+/// else the one the checkout pins. If `rustfmt-fails` exists, it removes it and fails once, like
+/// a run that did not finish.
 const FAKE_RUSTFMT: &str = r#"#!/bin/sh
 mkdir -p target
 echo "$PWD|$RUSTUP_TOOLCHAIN|$RUSTUP_TOOLCHAIN_SOURCE|$*" >> target/rustfmt-calls
@@ -71,8 +71,9 @@ case "$1" in
     +*) toolchain="${1#+}" ;;
     *) toolchain="${RUSTUP_TOOLCHAIN:-the pinned toolchain}" ;;
 esac
-if [ -e rustfmt-fails ] && [ -z "$RUSTUP_TOOLCHAIN" ]; then
-    echo "error: toolchain '$toolchain' is not installed" >&2
+if [ -e rustfmt-fails ]; then
+    rm rustfmt-fails
+    echo "error: rustfmt with $toolchain did not finish" >&2
     exit 1
 fi
 echo "// formatted by $toolchain"
@@ -737,8 +738,7 @@ fn a_nami_looking_directory_inside_the_project_is_not_a_worktree() {
 // worktree pins in `lints/rust-toolchain.toml`, with this process's toolchain override removed;
 // if that bounded run cannot run, an unbounded one with this process's environment formats the
 // file and says so, with the same nightly. Method: a fake `rustfmt` that puts a line in front
-// naming the toolchain it ran with, and fails while `rustfmt-fails` exists unless an override is
-// inherited.
+// naming the toolchain it ran with, and fails once when `rustfmt-fails` exists.
 #[test]
 fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let scratch = Scratch::new("edit-rustfmt");

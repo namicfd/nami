@@ -310,7 +310,8 @@ impl Code {
                 let lines = (line_of(item.span().start().line), line_of(item.span().end().line));
                 class.declarations.entry(self.path.clone()).or_default().push(lines);
             } else {
-                // A new item without a problem that declares nothing: nothing to record.
+                // A new item with code a mutant could change, such as a function or an `impl`:
+                // mutation testing covers it, so its lines are not recorded as a declaration.
             }
         }
         let Some(base) = &self.base else {
@@ -370,7 +371,8 @@ impl NewNames {
         } else if let Some(name) = type_name(item) {
             let _new = self.types.insert(at(name));
         } else {
-            // Any other item defines no function, type or lint.
+            // Any other item, such as an `impl`, a type alias or a `use`, adds no name that a
+            // dispatch call or an `impl` may refer to.
         }
         let after = self.functions.len() + self.types.len() + self.lints.len();
         assert!(after <= before + 1, "an item defines at most one name");

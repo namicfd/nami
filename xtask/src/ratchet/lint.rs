@@ -214,7 +214,8 @@ pub fn parse_located(text: &str) -> Vec<Located> {
         {
             found.push(Located { level: current.to_owned(), path, line: line_number, column });
         } else {
-            // Any other line of a diagnostic, or a location with no diagnostic before it.
+            // Any other line of a diagnostic, a location with no diagnostic before it, or a
+            // location that does not parse.
         }
     }
     found

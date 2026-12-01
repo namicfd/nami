@@ -55,16 +55,25 @@ pub fn findings(root: &Path) -> Vec<String> {
     let channel = fs::read_to_string(root.join(LINTS_TOOLCHAIN_FILE))
         .ok()
         .and_then(|toolchain_file| toolchain_channel(&toolchain_file));
-    let toolchains = command_output(root, &["rustup", "toolchain", "list"]);
-    let toolchain = toolchain_finding(channel.as_deref(), toolchains.as_deref());
-    // A missing toolchain is one finding, whose command installs its rustfmt too.
+    findings.extend(nightly_findings(channel.as_deref(), &|command| command_output(root, command)));
+    findings
+}
+
+/// The findings for the pinned nightly `channel` and its rustfmt. `run` gives the stdout of a
+/// rustup command, or `None` if it cannot run or fails. A missing toolchain is one finding,
+/// whose command installs its rustfmt too.
+fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<String>) -> Vec<String> {
+    let toolchains = run(&["rustup", "toolchain", "list"]);
+    let toolchain = toolchain_finding(channel, toolchains.as_deref());
+    let mut findings = Vec::new();
     if toolchain.is_none()
-        && let Some(channel) = channel.as_deref()
+        && let Some(channel) = channel
     {
         let list = ["rustup", "component", "list", "--installed", "--toolchain", channel];
-        findings.extend(rustfmt_finding(channel, command_output(root, &list).as_deref()));
+        findings.extend(rustfmt_finding(channel, run(&list).as_deref()));
     }
     findings.extend(toolchain);
+    assert!(findings.len() <= 1, "the nightly is missing, or its rustfmt is, or neither");
     findings
 }
 
@@ -463,6 +472,28 @@ mod tests {
         let unlisted = rustfmt_finding(channel, None).expect("an unchecked rustfmt is a finding");
         assert!(unlisted.contains("cannot run `rustup component list`"), "{unlisted}");
         assert!(unlisted.ends_with("--toolchain nightly-2026-08-20`"), "{unlisted}");
+
+        // The doctor asks rustup for the pinned nightly's components and reports what is
+        // missing: the rustfmt alone, or the whole toolchain, whose install brings rustfmt.
+        let rustup = |toolchains: &'static str, components: &'static str| {
+            move |command: &[&str]| match command {
+                ["rustup", "toolchain", "list"] => Some(toolchains.to_owned()),
+                ["rustup", "component", "list", "--installed", "--toolchain", asked] => {
+                    assert_eq!(*asked, channel, "the components of the pinned nightly");
+                    Some(components.to_owned())
+                }
+                _ => panic!("the doctor runs no other command: {command:?}"),
+            }
+        };
+        let installed = "nightly-2026-08-20-x86_64-unknown-linux-gnu\n";
+        let missing = super::nightly_findings(Some(channel), &rustup(installed, without));
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(missing[0].contains("rustup component add rustfmt"), "{missing:?}");
+        let complete = super::nightly_findings(Some(channel), &rustup(installed, with));
+        assert_eq!(complete, Vec::<String>::new(), "nothing to report");
+        let absent = super::nightly_findings(Some(channel), &rustup("stable-x\n", without));
+        assert_eq!(absent.len(), 1, "one finding for a missing toolchain: {absent:?}");
+        assert!(absent[0].contains("is not installed, lints/rust-toolchain.toml"), "{absent:?}");
     }
 
     // Goal: the doctor runs end to end on this workspace without panicking, and whatever it

@@ -90,8 +90,8 @@ shadow_unrelated = "warn"
 shadow_same = "warn"
 
 # One form for each choice, the other banned (ADR-0033, point 2): `1_u32`, not `1u32`; `a.rs`
-# beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; generic parameters, not
-# `impl Trait` arguments; doc paragraphs end in punctuation.
+# beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; in public functions, generic
+# parameters, not `impl Trait` arguments; doc paragraphs end in punctuation.
 unseparated_literal_suffix = "warn"
 mod_module_files = "warn"
 else_if_without_else = "warn"

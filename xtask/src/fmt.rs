@@ -146,8 +146,11 @@ pub fn runs(nightly: &str, mode: Mode, ui_cases: &[String]) -> Vec<Run> {
             directory: "lints",
         },
     ];
-    let picks_the_nightly = |run: &Run| run.arguments.first() == Some(&toolchain);
-    assert!(runs.iter().all(picks_the_nightly), "every run picks the nightly first");
+    let checks = usize::from(mode == Mode::Check);
+    let checks_as_asked = |run: &Run| {
+        run.arguments.iter().filter(|argument| *argument == "--check").count() == checks
+    };
+    assert!(runs.iter().all(checks_as_asked), "every run checks once in check mode, else never");
     runs
 }
 
