@@ -214,7 +214,7 @@ impl Scratch {
         format!("{}:{path}", self.directory.join("bin").display())
     }
 
-    /// Stops the agent of `session` in the checkout.
+    /// Stops the agent of the session `id`, if any, in the checkout.
     fn stop(&self, id: Option<&str>, stop_hook_active: bool) -> Stopped {
         let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();

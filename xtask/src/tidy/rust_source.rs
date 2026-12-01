@@ -1127,7 +1127,7 @@ mod tests {
         report.violations.iter().map(|violation| violation.rule).collect()
     }
 
-    /// The rules that fire on `text` in a file at `path`. The scope follows from the path.
+    /// The rules that fire on `text` in a file at `relative`. The scope follows from the path.
     fn rules_at(relative: &str, text: &str) -> Vec<&'static str> {
         let path = Path::new(relative);
         let report = check(path, text, Scope::of(path));

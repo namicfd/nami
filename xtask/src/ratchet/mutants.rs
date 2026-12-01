@@ -835,11 +835,11 @@ pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let (relative, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
+            let (location, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
             let place = if directory.is_empty() {
-                relative.to_owned()
+                location.to_owned()
             } else {
-                format!("{directory}/{relative}")
+                format!("{directory}/{location}")
             };
             let message = format!(
                 "the mutant `{mutation}` survives the head's tests; add a case that tells the \
