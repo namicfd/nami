@@ -5,6 +5,22 @@
 # conclusion (#108): a job that hits its timeout is cancelled, `continue-on-error` does not cover
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
+#
+# ADR-0009 caps this check at a fixed time budget, and keeps it advisory until it fits the
+# gate's; this workflow's budget is 20 minutes a job, and a push may hold up to `SHARDS_MAX`
+# runners for that long. A shard fails when cargo-mutants reports a
+# missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the
+# shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
+# cannot be read) turns this advisory workflow red too. What made it fail when nothing was wrong
+# (#108):
+# - `--timeout 120` limited the unmutated baseline as well as each mutant, and xtask's tests take
+#   66 to over 120 seconds on a runner. Each mutant keeps its 120 seconds, through
+#   `--minimum-test-timeout 120 --timeout-multiplier 0` (cargo-mutants 27.1.0 sets a mutant's
+#   limit to the larger of the minimum and the multiple of the baseline). The baseline has no
+#   limit of its own, only the step's.
+# - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, so the
+#   job was cancelled at its timeout. `shards` counts the mutants and splits them into slices of
+#   at most `PER_SHARD`, each tested by its own job, which may take 17 minutes.
 name: mutants
 
 on:
@@ -22,11 +38,58 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  shards:
+    name: mutants (diff, advisory) shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
+      matrix: ${{ steps.count.outputs.matrix }}
+    env:
+      # Mutants per shard: 30 caught ones at 15 to 20 seconds each and a baseline of up to three
+      # minutes leave about four to six of the step's 17 minutes. A missed mutant runs the whole
+      # suite (one to two minutes) and a timed-out one takes two minutes, so a shard with more
+      # than two or three of them may run out of time, which fails it as they would.
+      PER_SHARD: 30
+      # At most this many shards, so that one PR does not hold every runner. A larger diff gets
+      # fuller shards, which may run out of their budget and say so.
+      SHARDS_MAX: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Diff against the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
+      - name: Count the mutants and split them into shards
+        id: count
+        run: |
+          # Without colour, as the ratchet lists them (#151): the workflow sets
+          # CARGO_TERM_COLOR=always, which colours the mutant names in the listing.
+          cargo mutants --in-diff pr.diff --list --colors never > mutants.list
+          # Only mutant lines: on a diff with no Rust, cargo-mutants prints a log line instead.
+          # grep exits 1 when it counts none; any other failure stops the step.
+          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
+          shards=$(( (count + PER_SHARD - 1) / PER_SHARD ))
+          shards=$(( shards < 1 ? 1 : shards > SHARDS_MAX ? SHARDS_MAX : shards ))
+          include=$(for k in $(seq 0 $(( shards - 1 ))); do
+            printf '{"k":%d,"label":"%d/%d"}\n' "$k" "$(( k + 1 ))" "$shards"
+          done | paste -sd, -)
+          echo "${count} mutants in ${shards} shard(s)"
+          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+
   mutants-diff:
-    name: mutants (diff, advisory)
+    name: mutants (diff, advisory) ${{ matrix.label }}
+    needs: shards
     runs-on: ubuntu-latest
     timeout-minutes: 20
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,4 +100,36 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
       - name: cargo mutants --in-diff
-        run: cargo mutants --in-diff pr.diff --test-tool nextest --timeout 120 --no-shuffle
+        id: mutants
+        # Below the job's 20 minutes: a step that hits its limit fails, and the next step says
+        # why, while a job that hits its own is cancelled with no failed step. That holds while
+        # setup takes under three minutes, as it does with the tools cache; a cache miss builds
+        # the tools and may still run into the job's limit. A `timeout` wrapper's interrupt did
+        # not stop cargo-mutants within a minute in a local test.
+        timeout-minutes: 17
+        env:
+          SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
+        run: |
+          status=0
+          cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
+            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
+          echo "$status" > mutants.exit
+          exit "$status"
+      - name: Say whether the shard ran out of time
+        if: failure() && steps.mutants.outcome == 'failure' && hashFiles('mutants.exit') == ''
+        env:
+          SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
+        run: |
+          # cargo-mutants appends to these files as it goes. A missed mutant runs the whole
+          # suite, so misses are the likeliest reason a shard runs out of time.
+          for file in missed.txt timeout.txt; do
+            if [ -s "mutants.out/${file}" ]; then
+              echo "mutants.out/${file} so far:"
+              cat "mutants.out/${file}"
+            fi
+          done
+          echo "::error::Shard ${SHARD} ran out of its 17 minutes before it tested every" \
+            "mutant. Look first for missed or timed-out mutants: the step's log and the lists" \
+            "above. If there are none, the shard holds more mutants than fit: lower PER_SHARD" \
+            "or raise SHARDS_MAX in mutants.yml."
+          exit 1

@@ -38,5 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # Each mutant has 120 seconds; the unmutated baseline has no limit of its own, as in
+      # `mutants.yml` (#108).
       - name: cargo mutants
-        run: cargo mutants --test-tool nextest --timeout 120 --no-shuffle
+        run: >-
+          cargo mutants --test-tool nextest --minimum-test-timeout 120 --timeout-multiplier 0
+          --no-shuffle
