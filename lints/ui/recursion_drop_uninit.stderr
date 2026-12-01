@@ -6,5 +6,11 @@ LL |     fn drop(&mut self) {
    |
    = note: `#[deny(nami_recursion)]` on by default
 
-error: aborting due to 1 previous error
+error: `<Gem as std::ops::Drop>::drop` is recursive: <Gem as std::ops::Drop>::drop -> <Gem as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_uninit.rs:50:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
 

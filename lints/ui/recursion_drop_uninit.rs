@@ -38,7 +38,28 @@ impl Drop for Lone {
     }
 }
 
+// Reported, an over-approximation: a `ManuallyDrop` below a `Drop` impl of another crate holds
+// its value inline, in that type's own storage, and the impl may reach into it as into its own
+// fields, so the `Gem` in a `MaybeUninit<Gem>` inside the value counts as dropped. The iterator
+// holds its elements so, inside a `MaybeUninit` and a `ManuallyDrop` of its own. Here it drops
+// each `Option` as a whole, which drops no `Gem`, but the walk cannot tell that apart from an
+// impl that reaches in, and fails closed.
+struct Gem(u32);
+
+impl Drop for Gem {
+    fn drop(&mut self) {
+        if self.0 > 0 {
+            let rest = gems(self.0 - 1);
+        }
+    }
+}
+
+fn gems(n: u32) -> std::array::IntoIter<Option<MaybeUninit<Gem>>, 1> {
+    [Some(MaybeUninit::new(Gem(n)))].into_iter()
+}
+
 fn main() {
     let _guard = Guard(1);
     let _lone = Lone(1);
+    let _gem = Gem(1);
 }
