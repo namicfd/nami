@@ -93,20 +93,23 @@ impl Pulls for GitHubPulls<'_> {
 }
 
 /// Reads a pull request's head branch and author from GitHub's pulls API. A head in another
-/// repository, or in one that was deleted, is written `<owner>:<branch>`. GitHub sends a
-/// deleted repository as `head.repo: null`; anything else that names no repository is an
-/// error, so that `check-pr` never takes an unreadable head for a fork's (#197).
+/// repository is written `<owner>:<branch>`, and one in a deleted repository, which GitHub
+/// sends as `head.repo: null`, `(unknown):<branch>`. Anything else that names no repository is
+/// an error, so that `check-pr` never takes an unreadable head for a fork's (#197).
 ///
 /// # Errors
 ///
-/// Names the field that is missing or has the wrong type.
+/// Names the field that is missing, has the wrong type, or is an empty repository name.
 pub fn head_from_json(pull: &Value) -> Result<PullHead, String> {
     let branch = string_at(pull, &["head", "ref"])?;
     let base = string_at(pull, &["base", "repo", "full_name"])?;
+    if base.is_empty() {
+        return Err("GitHub sent an empty `base.repo.full_name`".to_owned());
+    }
     let deleted = pull.get("head").and_then(|head| head.get("repo")) == Some(&Value::Null);
     let head =
         if deleted { String::new() } else { string_at(pull, &["head", "repo", "full_name"])? };
-    if head.is_empty() != deleted {
+    if !deleted && head.is_empty() {
         return Err("GitHub sent an empty `head.repo.full_name`".to_owned());
     }
     let author = string_at(pull, &["user", "login"])?;
@@ -185,17 +188,21 @@ mod tests {
         let deleted = head_from_json(&pull(r#", "repo": null"#)).expect("a deleted fork");
         assert_eq!(deleted.branch, "(unknown):task/a");
         let cases = [
-            ("", "head.repo.full_name"),
-            (r#", "repo": {}"#, "head.repo.full_name"),
-            (r#", "repo": {"full_name": null}"#, "head.repo.full_name"),
-            (r#", "repo": {"full_name": 7}"#, "head.repo.full_name"),
-            (r#", "repo": "o/n""#, "head.repo.full_name"),
+            ("", "no string at `head.repo.full_name`"),
+            (r#", "repo": {}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": {"full_name": null}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": {"full_name": 7}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": "o/n""#, "no string at `head.repo.full_name`"),
             (r#", "repo": {"full_name": ""}"#, "empty `head.repo.full_name`"),
         ];
         for (head, reason) in cases {
             let error = head_from_json(&pull(head)).expect_err(head);
             assert!(error.contains(reason), "{head}: {error}");
         }
+        let no_base = r#"{"user": {"login": "a"}, "base": {"repo": {"full_name": ""}}, "head":
+            {"ref": "task/a", "repo": {"full_name": "o/n"}}}"#;
+        let error = head_from_json(&json::parse(no_base).expect("JSON")).expect_err("no base");
+        assert!(error.contains("empty `base.repo.full_name`"), "{error}");
     }
 
     // Goal: gh's output is returned only when it succeeded; a failure names the command and
