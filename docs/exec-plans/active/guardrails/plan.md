@@ -17,7 +17,8 @@ that needs more than one small PR becomes a task of this plan when the planner p
   mechanism cannot be passed off as built (ADR-0018).
 - Tidy rule `planned-task`: every row of `PLANNED` has a task here, so a promise cannot be
   dropped silently (ADR-0018).
-- Tidy rule `rules-doc`: `docs/RULES.md` is generated from the registry and cannot drift.
+- Tidy rule `rules-doc`: no copy of the rules document is committed; `cargo xtask rules` prints
+  it from the registry, so it cannot drift (ADR-20261201-1517).
 
 ## Finishing a task
 
@@ -26,7 +27,7 @@ A mechanism is built when its acceptance tests pass on `main`. The same PR then:
 1. deletes the row from `PLANNED` and, for a tidy rule, adds the row to `RULES` (or to a ban
    table) with its two fixtures in `xtask/fixtures/tidy/`;
 2. retags the style guide from `[planned:<id>]` to the real mechanism;
-3. regenerates `docs/RULES.md` with `cargo xtask rules --write`;
+3. checks its row in what `cargo xtask rules` prints (nothing is committed for it);
 4. sets its own task's `passes` once `cargo xtask task test <id>` passes, and no other
    (ADR-20261129-1827).
 
