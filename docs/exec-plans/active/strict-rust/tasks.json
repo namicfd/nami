@@ -149,7 +149,7 @@
     },
     {
       "id": "assertion-comment-shape",
-      "title": "Tidy rules: assert_eq! over assert!(a == b), two assertions over assert!(a && b), and a comment on a line of its own is a sentence (TIGER_STYLE.md)",
+      "title": "Tidy rules: assert_eq! over assert!(a == b), two assertions over assert!(a && b), a comment on a line of its own is a sentence, and comments hold no history (TIGER_STYLE.md)",
       "depends_on": [
         "kernel-shape"
       ],
@@ -157,13 +157,17 @@
         "docs/RULES.md",
         "xtask/fixtures/tidy",
         "xtask/src",
-        "xtask/tests"
+        "xtask/tests",
+        "lints/src",
+        "crates/solver/src/lib.rs",
+        "crates/reference/src/lib.rs"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::tokens::tests::assertion_shape_rule_fires",
-        "xtask::tidy::text::tests::comment_sentence_rule_fires"
+        "xtask::tidy::text::tests::comment_sentence_rule_fires",
+        "xtask::tidy::text::tests::comment_history_rule_fires"
       ],
       "passes": false
     },
