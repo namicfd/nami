@@ -70,14 +70,16 @@ pub const RULES: &[Rule] = &[
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
         detail: "Reads every status line, in the header or below it, in any case and any form \
-                 of list item: indented, nested (`- - Status:`), with the bullet `-`, `*` or \
-                 `+`, and with emphasis or spacing around the key (`- **Status:**`, \
-                 `- Status :`). It reports any \
-                 other status, a second status line, one below the header, a successor in \
-                 another form, and a successor without an ID. Lines in fenced code count too. \
+                 of list item: indented, nested up to four bullets deep (`- - Status:`), with \
+                 the bullet `-`, `*` or `+`, and with emphasis or spacing around the key \
+                 (`- **Status:**`, `- Status :`). It reports any other status, a second \
+                 status line, one below the header, a successor in another form, and a \
+                 successor without an ID. Lines in fenced code count too. \
                  Not read: a status named in prose, a line without a bullet (`Status:`, \
                  `**Status:**`), an ordered item (`1. Status:`), a `## Status` heading, a key \
-                 in backticks, and a table row.",
+                 in backticks, a table row, a blockquoted item (`> - Status:`), a task-list item \
+                 (`- [ ] Status:`), doubled emphasis (`- ** **Status:**`), and an item nested \
+                 deeper than four bullets.",
         reference: "ADR-20261129-1613",
     },
     Rule {
@@ -133,10 +135,12 @@ pub const RULES: &[Rule] = &[
         id: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
-        detail: "An ADR needs none. A well-formed line starts `- Status: ` at the start of the \
-                 line; a status line in any other form (indented, the bullet `*` or `+`, \
-                 emphasis, another case or spacing) is malformed. Which status the tree allows \
-                 is the workspace rule `adr-in-force`.",
+        detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
+                 `- Status: Proposed`, `- Status: Accepted`, `- Status: Deprecated` or \
+                 `- Status: Superseded by ADR-`; a status line in any other form (indented, \
+                 nested, the bullet `*` or `+`, emphasis, another case or spacing) or with \
+                 another status is malformed. Which status the tree allows is the workspace \
+                 rule `adr-in-force`.",
         reference: "ADR-0000",
     },
     Rule {

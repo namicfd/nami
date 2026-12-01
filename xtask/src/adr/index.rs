@@ -142,7 +142,7 @@ pub fn status_lines(text: &str) -> Vec<(u32, String)> {
 #[must_use]
 pub fn status_value(line: &str) -> Option<&str> {
     const KEY: &str = "status";
-    fn unwrap(text: &str) -> &str {
+    fn status_value_trim(text: &str) -> &str {
         text.trim_start().trim_start_matches(['*', '_']).trim_start()
     }
     let mut item = line;
@@ -157,10 +157,10 @@ pub fn status_value(line: &str) -> Option<&str> {
     if bullets == 0 {
         return None;
     }
-    let key = unwrap(item);
+    let key = status_value_trim(item);
     let after_key = key.get(..KEY.len()).filter(|start| start.eq_ignore_ascii_case(KEY));
     let rest = after_key.and_then(|_| key.get(KEY.len()..))?;
-    let value = unwrap(rest).strip_prefix(':')?;
+    let value = status_value_trim(rest).strip_prefix(':')?;
     Some(value.trim().trim_matches(['*', '_']).trim())
 }
 

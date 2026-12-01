@@ -126,10 +126,12 @@ pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
 /// What is wrong with `line`, the status line at `position` among `entry`'s, if anything.
 fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'static str> {
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
-    const SUCCESSOR: &str = "superseded by";
+    const SUCCESSOR: [&str; 2] = ["superseded", "by"];
     let status = super::index::status_value(line).expect("each status line has a value");
-    let is_successor =
-        status.get(..SUCCESSOR.len()).is_some_and(|start| start.eq_ignore_ascii_case(SUCCESSOR));
+    let mut words = status.split_whitespace();
+    let is_successor = SUCCESSOR
+        .iter()
+        .all(|expected| words.next().is_some_and(|word| word.eq_ignore_ascii_case(expected)));
     let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
     let in_header = line
         .strip_prefix("- Status: ")
@@ -400,10 +402,11 @@ mod tests {
             adr(6, "- **Status:** superseded by ADR-0035"),
             adr(7, "- - Status: Superseded by ADR-0035"),
             adr(8, "- **Status **: Superseded by ADR-0035"),
+            adr(9, "- **Status:** Superseded  by ADR-0035"),
         ];
         let violations = check_in_force(&entries);
         let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
-        assert_eq!(lines, [3; 8], "one violation for each ADR, at its status line");
+        assert_eq!(lines, [3; 9], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
