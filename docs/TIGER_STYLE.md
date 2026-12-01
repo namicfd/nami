@@ -29,7 +29,7 @@ then leaves this file alone. Tidy rejects rule prose that names a checking tool 
 | `[rustc:<lint>]` | a rustc lint set to `warn` or `deny` in the workspace lint table |
 | `[tidy:<rule-id>]` | a rule of `cargo xtask tidy` (ADR-0006) |
 | `[dylint:<lint>]` | a lint of the project dylint library (ADR-0006) |
-| `[fmt]` | `cargo fmt --check` |
+| `[fmt]` | `just fmt-check`, with the nightly that `lints/rust-toolchain.toml` pins (ADR-0033) |
 | `[deny]` | `cargo-deny` (ADR-0001) |
 | `[planned:<id>]` | a mechanism that is promised but not built yet; each has a task in `docs/exec-plans/` |
 | `[review]` | judgement: AI reviewer and human review (ADR-0008) |
@@ -526,7 +526,7 @@ finite-volume codes, and especially in agent-written ones.
 
 ### Style by the numbers
 
-- **Run `cargo fmt`.** Indentation is 4 spaces, the default of `cargo fmt`. `[fmt]`
+- **Run `just fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[tidy:line-length]`
 - **Functions are at most 70 lines.** `[tidy:function-length]`
