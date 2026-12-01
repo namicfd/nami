@@ -387,8 +387,10 @@ impl NewNames {
         } else if let Some(name) = type_name(item) {
             let _new = self.types.insert(at(name));
         } else {
-            // Any other item, such as an `impl`, a type alias or a `use`, adds no name that a
-            // dispatch call or an `impl` may refer to.
+            // Any other item, such as an `impl`, a type alias or a `use`, records no new name.
+            // A `use` or an alias still binds one, but an `impl` or a dispatch call that names
+            // it is then not additive: `impl_problem` and the checks in `dispatch` accept only
+            // the names recorded here.
         }
         let after = self.functions.len() + self.types.len() + self.lints.len();
         assert!(after <= before + 1, "an item defines at most one name");
