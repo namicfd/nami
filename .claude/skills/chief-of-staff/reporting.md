@@ -70,7 +70,7 @@ one of those moments.
 started it. #215 (the async-closure rule) merged on the bot's approval alone, without you.
 
 **Decided without you:** I stacked `miri` on #214's branch, so it doesn't wait for your
-approval. Once #214 merges, the agent merges `main` into it and opens its PR. You can
+approval. Once #214 merges, the agent rebases it onto `main` and opens its PR. You can
 overrule this.
 
 ## Waiting on you

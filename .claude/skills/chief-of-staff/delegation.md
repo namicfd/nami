@@ -92,8 +92,9 @@ running: issue fixes, and rule PRs that merge on the bot's approval alone.
 
 ## The brief template
 
-Every brief has the parts below. Every rule in the template is in AGENTS.md or an ADR: the
-fix-round cap, stack depth, parking, queueing and the working rules are ADR-20261201-2148.
+Every brief has the parts below. Every rule in the template comes from AGENTS.md or an ADR.
+The fix-round cap, stack depth, parking, queueing and the working rules are recorded in
+ADR-20261201-2148, and the sandbox's limits in ADR-0032.
 A new rule for agents goes into AGENTS.md or a policy ADR through its own PR, before any
 brief uses it. The "Rules" block comes from real failures: copy it whole.
 
@@ -114,7 +115,8 @@ technical ADR if one is needed. What done looks like.>
    `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask task claim <id>` from an up-to-date `main`.
    For a stacked task, claim from a checkout of the dependency's pushed branch instead. Touch
    only the task's owner paths. Follow AGENTS.md.
-2. `just check-full` before every push.
+2. `just check` before every commit, and `just check-full` before you mark the PR ready
+   (AGENTS.md).
 3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate
    session that did not write it: report to the supervisor, who starts a Paseo review agent,
    or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
@@ -124,15 +126,16 @@ technical ADR if one is needed. What done looks like.>
    turn while waiting. At most two more fix rounds. Then report instead of looping.
 6. Before reporting, check: mergeable, required checks green, `nami-reviewer[bot]` approved
    the exact head, no open threads.
-7. Queue it yourself only if `nami-reviewer[bot]` approved its head and AGENTS.md sends it
-   to no human (ADR-20261201-2148, point 5). That means it touches none of AGENTS.md's
-   "Protected paths" except rule paths that AGENTS.md lets merge on the `ratchet` and
-   `nami-reviewer[bot]`'s approval (never a manifest), nothing in it could loosen a
-   safeguard, and it changes no output bits (`changes-results`). In doubt, it goes to the
-   maintainer:
-   `gh pr merge <n> --match-head-commit <full sha>`. Otherwise report and stop: the
-   supervisor wakes you to queue once the maintainer has approved. Don't wait or poll for a
-   human.
+7. Queue it yourself with `gh pr merge <n> --match-head-commit <full sha>` only if
+   `nami-reviewer[bot]` approved that head, and either AGENTS.md sends the PR to no human
+   or the maintainer approved that same head (ADR-20261201-2148, point 5). AGENTS.md sends
+   it to no human when it touches none of AGENTS.md's "Protected paths" except rule paths
+   that merge on the `ratchet` and `nami-reviewer[bot]`'s approval (never a manifest),
+   nothing in it could loosen a safeguard, and it changes no output bits
+   (`changes-results`).
+
+   In doubt, or otherwise, report and stop: the supervisor wakes you to queue once the
+   maintainer has approved. Don't wait or poll for a human.
 
 ## Report
 The PR link, the full head SHA, the bot's verdict, what the maintainer must do and why (in
