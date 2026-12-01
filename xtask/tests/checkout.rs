@@ -415,9 +415,10 @@ fn stop_without_a_session_follows_stop_hook_active() {
     assert_eq!(scratch.gate_runs(), 2, "and the gate does not run for it");
 }
 
-// Goal: the session-start hook puts cargo's tools on the session's `PATH` once, and only if
-// they are missing; doctor findings go to stdout and do not fail the hook. Method: run the
-// binary with a scratch env file. The scratch checkout pins no tools, so the doctor has findings.
+// Goal: the session-start hook exports the session's ID, and puts cargo's tools on the
+// session's `PATH` once, and only if they are missing; doctor findings go to stdout and do not
+// fail the hook. Method: run the binary with a scratch env file. The scratch checkout pins no
+// tools, so the doctor has findings.
 #[test]
 fn session_start_extends_path_and_reports_findings() {
     let scratch = Scratch::new("session-start");
@@ -434,7 +435,9 @@ fn session_start_extends_path_and_reports_findings() {
 
     let output = start(&format!("/usr/bin:{home}/.cargo/bin:/bin"));
     assert_eq!(output.status.code(), Some(0), "findings do not fail the hook");
-    assert!(!env_file.exists(), "a `PATH` that lists cargo's tools is left alone");
+    let session = "export NAMI_SESSION_ID=s1\n";
+    let only_session = fs::read_to_string(&env_file).unwrap();
+    assert_eq!(only_session, session, "a `PATH` that lists cargo's tools is left alone");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let findings: Vec<&str> = stdout.lines().collect();
     assert_eq!(findings.len(), 2, "no pinned tools and no pinned nightly: {stdout}");
@@ -443,11 +446,83 @@ fn session_start_extends_path_and_reports_findings() {
     let no_nightly = "error[doctor]: lints/rust-toolchain.toml names no toolchain; ";
     assert!(findings[1].starts_with(no_nightly), "{stdout}");
 
-    let export = "export PATH=\"$HOME/.cargo/bin:$PATH\"\n";
+    let export = format!("{session}export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
     assert_eq!(start("/usr/bin:/bin").status.code(), Some(0), "the hook succeeds");
     assert_eq!(fs::read_to_string(&env_file).unwrap(), export, "the export is appended");
     assert_eq!(start("/usr/bin:/bin").status.code(), Some(0), "the hook succeeds again");
     assert_eq!(fs::read_to_string(&env_file).unwrap(), export, "but only once");
+}
+
+// Goal: `cargo xtask task claim` refuses to claim under Claude Code without a session ID, or
+// with `-`, before it does anything else, and lets a claim with one through. Method: run the
+// binary in a scratch workspace with an ID that is not a task ID, so that a claim that gets past
+// the session check stops at the ID check, with no git and no network.
+#[test]
+fn claim_under_claude_code_needs_a_session_id() {
+    let scratch = Scratch::new("claim-session");
+    scratch.write("Cargo.toml", "[workspace]\n");
+    scratch.write("xtask/Cargo.toml", "[package]\n");
+    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    let claim = |session: Option<&str>| {
+        let mut command = Command::new(&xtask);
+        let _ = command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
+        let _ = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
+        let _ = session.map(|session| command.env("NAMI_SESSION_ID", session));
+        let output = command.output().expect("xtask runs");
+        assert_eq!(output.status.code(), Some(1), "the claim fails either way");
+        String::from_utf8(output.stderr).expect("xtask prints UTF-8")
+    };
+    for missing in [None, Some("")] {
+        let refused = claim(missing);
+        let why = "task: cannot claim: this runs under Claude Code (CLAUDECODE is set), but \
+                   NAMI_SESSION_ID is not";
+        assert!(refused.starts_with(why), "{refused}");
+    }
+    let dash = claim(Some("-"));
+    assert!(dash.starts_with("task: cannot claim: NAMI_SESSION_ID must be"), "{dash}");
+    let through = claim(Some("s1"));
+    assert!(through.starts_with("task: `Not-A-Task` is not a task id"), "{through}");
+}
+
+// Goal: a claim made under Claude Code records the session that `NAMI_SESSION_ID` names, read
+// from the environment of `cargo xtask task claim` itself. Method: run the binary in a scratch
+// workspace with a one-task plan and a bare remote, then read the claim commit on `task/a`.
+#[test]
+fn a_claim_under_claude_code_records_its_session() {
+    let scratch = Scratch::new("claim-records-session");
+    scratch.write("Cargo.toml", "[workspace]\n");
+    scratch.write("xtask/Cargo.toml", "[package]\n");
+    scratch.write("docs/exec-plans/active/p/plan.md", "# Plan\n### a\n");
+    let tasks = r#"{"tasks": [{"id": "a", "title": "Task a", "depends_on": [],
+  "owner_paths": ["src/a"], "acceptance": ["a::works"], "passes": false}]}"#;
+    scratch.write("docs/exec-plans/active/p/tasks.json", tasks);
+    scratch.commit("plan");
+    let remote = scratch.directory.join("remote.git");
+    let remote = remote.to_str().expect("the path is UTF-8");
+    git(&scratch.directory, &["init", "--quiet", "--bare", remote]);
+    for config in [["user.name", "nami-test"], ["commit.gpgsign", "false"]] {
+        scratch.git(&["config", config[0], config[1]]);
+    }
+    scratch.git(&["remote", "add", "origin", remote]);
+    scratch.git(&["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    let output = Command::new(&xtask)
+        .args(["task", "claim", "a"])
+        .current_dir(scratch.root())
+        .env_remove("NAMI_TASK_REMOTE")
+        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1"), ("NAMI_AGENT_ID", "bot")])
+        .envs([("GIT_AUTHOR_NAME", "nami-test"), ("GIT_COMMITTER_NAME", "nami-test")])
+        .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
+        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")])
+        .output()
+        .expect("xtask runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
+    let message = git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"]);
+    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
 }
 
 /// The calls the fake `cargo` recorded in `checkout`:

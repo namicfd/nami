@@ -59,7 +59,7 @@
         "xtask::task::tests::a_claim_records_the_session_id",
         "xtask::task::tests::claiming_under_claude_code_needs_a_session_id"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "thresholds-file",
