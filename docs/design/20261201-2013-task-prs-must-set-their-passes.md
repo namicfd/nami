@@ -35,7 +35,8 @@ The last PR opened under ADR-0017, #127, has merged, so the warning has no reaso
    name fails, as an entry that sets `passes` already did.
 
 A task PR that has to stop unfinished releases the task (`cargo xtask task release <id>`),
-which closes the PR; a task too big for one PR is re-planned.
+which closes the PR, and records why in a PR from a `plan/<name>` branch; a task too big for
+one PR is re-planned there too. The error says so.
 
 ## Enforcement
 
@@ -43,14 +44,19 @@ which closes the PR; a task too big for one PR is re-planned.
 - Tests in `xtask/tests/task_passes.rs`: `check_pr_refuses_a_task_pr_that_leaves_its_passes_unset`
   (the PR event and the branch name, and every exception in point 1) and
   `check_pr_judges_each_queue_entry_on_its_own_commit` (point 2: a task's entry behind
-  another task's flip is refused, and an entry that sets no `passes` asks GitHub for its head).
+  another task's flip is refused, an entry that sets no `passes` asks GitHub for its head, and
+  one whose PR GitHub cannot name fails).
 
 ## Consequences
 
 - A task is done exactly when its PR merges; a merged task PR can no longer leave its task
   ready again.
-- Every merge-queue entry makes one GitHub API call for its PR's head. If GitHub cannot
-  answer, the entry fails and is queued again.
+- Every merge-queue entry makes one GitHub API call for its PR's head, also one that sets no
+  `passes`. If GitHub cannot answer, the entry fails: GitHub drops it from the queue,
+  `nami-ci` files a queue-failure issue (ADR-0023), and a session queues the PR again by
+  hand. Before, only an entry that set `passes` carried that risk.
+- A task PR can no longer carry its own task's plan note when it gives up; the note goes in a
+  separate PR from a `plan/<name>` branch.
 - The known gap "A task PR may leave its `passes` false" of ADR-20261129-1827 is closed. A task
   that is not at the base, such as one that a later plan change adds under a name whose branch
   already exists, is still not covered; claims are made only for tasks on `main`, so this needs
