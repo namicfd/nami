@@ -81,11 +81,9 @@
       "owner_paths": [
         "docs/RULES.md",
         "xtask/fixtures/tidy",
-        "xtask/fixtures/clippy",
         "xtask/src",
         "xtask/tests",
         "lints/src",
-        "crates/base/src/index.rs",
         "crates/solver/src/lib.rs",
         "crates/reference/src/lib.rs"
       ],

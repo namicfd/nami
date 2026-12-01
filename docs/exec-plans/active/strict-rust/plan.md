@@ -227,8 +227,16 @@ the module where the item name alone is ambiguous (`fs::read`, `io::Error`).
 
 Switch on `missing_docs_in_private_items` and `too_long_first_doc_paragraph`, and fix their
 firings: 3 in the nami crates, 140 in `xtask/`. A doc comment says what the item is for, in one
-sentence first. Rewrite `TIGER_STYLE.md`'s "every public item has a doc comment" to "every
-item", tagged with both lints.
+sentence first, and says something that the item's name and type do not: "One claimed task." on
+`Claim` or "Its title." on `title` adds nothing (the survey of 2026-12-01 found about 150 such
+docs; rewrite the ones in files this task already edits). Rewrite `TIGER_STYLE.md`'s "every
+public item has a doc comment" to "every item, and it says what the name does not", tagged with
+both lints.
+
+While here, make true three docs that the survey found wrong: `xtask/fixtures/clippy/float_cmp.rs`
+("bitwise equal", but `==` compares values), `xtask/fixtures/clippy/excessive_nesting.rs` ("Counts
+down", which it does not), and the module doc of `crates/base/src/index.rs`, which says that no
+other module may use `usize`, although tidy allows it in private constants.
 
 ### comment-history
 
@@ -277,10 +285,6 @@ Make each of these true:
 - `Stamp::new` in `xtask/src/adr/id.rs`: leaves out the upper bound, year 9999.
 - "`TIGER_STYLE.md`, Limits" in `xtask/src/tidy.rs` and `xtask/src/ratchet/tree.rs`: the
   section is "Put a limit on everything". `citations-exist` would report both later.
-- `xtask/fixtures/clippy/float_cmp.rs`: "bitwise equal", but `==` compares values.
-- `xtask/fixtures/clippy/excessive_nesting.rs`: "Counts down", which the function does not.
-- The module doc of `crates/base/src/index.rs`: says that no other module may use `usize`,
-  although tidy allows it in private constants and const generics.
 - The crate doc of `crates/solver/src/lib.rs`: describes `Solver::init` and a time loop, which do
   not exist yet. Describe what exists; what is planned lives in the M0 plan.
 - The crate doc of `crates/reference/src/lib.rs`: cites `tools/reference-gen/`, which does not
@@ -290,8 +294,9 @@ Rewrite these two, which are right but too terse to read: "For the CI log only" 
 loop of `xtask/src/queue.rs`, and "Without a class, no hunk can be told exempt" in
 `xtask/src/ratchet/mutants.rs`.
 
-Out of scope: the about 150 doc comments that only restate their item's name. The reviewer
-flags them where a change touches them (`.claude/agents/tigerstyle-reviewer.md`).
+Out of scope: the three wrong docs in the clippy fixtures and `crates/base/src/index.rs`, which
+`lints-paths-docs` fixes, and the about 150 doc comments that only restate their item's name,
+which the reviewer flags where a change touches them (`.claude/agents/tigerstyle-reviewer.md`).
 
 ### lints-signatures-division
 
