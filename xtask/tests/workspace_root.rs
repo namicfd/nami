@@ -11,14 +11,16 @@ use std::process::Command;
 /// The source file, relative to the root, that gets the planted violation.
 const PLANTED_FILE: &str = "crates/solver/src/lib.rs";
 
-/// The files a synthetic workspace needs for tidy to reach its source rules, with their text.
-/// Tidy reports the missing documents (such as `docs/RULES.md`) as violations; the test only
-/// looks for the planted one.
-const SKELETON: [(&str, &str); 5] = [
+/// The files a synthetic workspace needs for tidy to reach its source rules, with their text,
+/// and a committed `docs/RULES.md`, which no real checkout holds (ADR-20261201-1517). Tidy
+/// reports that and other faults of the skeleton as violations; the test only looks for the
+/// planted one and the committed document.
+const SKELETON: [(&str, &str); 6] = [
     ("Cargo.toml", "[workspace]\nmembers = [\"crates/solver\"]\n"),
     ("xtask/Cargo.toml", "[package]\nname = \"xtask\"\n"),
     ("xtask/expect-budget.txt", "0\n"),
     ("docs/TIGER_STYLE.md", "# TigerStyle\n"),
+    ("docs/RULES.md", "A committed copy of the rules document.\n"),
     ("crates/solver/Cargo.toml", "[package]\nname = \"solver\"\n"),
 ];
 
@@ -91,11 +93,11 @@ fn tidy_checks_the_workspace_around_the_current_directory() {
         !reports_planted_marker(&control_stderr),
         "the control has no marker: {control_stderr}"
     );
-    // The control relies on the skeleton's missing documents: only a synthetic tree lacks
-    // docs/RULES.md, so this line proves tidy checked the control, not the checkout it was
-    // built in, and got past reading the workspace.
+    // The control relies on the skeleton's committed docs/RULES.md: only a synthetic tree
+    // holds one, so this line proves tidy checked the control, not the checkout it was built
+    // in, and got past reading the workspace.
     assert!(
         control_stderr.lines().any(|line| line.starts_with("docs/RULES.md:0: error[rules-doc]")),
-        "tidy must report the control's missing docs/RULES.md: {control_stderr}"
+        "tidy must report the control's committed docs/RULES.md: {control_stderr}"
     );
 }

@@ -12,8 +12,15 @@ fn main() -> ExitCode {
         ["tidy", "--file", file] => xtask::tidy::cli::tidy_file(file),
         ["tidy", "--root", root] => xtask::tidy::cli::tidy(root, None),
         ["tidy", "--root", root, "--policy", policy] => xtask::tidy::cli::tidy(root, Some(policy)),
-        ["rules"] => xtask::tidy::cli::rules(&xtask::workspace_root(), false),
-        ["rules", "--write"] => xtask::tidy::cli::rules(&xtask::workspace_root(), true),
+        ["rules"] => xtask::tidy::cli::rules(&xtask::workspace_root()),
+        ["rules", "--write"] => {
+            eprintln!(
+                "rules: the rules document is no longer written to a file, because a committed \
+                 copy made every two open rule pull requests invalidate each other in the merge \
+                 queue; `cargo xtask rules` prints it (ADR-20261201-1517)"
+            );
+            ExitCode::FAILURE
+        }
         ["adr", rest @ ..] => xtask::adr::run(rest),
         ["ratchet", options @ ..] => xtask::ratchet::cli::run(options),
         ["doctor"] => xtask::doctor::run(),
@@ -27,7 +34,7 @@ fn main() -> ExitCode {
         ["review", rest @ ..] => xtask::review::run(rest),
         _ => {
             eprintln!("usage: cargo xtask tidy [--file <path> | --root <dir> [--policy <dir>]]");
-            eprintln!("       | rules [--write] | adr <new <slug> | index [--write]>");
+            eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
             eprintln!("       | ratchet <options>");
             eprintln!(
                 "       | doctor | dylint | protected [--base <ref>] | pr-body [--base <ref>]"
