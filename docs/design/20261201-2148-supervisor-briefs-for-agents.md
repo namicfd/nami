@@ -31,7 +31,7 @@ saw:
 - **Queueing:** agents queued PRs that no human had to approve, such as additive rule-path
   PRs, so that the supervisor did not have to wake them only to queue.
 - **Working rules:** agent sessions broke in the sandbox in repeatable ways. Each item of
-  point 6 below names its failure.
+  point 6 below that guards against a failure names it.
 
 ## Decision
 
@@ -83,9 +83,11 @@ saw:
    - **No secrets or personal details out.** An agent never prints the bot's token. It never
      puts the maintainer's personal details in a request to any service: a web request, an
      issue, a PR or a commit.
-   - **Agents get only sanitised context.** The supervisor never hands an agent its raw
-     memories, which hold the maintainer's words. It hands over only text it has written in
-     general terms, with no quotes and nothing personal or machine-specific.
+   - **No raw memories to agents.** The supervisor never hands an agent its raw memories,
+     which hold the maintainer's words and personal details. What it hands over carries no
+     personal details, money or quota figures, credential or Paseo IDs, or provider name. A
+     brief may still quote a maintainer's dated decision about the repo, and carry the
+     sandbox's environment prefixes.
    - **Rewrites only where the rules call for them,** pushed with `--force-with-lease`: a
      stacked branch onto `main` (`docs/exec-plans/README.md`), or a merge-queue failure on
      the failing PR's own branch (ADR-0021 point 6). Otherwise an agent adds commits. A
