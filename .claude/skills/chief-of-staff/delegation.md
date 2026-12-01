@@ -84,19 +84,18 @@ When a PR waits for the maintainer, its follow-up task may start at once:
 
 - Claim it from a checkout of the pending branch (ADR-20261129-1827, point 4).
 - Open its PR only after the one below has merged.
-- Merge `main` into it once the dependency lands. Don't rewrite a branch that is already
-  pushed.
+- Once the PR below has merged, rebase the stacked branch onto `main` and open its PR
+  (`docs/exec-plans/README.md`, "Stacking").
 
 Stack at most three levels deep (ADR-20261201-2148). Meanwhile, keep independent work
 running: issue fixes, and rule PRs that merge on the bot's approval alone.
 
 ## The brief template
 
-Every brief has the parts below. The template restates AGENTS.md, the ADRs (among them
-ADR-20261201-2148 for the supervisor's briefs) and the sandbox's limits (ADR-0032) for one
-agent. It adds no rule of its own. A new rule for agents goes into AGENTS.md or a policy ADR
-through its own PR. The "Rules" block comes from real
-failures: copy it whole.
+Every brief has the parts below. Every rule in the template is in AGENTS.md or an ADR: the
+fix-round cap, stack depth, parking, queueing and the working rules are ADR-20261201-2148.
+A new rule for agents goes into AGENTS.md or a policy ADR through its own PR, before any
+brief uses it. The "Rules" block comes from real failures: copy it whole.
 
 ```markdown
 ## Task
@@ -127,8 +126,10 @@ technical ADR if one is needed. What done looks like.>
    the exact head, no open threads.
 7. Queue it yourself only if `nami-reviewer[bot]` approved its head and AGENTS.md sends it
    to no human (ADR-20261201-2148, point 5). That means it touches none of AGENTS.md's
-   "Protected paths", manifests included, its rule-path changes are additive, it loosens no
-   safeguard, and it changes no output bits (`changes-results`):
+   "Protected paths" except rule paths that AGENTS.md lets merge on the `ratchet` and
+   `nami-reviewer[bot]`'s approval (never a manifest), nothing in it could loosen a
+   safeguard, and it changes no output bits (`changes-results`). In doubt, it goes to the
+   maintainer:
    `gh pr merge <n> --match-head-commit <full sha>`. Otherwise report and stop: the
    supervisor wakes you to queue once the maintainer has approved. Don't wait or poll for a
    human.
@@ -144,7 +145,12 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - <Machine-specific environment prefixes for cargo and just, from your memory.>
 - Write files with Write or Edit, never with a heredoc. Commit messages and PR bodies go in
   files (`-F`, `--body-file`).
-- Never use git stash. Don't rewrite a pushed branch: add commits, or merge `main`.
+- Never use git stash.
+- Rewrite a pushed branch only where the rules call for it, and push it with
+  `--force-with-lease`. A stacked PR's branch is rebased onto `main` once the PR below
+  merges (`docs/exec-plans/README.md`). A merge-queue failure is fixed by a rebase or
+  renumber of the failing PR's own branch (ADR-0021, point 6). Otherwise add commits. If the
+  permission check refuses a force-push, report it and don't work around it.
 - Read issues only with `cargo xtask issue show <n>`.
 - No ScheduleWakeup. Run subagents in the foreground. Never end your turn while a background
   task or watch is running.

@@ -67,9 +67,8 @@ decision.
 - **"No verdict" approves nothing.** Re-run once. If it fails again, run a local `/review-pr` and
   ask for the code owner's review (AGENTS.md).
 - **Expect it to block** an ADR filed as the wrong kind (its prompt, `review-pr/ci.md`, says
-  so). It has also blocked, in practice, PRs that narrowed a recorded maintainer decision and a
-  PR that bundled several issues (ADR-0021). Get the maintainer's words on the PR first, or
-  avoid the case.
+  so), and anything that contradicts AGENTS.md or an ADR in force, such as one PR for several
+  issues (ADR-0021). Get the maintainer's words on the PR first, or avoid the case.
 
 ## Merge queue
 
