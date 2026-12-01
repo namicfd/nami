@@ -6,8 +6,9 @@
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
 #
-# ADR-0009 asks for a fixed time budget; this workflow sets it at 20 minutes a job, so a push may
-# hold up to `SHARDS_MAX` runners for that long. A shard fails when cargo-mutants reports a
+# ADR-0009 caps this check at a fixed time budget, and keeps it advisory until it fits the
+# gate's; this workflow's budget is 20 minutes a job, and a push may hold up to `SHARDS_MAX`
+# runners for that long. A shard fails when cargo-mutants reports a
 # missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the
 # shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
 # cannot be read) turns this advisory workflow red too. What made it fail when nothing was wrong
@@ -65,7 +66,9 @@ jobs:
       - name: Count the mutants and split them into shards
         id: count
         run: |
-          cargo mutants --in-diff pr.diff --list > mutants.list
+          # Without colour, as the ratchet lists them (#151): the workflow sets
+          # CARGO_TERM_COLOR=always, which colours the mutant names in the listing.
+          cargo mutants --in-diff pr.diff --list --colors never > mutants.list
           # Only mutant lines: on a diff with no Rust, cargo-mutants prints a log line instead.
           # grep exits 1 when it counts none; any other failure stops the step.
           count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
