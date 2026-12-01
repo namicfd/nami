@@ -39,17 +39,19 @@
 //!   away, returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of
 //!   every type of this crate that the value holds. Those are its own type and the types it holds
 //!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
-//!   captures of closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>`
-//!   holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values
-//!   behind a pointer, and what the compiler's drop check reads. `Weak<T>` has no such field and
-//!   holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
-//!   which nami bans, so its `PhantomData<T>` holds nothing, as it does elsewhere. Neither do
-//!   `ManuallyDrop<T>` and `&T`;
+//!   captures of closures. Below a type with a `Drop` impl of a crate outside nami, a
+//!   `PhantomData<T>` holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that
+//!   they own values behind a pointer, and what the compiler's drop check reads. `Weak<T>` has
+//!   no such field and holds no `T`. A type of this crate, or of another nami crate
+//!   (`NAMI_CRATES`), would need `unsafe` to own a value behind a pointer, which nami bans, so its
+//!   `PhantomData<T>` holds nothing, as it does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
 //!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
-//!   own body drops its captures or moves them out.
+//!   own body drops its captures or moves them out. A `Box<F>` is called by moving the `F` out
+//!   and calling it, so a boxed closure counts as the closure it holds. `Box` is the only owning
+//!   pointer that implements `FnOnce`.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -102,9 +104,6 @@
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop
 //!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
 //!   ban misses async closures. (#163)
-//! - Two false positives remain: a boxed closure of kind `FnOnce` called through `FnOnce` is
-//!   read as dropping its captures, and a `Drop` type of a sibling nami crate reads its
-//!   `PhantomData<T>` as owning a `T`. (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -143,6 +142,18 @@ const TYPES_PER_NAME_MAX: usize = 32;
 /// whatever the type. The search instantiates a function that calls itself with a growing
 /// generic argument with ever larger types, so a value it drops can hold ever more types.
 const DROPPED_TYPES_MAX: usize = 2_000;
+
+/// Upper bound on the `Box`es peeled off a value called through `FnOnce::call_once`. A value
+/// boxed deeper than this counts as dropped when it is called, so the search fails closed.
+const BOXES_MAX: usize = 64;
+
+/// The crates of nami's workspace, by crate name, except `alloc_guard`, the one crate that may
+/// use `unsafe` (ADR-0014). A type of theirs cannot own a value behind a pointer, so its
+/// `PhantomData<T>` holds nothing, as for a type of the crate being checked. A crate missing
+/// here counts as owning a `T` behind its `PhantomData<T>`, so a new crate that nobody adds
+/// fails closed, with a report too many and never one too few. No crate outside nami shares
+/// these names: nami's one dependency is `libm` (ADR-0001).
+const NAMI_CRATES: [&str; 5] = ["base", "kernels", "reference", "solver", "xtask"];
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
@@ -468,9 +479,10 @@ fn instance_callees<'tcx>(
             .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
             .map_err(|_| DropUnknown::Unnormalized)?;
         // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
-        // body, which the search reaches through the function that defines it.
+        // body, which the search reaches through the function that defines it. So does one in
+        // a box, which the call moves out and calls.
         if called
-            && let TyKind::Closure(_, closure_args) = instantiated.kind()
+            && let TyKind::Closure(_, closure_args) = unboxed(instantiated).kind()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
@@ -478,6 +490,20 @@ fn instance_callees<'tcx>(
         drop_callees(tcx, graph, typing_env, instantiated, callees)?;
     }
     Ok(())
+}
+
+/// What a call through `FnOnce::call_once` on a value of type `called` finally calls: `called`
+/// with every `Box` around it peeled off. A `Box<F>` is called by moving the `F` out and calling
+/// it. Past `BOXES_MAX` boxes, a box is left, which counts as dropped: the search fails closed.
+fn unboxed(called: Ty<'_>) -> Ty<'_> {
+    let mut inner = called;
+    for _ in 0..BOXES_MAX {
+        let Some(content) = inner.boxed_ty() else {
+            return inner;
+        };
+        inner = content;
+    }
+    inner
 }
 
 /// The instance that a call site reaches when the function around it is instantiated with
@@ -514,12 +540,13 @@ fn callee_instance<'tcx>(
 /// does not normalize.
 ///
 /// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
-/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>`
+/// `Vec<T>` and `Rc<T>` do. Such a type of a crate outside nami says so with a `PhantomData<T>`
 /// among its fields, directly or in a field's fields, which is what the compiler's drop check
 /// reads as well. So
 /// below such a `Drop` impl, a `PhantomData<T>` holds a `T`. `Weak<T>` has none, and holds no
-/// `T`. A type without a `Drop` impl drops only its fields, and a type of this crate cannot own
-/// a value behind a pointer without `unsafe`, so there a `PhantomData<T>` holds nothing.
+/// `T`. A type without a `Drop` impl drops only its fields, and a type of this crate or of
+/// another nami crate cannot own a value behind a pointer without `unsafe`, so there a
+/// `PhantomData<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -561,9 +588,7 @@ fn drop_callees<'tcx>(
                         _ => return Err(DropUnknown::Unnormalized),
                     }
                 }
-                // Only a type of another crate owns values behind a pointer: a type of this crate
-                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
-                let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
+                let owning = is_outside_nami(tcx, adt.did()) && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
                         .try_normalize_erasing_regions(typing_env, field.ty(tcx, adt_args))
@@ -587,6 +612,13 @@ fn drop_callees<'tcx>(
         }
     }
     unreachable!("the walk returns at the latest when it reaches the type bound");
+}
+
+/// Whether `item` is of a crate outside nami: neither the crate being checked nor one of
+/// `NAMI_CRATES`. Only a type of such a crate owns values behind a pointer, because a type of a
+/// nami crate would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
+fn is_outside_nami(tcx: TyCtxt<'_>, item: DefId) -> bool {
+    !item.is_local() && !NAMI_CRATES.contains(&tcx.crate_name(item.krate).as_str())
 }
 
 /// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
