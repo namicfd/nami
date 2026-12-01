@@ -20,9 +20,11 @@ use std::ops::Range;
 /// The first line of every decision record. An HTML comment, so GitHub does not show it.
 pub const MARKER: &str = "<!-- nami:decision -->";
 
-/// The prefixes of the record's lines after the marker, in order.
+/// The prefix of the record's second line, which holds the decision.
 const DECISION: &str = "Decision: ";
+/// The prefix of the record's third line, which names the decider and the date.
 const DECIDED_BY: &str = "Decided by: @";
+/// The prefix of the record's last line, which says where it was decided.
 const SOURCE: &str = "Source: ";
 
 /// Longest GitHub login.

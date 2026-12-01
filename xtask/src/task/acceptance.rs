@@ -144,6 +144,7 @@ pub trait Acceptance {
 /// [`Acceptance`] through `cargo nextest` in the checkout at `root`.
 #[derive(Debug, Clone)]
 pub struct Nextest {
+    /// The checkout whose workspaces nextest runs in.
     root: PathBuf,
 }
 
@@ -154,6 +155,7 @@ impl Nextest {
         Self { root: root.to_path_buf() }
     }
 
+    /// A `cargo` command in `workspace`, without the toolchain variables this process inherited.
     fn cargo(&self, workspace: &str) -> Command {
         let mut command = Command::new("cargo");
         let _ = command.current_dir(self.root.join(workspace));

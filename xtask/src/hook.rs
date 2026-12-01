@@ -252,7 +252,9 @@ fn is_other_worktree(root: &Path) -> bool {
 /// What a check printed, stream by stream.
 #[derive(Debug, PartialEq, Eq)]
 struct Printed {
+    /// Everything the check wrote to stdout.
     stdout: String,
+    /// Everything the check wrote to stderr.
     stderr: String,
 }
 
@@ -335,6 +337,7 @@ fn polls_in(seconds: u32) -> u32 {
 /// below Claude Code's timeout: 40 seconds after an edit, 120 at stop.
 #[derive(Debug)]
 struct Budget {
+    /// The polls not yet taken.
     polls_left: u32,
 }
 
@@ -457,6 +460,9 @@ fn output_log(root: &Path, purpose: &str) -> PathBuf {
     state.join(format!("{purpose}-{}.log", process::id()))
 }
 
+/// Handles `PostToolUse` for an edit in the checkout at `root`.
+///
+/// In another worktree, its own code formats and checks the file first, within one budget.
 fn post_edit(root: &Path, payload: &str) -> ExitCode {
     // One budget for all of the worktree's own work, so that the fallback in `check_edit`
     // always has time before the hook's timeout.
@@ -471,8 +477,11 @@ fn post_edit(root: &Path, payload: &str) -> ExitCode {
 /// The work that a worktree's own code does after an edit in it: the programs it runs, found on
 /// `PATH`, and the one budget that they share.
 struct WorktreeWork<'a> {
+    /// The polls that all of the worktree's runs share.
     budget: Budget,
+    /// The rustfmt program to run.
     rustfmt: &'a str,
+    /// The cargo program to run.
     cargo: &'a str,
 }
 
@@ -680,6 +689,9 @@ fn stop_failed(attempts: Option<&Path>, stop_hook_active: bool, output_tail: &st
     }
 }
 
+/// Handles `SessionStart`: exports the session ID and cargo's bin directory, then runs the doctor.
+///
+/// `root` is the checkout the session starts in, if any; the doctor's findings only inform.
 fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
     // Claude Code applies the env file to the session's later shell commands.
     let configured = env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
@@ -865,8 +877,11 @@ pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Opti
 /// What the stop hook does when the gate fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
-    /// Block the stop and send the output to the agent. `attempt` counts from 1.
-    Block { attempt: u32 },
+    /// Block the stop and send the output to the agent.
+    Block {
+        /// Which failure in a row this is, counting from 1.
+        attempt: u32,
+    },
     /// Let the agent stop, and tell the human that the work is not done.
     GiveUp,
 }
@@ -1035,10 +1050,11 @@ pub fn gate_state(root: &Path) -> PathBuf {
     root.join(GATE_STATE_DIRECTORY)
 }
 
-/// The nami checkout or worktree that holds `path`: the nearest directory at or above it that
-/// holds `rust-toolchain.toml` and `xtask/`. `path` may be a file, or not exist yet. Needs no
-/// git, so a checkout is found even where git cannot run, and a git repository nested in a
-/// checkout belongs to the checkout around it.
+/// The nami checkout or worktree that holds `path`.
+///
+/// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
+/// `path` may be a file, or not exist yet. Needs no git, so a checkout is found even where git
+/// cannot run, and a git repository nested in a checkout belongs to the checkout around it.
 #[must_use]
 pub fn checkout_around(path: &Path) -> Option<PathBuf> {
     let absolute = path::absolute(path).ok()?;
@@ -1085,6 +1101,7 @@ pub fn json_bool_field(json: &str, key: &str) -> Option<bool> {
     }
 }
 
+/// The rest of `json` after the first `"key":`, from the start of its value.
 fn json_value_after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let quoted = format!("\"{key}\"");
     let start = json.find(&quoted)? + quoted.len();
@@ -1092,6 +1109,9 @@ fn json_value_after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     Some(rest.trim_start())
 }
 
+/// Decodes the escape after a backslash in a JSON string, consuming it from `characters`.
+///
+/// A `\u` escape's four hex digits must name a `char` on their own: a surrogate gives `None`.
 fn json_escape(characters: &mut Chars<'_>) -> Option<char> {
     let decoded = match characters.next()? {
         'n' => '\n',

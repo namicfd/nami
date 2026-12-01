@@ -234,8 +234,10 @@ pub fn claim(
     Err(ClaimError::AlreadyClaimed(read_claim(root, task, &tip, None)?.holder))
 }
 
-/// Releases the claim on `task`: deletes the branch `task/<task>` on the remote, if it is still
-/// at the tip read just before. The local branch of that name goes too when it is at that same
+/// Releases the claim on `task`: deletes its branch on the remote, and maybe the local one.
+///
+/// The branch `task/<task>` goes on the remote if it is still at the tip read just before. The
+/// local branch of that name goes too when it is at that same
 /// tip, the tip is the claim commit itself, and no worktree has it checked out: it holds no
 /// work. Any other local branch is kept. Returns whether the local branch went too.
 ///
@@ -396,6 +398,7 @@ pub(crate) fn git(
     Err(ClaimError::Git(format!("git {}: {}", arguments.join(" "), stderr.trim())))
 }
 
+/// Runs `command` with its output captured, writing `stdin` to it first if given.
 fn run(mut command: Command, stdin: Option<&str>) -> io::Result<Output> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     if let Some(text) = stdin {

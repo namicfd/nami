@@ -82,8 +82,9 @@ const WORKSPACES: [Workspace; 2] = [
     },
 ];
 
-/// The mode of a null-mutant run, and the name under which it keeps the files it changed.
+/// The mode of a null-mutant run.
 const NULL: &str = "null";
+/// The name under which a null-mutant run keeps the files it changed, one per line.
 const NULL_FILES: &str = "null-files";
 
 /// Seconds the null mutant's test run may take, its build in a fresh target directory
@@ -102,10 +103,13 @@ const NULL_COMMENT: &str = "// The ratchet's null mutant: a change that alters n
 /// Seconds a test run may take under one mutant before it counts as timed out.
 const TEST_SECONDS_MAX: &str = "300";
 
-/// The names under which an observation keeps cargo-mutants' results.
+/// The name under which an observation keeps how many mutants cargo-mutants listed.
 const LISTED: &str = "listed";
+/// cargo-mutants' outcomes file, which an observation keeps under the same name.
 const OUTCOMES: &str = "outcomes.json";
+/// cargo-mutants' list of missed mutants, which an observation keeps under the same name.
 const MISSED: &str = "missed.txt";
+/// cargo-mutants' list of timed-out mutants, which an observation keeps under the same name.
 const TIMEOUT: &str = "timeout.txt";
 
 /// The number of non-blank lines of `text`.

@@ -26,6 +26,7 @@ use id::{AdrId, Stamp, is_slug};
 
 use crate::tidy::{ADR_DIRECTORIES, Violation};
 
+/// The usage line that every argument error of `cargo xtask adr` ends with.
 const USAGE: &str = "usage: cargo xtask adr new --policy <slug> | new --technical <slug> | index";
 
 /// Minutes that [`new_adr`] tries after the current one when that one is taken.
@@ -139,9 +140,10 @@ fn now() -> Result<Stamp, String> {
     })
 }
 
-/// Writes a new ADR named `slug` in the tree at `root`, with the ID `now`, or the first later
-/// minute that no ADR of either kind has, in the directory of `kind`. Nothing else is written.
-/// Returns the new file, relative to `root`.
+/// Writes a new ADR named `slug` in the directory of `kind` in the tree at `root`.
+///
+/// Its ID is `now`, or the first later minute that no ADR of either kind has. Nothing else is
+/// written. Returns the new file, relative to `root`.
 ///
 /// # Errors
 ///

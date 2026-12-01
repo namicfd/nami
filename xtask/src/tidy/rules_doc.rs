@@ -92,6 +92,7 @@ pub(crate) fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
+/// The document's title, and where it comes from.
 fn header_section() -> Vec<String> {
     vec![
         "# Rules that are checked mechanically".to_owned(),
@@ -108,6 +109,7 @@ fn header_section() -> Vec<String> {
     ]
 }
 
+/// The section that tables the tidy rules of [`registry::RULES`].
 fn rules_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -133,6 +135,7 @@ fn rules_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the bans of [`registry::PATH_BANS`] and [`registry::MACRO_BANS`].
 fn bans_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -164,6 +167,8 @@ fn bans_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the `declared` dylint lints, each with its `documented` detail,
+/// and then the section on the clippy and rustc lint tables.
 fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]) -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -199,6 +204,7 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
     lines
 }
 
+/// The section that tables the planned mechanisms of [`registry::PLANNED`].
 fn planned_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -220,6 +226,7 @@ fn planned_section() -> Vec<String> {
     lines
 }
 
+/// The section that counts the style guide's `[review]` tags, `review_count` of them.
 fn review_section(review_count: usize) -> Vec<String> {
     vec![
         String::new(),
@@ -234,6 +241,7 @@ fn review_section(review_count: usize) -> Vec<String> {
     ]
 }
 
+/// The section on `--root` and `--policy`, which names the rules that a foreign gate skips.
 fn foreign_gate_section() -> Vec<String> {
     let skipped = code_list(&registry::REGISTRY_BOUND_RULES);
     vec![
@@ -259,10 +267,12 @@ fn row(cells: &[&str]) -> String {
     format!("| {} |", escaped.join(" | "))
 }
 
+/// `text` as inline Markdown code, in backticks.
 fn code(text: &str) -> String {
     format!("`{text}`")
 }
 
+/// `items` as inline Markdown code, joined by commas.
 fn code_list(items: &[&str]) -> String {
     let quoted: Vec<String> = items.iter().map(|item| code(item)).collect();
     quoted.join(", ")

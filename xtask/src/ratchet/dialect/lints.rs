@@ -17,8 +17,9 @@ use syn::visit::{self, Visit};
 use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
 use crate::tidy::lints::DylintLint;
 
-/// The lint library's directory and root module.
+/// The lint library's directory.
 const SOURCES: &str = "lints/src/";
+/// The lint library's root module, the only file that may declare others.
 const ROOT: &str = "lints/src/lib.rs";
 
 /// The macros that declare a lint, in the form the ratchet reads.
@@ -171,6 +172,7 @@ fn unconditional_registrations(file: &syn::File) -> usize {
 
 /// Finds a way out of a function, or code the reader cannot see: a `return`, a `?` or a macro.
 struct Exits {
+    /// True once any exit or macro has been seen.
     found: bool,
 }
 
@@ -237,6 +239,7 @@ impl Parse for Declaration {
     }
 }
 
+/// Checks one compiled file against the dialect and collects the lints that it registers.
 struct Reader<'n> {
     /// The declared names, in upper case as written.
     names: &'n BTreeSet<String>,
@@ -244,19 +247,24 @@ struct Reader<'n> {
     root: bool,
     /// Depth of items around the current one; 0 at the top of the file.
     depth: u32,
+    /// The lower-case names that the file passes to `register_lints(&[..])`.
     registered: BTreeSet<String>,
     /// The `register_lints` calls seen.
     calls: usize,
+    /// The first construct found outside the dialect, if any.
     problem: Option<String>,
 }
 
 impl Reader<'_> {
+    /// Records `problem`, unless an earlier one is recorded: the first one is reported.
     fn flag(&mut self, problem: String) {
         if self.problem.is_none() {
             self.problem = Some(problem);
         }
     }
 
+    /// Flags `ident` when it is a declared lint's name: `what` binds it, which only the
+    /// declaration may.
     fn binding(&mut self, ident: &syn::Ident, what: &str) {
         if self.names.contains(&ident.to_string()) {
             self.flag(format!("{what} named `{ident}`, like a declared lint"));

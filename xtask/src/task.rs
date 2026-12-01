@@ -1,6 +1,7 @@
-//! `cargo xtask task`: plans, ready tasks and claims (ADR-0011), and issues claimed like tasks
-//! (ADR-0021), as ADR-20261129-1827 amends both: a claim is the branch `task/<id>`, and a
-//! task's own PR sets its `passes`.
+//! `cargo xtask task`: plans, ready tasks and claims, and issues claimed like tasks.
+//!
+//! It follows ADR-0011 for tasks and ADR-0021 for issues, as ADR-20261129-1827 amends both: a
+//! claim is the branch `task/<id>`, and a task's own PR sets its `passes`.
 //!
 //! - `status`: every active task with its state, then every claimed issue.
 //! - `ready`: what can start now and nobody holds, one `id<TAB>title` per line: the plan tasks in
@@ -44,6 +45,7 @@ use crate::issue::github::{Gh, GitHub, Issue};
 use crate::issue::{self, trust};
 use crate::queue;
 
+/// The usage line that the argument errors of `cargo xtask task` end with.
 const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | release <id> | \
                      validate | test <id> | check-pr <base> [<branch> [<pull request>]]";
 
@@ -77,9 +79,10 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
-/// Runs one command against the checkout at `root`, the claims on `remote` and the issues on
-/// `github`. Returns what the command prints on success, or the error to report. `test` and
-/// `check-pr` are [`passes::execute`]'s.
+/// Runs one command, and returns what it prints on success or the error to report.
+///
+/// It acts on the checkout at `root`, the claims on `remote` and the issues on `github`.
+/// `test` and `check-pr` are [`passes::execute`]'s.
 ///
 /// # Errors
 ///
@@ -189,6 +192,7 @@ fn snapshot(root: &Path, remote: &str) -> Result<Snapshot, String> {
     Ok((active, found.claims, found.main))
 }
 
+/// `status`: every active task with its state, then every claimed issue with its state.
 fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
     let mut lines = Vec::with_capacity(tasks.len());
@@ -244,11 +248,13 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
     Ok(lines.concat())
 }
 
+/// How `status` describes a claim: its age, when it was made and who holds it.
 fn claimed(claim: &Claim) -> String {
     let holder = claim.holder.replace('\n', ", ");
     format!("claimed {} ({}) by {holder}", claim.age, claim.claimed_at)
 }
 
+/// `ready`: the tasks that can start now and nobody holds, then the issues agents may work on.
 fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
     let ready_lines: Vec<String> = tasks
@@ -341,6 +347,8 @@ fn is_workable(
     Ok(queue_failure_hold(github, found, repository, siblings)?.is_none())
 }
 
+/// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
+/// dependencies if it has any.
 fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<String, String> {
     if let Some(number) = issue::number_of_id(id)? {
         return claim_issue(root, remote, github, id, number);
@@ -801,10 +809,12 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
     Ok(tasks)
 }
 
-/// For `docs/exec-plans/active/<plan>/tasks.json`, `Some(true)`; for
-/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`; for any other file, `None`.
-/// These are the files that [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base
-/// can never make a flip look as if it already passed.
+/// Whether the plan file `file` is active: `None` if it is not a plan's `tasks.json`.
+///
+/// For `docs/exec-plans/active/<plan>/tasks.json` it is `Some(true)`; for
+/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`. These are the files that
+/// [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base can never make a flip
+/// look as if it already passed.
 #[must_use]
 pub fn plan_stage(file: &str) -> Option<bool> {
     let relative = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
@@ -820,6 +830,7 @@ pub fn plan_stage(file: &str) -> Option<bool> {
 }
 
 /// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
+///
 /// The task's `plan.md` is exempt, so that a task may record notes there; its `tasks.json` is
 /// not, so that a change to the task's own definition is always reported (the caller leaves
 /// out a change that only sets its `passes`).

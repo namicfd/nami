@@ -93,6 +93,7 @@ fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     panic!("more than {TOKEN_GROUPS_MAX} token groups in one stream");
 }
 
+/// True if `tree` is the punctuation `character`.
 fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }

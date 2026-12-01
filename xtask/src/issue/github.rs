@@ -356,6 +356,7 @@ pub fn repository_of_url(url: &str) -> Option<String> {
 /// [`GitHub`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct Gh {
+    /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
     /// The environment variable whose token gh uses instead of `GH_TOKEN`, if any. Only its
     /// name is kept, so that no token is ever printed with the struct.

@@ -53,6 +53,7 @@ use placement::Commentable;
 use crate::issue::github::Gh;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 
+/// The usage line that the argument errors of `cargo xtask review` end with.
 const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
                      --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file>";
 
@@ -145,6 +146,7 @@ pub fn execute(
     }
 }
 
+/// Parses a pull request number: decimal digits, without a sign, a `#` or leading zeros.
 fn parse_pull(text: &str) -> Result<u32, String> {
     let number = issue::canonical_number(text);
     number.ok_or_else(|| format!("`{text}` is not a pull request number; {USAGE}"))
@@ -274,6 +276,7 @@ fn context(
     Ok(format!("wrote the review's inputs for #{number} to {}\n", out.display()))
 }
 
+/// The text of the file at `path`, or an error that names the file.
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }

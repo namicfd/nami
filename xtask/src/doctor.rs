@@ -79,6 +79,9 @@ fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<Strin
     findings
 }
 
+/// The findings for the pinned tools: one per tool that is not installed at its pinned version.
+///
+/// If the pins cannot be read from the setup action, that is the one finding.
 fn tool_findings(root: &Path) -> Vec<String> {
     let parsed = fs::read_to_string(root.join(ACTION_FILE))
         .map_err(|error| error.to_string())
@@ -135,6 +138,7 @@ pub fn pinned_tools(action: &str) -> Result<Vec<Pin>, String> {
     Ok(pins)
 }
 
+/// Parses one `name@version` argument of an install line, or says why it is not one.
 fn pin_of(argument: &str) -> Result<Pin, String> {
     match argument.split_once('@') {
         Some((name, version)) if is_tool_name(name) && is_version(version) => {
@@ -144,12 +148,14 @@ fn pin_of(argument: &str) -> Result<Pin, String> {
     }
 }
 
+/// Whether `name` is a non-empty run of letters, digits, `-` and `_`, as a crate name is.
 fn is_tool_name(name: &str) -> bool {
     let is_name_character =
         |character: char| character.is_ascii_alphanumeric() || character == '-' || character == '_';
     !name.is_empty() && name.chars().all(is_name_character)
 }
 
+/// Whether `version` starts with a digit and holds only letters, digits, `.`, `-` and `+`.
 fn is_version(version: &str) -> bool {
     let is_version_character = |character: char| {
         character.is_ascii_alphanumeric()

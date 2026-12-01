@@ -211,14 +211,17 @@ pub fn variant_of(path: &syn::Path) -> Option<(&'static str, String)> {
 
 /// One row of a table: its line, and each field's value as normalised token text.
 struct Row {
+    /// The line the row starts on, 1-based, for the unproven item that names it.
     line: usize,
+    /// Each field's value as normalised token text, by field name.
     fields: BTreeMap<String, String>,
 }
 
-/// Every changed field of a registry row that the rule-set check neither compares
-/// ([`COMPARED`]) nor is documentation only ([`DOCUMENTATION`]), as an unproven item: no
-/// data check proves it, and a table makes no mutant. Rows are matched by table and id; a new
-/// or removed row changes every field it has.
+/// Every changed field of a registry row that no check proves, as an unproven item.
+///
+/// Those are the fields that the rule-set check does not compare ([`COMPARED`]) and that are
+/// not documentation only ([`DOCUMENTATION`]): no data check proves them, and a table makes no
+/// mutant. Rows are matched by table and id; a new or removed row changes every field it has.
 ///
 /// # Errors
 ///

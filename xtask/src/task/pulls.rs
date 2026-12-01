@@ -26,6 +26,7 @@ pub trait Api {
 /// [`Api`] through the gh program, run in the checkout at `root`, which decides the repository.
 #[derive(Debug, Clone)]
 pub struct GhProcess {
+    /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
 }
 
@@ -72,6 +73,7 @@ pub fn printed(
 /// [`Pulls`] through an [`Api`].
 #[derive(Clone, Copy)]
 pub struct GitHubPulls<'api> {
+    /// The API that every request goes through.
     api: &'api dyn Api,
 }
 

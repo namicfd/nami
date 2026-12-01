@@ -150,6 +150,7 @@ fn is_plain_path(path: &str) -> bool {
 }
 
 /// The paths of `changed` that the CODEOWNERS `lines` protect, sorted and without duplicates.
+///
 /// As on GitHub, the last line that matches a path decides: a line without an owner after a
 /// broader owned one takes the protection off.
 #[must_use]
@@ -234,6 +235,9 @@ pub fn check_body<IssueProblem: Fn(u32) -> Option<String>>(
     problems.iter().map(|problem| format!("error[pr-body]: {problem}")).collect()
 }
 
+/// The problems with the follow-up issues section, whose lines are `section` if it is present.
+///
+/// It must say only `None`, or name issues for which `issue_problem` finds nothing wrong.
 fn follow_up_problems(
     section: Option<&[String]>,
     issue_problem: impl Fn(u32) -> Option<String>,
@@ -411,6 +415,10 @@ pub fn listed_issue_problem(github: &dyn GitHub, trust: &Trust, number: u32) -> 
     }
 }
 
+/// One problem per path of `protected` that the protected-files section does not list.
+///
+/// `section` holds the section's lines, if it is present; a missing section is one problem. A
+/// listed directory that ends in `/` lists every path below it.
 fn protected_file_problems(section: Option<&[String]>, protected: &[String]) -> Vec<String> {
     if protected.is_empty() {
         return Vec::new();

@@ -85,12 +85,16 @@ impl CellCount {
 /// Read-only view of per-cell values, indexed by [`CellIndex`].
 #[derive(Clone, Copy, Debug)]
 pub struct CellSlice<'a, T> {
+    /// The borrowed values, one per cell: the value of cell `i` is at position `i`. Its length
+    /// fits in a `u32`, since `new` asserts that it round-trips through [`CellCount`].
     values: &'a [T],
 }
 
 /// Mutable view of per-cell values, indexed by [`CellIndex`].
 #[derive(Debug)]
 pub struct CellSliceMut<'a, T> {
+    /// The borrowed values, one per cell: the value of cell `i` is at position `i`. Its length
+    /// fits in a `u32`, since `new` asserts that it round-trips through [`CellCount`].
     values: &'a mut [T],
 }
 

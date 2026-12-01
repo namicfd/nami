@@ -1,7 +1,8 @@
-//! What the base reads from the head's source as data, with `syn`, without running any head
-//! code (ADR-0022): the rule tables, the `check_*` calls of the rule modules, and the lint
-//! declarations and registrations. Each file is first held to the dialect of [`super::dialect`],
-//! in which these readings are what the compiler builds.
+//! What the base reads from the head's source as data, with `syn`.
+//!
+//! It runs no head code (ADR-0022) and reads the rule tables, the `check_*` calls of the rule
+//! modules, and the lint declarations and registrations. Each file is first held to the dialect of
+//! [`super::dialect`], in which these readings are what the compiler builds.
 //!
 //! Mutation testing makes no mutant for a changed table row. These checks cover the registry's
 //! tables as data: every base row must be in the head unchanged or narrowed in what it permits,
@@ -148,10 +149,12 @@ fn fields(row: &Expr) -> Result<BTreeMap<String, &Expr>, String> {
     Ok(found)
 }
 
+/// The expression of the field `name` of a row, which every row must have.
 fn field<'a>(fields: &BTreeMap<String, &'a Expr>, name: &str) -> Result<&'a Expr, String> {
     fields.get(name).copied().ok_or_else(|| format!("a row in {REGISTRY} has no `{name}`"))
 }
 
+/// The value of a field written as a string literal.
 fn string(expr: &Expr) -> Result<String, String> {
     if let Expr::Lit(literal) = expr
         && let Lit::Str(text) = &literal.lit
@@ -161,6 +164,7 @@ fn string(expr: &Expr) -> Result<String, String> {
     Err(format!("a field in {REGISTRY} is not a string literal"))
 }
 
+/// The value of a field written as `&[..]` of string literals.
 fn strings(expr: &Expr) -> Result<Vec<String>, String> {
     rows(expr)?.into_iter().map(string).collect()
 }
@@ -180,11 +184,13 @@ fn variant(expr: &Expr, expected: &str) -> Result<String, String> {
     }
 }
 
+/// Reads a row of the rule table into its id and the variant of its `RuleKind`.
 fn rule_row(row: &Expr) -> Result<(String, String), String> {
     let fields = fields(row)?;
     Ok((string(field(&fields, "id")?)?, variant(field(&fields, "kind")?, "RuleKind")?))
 }
 
+/// Reads a row of the ban table `table`, `PATH_BANS` or `MACRO_BANS`.
 fn ban_row(row: &Expr, table: &str) -> Result<Ban, String> {
     let fields = fields(row)?;
     let id = string(field(&fields, "id")?)?;
@@ -274,14 +280,15 @@ pub fn check_calls(relative: &str, text: &str) -> Result<BTreeSet<(String, Strin
     dialect::rules::call_sites(relative, text)
 }
 
-/// Compares what the base reads from both trees, into `verdict`, as part of the step
-/// [`Step::RuleSet`]: the registry, the `check_*` calls of each rule module, and the lints
-/// declared and registered. Each reading holds its own files of the head to the dialect, as
-/// [`dialect::check_head`] does for all of them, and fails alone: a file that cannot be read,
-/// or that is outside the dialect, leaves out only the readings of that file, and the others'
-/// findings are recorded (review of #57, round 13). A head file that cannot be read so is a
-/// form the ratchet refuses ([`Reason::Refused`]); a base file that cannot be read is missing
-/// evidence ([`Reason::Evidence`]).
+/// Compares what the base reads from both trees, into `verdict`.
+///
+/// This is part of the step [`Step::RuleSet`]. It compares the registry, the `check_*` calls of
+/// each rule module, and the lints declared and registered. Each reading holds its own files of the
+/// head to the dialect, as [`dialect::check_head`] does for all of them, and fails alone: a file
+/// that cannot be read, or that is outside the dialect, leaves out only the readings of that file,
+/// and the others' findings are recorded (review of #57, round 13). A head file that cannot be read
+/// so is a form the ratchet refuses ([`Reason::Refused`]); a base file that cannot be read is
+/// missing evidence ([`Reason::Evidence`]).
 pub fn check(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     let readings = [registry_findings(base, head)]
         .into_iter()
@@ -431,9 +438,11 @@ pub fn read_optional(root: &Path, relative: &str) -> Result<Option<String>, Stri
     fs::read_to_string(&path).map(Some).map_err(|error| format!("cannot read {relative}: {error}"))
 }
 
-/// The base's rules whose code sits in a rule path (their id is a string literal there, read
-/// from the module's tokens outside its tests) and that have no firing fixture in the base.
-/// Each needs a case before the ratchet can vouch for a change to it (ADR-0022).
+/// The base's rules whose code sits in a rule path and that have no firing fixture in the base.
+///
+/// A rule's code sits in a rule path when its id is a string literal there, read from the module's
+/// tokens outside its tests. Each needs a case before the ratchet can vouch for a change to it
+/// (ADR-0022).
 ///
 /// # Errors
 ///
@@ -458,10 +467,11 @@ pub fn rules_without_cases(base: &Path, tree: &Path) -> Result<Vec<String>, Stri
     Ok(uncovered)
 }
 
-/// The head's new rules, registered in the head and not in the base, whose code sits in a rule
-/// path of the head and that have no firing fixture in the head. A new rule's case comes with
-/// the head, which the canonical new rule shows; without one, nothing but the head's own
-/// tests would say that it fires (review of #55, thread 2).
+/// The head's new rules that have no firing fixture in the head.
+///
+/// A new rule is registered in the head and not in the base, and its code sits in a rule path of
+/// the head. A new rule's case comes with the head, which the canonical new rule shows; without
+/// one, nothing but the head's own tests would say that it fires (review of #55, thread 2).
 ///
 /// # Errors
 ///

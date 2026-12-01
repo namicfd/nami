@@ -1,5 +1,6 @@
-//! The indexes of the policy and the technical ADRs, generated from their files
-//! (ADR-20261128-1856, ADR-20261129-0742) and printed by `cargo xtask adr index`. They are not
+//! The indexes of the policy and the technical ADRs, printed by `cargo xtask adr index`.
+//!
+//! They are generated from the ADR files (ADR-20261128-1856, ADR-20261129-0742) and not
 //! committed (ADR-20261201-1517): a committed index made every two open ADR pull requests
 //! conflict, because each appended a row after the same last one.
 //!
@@ -211,6 +212,7 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The lines above the table of the index of `kind`: its title and where it comes from.
 fn header(kind: Kind) -> Vec<String> {
     let title = match kind {
         Kind::Policy => "# Architecture decision records: policy",
@@ -228,6 +230,7 @@ fn header(kind: Kind) -> Vec<String> {
     ]
 }
 
+/// One Markdown table row of `cells`, with each `|` in a cell escaped.
 fn row(cells: &[&str]) -> String {
     let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
     format!("| {} |", escaped.join(" | "))

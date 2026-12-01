@@ -1,5 +1,6 @@
-//! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742): every
-//! file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
+//! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742).
+//!
+//! Every file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
 //! `ADR-` reference in the repository names an ADR of either kind that exists
 //! (`adr-reference`), no technical ADR amends or supersedes a policy ADR (`adr-kind`), and no
 //! ADR has a status but `Superseded by` (`adr-in-force`, ADR-20261129-1613).
@@ -62,10 +63,11 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
-/// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
-/// merges without the code owner, so one that changed a policy ADR would change policy
-/// without them (ADR-20261129-0742). It amends one when its `- Amends` line names it outside
-/// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+/// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR.
+///
+/// A technical ADR merges without the code owner, so one that changed a policy ADR would change
+/// policy without them (ADR-20261129-0742). It amends one when its `- Amends` line names it
+/// outside parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
@@ -97,11 +99,13 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     violations
 }
 
-/// The rule `adr-in-force`: an ADR has at most one status line, anywhere in the file and in any
-/// case, and that one is `- Status: Superseded by ADR-<id>` in the header, naming an ADR. The
-/// pull request is the proposal and its merge the decision, so an ADR on `main` is in force,
-/// and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613). `adr-kind` and the
-/// index read the header's status alone, so a status anywhere else is reported too.
+/// The rule `adr-in-force`: an ADR's only status is `Superseded by`, in its header.
+///
+/// An ADR has at most one status line, anywhere in the file and in any case, and that one is
+/// `- Status: Superseded by ADR-<id>` in the header, naming an ADR. The pull request is the
+/// proposal and its merge the decision, so an ADR on `main` is in force, and a `Proposed` or
+/// `Accepted` line would mislead (ADR-20261129-1613). `adr-kind` and the index read the
+/// header's status alone, so a status anywhere else is reported too.
 #[must_use]
 pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
     let mut violations = Vec::new();

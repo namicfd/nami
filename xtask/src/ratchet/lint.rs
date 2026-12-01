@@ -179,6 +179,7 @@ pub(crate) fn parse_json(text: &str) -> Vec<Diagnostic> {
     found
 }
 
+/// The diagnostic in a compiler message, located at its primary span; `None` without a lint.
 fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
     let lint = message.get("code")?.get("code")?.as_str()?.to_owned();
     let level = message.get("level")?.as_str()?.to_owned();
@@ -428,8 +429,11 @@ pub(crate) fn rng(seed: u64) -> Rng {
 /// What the lint corpus's steps share: the base's cases, where each is planted or why that is
 /// not known, and what the base's library reports on them.
 struct Setup {
+    /// The base's UI cases.
     cases: Vec<UiCase>,
+    /// Where each case is planted, in the order of `cases`, or why the crates are not known.
     placements: Result<Vec<String>, String>,
+    /// What the base's library reports on the cases: what the head's must report too.
     expected: Vec<Diagnostic>,
 }
 

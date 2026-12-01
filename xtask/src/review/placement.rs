@@ -30,10 +30,11 @@ pub struct Placed {
 /// Most lines of one patch read: far above what GitHub sends for one file.
 const PATCH_LINES_MAX: usize = 1_000_000;
 
-/// The head-side lines that GitHub's `patch` of one file covers: from each hunk header's
-/// `+start`, every line that begins with `+` or a space, counted up; `-` lines and `\ No
-/// newline` markers do not move the head-side count. A header that does not parse ends the
-/// reading: the lines read before it stay.
+/// The head-side lines that GitHub's `patch` of one file covers.
+///
+/// From each hunk header's `+start`, every line that begins with `+` or a space, counted up;
+/// `-` lines and `\ No newline` markers do not move the head-side count. A header that does
+/// not parse ends the reading: the lines read before it stay.
 #[must_use]
 pub fn head_lines(patch: &str) -> Vec<u32> {
     let mut lines = Vec::new();

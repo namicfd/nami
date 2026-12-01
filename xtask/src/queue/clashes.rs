@@ -173,9 +173,11 @@ pub fn free_after(id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {
     panic!("{MINUTES_MAX} minutes after ADR-{id} are all taken");
 }
 
-/// Where pull request `pull` moves each of its ADRs that clashes, in words: the first free
-/// minute after it, given the IDs `taken` anywhere, and never a minute already handed to
-/// another of its ADRs. A legacy number gets a new ID from `cargo xtask adr new`.
+/// Where pull request `pull` moves each of its ADRs that clashes, in words.
+///
+/// That is the first free minute after it, given the IDs `taken` anywhere, and never a minute
+/// already handed to another of its ADRs. A legacy number gets a new ID from
+/// `cargo xtask adr new`.
 #[must_use]
 pub fn destinations(
     pull: u32,

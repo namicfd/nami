@@ -28,10 +28,11 @@ pub const QUEUE_PREFIX: &str = "gh-readonly-queue/";
 /// The workflow whose job and step names an issue may quote, relative to the root.
 pub const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
 
-/// The workflow of the required `ratchet` check (ADR-0022), whose merge-queue failures are
-/// filed too: a rule PR whose carried mutation evidence
-/// no longer matches, because another rule PR changed the same files first, is fixed by a
-/// rebase, like any other queue failure.
+/// The workflow of the required `ratchet` check (ADR-0022).
+///
+/// Its merge-queue failures are filed too: a rule PR whose carried mutation evidence no longer
+/// matches, because another rule PR changed the same files first, is fixed by a rebase, like
+/// any other queue failure.
 pub const GUARDRAILS_WORKFLOW: &str = ".github/workflows/guardrails.yml";
 
 /// The workflows whose failed merge-queue runs are filed, and whose job and step names an issue
@@ -102,9 +103,11 @@ impl Vocabulary {
     }
 }
 
-/// The values of the `name:` keys in a workflow file that are plain names: the workflow's,
-/// the jobs' and the steps'. A name with a character outside letters, digits, blanks and
-/// `()-_.,:/` is left out, so that a quoted name cannot end a Markdown code span.
+/// The values of the `name:` keys in a workflow file that are plain names.
+///
+/// They are the names of the workflow, the jobs and the steps. A name with a character outside
+/// letters, digits, blanks and `()-_.,:/` is left out, so that a quoted name cannot end a
+/// Markdown code span.
 #[must_use]
 pub fn workflow_names(workflow: &str) -> BTreeSet<String> {
     workflow

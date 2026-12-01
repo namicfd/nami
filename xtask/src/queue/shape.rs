@@ -33,8 +33,9 @@ const EARLIER: (&str, &str) = (
 /// What the body says before the other PRs of the merge group, and after them.
 const GROUP: (&str, &str) = (" The same merge group also held ", ", so the failure");
 
-/// True if `body` is the body that `cargo xtask queue failed` writes for the issue titled
-/// `title` in `repository`, with every quoted name in `vocabulary`. Repository names are
+/// True if `body` is the body that `cargo xtask queue failed` writes for the issue `title`.
+///
+/// The body must name `repository` and quote only names in `vocabulary`. Repository names are
 /// compared without ASCII case, as GitHub compares them.
 #[must_use]
 pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: &str) -> bool {
@@ -60,8 +61,9 @@ pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: 
     })
 }
 
-/// The issues that the queue-failure body `body` names as its PR's failures in other merge
-/// groups; none if it names none, or if the list is not in the form that [`finding`] writes.
+/// The issues that the queue-failure body `body` names as its PR's failures in other groups.
+///
+/// None if it names none, or if the list is not in the form that [`finding`] writes.
 /// `cargo xtask task` lets a session work an issue beside those it names (ADR-0021, point 6).
 #[must_use]
 pub fn other_failures_named(body: &str) -> BTreeSet<u32> {

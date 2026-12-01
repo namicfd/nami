@@ -122,14 +122,15 @@ const NO_OBSERVATIONS: &str = "no observations of these trees; the observations 
 /// Where the frozen copies of rule-path files live, for the ratchet's own tests.
 const FROZEN: &str = "xtask/fixtures/ratchet";
 
-/// The frozen copy of the rule-path file `relative`: `xtask/fixtures/ratchet/<relative>.frozen`,
-/// a snapshot that the ratchet's own tests read instead of the live file. The tests edit their
-/// inputs by exact text, so on the live files an additive change, such as a dispatch call at
-/// the tail of `text::check`, would break them, and the ratchet could never vouch for it
-/// (review of #57, round 8). Only the guard `the_rule_paths_are_in_the_dialect` reads the live
-/// rule files, and it anchors on no text. The canonical end-to-end tests copy the live tree on
-/// purpose, and are run by hand: they apply the diffs of [`canonical`] to the frozen copies,
-/// and stop with what to update if a live file they edit no longer equals its copy.
+/// The frozen copy of the rule-path file `relative`, which the ratchet's own tests read.
+///
+/// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
+/// live file. The tests edit their inputs by exact text, so on the live files an additive change,
+/// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
+/// never vouch for it (review of #57, round 8). Only the guard `the_rule_paths_are_in_the_dialect`
+/// reads the live rule files, and it anchors on no text. The canonical end-to-end tests copy the
+/// live tree on purpose, and are run by hand: they apply the diffs of [`canonical`] to the frozen
+/// copies, and stop with what to update if a live file they edit no longer equals its copy.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
@@ -173,13 +174,14 @@ impl Check {
     }
 }
 
-/// A step of the judge, and the phase of `observe` that gathers its evidence. Every step has
-/// the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records each finding
-/// into the verdict the moment it is known, and a failure as [`Verdict::fail`], so that no `?`
-/// can cross a step and drop what another step found (review of #57, round 13). Each phase of
-/// `observe` records its failure in the observations and the others go on, and the judge's
-/// step fails on it (round 14). The fault-injection test plants failures and findings at the
-/// steps' real read and record points ([`Faults`]).
+/// A step of the judge, and the phase of `observe` that gathers its evidence.
+///
+/// Every step has the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records
+/// each finding into the verdict the moment it is known, and a failure as [`Verdict::fail`], so
+/// that no `?` can cross a step and drop what another step found (review of #57, round 13). Each
+/// phase of `observe` records its failure in the observations and the others go on, and the judge's
+/// step fails on it (round 14). The fault-injection test plants failures and findings at the steps'
+/// real read and record points ([`Faults`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     /// The changed paths, CODEOWNERS and the head tree's fingerprint.
@@ -255,8 +257,9 @@ impl Step {
     }
 }
 
-/// Faults that the fault-injection test plants; the command line never sets any. They act at
-/// the steps' real points: `find` records a finding where its step reaches its body
+/// Faults that the fault-injection test plants; the command line never sets any.
+///
+/// They act at the steps' real points: `find` records a finding where its step reaches its body
 /// ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
 /// ([`Verdict::inject`]), the first read after that finding if the step also finds, so that the
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
@@ -274,10 +277,11 @@ pub struct Faults {
     pub fail_as: Option<Reason>,
 }
 
-/// Why the ratchet could not reach a verdict on something, and whether a code owner's approval
-/// of the head settles it. Only what is unprovable though the evidence is complete is settled;
-/// evidence that is missing, unreadable or mismatched, or a tool that failed, never is: the PR
-/// is fixed or the job re-run (review of #57, round 14).
+/// Why the ratchet could not reach a verdict on something.
+///
+/// Each reason says whether a code owner's approval of the head settles it. Only what is unprovable
+/// though the evidence is complete is settled; evidence that is missing, unreadable or mismatched,
+/// or a tool that failed, never is: the PR is fixed or the job re-run (review of #57, round 14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// Evidence that is missing, unreadable or mismatched, a check that was skipped, or a tool
@@ -768,12 +772,13 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     Ok((now, after))
 }
 
-/// Runs the head's tools on the base's cases and records what they printed. Runs head code.
-/// Each phase that fails records why in the observations, as [`Observations::failures`], and
-/// the others go on, so that a failure the head chooses never drops what was already observed
-/// (review of #57, round 14): the fingerprints, the tidy corpus with end to end, the lint
-/// library, the lint cases, and the mutation and null-mutant runs of each workspace. The
-/// judge's step for a phase fails on its recorded failure.
+/// Runs the head's tools on the base's cases and records what they printed.
+///
+/// Runs head code. Each phase that fails records why in the observations, as
+/// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
+/// what was already observed (review of #57, round 14): the fingerprints, the tidy corpus with end
+/// to end, the lint library, the lint cases, and the mutation and null-mutant runs of each
+/// workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -874,21 +879,23 @@ pub fn judge_all(base: &Path, head: &Path, observed: &Observations, tools: &Tool
     judge_with(base, head, Ok(observed), tools)
 }
 
-/// The verdict when there are no observations to judge, for `reason`: the observing job
-/// failed, or its record cannot be read. Every step that needs no observations still runs
-/// ([`judge_with`]), so that its findings fail the PR whatever the owner approved.
+/// The verdict when there are no observations to judge, for `reason`.
+///
+/// The observing job failed, or its record cannot be read. Every step that needs no observations
+/// still runs ([`judge_with`]), so that its findings fail the PR whatever the owner approved.
 #[must_use]
 pub fn judge_unobserved(base: &Path, head: &Path, tools: &Tools<'_>, reason: &str) -> Verdict {
     judge_with(base, head, Err(reason), tools)
 }
 
-/// Judges `observed`, or the reason there are none, into one accumulator. Every step of
-/// [`STEPS`] has the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records
-/// each finding the moment it is known, and a failure as [`Verdict::fail`], and the judge goes
-/// on to the next step whatever failed. So no failure drops a finding (review of #57, rounds 11
-/// to 13), and the fault-injection test checks that for every pair of steps. A step whose
-/// inputs a failed step did not give, such as the corpus without observations of these trees,
-/// is entered and finds nothing.
+/// Judges `observed`, or the reason there are none, into one accumulator.
+///
+/// Every step of [`STEPS`] has the form `fn step(.., verdict: &mut Verdict)` and returns nothing:
+/// it records each finding the moment it is known, and a failure as [`Verdict::fail`], and the
+/// judge goes on to the next step whatever failed. So no failure drops a finding (review of #57,
+/// rounds 11 to 13), and the fault-injection test checks that for every pair of steps. A step whose
+/// inputs a failed step did not give, such as the corpus without observations of these trees, is
+/// entered and finds nothing.
 #[must_use]
 pub fn judge_with(
     base: &Path,
@@ -1274,15 +1281,16 @@ pub fn check_all(base: &Path, head: &Path, tools: &Tools<'_>) -> Verdict {
     judge_all(base, head, &observe(base, head, tools), tools)
 }
 
-/// `verdict`, settled by a code owner if it can be. A code owner's approval of the head commit
-/// settles a no verdict only when each of its reasons is unprovable though the evidence is
-/// complete ([`Reason::settleable`]): a form the ratchet refuses, such as a file outside the
-/// dialect, a symbolic link or a name the walk refuses ([`tree`]). Each becomes a note, and so
-/// does each unproven item, and the verdict passes. Evidence that is missing, unreadable or
-/// mismatched, a tool that failed, and a merge group whose rule-path diff is not the carried
-/// one are never settled: an honest PR's remedy is a change to the PR, or a re-run (review of
-/// #57, rounds 14 and 15). A verdict with any finding is never settled: it fails, and its
-/// summary lists what was not judged as well (round 11).
+/// `verdict`, settled by a code owner if it can be.
+///
+/// A code owner's approval of the head commit settles a no verdict only when each of its reasons is
+/// unprovable though the evidence is complete ([`Reason::settleable`]): a form the ratchet refuses,
+/// such as a file outside the dialect, a symbolic link or a name the walk refuses ([`tree`]). Each
+/// becomes a note, and so does each unproven item, and the verdict passes. Evidence that is
+/// missing, unreadable or mismatched, a tool that failed, and a merge group whose rule-path diff is
+/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run
+/// (review of #57, rounds 14 and 15). A verdict with any finding is never settled: it fails, and
+/// its summary lists what was not judged as well (round 11).
 ///
 /// # Errors
 ///

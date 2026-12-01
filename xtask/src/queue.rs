@@ -45,6 +45,7 @@ use crate::issue::github::{Gh, GitHub};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
 use crate::issue::{self, Draft, FileOptions};
 
+/// The usage line that the argument errors of `cargo xtask queue` end with.
 const USAGE: &str =
     "usage: cargo xtask queue clashes --pr <number> [--comment] | failed --run <id>";
 
@@ -103,9 +104,10 @@ fn execute_wired<Client: Forge + GitHub>(
     execute(workflow, workflow, filer, trust, vocabulary, arguments)
 }
 
-/// Runs one command against `forge`, reading issues from `issues` and creating them through
-/// `filer` only, trusting the authors in `trust`, and quoting only what `vocabulary` returns.
-/// Returns what the command prints, or the error to report.
+/// Runs one command against `forge`, and returns what it prints or the error to report.
+///
+/// It reads issues from `issues` and creates them through `filer` only, trusts the authors in
+/// `trust`, and quotes only what `vocabulary` returns.
 ///
 /// # Errors
 ///
@@ -130,11 +132,13 @@ pub fn execute(
     }
 }
 
+/// Parses a pull request number, with or without a leading `#`.
 fn parse_pull(text: &str) -> Result<u32, String> {
     let number = issue::canonical_number(text.strip_prefix('#').unwrap_or(text));
     number.ok_or_else(|| format!("`{text}` is not a pull request number; {USAGE}"))
 }
 
+/// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
     let id = text.parse::<u64>().ok().filter(|id| *id > 0 && !text.starts_with(['0', '+']));
     id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))

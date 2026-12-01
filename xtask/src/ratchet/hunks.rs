@@ -79,9 +79,10 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
     hunks
 }
 
-/// The hunks between the base's and the head's copy of `relative`, from `git diff --no-index`
-/// with no context, run in `work`, outside both trees, with no external diff or text
-/// conversion. A file missing on one side is diffed against `/dev/null`.
+/// The hunks between the base's and the head's copy of `relative`.
+///
+/// They come from `git diff --no-index` with no context, run in `work`, outside both trees, with no
+/// external diff or text conversion. A file missing on one side is diffed against `/dev/null`.
 ///
 /// # Errors
 ///
@@ -140,9 +141,11 @@ fn covered(first: u32, lines: &[String], ranges: &[(u32, u32)]) -> bool {
     lines.iter().zip(first..).all(|(line, number)| is_comment(line) || inside(number))
 }
 
-/// True if a hunk needs no mutant: each of its lines, on both sides, is a comment or blank, or
-/// lies inside an exempt range of its side. Line by line, so that a hunk of two new
-/// declarations with a blank line between them is exempt (review of #57, round 8).
+/// True if a hunk needs no mutant.
+///
+/// Each of its lines, on both sides, is a comment or blank, or lies inside an exempt range of its
+/// side. Line by line, so that a hunk of two new declarations with a blank line between them is
+/// exempt (review of #57, round 8).
 #[must_use]
 pub fn is_exempt(hunk: &Hunk, head_ranges: &[(u32, u32)], base_ranges: &[(u32, u32)]) -> bool {
     covered(hunk.head_first, &hunk.added, head_ranges)

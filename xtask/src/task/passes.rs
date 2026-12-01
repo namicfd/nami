@@ -1,6 +1,8 @@
-//! What `check-pr` asks of a change to `passes` (ADR-20261129-1827, superseding ADR-0017's
-//! mechanism): a pull request sets only its own task's `passes`, from `false` to `true`, and
-//! only when that task's acceptance tests pass in this run. No change sets it back to `false`.
+//! What `check-pr` asks of a change to `passes`.
+//!
+//! The rules are ADR-20261129-1827's, superseding ADR-0017's mechanism: a pull request sets
+//! only its own task's `passes`, from `false` to `true`, and only when that task's acceptance
+//! tests pass in this run. No change sets it back to `false`.
 //!
 //! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository. On
 //!   `pull_request` events CI passes the PR's head from the event; in the merge queue the branch
@@ -96,6 +98,7 @@ pub struct Change<'change> {
     pub head: Option<&'change PullHead>,
 }
 
+/// The usage line that the argument errors of `test` and `check-pr` end with.
 const USAGE: &str = "usage: cargo xtask task test <id> | check-pr <base> [<branch> [<pull \
                      request> [--author <login> --head-repo <owner/name> --repo <owner/name>]]]";
 
@@ -171,10 +174,11 @@ pub fn task_of_branch(branch: &str) -> Option<&str> {
     is_task.then_some(id)
 }
 
-/// The commit that `check-pr` compares the change with. In the merge queue, `base` is the
-/// group's base, and the branch also holds the PRs ahead of this one; then the change is this
-/// PR's own squashed commit, `HEAD`, whose subject ends in `(#<pull>)`, and the base is its
-/// parent. Everywhere else it is `base`.
+/// The commit that `check-pr` compares the change with.
+///
+/// In the merge queue, `base` is the group's base, and the branch also holds the PRs ahead of
+/// this one; then the change is this PR's own squashed commit, `HEAD`, whose subject ends in
+/// `(#<pull>)`, and the base is its parent. Everywhere else it is `base`.
 ///
 /// # Errors
 ///
@@ -211,11 +215,12 @@ pub fn flips(base: &[Task], head: &[Task]) -> Vec<String> {
     flipped
 }
 
-/// Advisory `warning:` lines about plan changes that move the base of a later flip: one per
-/// dependency edge that the change drops between two tasks that both remain, where the
-/// dependency does not pass at the base, and one per unfinished task whose acceptance names
-/// change. A later flip is judged on the new plan; re-planning makes such changes on purpose,
-/// so they are not refused (ADR-20261129-1827, known gaps).
+/// Advisory `warning:` lines about plan changes that move the base of a later flip.
+///
+/// There is one per dependency edge that the change drops between two tasks that both remain,
+/// where the dependency does not pass at the base, and one per unfinished task whose
+/// acceptance names change. A later flip is judged on the new plan; re-planning makes such
+/// changes on purpose, so they are not refused (ADR-20261129-1827, known gaps).
 #[must_use]
 pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
     let at_head: BTreeMap<&str, &Task> = head.iter().map(|task| (task.id.as_str(), task)).collect();
@@ -251,9 +256,10 @@ pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
     lines
 }
 
-/// Tasks that pass at the base and do not pass at the head: set back to false, or gone from the
-/// plans, which a removal or a rename is. Moving a plan from `active/` to `completed/` keeps
-/// its tasks, so it reopens nothing.
+/// Tasks that pass at the base and do not pass at the head.
+///
+/// They are set back to false, or gone from the plans, which a removal or a rename is. Moving
+/// a plan from `active/` to `completed/` keeps its tasks, so it reopens nothing.
 #[must_use]
 pub fn reopened(base: &[Task], head: &[Task]) -> Vec<String> {
     let head_passing: BTreeSet<&str> =
@@ -309,12 +315,14 @@ fn head_branch(change: &Change<'_>, pulls: &dyn Pulls) -> Result<String, String>
     }
 }
 
-/// CI: fail if the change sets `passes` back to `false` anywhere, or sets it to `true` on any
-/// task but its own branch's, or on its own without that task's tests passing in this run.
-/// On a branch `task/<id>`, also list the files outside the task's `owner_paths`, and say so
-/// when it leaves its own `passes` unset (both advisory). The task's definition comes from
-/// the base, so a branch cannot widen its own `owner_paths` or swap its own test names; the
-/// test code is the change's own (ADR-20261129-1827, known gaps).
+/// CI: fail unless the change only flips its own task's `passes`, with that task's tests passing.
+///
+/// That is, fail if it sets `passes` back to `false` anywhere, or sets it to `true` on any task
+/// but its own branch's, or on its own without that task's tests passing in this run. On a
+/// branch `task/<id>`, also list the files outside the task's `owner_paths`, and say so when it
+/// leaves its own `passes` unset (both advisory). The task's definition comes from the base,
+/// so a branch cannot widen its own `owner_paths` or swap its own test names; the test code is
+/// the change's own (ADR-20261129-1827, known gaps).
 ///
 /// # Errors
 ///
@@ -382,12 +390,13 @@ pub fn check_pr(
     ))
 }
 
-/// Why the change from `branch` may not set `passes` on the tasks `flipped`, given the tasks
-/// at the base and at the head. Empty means it may: exactly one task flips, its branch is
-/// `task/<id>` in this repository, it exists at the base, every dependency the base gives it
-/// passes at the head (so dropping one from `depends_on` in the same change does not help),
-/// and the tests that the base names as its acceptance tests run and pass now. They run only
-/// when the rest holds, and a name that matches no test fails.
+/// Why the change from `branch` may not set `passes` on the tasks `flipped`.
+///
+/// The tasks at the base and at the head are given. Empty means it may: exactly one task
+/// flips, its branch is `task/<id>` in this repository, it exists at the base, every
+/// dependency the base gives it passes at the head (so dropping one from `depends_on` in the
+/// same change does not help), and the tests that the base names as its acceptance tests run
+/// and pass now. They run only when the rest holds, and a name that matches no test fails.
 #[must_use]
 pub fn flip_problems(
     branch: &str,

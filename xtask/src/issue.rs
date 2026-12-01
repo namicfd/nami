@@ -29,6 +29,7 @@ use decision::Record;
 use github::{Comment, Gh, GitHub, Issue, LabelEvent};
 use trust::{BOT_LOGIN, KINDS, NEEDS_DECISION, Trust};
 
+/// The usage line that the argument errors of `cargo xtask issue` end with.
 const USAGE: &str = "usage: cargo xtask issue file --kind <guardrail-gap|bug|docs> \
                      [--needs-decision] [--new] <file.md> | show <number> | decide <number> \
                      --by <login> --date <YYYY-MM-DD> --source <text> <decision.md>";
@@ -139,6 +140,7 @@ pub(crate) fn canonical_number(digits: &str) -> Option<u32> {
     number
 }
 
+/// The `main` branch of `remote`, as a ref that git resolves, such as `origin/main`.
 fn main_of(remote: &str) -> String {
     format!("{remote}/main")
 }

@@ -29,8 +29,9 @@ use crate::tidy;
 /// Where the tidy fixtures live, relative to the root.
 pub(crate) const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
 
-/// The name endings of a firing and a passing fixture.
+/// The name ending of a firing fixture.
 const FIRES_SUFFIX: &str = ".fires.fixture";
+/// The name ending of a passing fixture.
 const PASSES_SUFFIX: &str = ".passes.fixture";
 
 /// The exit code of `tidy --file` for a file that breaks a rule (`tidy::cli::EXIT_VIOLATIONS`).
@@ -272,6 +273,7 @@ fn run_tidy(
     }
 }
 
+/// Captured output as text, with invalid UTF-8 replaced.
 fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -437,6 +439,8 @@ fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
         .collect()
 }
 
+/// The findings for one run of a fixture: the `expected` pairs it did not report, or, for a
+/// passing fixture outside the tree mode, the pairs it reported that the base does not.
 fn compare(
     fixture: &Fixture,
     run: &Run,

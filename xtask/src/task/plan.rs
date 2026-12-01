@@ -80,6 +80,9 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     load(root).map(|(_, violations)| violations)
 }
 
+/// Loads the plan directory `relative` under `root`: its tasks, and the violations found.
+///
+/// `active` says whether it lies under `active/`; a completed plan must have no open task.
 fn load_plan(
     root: &Path,
     relative: &Path,
@@ -137,6 +140,11 @@ pub fn parse_tasks(relative: &Path, text: &str, active: bool) -> (Vec<Task>, Vec
     (tasks, violations)
 }
 
+/// Parses one entry of the `tasks` array, or says what is wrong with it.
+///
+/// The entry needs exactly the fields of a task, a valid ID that does not name an issue, a
+/// title that is not blank, at least one owner path and one acceptance test, and only clean
+/// relative owner paths.
 fn task_from_json(entry: &Value) -> Result<Task, String> {
     let members = entry.as_object().ok_or_else(|| format!("is {}, not an object", entry.kind()))?;
     let names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
@@ -186,11 +194,13 @@ pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && allowed && !id.starts_with('-')
 }
 
+/// The field `name` of a task entry, which must be a string; the field list is checked first.
 fn string_field(entry: &Value, name: &str) -> Result<String, String> {
     let value = entry.get(name).expect("the field list was checked");
     value.as_str().map(str::to_owned).ok_or_else(|| format!("`{name}` must be a string"))
 }
 
+/// The field `name` of a task entry, which must be an array of non-empty strings.
 fn string_list(entry: &Value, name: &str) -> Result<Vec<String>, String> {
     let array = entry.get(name).and_then(Value::as_array);
     let items = array.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
@@ -300,6 +310,7 @@ fn reachable(edges: &[Vec<usize>], start: usize) -> BTreeSet<usize> {
     seen
 }
 
+/// One violation per task that is among its own `ancestors`: it depends on itself.
 fn check_cycles(tasks: &[Task], ancestors: &[BTreeSet<usize>]) -> Vec<Violation> {
     let cyclic = tasks
         .iter()

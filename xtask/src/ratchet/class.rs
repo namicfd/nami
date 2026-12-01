@@ -72,12 +72,14 @@ use syn::spanned::Spanned;
 
 use super::dialect;
 
-/// Names that reach the environment, the clock, processes, threads, the network or files:
-/// `std::env`, `env!`, `option_env!`, `std::time`, `std::process`, `std::thread`, `std::net`,
-/// `std::fs`, `std::io`, the methods of `Path` that ask the file system, and the workspace root
-/// that xtask's helpers read the tree from. `File` and `OpenOptions` are reached through `fs`,
-/// so `syn::File` is no such name. New code that names one, a test among it, can pin the file
-/// it tests or behave differently in CI than where the ratchet observes it, so it is an edit.
+/// Names that reach the environment, the clock, processes, threads, the network or files.
+///
+/// They are `std::env`, `env!`, `option_env!`, `std::time`, `std::process`, `std::thread`,
+/// `std::net`, `std::fs`, `std::io`, the methods of `Path` that ask the file system, and the
+/// workspace root that xtask's helpers read the tree from. `File` and `OpenOptions` are reached
+/// through `fs`, so `syn::File` is no such name. New code that names one, a test among it, can
+/// pin the file it tests or behave differently in CI than where the ratchet observes it, so it
+/// is an edit.
 pub const SENSITIVE: [&str; 23] = [
     "time",
     "SystemTime",
@@ -250,18 +252,24 @@ fn line_of(position: usize) -> u32 {
 
 /// One side of a changed Rust file: its text, which the spans point into, and its syntax.
 struct Side {
+    /// The file's text.
     text: String,
+    /// The file's syntax, parsed from `text`.
     file: syn::File,
 }
 
 /// One changed Rust file of the rule paths: its two sides, parsed.
 struct Code {
+    /// The file's path, relative to the workspace root.
     path: String,
+    /// The base's side; none for a new file.
     base: Option<Side>,
+    /// The head's side; none for a deleted file.
     head: Option<Side>,
 }
 
 impl Code {
+    /// Parses the file's `base` and `head` text, either of which may be absent but not both.
     fn read(path: &str, base: Option<String>, head: Option<String>) -> Result<Self, String> {
         let parse = |side: Option<String>| -> Result<Option<Side>, String> {
             let Some(text) = side else {
@@ -329,9 +337,10 @@ impl Code {
     }
 }
 
-/// The new items of the diff that a dispatch call or an `impl` may name, by the file that
-/// defines them: a name alone would let a new type in one file vouch for an `impl` of an
-/// existing type of the same name in another (review of #57, round 5).
+/// The new items of the diff that a dispatch call or an `impl` may name.
+///
+/// They are keyed by the file that defines them: a name alone would let a new type in one file
+/// vouch for an `impl` of an existing type of the same name in another (review of #57, round 5).
 #[derive(Debug, Default)]
 pub struct NewNames {
     /// `(file, function)`: new top-level functions.
@@ -437,6 +446,7 @@ fn lint_macro_name(mac: &syn::Macro) -> Option<String> {
 struct NewItem<'a> {
     /// The file that holds it.
     path: &'a str,
+    /// The item itself.
     item: &'a syn::Item,
     /// Its identifiers, macro bodies included.
     named: &'a BTreeSet<String>,
@@ -507,13 +517,15 @@ fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String
     ))
 }
 
-/// The names that reach the compiler's shared state from lint code: the diagnostic context
-/// and the session, and the calls that reset, steal or flush what other lints reported. A name
-/// is refused if it equals one of them or starts with one followed by `_` (`steal_*`,
-/// `emit_stashed_*`); `sessions` or `dcxs` pass, as names that reach nothing. A new lint pass
-/// shares the `LateContext` with the existing ones, so `cx.tcx.dcx().reset_err_count()` in its
-/// `check_crate_post` would make the reports of `nami_recursion` exit 0 (review of #57,
-/// round 7). `lint::exits_agree` turns such a run into no verdict; this refuses it earlier.
+/// The names that reach the compiler's shared state from lint code.
+///
+/// They are the diagnostic context and the session, and the calls that reset, steal or flush
+/// what other lints reported. A name is refused if it equals one of them or starts with one
+/// followed by `_` (`steal_*`, `emit_stashed_*`); `sessions` or `dcxs` pass, as names that
+/// reach nothing. A new lint pass shares the `LateContext` with the existing ones, so
+/// `cx.tcx.dcx().reset_err_count()` in its `check_crate_post` would make the reports of
+/// `nami_recursion` exit 0 (review of #57, round 7). `lint::exits_agree` turns such a run into
+/// no verdict; this refuses it earlier.
 pub const COMPILER_STATE: [&str; 7] =
     ["dcx", "sess", "session", "reset_err_count", "steal", "abort_if_errors", "emit_stashed"];
 
@@ -535,9 +547,10 @@ fn compiler_state(path: &str, named: &BTreeSet<String>) -> Option<String> {
     ))
 }
 
-/// The macros that read the source tree or the environment as code compiles. A new item,
-/// a test among them, may not use them: a test that pins `include_str!(file!())` kills every
-/// mutant of the file without testing a rule (review of #57, round 5).
+/// The macros that read the source tree or the environment as code compiles.
+///
+/// A new item, a test among them, may not use them: a test that pins `include_str!(file!())`
+/// kills every mutant of the file without testing a rule (review of #57, round 5).
 pub const INPUT_MACROS: [&str; 6] =
     ["include", "include_str", "include_bytes", "file", "env", "option_env"];
 
@@ -640,10 +653,12 @@ fn nested_item(item: &syn::Item) -> Option<String> {
 struct Nested {
     /// How many items deep the walk is; the new item itself is at 0.
     depth: u32,
+    /// The first problem found, as the reason the new item is an edit.
     found: Option<String>,
 }
 
 impl Nested {
+    /// Records `problem`, unless an earlier one was found.
     fn flag(&mut self, problem: String) {
         if self.found.is_none() {
             self.found = Some(problem);
@@ -804,7 +819,9 @@ fn quoted_lifetime(sequence: &[TokenTree], names: &[String]) -> Option<String> {
 
 /// Finds a use of one of `names` as a lifetime, macro bodies included.
 struct Lifetimes<'n> {
+    /// The lifetime names to look for, without the quote.
     names: &'n [String],
+    /// The first of `names` found used as a lifetime.
     found: Option<String>,
 }
 
@@ -994,7 +1011,9 @@ fn normal_at(path: &str, text: &str, span: Span) -> Result<String, String> {
 
 /// One step of [`normal`]'s walk: a token tree, or the end of a group.
 enum Piece {
+    /// A token tree still to walk.
     Tree(TokenTree),
+    /// The closing delimiter of a group whose contents were walked.
     Close(&'static str),
 }
 
@@ -1151,30 +1170,42 @@ fn module_items(module: &syn::ItemMod) -> &[syn::Item] {
 /// A function with a body, as the comparison sees it: its whole span and its block.
 #[derive(Clone, Copy)]
 struct Function<'a> {
+    /// The span of the whole function, attributes and signature included.
     span: Span,
+    /// Its signature.
     signature: &'a syn::Signature,
+    /// Its body.
     block: &'a syn::Block,
 }
 
 /// The comparison of an existing file's two sides.
 struct Existing<'a> {
+    /// The changed file.
     code: &'a Code,
+    /// The file's base side.
     base: &'a Side,
+    /// The file's head side.
     head: &'a Side,
+    /// The new items of the whole diff, which a dispatch call or an `impl` may name.
     new: &'a NewNames,
+    /// The class being built, which collects the file's edits and dispatch calls.
     class: &'a mut Class,
+    /// The new items dispatched so far, in every file: each may be dispatched once.
     dispatched: &'a mut BTreeSet<String>,
 }
 
 impl Existing<'_> {
+    /// Records `what` as an edit of the file.
     fn edit(&mut self, what: &str) {
         self.class.edits.push(format!("{}: {what}", self.code.path));
     }
 
+    /// The base's tokens at `span` as flat text without doc comments.
     fn normal_base(&self, span: Span) -> Result<String, String> {
         normal_at(&self.code.path, &self.base.text, span)
     }
 
+    /// The head's tokens at `span` as flat text without doc comments.
     fn normal_head(&self, span: Span) -> Result<String, String> {
         normal_at(&self.code.path, &self.head.text, span)
     }
@@ -1206,6 +1237,8 @@ impl Existing<'_> {
         Ok(())
     }
 
+    /// Compares the base's item `key` with the head's: a function, an `impl` or a test module
+    /// member by member, any other changed item as an edit.
     fn compare_item(
         &mut self,
         key: &str,

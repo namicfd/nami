@@ -52,10 +52,11 @@ pub enum Entry {
     },
 }
 
-/// Every file and link below `root`, by path relative to `root`, with `/` as separator. A name
-/// in a refused form (module docs) is refused, keyed by its escaped bytes if it is not valid
-/// UTF-8, and so is a key that two names map to, whatever order the directory lists them in.
-/// A refused directory is not entered.
+/// Every file and link below `root`, by path relative to `root`, with `/` as separator.
+///
+/// A name in a refused form (module docs) is refused, keyed by its escaped bytes if it is not valid
+/// UTF-8, and so is a key that two names map to, whatever order the directory lists them in. A
+/// refused directory is not entered.
 ///
 /// # Errors
 ///
@@ -176,10 +177,11 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(found)
 }
 
-/// The paths whose entry differs between the two trees: changed, added or removed. Sorted.
-/// Refused paths are never among them: no reader can open them by their key. A key that either
-/// tree refuses is dropped from both, so that a file the other tree holds under it is not
-/// compared against nothing (review of #57, round 16); the judge refuses the head instead.
+/// The paths whose entry differs between the two trees: changed, added or removed.
+///
+/// They are sorted. Refused paths are never among them: no reader can open them by their key. A key
+/// that either tree refuses is dropped from both, so that a file the other tree holds under it is
+/// not compared against nothing (review of #57, round 16); the judge refuses the head instead.
 ///
 /// # Errors
 ///
@@ -206,9 +208,11 @@ pub fn changed_paths(base: &Path, head: &Path) -> io::Result<Vec<String>> {
     Ok(changed)
 }
 
-/// A fingerprint of the tree below `root` (FNV-1a over every path and its content, in order),
-/// and its symbolic links, sorted. The observer records the fingerprint of the head it ran on,
-/// and the judge compares it with that of the head it reads, so that both saw the same files.
+/// A fingerprint of the tree below `root`, and its symbolic links, sorted.
+///
+/// The fingerprint is FNV-1a over every path and its content, in order. The observer records the
+/// fingerprint of the head it ran on, and the judge compares it with that of the head it reads, so
+/// that both saw the same files.
 ///
 /// # Errors
 ///
@@ -276,6 +280,7 @@ pub fn is_plain_relative(path: &Path) -> bool {
 /// build output, so that nothing the ratchet does to it reaches the original (PR #37).
 #[derive(Debug)]
 pub struct Scratch {
+    /// The root of the copy.
     root: PathBuf,
 }
 
@@ -346,7 +351,9 @@ impl Scratch {
 #[derive(Debug)]
 #[must_use = "a planted file stays in the tree until it is removed"]
 pub struct Planted {
+    /// Where the file was planted.
     path: PathBuf,
+    /// The content of the file it replaced; `None` if there was none.
     original: Option<Vec<u8>>,
     /// The directories that planting created, innermost first.
     created: Vec<PathBuf>,

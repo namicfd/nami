@@ -46,6 +46,7 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs `cargo xtask tidy` on this workspace and prints every violation.
 fn run_tidy() -> ExitCode {
     let root = xtask::workspace_root();
     match tidy::check(&root) {

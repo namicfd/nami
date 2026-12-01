@@ -85,6 +85,7 @@ fn ends_path_segment(tree: &TokenTree) -> bool {
     matches!(tree, TokenTree::Ident(_)) || is_punct(tree, '>')
 }
 
+/// True if `trees` start with `::`, which continues a path.
 fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
     matches!(trees, [first, second, ..] if is_punct(first, ':') && is_punct(second, ':'))
 }

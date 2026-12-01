@@ -41,6 +41,7 @@ use crate::dylint::FNV_OFFSET;
 /// The exit code for "no verdict".
 const EXIT_NO_VERDICT: u8 = 2;
 
+/// The usage line, appended to every error about the command line.
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
@@ -55,35 +56,52 @@ fn is_commit(text: &str) -> bool {
 /// What to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
+    /// No subcommand: observe and judge in one run.
     Both,
+    /// `observe`: run the head's tools and write the observations to this file.
     Observe(PathBuf),
+    /// `judge`: judge the observations read from this file.
     Judge(PathBuf),
 }
 
 /// The parsed command line.
 #[derive(Debug)]
 struct Arguments {
+    /// What to do, from the subcommand.
     mode: Mode,
+    /// `--base`: the base tree, which must be this checkout.
     base: PathBuf,
+    /// `--head`: the head tree.
     head: PathBuf,
+    /// `--pr`: the pull request whose reviews are read; `None` with `--no-review`.
     pull: Option<u32>,
+    /// `--pr-head`: the pull request's head commit that is judged.
     pull_head: Option<String>,
+    /// `--reviewer`: the reviewer app's login; `None` until the app exists.
     reviewer: Option<String>,
+    /// `--commits`: the commits judged, as `<base>..<head>`, for the summary.
     commits: Option<String>,
+    /// `--commit`: the commit whose tree `observe` copies.
     commit: Option<String>,
+    /// False with `--no-mutants`, which skips mutation testing.
     mutants: bool,
+    /// `--head-xtask`: the head's xtask binary; `None` builds it from the head.
     head_xtask: Option<PathBuf>,
+    /// `--seed`: the seed of the placements; `None` derives it.
     seed: Option<u64>,
+    /// `--work`: the directory for scratch trees and build output.
     work: Option<PathBuf>,
     /// A directory with a pull request's observation and the trees it observed, whose mutation
     /// evidence a merge group's judge reads ([`super::carry`]).
     carried: Option<PathBuf>,
 }
 
+/// The value `text` of the option `option`, parsed as a number.
 fn number<T: FromStr>(option: &str, text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("`{option}` takes a number, not `{text}`; {USAGE}"))
 }
 
+/// Parses the command line after `ratchet`, and checks the options against each other.
 fn parse(command_line: &[&str]) -> Result<Arguments, String> {
     let (subcommand, options) = match command_line.first() {
         Some(&"observe") => ("observe", command_line.get(1..).unwrap_or_default()),

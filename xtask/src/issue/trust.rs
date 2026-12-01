@@ -111,11 +111,12 @@ impl Trust {
     }
 }
 
-/// The trust list from `.github/CODEOWNERS` at `reference`, such as `origin/main`, with what
-/// the CI app's issues are checked against: the vocabulary (the names of the queue workflows,
-/// `ci.yml` and `guardrails.yml`, at `reference`) and the repository that `reference`'s remote
-/// names. When either cannot be loaded, the CI app's issues are not trusted, and the refusal
-/// says why: failing closed is safe.
+/// The trust list from `.github/CODEOWNERS` at `reference`, such as `origin/main`.
+///
+/// It comes with what the CI app's issues are checked against: the vocabulary (the names of the
+/// queue workflows, `ci.yml` and `guardrails.yml`, at `reference`) and the repository that
+/// `reference`'s remote names. When either cannot be loaded, the CI app's issues are not
+/// trusted, and the refusal says why: failing closed is safe.
 ///
 /// # Errors
 ///
@@ -141,10 +142,11 @@ pub fn load(root: &Path, reference: &str) -> Result<Trust, String> {
     })
 }
 
-/// Why agents may not read `issue` at all, or `None` if they may: it is a pull request, its
-/// author is neither the bot nor a code owner, or the CI app filed anything but a queue
-/// failure in exactly the title and body that `cargo xtask queue failed` writes. The reason
-/// never quotes the issue's text.
+/// Why agents may not read `issue` at all, or `None` if they may.
+///
+/// They may not if it is a pull request, if its author is neither the bot nor a code owner, or
+/// if the CI app filed anything but a queue failure in exactly the title and body that
+/// `cargo xtask queue failed` writes. The reason never quotes the issue's text.
 #[must_use]
 pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
     let number = issue.number;
@@ -182,9 +184,11 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
     None
 }
 
-/// Why agents may not work on `issue`, or `None` if they may. `events` are the issue's label
-/// events, oldest first, and `comments` its comments; [`needs_record`] says when the
-/// comments matter. A reason never quotes the issue's text, which may be untrusted.
+/// Why agents may not work on `issue`, or `None` if they may.
+///
+/// `events` are the issue's label events, oldest first, and `comments` its comments;
+/// [`needs_record`] says when the comments matter. A reason never quotes the issue's text,
+/// which may be untrusted.
 #[must_use]
 pub fn unworkable(
     issue: &Issue,
@@ -223,6 +227,7 @@ pub fn needs_record(issue: &Issue, events: &[LabelEvent]) -> bool {
     last_bot_removal(events).is_some() && bot_owns_label(issue, events).is_ok()
 }
 
+/// The latest addition or removal of `needs-decision` in `events`, which run oldest first.
 fn last_decision_event(events: &[LabelEvent]) -> Option<&LabelEvent> {
     events.iter().rev().find(|event| event.label == NEEDS_DECISION)
 }
@@ -237,11 +242,12 @@ fn latest_addition(events: &[LabelEvent]) -> Option<&LabelEvent> {
     events.iter().rev().find(|event| event.label == NEEDS_DECISION && event.added)
 }
 
-/// Whether the bot alone may answer `needs-decision` on `issue` with a decision record, and if
-/// so the label's latest addition. It may only if the bot opened the issue and made every
-/// addition and removal of the label in the issue's whole history. Once anyone else touched the
-/// label, only a code owner lifts it. The rule looks at no order of events, so no order of
-/// events gets around it.
+/// Whether the bot alone may answer `needs-decision` on `issue` with a decision record.
+///
+/// If it may, this gives the label's latest addition. It may only if the bot opened the issue
+/// and made every addition and removal of the label in the issue's whole history. Once anyone
+/// else touched the label, only a code owner lifts it. The rule looks at no order of events,
+/// so no order of events gets around it.
 ///
 /// # Errors
 ///
@@ -376,9 +382,10 @@ pub fn misdated(date: &str, added: &Timestamp, posted: &Timestamp) -> Option<Str
     None
 }
 
-/// Whether the repository, whose labels are `labels`, still has `needs-decision`. A renamed or
-/// deleted label leaves no removal in an issue's events, so without it nobody can tell which
-/// issues wait for a decision, and agents take none.
+/// Whether the repository, whose labels are `labels`, still has `needs-decision`.
+///
+/// A renamed or deleted label leaves no removal in an issue's events, so without it nobody can
+/// tell which issues wait for a decision, and agents take none.
 ///
 /// # Errors
 ///

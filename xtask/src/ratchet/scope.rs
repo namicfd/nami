@@ -39,10 +39,12 @@ const LINT_DIRECTORY: &str = "lints/";
 /// The xtask module that runs dylint over the workspace.
 const DYLINT_WRAPPER: &str = "xtask/src/dylint.rs";
 
-/// The CODEOWNERS that the policy flip of ADR-0022 gives: `today`'s file with a line without an
-/// owner for each rule path appended, so that on GitHub, where the last matching line wins, the
-/// rule paths lose their owner and every other path keeps it. The "after ADR-0022" verdict is
-/// computed with it, and the flipped file in the policy PR must equal it.
+/// The CODEOWNERS that the policy flip of ADR-0022 gives.
+///
+/// It is `today`'s file with a line without an owner for each rule path appended, so that on
+/// GitHub, where the last matching line wins, the rule paths lose their owner and every other path
+/// keeps it. The "after ADR-0022" verdict is computed with it, and the flipped file in the policy
+/// PR must equal it.
 #[must_use]
 pub fn flipped_codeowners(today: &str) -> String {
     let mut flipped = today.trim_end().to_owned();

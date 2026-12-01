@@ -37,9 +37,10 @@ pub struct Diff {
 /// The tail of `text::check`, after which the new rule's dispatch call goes.
 const TEXT_TAIL: &str = "    }\n    violations\n}\n\n/// True if the first line above";
 
-/// A new line rule, `trailing-space`: a function dispatched at the tail of `text::check` with
-/// a shared parameter passed as it is, its registry row, and a fixture on which it fires and
-/// one on which it does not.
+/// A new line rule, `trailing-space`, with its registry row and two fixtures.
+///
+/// The rule is a function dispatched at the tail of `text::check` with a shared parameter passed as
+/// it is; one fixture makes it fire and one does not.
 pub const TEXT_RULE: Diff = Diff {
     name: "text-rule",
     edits: &[

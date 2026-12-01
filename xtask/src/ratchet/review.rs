@@ -332,16 +332,17 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
     problems
 }
 
-/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`, whose head
-/// must still be `judged`, for the reviewer app `reviewer`, into `verdict`; `owners` are the
-/// code owners of the base, who may resolve the reviewer's threads too, except on a pull
-/// request they opened. It records the finding that the reviewer opened the PR, then those of
-/// its requests for changes, then those of its threads, page by page, each as soon as it is
-/// read. Whatever cannot be read fails the
-/// step without dropping a finding read before or after it (review of #57, round 13): GitHub
-/// cannot be asked, the head has moved on from `judged`, or `reviewer` is not an app other than
-/// the agents' own. It records the app's approval, which an edit needs, only when the
-/// reviewer's latest decision approves the head and the gate read everything and found nothing.
+/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`.
+///
+/// The head of `pull` must still be `judged`; the rule is applied for the reviewer app `reviewer`,
+/// into `verdict`; `owners` are the code owners of the base, who may resolve the reviewer's threads
+/// too, except on a pull request they opened. It records the finding that the reviewer opened the
+/// PR, then those of its requests for changes, then those of its threads, page by page, each as
+/// soon as it is read. Whatever cannot be read fails the step without dropping a finding read
+/// before or after it (review of #57, round 13): GitHub cannot be asked, the head has moved on from
+/// `judged`, or `reviewer` is not an app other than the agents' own. It records the app's approval,
+/// which an edit needs, only when the reviewer's latest decision approves the head and the gate
+/// read everything and found nothing.
 pub fn check(
     reviews: &dyn Reviews,
     pull: u32,
@@ -494,12 +495,13 @@ fn thread_findings(
     );
 }
 
-/// True if a user that the base's CODEOWNERS (`codeowners`) names approved the commit judged,
-/// which must still be the pull request's head, and no code owner's latest decision requests
-/// changes. Each owner counts by their latest review that decided something: a later request
-/// for changes, or the dismissal of the approval, cancels it. Such an approval stands in for
-/// whatever the ratchet cannot prove, so that a rule-only PR needs the owner, never the admin
-/// bypass (ADR-0022).
+/// True if a code owner approved the commit judged and none requests changes.
+///
+/// The code owners are the users that the base's CODEOWNERS (`codeowners`) names; the commit judged
+/// must still be the pull request's head, and no code owner's latest decision may request changes.
+/// Each owner counts by their latest review that decided something: a later request for changes, or
+/// the dismissal of the approval, cancels it. Such an approval stands in for whatever the ratchet
+/// cannot prove, so that a rule-only PR needs the owner, never the admin bypass (ADR-0022).
 ///
 /// # Errors
 ///
@@ -641,7 +643,9 @@ const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repo
 /// [`Reviews`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct GhReviews {
+    /// The checkout that `gh` runs in, which decides the repository.
     root: PathBuf,
+    /// The program run as `gh`.
     program: PathBuf,
 }
 
@@ -659,6 +663,7 @@ impl GhReviews {
         Self { root: root.to_path_buf(), program: program.to_path_buf() }
     }
 
+    /// Runs `gh api` with `arguments` and returns what it printed.
     fn api(&self, arguments: &[&str]) -> Result<String, String> {
         let output = Command::new(&self.program)
             .arg("api")

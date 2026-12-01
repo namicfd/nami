@@ -148,6 +148,7 @@ impl Observations {
     }
 }
 
+/// One recorded run as a JSON object, the form [`run_from`] reads back.
 fn run_json(run: &Run) -> String {
     let exit = run.exit.map_or_else(|| "null".to_owned(), |code| code.to_string());
     let files: Vec<String> = run
@@ -184,6 +185,7 @@ fn failure_from(value: &Value) -> Result<(Step, String), String> {
     Ok((step, reason))
 }
 
+/// The string member `key` of an observation's object.
 fn text_of(value: &Value, key: &str) -> Result<String, String> {
     value
         .get(key)
@@ -192,6 +194,7 @@ fn text_of(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("an observation has no text `{key}`"))
 }
 
+/// Reads one recorded run back from its JSON object.
 fn run_from(value: &Value) -> Result<Run, String> {
     let exit = match value.get("exit") {
         Some(Value::Null) => None,
