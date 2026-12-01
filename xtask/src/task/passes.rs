@@ -15,11 +15,13 @@
 //! ahead of it in the group is not taken for its own.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::path::Path;
 
 use super::acceptance::Acceptance;
 use super::claims::{self, git};
 use super::plan::Task;
+use crate::issue::ID_PREFIX;
 use crate::queue::failure::{pull_of_message, queue_entry};
 
 /// The line that marks a task as not passing yet, as the plans write it.
@@ -74,8 +76,8 @@ pub struct Services<'services> {
 }
 
 /// Both services are trait objects without `Debug`, so only the type is named.
-impl std::fmt::Debug for Services<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Services<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Services").finish_non_exhaustive()
     }
 }
@@ -165,7 +167,7 @@ fn test(root: &Path, tests: &dyn Acceptance, id: &str) -> Result<String, String>
 #[must_use]
 pub fn task_of_branch(branch: &str) -> Option<&str> {
     let id = branch.strip_prefix(claims::PREFIX)?;
-    let is_task = super::plan::is_valid_id(id) && !id.starts_with(crate::issue::ID_PREFIX);
+    let is_task = super::plan::is_valid_id(id) && !id.starts_with(ID_PREFIX);
     is_task.then_some(id)
 }
 

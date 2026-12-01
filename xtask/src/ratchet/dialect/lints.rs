@@ -11,6 +11,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
 use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
@@ -386,9 +387,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
 }
 
 /// The lower-case names of `register_lints(&[NAME, ..])`'s one argument, if it has that form.
-fn registered_names(
-    arguments: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
-) -> Option<Vec<String>> {
+fn registered_names(arguments: &Punctuated<syn::Expr, syn::Token![,]>) -> Option<Vec<String>> {
     let [syn::Expr::Reference(reference)] = arguments.iter().collect::<Vec<_>>().as_slice() else {
         return None;
     };

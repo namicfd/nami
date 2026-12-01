@@ -9,6 +9,7 @@
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
 //! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
 
+use crate::pr;
 use crate::pr::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
@@ -59,7 +60,7 @@ pub fn flipped_codeowners(today: &str) -> String {
 pub fn rule_patterns() -> Vec<Pattern> {
     let patterns: Vec<Pattern> = RULE_PATHS
         .iter()
-        .map(|path| crate::pr::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
+        .map(|path| pr::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
         .collect();
     assert!(
         patterns

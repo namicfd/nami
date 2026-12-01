@@ -16,6 +16,8 @@ use std::path::Path;
 use super::decision::Record;
 use super::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::queue::failure::Vocabulary;
+use crate::queue::shape;
+use crate::task::claims;
 
 /// The GitHub App that agents act as. A user name cannot contain `[`, so no user can take it.
 pub const BOT_LOGIN: &str = "nami-agent[bot]";
@@ -120,7 +122,7 @@ impl Trust {
 /// When git cannot show the CODEOWNERS file at that reference.
 pub fn load(root: &Path, reference: &str) -> Result<Trust, String> {
     let object = format!("{reference}:{CODEOWNERS_FILE}");
-    let text = crate::task::claims::git(root, &["show", &object], &[], None).map_err(|error| {
+    let text = claims::git(root, &["show", &object], &[], None).map_err(|error| {
         format!(
             "cannot read {CODEOWNERS_FILE} on {reference}, which says whose issues agents may \
              act on: {error}; run `git fetch origin main`"
@@ -159,12 +161,8 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
                 ));
             }
         };
-        let is_queue_failure = crate::queue::shape::is_finding(
-            &issue.title,
-            &issue.body,
-            &scope.vocabulary,
-            &scope.repository,
-        );
+        let is_queue_failure =
+            shape::is_finding(&issue.title, &issue.body, &scope.vocabulary, &scope.repository);
         return (!is_queue_failure).then(|| {
             format!(
                 "#{number} was opened by `{CI_LOGIN}`, whom agents trust only for the issues \
@@ -411,11 +409,14 @@ pub fn trusted_comments<'comments>(
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::{
         BOT_LOGIN, CI_LOGIN, Trust, answering_record, needs_record, refused, trusted_comments,
         unworkable,
     };
     use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
+    use crate::queue::shape::tests;
 
     /// A decision record by `@owner`.
     const RECORD: &str = "<!-- nami:decision -->\nDecision: Do it.\n\
@@ -645,15 +646,15 @@ mod tests {
         let mut events = round().to_vec();
         events.push(event(BOT_LOGIN, true, 20));
         let open = issue(BOT_LOGIN, &["bug", "needs-decision"]);
-        let asked = unworkable(&open, &events, std::slice::from_ref(&first), &trust);
+        let asked = unworkable(&open, &events, slice::from_ref(&first), &trust);
         assert!(asked.expect("asked again").contains("waits for the maintainer"));
-        let pending = answering_record(&open, &events, std::slice::from_ref(&first), &trust);
+        let pending = answering_record(&open, &events, slice::from_ref(&first), &trust);
         assert!(pending.expect_err("on").contains("the bot did not remove `needs-decision` last"));
 
         events.push(event(BOT_LOGIN, false, 30));
         let bug = issue(BOT_LOGIN, &["bug"]);
         let decided = |comments: &[Comment]| unworkable(&bug, &events, comments, &trust);
-        let stale = decided(std::slice::from_ref(&first)).expect("a bare removal");
+        let stale = decided(slice::from_ref(&first)).expect("a bare removal");
         assert!(stale.contains("not newer than the label"), "{stale}");
         let tie = decided(&[first.clone(), comment(BOT_LOGIN, RECORD, 20, 20)]);
         assert!(tie.expect("a tie is broken closed").contains("not newer than the label"));
@@ -740,7 +741,7 @@ mod tests {
     /// The CI app's issue with the title and body that `queue failed` writes for run `run` of
     /// PR `pull`.
     fn ci_issue(pull: u32, run: u64) -> Issue {
-        let (title, body) = crate::queue::shape::tests::queue_failure(pull, run, &[]);
+        let (title, body) = tests::queue_failure(pull, run, &[]);
         Issue { title, body, ..issue(CI_LOGIN, &["bug"]) }
     }
 
@@ -751,7 +752,7 @@ mod tests {
     // (ADR-0023).
     #[test]
     fn the_ci_app_is_trusted_for_queue_failures_only() {
-        let vocabulary = crate::queue::shape::tests::vocabulary;
+        let vocabulary = tests::vocabulary;
         let trust = trust().with_ci(vocabulary(), "namicfd/nami");
         let unchecked = trust.clone().without_ci("the vocabulary could not be loaded: x".into());
         let elsewhere = Trust::from_codeowners("").with_ci(vocabulary(), "fork/nami");
@@ -763,7 +764,7 @@ mod tests {
             let foreign = refused(&filed, &elsewhere).expect("it links to another repository");
             assert!(foreign.contains("linking to `fork/nami`"), "{foreign}");
         }
-        for hostile in crate::queue::shape::tests::hostile_bodies() {
+        for hostile in tests::hostile_bodies() {
             let filed = Issue { body: hostile, ..ci_issue(51, 9) };
             assert!(refused(&filed, &trust).is_some(), "refused, not a panic: {}", filed.body);
         }
@@ -818,7 +819,7 @@ mod tests {
     // only a code owner lifts the label.
     #[test]
     fn a_ci_filed_label_is_lifted_only_by_a_code_owner() {
-        let trust = trust().with_ci(crate::queue::shape::tests::vocabulary(), "namicfd/nami");
+        let trust = trust().with_ci(tests::vocabulary(), "namicfd/nami");
         let failure = ci_issue(51, 9);
         let events = [event(CI_LOGIN, true, 2), event(BOT_LOGIN, false, 10)];
         let records = [comment(BOT_LOGIN, RECORD, 5, 5)];

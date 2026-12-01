@@ -1,11 +1,12 @@
 //! Rules about documents: the ADRs (ADR-0000).
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
 pub(crate) use super::is_adr_file_name;
+use crate::adr::id::AdrId;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -55,7 +56,7 @@ pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
 /// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
 /// context of the rule `adr-number`. Both kinds share one ID space (ADR-20261129-0742).
 pub(crate) fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
-    let is_adr = |path: &&std::path::PathBuf| {
+    let is_adr = |path: &&PathBuf| {
         path.file_name().is_some_and(|name| is_adr_file_name(&name.to_string_lossy()))
     };
     let mut paths: Vec<String> = super::adr_directory_entries(root)?
@@ -81,12 +82,12 @@ pub(crate) fn check_adr_number(
     adr_paths: &[String],
 ) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
-    let parsed = crate::adr::id::AdrId::of_file_name(&name);
+    let parsed = AdrId::of_file_name(&name);
     let id = parsed.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
     let id_of = |path: &str| {
         let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());
-        crate::adr::id::AdrId::of_file_name(&file)
+        AdrId::of_file_name(&file)
     };
     let is_same =
         |other: &&String| Path::new(other.as_str()) != relative && id_of(other) == Some(id);

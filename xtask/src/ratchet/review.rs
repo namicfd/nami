@@ -34,6 +34,7 @@
 //! whoever `GH_TOKEN` names; the tests use fixed data.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -115,8 +116,8 @@ impl Actor {
     }
 }
 
-impl std::fmt::Display for Actor {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Actor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.login)
     }
 }
@@ -730,6 +731,8 @@ impl Reviews for GhReviews {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::fs;
+    use std::fs::Permissions;
 
     use super::{
         AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
@@ -737,7 +740,8 @@ mod tests {
         reviews_from, threads_from,
     };
     use crate::issue::trust::Trust;
-    use crate::json;
+    use crate::tidy::scratch::Scratch;
+    use crate::{json, ratchet};
 
     struct Fixed {
         author: Actor,
@@ -777,7 +781,7 @@ mod tests {
     fn gate(fixed: &dyn Reviews, judged: &str, reviewer: &str) -> Verdict {
         let mut verdict = Verdict::default();
         let owners = Trust::from_codeowners(CODEOWNERS);
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(fixed, 7, judged, reviewer, &owners, &tools, &mut verdict);
         verdict
     }
@@ -905,7 +909,7 @@ mod tests {
         let team = Trust::from_codeowners("/xtask/ @namicfd/maintainers\n");
         let by_member = fixed(vec![], vec![thread(Some(Actor::user("maintainers")))]);
         let mut verdict = Verdict::default();
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(&by_member, 7, "b", REVIEWER_APP, &team, &tools, &mut verdict);
         assert_eq!(verdict.findings.len(), 1, "a team makes no one an owner: {verdict:?}");
         for author in [Actor::user("owner"), Actor::user("OWNER")] {
@@ -1223,10 +1227,10 @@ esac
     #[test]
     fn gh_answers_are_read() {
         use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-fake-gh");
+        let scratch = Scratch::new("ratchet-fake-gh");
         scratch.write("gh", FAKE_GH);
         let program = scratch.root().join("gh");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
         let github = GhReviews::using(scratch.root(), &program);
         let pull = github.pull(7).unwrap();
         assert_eq!((pull.head.len(), pull.author), (40, Actor::app(AUTHOR_APP)));

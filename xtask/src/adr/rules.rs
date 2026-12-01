@@ -11,6 +11,7 @@ use std::{fs, io};
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
 use super::{Kind, README_NAME};
+use crate::tidy;
 use crate::tidy::Violation;
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
@@ -35,7 +36,7 @@ const SCRATCH_DIRECTORIES: [&str; 2] = ["mutants.out", "mutants.out.old"];
 /// When the directory cannot be read.
 pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for path in crate::tidy::adr_directory_entries(root)? {
+    for path in tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         if name == README_NAME || !root.join(&path).is_file() {
             continue;
@@ -216,15 +217,15 @@ pub fn references_in(relative: &Path, text: &str, ids: &BTreeSet<AdrId>) -> Vec<
 /// and the agent configuration without its worktrees. Tidy's own fixtures stay out: they cite
 /// ADRs that do not exist on purpose.
 fn reference_files(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = crate::tidy::files_below(root, Path::new(""))?;
-    files.extend(crate::tidy::files_below(root, Path::new("docs"))?);
+    let mut files = tidy::files_below(root, Path::new(""))?;
+    files.extend(tidy::files_below(root, Path::new("docs"))?);
     if root.join(AGENT_DIRECTORY).is_dir() {
-        for path in crate::tidy::entries_of(root, AGENT_DIRECTORY)? {
+        for path in tidy::entries_of(root, AGENT_DIRECTORY)? {
             if path.ends_with(WORKTREES) {
                 continue;
             }
             if root.join(&path).is_dir() {
-                files.extend(crate::tidy::files_below(root, &path)?);
+                files.extend(tidy::files_below(root, &path)?);
             } else {
                 files.push(path);
             }
@@ -250,15 +251,17 @@ fn is_reference_source(file: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
     use std::path::Path;
 
     use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
     use crate::adr::id::AdrId;
     use crate::adr::index::entry_of;
+    use crate::tidy::Violation;
     use crate::tidy::scratch::Scratch;
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
+    fn rules(violations: &[Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
@@ -431,7 +434,7 @@ mod tests {
         for file in skipped.iter().chain(&["pr.diff", "a.patch", "mutants.out/log/a.md"]) {
             scratch.write(file, &missing);
         }
-        std::fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
+        fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
         let violations = check_references(scratch.root(), &BTreeSet::new()).unwrap();
         let files: BTreeSet<String> =
             violations.iter().map(|v| v.path.display().to_string()).collect();

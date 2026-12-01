@@ -34,6 +34,11 @@
 //! token narrowed to `pull_requests: write`, plus `contents: write` for `post`, which resolving a
 //! thread needs, since the reviewer is not the PR's author (ADR-0023, rule 2).
 
+use std::{env, fs};
+
+use crate::issue::trust;
+use crate::{issue, json, pr};
+
 pub mod findings;
 pub mod forge;
 pub mod placement;
@@ -84,7 +89,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let reader = Gh::new(&root).hiding(REVIEW_TOKEN);
     let writer = Gh::with_token_from(&root, REVIEW_TOKEN);
-    let reviewer = std::env::var(REVIEWER_LOGIN).unwrap_or_default();
+    let reviewer = env::var(REVIEWER_LOGIN).unwrap_or_default();
     match execute(&root, &reader, &writer, &reviewer, arguments) {
         Ok(output) => {
             print!("{output}");
@@ -120,7 +125,7 @@ pub fn execute(
             context(root, forge, login, parse_pull(number)?, Path::new(tree), Path::new(out))
         }
         ["post", "--pr", number_text, "--head", head_text, "--result", file] => {
-            let text = std::fs::read_to_string(file)
+            let text = fs::read_to_string(file)
                 .map_err(|error| format!("cannot read the review's result {file}: {error}"))?;
             let login = reviewer_login(reviewer)?;
             let (number, head) = (parse_pull(number_text)?, sha(head_text)?);
@@ -141,7 +146,7 @@ pub fn execute(
 }
 
 fn parse_pull(text: &str) -> Result<u32, String> {
-    let number = crate::issue::canonical_number(text);
+    let number = issue::canonical_number(text);
     number.ok_or_else(|| format!("`{text}` is not a pull request number; {USAGE}"))
 }
 
@@ -169,7 +174,7 @@ fn reviewer_login(login: &str) -> Result<&str, String> {
 
 /// The code owners, from `.github/CODEOWNERS` in this checkout, which in CI is `main`'s.
 fn trust(root: &Path) -> Result<Trust, String> {
-    let text = std::fs::read_to_string(root.join(".github/CODEOWNERS"))
+    let text = fs::read_to_string(root.join(".github/CODEOWNERS"))
         .map_err(|error| format!("cannot read .github/CODEOWNERS: {error}"))?;
     Ok(Trust::from_codeowners(&text))
 }
@@ -262,7 +267,7 @@ fn context(
     ];
     for (name, text) in &written {
         let path = out.join(name);
-        std::fs::write(&path, text)
+        fs::write(&path, text)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
     assert!(written.iter().all(|(_, text)| !text.is_empty()), "every input has content");
@@ -270,8 +275,7 @@ fn context(
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path)
-        .map_err(|error| format!("cannot read {}: {error}", path.display()))
+    fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }
 
 /// The pull request's description for the lead: its facts, its files, and its own text,
@@ -459,7 +463,7 @@ const TITLE_MAX: usize = 120;
 /// queue failures, never follow-ups. No body, no comment and no untrusted login is ever
 /// written: the repository is public, and a stranger's text must not reach the model.
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
-    let numbers = crate::pr::follow_up_numbers(body);
+    let numbers = pr::follow_up_numbers(body);
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
@@ -516,7 +520,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    if let Some(reason) = crate::issue::trust::unworkable(&issue, &events, &comments, trust) {
+    if let Some(reason) = trust::unworkable(&issue, &events, &comments, trust) {
         return format!(
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
@@ -533,7 +537,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     let line = format!(
         "- #{number}: {state}, opened by `{}`, title {}\n",
         issue.author,
-        crate::json::quote(&title)
+        json::quote(&title)
     );
     assert_eq!(line.lines().count(), 1, "one line per issue");
     line
@@ -550,9 +554,9 @@ fn agents_json(root: &Path) -> Result<String, String> {
         entries.push(format!(
             "{}: {{\"description\": {}, \"prompt\": {}, \"tools\": [\"Read\", \"Grep\", \"Glob\"], \
              \"model\": \"inherit\"}}",
-            crate::json::quote(name),
-            crate::json::quote(&description),
-            crate::json::quote(&format!("{prompt}{CI_NOTE}"))
+            json::quote(name),
+            json::quote(&description),
+            json::quote(&format!("{prompt}{CI_NOTE}"))
         ));
     }
     assert_eq!(entries.len(), findings::REVIEWERS.len(), "one entry per reviewer");

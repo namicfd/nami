@@ -40,11 +40,14 @@
 //! A run that was killed, or that left out a file with mutants, is no verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
+use std::process::{Child, Command, ExitStatus};
+use std::time::Duration;
+use std::{fs, thread};
 
 use super::observations::{Observations, Run};
 use super::{Check, Finding, Reason, Step, Tools, Verdict};
+use crate::hook;
 use crate::json::{self, Value};
 
 /// One cargo workspace whose rule paths are mutated.
@@ -254,7 +257,7 @@ fn run_null(
 ///
 /// Returns what failed if the command or its output files cannot be started or read.
 fn output_within(
-    command: &mut std::process::Command,
+    command: &mut Command,
     log: &Path,
     seconds: u64,
 ) -> Result<(Option<i32>, String, String), String> {
@@ -265,13 +268,13 @@ fn output_within(
         fs::File::create(path).map_err(|error| format!("cannot create {}: {error}", path.display()))
     };
     let _redirected = command.stdout(file(&out)?).stderr(file(&err)?);
-    let mut child = crate::hook::in_own_process_group(command)
+    let mut child = hook::in_own_process_group(command)
         .spawn()
         .map_err(|error| format!("cannot run the null mutant: {error}"))?;
     let waited = wait_within(&mut child, seconds)?;
     let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
     let Some(status) = waited else {
-        let killed = match crate::hook::kill_process_group(&mut child) {
+        let killed = match hook::kill_process_group(&mut child) {
             Ok(()) => "its process group was killed".to_owned(),
             Err(error) => error,
         };
@@ -294,17 +297,14 @@ fn output_within(
 /// # Errors
 ///
 /// Returns what failed if the child cannot be waited for.
-fn wait_within(
-    child: &mut std::process::Child,
-    seconds: u64,
-) -> Result<Option<std::process::ExitStatus>, String> {
+fn wait_within(child: &mut Child, seconds: u64) -> Result<Option<ExitStatus>, String> {
     for _ in 0..polls_within(seconds) {
         let status =
             child.try_wait().map_err(|error| format!("cannot wait for the tests: {error}"))?;
         if status.is_some() {
             return Ok(status);
         }
-        std::thread::sleep(std::time::Duration::from_millis(NULL_POLL_MILLISECONDS));
+        thread::sleep(Duration::from_millis(NULL_POLL_MILLISECONDS));
     }
     child.try_wait().map_err(|error| format!("cannot wait for the tests: {error}"))
 }
@@ -857,13 +857,17 @@ pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::process::Command;
+    use std::time::Duration;
+    use std::{fs, thread};
 
     use super::{
         LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES, judge_null,
         listed_files, missed_findings, read_run, with_headers,
     };
     use crate::ratchet::observations::{Observations, Run};
+    use crate::tidy::scratch::Scratch;
 
     // Goal: the null mutant shifts every line by one and appends a comment, and keeps the text
     // in between; a head file that already holds the comment is no verdict. The files of a
@@ -879,7 +883,7 @@ mod tests {
         let listing = "src/a.rs:1:1: replace a\n\nsrc/a.rs:3:1: delete !\nsrc/b.rs:2:5: x: y\n";
         let files = listed_files(listing).unwrap();
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
-        assert_eq!(listed_files("\n"), Ok(std::collections::BTreeSet::new()));
+        assert_eq!(listed_files("\n"), Ok(BTreeSet::new()));
         let malformed = [":3:1: y", "src/a.rs:3: y", "src/a.rs:x:1: y", "src/a.rs:3:1", "a b"];
         let escaping = ["../a.rs:1:1: y", "/a.rs:1:1: y", "src/../a.rs:1:1: y", "src/a.rs::1: y"];
         for line in malformed.iter().chain(&escaping) {
@@ -894,28 +898,28 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_null_run_has_a_time_limit() {
-        let work = crate::tidy::scratch::Scratch::new("ratchet-null-time");
+        let work = Scratch::new("ratchet-null-time");
         let log = work.root().join("null-lints");
-        let mut quick = std::process::Command::new("sh");
+        let mut quick = Command::new("sh");
         let _quick = quick.args(["-c", "echo out; echo err >&2; exit 3"]);
         let (exit, stdout, stderr) = super::output_within(&mut quick, &log, 5).unwrap();
         assert_eq!((exit, stdout.as_str(), stderr.as_str()), (Some(3), "out\n", "err\n"));
-        let kept = std::fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
+        let kept = fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
         assert_eq!(kept, "err\n", "the output is kept per workspace");
         let pid_file = work.root().join("grandchild.pid");
         let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
-        let mut slow = std::process::Command::new("sh");
+        let mut slow = Command::new("sh");
         let _slow = slow.args(["-c", &script]);
         let (killed, _, why) = super::output_within(&mut slow, &log, 1).unwrap();
         assert_eq!(killed, None);
         assert!(why.contains("did not finish within 1 s; its process group was killed"), "{why}");
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = fs::read_to_string(&pid_file).unwrap();
         let alive = || {
-            let probe = std::process::Command::new("kill").args(["-0", pid.trim()]).output();
+            let probe = Command::new("kill").args(["-0", pid.trim()]).output();
             probe.unwrap().status.success()
         };
         let gone = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(100));
             !alive()
         });
         assert!(gone, "the grandchild {} was killed with its group", pid.trim());

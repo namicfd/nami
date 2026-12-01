@@ -25,6 +25,9 @@
 //! read-only token and `NAMI_FILING_TOKEN` the CI app's, narrowed to `issues: write`
 //! (ADR-0023, rule 2).
 
+use std::env;
+use std::path::Path;
+
 pub mod clashes;
 pub mod failure;
 pub mod forge;
@@ -59,11 +62,11 @@ const MAIN: &str = "main";
 /// Runs one `cargo xtask queue` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     let main = format!("{remote}/{MAIN}");
     let vocabulary = || Vocabulary::load(&root, &main);
     let result = trust::load(&root, &main).and_then(|trust| {
-        let clients = clients(&root, std::env::var_os(FILING_TOKEN).is_some());
+        let clients = clients(&root, env::var_os(FILING_TOKEN).is_some());
         execute_wired(&clients, &trust, &vocabulary, arguments)
     });
     match result {
@@ -81,7 +84,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 /// The client for every read, and the one that creates issues. With `separate_filing`, the
 /// second acts as [`FILING_TOKEN`] and the first never sees it; otherwise both act as
 /// `GH_TOKEN`.
-fn clients(root: &std::path::Path, separate_filing: bool) -> (Gh, Gh) {
+fn clients(root: &Path, separate_filing: bool) -> (Gh, Gh) {
     if !separate_filing {
         return (Gh::new(root), Gh::new(root));
     }
@@ -411,6 +414,9 @@ mod tests {
 
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::ffi::OsStr;
+    use std::path::Path;
+    use std::slice;
 
     use super::execute;
     use super::failure::Vocabulary;
@@ -420,9 +426,10 @@ mod tests {
         repository_from_text, run_from_json, strings_from_json,
     };
     use crate::issue::github::{
-        Comment, GitHub, Issue, LabelEvent, issue_from_json, parse_lines, string_at,
+        Comment, Gh, GitHub, Issue, LabelEvent, issue_from_json, parse_lines, string_at,
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
+    use crate::json;
     use crate::json::{Value, parse};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -502,7 +509,7 @@ mod tests {
             "{{\"number\": {number}, \"title\": \"{title}\", \"user\": {{\"login\": \
              \"{author}\"}}, \"state\": \"{state}\", \"labels\": [{{\"name\": \"bug\"}}], \
              \"body\": {}}}\n",
-            crate::json::quote(body)
+            json::quote(body)
         )
     }
 
@@ -761,7 +768,7 @@ mod tests {
     fn comment(id: u64, author: &str, body: &str) -> String {
         format!(
             "{{\"id\": {id}, \"user\": {{\"login\": \"{author}\"}}, \"body\": {}}}\n",
-            crate::json::quote(body)
+            json::quote(body)
         )
     }
 
@@ -1242,16 +1249,16 @@ mod tests {
     // acts as it; without it, both act as `GH_TOKEN`.
     #[test]
     fn the_filing_token_is_kept_apart() {
-        let root = std::path::Path::new(".");
-        let environment = |gh: &crate::issue::github::Gh| -> Vec<(String, Option<String>)> {
+        let root = Path::new(".");
+        let environment = |gh: &Gh| -> Vec<(String, Option<String>)> {
             let tokens = |name: &str| (name == super::FILING_TOKEN).then(|| "write".to_owned());
             let command = gh.command(&["x"], &tokens).expect("the token is set");
-            let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+            let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
             command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
         };
         let removed = (super::FILING_TOKEN.to_owned(), None);
         let (reads, writes) = super::clients(root, true);
-        assert_eq!(environment(&reads), std::slice::from_ref(&removed), "GH_TOKEN is inherited");
+        assert_eq!(environment(&reads), slice::from_ref(&removed), "GH_TOKEN is inherited");
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
         let (shared_reads, shared_writes) = super::clients(root, false);

@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::{fs, io};
 
 use super::{Violation, check, check_with_policy, rules_doc};
+use crate::hook;
 
 /// Checks the tree at `root` with this binary's rules and prints the violations.
 ///
@@ -43,7 +44,7 @@ pub fn tidy_file(argument: &str) -> ExitCode {
         eprintln!("tidy --file: `{}` is not an absolute path", file.display());
         return ExitCode::FAILURE;
     }
-    let Some(root) = crate::hook::checkout_around(file) else {
+    let Some(root) = hook::checkout_around(file) else {
         eprintln!("tidy --file: {} is not in a nami checkout", file.display());
         return ExitCode::FAILURE;
     };

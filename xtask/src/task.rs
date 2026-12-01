@@ -20,6 +20,11 @@
 //! Claude Code (`$CLAUDECODE` set), `claim` refuses to run without a session ID. Issues come
 //! from GitHub through `gh` (`crate::issue`).
 
+use std::{env, iter};
+
+use crate::hook::{SESSION_ID_CHARACTERS_MAX, SESSION_ID_VARIABLE};
+use crate::{hook, pr};
+
 pub mod acceptance;
 pub mod claims;
 pub mod passes;
@@ -45,7 +50,7 @@ const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | relea
 /// Runs one `cargo xtask task` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     let github = Gh::new(&root);
     let result = match arguments.first() {
         // Only here, at the process's edge: `execute` does not read `CLAUDECODE`, so the
@@ -394,7 +399,7 @@ fn bases<'tips>(
     stacked: &[&'tips str],
 ) -> Result<Vec<&'tips str>, String> {
     let main_tip = main.ok_or_else(|| format!("{remote} has no `main` to claim on"))?;
-    let all: Vec<&str> = std::iter::once(main_tip).chain(stacked.iter().copied()).collect();
+    let all: Vec<&str> = iter::once(main_tip).chain(stacked.iter().copied()).collect();
     assert_eq!(all.len(), stacked.len() + 1, "main and every stacked branch");
     Ok(all)
 }
@@ -541,7 +546,7 @@ fn queue_failure_hold(
             "#{pull}'s branch is not in this repository (a fork's, or deleted), so agents do not \
              check it out or push to it; a human handles #{pull} and closes issue #{number}"
         )
-    } else if crate::pr::closes(&fix.body, number, repository) {
+    } else if pr::closes(&fix.body, number, repository) {
         format!(
             "#{pull} says `Fixes #{number}`: the fix is in flight and #{pull}'s merge closes the \
              issue, so take other work"
@@ -623,7 +628,7 @@ fn sibling_hold(
         if other.is_claimed {
             Some(format!("issue #{other_number} is claimed"))
         } else {
-            crate::pr::closes(&fix.body, other_number, repository)
+            pr::closes(&fix.body, other_number, repository)
                 .then(|| format!("#{pull} says `Fixes #{other_number}`"))
         }
     })?;
@@ -659,7 +664,7 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
 ///
 /// Fails as [`holder_of`] does.
 fn holder(root: &Path) -> Result<String, String> {
-    let agent = std::env::var("NAMI_AGENT_ID").ok();
+    let agent = env::var("NAMI_AGENT_ID").ok();
     let user_name = claims::git(root, &["config", "user.name"], &[], None).ok();
     // `run` has already refused a claim under Claude Code without a session.
     holder_of(agent.as_deref(), user_name.as_deref(), session_variable().as_deref())
@@ -698,7 +703,7 @@ fn holder_of(
 
 /// The value of `NAMI_SESSION_ID`, which the session-start hook exports.
 fn session_variable() -> Option<String> {
-    std::env::var(crate::hook::SESSION_ID_VARIABLE).ok()
+    env::var(SESSION_ID_VARIABLE).ok()
 }
 
 /// The session a claim records: `session`, the value of `NAMI_SESSION_ID`, or `-` without one.
@@ -710,17 +715,16 @@ fn session_variable() -> Option<String> {
 /// Fails if `session` is set but not a session ID: unsafe ([`crate::hook::is_safe_session_id`]),
 /// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
 fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<String, String> {
-    let variable = crate::hook::SESSION_ID_VARIABLE;
+    let variable = SESSION_ID_VARIABLE;
     let is_id = |id: &str| {
-        crate::hook::is_safe_session_id(id)
+        hook::is_safe_session_id(id)
             && id.chars().any(|character| character.is_ascii_alphanumeric())
     };
     match session.filter(|given| !given.is_empty()) {
         Some(id) if is_id(id) => Ok(id.to_owned()),
         Some(_) => Err(format!(
-            "cannot claim: {variable} must be 1 to {} letters, digits, `_` and `-`, with a \
-             letter or digit among them",
-            crate::hook::SESSION_ID_CHARACTERS_MAX
+            "cannot claim: {variable} must be 1 to {SESSION_ID_CHARACTERS_MAX} letters, digits, \
+             `_` and `-`, with a letter or digit among them"
         )),
         None if under_claude_code => Err(format!(
             "cannot claim: this runs under Claude Code (CLAUDECODE is set), but {variable} is \
@@ -736,7 +740,7 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
 
 /// True if this process runs under Claude Code, which sets `CLAUDECODE` for its commands.
 fn under_claude_code() -> bool {
-    std::env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
+    env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
 }
 
 /// Advisory, on a branch `task/<id>`: one `warning:` line per file the change from `base` to
@@ -838,6 +842,7 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::slice;
 
     use super::{State, claim_session, claims, holder_of, outside_owner_paths, plan_stage, states};
     use crate::task::claims::Claim;
@@ -874,7 +879,7 @@ mod tests {
             age: "now".to_owned(),
             tip: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
-        let result = states(&tasks, std::slice::from_ref(&claim));
+        let result = states(&tasks, slice::from_ref(&claim));
         assert_eq!(
             result,
             [

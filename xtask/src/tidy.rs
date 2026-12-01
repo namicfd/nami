@@ -14,6 +14,10 @@
 //! Every violation reads `path:line: error[rule]: what; fix (reference)`, so the message tells
 //! the reader how to fix it.
 
+use crate::adr;
+use crate::adr::id::AdrId;
+use crate::task::plan;
+
 mod assertions;
 pub mod cli;
 pub(crate) mod docs;
@@ -141,7 +145,7 @@ impl fmt::Display for Violation {
 /// `adr-id`'s to say; this decides only which files the ADR rules check.
 #[must_use]
 pub fn is_adr_file_name(name: &str) -> bool {
-    let is_adr = crate::adr::id::AdrId::of_file_name(name).is_some();
+    let is_adr = AdrId::of_file_name(name).is_some();
     let is_markdown = Path::new(name).extension().is_some_and(|extension| extension == "md");
     assert!(!is_adr || is_markdown, "ADRs are Markdown");
     is_adr
@@ -307,8 +311,8 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
     violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
-    violations.extend(crate::task::plan::check(root)?);
-    violations.extend(crate::adr::check(root)?);
+    violations.extend(plan::check(root)?);
+    violations.extend(adr::check(root)?);
     violations.extend(rules_doc::check(root)?);
     if !is_foreign {
         violations.extend(rules_doc::check_planned_tasks(root)?);

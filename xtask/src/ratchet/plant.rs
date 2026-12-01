@@ -13,7 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::tree::is_plain_relative;
+use crate::dylint::FNV_OFFSET;
 use crate::tidy::Scope;
+use crate::{dylint, tidy};
 
 /// Candidate paths tried per kind of placement before giving up on that kind.
 const TRIES_MAX: u32 = 48;
@@ -79,9 +81,9 @@ const SALT: &str = "nami-ratchet-placements-1";
 #[must_use]
 pub fn seed_of(base: &str, head: &str) -> u64 {
     assert!(!base.is_empty() && !head.is_empty(), "a base and a head to seed from");
-    let salted = crate::dylint::fnv1a(crate::dylint::FNV_OFFSET, SALT.as_bytes());
-    let with_base = crate::dylint::fnv1a(crate::dylint::fnv1a(salted, &[0]), base.as_bytes());
-    crate::dylint::fnv1a(crate::dylint::fnv1a(with_base, &[0]), head.as_bytes())
+    let salted = dylint::fnv1a(FNV_OFFSET, SALT.as_bytes());
+    let with_base = dylint::fnv1a(dylint::fnv1a(salted, &[0]), base.as_bytes());
+    dylint::fnv1a(dylint::fnv1a(with_base, &[0]), head.as_bytes())
 }
 
 /// The prefix of the header that names a fixture's virtual path.
@@ -130,7 +132,7 @@ pub fn placements(
         .map(PathBuf::from)
         .filter(|file| file.file_name().is_some_and(|n| suffix(&n.to_string_lossy()) == wanted))
         .filter(|file| file != virtual_path && Scope::of(file) == scope)
-        .filter(|file| crate::tidy::is_walked(tree, file))
+        .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let new_files: Vec<PathBuf> = files
         .iter()
@@ -139,7 +141,7 @@ pub fn placements(
         .into_iter()
         .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
         .filter(|file| wanted.starts_with('.') && Scope::of(file) == scope)
-        .filter(|file| crate::tidy::is_walked(tree, file))
+        .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let mut chosen = vec![virtual_path.to_path_buf()];
     for candidates in [same_kind, new_files] {
@@ -207,7 +209,7 @@ pub fn scope_placements(
         let candidates: Vec<PathBuf> = directories
             .iter()
             .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
-            .filter(|file| wanted.starts_with('.') && crate::tidy::is_walked(tree, file))
+            .filter(|file| wanted.starts_with('.') && tidy::is_walked(tree, file))
             .collect();
         chosen.extend(first_that_holds(base, text, expected, &candidates, rng));
     }
@@ -241,7 +243,7 @@ fn first_that_holds(
 /// What the base's tidy reports on `text` at `relative`, as `(rule, line)` pairs.
 #[must_use]
 pub fn reports_at(base: &Path, relative: &Path, text: &str) -> Option<BTreeSet<(String, u32)>> {
-    let violations = crate::tidy::check_single_file(base, relative, text).ok()?;
+    let violations = tidy::check_single_file(base, relative, text).ok()?;
     Some(violations.iter().map(|violation| (violation.rule.to_owned(), violation.line)).collect())
 }
 

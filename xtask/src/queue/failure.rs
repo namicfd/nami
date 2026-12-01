@@ -19,6 +19,8 @@ use std::path::Path;
 use super::forge::Job;
 use crate::issue::canonical_number;
 use crate::issue::trust::BOT_LOGIN;
+use crate::task::claims;
+use crate::tidy::{lints, registry};
 
 /// The prefix of the branches that the merge queue tests.
 pub const QUEUE_PREFIX: &str = "gh-readonly-queue/";
@@ -74,7 +76,7 @@ impl Vocabulary {
         let mut workflows = Vec::new();
         for path in QUEUE_WORKFLOWS {
             let object = format!("{reference}:{path}");
-            let workflow = crate::task::claims::git(root, &["show", &object], &[], None)
+            let workflow = claims::git(root, &["show", &object], &[], None)
                 .map_err(|error| format!("cannot read {path} on {reference}: {error}"))?;
             workflows.push(workflow);
         }
@@ -88,11 +90,11 @@ impl Vocabulary {
     ///
     /// When the lint sources cannot be read.
     pub fn from_workflow(workflow: &str, root: &Path) -> Result<Self, String> {
-        let lints = crate::tidy::lints::declared(root)
+        let lints = lints::declared(root)
             .map_err(|error| format!("cannot read the dylint lints: {error}"))?;
         let vocabulary = Self {
             names: workflow_names(workflow),
-            rules: crate::tidy::registry::rule_ids().map(str::to_owned).collect(),
+            rules: registry::rule_ids().map(str::to_owned).collect(),
             lints: lints.into_iter().map(|lint| lint.name).collect(),
         };
         assert!(!vocabulary.rules.is_empty(), "tidy has rules");
@@ -365,6 +367,7 @@ fn proposed_fix(pull: u32, by_bot: bool) -> String {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
 
     use super::{
         Codes, FailedJob, Failure, QueueEntry, Vocabulary, codes_in_log, finding, pull_of_message,
@@ -519,7 +522,7 @@ mod tests {
         let root = crate::workspace_root();
         let texts: Vec<String> = super::QUEUE_WORKFLOWS
             .iter()
-            .map(|path| std::fs::read_to_string(root.join(path)).unwrap())
+            .map(|path| fs::read_to_string(root.join(path)).unwrap())
             .collect();
         let vocabulary =
             Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");

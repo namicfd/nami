@@ -72,6 +72,11 @@
 //!   vouch for though its evidence is complete, a hunk without a mutant, an edit without the
 //!   reviewer app's approval, or a build file.
 
+use std::mem;
+
+use crate::issue::trust::Trust;
+use crate::pr;
+
 pub mod canonical;
 pub mod carry;
 pub mod class;
@@ -755,10 +760,10 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     let codeowners = fs::read_to_string(base.join(CODEOWNERS))
         .map_err(|error| format!("cannot read the base's {CODEOWNERS}: {error}"))?;
-    let lines = crate::pr::parse_codeowners(&codeowners)?;
-    let flipped = crate::pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
-    let now = !crate::pr::protected_paths(&lines, changed).is_empty();
-    let after = !crate::pr::protected_paths(&flipped, changed).is_empty();
+    let lines = pr::parse_codeowners(&codeowners)?;
+    let flipped = pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
+    let now = !pr::protected_paths(&lines, changed).is_empty();
+    let after = !pr::protected_paths(&flipped, changed).is_empty();
     assert!(now || !after, "unowning the rule paths never adds an owner");
     Ok((now, after))
 }
@@ -1159,7 +1164,7 @@ fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 /// approval stands in for the hunks without a mutant: a test edited with the code it tests pins
 /// the edit, so mutants prove little there. Records nothing that can fail.
 fn conclude(verdict: &mut Verdict) {
-    let uncovered = std::mem::take(&mut verdict.uncovered);
+    let uncovered = mem::take(&mut verdict.uncovered);
     let Some(class) = verdict.class.clone() else {
         return;
     };
@@ -1240,13 +1245,13 @@ fn review_gate(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     // The code owners come from the base's CODEOWNERS, never the head's: a pull request cannot
     // make its own author an owner. If it cannot be read, nobody is one, and the step fails.
     let owners = match fs::read_to_string(base.join(CODEOWNERS)) {
-        Ok(text) => crate::issue::trust::Trust::from_codeowners(&text),
+        Ok(text) => Trust::from_codeowners(&text),
         Err(error) => {
             verdict.fail(
                 Step::ReviewGate,
                 format!("cannot read the base's {CODEOWNERS}: {error}; restore the file"),
             );
-            crate::issue::trust::Trust::from_codeowners("")
+            Trust::from_codeowners("")
         }
     };
     let (pull, head) = (source.pull, &source.head);
@@ -1308,13 +1313,13 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
         }
     }
     verdict.owner_approved = true;
-    for reason in std::mem::take(&mut verdict.failed) {
+    for reason in mem::take(&mut verdict.failed) {
         verdict.notes.push(format!(
             "No verdict: {reason}. A code owner approved the head commit, which settles it \
              (ADR-0022)."
         ));
     }
-    for what in std::mem::take(&mut verdict.unproven) {
+    for what in mem::take(&mut verdict.unproven) {
         verdict.notes.push(format!("{what}; a code owner's approval of the head stands in."));
     }
     verdict.unproven_after.clear();

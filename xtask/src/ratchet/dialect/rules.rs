@@ -8,7 +8,9 @@
 //! macro, is outside the dialect, so a call cannot be redirected to a look-alike.
 
 use std::collections::BTreeSet;
+use std::{mem, ptr};
 
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
 use super::{
@@ -166,7 +168,7 @@ impl Reader<'_> {
 
     fn approve_if(&mut self, attribute: &syn::Attribute, allowed: bool, position: &str) {
         if allowed {
-            let _new = self.approved.insert(std::ptr::from_ref(attribute).addr());
+            let _new = self.approved.insert(ptr::from_ref(attribute).addr());
         } else {
             let name = path_text(attribute.path());
             self.flag(format!("the attribute `#[{name}]` on {position}"));
@@ -286,7 +288,7 @@ impl Reader<'_> {
 
 impl<'ast> Visit<'ast> for Reader<'_> {
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        if !self.approved.contains(&std::ptr::from_ref(node).addr()) {
+        if !self.approved.contains(&ptr::from_ref(node).addr()) {
             let name = path_text(node.path());
             self.flag(format!("the attribute `#[{name}]` in a position that takes none"));
         }
@@ -343,7 +345,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
-        let outer = std::mem::replace(&mut self.impl_type, type_name(&node.self_ty));
+        let outer = mem::replace(&mut self.impl_type, type_name(&node.self_ty));
         visit::visit_item_impl(self, node);
         self.impl_type = outer;
     }
@@ -406,9 +408,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
             self.flag(format!("the macro `{}!`", path_text(&node.path)));
         }
         let only_strings = node
-            .parse_body_with(
-                syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated,
-            )
+            .parse_body_with(Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated)
             .is_ok();
         if node.path.is_ident("concat") && !only_strings {
             self.flag("a `concat!` of something other than string literals".to_owned());

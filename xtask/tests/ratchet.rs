@@ -9,11 +9,14 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::ffi::OsStr;
+use std::os::unix;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{env, fs, process};
 
+use xtask::ratchet;
 use xtask::ratchet::observations::Observations;
 use xtask::ratchet::review::{
     AUTHOR_APP, Actor, Pull, REVIEWER_APP, Review, Reviews, Thread, ThreadPage,
@@ -21,7 +24,7 @@ use xtask::ratchet::review::{
 use xtask::ratchet::tree::Scratch;
 use xtask::ratchet::{
     Check, Faults, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry, check,
-    check_all, judge, judge_all, judge_unobserved, observe, settled,
+    check_all, judge, judge_all, judge_unobserved, observe, scope, settled, tree,
 };
 
 /// A head's xtask: runs the real one and drops every output line that matches `@DROP@`, for the
@@ -190,7 +193,7 @@ struct Temporary {
 
 impl Temporary {
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-ratchet-{name}-{}", process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale directory can be removed");
         }
@@ -235,7 +238,7 @@ fn executable(path: &Path, text: &str) -> PathBuf {
 /// The frozen copy of the rule-path file `relative` (`xtask::ratchet::frozen`), never the live
 /// file, so that an additive change to a rule file cannot break these tests.
 fn real(relative: &str) -> String {
-    xtask::ratchet::frozen(relative)
+    ratchet::frozen(relative)
 }
 
 /// A CODEOWNERS that owns a core file and `.github/`, and leaves the rule paths unowned, as the
@@ -413,13 +416,13 @@ impl Case {
 
 /// Writes the stand-in for cargo at `path`; see [`FAKE_CARGO`].
 fn fake_cargo(path: &Path) -> PathBuf {
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     executable(path, &FAKE_CARGO.replace("@REAL@", &real))
 }
 
 /// The script of a head's xtask; see [`FAKE_XTASK`].
 fn fake_xtask(drop: &str, only: &str, add: &str) -> String {
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let script = FAKE_XTASK.replace("@REAL@", &real).replace("@DROP@", drop);
     script.replace("@ONLY@", only).replace("@ADD@", add)
 }
@@ -754,7 +757,7 @@ fn a_test_harness_case_is_checked_end_to_end() {
 fn the_after_line_is_the_verdict_after_the_flip() {
     let case = Case::new("flip");
     let today = "/xtask/ @owner\n/lints/ @owner\n/docs/ @owner\n/.github/ @owner\n";
-    let flipped = xtask::ratchet::scope::flipped_codeowners(today);
+    let flipped = scope::flipped_codeowners(today);
     let run = |codeowners: &str| {
         for tree in [case.base(), case.head()] {
             write(&tree, ".github/CODEOWNERS", codeowners);
@@ -893,7 +896,7 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     assert!(judged().unwrap_err().contains("another head tree"), "a mismatched fingerprint");
     write(&carried.join("head"), text, "fn rule() -> bool {\n    false\n}\n");
     let mut other = observed.clone();
-    other.head = xtask::ratchet::tree::fingerprint(&carried.join("head")).expect("readable").0;
+    other.head = tree::fingerprint(&carried.join("head")).expect("readable").0;
     keep(&other);
     assert!(judged().unwrap_err().contains("another rule-path diff"), "another diff");
     // Rule text that was not mutation-tested in this form never merges on an approval: the PR
@@ -1055,7 +1058,7 @@ fn the_judge_reads_the_head_that_was_observed() {
     );
     let error = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
     assert!(error.contains("another head tree"), "{error}");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
     let linked = check(&case.base(), &case.head(), &tools).unwrap_err();
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
@@ -1067,7 +1070,7 @@ fn the_judge_reads_the_head_that_was_observed() {
 #[test]
 fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
     let settle = |reviews: &FakeReviews| {
         let tools = case.tools(NOTHING, "any", NOTHING, reviews);
         settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools))
@@ -1359,7 +1362,7 @@ fn a_symlinked_head_keeps_its_findings() {
     let registry = real("xtask/src/tidy/registry.rs");
     let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
     let tools = case.tools(NOTHING, "any", NOTHING, &changes);
@@ -1413,7 +1416,7 @@ fn the_reviewer_s_round_14_probes_fail() {
 fn a_name_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt;
     let case = Case::new("round-15-utf8");
-    let odd = std::ffi::OsStr::from_bytes(b"\xff.rs");
+    let odd = OsStr::from_bytes(b"\xff.rs");
     fs::write(case.head().join("lints/src").join(odd), "fn hidden() {}\n").expect("writable");
     let refusal = "scope: the head's path `lints/src/\\xff.rs` is not valid UTF-8";
     let loose = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
@@ -1448,7 +1451,7 @@ fn a_clash_against_the_base_is_refused() {
             write(&tree, &spelled, "fn spelled() {}\n");
         }
         let odd_bytes = [b"\xff.", extension.as_bytes()].concat();
-        let odd = std::ffi::OsStr::from_bytes(&odd_bytes);
+        let odd = OsStr::from_bytes(&odd_bytes);
         fs::write(case.head().join("lints/src").join(odd), "fn hidden() {}\n").expect("writable");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
         let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
@@ -1705,7 +1708,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let case = Case::new("command-line");
     // A core change: the owner reviews, so no review and no mutants are needed for a verdict.
     write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
     let loosened = fake_xtask("error\\[line-length\\]", "any", NOTHING);
     let loose = executable(&case.place.path("loose.sh"), &loosened);
@@ -1771,12 +1774,12 @@ fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
     // A change under `lints/`, so that the lint steps run.
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let bin = case.place.path("bin");
     fs::create_dir_all(&bin).expect("writable");
     let _cargo = fake_cargo(&bin.join("cargo"));
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
-    let path = std::env::var("PATH").expect("tests run with a PATH");
+    let path = env::var("PATH").expect("tests run with a PATH");
     let observations = case.place.path("observations.json");
     let observe = |color: &str| {
         let output = Command::new(&real)

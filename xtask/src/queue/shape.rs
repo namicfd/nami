@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 use super::failure::{Codes, FailedJob, Failure, Vocabulary, entry_of_title, finding};
 use super::forge::{Job, repository_from_text};
+use crate::issue;
 use crate::issue::Draft;
 use crate::issue::trust::BOT_LOGIN;
 
@@ -95,7 +96,7 @@ fn numbers_between(body: &str, (start, end): (&str, &str)) -> Option<BTreeSet<u3
         return Some(BTreeSet::new());
     };
     let (list, _) = rest.split_once(end)?;
-    list.split(", ").map(|item| crate::issue::canonical_number(item.strip_prefix('#')?)).collect()
+    list.split(", ").map(|item| issue::canonical_number(item.strip_prefix('#')?)).collect()
 }
 
 /// The failed job that a job line of the finding reports; `None` if the line is not in the
@@ -179,9 +180,11 @@ fn quoted_list(list: &str) -> Option<BTreeSet<String>> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
 
     use super::is_finding;
     use crate::issue::Draft;
+    use crate::queue::failure;
     use crate::queue::failure::{
         Codes, FailedJob, Failure, QUEUE_WORKFLOWS, Vocabulary, finding, title,
     };
@@ -307,7 +310,7 @@ pub(crate) mod tests {
             let here = failure.repository.as_str();
             assert!(is_finding(&title, &body, &vocabulary(), here), "{body}");
             assert!(is_finding(&title, &body.replace('\n', "\r\n"), &vocabulary(), here), "CRLF");
-            let other = crate::queue::failure::title(failure.pull, failure.run + 1);
+            let other = failure::title(failure.pull, failure.run + 1);
             assert!(!is_finding(&other, &body, &vocabulary(), here), "another run's title");
             let elsewhere = "attacker/evil";
             assert!(!is_finding(&title, &body, &vocabulary(), elsewhere), "links elsewhere");
@@ -343,7 +346,7 @@ pub(crate) mod tests {
         let root = crate::workspace_root();
         let texts: Vec<String> = QUEUE_WORKFLOWS
             .iter()
-            .map(|path| std::fs::read_to_string(root.join(path)).expect("a queue workflow"))
+            .map(|path| fs::read_to_string(root.join(path)).expect("a queue workflow"))
             .collect();
         let both = Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
         let steps = [

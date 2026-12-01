@@ -19,6 +19,7 @@
 //! ([`super::class`]), the reviewer app's approval stands in for a hunk without a mutant, and
 //! the per-hunk rule is what an additive diff's new code has to meet.
 
+use std::fs;
 use std::path::Path;
 
 use syn::spanned::Spanned;
@@ -90,7 +91,7 @@ pub fn hunks(base: &Path, head: &Path, relative: &str, work: &Path) -> Result<Ve
         let path = root.join(relative);
         if path.is_file() { path } else { Path::new("/dev/null").to_path_buf() }
     };
-    std::fs::create_dir_all(work)
+    fs::create_dir_all(work)
         .map_err(|error| format!("cannot create {}: {error}", work.display()))?;
     let mut command = super::command("git", work);
     let _command = command

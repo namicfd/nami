@@ -54,6 +54,13 @@
 //! static, macro or inline module; a changed or deleted fixture, UI case or other file. Items
 //! are compared token for token, with doc comments left out.
 
+use std::ffi::OsStr;
+
+use syn::visit;
+use syn::visit::Visit;
+
+use crate::tidy::lints;
+
 pub mod dispatch;
 pub mod sinks;
 
@@ -210,7 +217,7 @@ const BUILD_FILES: [&str; 6] = [
 
 /// True for a manifest or build file, by its name, or anything below a `.cargo` directory.
 fn is_build_file(path: &str) -> bool {
-    let name = Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+    let name = Path::new(path).file_name().and_then(OsStr::to_str).unwrap_or_default();
     BUILD_FILES.contains(&name) || path.split('/').any(|part| part == ".cargo")
 }
 
@@ -624,7 +631,7 @@ fn test_impl_problem(block: &syn::ItemImpl, module: &syn::ItemMod) -> Option<Str
 /// impl` or an `extern` block (review of #57, round 6).
 fn nested_item(item: &syn::Item) -> Option<String> {
     let mut finder = Nested { depth: 0, found: None };
-    syn::visit::Visit::visit_item(&mut finder, item);
+    Visit::visit_item(&mut finder, item);
     assert_eq!(finder.depth, 0, "every item that was entered was left");
     finder.found
 }
@@ -666,7 +673,7 @@ fn nested_kind(node: &syn::Item) -> Option<&'static str> {
     None
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Nested {
+impl<'ast> Visit<'ast> for Nested {
     fn visit_item(&mut self, node: &'ast syn::Item) {
         if self.depth > 0
             && let Some(kind) = nested_kind(node)
@@ -680,7 +687,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
             self.flag("holds an `extern` block, which is `unsafe` to call".to_owned());
         }
         self.depth += 1;
-        syn::visit::visit_item(self, node);
+        visit::visit_item(self, node);
         self.depth -= 1;
     }
 
@@ -691,33 +698,33 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
                 "carries the attribute `{name}` inside it, which can change what it does"
             ));
         }
-        syn::visit::visit_attribute(self, node);
+        visit::visit_attribute(self, node);
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         if node.unsafety.is_some() {
             self.flag("is or holds an `unsafe impl`".to_owned());
         }
-        syn::visit::visit_item_impl(self, node);
+        visit::visit_item_impl(self, node);
     }
 
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         if node.unsafety.is_some() {
             self.flag("is or holds an `unsafe trait`".to_owned());
         }
-        syn::visit::visit_item_trait(self, node);
+        visit::visit_item_trait(self, node);
     }
 
     fn visit_signature(&mut self, node: &'ast syn::Signature) {
         if matches!(node.safety, syn::Safety::Unsafe(_)) {
             self.flag("is or holds an `unsafe fn`".to_owned());
         }
-        syn::visit::visit_signature(self, node);
+        visit::visit_signature(self, node);
     }
 
     fn visit_expr_unsafe(&mut self, node: &'ast syn::ExprUnsafe) {
         self.flag("holds an `unsafe` block".to_owned());
-        syn::visit::visit_expr_unsafe(self, node);
+        visit::visit_expr_unsafe(self, node);
     }
 
     fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
@@ -726,7 +733,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
              mutant for its value"
                 .to_owned(),
         );
-        syn::visit::visit_impl_item_const(self, node);
+        visit::visit_impl_item_const(self, node);
     }
 
     fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
@@ -735,7 +742,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
              mutant for its value"
                 .to_owned(),
         );
-        syn::visit::visit_trait_item_const(self, node);
+        visit::visit_trait_item_const(self, node);
     }
 }
 
@@ -774,9 +781,9 @@ fn impl_problem(block: &syn::ItemImpl, path: &str, new: &NewNames) -> Option<Str
     let mut finder = Lifetimes { names: &lifetimes, found: None };
     for member in &block.items {
         if let syn::ImplItem::Fn(method) = member {
-            syn::visit::Visit::visit_block(&mut finder, &method.block);
+            Visit::visit_block(&mut finder, &method.block);
         } else {
-            syn::visit::Visit::visit_impl_item(&mut finder, member);
+            Visit::visit_impl_item(&mut finder, member);
         }
     }
     finder.found.map(|lifetime| {
@@ -801,7 +808,7 @@ struct Lifetimes<'n> {
     found: Option<String>,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Lifetimes<'_> {
+impl<'ast> Visit<'ast> for Lifetimes<'_> {
     fn visit_lifetime(&mut self, node: &'ast syn::Lifetime) {
         let name = node.ident.to_string();
         if self.found.is_none() && self.names.contains(&name) {
@@ -834,7 +841,7 @@ fn lint_level_problem(mac: &syn::Macro) -> Option<String> {
     if mac.path.segments.last().is_some_and(|last| last.ident == PASS_MACRO) {
         return None;
     }
-    let declared = crate::tidy::lints::declarations_in(&mac.tokens.to_string());
+    let declared = lints::declarations_in(&mac.tokens.to_string());
     match declared.as_slice() {
         [lint] if lint.is_enforced() => None,
         [lint] => Some(format!(
@@ -1395,6 +1402,8 @@ impl Existing<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Class, classify};
+    use crate::ratchet;
+    use crate::tidy::scratch::Scratch;
 
     const RULES: &str = "xtask/src/tidy/rust_source.rs";
 
@@ -1403,7 +1412,7 @@ mod tests {
     /// dispatch call at the tail of `text::check`, cannot break the anchors they edit (review
     /// of #57, round 8).
     fn real(relative: &str) -> String {
-        crate::ratchet::frozen(relative)
+        ratchet::frozen(relative)
     }
 
     /// `text` with the one occurrence of `from` replaced by `to`.
@@ -1415,7 +1424,7 @@ mod tests {
     /// The class of a diff that turns each `(path, base, head)` from `base` into `head`; `None`
     /// for a file missing on that side.
     fn class_of(name: &str, files: &[(&str, Option<&str>, Option<&str>)]) -> Class {
-        let scratch = crate::tidy::scratch::Scratch::new(name);
+        let scratch = Scratch::new(name);
         for (path, base, head) in files {
             if let Some(text) = base {
                 scratch.write(&format!("base/{path}"), text);

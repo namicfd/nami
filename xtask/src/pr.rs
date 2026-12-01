@@ -10,12 +10,16 @@
 //!   that issue. Every problem reads `error[pr-body]: what; fix`, like a tidy violation.
 
 use std::cell::OnceCell;
-use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::{env, fs};
 
+use crate::issue;
+use crate::issue::github;
 use crate::issue::github::{Gh, GitHub};
 use crate::issue::trust::{self, Trust};
+use crate::ratchet::scope;
+use crate::task::claims;
 
 /// The file that lists the protected paths, relative to the workspace root.
 const CODEOWNERS_FILE: &str = ".github/CODEOWNERS";
@@ -94,7 +98,7 @@ pub struct Line {
 /// error, not skipped, and only the rule paths may be unowned (ADR-0022), so that no path loses
 /// its protection silently.
 pub fn parse_codeowners(text: &str) -> Result<Vec<Line>, String> {
-    let rule_paths = crate::ratchet::scope::rule_patterns();
+    let rule_paths = scope::rule_patterns();
     let mut lines = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let mut words = line.split_whitespace().take_while(|word| !word.starts_with('#'));
@@ -290,7 +294,7 @@ fn issue_numbers(text: &str) -> Vec<u32> {
         .skip(1)
         .filter_map(|after| {
             let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-            crate::issue::canonical_number(&digits)
+            issue::canonical_number(&digits)
         })
         .collect();
     numbers.sort_unstable();
@@ -302,7 +306,7 @@ fn issue_numbers(text: &str) -> Vec<u32> {
 /// that the merge marks the issue as done (ADR-0021).
 fn closing_problem(body: &str, branch: &str, repository: Option<&str>) -> Option<String> {
     let id = branch.strip_prefix(TASK_BRANCH_PREFIX)?;
-    let number = crate::issue::number_of_id(id).ok().flatten()?;
+    let number = issue::number_of_id(id).ok().flatten()?;
     (!closes(body, number, repository)).then(|| {
         format!(
             "the branch `{branch}` works on issue #{number}, but the description does not close \
@@ -462,10 +466,10 @@ pub fn run_protected(options: &[&str]) -> ExitCode {
 /// The branch is `PR_BRANCH`, or else git's current branch.
 pub fn run_body(options: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let body = std::env::var("PR_BODY").ok();
-    let given_branch = std::env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
+    let body = env::var("PR_BODY").ok();
+    let given_branch = env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
     let branch = given_branch.unwrap_or_else(|| {
-        let current = crate::task::claims::git(&root, &["branch", "--show-current"], &[], None);
+        let current = claims::git(&root, &["branch", "--show-current"], &[], None);
         current.map_or_else(|_| String::new(), |name| name.trim().to_owned())
     });
     let problems = body_problems(&root, options, body.as_deref(), &branch, &Gh::new(&root));
@@ -503,7 +507,7 @@ pub fn body_problems(
     let base = base_of(options).expect("changed_protected accepted the options");
     // Loaded only when the description lists an issue: `None` needs neither git nor GitHub.
     let cached = OnceCell::new();
-    let repository = crate::issue::github::repository_of(root, "origin");
+    let repository = github::repository_of(root, "origin");
     check_body(text, &protected, branch, repository.as_deref(), |number| {
         match cached.get_or_init(|| trust::load(root, base)) {
             Ok(trust) => listed_issue_problem(github, trust, number),
@@ -564,12 +568,15 @@ pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, S
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{
         Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
         protected_paths, section,
     };
     use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
+    use crate::ratchet::scope;
 
     /// A description that passes when `xtask/src/hook.rs` and `justfile` are the protected
     /// changes and #12 is a follow-up issue.
@@ -658,7 +665,7 @@ mod tests {
     }
 
     fn real_codeowners() -> Vec<Line> {
-        let text = std::fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
+        let text = fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
             .expect("CODEOWNERS is readable");
         parse_codeowners(&text).expect("CODEOWNERS uses only supported forms")
     }
@@ -713,7 +720,7 @@ mod tests {
         let lines = real_codeowners();
         let unowned: Vec<&Pattern> =
             lines.iter().filter(|line| !line.is_owned).map(|line| &line.pattern).collect();
-        let rule_paths = crate::ratchet::scope::rule_patterns();
+        let rule_paths = scope::rule_patterns();
         assert_eq!(unowned, rule_paths.iter().collect::<Vec<_>>(), "unowned lines, in order");
         let examples = paths(&[
             "docs/RULES.md",
@@ -736,7 +743,7 @@ mod tests {
     // give the same lines, so that verdict is the one this file gives.
     #[test]
     fn the_real_codeowners_is_the_ratchets_flip() {
-        let text = std::fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
+        let text = fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
             .expect("CODEOWNERS is readable");
         let owned_lines: Vec<&str> = text
             .lines()
@@ -746,7 +753,7 @@ mod tests {
             })
             .collect();
         let owned = owned_lines.join("\n");
-        let flipped = crate::ratchet::scope::flipped_codeowners(&owned);
+        let flipped = scope::flipped_codeowners(&owned);
         let expected = parse_codeowners(&flipped).expect("the flip of the owned lines parses");
         let real = parse_codeowners(&text).expect("the real CODEOWNERS parses");
         assert_eq!(real, expected);

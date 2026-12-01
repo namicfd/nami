@@ -27,13 +27,16 @@
 //! identical, and gives no verdict otherwise ([`super::carry`]).
 
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
+use std::{env, fs, path};
 
 use super::observations::Observations;
 use super::review::GhReviews;
 use super::{ReviewSource, Tools, Verdict};
+use crate::dylint;
+use crate::dylint::FNV_OFFSET;
 
 /// The exit code for "no verdict".
 const EXIT_NO_VERDICT: u8 = 2;
@@ -77,7 +80,7 @@ struct Arguments {
     carried: Option<PathBuf>,
 }
 
-fn number<T: std::str::FromStr>(option: &str, text: &str) -> Result<T, String> {
+fn number<T: FromStr>(option: &str, text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("`{option}` takes a number, not `{text}`; {USAGE}"))
 }
 
@@ -188,11 +191,11 @@ fn check_commits(
 /// to the base's runs.
 fn work_directory(work: Option<&Path>, head: &Path) -> Result<PathBuf, String> {
     let chosen = if let Some(given) = work {
-        std::path::absolute(given).map_err(|error| format!("`--work`: {error}"))?
+        path::absolute(given).map_err(|error| format!("`--work`: {error}"))?
     } else {
         let bytes = head.as_os_str().as_encoded_bytes();
-        let name = crate::dylint::fnv1a(crate::dylint::FNV_OFFSET, bytes);
-        std::env::temp_dir().join(format!("nami-ratchet-{name:016x}"))
+        let name = dylint::fnv1a(FNV_OFFSET, bytes);
+        env::temp_dir().join(format!("nami-ratchet-{name:016x}"))
     };
     if chosen.starts_with(head) {
         return Err(format!(
@@ -262,7 +265,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
     let tools = Tools {
         head_xtask: arguments.head_xtask.clone(),
         cargo: OsString::from("cargo"),
-        work: std::path::absolute(&work).map_err(|error| format!("`--work`: {error}"))?,
+        work: path::absolute(&work).map_err(|error| format!("`--work`: {error}"))?,
         mutants: arguments.mutants,
         review: arguments.pull.zip(arguments.pull_head.clone()).map(|(pull, pull_head)| {
             ReviewSource {
@@ -305,6 +308,9 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::path::Path;
+
     use super::{Mode, parse};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -386,11 +392,11 @@ mod tests {
     // Goal: the work directory is never inside the head, by default or by choice.
     #[test]
     fn the_work_directory_is_outside_the_head() {
-        let head = std::path::Path::new("/tmp/nami-head");
+        let head = Path::new("/tmp/nami-head");
         let default = super::work_directory(None, head).unwrap();
-        assert!(!default.starts_with(head) && default.starts_with(std::env::temp_dir()));
+        assert!(!default.starts_with(head) && default.starts_with(env::temp_dir()));
         assert!(super::work_directory(Some(&head.join("target")), head).is_err());
-        assert_eq!(super::work_directory(Some(std::path::Path::new("/w")), head), Ok("/w".into()));
+        assert_eq!(super::work_directory(Some(Path::new("/w")), head), Ok("/w".into()));
     }
 
     // Goal: a missing value, an unknown option, a bad number, a mode without its file, neither

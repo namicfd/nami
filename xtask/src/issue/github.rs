@@ -7,8 +7,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::{env, io};
 
 use crate::json::{self, Value};
+use crate::task::claims;
 
 /// Most entries one listing may return. A longer list is an error, not truncated.
 pub const LIST_MAX: usize = 2_000;
@@ -325,7 +327,7 @@ fn as_number(value: &Value) -> Option<u32> {
 #[must_use]
 pub fn repository_of(root: &Path, remote: &str) -> Option<String> {
     let key = format!("remote.{remote}.url");
-    let urls = crate::task::claims::git(root, &["config", "--get-all", &key], &[], None).ok()?;
+    let urls = claims::git(root, &["config", "--get-all", &key], &[], None).ok()?;
     let mut lines = urls.lines().map(str::trim).filter(|line| !line.is_empty());
     let url = lines.next()?;
     if lines.next().is_some() {
@@ -409,7 +411,7 @@ impl Gh {
 
     /// Runs `gh api` with `arguments`, and `input` on stdin; returns what gh printed.
     pub(crate) fn api(&self, arguments: &[&str], input: Option<&str>) -> Result<String, String> {
-        let mut command = self.command(arguments, &|name| std::env::var(name).ok())?;
+        let mut command = self.command(arguments, &|name| env::var(name).ok())?;
         let _ = command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         let _ = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command
@@ -417,7 +419,7 @@ impl Gh {
             .map_err(|error| format!("cannot run gh: {error}; install the GitHub CLI"))?;
         if let Some(text) = input {
             let mut pipe = child.stdin.take().expect("stdin is piped");
-            std::io::Write::write_all(&mut pipe, text.as_bytes())
+            io::Write::write_all(&mut pipe, text.as_bytes())
                 .map_err(|error| format!("cannot write to gh: {error}"))?;
         }
         let output = child.wait_with_output().map_err(|error| format!("gh failed: {error}"))?;
@@ -550,11 +552,16 @@ pub fn is_queued_from_json(graphql: &Value) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
     use super::{
         Comment, Issue, LabelEvent, Timestamp, comment_from_json, issue_from_json,
         label_event_from_json, parse_lines,
     };
     use crate::json::parse;
+    use crate::task::claims;
+    use crate::tidy::scratch::Scratch;
 
     // Goal: a PR's head is here only when its head repository is its base repository; a
     // fork's head or a deleted one is not, and an answer without a base is an error.
@@ -723,9 +730,9 @@ mod tests {
         ] {
             assert_eq!(super::repository_of_url(url), None, "{url}");
         }
-        let scratch = crate::tidy::scratch::Scratch::new("repository-of");
+        let scratch = Scratch::new("repository-of");
         let git = |arguments: &[&str]| {
-            crate::task::claims::git(scratch.root(), arguments, &[], None).expect("git runs")
+            claims::git(scratch.root(), arguments, &[], None).expect("git runs")
         };
         let _ = git(&["init", "--quiet"]);
         let _ = git(&["remote", "add", "origin", "git@github.com:namicfd/nami.git"]);
@@ -766,7 +773,7 @@ mod tests {
             _ => None,
         };
         let command = gh.command(&["x"], &tokens).expect("the token is set");
-        let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+        let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
         command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
     }
 
@@ -775,7 +782,7 @@ mod tests {
     // token (ADR-0023). An empty or unset token is an error, never a fallback to GH_TOKEN.
     #[test]
     fn each_client_takes_only_its_own_token() {
-        let root = std::path::Path::new(".");
+        let root = Path::new(".");
         let writes = super::Gh::with_token_from(root, "NAMI_FILING_TOKEN");
         let reads = super::Gh::new(root).hiding("NAMI_FILING_TOKEN");
         let removed = ("NAMI_FILING_TOKEN".to_owned(), None);

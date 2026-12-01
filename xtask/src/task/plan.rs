@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+use crate::issue::ID_PREFIX;
 use crate::json::{self, Value};
 use crate::tidy::Violation;
 
@@ -146,10 +147,10 @@ fn task_from_json(entry: &Value) -> Result<Task, String> {
     if !is_valid_id(&id) {
         return Err(format!("id `{id}` must be lowercase letters, digits and dashes"));
     }
-    if id.starts_with(crate::issue::ID_PREFIX) {
+    if id.starts_with(ID_PREFIX) {
         return Err(format!(
-            "id `{id}` starts with `{}`, which names GitHub issues (ADR-0021); rename the task",
-            crate::issue::ID_PREFIX
+            "id `{id}` starts with `{ID_PREFIX}`, which names GitHub issues (ADR-0021); rename the \
+             task"
         ));
     }
     let task = Task {
@@ -356,8 +357,10 @@ pub fn overlaps(first: &str, second: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    use std::{env, fs, process};
 
     use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
+    use crate::tidy::Violation;
 
     fn task(id: &str, depends_on: &[&str], owner_paths: &[&str], passes: bool) -> Task {
         Task {
@@ -372,7 +375,7 @@ mod tests {
         }
     }
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<&'static str> {
+    fn rules(violations: &[Violation]) -> Vec<&'static str> {
         violations.iter().map(|violation| violation.rule).collect()
     }
 
@@ -502,7 +505,7 @@ mod tests {
     // plans are reported. Method: a fixture tree with one good plan and two broken ones.
     #[test]
     fn plans_load_from_disk() {
-        let root = std::env::temp_dir().join(format!("nami-plans-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-plans-{}", process::id()));
         let plans = root.join(super::PLANS_DIRECTORY);
         let good = r#"{"tasks": [{"id": "a", "title": "A", "depends_on": [],
             "owner_paths": ["x"], "acceptance": ["t"], "passes": false}]}"#;
@@ -516,16 +519,16 @@ mod tests {
             ),
         ] {
             let directory = plans.join(name);
-            std::fs::create_dir_all(&directory).unwrap();
+            fs::create_dir_all(&directory).unwrap();
             if let Some(tasks) = tasks_json {
-                std::fs::write(directory.join("tasks.json"), tasks).unwrap();
+                fs::write(directory.join("tasks.json"), tasks).unwrap();
             }
             if let Some(plan) = plan_md {
-                std::fs::write(directory.join("plan.md"), plan).unwrap();
+                fs::write(directory.join("plan.md"), plan).unwrap();
             }
         }
         let (tasks, violations) = super::load(&root).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
         let ids: Vec<(&str, bool)> =
             tasks.iter().map(|task| (task.id.as_str(), task.active)).collect();
         assert_eq!(ids, [("a", true), ("b", false)]);

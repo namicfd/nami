@@ -4,11 +4,11 @@
 //! `rust-toolchain.toml` and an `xtask/` directory, and git ignores its `target/`.
 #![cfg(unix)]
 
-use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::{env, fs, iter, process, slice};
 
 use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
@@ -115,7 +115,7 @@ struct Scratch {
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let directory = std::env::temp_dir().join(format!("nami-{name}-{}", std::process::id()));
+        let directory = env::temp_dir().join(format!("nami-{name}-{}", process::id()));
         if directory.exists() {
             fs::remove_dir_all(&directory).expect("a stale scratch directory is removable");
         }
@@ -188,7 +188,7 @@ impl Scratch {
     fn hook(&self, event: &str, payload: &str, environment: &[(&str, &Path)]) -> Output {
         // Read at run time, not with `env!`: under sccache a compile-time path can name the
         // binary of another worktree (#30).
-        let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+        let xtask = env::var_os("CARGO_BIN_EXE_xtask")
             .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
         let mut child = Command::new(&xtask)
             .args(["hook", event])
@@ -210,7 +210,7 @@ impl Scratch {
 
     /// The `PATH` with the fake `just` and `cargo` first.
     fn path(&self) -> String {
-        let path = std::env::var("PATH").expect("PATH is set");
+        let path = env::var("PATH").expect("PATH is set");
         format!("{}:{path}", self.directory.join("bin").display())
     }
 
@@ -436,7 +436,7 @@ fn session_start_extends_path_and_reports_findings() {
     let scratch = Scratch::new("session-start");
     fs::remove_file(scratch.root().join("lints/rust-toolchain.toml")).expect("it pins a nightly");
     let env_file = scratch.directory.join("env");
-    let home = std::env::var("HOME").expect("HOME is set");
+    let home = env::var("HOME").expect("HOME is set");
     let payload = format!(r#"{{"session_id":"s1","cwd":"{}"}}"#, scratch.root().display());
     let start = |session_path: &str| {
         let environment = [
@@ -475,7 +475,7 @@ fn claim_under_claude_code_needs_a_session_id() {
     let scratch = Scratch::new("claim-session");
     scratch.write("Cargo.toml", "[workspace]\n");
     scratch.write("xtask/Cargo.toml", "[package]\n");
-    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+    let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
     let claim = |session: Option<&str>| {
         let mut command = Command::new(&xtask);
@@ -520,7 +520,7 @@ fn a_claim_under_claude_code_records_its_session() {
     scratch.git(&["remote", "add", "origin", remote]);
     scratch.git(&["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
 
-    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+    let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
     let output = Command::new(&xtask)
         .args(["task", "claim", "a"])
@@ -626,10 +626,10 @@ fn a_gate_that_cannot_start_is_a_failed_gate() {
     let just = scratch.directory.join("bin/just");
     fs::set_permissions(&just, fs::Permissions::from_mode(0o644)).expect("it is ours");
     // No other `just` may be found further down `PATH`.
-    let system_path = std::env::var_os("PATH").expect("PATH is set");
-    let others = std::env::split_paths(&system_path).filter(|entry| !entry.join("just").exists());
-    let entries = std::iter::once(scratch.directory.join("bin")).chain(others);
-    let path = PathBuf::from(std::env::join_paths(entries).expect("the entries join"));
+    let system_path = env::var_os("PATH").expect("PATH is set");
+    let others = env::split_paths(&system_path).filter(|entry| !entry.join("just").exists());
+    let entries = iter::once(scratch.directory.join("bin")).chain(others);
+    let path = PathBuf::from(env::join_paths(entries).expect("the entries join"));
     let without_just = [("PATH", path.as_path())];
     for attempt in 1..=3 {
         let blocked = scratch.hook("stop", &payload, &without_just);
@@ -760,7 +760,7 @@ fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let arguments = format!("+{SCRATCH_NIGHTLY} --edition 2024 --emit stdout");
     let pinned = format!("{}|||{arguments}", worktree.display());
     let calls = lines_of(&worktree, "target/rustfmt-calls");
-    assert_eq!(calls, std::slice::from_ref(&pinned), "with the overrides removed");
+    assert_eq!(calls, slice::from_ref(&pinned), "with the overrides removed");
 
     fs::write(worktree.join("rustfmt-fails"), "").unwrap();
     fs::write(&source, "fn b() {}\n").unwrap();

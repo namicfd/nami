@@ -19,14 +19,17 @@
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::{fs, io};
 
 use super::observations::{Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, Step, Tools, Verdict};
+use crate::dylint;
 use crate::json::{self, Value};
+use crate::tidy::lints;
 
 /// Where the UI cases live, relative to the root.
 pub(crate) const UI_DIRECTORY: &str = "lints/ui";
@@ -583,7 +586,7 @@ fn base_expectations(
         .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
     let (output, other) = run_library(tools, base, "base", &package)?;
     let all = parse_json(&String::from_utf8_lossy(&output.stdout));
-    let declared = crate::tidy::lints::declared(base)
+    let declared = lints::declared(base)
         .map_err(|error| format!("cannot read the base's lint declarations: {error}"))?;
     let names: BTreeSet<String> = declared.into_iter().map(|lint| lint.name).collect();
     let expected: Vec<Diagnostic> =
@@ -655,7 +658,7 @@ fn judge_dylint(
 
 /// Writes a package named `name` with one target per UI case: a binary, or a test for a test
 /// harness.
-fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> std::io::Result<()> {
+fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<()> {
     assert!(!cases.is_empty(), "a package needs a target");
     if directory.exists() {
         fs::remove_dir_all(directory)?;
@@ -690,8 +693,8 @@ fn run_library(
     root: &Path,
     side: &str,
     package: &Path,
-) -> Result<(std::process::Output, String), String> {
-    let fingerprint = crate::dylint::fingerprint(root)
+) -> Result<(Output, String), String> {
+    let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
     let mut command = super::command(&tools.cargo, package);
     let _command = command
@@ -701,7 +704,7 @@ fn run_library(
         .arg(package.join("Cargo.toml"))
         .args(["--", "--bins", "--tests", "--keep-going", "--message-format=json"])
         .env("CARGO_TARGET_DIR", tools.work.join(format!("lint-target-{side}")))
-        .env("DYLINT_RUSTFLAGS", crate::dylint::rustflags(None, fingerprint));
+        .env("DYLINT_RUSTFLAGS", dylint::rustflags(None, fingerprint));
     let output = super::output(&mut command, "`cargo dylint` on the UI cases")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let other = format!(
@@ -789,10 +792,15 @@ fn missing_diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::slice;
+
     use super::{
         Diagnostic, Located, UiCase, cases, is_test_case, judge_dylint, missing_diagnostics,
         parse_json, parse_located, plan, reproduces_expectations,
     };
+    use crate::ratchet::corpus;
+    use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
     fn diagnostic(file: &str, line: u32, column: u32, lint: &str, level: &str) -> Diagnostic {
@@ -812,7 +820,7 @@ mod tests {
         let first = |seed: u64| super::rng(seed).next_u64();
         let seeds = [0, 1, super::LINT_STREAM, u64::MAX];
         for (index, seed) in seeds.iter().enumerate() {
-            assert_ne!(first(*seed), crate::ratchet::corpus::rng(*seed).next_u64(), "{seed}");
+            assert_ne!(first(*seed), corpus::rng(*seed).next_u64(), "{seed}");
             for other in seeds.iter().skip(index + 1) {
                 assert_ne!(first(*seed), first(*other), "{seed} and {other}");
             }
@@ -953,8 +961,8 @@ mod tests {
         };
         let lint = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
         let all = [lint.clone(), diagnostic("main.rs", 9, 1, "unconditional_recursion", "warning")];
-        let one = std::slice::from_ref(&case);
-        assert_eq!(reproduces_expectations(one, &all, std::slice::from_ref(&lint)), Ok(()));
+        let one = slice::from_ref(&case);
+        assert_eq!(reproduces_expectations(one, &all, slice::from_ref(&lint)), Ok(()));
         let error = reproduces_expectations(one, &[], &[]).expect_err("nothing compiled");
         assert!(error.contains("does not report lints/ui/main.rs:4:1"), "{error}");
         let extra = diagnostic("main.rs", 7, 1, "nami_recursion", "error");
@@ -973,7 +981,7 @@ mod tests {
         };
         assert_eq!(places(&[]), ["lints/ui/main.rs:4:1", "lints/ui"]);
         let other = diagnostic("main.rs", 9, 1, "nami_recursion", "error");
-        assert_eq!(places(std::slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
+        assert_eq!(places(slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
         assert_eq!(places(&expected), Vec::<String>::new());
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
     }
@@ -984,19 +992,17 @@ mod tests {
     // at the planted path.
     #[test]
     fn end_to_end_runs_are_read_strictly() {
-        let judge_dylint = |run: &crate::ratchet::observations::Run, expected: &[&Diagnostic]| {
-            judge_dylint(run, "examples", expected)
+        let judge_dylint =
+            |run: &Run, expected: &[&Diagnostic]| judge_dylint(run, "examples", expected);
+        let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
+            subject: "lints/ui/main.rs".to_owned(),
+            placement: placement.to_owned(),
+            mode: "dylint".to_owned(),
+            exit,
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+            files: BTreeMap::new(),
         };
-        let run =
-            |placement: &str, exit: Option<i32>, stderr: &str| crate::ratchet::observations::Run {
-                subject: "lints/ui/main.rs".to_owned(),
-                placement: placement.to_owned(),
-                mode: "dylint".to_owned(),
-                exit,
-                stdout: String::new(),
-                stderr: stderr.to_owned(),
-                files: std::collections::BTreeMap::new(),
-            };
         let expected = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
         let at = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";

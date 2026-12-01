@@ -7,6 +7,7 @@
 
 use crate::issue::github::{Gh, is_queued_from_json, optional_string, parse_lines, string_at};
 use crate::json::{self, Value};
+use crate::tidy::ADR_DIRECTORIES;
 
 /// An open pull request: only its number and author are read, never its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -363,7 +364,7 @@ impl Forge for Gh {
         let present: Vec<String> =
             listed.iter().map(|entry| string_at(entry, &["path"])).collect::<Result<_, _>>()?;
         let mut names = Vec::new();
-        for directory in crate::tidy::ADR_DIRECTORIES {
+        for directory in ADR_DIRECTORIES {
             if !present.iter().any(|path| path == directory) {
                 continue;
             }
@@ -456,7 +457,7 @@ mod tests {
         pull_file_from_json, pull_from_json, pull_state_from_json, repository_from_text,
         run_from_json, strings_from_json,
     };
-    use crate::json::parse;
+    use crate::json::{Value, parse};
 
     /// A job as GitHub's run-jobs API returns it, trimmed to the fields that matter.
     const JOB: &str = r#"{"id": 5123456789, "name": "gate", "conclusion": "failure",
@@ -558,7 +559,7 @@ mod tests {
         };
         let queued = answer(r#"{"state": "QUEUED"}"#);
         let free = answer("null");
-        let state = |pull: &crate::json::Value, graphql| pull_state_from_json(pull, graphql);
+        let state = |pull: &Value, graphql| pull_state_from_json(pull, graphql);
         assert_eq!(
             state(&rest, &queued),
             Ok(PullState {
@@ -618,7 +619,7 @@ mod tests {
     #[test]
     fn comment_requests_carry_the_text() {
         let request = parse(&super::body_request("say \"hi\"\nthen go")).expect("valid JSON");
-        let body = request.get("body").and_then(crate::json::Value::as_str);
+        let body = request.get("body").and_then(Value::as_str);
         assert_eq!(body, Some("say \"hi\"\nthen go"));
         assert_eq!(request.as_object().map(<[_]>::len), Some(1), "only the body");
     }

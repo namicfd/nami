@@ -270,9 +270,11 @@ fn code_list(items: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{RULES_DOC, check, check_planned_tasks, code_list, render, row};
-    use crate::tidy::registry;
     use crate::tidy::scratch::Scratch;
+    use crate::tidy::{Violation, lints, registry};
 
     /// A tree with a style guide of two reviewed rules and one lint.
     fn tree(name: &str) -> Scratch {
@@ -285,7 +287,7 @@ mod tests {
         scratch
     }
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
+    fn rules(violations: &[Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
@@ -332,9 +334,9 @@ mod tests {
         let committed = check(scratch.root()).unwrap();
         assert_eq!(rules(&committed), [("rules-doc", 0)], "even a current copy");
         assert!(committed[0].message.contains("run `cargo xtask rules`"), "names the command");
-        std::fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
+        fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(check(scratch.root()).unwrap(), Vec::new(), "deleting it is the fix");
-        std::fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
+        fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(rules(&check(scratch.root()).unwrap()), [("rules-doc", 0)], "a directory too");
         let other = Scratch::new("rules-doc-unreadable");
         other.write("docs", "a file where the directory belongs\n");
@@ -369,7 +371,7 @@ mod tests {
     fn the_repository_document_renders() {
         let root = crate::workspace_root();
         let text = render(&root).unwrap();
-        let lints = crate::tidy::lints::declared(&root).unwrap();
+        let lints = lints::declared(&root).unwrap();
         assert!(!lints.is_empty(), "the repository declares dylint lints");
         for lint in lints {
             assert!(text.contains(&format!("| `{}` |", lint.name)), "lint `{}`", lint.name);

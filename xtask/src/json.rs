@@ -4,6 +4,8 @@
 //! (ADR-0006) covers xtask too. Objects keep their keys in order and reject duplicate keys.
 //! Numbers are kept as their source text; nothing here needs arithmetic on them.
 
+use std::str;
+
 /// Deepest nesting of arrays and objects accepted.
 const DEPTH_MAX: usize = 64;
 
@@ -304,7 +306,7 @@ impl Parser<'_> {
 
     fn hex4(&mut self) -> Result<u32, String> {
         let digits = self.bytes.get(self.position..self.position + 4).ok_or("short \\u escape")?;
-        let text = std::str::from_utf8(digits).map_err(|_| "invalid \\u escape".to_owned())?;
+        let text = str::from_utf8(digits).map_err(|_| "invalid \\u escape".to_owned())?;
         let value = u32::from_str_radix(text, 16).map_err(|_| "invalid \\u escape".to_owned())?;
         self.position += 4;
         Ok(value)

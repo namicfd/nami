@@ -11,6 +11,8 @@
 //! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]). Both kinds share one ID
 //! space.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 pub mod id;
 pub mod index;
 pub mod rules;
@@ -128,7 +130,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
               clock (ADR-20261128-1856)"
 )]
 fn now() -> Result<Stamp, String> {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let seconds = since
         .map_err(|_| "the clock is before 1970, which no ADR ID names; set the clock".to_owned())?
         .as_secs();
@@ -229,9 +231,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::process::ExitCode;
 
     use super::id::Stamp;
     use super::{Kind, check, index, new_adr};
+    use crate::tidy;
     use crate::tidy::scratch::Scratch;
 
     fn stamp(hour: u32, minute: u32) -> Stamp {
@@ -277,7 +281,7 @@ mod tests {
         let root = crate::workspace_root();
         let readme = fs::read_to_string(root.join(Kind::Policy.readme())).unwrap();
         let code = |arguments: &[&str]| format!("{:?}", super::run(arguments));
-        let failure = format!("{:?}", std::process::ExitCode::FAILURE);
+        let failure = format!("{:?}", ExitCode::FAILURE);
         assert_eq!(code(&["index", "--write"]), failure, "`--write` is refused");
         assert_eq!(fs::read_to_string(root.join(Kind::Policy.readme())).unwrap(), readme);
         assert_ne!(code(&["index"]), failure, "printing succeeds");
@@ -297,7 +301,7 @@ mod tests {
             let path = new_adr(scratch.root(), kind, "x", stamp(23, minute)).unwrap();
             assert!(path.starts_with(kind.directory()), "{}", path.display());
             let text = fs::read_to_string(scratch.root().join(&path)).unwrap();
-            let violations = crate::tidy::check_single_file(scratch.root(), &path, &text).unwrap();
+            let violations = tidy::check_single_file(scratch.root(), &path, &text).unwrap();
             assert_eq!(violations, Vec::new());
         }
     }

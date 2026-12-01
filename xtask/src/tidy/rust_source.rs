@@ -8,6 +8,7 @@
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 
+use std::mem;
 use std::path::Path;
 
 use proc_macro2::{Ident, Span, TokenTree};
@@ -256,7 +257,7 @@ impl Visitor<'_> {
     /// Enters a `const` item. Returns the state to hand back to [`Self::leave_const`].
     fn enter_const(&mut self) -> bool {
         self.const_depth += 1;
-        std::mem::replace(&mut self.const_holds_tolerance, false)
+        mem::replace(&mut self.const_holds_tolerance, false)
     }
 
     /// Leaves a `const` item: a constant that holds a tolerance must say where it comes from.
@@ -428,7 +429,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                            call site (TIGER_STYLE.md)";
             self.report(node.impl_token.span, "default", message);
         }
-        let outer = std::mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
+        let outer = mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
         visit::visit_item_impl(self, node);
         self.in_trait_impl = outer;
     }

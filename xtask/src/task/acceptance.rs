@@ -12,6 +12,7 @@
 //! pinned nightly. A name that matches no test, or only ignored tests, fails: zero tests run is
 //! never a pass.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -220,7 +221,7 @@ impl Nextest {
             let mut command = self.cargo(workspace);
             let arguments = ["nextest", "run", "--workspace", "--locked", "--no-tests=fail", "-E"];
             let _ = command.args(arguments).arg(filterset(&here));
-            let _ = command.stdout(Stdio::from(std::io::stderr())).stderr(Stdio::inherit());
+            let _ = command.stdout(Stdio::from(io::stderr())).stderr(Stdio::inherit());
             let status = command
                 .status()
                 .map_err(|error| format!("cannot run cargo nextest: {error}; install it"))?;
@@ -250,6 +251,8 @@ impl Acceptance for Nextest {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::{Listed, filterset, listed_from_json, resolve};
     use crate::json;
 
@@ -305,7 +308,7 @@ mod tests {
         }
         let odd =
             Listed { test: "a | all()".to_owned(), name: "x::a".to_owned(), ..listed[1].clone() };
-        let error = resolve("x::a", std::slice::from_ref(&odd)).expect_err("operators are refused");
+        let error = resolve("x::a", slice::from_ref(&odd)).expect_err("operators are refused");
         assert!(error.contains("misread"), "{error}");
     }
 

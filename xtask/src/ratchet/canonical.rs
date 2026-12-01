@@ -259,6 +259,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{DIFFS, Diff};
+    use crate::tidy::scratch::Scratch;
 
     /// The first line of every new function's body in `text`, where cargo-mutants puts the
     /// mutant that replaces the function: the end-to-end runs found one in each.
@@ -289,7 +290,7 @@ mod tests {
     /// Asserts that `diff`, on the frozen copies, is additive and leaves no hunk of a changed
     /// source without a mutant, with one in each new function's body.
     fn assert_additive_and_covered(diff: Diff) {
-        let scratch = crate::tidy::scratch::Scratch::new(&format!("canonical-{}", diff.name));
+        let scratch = Scratch::new(&format!("canonical-{}", diff.name));
         let changes = diff.changes().unwrap();
         for (path, base, head) in &changes {
             if let Some(text) = base {

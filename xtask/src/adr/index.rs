@@ -15,6 +15,7 @@ use std::{fs, io};
 
 use super::Kind;
 use super::id::{AdrId, Reference};
+use crate::tidy;
 use crate::tidy::Violation;
 
 /// The command that prints the indexes.
@@ -78,7 +79,7 @@ impl Entry {
 /// When a directory or a file in one cannot be read.
 pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    for path in crate::tidy::adr_directory_entries(root)? {
+    for path in tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         let parent_kind = path.parent().and_then(Kind::of_directory);
         let kind = parent_kind.expect("the ADR directories are the kinds' directories");
@@ -309,9 +310,12 @@ pub fn check_summaries(entries: &[Entry]) -> Vec<Violation> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{Entry, entry_of, header_items, references, render};
     use crate::adr::Kind;
     use crate::adr::id::{AdrId, Reference};
+    use crate::tidy::scratch::Scratch;
 
     const TEXT: &str = "<!-- a comment -->\n# ADR-0007: A title\n\n- Status: Accepted\n\
                         - Date: 2026-11-24\n- Amends, once accepted: ADR-0003 (point 2 of \
@@ -432,7 +436,7 @@ mod tests {
     // read is an error.
     #[test]
     fn a_committed_index_is_reported() {
-        let scratch = crate::tidy::scratch::Scratch::new("adr-index-doc");
+        let scratch = Scratch::new("adr-index-doc");
         assert_eq!(super::check(scratch.root()).unwrap(), Vec::new(), "no README.md at all");
         scratch.write("docs/design/README.md", "# Policy\n\nProse about ADR-0001 | and a pipe.\n");
         assert_eq!(super::check(scratch.root()).unwrap(), Vec::new(), "prose is no table");
@@ -449,8 +453,8 @@ mod tests {
         let lines: Vec<u32> =
             super::check(scratch.root()).unwrap().iter().map(|violation| violation.line).collect();
         assert_eq!(lines, [4, 3], "a table without outer pipes, by its delimiter row");
-        std::fs::remove_file(scratch.root().join("docs/design/README.md")).unwrap();
-        std::fs::create_dir(scratch.root().join("docs/design/README.md")).unwrap();
+        fs::remove_file(scratch.root().join("docs/design/README.md")).unwrap();
+        fs::create_dir(scratch.root().join("docs/design/README.md")).unwrap();
         assert!(super::check(scratch.root()).is_err(), "an unreadable README.md is an error");
     }
 }

@@ -15,6 +15,8 @@
 //! only looks like a record never counts. Whether the decider is a code owner, and whether the
 //! record comes right before the removal, is decided in [`super::trust`].
 
+use std::ops::Range;
+
 /// The first line of every decision record. An HTML comment, so GitHub does not show it.
 pub const MARKER: &str = "<!-- nami:decision -->";
 
@@ -120,7 +122,7 @@ pub fn is_date(text: &str) -> bool {
     if !is_shaped {
         return false;
     }
-    let number = |range: std::ops::Range<usize>| text.get(range).and_then(|t| t.parse().ok());
+    let number = |range: Range<usize>| text.get(range).and_then(|t| t.parse().ok());
     let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
         return false;
     };

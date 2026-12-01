@@ -6,10 +6,12 @@
 //! What the judge cannot read is no verdict, never a pass.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
+use std::{fmt, fs};
 
 use super::Step;
+use crate::dylint;
+use crate::dylint::FNV_OFFSET;
 use crate::json::{self, Value};
 
 /// The version of this format. A judge refuses any other.
@@ -58,7 +60,7 @@ pub struct Observations {
 
 impl Observations {
     /// Records that the phase of `observe` for `step` failed, for `reason`.
-    pub fn fail<Message: std::fmt::Display>(&mut self, step: Step, reason: Message) {
+    pub fn fail<Message: fmt::Display>(&mut self, step: Step, reason: Message) {
         let text = reason.to_string();
         assert!(!text.is_empty(), "a failure says why");
         self.failures.push((step, text));
@@ -228,7 +230,7 @@ fn run_from(value: &Value) -> Result<Run, String> {
 ///
 /// Returns what failed if the corpus cannot be read.
 pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
-    let mut hash = crate::dylint::FNV_OFFSET;
+    let mut hash = FNV_OFFSET;
     let mut files: u32 = 0;
     for directory in [super::corpus::FIXTURE_DIRECTORY, super::lint::UI_DIRECTORY] {
         let mut names: Vec<String> = Vec::new();
@@ -244,9 +246,9 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
             let relative = format!("{directory}/{name}");
             let bytes = fs::read(base.join(&relative))
                 .map_err(|error| format!("cannot read {relative}: {error}"))?;
-            hash = crate::dylint::fnv1a(hash, relative.as_bytes());
-            hash = crate::dylint::fnv1a(hash, &[0]);
-            hash = crate::dylint::fnv1a(hash, &bytes);
+            hash = dylint::fnv1a(hash, relative.as_bytes());
+            hash = dylint::fnv1a(hash, &[0]);
+            hash = dylint::fnv1a(hash, &bytes);
             files += 1;
         }
     }
@@ -256,8 +258,10 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     use super::{Observations, Run, Step, corpus_fingerprint};
+    use crate::tidy::scratch::Scratch;
 
     fn run(exit: Option<i32>) -> Run {
         Run {
@@ -308,20 +312,20 @@ mod tests {
         assert!(Observations::from_json(&unknown).unwrap_err().contains("no step is named"));
         let silent = observations.to_json().replace("\"lints: \\\"quoted\\\"\"", "\"\"");
         assert!(Observations::from_json(&silent).unwrap_err().contains("says no reason"));
-        assert!(Observations::read(std::path::Path::new("/no/such/file")).is_err());
+        assert!(Observations::read(Path::new("/no/such/file")).is_err());
     }
 
     // Goal: the fingerprint changes when any corpus file changes, and counts the files.
     #[test]
     fn the_corpus_has_a_fingerprint() {
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-fingerprint");
+        let scratch = Scratch::new("ratchet-fingerprint");
         scratch.write("xtask/fixtures/tidy/a.fires.fixture", "a");
         scratch.write("lints/ui/main.rs", "fn main() {}");
         let (first, count) = corpus_fingerprint(scratch.root()).unwrap();
         assert_eq!(count, 2);
         scratch.write("lints/ui/main.rs", "fn main() { }");
         assert_ne!(corpus_fingerprint(scratch.root()).unwrap().0, first);
-        let empty = crate::tidy::scratch::Scratch::new("ratchet-fingerprint-none");
+        let empty = Scratch::new("ratchet-fingerprint-none");
         assert!(corpus_fingerprint(empty.root()).is_err());
     }
 }

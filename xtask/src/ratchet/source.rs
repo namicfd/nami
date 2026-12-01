@@ -14,8 +14,8 @@
 //! does not read is no verdict, never a pass.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::Path;
+use std::{fs, io};
 
 use syn::{Expr, ExprArray, Lit};
 
@@ -415,7 +415,7 @@ pub fn read_optional(root: &Path, relative: &str) -> Result<Option<String>, Stri
     for part in Path::new(relative).components() {
         path.push(part);
         match fs::symlink_metadata(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(format!("cannot read {relative}: {error}")),
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(format!(
@@ -493,26 +493,31 @@ pub fn new_rules_without_cases(base: &Path, head: &Path) -> Result<Vec<String>, 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::unix;
 
     use super::{
         Ban, check_calls, loosened_rows, parse_registry, read_optional, rules_without_cases,
         weakened_lints,
     };
+    use crate::ratchet;
+    use crate::ratchet::canonical::TEXT_RULE;
+    use crate::ratchet::{Verdict, class};
     use crate::tidy::lints::DylintLint;
+    use crate::tidy::scratch::Scratch;
 
     // Goal: the judge reads a regular file, `None` for a missing one, and no verdict for a path
     // through a symbolic link, to a file or a directory, or for something that is not a file.
     #[test]
     fn the_judge_never_follows_a_link() {
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-read-optional");
+        let scratch = Scratch::new("ratchet-read-optional");
         scratch.write("lints/src/lib.rs", "a");
         let root = scratch.root();
         assert_eq!(read_optional(root, "lints/src/lib.rs"), Ok(Some("a".to_owned())));
         assert_eq!(read_optional(root, "lints/src/gone.rs"), Ok(None));
         assert_eq!(read_optional(root, "gone/src/lib.rs"), Ok(None));
-        std::os::unix::fs::symlink(root.join("lints/src/lib.rs"), root.join("lints/src/a.rs"))
-            .unwrap();
-        std::os::unix::fs::symlink(root.join("lints"), root.join("linked")).unwrap();
+        unix::fs::symlink(root.join("lints/src/lib.rs"), root.join("lints/src/a.rs")).unwrap();
+        unix::fs::symlink(root.join("lints"), root.join("linked")).unwrap();
         for linked in ["lints/src/a.rs", "linked/src/lib.rs"] {
             let error = read_optional(root, linked).unwrap_err();
             assert!(error.contains("symbolic link"), "{error}");
@@ -524,7 +529,7 @@ mod tests {
 
     /// The frozen copy of the registry ([`crate::ratchet::frozen`]).
     fn real_registry() -> String {
-        crate::ratchet::frozen(super::REGISTRY)
+        ratchet::frozen(super::REGISTRY)
     }
 
     fn messages(base: &str, head: &str) -> Vec<String> {
@@ -637,14 +642,14 @@ mod tests {
         let base = real_registry();
         let wrong_enum = base.replacen("kind: RuleKind::Source", "kind: BanScope::Everywhere", 1);
         assert!(parse_registry(&wrong_enum).unwrap_err().contains("`RuleKind::<variant>`"));
-        let trees = crate::tidy::scratch::Scratch::new("ratchet-source-dialect");
+        let trees = Scratch::new("ratchet-source-dialect");
         let (base_root, head_root) = (trees.root().join("base"), trees.root().join("head"));
         trees.write(&format!("base/{}", super::REGISTRY), &base);
         let hidden = base.replacen("    Rule {", "    #[cfg(any())]\n    Rule {", 1);
         trees.write(&format!("head/{}", super::REGISTRY), &hidden);
         let checked = || {
-            let mut verdict = crate::ratchet::Verdict::default();
-            super::check(&base_root, &head_root, &crate::ratchet::plain_tools(), &mut verdict);
+            let mut verdict = Verdict::default();
+            super::check(&base_root, &head_root, &ratchet::plain_tools(), &mut verdict);
             let settleable = verdict.is_settleable();
             (verdict.findings, verdict.failed, settleable)
         };
@@ -657,7 +662,7 @@ mod tests {
         trees.write(&format!("head/{}", super::REGISTRY), &narrowed);
         assert_eq!(checked(), (Vec::new(), Vec::new(), true));
         let paths = [super::REGISTRY.to_owned()];
-        let class = crate::ratchet::class::classify(&base_root, &head_root, &paths).unwrap();
+        let class = class::classify(&base_root, &head_root, &paths).unwrap();
         assert!(class.edits[0].contains("`BanScope::includes` changed"), "{:?}", class.edits);
     }
 
@@ -689,7 +694,7 @@ mod tests {
         let pairs: Vec<(&str, &str)> =
             found.iter().map(|(f, c)| (f.as_str(), c.as_str())).collect();
         assert_eq!(pairs, [("V::b", "self.check_y"), ("a", "check_x")]);
-        let real = crate::ratchet::frozen("xtask/src/tidy/rust_source.rs");
+        let real = ratchet::frozen("xtask/src/tidy/rust_source.rs");
         let calls = check_calls("rust_source.rs", &real).unwrap();
         let pair = ("Visitor::check_body".to_owned(), "self.check_float_equality".to_owned());
         assert!(calls.contains(&pair), "{calls:?}");
@@ -726,17 +731,17 @@ mod tests {
     // with no fixture is reported. Frozen inputs, so that an additive change cannot break it.
     #[test]
     fn every_rule_in_a_rule_path_has_a_case() {
-        let covered = crate::tidy::scratch::Scratch::new("ratchet-covered");
+        let covered = Scratch::new("ratchet-covered");
         covered.write(super::REGISTRY, &real_registry());
         let text = "xtask/src/tidy/text.rs";
-        covered.write(text, &crate::ratchet::frozen(text));
+        covered.write(text, &ratchet::frozen(text));
         for id in ["line-length", "debt-marker", "test-goal"] {
             let fixture = format!("xtask/fixtures/tidy/{id}.fires.fixture");
-            covered.write(&fixture, &crate::ratchet::frozen(&fixture));
+            covered.write(&fixture, &ratchet::frozen(&fixture));
         }
         let none = rules_without_cases(covered.root(), covered.root()).unwrap();
         assert_eq!(none, Vec::<String>::new());
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-uncovered");
+        let scratch = Scratch::new("ratchet-uncovered");
         scratch.write(super::REGISTRY, &real_registry());
         scratch.write(text, "const RULE: &str = \"assertion-density\";\n");
         let uncovered = rules_without_cases(scratch.root(), scratch.root()).unwrap();
@@ -748,8 +753,8 @@ mod tests {
     // a head with no registry, or a rule of the base, is not this check's.
     #[test]
     fn a_new_rule_needs_its_case_in_the_head() {
-        let diff = crate::ratchet::canonical::TEXT_RULE;
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-new-rule-case");
+        let diff = TEXT_RULE;
+        let scratch = Scratch::new("ratchet-new-rule-case");
         scratch.write(&format!("base/{}", super::REGISTRY), &real_registry());
         let fires = "xtask/fixtures/tidy/trailing-space.fires.fixture";
         for (path, _, head) in diff.changes().unwrap() {
@@ -757,12 +762,12 @@ mod tests {
         }
         let (base, head) = (scratch.root().join("base"), scratch.root().join("head"));
         assert_eq!(super::new_rules_without_cases(&base, &head).unwrap(), Vec::<String>::new());
-        std::fs::remove_file(head.join(fires)).unwrap();
+        fs::remove_file(head.join(fires)).unwrap();
         let missing = super::new_rules_without_cases(&base, &head).unwrap();
         assert_eq!(missing, ["trailing-space (xtask/src/tidy/text.rs)"]);
         let unchanged = super::new_rules_without_cases(&base, &base).unwrap();
         assert_eq!(unchanged, Vec::<String>::new(), "no new rule");
-        std::fs::remove_file(head.join(super::REGISTRY)).unwrap();
+        fs::remove_file(head.join(super::REGISTRY)).unwrap();
         assert_eq!(super::new_rules_without_cases(&base, &head).unwrap(), Vec::<String>::new());
     }
 }

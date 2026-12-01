@@ -1,7 +1,7 @@
 //! Test support: a scratch tree on disk that is removed when the test ends.
 
-use std::fs;
 use std::path::{Path, PathBuf};
+use std::{env, fs, process};
 
 /// A directory under the system's temporary directory, deleted on drop.
 pub(crate) struct Scratch {
@@ -12,7 +12,7 @@ impl Scratch {
     /// Creates an empty scratch tree. `name` must be unique among the tests of this crate,
     /// because tests may run as threads of one process.
     pub(crate) fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-tidy-{name}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-tidy-{name}-{}", process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale scratch tree can be removed");
         }

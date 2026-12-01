@@ -467,6 +467,10 @@ finite-volume codes, and especially in agent-written ones.
   - Inside a type: fields first, then associated types and constants, then methods.
 
   `[review]`
+- **Import names; do not write paths inline.** Outside `use`, a path that starts at a crate
+  (`std::`, `crate::`) has at most two segments. Import the item, or its module where the
+  item's name alone is ambiguous, and write `fs::read` or `io::Error`, not `std::fs::read`.
+  (ADR-0033) `[clippy:absolute_paths]`
 - **Do not overload names.** For example, "flux" means the numerical flux at a face, while the
   physical flux function is `flux_physical`. Pick one meaning per word and record it in
   `docs/glossary.md`. `[review]` `[planned:glossary]`

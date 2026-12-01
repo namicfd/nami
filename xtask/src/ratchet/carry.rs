@@ -150,11 +150,15 @@ pub fn check(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{Carried, Reason, check, rule_diff};
     use crate::ratchet::observations::Observations;
+    use crate::ratchet::tree;
+    use crate::tidy::scratch::Scratch;
 
     /// Writes `files` into `root`, relative paths and texts.
-    fn tree(scratch: &crate::tidy::scratch::Scratch, root: &str, files: &[(&str, &str)]) {
+    fn tree(scratch: &Scratch, root: &str, files: &[(&str, &str)]) {
         for (path, text) in files {
             scratch.write(&format!("{root}/{path}"), text);
         }
@@ -165,7 +169,7 @@ mod tests {
     // rule-path change, other text on either side, or another pull request head is no verdict.
     #[test]
     fn carried_evidence_needs_the_identical_rule_path_diff() {
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-carry");
+        let scratch = Scratch::new("ratchet-carry");
         let rule = "xtask/src/tidy/text.rs";
         let base = [(rule, "fn a() {}\n"), ("xtask/src/tidy.rs", "core\n")];
         let head = [(rule, "fn a() {}\nfn b() {}\n"), ("xtask/src/tidy.rs", "core\n")];
@@ -174,8 +178,7 @@ mod tests {
         tree(&scratch, "queue/base", &[(rule, "fn a() {}\n"), ("xtask/src/tidy.rs", "newer\n")]);
         tree(&scratch, "queue/head", &[(rule, "fn a() {}\nfn b() {}\n"), ("crates/x.rs", "y\n")]);
         let root = scratch.root();
-        let observed_tree =
-            crate::ratchet::tree::fingerprint(&root.join("carried/head")).unwrap().0;
+        let observed_tree = tree::fingerprint(&root.join("carried/head")).unwrap().0;
         let observations = Observations {
             pr_head: "abc".to_owned(),
             head: observed_tree,
@@ -203,7 +206,7 @@ mod tests {
         scratch.write("carried/head/docs/later.md", "x\n");
         let moved = refused(&carried, None, Reason::Evidence);
         assert!(moved.contains("is of another head tree"), "{moved}");
-        std::fs::remove_file(root.join("carried/head/docs/later.md")).unwrap();
+        fs::remove_file(root.join("carried/head/docs/later.md")).unwrap();
         scratch.write(&format!("queue/head/{rule}"), "fn a() {}\nfn c() {}\n");
         let text = refused(&carried, None, Reason::CarriedDiff);
         assert!(text.contains("another rule-path diff"), "{text}");
@@ -219,7 +222,7 @@ mod tests {
     // Goal: a carried directory needs its observations and both trees.
     #[test]
     fn a_carried_directory_is_read_whole() {
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-carry-read");
+        let scratch = Scratch::new("ratchet-carry-read");
         scratch.write(super::OBSERVATIONS, &Observations::default().to_json());
         let missing = Carried::read(scratch.root()).unwrap_err();
         assert!(missing.contains("lacks the trees `base/` and `head/`"), "{missing}");
@@ -228,7 +231,7 @@ mod tests {
         scratch.write("head/a", "y");
         let carried = Carried::read(scratch.root()).unwrap();
         assert_eq!(carried.observations, Observations::default());
-        let empty = crate::tidy::scratch::Scratch::new("ratchet-carry-none");
+        let empty = Scratch::new("ratchet-carry-none");
         assert!(Carried::read(empty.root()).is_err(), "no observations");
     }
 }

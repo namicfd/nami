@@ -13,6 +13,10 @@
 //! come from `.github/CODEOWNERS` on `<remote>/main`; the remote is `$NAMI_TASK_REMOTE`, or
 //! `origin`. A claimed issue is a task with the ID `issue-<number>` (`cargo xtask task`).
 
+use std::{env, fs, ptr};
+
+use crate::queue::failure;
+
 pub mod decision;
 pub mod github;
 pub mod trust;
@@ -47,7 +51,7 @@ const COMMON_WORDS: [&str; 16] = [
 /// Runs one `cargo xtask issue` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     match execute(&root, &remote, &Gh::new(&root), arguments) {
         Ok(output) => {
             print!("{output}");
@@ -80,7 +84,7 @@ pub fn execute(
         }
         ["file", words @ ..] => {
             let options = FileOptions::parse(words)?;
-            let text = std::fs::read_to_string(options.path)
+            let text = fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let draft = Draft::parse(&text)?;
             file(&draft, &options, github, &trust::load(root, &main_of(remote))?)
@@ -88,7 +92,7 @@ pub fn execute(
         ["decide", argument, words @ ..] => {
             let number = parse_number(argument)?;
             let options = DecideOptions::parse(words)?;
-            let text = std::fs::read_to_string(options.path)
+            let text = fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let record = options.record(&text)?;
             decide(number, &record, github, &trust::load(root, &main_of(remote))?)
@@ -174,7 +178,7 @@ fn heading(comment: &Comment, answer: &Result<&Comment, String>) -> String {
         return format!("comment by {author}");
     }
     match answer {
-        Ok(counting) if std::ptr::eq(*counting, comment) => format!("decision record by {author}"),
+        Ok(counting) if ptr::eq(*counting, comment) => format!("decision record by {author}"),
         Ok(counting) => format!(
             "comment by {author}: a decision record that does not count: the record posted at \
              {} answers the last removal",
@@ -460,7 +464,7 @@ fn decidable(found: &Issue, trust: &Trust) -> Result<(), String> {
             found.author
         ));
     }
-    if crate::queue::failure::entry_of_title(&found.title).is_some() {
+    if failure::entry_of_title(&found.title).is_some() {
         return Err(format!(
             "#{number} is a merge-queue failure; who works on it follows ADR-0021, point 6, and \
              `decide` never lifts its `{NEEDS_DECISION}`"

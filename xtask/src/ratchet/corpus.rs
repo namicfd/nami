@@ -16,7 +16,7 @@
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +24,7 @@ use super::observations::{Observations, Run};
 use super::plant::{self, Rng};
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
+use crate::tidy;
 
 /// Where the tidy fixtures live, relative to the root.
 pub(crate) const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
@@ -96,7 +97,7 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
         let text = fs::read_to_string(base.join(&file))
             .map_err(|error| format!("cannot read the base's {file}: {error}"))?;
         let first_line = text.lines().next().unwrap_or_default();
-        let virtual_path = crate::tidy::fixture_virtual_path(first_line)
+        let virtual_path = tidy::fixture_virtual_path(first_line)
             .filter(|path| is_plain_relative(path))
             .ok_or_else(|| format!("the base's {file} names no plain relative path"))?;
         found.push(Fixture { id: id.to_owned(), fires, file, virtual_path, text });
@@ -267,7 +268,7 @@ fn run_tidy(
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |o| lossy(&o.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |o| lossy(&o.stderr)),
-        files: std::collections::BTreeMap::new(),
+        files: BTreeMap::new(),
     }
 }
 
@@ -385,7 +386,7 @@ fn judge_run(
     run: &Run,
 ) -> Result<Vec<Finding>, String> {
     let placement = Path::new(&run.placement);
-    let plain = is_plain_relative(placement) && crate::tidy::is_walked(head, placement);
+    let plain = is_plain_relative(placement) && tidy::is_walked(head, placement);
     // The judge drew the placement itself; a path in another scope class is drawn on purpose.
     if !plain {
         return Err(format!(
@@ -475,6 +476,7 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::Path;
 
     use super::{Report, fixtures, parse_reports, reports_of};
@@ -548,7 +550,7 @@ mod tests {
             exit,
             stdout: String::new(),
             stderr: stderr.to_owned(),
-            files: std::collections::BTreeMap::new(),
+            files: BTreeMap::new(),
         };
         let violation = "a.rs:3: error[unbounded-loop]: a loop; bound it\n";
         assert_eq!(reports_of(&run("file", Some(0), "")), Ok(Vec::new()));

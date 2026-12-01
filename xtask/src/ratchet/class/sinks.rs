@@ -37,6 +37,7 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{TokenStream, TokenTree};
+use syn::visit;
 use syn::visit::Visit;
 
 /// The type of a report: a list of these is a report list.
@@ -132,7 +133,7 @@ struct Bindings<'n> {
 impl<'ast> Visit<'ast> for Bindings<'_> {
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         self.found |= node.ident == self.name;
-        syn::visit::visit_pat_ident(self, node);
+        visit::visit_pat_ident(self, node);
     }
 }
 
@@ -358,7 +359,7 @@ impl<'ast> Visit<'ast> for Uses<'_> {
         {
             self.appended += 1;
         }
-        syn::visit::visit_expr(self, node);
+        visit::visit_expr(self, node);
     }
 }
 
