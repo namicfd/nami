@@ -252,7 +252,7 @@ fn line_of(position: usize) -> u32 {
 
 /// One side of a changed Rust file: its text, which the spans point into, and its syntax.
 struct Side {
-    /// The file's text.
+    /// The file's text, which the spans of `file` point into.
     text: String,
     /// The file's syntax, parsed from `text`.
     file: syn::File,
@@ -444,13 +444,14 @@ fn lint_macro_name(mac: &syn::Macro) -> Option<String> {
 
 /// A new top-level item of a changed file, as the class judges it.
 struct NewItem<'a> {
-    /// The file that holds it.
+    /// The path of the file that holds it, relative to the root: new code under `lints/src/`
+    /// may not name the compiler's shared state.
     path: &'a str,
-    /// The item itself.
+    /// The parsed item, whose kind and attributes decide what it may be.
     item: &'a syn::Item,
     /// Its identifiers, macro bodies included.
     named: &'a BTreeSet<String>,
-    /// Its tokens.
+    /// Its tokens, lexed from the file's text, in which the input macros are looked for.
     tokens: TokenStream,
 }
 
@@ -982,7 +983,8 @@ fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
     }
 }
 
-/// The tokens of `text` at `span`.
+/// The tokens of `span`, lexed from the file's text `text`; an error, naming `path`, if the span
+/// lies outside the file or its text does not lex.
 fn tokens_at(path: &str, text: &str, span: Span) -> Result<TokenStream, String> {
     let source = text
         .get(span.byte_range())
@@ -1102,7 +1104,9 @@ fn keyed<'s>(path: &str, side: &'s Side) -> Result<Vec<(String, &'s syn::Item)>,
     Ok(found)
 }
 
-/// The key of one item; see [`keyed`].
+/// The key by which [`keyed`] matches one item across the two sides: `fn name`, `struct Name`
+/// and so on, an `impl` by its header, the test module as such, and any other item by its
+/// normalised tokens.
 fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> {
     let named = |kind: &str, ident: &syn::Ident| Ok(format!("{kind} {ident}"));
     match item {
@@ -1172,15 +1176,15 @@ fn module_items(module: &syn::ItemMod) -> &[syn::Item] {
 struct Function<'a> {
     /// The span of the whole function, attributes and signature included.
     span: Span,
-    /// Its signature.
+    /// Its signature, from which the report lists and shared parameters are read.
     signature: &'a syn::Signature,
-    /// Its body.
+    /// Its body, whose statements the comparison matches one by one.
     block: &'a syn::Block,
 }
 
 /// The comparison of an existing file's two sides.
 struct Existing<'a> {
-    /// The changed file.
+    /// The changed file, whose path begins each edit recorded.
     code: &'a Code,
     /// The file's base side.
     base: &'a Side,
@@ -1195,7 +1199,7 @@ struct Existing<'a> {
 }
 
 impl Existing<'_> {
-    /// Records `what` as an edit of the file.
+    /// Records `what` as an edit of the file, which makes the whole diff an edit.
     fn edit(&mut self, what: &str) {
         self.class.edits.push(format!("{}: {what}", self.code.path));
     }

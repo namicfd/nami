@@ -12,13 +12,15 @@ use crate::tidy::ADR_DIRECTORIES;
 /// An open pull request: only its number and author are read, never its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pull {
-    /// Its number.
+    /// Its number: the clash check reads its files by it, and the lower of two numbers keeps an
+    /// ADR ID that both pull requests add.
     pub number: u32,
     /// The login of whoever opened it.
     pub author: String,
 }
 
-/// A file that a pull request changes.
+/// One of the files that a pull request changes, from which the clash check learns the ADRs
+/// that it adds and removes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullFile {
     /// Its path after the change, relative to the repository root.
@@ -36,11 +38,12 @@ pub struct PullComment {
     pub id: u64,
     /// The login of whoever wrote it.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text; the queue's own clash comment is the one that starts with its marker.
     pub body: String,
 }
 
-/// A workflow run.
+/// A run of a workflow: `queue failed` reads the failed merge-queue run, and the newer runs
+/// that may have tested the same pull request again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// The run's ID.
@@ -53,7 +56,7 @@ pub struct Run {
     pub conclusion: Option<String>,
     /// The branch it ran on; for the merge queue, `gh-readonly-queue/<base>/pr-<n>-<sha>`.
     pub head_branch: String,
-    /// The commit it tested.
+    /// The commit it tested; for the merge queue, the group's base plus its pull requests.
     pub head_sha: String,
     /// The workflow file it ran, such as `.github/workflows/ci.yml`.
     pub path: String,
@@ -71,16 +74,18 @@ pub struct Job {
     pub name: String,
     /// `success`, `failure`, `cancelled`, ...; `None` while it runs.
     pub conclusion: Option<String>,
-    /// The names of its steps that failed, in order.
+    /// The names of its steps that failed, in the order they ran; an issue quotes only those
+    /// that `main`'s workflows define.
     pub failed_steps: Vec<String>,
 }
 
-/// Where a pull request stands.
+/// What decides whether a pull request whose queue run failed is still in play: merged,
+/// closed, queued again, and who opened it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullState {
     /// The login of whoever opened it.
     pub author: String,
-    /// True while it is open.
+    /// False once it is closed, merged or not.
     pub is_open: bool,
     /// True once it has merged.
     pub is_merged: bool,
@@ -350,7 +355,7 @@ fn as_id(value: &Value) -> Option<u64> {
     digits.parse().ok().filter(|id| *id > 0)
 }
 
-/// The text of a request body `{"body": <text>}`.
+/// The JSON that posts or edits a comment whose text is `body`: `{"body": <text>}`.
 fn body_request(body: &str) -> String {
     format!("{{\"body\": {}}}", json::quote(body))
 }

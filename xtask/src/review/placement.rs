@@ -19,7 +19,8 @@ pub struct Commentable {
 /// Where a finding's thread goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
-    /// The file the thread is on.
+    /// The file the thread is on: the finding's own if the diff has lines of it, else the
+    /// first changed file that has any.
     pub path: String,
     /// The head-side line the thread is on.
     pub line: u32,

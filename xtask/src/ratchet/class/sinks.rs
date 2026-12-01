@@ -130,7 +130,7 @@ pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTre
 
 /// Finds a pattern that binds `name`, at any depth.
 struct Bindings<'n> {
-    /// The name to look for.
+    /// The parameter's name; a pattern that binds it again makes the parameter not shared.
     name: &'n str,
     /// True once a pattern binds `name`.
     found: bool,

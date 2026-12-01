@@ -79,7 +79,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// A user account.
+    /// The user account `login`: never an app, whatever its login ends in.
     #[must_use]
     pub fn user(login: &str) -> Self {
         Self { login: login.to_owned(), bot: false }
@@ -125,18 +125,21 @@ impl fmt::Display for Actor {
 /// A pull request: its head commit and who opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pull {
-    /// The head commit.
+    /// The hash of its head commit when it is read, which must still be the commit judged.
     pub head: String,
-    /// Whoever opened it.
+    /// Whoever opened it: the reviewer app may not review its own pull request, nor a code
+    /// owner resolve the reviewer's threads on theirs.
     pub author: Actor,
 }
 
-/// One submitted review.
+/// One review submitted on the pull request, from which the gate reads approvals, requests for
+/// changes and dismissals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     /// GitHub's id of the review.
     pub id: u64,
-    /// The reviewer.
+    /// The account that submitted it, which the gate compares with the reviewer app and the
+    /// code owners.
     pub author: Actor,
     /// The commit the review was submitted on.
     pub commit: String,
@@ -144,23 +147,25 @@ pub struct Review {
     pub state: String,
 }
 
-/// One review thread.
+/// One review thread of the pull request; each one the reviewer app opened must be resolved,
+/// by it or by a code owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
-    /// The file it is on.
+    /// The path of the file it is on, as GitHub gives it, which the findings name.
     pub path: String,
     /// Who opened it; `None` for a deleted account.
     pub author: Option<Actor>,
-    /// True if it is resolved.
+    /// True if it is resolved; an open thread of the reviewer app is a finding.
     pub resolved: bool,
     /// Who resolved it; `None` if it is open, or for a deleted account.
     pub resolved_by: Option<Actor>,
 }
 
-/// One page of review threads.
+/// One page of a pull request's review threads; the gate asks for pages until `next` is
+/// `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadPage {
-    /// The page's threads.
+    /// The threads on this page, in the order the answer lists them.
     pub threads: Vec<Thread>,
     /// The cursor of the next page; `None` on the last.
     pub next: Option<String>,
@@ -645,7 +650,7 @@ const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repo
 pub struct GhReviews {
     /// The checkout that `gh` runs in, which decides the repository.
     root: PathBuf,
-    /// The program run as `gh`.
+    /// The program run as `gh`: `gh` itself, or a test's stand-in for GitHub.
     program: PathBuf,
 }
 

@@ -107,7 +107,8 @@ fn table(constant: &syn::ItemConst, row_type: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The elements of `&[..]`, which carry no attribute.
+/// The rows of the table `table`, which must be written as a plain `&[..]`, with no `mut` and
+/// no attribute.
 fn elements<'a>(expr: &'a Expr, table: &str) -> Result<Vec<&'a Expr>, String> {
     let not_a_slice = || outside(REGISTRY, &format!("`{table}` not written as `&[..]`"));
     let Expr::Reference(reference) = expr else {

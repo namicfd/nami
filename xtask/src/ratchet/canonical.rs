@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 pub struct Edit {
     /// The file, relative to the root.
     pub path: &'static str,
-    /// The anchor.
+    /// The anchor: text that occurs exactly once in the file and is replaced.
     pub from: &'static str,
     /// What replaces it; it keeps the anchor where the diff only inserts.
     pub to: &'static str,
@@ -28,7 +28,7 @@ pub struct Edit {
 pub struct Diff {
     /// Its name, for scratch directories and messages.
     pub name: &'static str,
-    /// The edits to files of the base.
+    /// The edits to files that the base already has, applied in order.
     pub edits: &'static [Edit],
     /// The new files: path relative to the root, and text.
     pub files: &'static [(&'static str, &'static str)],

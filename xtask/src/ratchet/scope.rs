@@ -57,7 +57,8 @@ pub fn flipped_codeowners(today: &str) -> String {
     flipped
 }
 
-/// The rule paths as patterns.
+/// The rule paths parsed as CODEOWNERS patterns, each once, which changed paths and CODEOWNERS
+/// lines are matched against.
 #[must_use]
 pub fn rule_patterns() -> Vec<Pattern> {
     let patterns: Vec<Pattern> = RULE_PATHS

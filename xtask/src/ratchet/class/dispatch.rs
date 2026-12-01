@@ -53,9 +53,9 @@ const FIELDS_MAX: u32 = 64;
 /// The texts of a file's two sides, which the spans point into.
 #[derive(Clone, Copy, Debug)]
 pub struct Sides<'a> {
-    /// The base's text.
+    /// The file's text on the base side, into which the base syntax's spans point.
     pub base: &'a str,
-    /// The head's text.
+    /// The file's text on the head side, into which the head syntax's spans point.
     pub head: &'a str,
 }
 
@@ -268,7 +268,8 @@ fn lint_names(argument: &Expr) -> Option<Vec<String>> {
         .collect()
 }
 
-/// What `Box::new(inner)` boxes.
+/// The argument of `expression` if it is a plain `Box::new(inner)` call, without attributes or
+/// a qualified self; `None` for any other expression.
 fn boxed(expression: &Expr) -> Option<&Expr> {
     let Expr::Call(call) = expression else {
         return None;

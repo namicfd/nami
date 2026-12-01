@@ -190,9 +190,11 @@ pub enum Step {
     RuleSet,
     /// Whether a code owner approved the head commit.
     OwnerApproval,
-    /// That the observations are of these trees.
+    /// That the observations were made of these trees: the head tree, the base's corpus, the
+    /// commits judged and the seed.
     Observations,
-    /// The tidy corpus, with end to end.
+    /// The head's recorded tidy runs on the base's planted fixtures, which is also the tidy half
+    /// of end to end.
     TidyCorpus,
     /// The lint corpus's cases and the base library's expectations.
     LintCorpus,
@@ -206,7 +208,8 @@ pub enum Step {
     Carry,
     /// The mutation run of a workspace.
     Mutants,
-    /// The null-mutant run of a workspace.
+    /// The head's tests on a copy whose mutated files carry a change of no behaviour, which
+    /// shows whether a workspace's mutant evidence proves anything.
     NullRun,
     /// The review gate: the reviewer app's reviews, dismissals and threads.
     ReviewGate,
@@ -265,9 +268,9 @@ impl Step {
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults {
-    /// The step whose read fails.
+    /// The step whose read of its input fails, after its finding if `find` names it too.
     pub fail: Option<Step>,
-    /// The step that finds something.
+    /// The step that records a planted finding when it reaches its body.
     pub find: Option<Step>,
     /// The phase of `observe` that fails.
     pub fail_observing: Option<Step>,
@@ -320,14 +323,14 @@ impl Reason {
 pub struct Finding {
     /// Where: a path, `path:line`, or the pull request.
     pub place: String,
-    /// The check that found it.
+    /// The check that found it, which names the finding as `error[ratchet-<name>]`.
     pub check: Check,
     /// What is wrong and how to fix it.
     pub message: String,
 }
 
 impl Finding {
-    /// A finding at `place`.
+    /// A finding of `check` at `place`; neither `place` nor `message` may be empty.
     #[must_use]
     pub fn new(place: &str, check: Check, message: String) -> Self {
         assert!(!place.is_empty(), "a finding names its place");
@@ -348,7 +351,7 @@ impl fmt::Display for Finding {
 pub struct ReviewSource<'a> {
     /// GitHub, or a stand-in.
     pub reviews: &'a dyn review::Reviews,
-    /// The pull request.
+    /// The number of the pull request whose reviews are read.
     pub pull: u32,
     /// The pull request's head commit that was judged. Reviews count only on it, and it must
     /// still be the head when they are read.
@@ -409,7 +412,8 @@ impl Tools<'_> {
     }
 }
 
-/// What the ratchet found.
+/// Everything the judge records about the head, from which the summary and the exit status are
+/// made: findings, what it could not prove, and notes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
     /// Changed paths that are rule paths.
@@ -423,7 +427,7 @@ pub struct Verdict {
     pub owner_reviews_after: bool,
     /// True if a code owner approved the head commit of the pull request.
     pub owner_approved: bool,
-    /// The checks that ran.
+    /// The checks that ran, each once, in the order they first ran.
     pub checks: Vec<Check>,
     /// Everything that failed, sorted.
     pub findings: Vec<Finding>,
@@ -514,7 +518,7 @@ impl Verdict {
         self.broken.contains(&step)
     }
 
-    /// Records a finding.
+    /// Records a finding, and that its check ran.
     fn record(&mut self, finding: Finding) {
         self.ran(finding.check);
         self.findings.push(finding);

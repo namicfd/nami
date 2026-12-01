@@ -137,9 +137,9 @@ pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAI
 pub enum Event {
     /// `PostToolUse` for `Edit`, `Write` and `MultiEdit`.
     PostEdit,
-    /// `Stop` and `SubagentStop`.
+    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on `just check dylint`.
     Stop,
-    /// `SessionStart`.
+    /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
 }
 
@@ -341,12 +341,12 @@ fn polls_in(seconds: u32) -> u32 {
 /// below Claude Code's timeout: 40 seconds after an edit, 120 at stop.
 #[derive(Debug)]
 struct Budget {
-    /// The polls not yet taken.
+    /// Polls that the runs may still take; [`Budget::spend`] takes one per poll.
     polls_left: u32,
 }
 
 impl Budget {
-    /// A budget of `seconds`.
+    /// A budget of as many polls of [`POLL_INTERVAL_MILLISECONDS`] as fit in `seconds`.
     fn of_seconds(seconds: u32) -> Self {
         Self { polls_left: polls_in(seconds) }
     }
@@ -483,9 +483,11 @@ fn post_edit(root: &Path, payload: &str) -> ExitCode {
 struct WorktreeWork<'a> {
     /// The polls that all of the worktree's runs share.
     budget: Budget,
-    /// The rustfmt program to run.
+    /// The rustfmt that formats the edited file with the worktree's pinned nightly: `rustfmt` on
+    /// `PATH`, or a stand-in in tests.
     rustfmt: &'a str,
-    /// The cargo program to run.
+    /// The cargo that runs the worktree's `cargo xtask tidy --file`: `cargo` on `PATH`, or a
+    /// stand-in in tests.
     cargo: &'a str,
 }
 

@@ -31,11 +31,11 @@ use super::dialect;
 pub struct Hunk {
     /// The first head line it adds, or the head line after which it deletes.
     pub head_first: u32,
-    /// The added lines.
+    /// The text of the head lines it adds, in order, without their `+`.
     pub added: Vec<String>,
-    /// The first base line it removes.
+    /// The first base line it removes, or the base line after which it adds.
     pub base_first: u32,
-    /// The removed lines.
+    /// The text of the base lines it removes, in order, without their `-`.
     pub removed: Vec<String>,
 }
 

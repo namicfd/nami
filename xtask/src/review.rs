@@ -184,7 +184,8 @@ fn trust(root: &Path) -> Result<Trust, String> {
 /// What a pull request gets from the review workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
-    /// The model reviews it.
+    /// The model reviews it: an open, ready pull request into `main`, from a branch of this
+    /// repository, by the bot or a code owner, whose `ci` passed on its current head.
     Ai,
     /// Nothing runs, for this reason.
     None(String),
@@ -700,7 +701,8 @@ pub struct Diff<'f> {
 pub struct Decision {
     /// `APPROVE` or `COMMENT`.
     pub event: &'static str,
-    /// The review's body.
+    /// The review's text, verdict first: the reviewers, the summary, the suggestions and the
+    /// counts.
     pub body: String,
     /// The inline threads: path, head-side line and text.
     pub comments: Vec<(String, u32, String)>,

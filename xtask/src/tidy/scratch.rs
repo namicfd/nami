@@ -20,7 +20,8 @@ impl Scratch {
         Self { root }
     }
 
-    /// The root of the scratch tree.
+    /// The scratch tree's directory, `nami-tidy-<name>-<pid>` in the temporary directory, which
+    /// a test passes where the code expects a checkout's root.
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }

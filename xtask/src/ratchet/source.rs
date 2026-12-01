@@ -49,19 +49,20 @@ const SCOPES: [&str; 2] = [SCOPE_EVERYWHERE, "NamiCrates"];
 /// One row of `PATH_BANS` or `MACRO_BANS`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ban {
-    /// The rule id.
+    /// The id of the rule that reports a use of what is banned.
     pub id: String,
     /// What is banned: the path segment, or the macro names.
     pub banned: Vec<String>,
-    /// Where it is allowed.
+    /// The files or directories, relative to the root, where it is allowed.
     pub allowed: Vec<String>,
-    /// The variant of `BanScope`.
+    /// The name of its `BanScope` variant; the judge knows only those in `SCOPES`.
     pub scope: String,
     /// The table it is a row of: `PATH_BANS` or `MACRO_BANS`.
     pub table: String,
 }
 
-/// The tables of the registry, as written.
+/// The tables of tidy's registry, read as data from its source, so that the base's and the
+/// head's can be compared.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Registry {
     /// `(id, kind)` of every row of `RULES`.
@@ -120,7 +121,7 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
     Ok(registry)
 }
 
-/// The elements of `&[..]`.
+/// The rows of a table of the registry; an error unless it is written as `&[..]`.
 fn rows(expr: &Expr) -> Result<Vec<&Expr>, String> {
     let Expr::Reference(reference) = expr else {
         return Err(format!("a table in {REGISTRY} is not written as `&[..]`"));

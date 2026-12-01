@@ -28,9 +28,11 @@ pub struct Run {
     pub mode: String,
     /// The exit code, or `None` if the program was killed by a signal.
     pub exit: Option<i32>,
-    /// Everything it printed on stdout.
+    /// What it printed on stdout; a mutation or null-mutant run keeps only its last 40
+    /// non-blank lines, joined by ` | `.
     pub stdout: String,
-    /// Everything it printed on stderr.
+    /// What it printed on stderr; a mutation or null-mutant run keeps only its last 40
+    /// non-blank lines, joined by ` | `.
     pub stderr: String,
     /// Files it left, by name; `None` for a file that was not there.
     pub files: BTreeMap<String, Option<String>>,
@@ -41,7 +43,7 @@ pub struct Run {
 pub struct Observations {
     /// True if the observer found no change to the tooling and ran nothing.
     pub skipped: bool,
-    /// The seed of the placements.
+    /// The seed the placements were drawn from, which the judge draws them again from.
     pub seed: u64,
     /// The fingerprint of the base corpus the observer planted.
     pub corpus: String,
@@ -71,7 +73,7 @@ impl Observations {
         self.failures.iter().filter(move |(of, _)| *of == step).map(|(_, why)| why.as_str())
     }
 
-    /// The runs of one mode for one subject.
+    /// The runs in mode `mode` on the case `subject`, in the order they ran.
     pub fn runs_of<'a>(&'a self, subject: &'a str, mode: &'a str) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().filter(move |run| run.subject == subject && run.mode == mode)
     }

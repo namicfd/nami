@@ -43,10 +43,11 @@ const EXIT_TREE_VIOLATIONS: i32 = 1;
 /// Lines of a failing tool's output that a finding quotes.
 const QUOTED_LINES: usize = 8;
 
-/// One fixture of the base.
+/// A tidy fixture of the base, read from [`FIXTURE_DIRECTORY`], which must still hold through
+/// the head's tidy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fixture {
-    /// The rule it belongs to.
+    /// The id of the rule it tests, from its file name.
     pub id: String,
     /// True for `<id>.fires.fixture`, false for `<id>.passes.fixture`.
     pub fires: bool,
@@ -65,7 +66,7 @@ pub(crate) struct Report {
     pub path: String,
     /// The line, or 0 for the whole file.
     pub line: u32,
-    /// The rule id.
+    /// The id of the rule that fired, as printed in `error[rule]`.
     pub rule: String,
 }
 
@@ -136,7 +137,7 @@ pub(crate) struct Planting {
     pub fixture: usize,
     /// Where it goes, relative to the tree.
     pub placement: PathBuf,
-    /// Its text there.
+    /// The fixture's text with its `// path:` header disguised.
     pub text: String,
 }
 
@@ -429,7 +430,7 @@ fn reports_of(run: &Run) -> Result<Vec<Report>, String> {
     }
 }
 
-/// The pairs of `reports` at `path`.
+/// The `(rule, line)` pairs of those `reports` that are about the file at `path`.
 fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
     let wanted = path.to_string_lossy();
     reports

@@ -35,7 +35,8 @@ pub struct Listed {
     pub binary_id: String,
     /// Its name inside the binary, such as `tidy::fixtures::fires`.
     pub test: String,
-    /// The acceptance name that names it.
+    /// The name that a task's `acceptance` list gives it: `<package>::<test>` in a library or
+    /// binary target, else `<package>::<binary>::<test>`.
     pub name: String,
 }
 

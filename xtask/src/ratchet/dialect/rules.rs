@@ -105,7 +105,7 @@ pub fn literals(relative: &str, text: &str) -> Result<BTreeSet<String>, String> 
 struct Definitions {
     /// The names of the top-level `check_*` functions.
     functions: BTreeSet<String>,
-    /// `(type, method)`.
+    /// The inherent methods, as `(type, method)` pairs of names.
     methods: BTreeSet<(String, String)>,
 }
 
@@ -458,7 +458,8 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     }
 }
 
-/// The attributes of an item.
+/// The attributes of `item`, which are checked as an item's; `None` for an extern crate, a
+/// foreign module, a macro, a module, a trait alias or verbatim tokens.
 fn item_attrs(item: &syn::Item) -> Option<&Vec<syn::Attribute>> {
     match item {
         syn::Item::Const(inner) => Some(&inner.attrs),

@@ -38,7 +38,8 @@ const LEVELS: [&str; 4] = ["Allow", "Warn", "Deny", "Forbid"];
 /// What the lint library declares and registers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Library {
-    /// Every declaration, sorted.
+    /// Every lint that a top-level `declare_lint!` or `declare_tool_lint!` of a compiled file
+    /// declares, sorted.
     pub declarations: Vec<DylintLint>,
     /// The lower-case names passed to `register_lints(&[..])`.
     pub registered: BTreeSet<String>,

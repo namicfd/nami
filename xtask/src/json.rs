@@ -27,25 +27,25 @@ pub enum Value {
 }
 
 impl Value {
-    /// The string, if this is one.
+    /// The text of a string, escapes decoded; `None` for any other kind of value.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         if let Self::String(text) = self { Some(text) } else { None }
     }
 
-    /// The boolean, if this is one.
+    /// The value of `true` or `false`; `None` for any other kind of value, `null` included.
     #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
         if let Self::Bool(value) = self { Some(*value) } else { None }
     }
 
-    /// The elements, if this is an array.
+    /// The elements of an array, in source order; `None` for any other kind of value.
     #[must_use]
     pub fn as_array(&self) -> Option<&[Self]> {
         if let Self::Array(items) = self { Some(items) } else { None }
     }
 
-    /// The members, if this is an object.
+    /// The members of an object, keys in source order; `None` for any other kind of value.
     #[must_use]
     pub fn as_object(&self) -> Option<&[(String, Self)]> {
         if let Self::Object(members) = self { Some(members) } else { None }
@@ -77,7 +77,7 @@ impl Value {
 pub struct Error {
     /// One-based line number.
     pub line: u32,
-    /// What is wrong.
+    /// What is wrong, such as `expected a string key`, without the line.
     pub message: String,
 }
 
@@ -122,7 +122,7 @@ pub fn quote(text: &str) -> String {
 enum Frame {
     /// An array and the elements read so far.
     Array(Vec<Value>),
-    /// An object being read.
+    /// An object, its members read so far and the key whose value comes next.
     Object {
         /// The members read so far, in input order.
         members: Vec<(String, Value)>,
@@ -133,13 +133,13 @@ enum Frame {
 
 /// What the parser expects next.
 enum State {
-    /// The start of any value.
+    /// A value of any kind: the document, an array's next element, or what follows a key.
     Value,
     /// Just after `[`: an element or `]`.
     ArrayStart,
     /// Just after `{`: a key or `}`.
     ObjectStart,
-    /// A key and its colon.
+    /// An object's next key and its colon, after `{` or `,`.
     Key,
     /// After a complete element: `,` or the closing bracket.
     AfterValue,
@@ -149,7 +149,7 @@ enum State {
 
 /// A JSON reader over the bytes of one document.
 struct Parser<'a> {
-    /// The whole input.
+    /// The whole document as UTF-8 bytes, which the parser reads in place.
     bytes: &'a [u8],
     /// The offset in `bytes` of the next byte to read.
     position: usize,

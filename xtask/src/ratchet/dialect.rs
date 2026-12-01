@@ -122,7 +122,8 @@ fn concatenated(parts: &[TokenTree]) -> String {
     values.concat()
 }
 
-/// The value of a string literal token, if it is one.
+/// The unescaped value of `literal` if it is a string literal, raw or not; `None` for any other
+/// literal.
 fn string_value(literal: &proc_macro2::Literal) -> Option<String> {
     syn::parse_str::<syn::LitStr>(&literal.to_string()).ok().map(|text| text.value())
 }

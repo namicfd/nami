@@ -13,7 +13,7 @@ use super::passes::{PullHead, Pulls};
 use crate::issue::github::string_at;
 use crate::json::{self, Value};
 
-/// Runs gh.
+/// The gh calls that [`GitHubPulls`] makes, so that tests can answer them with fixed JSON.
 pub trait Api {
     /// Runs `gh <arguments>` and returns what it printed.
     ///
@@ -70,7 +70,8 @@ pub fn printed(
     String::from_utf8(stdout).map_err(|_| "gh printed invalid UTF-8".to_owned())
 }
 
-/// [`Pulls`] through an [`Api`].
+/// [`Pulls`] that reads a pull request's head from GitHub's pulls API, with `gh api` through
+/// an [`Api`].
 #[derive(Clone, Copy)]
 pub struct GitHubPulls<'api> {
     /// The API that every request goes through.

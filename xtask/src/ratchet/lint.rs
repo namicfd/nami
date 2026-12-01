@@ -93,7 +93,7 @@ pub(crate) struct Diagnostic {
 pub(crate) struct Located {
     /// `error` or `warning`.
     pub level: String,
-    /// The path as printed.
+    /// The path after `-->`, as printed, without escape sequences.
     pub path: String,
     /// One-based line.
     pub line: u32,
@@ -228,7 +228,7 @@ pub(crate) fn parse_located(text: &str) -> Vec<Located> {
 /// Where an escape sequence is, in [`without_escapes`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Escape {
-    /// In text.
+    /// In plain text, outside any escape sequence.
     Outside,
     /// After `ESC`.
     Started,

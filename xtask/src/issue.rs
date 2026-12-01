@@ -217,12 +217,14 @@ pub fn render(issue: &Issue, comments: &[Comment], events: &[LabelEvent], trust:
     pieces.concat()
 }
 
-/// The options of `issue file`.
+/// The command line of `cargo xtask issue file`: which finding to file, with which labels, and
+/// whether possible duplicates stop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileOptions<'arguments> {
     /// One of [`KINDS`].
     pub kind: &'arguments str,
-    /// Adds the `needs-decision` label.
+    /// `--needs-decision`: the issue also gets that label, and waits for a code owner's
+    /// decision, which `issue decide` records.
     pub needs_decision: bool,
     /// Files even though possible duplicates exist.
     pub new: bool,
@@ -610,7 +612,7 @@ mod tests {
         render, show,
     };
 
-    /// A finding with every part.
+    /// A finding that [`Draft::parse`] accepts: a title, a `Found in` line and both sections.
     const DRAFT: &str = "\n# Loop rule misses cycle()\n\n- Found in: task euler1d-hllc\n\n\
                          ## What happened\n\nIt passed.\n\n## Proposed fix\n\nTidy, rung 4.\n";
 
@@ -757,7 +759,7 @@ mod tests {
         vec![LabelEvent { created_at, ..addition(actor) }]
     }
 
-    /// The options of a decision by `by`.
+    /// Complete `issue decide` options for a decision that `by` made on 2026-11-26.
     fn decide_options(by: &'static str) -> DecideOptions<'static> {
         let arguments = ["d.md", "--by", by, "--date", "2026-11-26", "--source", "PR #64"];
         DecideOptions::parse(&arguments).expect("complete options")

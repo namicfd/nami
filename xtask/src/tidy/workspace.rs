@@ -107,7 +107,7 @@ pub(crate) struct Tally {
 }
 
 impl Tally {
-    /// A tally of no files.
+    /// The tally before the walk adds its first file: no `#[expect]` and no crate's statistics.
     pub(crate) fn new() -> Self {
         Self { expect_count: 0, stats_by_crate: BTreeMap::new() }
     }
@@ -134,7 +134,7 @@ pub(crate) fn is_snapshot_draft(relative: &Path) -> bool {
     relative.to_string_lossy().ends_with(".snap.new")
 }
 
-/// The violation for an unreviewed snapshot.
+/// The `snapshot-draft` violation for `relative`, a `.snap.new` file, on line 0: the whole file.
 pub(crate) fn snapshot_draft_violation(relative: &Path) -> Violation {
     assert!(is_snapshot_draft(relative), "only snapshot drafts are reported as such");
     let message = "unreviewed insta snapshot; review it with `cargo insta review` or delete it, \

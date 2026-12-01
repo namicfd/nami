@@ -38,7 +38,7 @@ pub enum Holder {
 pub struct Clash {
     /// The ID, such as `20261128-1856`.
     pub id: AdrId,
-    /// Who else uses it.
+    /// Where else the ID is used, from which [`Clash::moves`] decides whose ADR moves.
     pub holder: Holder,
 }
 

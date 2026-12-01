@@ -43,7 +43,7 @@ pub enum Entry {
     /// that no lossy text stands for it (review of #57, round 15). It is never read, copied or
     /// compared as a changed path; the judge refuses the head that holds it ([`refused`]).
     Refused {
-        /// Why the path is refused.
+        /// Why the path is refused, which [`refused`] reports with the path.
         why: String,
         /// The file's bytes; empty for a directory or a link, which is not entered. For a key
         /// that two names map to, the bytes of both, the smaller first, so that the
@@ -280,7 +280,7 @@ pub fn is_plain_relative(path: &Path) -> bool {
 /// build output, so that nothing the ratchet does to it reaches the original (PR #37).
 #[derive(Debug)]
 pub struct Scratch {
-    /// The root of the copy.
+    /// The absolute path of the copy, which is never the source tree.
     root: PathBuf,
 }
 
@@ -314,7 +314,7 @@ impl Scratch {
         Ok(Self { root: destination.to_path_buf() })
     }
 
-    /// The root of the scratch tree.
+    /// The absolute path of the copy, which the observer plants cases into and runs head code in.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root

@@ -83,7 +83,7 @@ impl Pattern {
 /// One line of a CODEOWNERS file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The paths it covers.
+    /// The paths it covers; where several lines cover a path, the last of them decides.
     pub pattern: Pattern,
     /// False for a line without an owner, which takes the protection off what it covers.
     pub is_owned: bool,

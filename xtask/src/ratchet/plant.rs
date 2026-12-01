@@ -36,7 +36,7 @@ impl Rng {
         Self { state: seed }
     }
 
-    /// The next 64 random bits.
+    /// The next 64 bits of the splitmix64 stream; each call advances the state.
     pub fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.state;

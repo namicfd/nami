@@ -354,7 +354,7 @@ mod tests {
         inline_table_keys, key_segments, section_of, workspace_crates,
     };
 
-    /// No line is reported.
+    /// What [`lines`] returns for a manifest that the rule passes.
     const NONE: [u32; 0] = [];
 
     /// The line numbers that the rule reports in a crate manifest. `base` and `kernels` are

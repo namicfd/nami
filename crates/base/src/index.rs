@@ -1,8 +1,10 @@
 //! Typed indices, counts and field views (ADR-0002).
 //!
-//! This is the only module in nami that may use `usize`. Every conversion between nami's `u32`
-//! index types and `usize` happens here, so the rest of the code cannot mix up index spaces or
-//! truncate an index by accident.
+//! This is the only module in nami whose signatures, fields and public items may use `usize`.
+//! Elsewhere tidy allows it only in private constants, const generic parameters, local values and
+//! signatures that a trait dictates. Every conversion between nami's `u32` index types and `usize`
+//! happens here, so the rest of the code cannot mix up index spaces or truncate an index by
+//! accident.
 
 use core::ops::{Index, IndexMut};
 

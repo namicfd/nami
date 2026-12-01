@@ -53,7 +53,7 @@ fn is_commit(text: &str) -> bool {
     text.len() == 40 && text.chars().all(|character| character.is_ascii_hexdigit())
 }
 
-/// What to do.
+/// Which halves of the ratchet a run does, as the subcommand chooses: observe, judge or both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
     /// No subcommand: observe and judge in one run.
@@ -71,7 +71,7 @@ struct Arguments {
     mode: Mode,
     /// `--base`: the base tree, which must be this checkout.
     base: PathBuf,
-    /// `--head`: the head tree.
+    /// `--head`: the directory of the tree being judged, whose tools the observer runs.
     head: PathBuf,
     /// `--pr`: the pull request whose reviews are read; `None` with `--no-review`.
     pull: Option<u32>,

@@ -25,12 +25,13 @@ const ASSERTION_MACROS: [&str; 6] =
 pub struct AssertionStats {
     /// Number of non-trivial functions.
     pub functions: u32,
-    /// Number of assertions in those functions.
+    /// Uses of the assertion macros, `debug_` forms included, in those functions.
     pub assertions: u32,
 }
 
 impl AssertionStats {
-    /// No functions, no assertions.
+    /// The counts of nothing: where a sum starts, and what a file outside the nami crates, or
+    /// one that does not parse, counts as.
     #[must_use]
     pub const fn zero() -> Self {
         Self { functions: 0, assertions: 0 }

@@ -412,11 +412,12 @@ fn judge_null(
 
 /// What the mutation steps judge.
 pub(crate) struct Inputs<'a> {
-    /// The base tree.
+    /// The base tree, the old side of each changed hunk.
     pub base: &'a Path,
-    /// The head tree.
+    /// The head tree, whose changed rule-path sources need mutants.
     pub head: &'a Path,
-    /// The changed rule paths.
+    /// The changed rule paths, relative to the root, from which each workspace's changed sources
+    /// are picked.
     pub rule_paths: &'a [String],
     /// The observations or the carried evidence that hold the runs; `None` when neither could
     /// be judged, which a failed step already says.

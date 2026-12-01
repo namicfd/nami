@@ -60,7 +60,7 @@ pub struct Vocabulary {
     pub names: BTreeSet<String>,
     /// Tidy's rule IDs.
     pub rules: BTreeSet<String>,
-    /// The dylint lints' names.
+    /// The names of the dylint lints that `main`'s `lints/` declares.
     pub lints: BTreeSet<String>,
 }
 
@@ -189,7 +189,7 @@ fn contains_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// A failed job, as the issue reports it.
+/// A job of the run that failed or timed out, and what of its log the issue may quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedJob {
     /// The job, whose names are quoted only if [`Vocabulary`] has them.
@@ -211,7 +211,8 @@ pub struct Failure {
     pub repository: String,
     /// The run's ID.
     pub run: u64,
-    /// The jobs that failed.
+    /// The jobs that failed or timed out, one line of the issue each; empty if the run reports
+    /// none.
     pub jobs: Vec<FailedJob>,
     /// Open issues about earlier failed runs of the same PR, whose fix may already be on it.
     pub earlier: BTreeSet<u32>,

@@ -21,9 +21,9 @@ pub struct PullFacts {
     pub author: String,
     /// True when the author is a GitHub App (`user.type` `Bot`).
     pub author_is_app: bool,
-    /// True while it is open.
+    /// False once it is closed, and the review then skips it.
     pub is_open: bool,
-    /// True while it is a draft.
+    /// True while it is a draft, which the review skips until it is marked ready.
     pub is_draft: bool,
     /// The commit its branch points to.
     pub head_sha: String,
@@ -33,13 +33,13 @@ pub struct PullFacts {
     pub head_repository: Option<String>,
     /// The `owner/name` of the repository it merges into.
     pub base_repository: String,
-    /// The branch it merges into.
+    /// The name of the branch it merges into; the review runs only on pull requests into `main`.
     pub base_ref: String,
     /// The commit of the base branch that GitHub compares it with.
     pub base_sha: String,
-    /// Its title.
+    /// Its title, which the model reads among the pull request's facts.
     pub title: String,
-    /// Its description.
+    /// Its description: the model reads it as the author's text, with the issues that it lists.
     pub body: String,
 }
 
@@ -63,7 +63,7 @@ pub struct ChangedFile {
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
     pub id: String,
-    /// The file it is on.
+    /// The file it is on, relative to the repository root; the model sees it with the finding.
     pub path: String,
     /// The line it is on in the current diff, if GitHub still places it.
     pub line: Option<u32>,
@@ -90,13 +90,15 @@ pub struct OpenThread {
     pub resolver: Option<String>,
 }
 
-/// A reply on a review thread.
+/// A later comment on one of the reviewer's threads, such as the author's answer to the
+/// finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     /// Its author's login, with `[bot]` for an app, so that an app and a user whose login
     /// looks the same are never confused.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only if its author is trusted and it is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, as [`Reply::author`] names an account, if anyone did. GitHub lets
     /// anyone with write access edit another's comment without changing its author.
@@ -114,7 +116,8 @@ pub struct PullComment {
     pub author: String,
     /// Where it is, in the review's words: never the author's.
     pub place: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only for a code owner's comment that is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, if anyone did ([`Reply::editor`]).
     pub editor: Option<String>,
@@ -233,7 +236,7 @@ fn conversation_query() -> String {
     )
 }
 
-/// Resolves one thread.
+/// The GraphQL mutation that resolves the thread whose node ID is `$id`, once the head fixes it.
 const RESOLVE_MUTATION: &str =
     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
 

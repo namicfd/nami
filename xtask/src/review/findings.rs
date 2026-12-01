@@ -217,7 +217,8 @@ fn reviewers_from(value: Option<&Value>) -> Result<Vec<String>, String> {
     Ok(run)
 }
 
-/// One blocking finding.
+/// Reads one of the answer's blocking findings: exactly the fields `reviewer`, `path`, `line`
+/// and `body`, each checked.
 fn finding_from(value: &Value) -> Result<Finding, String> {
     let fields = value.as_object().ok_or("has a finding that is not an object")?;
     if fields.len() != 4 {

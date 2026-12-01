@@ -73,7 +73,8 @@ pub trait Pulls {
 pub struct Services<'services> {
     /// GitHub's pull requests.
     pub pulls: &'services dyn Pulls,
-    /// The test runner.
+    /// Runs tasks' acceptance tests, for `task test` and for each task whose `passes` a change
+    /// sets.
     pub tests: &'services dyn Acceptance,
 }
 
@@ -87,7 +88,8 @@ impl fmt::Debug for Services<'_> {
 /// The change that `check-pr` checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Change<'change> {
-    /// The commit it is compared with.
+    /// The revision it is compared with, as CI gives it; in the merge queue, the group's base,
+    /// from which [`own_base`] finds the entry's own.
     pub base: &'change str,
     /// Its branch: a PR's head branch, a merge-queue branch, or empty.
     pub branch: &'change str,

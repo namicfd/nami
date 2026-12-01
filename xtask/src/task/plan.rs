@@ -21,12 +21,14 @@ const TASK_FIELDS: [&str; 6] = ["id", "title", "depends_on", "owner_paths", "acc
 /// Upper bound on tasks across all plans, so the graph checks stay bounded.
 const TASKS_MAX: usize = 10_000;
 
-/// One task of a plan.
+/// One entry of a plan's `tasks.json`: work that one session claims and whose own PR sets
+/// `passes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// Unique identifier: lowercase letters, digits and dashes.
     pub id: String,
-    /// One-line summary.
+    /// A one-line summary, never blank, which `task ready` and `task status` print beside the
+    /// ID.
     pub title: String,
     /// Tasks that must pass first.
     pub depends_on: Vec<String>,

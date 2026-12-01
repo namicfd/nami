@@ -109,9 +109,11 @@ struct Visitor<'a> {
 struct Function<'a> {
     /// Its attributes, such as `#[test]`.
     attributes: &'a [Attribute],
-    /// Its signature.
+    /// Its signature: the name in messages, the `fn` token where its first line and its reports
+    /// are, and the parameters' float types.
     signature: &'a Signature,
-    /// Its body.
+    /// Its body, whose closing brace is its last line, and in which assertions and float
+    /// comparisons are found.
     block: &'a Block,
 }
 
@@ -708,7 +710,8 @@ fn step(expression: &Expr) -> Step<'_> {
     Step::Known(false)
 }
 
-/// [`step`] for `receiver.method(..)`.
+/// [`step`] for `receiver.method(..)`, judged by [`adaptor_step`] from the method's name and
+/// its first argument.
 fn method_step(call: &syn::ExprMethodCall) -> Step<'_> {
     adaptor_step(&call.method, &call.receiver, call.args.first())
 }

@@ -18,30 +18,31 @@ pub const LIST_MAX: usize = 2_000;
 /// One issue or pull request: GitHub's issues API returns both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
-    /// Its number in the repository.
+    /// The number after `#`, from 1, in the one sequence that issues and pull requests share.
     pub number: u32,
-    /// Its title.
+    /// Its one-line title, which `issue file` compares when it looks for duplicates.
     pub title: String,
     /// The login of whoever opened it.
     pub author: String,
-    /// True while it is open.
+    /// False once it is closed: agents then neither work on it nor count it as a duplicate.
     pub is_open: bool,
-    /// True for a pull request.
+    /// True for a pull request, which the issues API lists too and agents never read as an issue.
     pub is_pull_request: bool,
-    /// The names of its labels.
+    /// The names of its labels, such as its kind and `needs-decision`.
     pub labels: Vec<String>,
     /// Its description; empty if it has none.
     pub body: String,
 }
 
-/// One comment on an issue.
+/// A comment on an issue, as the issue-comments API returns it; agents see only those by
+/// trusted authors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     /// The login of whoever wrote it.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text; empty if it has none.
     pub body: String,
-    /// When it was posted.
+    /// When it was posted, which places it among the issue's label events.
     pub created_at: Timestamp,
     /// When its text last changed: `created_at` if it never did.
     pub updated_at: Timestamp,
@@ -50,13 +51,13 @@ pub struct Comment {
 /// A label that someone added to an issue or removed from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelEvent {
-    /// The label's name.
+    /// The name of the label, such as `needs-decision`.
     pub label: String,
     /// The login of whoever added or removed it.
     pub actor: String,
     /// True if it was added, false if it was removed.
     pub added: bool,
-    /// When it happened.
+    /// When it happened, which places it among the issue's comments.
     pub created_at: Timestamp,
 }
 

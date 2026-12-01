@@ -124,7 +124,8 @@ fn check_task_id(id: &str) -> Result<(), String> {
     issue::number_of_id(id).map(|_| ())
 }
 
-/// Where a task stands.
+/// A plan task's state, from its `passes` flag, the claims and its dependencies, which
+/// `task ready` lists and `task claim` checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// It passes: its own PR set `passes` (ADR-20261129-1827).
@@ -575,7 +576,8 @@ fn queue_failure_hold(
 /// An open queue-failure issue that agents trust, as [`queue_failure_hold`] weighs it against
 /// the other queue-failure issues of its PR.
 struct Sibling {
-    /// The issue's number.
+    /// The issue's number, which another queue-failure issue may name and a fix may close with
+    /// `Fixes #<number>`.
     number: u32,
     /// The PR whose failure it records.
     pull: u32,
