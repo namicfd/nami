@@ -37,7 +37,8 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 
 - **At session start,** `$HOME/.cargo/bin` is put on `PATH`, the session's ID is exported as
   `NAMI_SESSION_ID`, and `cargo xtask doctor` reports any tool whose version is wrong. A claim
-  records the ID and refuses without it: start a new session rather than make one up.
+  records the ID and refuses without it: start a new session rather than make an ID up, and if
+  that session's start says `CLAUDE_ENV_FILE` is not set, ask the human.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
