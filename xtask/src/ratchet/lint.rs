@@ -336,9 +336,8 @@ pub fn observe(
 
 /// The head package's random name, and where each case is planted: a crate of `crates` and a
 /// random file name, drawn from `rng`, in the directory of [`directory_of`], or why the crates
-/// are not known. The
-/// judge draws them again; the name is drawn first, so that the head's library runs under it
-/// whatever the crates.
+/// are not known. The judge draws them again; the name is drawn first, so that the head's
+/// library runs under it whatever the crates.
 fn plan(
     cases: &[UiCase],
     crates: Result<Vec<String>, String>,
