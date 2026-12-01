@@ -1,0 +1,10 @@
+error: `<Guard as std::ops::Drop>::drop` is recursive: <Guard as std::ops::Drop>::drop -> <Guard as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_uninit.rs:13:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: aborting due to 1 previous error
+

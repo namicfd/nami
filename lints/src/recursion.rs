@@ -45,7 +45,10 @@
 //!   that the impl's body may drop, which the lint does not walk. `Weak<T>` has no such field
 //!   and holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
 //!   which nami bans, and its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it
-//!   does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
+//!   does elsewhere. A `ManuallyDrop<T>` is read the same way: its `T` is not dropped with it,
+//!   but the `Drop` impl of another crate around it may drop the `T`, as `array::IntoIter` does
+//!   with the `[MaybeUninit<T>; N]` it holds (`MaybeUninit<T>` holds a `ManuallyDrop<T>`).
+//!   Elsewhere it holds nothing, and neither does `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
@@ -100,11 +103,10 @@
 //!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
 //!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
 //!   and for `drop(value)`: `std::mem::drop` is a function of another crate too. (#157)
-//! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
-//!   `PhantomData` of them among its fields, is not followed into those values, and neither is
-//!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
-//!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
-//!   `[MaybeUninit<T>; N]`. (#158)
+//! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
+//!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
+//!   pointer cannot stand for them, because `Weak<T>` holds one to the value it does not own.
+//!   (#158)
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop
 //!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
 //!   ban misses async closures. (#163)
@@ -624,18 +626,16 @@ fn drop_callees<'tcx>(
     unreachable!("the walk returns at the latest when it reaches the type bound");
 }
 
-/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
-/// below a `Drop` impl of another crate and nothing elsewhere. A `ManuallyDrop<T>` never drops
-/// its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
-/// `ManuallyDrop<T>`.
+/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` and a
+/// `ManuallyDrop<T>` hold a `T` below a `Drop` impl of another crate, which may drop the `T`,
+/// and nothing elsewhere: a `ManuallyDrop<T>` never drops its `T` itself. `MaybeUninit<T>`
+/// holds a `ManuallyDrop<T>`, so it follows.
 fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
         return None;
     };
-    if adt.is_phantom_data() {
-        return Some(below_drop_impl.then(|| adt_args.type_at(0)));
-    }
-    adt.is_manually_drop().then_some(None)
+    let is_marker = adt.is_phantom_data() || adt.is_manually_drop();
+    is_marker.then(|| below_drop_impl.then(|| adt_args.type_at(0)))
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to
