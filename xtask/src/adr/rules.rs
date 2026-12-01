@@ -141,7 +141,8 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
         "an ADR has one status line at most. Delete this one"
     } else if !line.starts_with(SUPERSEDED) {
         "`adr-kind` and the index read only `- Status: Superseded by ADR-<id>`, exactly: in \
-         this case and spacing, at the start of the line, without emphasis. Rewrite the line so"
+         this case and spacing, at the start of the line, without emphasis. Rewrite the line in \
+         that form"
     } else if !in_header {
         "a status line below the header is not read by `adr-kind` or the index. Move it into \
          the header"
@@ -397,15 +398,20 @@ mod tests {
             adr(4, "  - Status: Accepted"),
             adr(5, "* Status: Superseded by ADR-0035"),
             adr(6, "- **Status:** superseded by ADR-0035"),
+            adr(7, "- - Status: Superseded by ADR-0035"),
+            adr(8, "- **Status **: Superseded by ADR-0035"),
         ];
         let violations = check_in_force(&entries);
         let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
-        assert_eq!(lines, [3; 6], "one violation for each ADR, at its status line");
+        assert_eq!(lines, [3; 8], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
         for rewritten in &violations[4..] {
-            assert!(rewritten.message.contains("Rewrite the line so"), "{rewritten}");
+            assert!(
+                rewritten.message.contains("read only `- Status: Superseded by ADR-<id>`, exactly"),
+                "{rewritten}"
+            );
         }
     }
 

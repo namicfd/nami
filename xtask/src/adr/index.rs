@@ -134,26 +134,39 @@ pub fn status_lines(text: &str) -> Vec<(u32, String)> {
 }
 
 /// The value of `line` if it is a status line in any form, or `None`: a list item, its bullet
-/// `-`, `*` or `+` at any indentation, whose key is `status` in any case, with or without
-/// emphasis (`**`, `__`, `*`, `_`) and spacing around it, followed by a colon. So
-/// `- **Status:** Accepted`, `* Status: Accepted` and `  - Status : Accepted` all have the
-/// value `Accepted`, and `adr-in-force` and `adr-status` see every one of them (#132).
+/// `-`, `*` or `+` at any indentation, nested in up to [`MAX_BULLETS`] bullets (`- - Status:`),
+/// whose key is `status` in any case, with or without emphasis (`**`, `__`, `*`, `_`) and
+/// spacing around it, followed by a colon. So `- **Status:** Accepted`, `* Status: Accepted`,
+/// `- **Status **: Accepted` and `  - Status : Accepted` all have the value `Accepted`, and
+/// `adr-in-force` and `adr-status` see every one of them (#132).
 #[must_use]
 pub fn status_value(line: &str) -> Option<&str> {
     const KEY: &str = "status";
-    let is_emphasis = |c: char| c == '*' || c == '_';
-    let item = line.trim_start().strip_prefix(['-', '*', '+'])?;
-    if !item.starts_with(char::is_whitespace) {
+    fn unwrap(text: &str) -> &str {
+        text.trim_start().trim_start_matches(['*', '_']).trim_start()
+    }
+    let mut item = line;
+    let mut bullets: u32 = 0;
+    for _ in 0..MAX_BULLETS {
+        let Some(after) = item.trim_start().strip_prefix(['-', '*', '+']) else { break };
+        if !after.starts_with(char::is_whitespace) {
+            break;
+        }
+        (item, bullets) = (after, bullets + 1);
+    }
+    if bullets == 0 {
         return None;
     }
-    let key = item.trim_start().trim_start_matches(is_emphasis);
+    let key = unwrap(item);
     let after_key = key.get(..KEY.len()).filter(|start| start.eq_ignore_ascii_case(KEY));
     let rest = after_key.and_then(|_| key.get(KEY.len()..))?;
-    let value = rest.trim_start_matches(is_emphasis).trim_start().strip_prefix(':')?;
-    let value = value.trim().trim_matches(is_emphasis).trim();
-    assert!(value.trim() == value, "the value has no spacing around it");
-    Some(value)
+    let value = unwrap(rest).strip_prefix(':')?;
+    Some(value.trim().trim_matches(['*', '_']).trim())
 }
+
+/// The most bullets that [`status_value`] strips before the key: a status line nests in a list
+/// a few levels deep at most, and the loop that strips them is bounded.
+pub const MAX_BULLETS: u32 = 4;
 
 /// The items of an ADR's header: each top-level `- ` line between the title and the first
 /// `## ` heading, without the dash, joined with its indented continuation lines.
@@ -399,11 +412,19 @@ mod tests {
             "  - Status: Accepted",
             "-  Status : Accepted",
             "- Status: **Accepted**",
+            "- **Status **: Accepted",
+            "- Status **: Accepted",
+            "- ** Status:** Accepted",
+            "- - Status: Accepted",
+            "- * Status: Accepted",
+            "* - Status: Accepted",
+            "  + - * - Status: Accepted",
         ];
         for form in forms {
             assert_eq!(super::status_value(form), Some("Accepted"), "{form}");
         }
         let others = ["Status: Accepted", "-Status: Accepted", "- Statuses: A", "- Status A", ""];
+        let others = others.into_iter().chain(["- * * *", "- - - - - Status: too deep"]);
         for other in others {
             assert_eq!(super::status_value(other), None, "{other}");
         }
