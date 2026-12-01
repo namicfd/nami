@@ -41,15 +41,21 @@
 //!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
 //!   captures of closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>`
 //!   holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values
-//!   behind a pointer, and what the compiler's drop check reads. `Weak<T>` has no such field and
-//!   holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
-//!   which nami bans, so its `PhantomData<T>` holds nothing, as it does elsewhere. Neither do
-//!   `ManuallyDrop<T>` and `&T`;
+//!   behind a pointer, and what the compiler's drop check reads. It also stands for the `T`s
+//!   that the impl's body may drop, which the lint does not walk. `Weak<T>` has no such field
+//!   and holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
+//!   which nami bans, and its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it
+//!   does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
-//!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
-//!   own body drops its captures or moves them out.
+//!   call counts as a drop of the value, unless the value is a closure of this crate of kind
+//!   `FnOnce`, whose own body drops its captures or moves them out, and is searched as part of
+//!   the function that defines it. A closure of another crate has no body here, so calling it
+//!   counts as dropping its captures, whatever its kind. A `Box<F>` is called by moving the `F` out
+//!   and calling it, so a boxed closure counts as the closure it holds. `Box` is the only owning
+//!   pointer that implements `FnOnce`. A box with an allocator other than the global one counts
+//!   as dropped, because the call drops the allocator with the box.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -102,9 +108,15 @@
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop
 //!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
 //!   ban misses async closures. (#163)
-//! - Two false positives remain: a boxed closure of kind `FnOnce` called through `FnOnce` is
-//!   read as dropping its captures, and a `Drop` type of a sibling nami crate reads its
-//!   `PhantomData<T>` as owning a `T`. (#164)
+//! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
+//!   read as dropping its captures: only a `Box` around it is peeled off. That is a false
+//!   positive, not a missed cycle.
+//! - A `Drop` type of another nami crate, such as a handle that only tags a type with
+//!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That
+//!   is a false positive, kept on purpose: the body of a `Drop` impl of another crate is not
+//!   walked, and it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what
+//!   stands for it. Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
+//!   (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -143,6 +155,10 @@ const TYPES_PER_NAME_MAX: usize = 32;
 /// whatever the type. The search instantiates a function that calls itself with a growing
 /// generic argument with ever larger types, so a value it drops can hold ever more types.
 const DROPPED_TYPES_MAX: usize = 2_000;
+
+/// Upper bound on the `Box`es peeled off a value called through `FnOnce::call_once`. A value
+/// boxed deeper than this counts as dropped when it is called, so the search fails closed.
+const BOXES_MAX: usize = 64;
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
@@ -468,9 +484,12 @@ fn instance_callees<'tcx>(
             .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
             .map_err(|_| DropUnknown::Unnormalized)?;
         // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
-        // body, which the search reaches through the function that defines it.
+        // body, which the search reaches through the function that defines it. So does one in
+        // a box, which the call moves out and calls. Only a closure of this crate has its body
+        // in the graph: one of another crate counts as dropping its captures.
         if called
-            && let TyKind::Closure(_, closure_args) = instantiated.kind()
+            && let TyKind::Closure(closure, closure_args) = unboxed(tcx, instantiated).kind()
+            && closure.is_local()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
@@ -478,6 +497,22 @@ fn instance_callees<'tcx>(
         drop_callees(tcx, graph, typing_env, instantiated, callees)?;
     }
     Ok(())
+}
+
+/// What a call through `FnOnce::call_once` on a value of type `called` finally calls: `called`
+/// with every `Box` of the global allocator around it peeled off. A `Box<F>` is called by moving
+/// the `F` out and calling it. A box with another allocator is left, because the call drops the
+/// allocator, and so is one past `BOXES_MAX` boxes. A box left counts as dropped: the search
+/// fails closed.
+fn unboxed<'tcx>(tcx: TyCtxt<'tcx>, called: Ty<'tcx>) -> Ty<'tcx> {
+    let mut inner = called;
+    for _ in 0..BOXES_MAX {
+        let Some(content) = inner.boxed_ty().filter(|_| inner.is_box_global(tcx)) else {
+            return inner;
+        };
+        inner = content;
+    }
+    inner
 }
 
 /// The instance that a call site reaches when the function around it is instantiated with
@@ -514,12 +549,12 @@ fn callee_instance<'tcx>(
 /// does not normalize.
 ///
 /// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
-/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>`
-/// among its fields, directly or in a field's fields, which is what the compiler's drop check
-/// reads as well. So
-/// below such a `Drop` impl, a `PhantomData<T>` holds a `T`. `Weak<T>` has none, and holds no
-/// `T`. A type without a `Drop` impl drops only its fields, and a type of this crate cannot own
-/// a value behind a pointer without `unsafe`, so there a `PhantomData<T>` holds nothing.
+/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
+/// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
+/// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
+/// holds a `T`. `Weak<T>` has none, and holds no `T`. A type without a `Drop` impl drops only
+/// its fields, and a type of this crate cannot own a value behind a pointer without `unsafe`
+/// and has its `Drop` body walked, so there a `PhantomData<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
