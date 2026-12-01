@@ -38,7 +38,8 @@ missing_docs = "warn"
 unused_results = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(kani)"] }
 # One form for each choice (ADR-0033, point 2): no type without `Debug`, no lifetime that says
-# nothing, no path qualified twice, no `-` whose binding is ambiguous.
+# nothing, no path qualified twice, no `pub` that only looks public, no `-` whose binding is
+# ambiguous.
 missing_debug_implementations = "warn"
 redundant_lifetimes = "warn"
 unused_lifetimes = "warn"
@@ -87,6 +88,7 @@ too_many_lines = "deny"
 excessive_nesting = "warn"
 infinite_loop = "warn"
 wildcard_enum_match_arm = "warn"
+# No name is shadowed, not even to refine the same quantity (ADR-0033, point 2).
 shadow_unrelated = "warn"
 shadow_same = "warn"
 shadow_reuse = "warn"

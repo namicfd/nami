@@ -489,9 +489,9 @@ impl Verdict {
     /// Records that `step` could not reach a result, for `reason`, of the kind `why`.
     pub fn fail_for<Message: fmt::Display>(&mut self, step: Step, why: Reason, reason: Message) {
         let kind = self.progress.injected_as.take().unwrap_or(why);
-        let because = reason.to_string();
-        assert!(!because.is_empty(), "a failure says why");
-        let line = format!("{}: {because}", step.name());
+        let reason_text = reason.to_string();
+        assert!(!reason_text.is_empty(), "a failure says why");
+        let line = format!("{}: {reason_text}", step.name());
         if !kind.settleable() {
             self.unsettled.push(line.clone());
         }
@@ -933,16 +933,17 @@ pub fn judge_with(
     verdict
 }
 
-/// The step [`Step::Observations`]: that `read` holds the observations of these trees.
+/// The step [`Step::Observations`]: that `observations_read` holds the observations of these
+/// trees.
 fn observations_step(
     base: &Path,
-    read: Result<&Observations, &str>,
+    observations_read: Result<&Observations, &str>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::Observations);
     verdict.reach(Step::Observations, tools);
-    let observed = match verdict.inject(Step::Observations, tools, read) {
+    let observed = match verdict.inject(Step::Observations, tools, observations_read) {
         Ok(observations) => observations,
         Err(reason) => return verdict.fail(Step::Observations, reason),
     };

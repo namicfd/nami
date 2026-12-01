@@ -179,11 +179,13 @@ pub fn run(event_name: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let project = env::var_os(PROJECT_VARIABLE).filter(|project| !project.is_empty());
-    let found = hook_root(event, &payload, project.as_deref().map(Path::new));
+    let hook_checkout = hook_root(event, &payload, project.as_deref().map(Path::new));
     match event {
-        Event::PostEdit => found.map_or(ExitCode::SUCCESS, |root| post_edit(&root, &payload)),
+        Event::PostEdit => {
+            hook_checkout.map_or(ExitCode::SUCCESS, |root| post_edit(&root, &payload))
+        }
         Event::Stop => {
-            if let Some(root) = found {
+            if let Some(root) = hook_checkout {
                 stop(&root, &payload)
             } else {
                 // Not a failure: a session may stop anywhere. But the human should know.
@@ -194,7 +196,7 @@ pub fn run(event_name: &str) -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
-        Event::SessionStart => session_start(found.as_deref(), &payload),
+        Event::SessionStart => session_start(hook_checkout.as_deref(), &payload),
     }
 }
 

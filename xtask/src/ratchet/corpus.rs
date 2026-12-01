@@ -80,8 +80,8 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {FIXTURE_DIRECTORY}: {error}"))?;
     let mut names: Vec<String> = Vec::new();
-    for read in entries {
-        let entry = read.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
+    for listed in entries {
+        let entry = listed.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names.sort();
