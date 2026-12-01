@@ -477,7 +477,7 @@ mod tests {
         }
         let held = ["lints/src", "crates/a"]
             .map(|directory| write_odd(&head.root().join(directory).join(odd), "hidden"));
-        assert!(held[0] == held[1], "one file system holds both names or neither");
+        assert_eq!(held[0], held[1], "one file system holds both names or neither");
         let held = held[0];
         let found = entries(base.root()).unwrap();
         let outside = found.get("crates/a/\\xff.rs");

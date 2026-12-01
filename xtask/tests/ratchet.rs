@@ -1440,7 +1440,7 @@ fn a_name_that_is_not_utf8_is_refused() {
     assert_eq!(refused, held, "{:?}", failed.failed);
     let honest = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     let raw = check_all(&case.base(), &case.head(), &honest);
-    let passed = settled(&case.base(), &honest, raw).expect("the approval settles a refused form");
+    let passed = settled(&case.base(), &honest, raw).expect("the honest head reaches a verdict");
     assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
     let named = passed.notes.iter().any(|note| note.contains(refusal));
     assert_eq!(named, held, "{}", passed.summary());
