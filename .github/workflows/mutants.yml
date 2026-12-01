@@ -5,6 +5,16 @@
 # conclusion (#108): a job that hits its timeout is cancelled, `continue-on-error` does not cover
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
+#
+# The time budget is each job's 20 minutes. A check fails only when cargo-mutants reports a
+# missed mutant, a timed-out mutant or a failing baseline, or when a shard ran out of its budget,
+# which its error says. What made it fail when nothing was wrong (#108):
+# - a fixed `--timeout 120` also limited the unmutated baseline, and xtask's tests take 66 to
+#   over 120 seconds on a runner. The baseline now has no limit of its own (the step's has), and
+#   each mutant's test run may take three times the baseline's.
+# - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, so the
+#   job was cancelled at its timeout. `shards` counts the mutants and splits them into slices of
+#   at most `PER_SHARD`, each tested by its own job, which may take 17 minutes.
 name: mutants
 
 on:
@@ -22,11 +32,53 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  shards:
+    name: mutants (diff, advisory) shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
+      matrix: ${{ steps.count.outputs.matrix }}
+    env:
+      # Mutants per shard: 30 at 15 to 20 seconds each, after a setup of about a minute and a
+      # baseline of up to three, leave a shard about five of its 20 minutes for missed mutants,
+      # which run the whole suite, and timed-out ones.
+      PER_SHARD: 30
+      # At most this many shards, so that one PR does not hold every runner. A larger diff gets
+      # fuller shards, which may run out of their budget and say so.
+      SHARDS_MAX: 8
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Diff against the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
+      - name: Count the mutants and split them into shards
+        id: count
+        run: |
+          cargo mutants --in-diff pr.diff --list > mutants.list
+          count=$(grep -c . mutants.list || true)
+          shards=$(( (count + PER_SHARD - 1) / PER_SHARD ))
+          shards=$(( shards < 1 ? 1 : shards > SHARDS_MAX ? SHARDS_MAX : shards ))
+          include=$(for k in $(seq 0 $(( shards - 1 ))); do
+            printf '{"k":%d,"label":"%d/%d"}\n' "$k" "$(( k + 1 ))" "$shards"
+          done | paste -sd, -)
+          echo "${count} mutants in ${shards} shard(s)"
+          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+
   mutants-diff:
-    name: mutants (diff, advisory)
+    name: mutants (diff, advisory) ${{ matrix.label }}
+    needs: shards
     runs-on: ubuntu-latest
     timeout-minutes: 20
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.shards.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,4 +89,25 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
       - name: cargo mutants --in-diff
-        run: cargo mutants --in-diff pr.diff --test-tool nextest --timeout 120 --no-shuffle
+        id: mutants
+        # Below the job's 20 minutes: a step that hits its limit fails, and the next step says
+        # why, while a job that hits its own is cancelled with no failed step. A `timeout`
+        # wrapper's interrupt did not stop cargo-mutants within a minute in a local test.
+        timeout-minutes: 17
+        env:
+          SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
+        run: |
+          status=0
+          cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
+            --timeout-multiplier 3 --no-shuffle || status=$?
+          echo "$status" > mutants.exit
+          exit "$status"
+      - name: Say whether the shard ran out of time
+        if: failure() && steps.mutants.outcome != 'success' && hashFiles('mutants.exit') == ''
+        env:
+          SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
+        run: |
+          echo "::error::Shard ${SHARD} ran out of its 17 minutes before it tested every" \
+            "mutant. That is not a missed mutant: the diff has more mutants than the shards" \
+            "fit, so raise SHARDS_MAX or lower PER_SHARD in mutants.yml."
+          exit 1
