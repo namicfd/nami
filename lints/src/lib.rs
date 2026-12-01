@@ -37,10 +37,15 @@ dylint_linting::declare_lint! {
     /// through closures, through trait methods resolved to a concrete impl, through generic
     /// functions that call back into a trait impl, through functions passed as values, through
     /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
-    /// It misses, among others, calls through `dyn Trait` into impls, calls through stored
-    /// function pointers, and drops inside functions of other crates (`Vec::clear`, `drop`); the
-    /// module doc of `lints/src/recursion.rs` lists every known gap. Drops are read from optimized
-    /// MIR, so its verdict holds for the dev profile that `just dylint` uses: the MIR inliner
+    /// It also reports a struct or enum that holds itself, such as
+    /// `struct Node(Option<Box<Node>>)`, whose compiler-generated drop glue recurses, unless a
+    /// line of the type's doc names the integer constant that caps how deep its values nest:
+    /// ``/// Nesting depth capped by `DEPTH_MAX`.`` Such a line that names no integer `const`
+    /// of the crate, or that sits on a type that does not hold itself, is reported. It misses,
+    /// among others, calls through `dyn Trait` into impls, calls through stored function
+    /// pointers, and drops inside functions of other crates (`Vec::clear`, `drop`); the module
+    /// doc of `lints/src/recursion.rs` lists every known gap. Drops are read from optimized MIR,
+    /// so its verdict holds for the dev profile that `just dylint` uses: the MIR inliner
     /// (opt-level 2 or more) makes some drops inside other crates visible.
     ///
     /// ### Why is this bad?
@@ -157,6 +162,7 @@ pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
 impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
         recursion::check_crate(cx, NAMI_RECURSION);
+        recursion::check_types(cx, NAMI_RECURSION);
     }
 }
 

@@ -1,0 +1,64 @@
+error: `Node` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:11:1
+   |
+LL | struct Node {
+   | ^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `Tree` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:16:1
+   |
+LL | struct Tree<T> {
+   | ^^^^^^^^^^^^^^
+
+error: `Expression` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:22:1
+   |
+LL | enum Expression {
+   | ^^^^^^^^^^^^^^^
+
+error: `Shared` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:28:1
+   |
+LL | struct Shared {
+   | ^^^^^^^^^^^^^
+
+error: `Item` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:35:1
+   |
+LL | struct Item {
+   | ^^^^^^^^^^^
+
+error: `Even` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:56:1
+   |
+LL | struct Even {
+   | ^^^^^^^^^^^
+
+error: `Odd` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:60:1
+   |
+LL | struct Odd {
+   | ^^^^^^^^^^
+
+error: `Unnamed` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of this crate in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:110:1
+   |
+LL | struct Unnamed {
+   | ^^^^^^^^^^^^^^
+
+error: `Fractional` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of this crate in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:116:1
+   |
+LL | struct Fractional {
+   | ^^^^^^^^^^^^^^^^^
+
+error: `Flat` holds no value of its own type, but its doc says `Nesting depth capped by ..`: remove that line, which exempts only a type that holds itself (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:122:1
+   |
+LL | struct Flat {
+   | ^^^^^^^^^^^
+
+error: aborting due to 10 previous errors
+

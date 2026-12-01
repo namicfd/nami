@@ -78,5 +78,11 @@ error: `<Ticket as std::ops::Drop>::drop` is recursive: <Ticket as std::ops::Dro
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
 
-error: aborting due to 13 previous errors
+error: `Link` holds values of its own type, so dropping one recurses through the drop glue that the compiler generates, as deep as the values are linked. Store the values in one boxed slice and link them by `u32` index instead. If a constant caps how deep they nest, and the code that links them checks it, name it in a doc line of the type: ``Nesting depth capped by `NAME`.`` (ADR-0006)
+  --> $DIR/recursion_drop.rs:12:1
+   |
+LL | struct Link {
+   | ^^^^^^^^^^^
+
+error: aborting due to 14 previous errors
 
