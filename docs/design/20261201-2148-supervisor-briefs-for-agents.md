@@ -5,7 +5,8 @@
 - Summary: The maintainer's supervisor session (the `chief-of-staff` skill) briefs agents. A
   brief may cap fix rounds, stack tasks at most three deep, and park a PR. It carries the
   sandbox's working rules. An agent may queue its own PR only when `nami-reviewer[bot]`
-  approved its head and AGENTS.md sends it to no human.
+  approved its head, and either AGENTS.md sends it to no human or the maintainer approved that
+  same head.
 
 ## Context
 
