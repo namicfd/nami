@@ -128,7 +128,10 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
     const SUCCESSOR: [&str; 2] = ["superseded", "by"];
     let status = super::index::status_value(line).expect("each status line has a value");
-    let mut words = status.split_whitespace();
+    let mut words = status
+        .split_whitespace()
+        .map(|word| word.trim_matches(['*', '_']))
+        .filter(|word| !word.is_empty());
     let is_successor = SUCCESSOR
         .iter()
         .all(|expected| words.next().is_some_and(|word| word.eq_ignore_ascii_case(expected)));
@@ -142,9 +145,9 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     } else if position > 0 {
         "an ADR has one status line at most. Delete this one"
     } else if !line.starts_with(SUPERSEDED) {
-        "`adr-kind` and the index read only `- Status: Superseded by ADR-<id>`, exactly: in \
-         this case and spacing, at the start of the line, without emphasis. Rewrite the line in \
-         that form"
+        "this rule asks for the one form `- Status: Superseded by ADR-<id>`, which `adr-kind` and \
+         the index read: a dash at the start of the line, this case, without emphasis. Rewrite \
+         the line in that form"
     } else if !in_header {
         "a status line below the header is not read by `adr-kind` or the index. Move it into \
          the header"
@@ -403,18 +406,17 @@ mod tests {
             adr(7, "- - Status: Superseded by ADR-0035"),
             adr(8, "- **Status **: Superseded by ADR-0035"),
             adr(9, "- **Status:** Superseded  by ADR-0035"),
+            adr(10, "- Status: **Superseded** by ADR-0035"),
+            adr(11, "- **Status:** **Superseded by ADR-0035**"),
         ];
         let violations = check_in_force(&entries);
         let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
-        assert_eq!(lines, [3; 9], "one violation for each ADR, at its status line");
+        assert_eq!(lines, [3; 11], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
         for rewritten in &violations[4..] {
-            assert!(
-                rewritten.message.contains("read only `- Status: Superseded by ADR-<id>`, exactly"),
-                "{rewritten}"
-            );
+            assert!(rewritten.message.contains("asks for the one form"), "{rewritten}");
         }
     }
 
