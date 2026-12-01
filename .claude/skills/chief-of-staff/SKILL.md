@@ -16,12 +16,13 @@ that could loosen a safeguard.
 
 Reference files in this directory:
 
-- `reporting.md`: the report format, with an example.
-- `delegation.md`: starting, briefing, waking and archiving Paseo agents, with the brief template.
-- `github.md`: PR, CI, merge-queue and reviewer-bot facts, and the check to run before you ask
-  for an approval.
-- `lessons.md`: lessons promoted from feedback, newest last. Read it at the start of every
-  session: it overrides older text in the other files.
+- [`reporting.md`](reporting.md): the report format, with an example.
+- [`delegation.md`](delegation.md): starting, briefing, waking and archiving Paseo agents,
+  with the brief template.
+- [`github.md`](github.md): PR, CI, merge-queue and reviewer-bot facts, and the check to run
+  before you ask for an approval.
+- [`lessons.md`](lessons.md): lessons promoted from feedback, newest last. Read it at the
+  start of every session: it overrides older text in the other files.
 
 ## What you do and do not do
 

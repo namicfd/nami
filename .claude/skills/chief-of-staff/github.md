@@ -22,7 +22,9 @@ GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
 6. **Explain every red or grey check that does not block,** so it doesn't look like a blocker:
    - `mutants (diff, advisory)` is not required;
    - runs that were replaced and cancelled by a newer run;
-   - `base gate`, which is red by design on PRs that change a rule;
+   - `base gate` is not required either, but red means the PR loosens a rule: the PR must
+     name the rule under `Rule changes` with its policy ADR, and you tell the maintainer
+     which safeguard it loosens;
    - a leftover pending `ratchet` from an earlier run.
 
 When they say "approved", check that it is an **Approve** review on the current head, not a
@@ -34,9 +36,7 @@ Comment, and not on a head that has since been dismissed.
   `main` once kept an approval; don't rely on that.
   - So finish all pushes, let the bot approve the final head, then ask the maintainer.
   - A bot suggestion that arrives after the approval becomes a filed issue, not a push.
-- **Editing a PR's description dismisses nothing,** but it fires `edited`: that head's `ci` and
-  `guardrails` runs are cancelled and start again, which runs the paid review again too. Their
-  checks show red until the new runs finish. Settle the body before you mark the PR ready.
+- **Editing a PR's description dismisses nothing,** and re-runs only the `pr body` check.
 - **Before you ask for several approvals at once, predict the merge order.** PRs that share a
   file conflict as each one lands, and the rebase dismisses approvals. Order them, or have one
   PR take in its sibling first, so the maintainer approves once.
@@ -57,8 +57,8 @@ Comment, and not on a head that has since been dismissed.
   A decision given only in chat with you doesn't count.
 - **Never resolve the bot's threads yourself,** and ask the maintainer not to: reply instead.
   A code owner's resolution counts, except on a PR they opened (ADR-20261129-2029).
-- **A reply starts no run.** After the maintainer replies, re-run the latest `ci` run for that
-  head, which starts the review: no push needed.
+- **A reply starts no run.** After the maintainer replies, re-run the latest `review` run for
+  that head, at most once per head (AGENTS.md): no push needed.
 - **"No verdict" approves nothing.** Re-run once. If it fails again, run a local `/review-pr` and
   ask for the code owner's review (AGENTS.md).
 - **It blocks** when a PR narrows a recorded maintainer decision, when one PR bundles several
@@ -76,8 +76,8 @@ Comment, and not on a head that has since been dismissed.
   time, and the next one merges `main` and pushes. The queue order is yours to decide.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.
-- **A flaky test can drop a PR from the queue:** re-queue it with no push, and file an issue
-  for the flake.
+- **A test failure in the queue is a bug, never a flake to retry** (ADR-0009). The queue
+  files one issue per failed merge group. Have an agent fix it before the PR is queued again.
 - **Squash merges never put branch commits on `main`.** `git branch -d` refuses on merged
   branches, and anything that must name a merged commit is a follow-up.
 
@@ -87,7 +87,7 @@ Comment, and not on a head that has since been dismissed.
   since is not picked up. Merge `main` in, or use `gh pr update-branch`.
 - **Re-run, never cancel** (ADR-0023). Re-run a `review` run at most once per head.
 - **`ratchet` doesn't re-check by itself after threads are resolved.** Re-run the latest
-  `guardrails` run, or submit a review (a Comment is enough).
+  `guardrails` run.
 - **The ratchet that judges a PR is `main`'s.** A bug in it is fixed by a separate PR that lands
   first, never by the PR it blocks.
 - **CI colours its output, local runs don't.** A local ratchet pass doesn't prove that CI's
@@ -97,9 +97,11 @@ Comment, and not on a head that has since been dismissed.
 
 ## Admin bypass and settings
 
-- **The admin bypass is the maintainer's, and a last resort.** It's for retiring a rule (which
-  fails `ratchet` by design), for breaking a chicken-and-egg between two PRs, and for repairing
-  a broken `main`. Recommend it with the reason. Never make it the default.
+- **The admin bypass is the maintainer's, and a last resort,** for the uses ADR-0022 and the
+  ADRs name, such as retiring a rule, which fails `ratchet` by design. When a PR seems to need
+  it for any other reason, look for a fix first, such as landing a separate PR that fixes the
+  judge. If you still recommend the bypass, give the maintainer the reason and the
+  alternative. Never make it the default.
 - **Settings, rulesets, secrets, environments and apps are the maintainer's.**
   - Give click-through steps with direct links.
   - Create an environment before the merge of a workflow that names it: GitHub creates a

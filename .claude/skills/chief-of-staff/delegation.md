@@ -76,8 +76,9 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 When a PR waits for the maintainer, its follow-up task may start at once:
 
 - Claim it from a checkout of the pending branch (T1 allows stacked claims).
-- Open its PR only after the one below has merged, or open it as a draft based on that branch.
-- Rebase it, or merge `main` into it, once the dependency lands.
+- Open its PR only after the one below has merged (ADR-20261129-1827).
+- Merge `main` into it once the dependency lands. Don't rewrite a branch that is already
+  pushed.
 
 Two or three levels deep is fine. Meanwhile, keep independent work running: issue fixes, and
 rule PRs that merge on the bot's approval alone.
@@ -96,15 +97,17 @@ can cite it. List what was decided and must not be reopened.>
 technical ADR if one is needed. What done looks like.>
 
 ## Coordination
-<Parallel PRs that touch the same files, which to rebase over, which files to stay out of.>
+<Parallel PRs that touch the same files, which to merge in first, which files to stay out of.>
 
 ## Process
 1. Work in your own worktree, `.claude/worktrees/<name>`, never in another checkout. Claim with
    `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask task claim <id>` from an up-to-date `main`.
-   Touch only the task's owner paths. Follow AGENTS.md.
+   For a stacked task, claim from a checkout of the dependency's pushed branch instead. Touch
+   only the task's owner paths. Follow AGENTS.md.
 2. `just check-full` before every push.
-3. Open the PR as a draft. Review it locally with `/review-pr <n>` in a fresh foreground
-   subagent or Paseo session that did not write it. Fix, push, re-review until nothing blocks.
+3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate
+   session that did not write it: report to the supervisor, who starts a Paseo review agent,
+   or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
 4. `gh pr ready <n>`, so that one paid CI review runs. To fix a ready PR: `gh pr ready --undo
    <n>`, push everything, `gh pr ready <n>` again.
 5. Wait for the bot in the FOREGROUND with a blocking command, and never end your turn while
@@ -168,7 +171,9 @@ commit them) into `.claude/skills/chief-of-staff/`.
 
 ## Deliverable
 One PR on a branch of your own, from `main`. `.claude/` is protected: list the files in the
-PR body (`cargo xtask protected`). No ADR unless a reviewer asks.
+PR body (`cargo xtask protected`). The skill only restates rules for the supervisor. A
+lesson that would change the agents' workflow, review, merging or CI handling is a policy
+change: leave it out and report it, or add a policy ADR (AGENTS.md).
 
 <Process, Report and Rules as in the brief template.>
 ```

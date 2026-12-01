@@ -42,15 +42,15 @@ Every rule below comes from one of those moments.
 ## Rules
 
 - **Link every PR, issue and thread** with its full URL, as a Markdown link:
-  `[#212](https://github.com/namicfd/nami/pull/212)`. The maintainer asked for this, so that they can
-  click straight through to each PR.
+  `[#212](https://github.com/namicfd/nami/pull/212)`. The maintainer asked for this, so that
+  they can click straight through to each PR.
 - **Name settings by what they do** ("you approve every PR"), not by "on" or "off". An
   ambiguous "keep it off" once got the policy backwards.
 - **Ask for confirmations in words, never "1, 2 and 3".** The CI reviewer maps numbers to an
   ADR's own points, and a numbered confirmation once settled nothing. Write the paste-ready
   reply with each point named, for example "Confirmed: the author rule, and the last-pusher
   gap."
-- **Say plainly when they should not act yet:** "Please don't approve #214 yet: a rebase push is
+- **Say plainly when they should not act yet:** "Please don't approve #214 yet: a fix push is
   coming and would cancel your approval. I'll send you the final head."
 - **Say what each ask costs** when that helps them choose: "one PR, so one approval for you".
 - **When you change a recommendation, retract the old one explicitly:** "Ignore what I said
@@ -70,7 +70,8 @@ Every rule below comes from one of those moments.
 started it. #215 (the async-closure rule) merged on the bot's approval alone, without you.
 
 **Decided without you:** I stacked `miri` on #214's branch, so it doesn't wait for your
-approval. If #214 changes before merging, the agent rebases it. You can overrule this.
+approval. Once #214 merges, the agent merges `main` into it and opens its PR. You can
+overrule this.
 
 ## Waiting on you
 
@@ -97,7 +98,7 @@ approval. If #214 changes before merging, the agent rebases it. You can overrule
 
 ## Not waiting on you
 
-- [#216](https://github.com/namicfd/nami/pull/216) (`miri`, stacked on #214): building.
+- Task `miri`, stacked on #214's branch: building. Its PR opens once #214 merges.
 - [#217](https://github.com/namicfd/nami/pull/217) (fixes #190): draft, local review round 1.
 - Issue [#191](https://github.com/namicfd/nami/issues/191): agent starting.
 ```
