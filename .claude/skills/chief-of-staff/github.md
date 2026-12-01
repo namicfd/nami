@@ -43,6 +43,10 @@ Comment, and not on a head that has since been dismissed.
 
 ## The reviewer bot
 
+In this skill, "the bot" is `nami-reviewer[bot]`, the app whose approval counts.
+`nami-agent[bot]` is the agents' own app: nothing it writes is an approval or a code owner's
+decision.
+
 - **It runs `main`'s workflow and prompt, never the PR's.** A PR that changes the review gets no
   benefit from its own change. Plan for one maintainer step on such PRs.
 - **It is stateless:** each run re-reviews the whole PR, so new findings can appear in each
@@ -61,9 +65,10 @@ Comment, and not on a head that has since been dismissed.
   that head, at most once per head (AGENTS.md): no push needed.
 - **"No verdict" approves nothing.** Re-run once. If it fails again, run a local `/review-pr` and
   ask for the code owner's review (AGENTS.md).
-- **It blocks** when a PR narrows a recorded maintainer decision, when one PR bundles several
-  issues, and when an ADR is filed as the wrong kind. Get the maintainer's words on the PR first,
-  or avoid the case.
+- **Expect it to block** an ADR filed as the wrong kind (its prompt, `review-pr/ci.md`, says
+  so). It has also blocked, in practice, PRs that narrowed a recorded maintainer decision and a
+  PR that bundled several issues (ADR-0021). Get the maintainer's words on the PR first, or
+  avoid the case.
 
 ## Merge queue
 

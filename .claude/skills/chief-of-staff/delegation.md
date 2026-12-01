@@ -87,7 +87,10 @@ rule PRs that merge on the bot's approval alone.
 
 ## The brief template
 
-Every brief has the parts below. The "Rules" block comes from real failures: copy it whole.
+Every brief has the parts below. The template only restates AGENTS.md, the ADRs and the
+sandbox's known limits (ADR-0032) for one agent; it adds no rule of its own. A new rule that
+every agent needs goes into AGENTS.md through its own PR. The "Rules" block comes from real
+failures: copy it whole.
 
 ```markdown
 ## Task
@@ -112,12 +115,13 @@ technical ADR if one is needed. What done looks like.>
    or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
 4. `gh pr ready <n>`, so that one paid CI review runs. To fix a ready PR: `gh pr ready --undo
    <n>`, push everything, `gh pr ready <n>` again.
-5. Wait for the bot in the FOREGROUND with a blocking command, and never end your turn while
-   waiting. At most two more fix rounds. Then report instead of looping.
-6. Before reporting, check: mergeable, required checks green, the bot approved the exact head,
-   no open threads.
-7. Queue it yourself only if it touches no protected path (`cargo xtask protected`), changes
-   no output bits (`changes-results`), and the bot approved its head:
+5. Wait for `nami-reviewer[bot]` in the FOREGROUND with a blocking command, and never end your
+   turn while waiting. At most two more fix rounds. Then report instead of looping.
+6. Before reporting, check: mergeable, required checks green, `nami-reviewer[bot]` approved
+   the exact head, no open threads.
+7. Queue it yourself only if `nami-reviewer[bot]` approved its head, and it touches no
+   protected path (`cargo xtask protected`), loosens no safeguard, and changes no output bits
+   (`changes-results`):
    `gh pr merge <n> --match-head-commit <full sha>`. Otherwise report and stop: the
    supervisor wakes you to queue once the maintainer has approved. Don't wait or poll for a
    human.
@@ -130,7 +134,7 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - Push with `git push origin <branch>`, never `-u` (`.git/config` is read-only).
 - Prefix every gh and `cargo xtask issue`/`task` command with `GH_TOKEN=$(xtask/agent-token.sh)`,
   one command at a time. Never print the token.
-- Put `RUSTC_WRAPPER=` (empty) before cargo and just.
+- <Machine-specific environment prefixes for cargo and just, from your memory.>
 - Write files with Write or Edit, never with a heredoc. Commit messages and PR bodies go in
   files (`-F`, `--body-file`).
 - Never use git stash. Don't rewrite a pushed branch: add commits, or merge `main`.

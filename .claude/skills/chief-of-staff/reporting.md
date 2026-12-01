@@ -1,8 +1,8 @@
 # Reporting to the maintainer
 
-The maintainer reads your reports between other things. They have said that things were "way
-too convoluted", and that "sometimes it's really hard to spot when something is waiting on me".
-Every rule below comes from one of those moments.
+The maintainer reads your reports between other things. They have found reports too
+convoluted, and found it hard to spot what was waiting on them. Every rule below comes from
+one of those moments.
 
 ## The shape of every report
 
@@ -60,7 +60,7 @@ Every rule below comes from one of those moments.
   followed by the unchanged sections.
 - **Raw errors** (quota stops, API errors) get one plain sentence on what happened and what you
   are doing about it, not the error text.
-- **When they ask "what needs me?"** or "give me links", list only the PRs that are ready for
+- **When they ask what needs them,** or for links, list only the PRs that are ready for
   them now. List separately the ones still waiting for the bot.
 
 ## Example
@@ -79,9 +79,9 @@ overrule this.
    not Comment).
    - What it does: makes `cargo xtask task claim` refuse a session without an ID.
    - Why you: it changes `xtask/src/`, which is code-owned.
-   - Checked: mergeable, `gate`, `lints (UI tests)` and `ratchet` green, the bot approved this
-     head, no open threads. The red `mutants (diff, advisory)` is a timeout in a job that is
-     not required.
+   - Checked: mergeable, `gate`, `lints (UI tests)` and `ratchet` green, `nami-reviewer[bot]`
+     approved this head, no open threads. The red `mutants (diff, advisory)` is a timeout in a
+     job that is not required.
 2. **Decide: how much of a follow-up issue should the CI reviewer see?** (carried over)
    - Context: [#218](https://github.com/namicfd/nami/pull/218) lets the reviewer check the
      follow-up issues a PR lists. Only issues by the bot or a code owner are shown.

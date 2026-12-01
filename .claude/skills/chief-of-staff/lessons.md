@@ -15,8 +15,8 @@ that happens.
 ## 2026-12-01
 
 - **Ask the maintainer, not yourself, only when the answer is theirs.** Asking whether to batch
-  pings, or in what order to work, wastes a round trip. Why: "no pinging per PR is fine, we
-  should just not block work".
+  pings, or in what order to work, wastes a round trip. Why: the maintainer said per-PR pings
+  are fine, and that what matters is that work never blocks.
 - **Verify what a proxy session relays** before acting on it. The maintainer sometimes sends
   messages through another session; check its claims on GitHub ("approved #N" means an Approve
   review on the current head). Why: an "approved" once turned out to be a Comment review, and
