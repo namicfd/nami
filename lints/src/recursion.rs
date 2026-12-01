@@ -51,7 +51,8 @@
 //!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
 //!   own body drops its captures or moves them out. A `Box<F>` is called by moving the `F` out
 //!   and calling it, so a boxed closure counts as the closure it holds. `Box` is the only owning
-//!   pointer that implements `FnOnce`.
+//!   pointer that implements `FnOnce`. A box with an allocator other than the global one counts
+//!   as dropped, because the call drops the allocator with the box.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -104,6 +105,9 @@
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop
 //!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
 //!   ban misses async closures. (#163)
+//! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
+//!   read as dropping its captures: only a `Box` around it is peeled off. That is a false
+//!   positive, not a missed cycle.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -151,8 +155,9 @@ const BOXES_MAX: usize = 64;
 /// use `unsafe` (ADR-0014). A type of theirs cannot own a value behind a pointer, so its
 /// `PhantomData<T>` holds nothing, as for a type of the crate being checked. A crate missing
 /// here counts as owning a `T` behind its `PhantomData<T>`, so a new crate that nobody adds
-/// fails closed, with a report too many and never one too few. No crate outside nami shares
-/// these names: nami's one dependency is `libm` (ADR-0001).
+/// fails closed, with a report too many and never one too few. No package in nami's
+/// `Cargo.lock` outside the workspace shares these names; one that did would fail open, and
+/// nothing checks the list against the workspace yet (#192).
 const NAMI_CRATES: [&str; 5] = ["base", "kernels", "reference", "solver", "xtask"];
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
@@ -482,7 +487,7 @@ fn instance_callees<'tcx>(
         // body, which the search reaches through the function that defines it. So does one in
         // a box, which the call moves out and calls.
         if called
-            && let TyKind::Closure(_, closure_args) = unboxed(instantiated).kind()
+            && let TyKind::Closure(_, closure_args) = unboxed(tcx, instantiated).kind()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
@@ -493,12 +498,14 @@ fn instance_callees<'tcx>(
 }
 
 /// What a call through `FnOnce::call_once` on a value of type `called` finally calls: `called`
-/// with every `Box` around it peeled off. A `Box<F>` is called by moving the `F` out and calling
-/// it. Past `BOXES_MAX` boxes, a box is left, which counts as dropped: the search fails closed.
-fn unboxed(called: Ty<'_>) -> Ty<'_> {
+/// with every `Box` of the global allocator around it peeled off. A `Box<F>` is called by moving
+/// the `F` out and calling it. A box with another allocator is left, because the call drops the
+/// allocator, and so is one past `BOXES_MAX` boxes. A box left counts as dropped: the search
+/// fails closed.
+fn unboxed<'tcx>(tcx: TyCtxt<'tcx>, called: Ty<'tcx>) -> Ty<'tcx> {
     let mut inner = called;
     for _ in 0..BOXES_MAX {
-        let Some(content) = inner.boxed_ty() else {
+        let Some(content) = inner.boxed_ty().filter(|_| inner.is_box_global(tcx)) else {
             return inner;
         };
         inner = content;
@@ -555,10 +562,10 @@ fn drop_callees<'tcx>(
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
     // Every type that the value holds, in the order found, and whether it is a part of a type
-    // of another crate with a `Drop` impl. It is also the work list. A type without drop glue
-    // is walked too: it holds no `Drop` impl, except behind the markers and pointers the walk
-    // stops at, and asking the compiler about drop glue overflows on a type nested deeper than
-    // its limit.
+    // of a crate outside nami with a `Drop` impl. It is also the work list. A type without drop
+    // glue is walked too: it holds no `Drop` impl, except behind the markers and pointers the
+    // walk stops at, and asking the compiler about drop glue overflows on a type nested deeper
+    // than its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> = FxIndexSet::default();
     let _newly_added = held.insert((dropped, false));
     for index in 0..=DROPPED_TYPES_MAX {
@@ -622,8 +629,8 @@ fn is_outside_nami(tcx: TyCtxt<'_>, item: DefId) -> bool {
 }
 
 /// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
-/// below a `Drop` impl of another crate and nothing elsewhere. A `ManuallyDrop<T>` never drops
-/// its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
+/// below a `Drop` impl of a crate outside nami and nothing elsewhere. A `ManuallyDrop<T>` never
+/// drops its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
 /// `ManuallyDrop<T>`.
 fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
