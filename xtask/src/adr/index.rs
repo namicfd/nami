@@ -281,11 +281,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 /// True for a line of a Markdown table: one that starts with a pipe, indented or not, or a
 /// delimiter row, which a table without outer pipes has too, such as `--- | :---`.
 fn is_table_line(line: &str) -> bool {
-    let line = line.trim();
-    let is_delimiter = line.contains('|')
-        && line.contains('-')
-        && line.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
-    line.starts_with('|') || is_delimiter
+    let trimmed = line.trim();
+    let is_delimiter = trimmed.contains('|')
+        && trimmed.contains('-')
+        && trimmed.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
+    trimmed.starts_with('|') || is_delimiter
 }
 
 /// The rule `adr-summary`: every ADR has a `- Summary:` line, which is its row's last column.
