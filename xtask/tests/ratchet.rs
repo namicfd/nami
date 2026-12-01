@@ -832,6 +832,8 @@ fn a_head_without_ui_cases_has_none_to_judge() {
     let verdict = judge_all(&case.base(), &case.head(), &observed, &tools);
     assert!(verdict.reached.contains(&Step::LintHeadCases), "{}", verdict.summary());
     assert!(!verdict.has_failed(Step::LintHeadCases), "{:?}", verdict.failed);
+    let lint_corpus = verdict.findings.iter().filter(|finding| finding.check == Check::LintCorpus);
+    assert_eq!(lint_corpus.count(), 0, "{}", verdict.summary());
 }
 
 // Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`

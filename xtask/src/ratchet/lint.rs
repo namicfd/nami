@@ -15,7 +15,9 @@
 //!   where cargo compiles it as the UI test does: as an example, or as a benchmark if it is a
 //!   test harness (#167).
 //! - **head cases:** the head's library, run through this harness on the head's own cases,
-//!   must reproduce the head's `.stderr` files, as the base's must on the base's. Otherwise a
+//!   must reproduce the head's `.stderr` files as the base's must reproduce the base's: each
+//!   located error there is a diagnostic of the run, and each diagnostic of a declared lint is
+//!   located there. Other levels and rustc's own diagnostics are left to the UI test. Otherwise a
 //!   new or changed case that the UI test and this harness compile differently would merge,
 //!   and the base check above would stop every later PR below `lints/` (#187). A mismatch is a
 //!   finding on the PR that brings it.
@@ -631,8 +633,9 @@ fn cases_step(
 }
 
 /// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
-/// own cases, reproduces the head's `.stderr` files, as the base's must on the base's
-/// ([`base_expectations`]). Each place where it does not is a finding: the `.stderr` is stale,
+/// own cases, reproduces the head's `.stderr` files as the base's must reproduce the base's
+/// ([`mismatches`]: the located errors, and the declared lints' diagnostics). Each place where
+/// it does not is a finding: the `.stderr` is stale,
 /// or the UI test and the ratchet compile that case differently, and once it merged, the base
 /// check would give every PR below `lints/` no verdict (#187). The head's cases and lint
 /// declarations are read as data.
@@ -682,10 +685,10 @@ fn head_cases_step(
     let names: BTreeSet<&str> = declared.iter().flatten().map(|lint| lint.name.as_str()).collect();
     let lints: Vec<Diagnostic> =
         all.iter().filter(|diagnostic| names.contains(diagnostic.lint.as_str())).cloned().collect();
-    let on_main = cases_as_on(base, &cases);
+    let as_in_base = unchanged_places(base, &cases);
     verdict.ran(Check::LintCorpus);
     for mismatch in mismatches(&cases, &all, &lints, "head") {
-        let unchanged = on_main.iter().any(|case| mismatch.place.starts_with(case));
+        let unchanged = as_in_base.iter().any(|case| mismatch.place.starts_with(case));
         let message = head_case_message(&mismatch, unchanged);
         verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
     }
@@ -697,7 +700,7 @@ fn head_cases_step(
 
 /// The places' prefix `lints/ui/<case>.rs:` of each of the head's `cases` whose source and
 /// `.stderr` are as in the base; none if the base's cases cannot be read.
-fn cases_as_on(base: &Path, cases: &[UiCase]) -> Vec<String> {
+fn unchanged_places(base: &Path, cases: &[UiCase]) -> Vec<String> {
     assert!(!cases.is_empty(), "the head's cases are judged only when there are some");
     // A base whose cases cannot be read has none in common; the lint-corpus step says why.
     let base_cases = self::cases(base, "base").unwrap_or_default();
@@ -1112,6 +1115,10 @@ mod tests {
         link(&elsewhere.root().join("ui/main.rs"), "lints/ui/main.rs");
         let case = cases(head.root(), "head").expect_err("a case is a link");
         assert!(case.contains("lints/ui/main.rs goes through a symbolic link"), "{case}");
+        let linked = Scratch::new("ratchet-ui-linked-lints");
+        std::os::unix::fs::symlink(elsewhere.root(), linked.root().join("lints")).expect("a link");
+        let lints = cases(linked.root(), "head").expect_err("lints is a link");
+        assert!(lints.contains("the head's lints/ui goes through a symbolic link"), "{lints}");
     }
 
     // Goal: cases are read in order with their expected output; `--test` makes a test harness,
@@ -1134,7 +1141,7 @@ mod tests {
         );
         base.write("lints/ui/Bad-Name.rs", "");
         assert!(
-            cases(base.root(), "head").unwrap_err().contains("the head's"),
+            cases(base.root(), "base").unwrap_err().contains("the base's"),
             "not a target name"
         );
     }
