@@ -101,6 +101,9 @@ drive headlessly would be built blind.
   `deny.toml` passed unchanged. The tree's licences are Apache-2.0, Unicode-3.0, BSD-2-Clause,
   BSD-3-Clause, ISC, Zlib, CC0-1.0, BSL-1.0 and MPL-2.0 (`cbindgen`, at build time), or
   alternatives that include one of them.
+- On the maintainer's MacBook, the spike's binary rendered the same board, labels included, from
+  `main` on the main thread. It built with gpui's `runtime_shaders` feature: without it, the
+  build needs Xcode's `metal` compiler, which the Command Line Tools lack.
 - Zed's `[patch]` entries were not needed: without them the spike built and rendered the same
   pixels.
 - Linux's generic headless platform lays text out but draws no glyphs; the spike draws text
