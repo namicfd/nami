@@ -7,8 +7,8 @@
   bypass")
 - Summary: When `main`'s own cases make the ratchet give no verdict on every pull request of a
   kind, the maintainer may merge the pull request that repairs `main` with the admin bypass,
-  once a local ratchet run from the repaired base proves it and the decision is recorded on the
-  pull request.
+  once a local ratchet run from the repaired base proves it, every other required check passes,
+  and the decision is recorded on the pull request.
 
 ## Context
 
@@ -41,14 +41,17 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 1. **The admin bypass may repair a broken `main`.** When `main`'s own cases make the ratchet give
    no verdict on every pull request of a kind, such as every pull request below `lints/`, so
    that no pull request of that kind can prove itself, the maintainer may merge the pull request
-   that repairs `main` with the ruleset's admin bypass. All three conditions must hold:
+   that repairs `main` with the ruleset's admin bypass. All four conditions must hold:
    - **It repairs `main`.** The pull request fixes the cases or the harness that break the
      base's check, and changes nothing else that the repair does not need. The repair may be
      an edit to existing rule code, as #186 was.
    - **A local ratchet run from a fixed base proves it.** The author runs `cargo xtask ratchet`
-     with a base that is `main` with the repair of its cases applied, and the pull request's
-     head as the head. Every step that `main`'s cases stopped reaches a result there, with no
-     finding. The pull request description gives the command and its verdict line.
+     with a base that is `main` with the repair applied, and the pull request's head as the
+     head. Every step that `main`'s cases stopped reaches a result there, with no finding. The
+     pull request description gives the command and its verdict line.
+   - **Every other required check passes on the pull request's head.** Only `ratchet` may be
+     without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
+     the tree, and the bypass would skip them too.
    - **The maintainer's decision is recorded on the pull request,** by a code owner, naming
      the broken base and the issue that tracks it.
 2. **Nothing else changes.** Any other no verdict, and any finding, is not bypassed this way:
@@ -57,26 +60,31 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 3. **The first use was #186** (fixing #185), decided at the link above.
 4. **The lint corpus also judges the head's own cases** (#187). ADR-0022's Lint corpus row
    compiles only the base's cases. The ratchet now also runs the head's library on the head's
-   own UI cases, and each place where that run does not reproduce the head's `.stderr` is a
+   own UI cases, in the observing job and under a random package name of its own, as the run on
+   the base's cases is. Each place where that run does not reproduce the head's `.stderr` is a
    finding on the pull request. A pull request below `lints/` can no longer bring a case that
    breaks the base's check for the next one.
 
 ## Enforcement
 
 - Point 1 is the maintainer's judgement: only the maintainer holds the bypass, and no check can
-  tell a repair from another use of it. The three conditions are on the pull request, where the
-  reviewer app and the sampled audits (ADR-0008) read them.
-- The cause of the first use is checked: the ratchet's `lint head cases` step
-  (`xtask/src/ratchet/lint.rs`, test `the_head_s_own_ui_cases_must_reproduce_their_stderr`)
-  finds a pull request's UI case that the UI test and the ratchet compile differently (#187).
+  tell a repair from another use of it. The four conditions are on the pull request, where the
+  reviewer app and the sampled audits (ADR-0008) read them; the required checks' results are on
+  its head commit.
+- Point 4: the ratchet's `lint head cases` step (`xtask/src/ratchet/lint.rs`; tests
+  `the_head_s_own_ui_cases_must_reproduce_their_stderr` and
+  `a_mismatch_on_an_unchanged_case_points_at_the_base` in `xtask/tests/ratchet.rs`) compares
+  each of the head's `.stderr` files with the head's library run through the ratchet's harness.
+  It never runs the UI test itself, but the UI test compares the same `.stderr` files, so a case
+  that both pass is compiled alike by the two (#187).
 
 ## Consequences
 
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
-- The bypass skips every required check, not only `ratchet`. The local run from the fixed base,
-  the other checks' results on the pull request, and the review stand in for them, and the
-  bypass shows on the pull request.
+- The bypass skips every required check, not only `ratchet`. The fourth condition keeps the
+  others: only `ratchet` is skipped in effect, and the local run from the fixed base and the
+  review stand in for it. The bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
   guardrail gap to file and close, as #187 closes #147's.
 
