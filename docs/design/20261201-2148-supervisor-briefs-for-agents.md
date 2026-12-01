@@ -3,42 +3,45 @@
 - Date: 2026-12-01
 - Deciders: maintainer
 - Summary: The maintainer's supervisor session (the `chief-of-staff` skill) briefs agents. A
-  brief may cap fix rounds, stack tasks, and park a PR. An agent may queue its own PR only when
-  `nami-reviewer[bot]` approved its head and AGENTS.md sends it to no human.
+  brief may cap fix rounds, stack tasks at most three deep, and park a PR. It carries the
+  sandbox's working rules. An agent may queue its own PR only when `nami-reviewer[bot]`
+  approved its head and AGENTS.md sends it to no human.
 
 ## Context
 
-Since 2026-11-28 the maintainer has run a supervisor session that does no repo work itself. It
-starts Paseo agent sessions, each in its own worktree in the sandbox (ADR-0010 phase 1,
-ADR-0032), and briefs them. Its practice is now written down as the skill
-`.claude/skills/chief-of-staff/`. The skill restates AGENTS.md and the ADRs, which outrank it.
+Since 2026-11-28 the maintainer has run a supervisor session that writes no code itself. It
+starts Paseo agent sessions, each in its own worktree in the sandbox (ADR-0032), and briefs
+them. Its practice is now written down as the skill `.claude/skills/chief-of-staff/`. The skill
+restates AGENTS.md and the ADRs, which outrank it.
 
-Four parts of its brief template are not in AGENTS.md or any ADR. The CI review of the PR that
-adds the skill (#195) found them, and ADR-20261129-0742 point 1 makes the agents' workflow
-policy. Each part came from a cost that the supervisor saw:
+The CI review of the PR that adds the skill (#195) found parts of its brief template that
+AGENTS.md and the ADRs do not record, and ADR-20261129-0742 point 1 makes the agents' workflow
+policy. Stacking itself is ADR-20261129-1827 point 4; only the depth cap below is new. Each
+part came from a cost that the supervisor saw:
 
 - **Fix rounds:** the reviewer is stateless and finds new points in each round. #138 took six
   CI rounds and #147 five, each a push and a paid review.
-- **Stacking:** while a PR waits for the maintainer, its follow-up task would otherwise sit
-  idle.
+- **Stack depth:** while a PR waits for the maintainer, its follow-up task would otherwise sit
+  idle. Deep stacks cost a rebase at each level when a lower PR changes.
 - **Parking:** the maintainer put #141 on hold for days. A ready PR would have kept running
   paid reviews.
 - **Queueing:** agents queued PRs that no human had to approve, such as additive rule-path
   PRs, so that the supervisor did not have to wake them only to queue.
+- **Working rules:** agent sessions broke in the sandbox in repeatable ways. Each item of
+  point 6 below names its failure.
 
 ## Decision
 
 1. **The supervisor.** The maintainer may run a session with the `chief-of-staff` skill. It
-   changes nothing in the repository itself: every change goes to an agent in its own
-   worktree, through a brief. The skill restates AGENTS.md and the ADRs for that session, and
-   where they conflict, they win.
+   writes no code itself: every change goes to an agent in its own worktree, through a brief.
+   It queues only what point 5 allows. The skill restates AGENTS.md and the ADRs for that
+   session, and where they conflict, they win.
 2. **Fix rounds.** A brief may cap the rounds an agent spends on review findings, by default
    two after the PR is marked ready. At the cap, the agent reports and stops. A blocking
    finding that is left goes to the maintainer. Only a gap that ADR-20261129-1954 point 3
    allows goes to a filed issue instead. A cap only shortens work; it settles no thread.
-3. **Stacking.** A brief may start a task stacked on a pending dependency, as
-   ADR-20261129-1827 point 4 allows, at most three levels deep. Each PR still opens only after
-   the one below it has merged.
+3. **Stack depth.** A brief may start a task stacked on a pending dependency, as
+   ADR-20261129-1827 point 4 allows, at most three levels deep.
 4. **Parking.** The supervisor may park a PR when the maintainer puts it on hold:
    1. its agent stops;
    2. the PR goes back to draft, so no paid review runs;
@@ -47,21 +50,40 @@ policy. Each part came from a cost that the supervisor saw:
 5. **Queueing.** An agent, or the supervisor, may queue a PR with
    `gh pr merge <n> --match-head-commit <full head SHA>` only when both of these hold:
    - `nami-reviewer[bot]` approved that head;
-   - AGENTS.md sends the PR to no human. It touches no protected path ("Protected paths"),
-     its rule-path changes are additive, it loosens no safeguard, and it is not
+   - AGENTS.md sends the PR to no human. Every protected path it touches ("Protected paths")
+     is a rule path that AGENTS.md lets merge on the `ratchet` and `nami-reviewer[bot]`'s
+     approval, never a manifest. Nothing in it could loosen a safeguard, and it is not
      `changes-results`.
 
-   Otherwise the agent reports and stops. It is woken to queue after the maintainer has
-   approved the same head.
+   In doubt, the PR goes to the maintainer. Otherwise the agent reports and stops, and it is
+   woken to queue only after the maintainer has approved the same head.
+6. **Working rules in every brief.** A brief carries the rules that AGENTS.md already states
+   by pointing to them: `git push origin <branch>`, the `GH_TOKEN` prefix, reading issues only
+   with `cargo xtask issue show`, and never cancelling, deleting or disabling anything in
+   Actions. It also carries this recorded practice for agent sessions in the sandbox:
+   - **No git stash.** The stash is shared by every worktree of a checkout, so one session
+     can pop another's changes.
+   - **Wait in the foreground.** An agent that waits for CI, the reviewer or a merge does so
+     with a blocking command, in the same turn. It does not use ScheduleWakeup, and it runs its
+     subagents in the foreground. A session that ends its turn while waiting is never woken,
+     and a background subagent dies with its turn. An agent never waits or polls for a
+     human: it reports and stops.
+   - **Files through the editor, not heredocs.** Files are written with the Write or Edit
+     tools, and commit messages and PR bodies are passed from files (`-F`, `--body-file`). A
+     heredoc that ended early once ran runbook text as commands (#69).
+   - **No tight API loops.** All agents share the bot's GitHub rate limits. A pagination loop
+     stops when its cursor stops changing.
 
 ## Enforcement
 
-- **Points 1 to 4:** review only. The skill lives under `.claude/`, which is code-owned, so
-  the maintainer approves every change to it. Nothing checks a brief mechanically.
+- **Points 1 to 4 and 6:** review only. The skill lives under `.claude/`, which is code-owned,
+  so the maintainer approves every change to it. Nothing checks a brief mechanically. The
+  sandbox (ADR-0032) and the auto-mode permission checks refuse some of point 6's failures,
+  not all.
 - **Point 5:** `main`'s ruleset still decides what can merge, whoever queues: the required
   checks, the approval of the last push, the code owner's review of protected paths, and the
   `ratchet`'s class for rule paths. Queueing adds no way past them. That an agent queues only
-  what point 5 allows is review only.
+  what point 5 allows, and sends a PR to the maintainer when in doubt, is review only.
 
 ## Consequences
 
@@ -69,17 +91,17 @@ policy. Each part came from a cost that the supervisor saw:
   an ADR, or here.
 - Agents queue the PRs that need no human, so the maintainer is asked only for the PRs that
   AGENTS.md sends to them.
-- **Known gap:** an agent could queue a PR that loosens a safeguard outside the protected and
-  rule paths, if `nami-reviewer[bot]` missed the loosening. The same gap exists without this
-  ADR, since that approval alone lets such a PR merge. It closes only with checks for
-  loosenings outside the rule paths, such as the planned determinism hash for output bits.
+- Whether a change could loosen a safeguard is judged first by the agent and
+  `nami-reviewer[bot]`, as it already was for every PR that reaches the queue without the
+  maintainer. Point 5 sends every doubtful case to the maintainer.
 
 ## Alternatives considered
 
-- **Put these rules in AGENTS.md.** Every agent would read them, but they apply only when the
-  supervisor briefs one. AGENTS.md stays for rules every session needs.
-- **Remove them from the brief.** Agents would loop on findings and idle on approvals, which
-  are the costs listed under Context.
+- **Put these rules in AGENTS.md.** Every agent would read them, but points 2 to 5 apply only
+  when the supervisor briefs one. AGENTS.md stays for rules every session needs. Point 6 could
+  move there later if sessions outside the supervisor's briefs keep breaking the same way.
+- **Remove them from the brief.** Agents would loop on findings, idle on approvals, and repeat
+  the sandbox failures, which are the costs listed under Context.
 - **Leave them unrecorded.** The CI review blocks that: the agents' workflow is policy
   (ADR-20261129-0742).
 
@@ -89,3 +111,5 @@ policy. Each part came from a cost that the supervisor saw:
 - #138's six CI review rounds, #147's five, and #141 parked as a draft (2026-11-30).
 - Agents queuing their own bot-approved PRs, such as #148, which merged without a maintainer
   step.
+- Reviewer sessions that ended their turn while their subagents ran, and posted nothing
+  (2026-11-28); a runaway GraphQL query that used up the shared rate limit (2026-12-01).
