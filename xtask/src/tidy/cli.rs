@@ -65,6 +65,18 @@ pub fn tidy_file(file: &str) -> ExitCode {
     }
 }
 
+/// The message of `cargo xtask rules --write`, which writes nothing.
+pub const RULES_WRITE_REFUSAL: &str = "rules: the rules document is no longer written to a file, \
+     because a committed copy made every two open rule pull requests invalidate each other in \
+     the merge queue; `cargo xtask rules` prints it (ADR-20261201-1517)";
+
+/// Refuses `cargo xtask rules --write`, which wrote the document until ADR-20261201-1517.
+pub fn refuse_rules_write() -> ExitCode {
+    assert!(RULES_WRITE_REFUSAL.contains("`cargo xtask rules`"), "the message names the command");
+    eprintln!("{RULES_WRITE_REFUSAL}");
+    ExitCode::FAILURE
+}
+
 /// Prints the rules document as the registry generates it for the workspace at `root`. It is
 /// not committed (ADR-20261201-1517).
 pub fn rules(root: &Path) -> ExitCode {
@@ -146,8 +158,8 @@ mod tests {
         assert!(!is(ExitCode::SUCCESS, ExitCode::FAILURE), "the comparison tells them apart");
     }
 
-    // Goal: `rules` prints without touching the tree, and a tree without a style guide is a
-    // failure.
+    // Goal: `rules` prints without touching the tree, `rules --write` is refused, and a tree
+    // without a style guide is a failure.
     #[test]
     fn rules_prints_the_document() {
         let scratch = Scratch::new("cli-rules");
@@ -156,6 +168,8 @@ mod tests {
         assert!(is(rules(scratch.root()), ExitCode::SUCCESS));
         let document = scratch.root().join(rules_doc::RULES_DOC);
         assert!(!document.exists(), "printing writes nothing");
+        assert!(is(super::refuse_rules_write(), ExitCode::FAILURE), "`--write` is refused");
+        assert!(!document.exists(), "and writes nothing");
         let workspace = crate::workspace_root();
         assert!(is(rules(&workspace), ExitCode::SUCCESS), "this workspace has a style guide");
     }

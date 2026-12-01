@@ -1,4 +1,4 @@
-//! `cargo xtask adr`: ADR IDs, new ADRs and the generated indexes (ADR-20261128-1856,
+//! `cargo xtask adr`: ADR IDs, new ADRs and the printed indexes (ADR-20261128-1856,
 //! ADR-20261129-0742).
 //!
 //! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
@@ -30,7 +30,7 @@ const MINUTES_MAX: u32 = 1000;
 
 /// The name of each directory's `README.md`, which is written by hand and holds no index
 /// (ADR-20261201-1517).
-pub const INDEX_NAME: &str = "README.md";
+pub const README_NAME: &str = "README.md";
 
 /// The two kinds of ADR (ADR-20261129-0742), each in its own directory of [`ADR_DIRECTORIES`]
 /// with its own index. They share one ID space.
@@ -65,8 +65,8 @@ impl Kind {
 
     /// The kind's `README.md`, relative to the root: prose by hand, never the index.
     #[must_use]
-    pub fn index(self) -> PathBuf {
-        Path::new(self.directory()).join(INDEX_NAME)
+    pub fn readme(self) -> PathBuf {
+        Path::new(self.directory()).join(README_NAME)
     }
 
     /// The kind as `adr new` takes it: `--policy` or `--technical`.
@@ -137,8 +137,8 @@ fn now() -> Result<Stamp, String> {
 }
 
 /// Writes a new ADR named `slug` in the tree at `root`, with the ID `now`, or the first later
-/// minute that no ADR of either kind has, in the directory of `kind`, and regenerates the
-/// indexes. Returns the new file, relative to `root`.
+/// minute that no ADR of either kind has, in the directory of `kind`. Nothing else is written.
+/// Returns the new file, relative to `root`.
 ///
 /// # Errors
 ///
@@ -165,7 +165,8 @@ pub fn new_adr(root: &Path, kind: Kind, slug: &str, now: Stamp) -> Result<PathBu
     let write = |error: io::Error| format!("cannot write {}: {error}", relative.display());
     fs::create_dir_all(root.join(kind.directory())).map_err(write)?;
     fs::write(root.join(&relative), template(id, stamp, slug)).map_err(write)?;
-    assert!(root.join(&relative).is_file(), "the new ADR is written");
+    assert!(relative.starts_with(kind.directory()), "the ADR is in its kind's directory");
+    assert!(relative.extension().is_some_and(|extension| extension == "md"), "a Markdown file");
     Ok(relative)
 }
 
@@ -201,8 +202,9 @@ fn print_index(root: &Path) -> Result<String, String> {
     let entries = index::entries(root).map_err(|error| format!("cannot read the ADRs: {error}"))?;
     let kinds = index::present_kinds(root);
     let printed: Vec<String> = kinds.iter().map(|kind| index::render(&entries, *kind)).collect();
-    assert!(!printed.is_empty(), "the policy index is always printed");
-    Ok(printed.join("\n"))
+    let text = printed.join("\n");
+    assert!(text.starts_with("# Architecture decision records: policy\n"), "policy comes first");
+    Ok(text)
 }
 
 /// The workspace rules about ADRs, none of which compares the tree with this binary:
@@ -248,9 +250,9 @@ mod tests {
         assert!(!text.contains("Status:"), "an ADR on main is in force: {text}");
         let second = new_adr(scratch.root(), Kind::Technical, "second", stamp(18, 56)).unwrap();
         assert_eq!(second.to_string_lossy(), "docs/decisions/20261128-1857-second.md");
-        let readme = fs::read_to_string(scratch.root().join(Kind::Policy.index())).unwrap();
+        let readme = fs::read_to_string(scratch.root().join(Kind::Policy.readme())).unwrap();
         assert_eq!(readme, "", "the README.md is left as it was");
-        assert!(!scratch.root().join(Kind::Technical.index()).exists(), "and none is made");
+        assert!(!scratch.root().join(Kind::Technical.readme()).exists(), "and none is made");
         let printed = super::print_index(scratch.root()).unwrap();
         let (policy, technical) = printed.split_once("\n\n# ").expect("two indexes");
         assert!(policy.contains("| [20261128-1856](20261128-1856-first-rule.md) |"), "{policy}");
@@ -265,6 +267,18 @@ mod tests {
         assert_eq!(check(scratch.root()).unwrap().len(), 1, "only the second is unedited");
         let error = new_adr(scratch.root(), Kind::Policy, "Bad_Slug", stamp(19, 3)).unwrap_err();
         assert!(error.contains("is no slug"), "{error}");
+    }
+
+    // Goal: `adr index --write` is refused and writes nothing; `adr index` prints.
+    #[test]
+    fn the_index_is_printed_not_written() {
+        let root = crate::workspace_root();
+        let readme = fs::read_to_string(root.join(Kind::Policy.readme())).unwrap();
+        let code = |arguments: &[&str]| format!("{:?}", super::run(arguments));
+        let failure = format!("{:?}", std::process::ExitCode::FAILURE);
+        assert_eq!(code(&["index", "--write"]), failure, "`--write` is refused");
+        assert_eq!(fs::read_to_string(root.join(Kind::Policy.readme())).unwrap(), readme);
+        assert_ne!(code(&["index"]), failure, "printing succeeds");
     }
 
     // Goal: the template has the six sections and the header that the per-file ADR rules ask

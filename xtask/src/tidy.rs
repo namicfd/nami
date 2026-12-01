@@ -311,7 +311,7 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
     violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
     violations.extend(crate::task::plan::check(root)?);
     violations.extend(crate::adr::check(root)?);
-    violations.extend(rules_doc::check(root));
+    violations.extend(rules_doc::check(root)?);
     if !is_foreign {
         violations.extend(rules_doc::check_planned_tasks(root)?);
     }

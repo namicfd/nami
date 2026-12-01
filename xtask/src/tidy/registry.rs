@@ -81,8 +81,9 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "`docs/design/README.md` and `docs/decisions/README.md` hold no table: the ADR \
                   index is not committed, and `cargo xtask adr index` prints it.",
-        detail: "Reports the first line of each that starts with a pipe, indented or not. A \
-                 list of ADRs written as anything but a table is not seen.",
+        detail: "Reports the first line of each that starts with a pipe, indented or not, or \
+                 that is a delimiter row, as a table without outer pipes has. A list of ADRs \
+                 written as anything but a table is not seen.",
         reference: "ADR-20261201-1517",
     },
     Rule {

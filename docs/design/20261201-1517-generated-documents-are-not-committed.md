@@ -2,8 +2,9 @@
 
 - Date: 2026-12-01
 - Deciders: maintainer
-- Amends: ADR-0018 (point 6: `docs/RULES.md`), ADR-20261128-1856 (point 6 and the index rules
-  of its Enforcement), ADR-20261129-0742 (point 6: each directory's generated index)
+- Amends: ADR-0000 (Enforcement: the check that every ADR is listed in the index), ADR-0018
+  (point 6: `docs/RULES.md`), ADR-20261128-1856 (point 6 and the index rules of its
+  Enforcement), ADR-20261129-0742 (point 6: each directory's generated index)
 - Summary: The ADR index and the rules document are printed on demand by `cargo xtask adr index`
   and `cargo xtask rules`, never committed. Tidy's `rules-doc` fails when anything exists at
   `docs/RULES.md`, and `adr-index-doc` when the `README.md` of an ADR directory holds a table.
@@ -41,9 +42,10 @@ running more agents in parallel (#162).
    prints the same document. `--write` is gone. The documents that pointed at the file point at
    the command.
 3. **Tidy keeps them out of the tree.** `rules-doc` fails when anything exists at
-   `docs/RULES.md`. `adr-index-doc` fails when the `README.md` of an ADR directory holds a line
-   that starts with a pipe, a table. Neither compares the tree with this binary's registry any
-   more, so a foreign gate runs both; the rules it skips are `doc-tag` and `planned-task`.
+   `docs/RULES.md`. `adr-index-doc` fails when the `README.md` of an ADR directory holds a
+   table: a line that starts with a pipe, or a delimiter row. Neither compares the tree with
+   this binary's registry any more, so a foreign gate runs both; the rules it skips are
+   `doc-tag` and `planned-task`.
 4. **`adr-index` is retired**, with its two fixtures: the printed index lists every ADR file by
    construction, so there is no index for an ADR to be missing from.
 
@@ -54,8 +56,8 @@ they are.
 
 - Points 1 and 2: `xtask/src/adr.rs` and `xtask/src/tidy/cli.rs` print and write nothing;
   `cargo xtask adr index --write` and `cargo xtask rules --write` fail with a message that names
-  this ADR. Tests: `new_adrs_take_a_free_minute`, `rules_prints_the_document`,
-  `the_repository_document_renders`.
+  this ADR. Tests: `new_adrs_take_a_free_minute`, `the_index_is_printed_not_written`,
+  `rules_prints_the_document` and `the_repository_document_renders`.
 - Point 3: the tidy rules `rules-doc` and `adr-index-doc`, run by `just check` and in `gate`.
   Tests: `committed_documents_are_reported`, `a_committed_index_is_reported`,
   `foreign_gate_runs_the_other_rules_with_the_policy_budget` and the broken workspace of
@@ -86,7 +88,10 @@ they are.
   longer serialises the tasks that change rules.
 - **Merging this change.** The `ratchet` reports the retired `adr-index` as a removed rule, and
   its firing fixture as a case that no longer fires. ADR-0022 lets no approval settle that: a
-  removal approved with an ADR merges through the ruleset's admin bypass.
+  removal approved with an ADR merges through the ruleset's admin bypass. The `base gate` job,
+  `main`'s tidy on this tree, is red too: `main`'s `adr-index` finds no ADR listed in the
+  hand-written `README.md`. That is the retirement seen from the old rule, not a rule that this
+  change loosened in order to pass.
 
 ## Alternatives considered
 

@@ -44,22 +44,23 @@ pub fn render(root: &Path) -> io::Result<String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// The rule `rules-doc`: the tree holds nothing at [`RULES_DOC`], file or directory.
-#[must_use]
-pub fn check(root: &Path) -> Vec<Violation> {
+/// The rule `rules-doc`: the tree holds nothing at [`RULES_DOC`]: no file, directory or link.
+///
+/// # Errors
+///
+/// When the path cannot be inspected for another reason than its absence.
+pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let path = Path::new(RULES_DOC);
-    let exists = root.join(path).symlink_metadata().is_ok();
-    let violations: Vec<Violation> = if exists {
-        let message = format!(
-            "{RULES_DOC} is not committed: delete it, and run `{PRINT_COMMAND}` to read the rules \
-             (ADR-20261201-1517)"
-        );
-        vec![Violation::new(path, 0, "rules-doc", message)]
-    } else {
-        Vec::new()
-    };
-    assert!(violations.len() <= 1, "one violation at most");
-    violations
+    if let Err(error) = root.join(path).symlink_metadata() {
+        return if error.kind() == io::ErrorKind::NotFound { Ok(Vec::new()) } else { Err(error) };
+    }
+    let message = format!(
+        "{RULES_DOC} is not committed: delete it, and run `{PRINT_COMMAND}` to read the rules \
+         (ADR-20261201-1517)"
+    );
+    let violation = Violation::new(path, 0, "rules-doc", message);
+    assert!(violation.path == path && violation.line == 0, "a whole-file violation of the path");
+    Ok(vec![violation])
 }
 
 /// The rule `planned-task`: every planned mechanism has a task with the same id in some
@@ -322,19 +323,22 @@ mod tests {
 
     // Goal: a tree without the document passes; a committed copy fails, even one that is
     // current, and so does a directory in its place. The message names the command that prints
-    // the document.
+    // the document. A path that cannot be inspected is an error, not a pass.
     #[test]
     fn committed_documents_are_reported() {
         let scratch = tree("rules-doc-committed");
-        assert_eq!(check(scratch.root()), Vec::new(), "nothing is committed");
+        assert_eq!(check(scratch.root()).unwrap(), Vec::new(), "nothing is committed");
         scratch.write(RULES_DOC, &render(scratch.root()).unwrap());
-        let committed = check(scratch.root());
+        let committed = check(scratch.root()).unwrap();
         assert_eq!(rules(&committed), [("rules-doc", 0)], "even a current copy");
         assert!(committed[0].message.contains("run `cargo xtask rules`"), "names the command");
         std::fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
-        assert_eq!(check(scratch.root()), Vec::new(), "deleting it is the fix");
+        assert_eq!(check(scratch.root()).unwrap(), Vec::new(), "deleting it is the fix");
         std::fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
-        assert_eq!(rules(&check(scratch.root())), [("rules-doc", 0)], "a directory too");
+        assert_eq!(rules(&check(scratch.root()).unwrap()), [("rules-doc", 0)], "a directory too");
+        let other = Scratch::new("rules-doc-unreadable");
+        other.write("docs", "a file where the directory belongs\n");
+        assert!(check(other.root()).is_err(), "an error other than absence is reported");
     }
 
     // Goal: every planned mechanism needs a task with its id in an active plan; one violation
@@ -368,7 +372,7 @@ mod tests {
         for lint in crate::tidy::lints::declared(&root).unwrap() {
             assert!(text.contains(&format!("| `{}` |", lint.name)), "lint `{}`", lint.name);
         }
-        assert_eq!(check(&root), Vec::new(), "the repository commits no copy");
+        assert_eq!(check(&root).unwrap(), Vec::new(), "the repository commits no copy");
     }
 
     // Goal: table cells escape the column separator, and lists are comma-separated code.

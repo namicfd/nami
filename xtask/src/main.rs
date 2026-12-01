@@ -13,14 +13,7 @@ fn main() -> ExitCode {
         ["tidy", "--root", root] => xtask::tidy::cli::tidy(root, None),
         ["tidy", "--root", root, "--policy", policy] => xtask::tidy::cli::tidy(root, Some(policy)),
         ["rules"] => xtask::tidy::cli::rules(&xtask::workspace_root()),
-        ["rules", "--write"] => {
-            eprintln!(
-                "rules: the rules document is no longer written to a file, because a committed \
-                 copy made every two open rule pull requests invalidate each other in the merge \
-                 queue; `cargo xtask rules` prints it (ADR-20261201-1517)"
-            );
-            ExitCode::FAILURE
-        }
+        ["rules", "--write"] => xtask::tidy::cli::refuse_rules_write(),
         ["adr", rest @ ..] => xtask::adr::run(rest),
         ["ratchet", options @ ..] => xtask::ratchet::cli::run(options),
         ["doctor"] => xtask::doctor::run(),

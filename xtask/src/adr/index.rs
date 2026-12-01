@@ -253,12 +253,12 @@ pub fn present_kinds(root: &Path) -> Vec<Kind> {
 pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
     for kind in Kind::ALL {
-        let path = kind.index();
+        let path = kind.readme();
         let text = match fs::read_to_string(root.join(&path)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
             read => read?,
         };
-        let Some(row) = text.lines().position(|line| line.trim_start().starts_with('|')) else {
+        let Some(row) = text.lines().position(is_table_line) else {
             continue;
         };
         let line = u32::try_from(row + 1).expect("documents have < 2^32 lines");
@@ -269,8 +269,23 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
         );
         violations.push(Violation::new(&path, line, "adr-index-doc", message));
     }
-    assert!(violations.len() <= Kind::ALL.len(), "one violation per index at most");
+    let is_readme =
+        |violation: &Violation| Kind::ALL.iter().any(|kind| violation.path == kind.readme());
+    assert!(
+        violations.iter().all(|violation| is_readme(violation) && violation.line >= 1),
+        "a line of a README.md"
+    );
     Ok(violations)
+}
+
+/// True for a line of a Markdown table: one that starts with a pipe, indented or not, or a
+/// delimiter row, which a table without outer pipes has too, such as `--- | :---`.
+fn is_table_line(line: &str) -> bool {
+    let line = line.trim();
+    let is_delimiter = line.contains('|')
+        && line.contains('-')
+        && line.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
+    line.starts_with('|') || is_delimiter
 }
 
 /// The rule `adr-summary`: every ADR has a `- Summary:` line, which is its row's last column.
@@ -411,9 +426,10 @@ mod tests {
         assert!(!technical.contains("| [0001]"), "{technical}");
     }
 
-    // Goal: a `README.md` of an ADR directory that holds a table, even an indented one, fails
-    // at the table's first line, with the command that prints the index; prose passes, and so
-    // does a missing `README.md`. One that cannot be read is an error.
+    // Goal: a `README.md` of an ADR directory that holds a table, even an indented one or one
+    // without outer pipes, fails at the table's first line it sees, with the command that
+    // prints the index; prose passes, and so does a missing `README.md`. One that cannot be
+    // read is an error.
     #[test]
     fn a_committed_index_is_reported() {
         let scratch = crate::tidy::scratch::Scratch::new("adr-index-doc");
@@ -428,6 +444,11 @@ mod tests {
             .collect();
         assert_eq!(found, [("docs/decisions/README.md".to_owned(), 3, "adr-index-doc")]);
         assert!(violations[0].message.contains("`cargo xtask adr index`"), "names the command");
+        let pipeless = "# Policy\n\nADR | Title\n--- | :---\n0001 | A rule\n- a list - item\n";
+        scratch.write("docs/design/README.md", pipeless);
+        let lines: Vec<u32> =
+            super::check(scratch.root()).unwrap().iter().map(|violation| violation.line).collect();
+        assert_eq!(lines, [4, 3], "a table without outer pipes, by its delimiter row");
         std::fs::remove_file(scratch.root().join("docs/design/README.md")).unwrap();
         std::fs::create_dir(scratch.root().join("docs/design/README.md")).unwrap();
         assert!(super::check(scratch.root()).is_err(), "an unreadable README.md is an error");
