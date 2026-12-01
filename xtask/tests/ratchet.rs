@@ -398,6 +398,21 @@ impl Case {
         self.place.path("head")
     }
 
+    /// Makes `relative` in the head a symbolic link to a file outside the head tree, which
+    /// the case creates beside it. A host file such as `/etc/hostname` would not do: macOS has
+    /// none, and a dangling link breaks the lint library's read before the ratchet judges the
+    /// link (#205).
+    fn link_outside(&self, relative: &str) {
+        let target = self.place.path("outside.txt");
+        fs::write(&target, "a file outside the head tree\n").expect("writable");
+        let link = self.head().join(relative);
+        std::os::unix::fs::symlink(&target, &link).expect("the head can hold a link");
+        assert!(fs::symlink_metadata(&link).expect("the link exists").is_symlink(), "a link");
+        assert!(!target.starts_with(self.head()), "the target is outside the head tree");
+        let through = fs::read(&link).expect("the link resolves");
+        assert_eq!(through, fs::read(&target).expect("readable"), "the link reads the target");
+    }
+
     /// The tools: a head xtask that drops `drop` from the output of `only` and adds a report
     /// to files containing `add`, the fake cargo, and `reviews` as GitHub, with the reviewer
     /// app set up.
@@ -1075,7 +1090,7 @@ fn the_judge_reads_the_head_that_was_observed() {
     );
     let error = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
     assert!(error.contains("another head tree"), "{error}");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let linked = check(&case.base(), &case.head(), &tools).unwrap_err();
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
@@ -1087,7 +1102,7 @@ fn the_judge_reads_the_head_that_was_observed() {
 #[test]
 fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let settle = |reviews: &FakeReviews| {
         let tools = case.tools(NOTHING, "any", NOTHING, reviews);
         settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools))
@@ -1373,7 +1388,7 @@ fn a_symlinked_head_keeps_its_findings() {
     let registry = real("xtask/src/tidy/registry.rs");
     let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
     let tools = case.tools(NOTHING, "any", NOTHING, &changes);
