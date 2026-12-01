@@ -14,6 +14,11 @@
 //!   This catches a head whose wrapper or workspace no longer lints a crate. A case is planted
 //!   where cargo compiles it as the UI test does: as an example, or as a benchmark if it is a
 //!   test harness (#167).
+//! - **head cases:** the head's library, run through this harness on the head's own cases,
+//!   must reproduce the head's `.stderr` files, as the base's must on the base's. Otherwise a
+//!   new or changed case that the UI test and this harness compile differently would merge,
+//!   and the base check above would stop every later PR below `lints/` (#187). A mismatch is a
+//!   finding on the PR that brings it.
 //!
 //! The head's library and xtask run in one job ([`observe`], under a random package name); the
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
@@ -45,9 +50,18 @@ const EXAMPLES: &str = "examples";
 /// linted. Not `tests/`, because the lints treat a whole integration test as test code (#167).
 const BENCHES: &str = "benches";
 
-/// The edition the UI cases are compiled with: the lint library's, which `dylint_testing`
-/// passes on to its UI tests.
+/// The edition the UI cases are compiled with: nami's, which the lint library's UI test passes
+/// as `--edition=2024` in `lints/src/lib.rs`. `dylint_testing` passes no edition of its own for
+/// a directory of cases, which rustc then compiles as edition 2015 (#185). The head-cases check
+/// finds a head whose UI test and this harness disagree on a case (#187).
 const UI_EDITION: &str = "2024";
+
+/// The package name of the head's own cases. They are the head's, so a random name hides
+/// nothing from it.
+const HEAD_CASES_PACKAGE: &str = "nami-ratchet-ui-head";
+
+/// The mode of the run of the head's library on the head's own cases.
+const HEAD_CASES: &str = "head-cases";
 
 /// Lines of a failing tool's output that a finding quotes.
 const QUOTED_LINES: usize = 12;
@@ -97,17 +111,18 @@ pub struct Located {
     pub column: u32,
 }
 
-/// Every UI case of the base, sorted by name.
+/// Every UI case of the tree at `root`, sorted by name; `side` names the tree in errors.
 ///
 /// # Errors
 ///
 /// Returns what is wrong if a case cannot be read, has a name that is not a target name, or
 /// passes a compiler flag that the ratchet cannot reproduce.
-pub fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
-    let directory = base.join(UI_DIRECTORY);
+pub fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let directory = root.join(UI_DIRECTORY);
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
-        .map_err(|error| format!("cannot read the base's {UI_DIRECTORY}: {error}"))?;
+        .map_err(|error| format!("cannot read the {side}'s {UI_DIRECTORY}: {error}"))?;
     for entry in entries {
         let entry = entry.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
@@ -118,12 +133,12 @@ pub fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
         let is_target_name =
             stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if stem.is_empty() || !is_target_name {
-            return Err(format!("the base's {UI_DIRECTORY}/{stem}.rs is not a target name"));
+            return Err(format!("the {side}'s {UI_DIRECTORY}/{stem}.rs is not a target name"));
         }
         let text = fs::read_to_string(directory.join(format!("{stem}.rs")))
             .map_err(|error| format!("cannot read {UI_DIRECTORY}/{stem}.rs: {error}"))?;
         let expected = format!("{UI_DIRECTORY}/{stem}.stderr");
-        let stderr = super::source::read_optional(base, &expected)?.unwrap_or_default();
+        let stderr = super::source::read_optional(root, &expected)?.unwrap_or_default();
         let is_test = is_test_case(&text).map_err(|flags| {
             format!(
                 "{UI_DIRECTORY}/{stem}.rs passes `{flags}`; the ratchet knows only `{TEST_FLAG}`"
@@ -279,11 +294,12 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
     Some((path.to_owned(), line.parse().ok()?, column.parse().ok()?))
 }
 
-/// The phases of `observe` for [`Step::LintLibrary`] and [`Step::LintCases`]: runs the head's
-/// lint library on the base's UI cases, and the head's `cargo xtask dylint` on each case
-/// planted in a crate drawn from the head tree, into `observed`. Runs head code;
-/// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
-/// runs gathered, are kept (review of #57, round 14).
+/// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
+/// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
+/// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
+/// the head tree, into `observed`. Runs head code; judges nothing. What fails is recorded as
+/// its phase's failure, and the other phases, and the runs gathered, are kept (review of #57,
+/// round 14).
 pub fn observe(
     base: &Path,
     head: &Path,
@@ -292,7 +308,8 @@ pub fn observe(
     tools: &Tools<'_>,
     observed: &mut Observations,
 ) {
-    let cases = match cases(base) {
+    observe_head_cases(head, tools, observed);
+    let cases = match cases(base, "base") {
         Ok(cases) => cases,
         Err(reason) => {
             observed.fail(Step::LintLibrary, &reason);
@@ -331,6 +348,36 @@ pub fn observe(
             Ok(run) => observed.runs.push(run),
             Err(reason) => observed.fail(Step::LintCases, reason),
         }
+    }
+}
+
+/// The phase of `observe` for [`Step::LintHeadCases`]: runs the head's lint library on the
+/// head's own UI cases, as the judge's [`HEAD_CASES`] run. A head without cases records
+/// nothing; the judge reads the cases again and expects no run then.
+fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observations) {
+    let package = tools.work.join("ui-head-cases");
+    let ran = cases(head, "head").and_then(|cases| {
+        if cases.is_empty() {
+            return Ok(None);
+        }
+        write_package(&package, HEAD_CASES_PACKAGE, &cases)
+            .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
+        // The head's library on the base's cases builds in the same target directory, so the
+        // library is built once.
+        run_library(tools, head, "head", &package).map(Some)
+    });
+    match super::observing(tools, Step::LintHeadCases, ran) {
+        Ok(None) => {}
+        Ok(Some((output, other))) => observed.runs.push(Run {
+            subject: UI_DIRECTORY.to_owned(),
+            placement: String::new(),
+            mode: HEAD_CASES.to_owned(),
+            exit: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: other,
+            files: BTreeMap::new(),
+        }),
+        Err(reason) => observed.fail(Step::LintHeadCases, reason),
     }
 }
 
@@ -430,13 +477,14 @@ struct Setup {
 /// Why the lint steps skip when the lint corpus could not be read.
 const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus step says why";
 
-/// Judges the recorded lint runs in three steps: [`Step::LintCorpus`] reads the base's cases and
+/// Judges the recorded lint runs in four steps: [`Step::LintCorpus`] reads the base's cases and
 /// runs the base's library here on them, which gives what must be reported; then
-/// [`Step::LintLibrary`] judges the head's library on them, and [`Step::LintCases`] the head's
-/// `xtask dylint` on each placed case. Each records its findings as it finds them, and a broken
-/// library run leaves the placed cases to be judged (review of #57, round 13). `changed` is
-/// false when nothing below `lints/` changed, which skips them; without `observations` of
-/// these trees, they find nothing.
+/// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
+/// `xtask dylint` on each placed case, and [`Step::LintHeadCases`] the head's library on the
+/// head's own cases. Each records its findings as it finds them, and a broken library run
+/// leaves the placed cases to be judged (review of #57, round 13). `changed` is false when
+/// nothing below `lints/` changed, which skips them; without `observations` of these trees,
+/// they find nothing.
 pub fn judge(
     base: &Path,
     head: &Path,
@@ -452,6 +500,7 @@ pub fn judge(
     }
     library_step(observations, setup.as_ref(), tools, verdict);
     cases_step(observations, setup.as_ref(), tools, verdict);
+    head_cases_step(head, observations, tools, changed, verdict);
     assert!(setup.is_none() || changed, "the lint corpus is read only when lints changed");
 }
 
@@ -475,7 +524,7 @@ fn corpus_step(
         return verdict.skip(Step::LintCorpus, super::NO_OBSERVATIONS);
     };
     verdict.reach(Step::LintCorpus, tools);
-    let cases = match verdict.inject(Step::LintCorpus, tools, cases(base)) {
+    let cases = match verdict.inject(Step::LintCorpus, tools, cases(base, "base")) {
         Ok(cases) if cases.is_empty() => {
             let reason = format!("the base has no UI cases in {UI_DIRECTORY}");
             return verdict.fail(Step::LintCorpus, reason);
@@ -565,6 +614,70 @@ fn cases_step(
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
             Err(problem) => verdict.fail(Step::LintCases, problem),
         }
+    }
+}
+
+/// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
+/// own cases, reproduces the head's `.stderr` files, as the base's must on the base's
+/// ([`base_expectations`]). Each place where it does not is a finding: the UI test and the
+/// ratchet compile that case differently, and once it merged, the base check would give every
+/// PR below `lints/` no verdict (#187). The head's cases and lint declarations are read as data.
+fn head_cases_step(
+    head: &Path,
+    observations: Option<&Observations>,
+    tools: &Tools<'_>,
+    changed: bool,
+    verdict: &mut Verdict,
+) {
+    verdict.enter(Step::LintHeadCases);
+    if !changed {
+        return verdict.skip(Step::LintHeadCases, "nothing below `lints/` changed");
+    }
+    let Some(observations) = observations else {
+        return verdict.skip(Step::LintHeadCases, super::NO_OBSERVATIONS);
+    };
+    verdict.reach(Step::LintHeadCases, tools);
+    for reason in observations.failures_of(Step::LintHeadCases) {
+        verdict.fail(Step::LintHeadCases, format!("observing failed: {reason}"));
+    }
+    let cases = match cases(head, "head") {
+        Ok(cases) if cases.is_empty() => return,
+        Ok(cases) => cases,
+        Err(reason) => {
+            let message = format!("{reason}; the ratchet cannot compile the head's cases");
+            return verdict.record(Finding::new(UI_DIRECTORY, Check::LintCorpus, message));
+        }
+    };
+    let run = observations.runs_of(UI_DIRECTORY, HEAD_CASES).next();
+    let missing = "the observations hold no run of the head's lint library on the head's cases";
+    let library = match verdict.inject(Step::LintHeadCases, tools, run.ok_or(missing)) {
+        Ok(library) => library,
+        Err(reason) => return verdict.fail(Step::LintHeadCases, reason),
+    };
+    let all = parse_json(&library.stdout);
+    let errors = all.iter().filter(|diagnostic| diagnostic.level == "error").count();
+    let what = "the head's lint library on the head's cases";
+    if let Err(reason) = exits_agree(what, library.exit, errors) {
+        return verdict.fail(Step::LintHeadCases, reason);
+    }
+    let names: BTreeSet<String> = match crate::tidy::lints::declared(head) {
+        Ok(declared) => declared.into_iter().map(|lint| lint.name).collect(),
+        Err(error) => {
+            let reason = format!("cannot read the head's lint declarations: {error}");
+            return verdict.fail(Step::LintHeadCases, reason);
+        }
+    };
+    let lints: Vec<Diagnostic> =
+        all.iter().filter(|diagnostic| names.contains(&diagnostic.lint)).cloned().collect();
+    verdict.ran(Check::LintCorpus);
+    for (place, problem) in mismatches(&cases, &all, &lints, "head") {
+        let message = format!(
+            "{problem}: the lint library's UI test and the ratchet, which compiles the cases \
+             in edition {UI_EDITION}, disagree on this case, and once it merges every PR below \
+             `lints/` would get no verdict (#187); make the case compile alike in both, or the \
+             UI test's flags in `lints/src/lib.rs` match the ratchet's"
+        );
+        verdict.record(Finding::new(&place, Check::LintCorpus, message));
     }
 }
 
@@ -710,13 +823,31 @@ fn run_library(
 }
 
 /// Checks that the base's library, run through this harness, gives what the base's `.stderr`
-/// files say: each located error there is a diagnostic here, and each lint diagnostic here
-/// is located there. Otherwise the harness and the UI test disagree, and nothing can be judged.
+/// files say ([`mismatches`]). Otherwise the harness and the UI test disagree, and nothing can
+/// be judged: the first mismatch is the error.
 fn reproduces_expectations(
     cases: &[UiCase],
     all: &[Diagnostic],
     lints: &[Diagnostic],
 ) -> Result<(), String> {
+    match mismatches(cases, all, lints, "base").into_iter().next() {
+        Some((_, problem)) => Err(problem),
+        None => Ok(()),
+    }
+}
+
+/// Where the `side`'s library, run through this harness, disagrees with the `side`'s `.stderr`
+/// files, as each place and what is wrong there, case by case: each located error there that
+/// is not a diagnostic here, then each lint diagnostic here that is not located there. `all` is
+/// every diagnostic of the run, and `lints` those of the `side`'s own lints.
+fn mismatches(
+    cases: &[UiCase],
+    all: &[Diagnostic],
+    lints: &[Diagnostic],
+    side: &str,
+) -> Vec<(String, String)> {
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let mut found = Vec::new();
     for case in cases {
         let file = format!("{}.rs", case.stem);
         let written: BTreeSet<(String, u32, u32)> = parse_located(&case.stderr)
@@ -728,27 +859,31 @@ fn reproduces_expectations(
             .filter(|diagnostic| diagnostic.file == file)
             .map(|diagnostic| (diagnostic.level.clone(), diagnostic.line, diagnostic.column))
             .collect();
-        let unreproduced =
-            written.iter().find(|entry| entry.0 == "error" && !compiled.contains(*entry));
-        let unwritten =
-            lints.iter().filter(|diagnostic| diagnostic.file == file).find(|diagnostic| {
-                !written.contains(&(diagnostic.level.clone(), diagnostic.line, diagnostic.column))
-            });
-        if let Some((_, line, column)) = unreproduced {
-            return Err(format!(
-                "the base's library does not report {UI_DIRECTORY}/{file}:{line}:{column}, \
-                 which the base's .stderr expects"
-            ));
+        for (_, line, column) in
+            written.iter().filter(|entry| entry.0 == "error" && !compiled.contains(*entry))
+        {
+            let place = format!("{UI_DIRECTORY}/{file}:{line}:{column}");
+            let problem = format!(
+                "the {side}'s library does not report {place}, which the {side}'s .stderr expects"
+            );
+            found.push((place, problem));
         }
-        if let Some(diagnostic) = unwritten {
-            return Err(format!(
-                "the base's library reports `{}` at {UI_DIRECTORY}/{file}:{}:{}, which the \
-                 base's .stderr does not expect",
-                diagnostic.lint, diagnostic.line, diagnostic.column
-            ));
+        let unwritten = lints
+            .iter()
+            .filter(|diagnostic| diagnostic.file == file)
+            .filter(|lint| !written.contains(&(lint.level.clone(), lint.line, lint.column)));
+        for diagnostic in unwritten {
+            let place = format!("{UI_DIRECTORY}/{file}:{}:{}", diagnostic.line, diagnostic.column);
+            let problem = format!(
+                "the {side}'s library reports `{}` at {place}, which the {side}'s .stderr does \
+                 not expect",
+                diagnostic.lint
+            );
+            found.push((place, problem));
         }
     }
-    Ok(())
+    assert!(found.iter().all(|(place, _)| place.starts_with(UI_DIRECTORY)), "a case's place");
+    found
 }
 
 /// One finding for each base diagnostic that the head's library does not report.
@@ -897,7 +1032,7 @@ mod tests {
         base.write("lints/ui/main.rs", "fn main() {}\n");
         base.write("lints/ui/main.stderr", "error: x\n");
         base.write("lints/ui/sums.rs", "// compile-flags: --test\n");
-        let found = cases(base.root()).unwrap();
+        let found = cases(base.root(), "base").unwrap();
         let summary: Vec<(&str, bool, &str)> = found
             .iter()
             .map(|case| (case.stem.as_str(), case.is_test, case.stderr.as_str()))
@@ -908,7 +1043,10 @@ mod tests {
             Err("--edition 2021".to_owned())
         );
         base.write("lints/ui/Bad-Name.rs", "");
-        assert!(cases(base.root()).is_err(), "not a target name");
+        assert!(
+            cases(base.root(), "head").unwrap_err().contains("the head's"),
+            "not a target name"
+        );
     }
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
@@ -957,6 +1095,32 @@ mod tests {
         let extra = diagnostic("main.rs", 7, 1, "nami_recursion", "error");
         let unwritten = reproduces_expectations(one, &all, &[lint, extra]).expect_err("unwritten");
         assert!(unwritten.contains("reports `nami_recursion` at lints/ui/main.rs:7:1"), "{error}");
+    }
+
+    // Goal: every mismatch between a run and the `.stderr` files is listed, case by case, at
+    // its place and naming the side: the head's new case whose error the run lacks, as #147's
+    // `holder` case was in edition 2024 (#187), and a lint diagnostic that no `.stderr` holds.
+    #[test]
+    fn every_mismatch_of_the_head_s_cases_is_listed() {
+        let case = |stem: &str, stderr: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: stderr.to_owned(),
+        };
+        let cases = [
+            case("drop", "error: `holder` is recursive\n  --> $DIR/drop.rs:20:5\n"),
+            case("loops", "error: a loop\n  --> $DIR/loops.rs:3:1\n"),
+        ];
+        let unwritten = diagnostic("loops.rs", 8, 2, "nami_unbounded_for", "error");
+        let all = [diagnostic("loops.rs", 3, 1, "nami_unbounded_for", "error"), unwritten.clone()];
+        let found = super::mismatches(&cases, &all, &all, "head");
+        let places: Vec<&str> = found.iter().map(|(place, _)| place.as_str()).collect();
+        assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
+        assert!(found[0].1.contains("the head's library does not report"), "{found:?}");
+        assert!(found[1].1.contains("which the head's .stderr does not expect"), "{found:?}");
+        let reproduced = super::mismatches(&cases[1..], &all[..1], &all[..1], "head");
+        assert_eq!(reproduced, Vec::new(), "a run that reproduces the `.stderr` has none");
     }
 
     // Goal: a missing diagnostic is a finding at its place; a head that reports nothing at all
