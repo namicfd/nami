@@ -32,7 +32,7 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 - **Send follow-ups to the agent that wrote the PR,** with `mcp__paseo__send_agent_prompt`. It
   keeps its context and its worktree. Start the message with "Supervisor:".
   - When you relay a decision, quote the maintainer's words. An agent's safety checks may
-    refuse your own "go ahead" for a risky step, such as a force-push over an approved head.
+    refuse your own "go ahead" for a risky step, such as a push over an approved head.
   - When you wake an agent to queue a PR, give it the full 40-character head SHA.
 - **Messages queue.** A prompt to a busy agent lands only at its next turn, so send
   coordination news early. Before you relay something, check `get_agent_activity`, in case
@@ -63,8 +63,10 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
   - If a new kind of finding appears, the agent reports it instead of starting another round.
   - If only threads that ask for the maintainer's decision remain, it stops pushing.
 - **Decide yourself whether one more round is worth it.** Each round is a push and a paid
-  review. Don't promise the maintainer "the last round" more than once. Leftovers go to
-  them, or to a filed issue.
+  review. Don't promise the maintainer "the last round" more than once. Leftover blocking
+  findings go to the maintainer. Only a gap that AGENTS.md's "Be pragmatic" allows may go
+  to a filed issue instead (ADR-20261129-1954). Non-blocking suggestions may always go to an
+  issue.
 - **To park a PR:**
   1. Stop its agent.
   2. Turn the PR back into a draft, so no paid review runs.

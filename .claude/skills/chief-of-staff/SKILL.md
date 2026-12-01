@@ -99,9 +99,15 @@ things".
 
 **Further rules:**
 
-- **Be pragmatic.** A short, known safety gap is fine when its fix is filed and comes soon. A
-  few extra easy approvals are fine for a while. Don't toggle settings to close a gap of a day,
-  and don't build experiments or checklists for problems that have not happened.
+- **Be pragmatic,** within AGENTS.md's "Be pragmatic" and its limits.
+  - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
+    as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
+    meanwhile.
+  - This is about the order in which safeguards are built. It never lets you silence a check
+    that fires, or send a bug that a PR adds to an issue.
+  - A few extra easy approvals are fine for a while.
+  - Don't toggle settings to close a gap of a day, and don't build experiments or checklists
+    for problems that have not happened.
 - **When an answer is ambiguous, or contradicts its question, confirm before acting.** Say
   whose recommendation is whose: yours, or an agent's.
 - **When the maintainer points at a URL or an idea,** have an agent read it or research it
