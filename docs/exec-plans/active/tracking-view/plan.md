@@ -73,7 +73,9 @@ Three parts, each in commits of its own.
 #### The app and the deny split
 
 - `apps/taskui`: a library and a binary. The manifest depends on `gpui` and `gpui_platform`
-  (features `test-support` and `font-kit`), `gpui_wgpu` on Linux (feature `test-support`), all
+  (features `test-support`, `font-kit` and `runtime_shaders`: without the last, macOS needs
+  Xcode's Metal compiler to build, and the Command Line Tools lack it), `gpui_wgpu` on Linux
+  (feature `test-support`), all
   from `https://github.com/zed-industries/zed` at one `rev`; `image` with only `png`; `anyhow`,
   which gpui's API returns; and `xtask` by path, for the plans and claims. That is every
   dependency the plan needs.
@@ -92,7 +94,8 @@ Three parts, each in commits of its own.
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
 - A `taskui (macos)` job on `macos-latest` builds the app and runs the binary, which renders on
-  the main thread (zed#67713), and checks that the PNG exists and is not one colour.
+  the main thread (zed#67713), and checks that the PNG exists and is not one colour. The
+  maintainer's MacBook rendered the spike's board this way, labels included.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing
