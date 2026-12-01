@@ -128,12 +128,12 @@ pub fn load(root: &Path, reference: &str) -> Result<Trust, String> {
     })?;
     let trust = Trust::from_codeowners(&text);
     let remote = reference.split_once('/').map_or("origin", |(remote, _)| remote);
-    let vocabulary = Vocabulary::load(root, reference)
+    let loaded = Vocabulary::load(root, reference)
         .map_err(|error| format!("the vocabulary could not be loaded: {error}"));
-    let repository = super::github::repository_of(root, remote).ok_or_else(|| {
+    let named = super::github::repository_of(root, remote).ok_or_else(|| {
         format!("the remote `{remote}` names no GitHub repository to check the links against")
     });
-    Ok(match (vocabulary, repository) {
+    Ok(match (loaded, named) {
         (Ok(vocabulary), Ok(repository)) => trust.with_ci(vocabulary, &repository),
         (Err(reason), _) | (_, Err(reason)) => trust.without_ci(reason),
     })
@@ -258,9 +258,9 @@ pub fn bot_owns_label<'events>(
             issue.author
         ));
     }
-    let other =
+    let by_other =
         events.iter().find(|event| event.label == NEEDS_DECISION && event.actor != BOT_LOGIN);
-    if let Some(other) = other {
+    if let Some(other) = by_other {
         let verb = if other.added { "added" } else { "removed" };
         return Err(format!(
             "`{}` {verb} `{NEEDS_DECISION}` once, so only a code owner lifts it",

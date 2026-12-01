@@ -139,13 +139,13 @@ pub fn observe(
         if changed.is_empty() {
             continue;
         }
-        let diff: Result<String, String> = changed
+        let unified: Result<String, String> = changed
             .iter()
             .map(|path| unified_diff(base, head, path, workspace.directory))
             .collect();
-        let ran = diff.and_then(|diff| run_mutants(head, workspace, &diff, tools));
+        let ran = unified.and_then(|diff| run_mutants(head, workspace, &diff, tools));
         let (mutation, mutated) = match super::observing(tools, Step::Mutants, ran) {
-            Ok(ran) => ran,
+            Ok(parts) => parts,
             Err(reason) => {
                 observed.fail(Step::Mutants, format!("{}: {reason}", workspace.name));
                 continue;
@@ -268,9 +268,9 @@ fn output_within(
     let mut child = crate::hook::in_own_process_group(command)
         .spawn()
         .map_err(|error| format!("cannot run the null mutant: {error}"))?;
-    let status = wait_within(&mut child, seconds)?;
+    let waited = wait_within(&mut child, seconds)?;
     let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
-    let Some(status) = status else {
+    let Some(status) = waited else {
         let killed = match crate::hook::kill_process_group(&mut child) {
             Ok(()) => "its process group was killed".to_owned(),
             Err(error) => error,
@@ -328,10 +328,10 @@ pub fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
     let mut lines: u32 = 0;
     for line in listing.lines().filter(|line| !line.trim().is_empty()) {
         let mut parts = line.splitn(4, ':');
-        let (file, number, column) = (parts.next(), parts.next(), parts.next());
+        let (file_field, number, column) = (parts.next(), parts.next(), parts.next());
         let numbered = [number, column].iter().all(|part| part.is_some_and(is_number));
-        let plain = file.is_some_and(|file| super::tree::is_plain_relative(Path::new(file)));
-        let (Some(file), true, true, Some(_)) = (file, numbered, plain, parts.next()) else {
+        let plain = file_field.is_some_and(|file| super::tree::is_plain_relative(Path::new(file)));
+        let (Some(file), true, true, Some(_)) = (file_field, numbered, plain, parts.next()) else {
             return Err(format!(
                 "cargo-mutants listed `{line}`, which is no `path:line:column: mutant` with a \
                  plain relative path"
@@ -589,8 +589,8 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
         if summary != "CaughtMutant" && summary != "MissedMutant" {
             continue;
         }
-        let file = mutant.get("file").and_then(Value::as_str);
-        let line = match mutant
+        let file_field = mutant.get("file").and_then(Value::as_str);
+        let line_field = match mutant
             .get("span")
             .and_then(|span| span.get("start"))
             .and_then(|start| start.get("line"))
@@ -598,7 +598,7 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
             Some(Value::Number(digits)) => digits.parse::<u32>().ok(),
             _ => None,
         };
-        let (Some(file), Some(line)) = (file, line) else {
+        let (Some(file), Some(line)) = (file_field, line_field) else {
             return Err(format!("a mutant in {OUTCOMES} of {} has no file or line", run.subject));
         };
         let path =
@@ -725,8 +725,8 @@ fn is_rust_source(path: &str) -> bool {
 /// The diff of one file between base and head, with paths relative to the workspace in
 /// `directory`, as cargo-mutants reads them. Empty if the file did not change.
 fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result<String, String> {
-    let old = base.join(path);
-    let old = if old.is_file() { old } else { Path::new("/dev/null").to_path_buf() };
+    let base_file = base.join(path);
+    let old = if base_file.is_file() { base_file } else { Path::new("/dev/null").to_path_buf() };
     let mut command = super::command("git", head);
     let _command = command
         .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--unified=3", "--"])
@@ -801,12 +801,12 @@ fn run_mutants(
     };
     let listing = mutants(true)?;
     let listing_text = String::from_utf8_lossy(&listing.stdout).into_owned();
-    let listed = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
+    let listed_count = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
     // A listing that cannot be read leaves the mutation run to be made and kept; only the
     // null mutant needs the files.
     let mutated =
         if listing.status.success() { listed_files(&listing_text) } else { Ok(BTreeSet::new()) };
-    let listed = if listing.status.success() { Some(listed.to_string()) } else { None };
+    let listed = if listing.status.success() { Some(listed_count.to_string()) } else { None };
     let output = if listed.as_deref() == Some("0") { listing } else { mutants(false)? };
     let read =
         |name: &str| fs::read_to_string(output_directory.join("mutants.out").join(name)).ok();
@@ -835,11 +835,11 @@ pub fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let (place, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
+            let (relative, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
             let place = if directory.is_empty() {
-                place.to_owned()
+                relative.to_owned()
             } else {
-                format!("{directory}/{place}")
+                format!("{directory}/{relative}")
             };
             let message = format!(
                 "the mutant `{mutation}` survives the head's tests; add a case that tells the \

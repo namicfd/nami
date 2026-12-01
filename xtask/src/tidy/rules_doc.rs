@@ -155,8 +155,8 @@ fn bans_section() -> Vec<String> {
         lines.push(row(&[&code(ban.id), &bans, &code_list(ban.allowed), scope, ban.message]));
     }
     for ban in registry::MACRO_BANS {
-        let names: Vec<String> = ban.names.iter().map(|name| format!("{name}!")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let invocations: Vec<String> = ban.names.iter().map(|name| format!("{name}!")).collect();
+        let names: Vec<&str> = invocations.iter().map(String::as_str).collect();
         let bans = format!("the macros {}", code_list(&names));
         let allowed = code_list(ban.allowed);
         lines.push(row(&[&code(ban.id), &bans, &allowed, "every Rust file", ban.message]));
@@ -255,8 +255,8 @@ fn foreign_gate_section() -> Vec<String> {
 
 /// One row of a Markdown table. A `|` inside a cell is escaped.
 fn row(cells: &[&str]) -> String {
-    let cells: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
-    format!("| {} |", cells.join(" | "))
+    let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", escaped.join(" | "))
 }
 
 fn code(text: &str) -> String {
@@ -264,8 +264,8 @@ fn code(text: &str) -> String {
 }
 
 fn code_list(items: &[&str]) -> String {
-    let items: Vec<String> = items.iter().map(|item| code(item)).collect();
-    items.join(", ")
+    let quoted: Vec<String> = items.iter().map(|item| code(item)).collect();
+    quoted.join(", ")
 }
 
 #[cfg(test)]

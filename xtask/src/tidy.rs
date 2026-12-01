@@ -123,9 +123,9 @@ impl Violation {
         message: impl Into<String>,
     ) -> Self {
         assert!(registry::is_registered(rule), "tidy rule `{rule}` is not in the registry");
-        let message = message.into();
-        assert!(!message.is_empty(), "a violation says what is wrong and how to fix it");
-        Self { path: path.to_path_buf(), line, rule, message }
+        let text = message.into();
+        assert!(!text.is_empty(), "a violation says what is wrong and how to fix it");
+        Self { path: path.to_path_buf(), line, rule, message: text }
     }
 }
 
@@ -153,8 +153,8 @@ pub fn is_adr_file_name(name: &str) -> bool {
 #[must_use]
 pub fn fixture_virtual_path(first_line: &str) -> Option<PathBuf> {
     let line = first_line.trim();
-    let body = ["//", "<!--", "#"].iter().find_map(|prefix| line.strip_prefix(prefix))?;
-    let body = body.strip_suffix("-->").unwrap_or(body).trim();
+    let comment = ["//", "<!--", "#"].iter().find_map(|prefix| line.strip_prefix(prefix))?;
+    let body = comment.strip_suffix("-->").unwrap_or(comment).trim();
     let path = body.strip_prefix(FIXTURE_PATH_MARKER)?.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
@@ -393,7 +393,7 @@ fn document_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// The entries directly inside `directory`, as paths relative to `root`, sorted.
 pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf>> {
     let mut paths: Vec<PathBuf> = fs::read_dir(root.join(directory))?
-        .map(|entry| entry.map(|entry| Path::new(directory).join(entry.file_name())))
+        .map(|entry| entry.map(|found| Path::new(directory).join(found.file_name())))
         .collect::<io::Result<_>>()?;
     paths.sort();
     assert!(
@@ -441,7 +441,7 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
 
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     let name = relative.file_name().map(|name| name.to_string_lossy());
-    let is_listed = name.is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name.as_ref()));
+    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()));
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
     let is_checkout = root.join(relative).join(".git").exists();
     let is_root_only = [FIXTURE_DIRECTORY, ROOT_AGENT_DIRECTORY].map(Path::new).contains(&relative);

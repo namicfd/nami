@@ -100,10 +100,10 @@ fn read_library(files: &[(String, syn::File)]) -> Result<Library, String> {
     let mut library = Library::default();
     for (relative, file) in files {
         for item in &file.items {
-            if let syn::Item::Macro(item) = item
-                && is_declaring(&item.mac)
+            if let syn::Item::Macro(invocation) = item
+                && is_declaring(&invocation.mac)
             {
-                library.declarations.push(declaration(relative, item)?);
+                library.declarations.push(declaration(relative, invocation)?);
             }
         }
     }
@@ -405,5 +405,5 @@ fn registered_names(
             path.path.get_ident().map(ToString::to_string)
         })
         .collect();
-    names.map(|names| names.iter().map(|name| name.to_lowercase()).collect())
+    names.map(|found| found.iter().map(|name| name.to_lowercase()).collect())
 }

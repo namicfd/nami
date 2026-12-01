@@ -55,8 +55,8 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
             let mut ranges = header.split_whitespace();
             let start = |range: Option<&str>| -> u32 {
                 range
-                    .and_then(|range| range.get(1..))
-                    .and_then(|range| range.split(',').next())
+                    .and_then(|field| field.get(1..))
+                    .and_then(|unsigned| unsigned.split(',').next())
                     .and_then(|first| first.parse().ok())
                     .unwrap_or(0)
             };

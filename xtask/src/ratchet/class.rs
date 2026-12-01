@@ -383,10 +383,10 @@ impl NewNames {
 /// `impl` of an alias is an `impl` of the type it names.
 fn type_name(item: &syn::Item) -> Option<String> {
     let ident = match item {
-        syn::Item::Struct(item) => &item.ident,
-        syn::Item::Enum(item) => &item.ident,
-        syn::Item::Union(item) => &item.ident,
-        syn::Item::Trait(item) => &item.ident,
+        syn::Item::Struct(structure) => &structure.ident,
+        syn::Item::Enum(enumeration) => &enumeration.ident,
+        syn::Item::Union(union_type) => &union_type.ident,
+        syn::Item::Trait(trait_definition) => &trait_definition.ident,
         syn::Item::Const(_)
         | syn::Item::ExternCrate(_)
         | syn::Item::Fn(_)
@@ -863,8 +863,8 @@ fn kind_problem(
         | syn::Item::Union(_)
         | syn::Item::Trait(_) => None,
         syn::Item::Impl(block) => impl_problem(block, path, new),
-        syn::Item::Macro(item) if lint_macro_name(&item.mac).is_some() => {
-            lint_level_problem(&item.mac)
+        syn::Item::Macro(invocation) if lint_macro_name(&invocation.mac).is_some() => {
+            lint_level_problem(&invocation.mac)
         }
         syn::Item::Use(import) if !existing_file && !is_glob(&import.tree) => None,
         syn::Item::Mod(module) if existing_file && module.content.is_none() => None,
@@ -939,21 +939,21 @@ fn is_allowed(attribute: &syn::Attribute) -> bool {
 /// The outer attributes of an item; none for a form syn does not know.
 fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
     match item {
-        syn::Item::Const(item) => &item.attrs,
-        syn::Item::Enum(item) => &item.attrs,
-        syn::Item::ExternCrate(item) => &item.attrs,
-        syn::Item::Fn(item) => &item.attrs,
-        syn::Item::ForeignMod(item) => &item.attrs,
-        syn::Item::Impl(item) => &item.attrs,
-        syn::Item::Macro(item) => &item.attrs,
-        syn::Item::Mod(item) => &item.attrs,
-        syn::Item::Static(item) => &item.attrs,
-        syn::Item::Struct(item) => &item.attrs,
-        syn::Item::Trait(item) => &item.attrs,
-        syn::Item::TraitAlias(item) => &item.attrs,
-        syn::Item::Type(item) => &item.attrs,
-        syn::Item::Union(item) => &item.attrs,
-        syn::Item::Use(item) => &item.attrs,
+        syn::Item::Const(constant) => &constant.attrs,
+        syn::Item::Enum(enumeration) => &enumeration.attrs,
+        syn::Item::ExternCrate(extern_crate) => &extern_crate.attrs,
+        syn::Item::Fn(function) => &function.attrs,
+        syn::Item::ForeignMod(foreign) => &foreign.attrs,
+        syn::Item::Impl(block) => &block.attrs,
+        syn::Item::Macro(invocation) => &invocation.attrs,
+        syn::Item::Mod(module) => &module.attrs,
+        syn::Item::Static(global) => &global.attrs,
+        syn::Item::Struct(structure) => &structure.attrs,
+        syn::Item::Trait(trait_definition) => &trait_definition.attrs,
+        syn::Item::TraitAlias(alias) => &alias.attrs,
+        syn::Item::Type(type_alias) => &type_alias.attrs,
+        syn::Item::Union(union_type) => &union_type.attrs,
+        syn::Item::Use(import) => &import.attrs,
         syn::Item::Verbatim(_) | _ => &[],
     }
 }
@@ -1080,14 +1080,14 @@ fn keyed<'s>(path: &str, side: &'s Side) -> Result<Vec<(String, &'s syn::Item)>,
 fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> {
     let named = |kind: &str, ident: &syn::Ident| Ok(format!("{kind} {ident}"));
     match item {
-        syn::Item::Fn(item) => named("fn", &item.sig.ident),
-        syn::Item::Struct(item) => named("struct", &item.ident),
-        syn::Item::Enum(item) => named("enum", &item.ident),
-        syn::Item::Union(item) => named("union", &item.ident),
-        syn::Item::Type(item) => named("type", &item.ident),
-        syn::Item::Trait(item) => named("trait", &item.ident),
-        syn::Item::Const(item) => named("const", &item.ident),
-        syn::Item::Static(item) => named("static", &item.ident),
+        syn::Item::Fn(function) => named("fn", &function.sig.ident),
+        syn::Item::Struct(structure) => named("struct", &structure.ident),
+        syn::Item::Enum(enumeration) => named("enum", &enumeration.ident),
+        syn::Item::Union(union_type) => named("union", &union_type.ident),
+        syn::Item::Type(type_alias) => named("type", &type_alias.ident),
+        syn::Item::Trait(trait_definition) => named("trait", &trait_definition.ident),
+        syn::Item::Const(constant) => named("const", &constant.ident),
+        syn::Item::Static(global) => named("static", &global.ident),
         syn::Item::Mod(module) if dialect::is_test_module(module) => {
             Ok("the test module".to_owned())
         }
@@ -1176,12 +1176,12 @@ impl Existing<'_> {
     /// same key.
     fn compare(&mut self) -> Result<(), String> {
         let attributes = |side: &Side| -> Result<Vec<String>, String> {
-            let texts = side
+            let normalised = side
                 .file
                 .attrs
                 .iter()
                 .map(|attribute| normal_at(&self.code.path, &side.text, attribute.span()));
-            let texts: Vec<String> = texts.collect::<Result<_, _>>()?;
+            let texts: Vec<String> = normalised.collect::<Result<_, _>>()?;
             Ok(texts.into_iter().filter(|text| !text.is_empty()).collect())
         };
         if attributes(self.base)? != attributes(self.head)? {
@@ -1970,9 +1970,10 @@ mod tests {
                     \"x\");\n    Vec::new()\n}\n";
         let test = "    const NONE: [&str; 0] = [];\n";
         let new_test = "    const NONE: [&str; 0] = [];\n\n    #[test]\n    fn extra() {}\n";
-        let head = replaced(&base, visit, &format!("{visit}{dispatch}"));
-        let head = replaced(&head, "/// Parses `text` and runs", "/// Parses `text`, and runs");
-        let head = format!("{}{rule}", replaced(&head, test, new_test));
+        let dispatched = replaced(&base, visit, &format!("{visit}{dispatch}"));
+        let documented =
+            replaced(&dispatched, "/// Parses `text` and runs", "/// Parses `text`, and runs");
+        let head = format!("{}{rule}", replaced(&documented, test, new_test));
         let class = edited("class-additive", RULES, &head);
         assert_eq!(class.edits, Vec::<String>::new());
         assert_eq!(class.name(), "additive");
@@ -2098,8 +2099,8 @@ mod tests {
             ),
             (renamed.clone(), replaced(&renamed, end, call)),
         ];
-        for (index, (base, head)) in bases.iter().enumerate() {
-            let head = format!("{head}{rule}");
+        for (index, (base, called)) in bases.iter().enumerate() {
+            let head = format!("{called}{rule}");
             let class =
                 class_of(&format!("class-only-adds-{index}"), &[(text, Some(base), Some(&head))]);
             assert!(
@@ -2259,15 +2260,16 @@ mod tests {
         let pass_impl = "\nimpl<'tcx> LateLintPass<'tcx> for NamiExtra {\n    fn check_expr(&mut \
                          self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {\n        \
                          extra::check_expr(cx, NAMI_EXTRA, expression);\n    }\n}\n";
-        let head = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
-        let head = replaced(
-            &head,
+        let with_module = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
+        let documented = replaced(
+            &with_module,
             "//! - `nami_recursion`",
             "//! - `nami_extra`: new.\n//! - `nami_recursion`",
         );
         let appended = lints.replace("NAMI_FLOAT_REDUCTION]", "NAMI_FLOAT_REDUCTION, NAMI_EXTRA]");
-        let head = replaced(&head, &format!("    {lints}\n"), &format!("    {appended}\n{pass}"));
-        let head = format!("{head}{declared}{pass_impl}");
+        let registered =
+            replaced(&documented, &format!("    {lints}\n"), &format!("    {appended}\n{pass}"));
+        let head = format!("{registered}{declared}{pass_impl}");
         let extra = "lints/src/extra.rs";
         let module = "use rustc_hir::Expr;\n\npub fn check_expr(_: &LateContext<'_>, _: &Lint, _: \
                       &Expr<'_>) {}\n";
@@ -2320,12 +2322,13 @@ mod tests {
         let lib = "lints/src/lib.rs";
         let base = real(lib);
         let lints = "NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);";
-        let head = replaced(&base, lints, "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EXTRA]);");
-        let head = replaced(&head, "mod recursion;", "mod extra;\nmod recursion;");
+        let registered =
+            replaced(&base, lints, "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EXTRA]);");
+        let with_module = replaced(&registered, "mod recursion;", "mod extra;\nmod recursion;");
         let declared = "dylint_linting::declare_lint! {\n    /// A new lint.\n    pub NAMI_EXTRA,\
                         \n    Deny,\n    \"a new lint\"\n}\n\n\
                         dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
-        let head = format!("{head}\n{declared}");
+        let head = format!("{with_module}\n{declared}");
         let module = class_of("class-module", &[(lib, Some(&base), Some(&head))]);
         let line_in = |source: &str, wanted: &str| {
             let lines: Vec<&str> = source.lines().collect();
@@ -2404,8 +2407,8 @@ mod tests {
             ),
         ];
         for other in &bases {
-            let files = [(text, Some(other.as_str()), Some(head(other, "path, &lines")))];
-            let files: Vec<(&str, Option<&str>, Option<&str>)> = files
+            let owned = [(text, Some(other.as_str()), Some(head(other, "path, &lines")))];
+            let files: Vec<(&str, Option<&str>, Option<&str>)> = owned
                 .iter()
                 .map(|(path, before, after)| (*path, *before, after.as_deref()))
                 .collect();

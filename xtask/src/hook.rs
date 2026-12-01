@@ -161,11 +161,11 @@ impl Event {
     }
 }
 
-/// Runs the hook named `event`, reading its JSON payload from stdin, on the checkout the
+/// Runs the hook named `event_name`, reading its JSON payload from stdin, on the checkout the
 /// payload is about (see [`hook_root`]).
-pub fn run(event: &str) -> ExitCode {
-    let Some(event) = Event::parse(event) else {
-        eprintln!("hook: unknown event `{event}`; expected post-edit, stop or session-start");
+pub fn run(event_name: &str) -> ExitCode {
+    let Some(event) = Event::parse(event_name) else {
+        eprintln!("hook: unknown event `{event_name}`; expected post-edit, stop or session-start");
         return ExitCode::FAILURE;
     };
     let mut payload = String::new();
@@ -174,11 +174,11 @@ pub fn run(event: &str) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let project = std::env::var_os(PROJECT_VARIABLE).filter(|project| !project.is_empty());
-    let root = hook_root(event, &payload, project.as_deref().map(Path::new));
+    let found = hook_root(event, &payload, project.as_deref().map(Path::new));
     match event {
-        Event::PostEdit => root.map_or(ExitCode::SUCCESS, |root| post_edit(&root, &payload)),
+        Event::PostEdit => found.map_or(ExitCode::SUCCESS, |root| post_edit(&root, &payload)),
         Event::Stop => {
-            if let Some(root) = root {
+            if let Some(root) = found {
                 stop(&root, &payload)
             } else {
                 // Not a failure: a session may stop anywhere. But the human should know.
@@ -189,7 +189,7 @@ pub fn run(event: &str) -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
-        Event::SessionStart => session_start(root.as_deref(), &payload),
+        Event::SessionStart => session_start(found.as_deref(), &payload),
     }
 }
 
@@ -221,8 +221,8 @@ pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<
 /// request that `git worktree add --detach` checked out for review, which shares this common
 /// directory) and this process's own checkout are not.
 fn is_other_worktree(root: &Path) -> bool {
-    let current = std::env::current_dir().ok().and_then(|directory| checkout_around(&directory));
-    let Some(current) = current else {
+    let around = std::env::current_dir().ok().and_then(|directory| checkout_around(&directory));
+    let Some(current) = around else {
         return false;
     };
     let canonical = |path: &Path| fs::canonicalize(path).ok();
@@ -230,7 +230,7 @@ fn is_other_worktree(root: &Path) -> bool {
         return false;
     }
     let toplevel = git(root, None, &["rev-parse", "--show-toplevel"]);
-    if toplevel.and_then(|toplevel| canonical(Path::new(&toplevel))) != canonical(root) {
+    if toplevel.and_then(|directory| canonical(Path::new(&directory))) != canonical(root) {
         return false;
     }
     if git(root, None, &["symbolic-ref", "--quiet", "HEAD"]).is_none() {
@@ -288,14 +288,14 @@ fn run_bounded(
     };
     let files = fs::File::create(&out_log).and_then(|out| Ok((out, fs::File::create(&err_log)?)));
     let (stdout, stderr) = match files {
-        Ok(files) => files,
+        Ok(created) => created,
         Err(error) => {
             return Outcome::CouldNotRun(format!("cannot create {}: {error}", log.display()));
         }
     };
-    let command = command.stdin(stdin).stdout(stdout).stderr(stderr);
-    let spawned = in_own_process_group(command).spawn();
-    let status = spawned.map(|mut child| wait_until(&mut child, budget));
+    let redirected = command.stdin(stdin).stdout(stdout).stderr(stderr);
+    let spawned = in_own_process_group(redirected).spawn();
+    let waited = spawned.map(|mut child| wait_until(&mut child, budget));
     let read = |file: &Path| match fs::read(file) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(error) => format!("(cannot read the output in {}: {error})", file.display()),
@@ -303,7 +303,7 @@ fn run_bounded(
     let printed = Printed { stdout: read(&out_log), stderr: read(&err_log) };
     discard(Some(&out_log));
     discard(Some(&err_log));
-    match status {
+    match waited {
         Err(error) => Outcome::CouldNotRun(format!("cannot start: {error}")),
         Ok(Ok(status)) => match status.code() {
             Some(code) => Outcome::Exited(code, printed),
@@ -418,8 +418,10 @@ fn wait_within(
 /// The ratchet's null-mutant run uses it as well.
 pub(crate) fn in_own_process_group(command: &mut Command) -> &mut Command {
     #[cfg(unix)]
-    let command = std::os::unix::process::CommandExt::process_group(command, 0);
-    command
+    let grouped = std::os::unix::process::CommandExt::process_group(command, 0);
+    #[cfg(not(unix))]
+    let grouped = command;
+    grouped
 }
 
 /// Kills `child`, and on Unix every process in its group: cargo's build or the gate's `just`.
@@ -472,14 +474,14 @@ struct WorktreeWork<'a> {
 /// Formats and checks the file that a `PostToolUse` payload names, in the checkout at `root`:
 /// with `work`, by that worktree's own rustfmt and rules first, else by this process.
 fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) -> ExitCode {
-    let Some(file) = json_string_field(payload, "file_path").map(PathBuf::from) else {
+    let Some(named) = json_string_field(payload, "file_path").map(PathBuf::from) else {
         return ExitCode::SUCCESS;
     };
     // A deleted file, a directory or a binary file has nothing to check.
-    let Ok(original) = fs::read_to_string(&file) else {
+    let Ok(original) = fs::read_to_string(&named) else {
         return ExitCode::SUCCESS;
     };
-    let Ok(file) = std::path::absolute(&file) else {
+    let Ok(file) = std::path::absolute(&named) else {
         return ExitCode::SUCCESS;
     };
     let Ok(relative) = file.strip_prefix(root) else {
@@ -495,8 +497,8 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
     } else {
         original
     };
-    if let Some(work) = work.as_mut() {
-        match own_file_check(root, &file, work) {
+    if let Some(worktree) = work.as_mut() {
+        match own_file_check(root, &file, worktree) {
             Ok(exit) => return exit,
             Err(reason) => eprintln!(
                 "hook post-edit: the check of {} could not run ({reason}); checked with the \
@@ -530,8 +532,8 @@ fn own_file_check(
     work: &mut WorktreeWork<'_>,
 ) -> Result<ExitCode, String> {
     assert!(file.is_absolute(), "the worktree's check is given an absolute path");
-    let mut command = Command::new(work.cargo);
-    let command = command
+    let mut cargo = Command::new(work.cargo);
+    let command = cargo
         .args(["xtask", "tidy", "--file"])
         .arg(file)
         .current_dir(root)
@@ -574,7 +576,7 @@ fn format_in_place(
         None => format_source(root, original),
     };
     let text = match formatted {
-        Ok(formatted) => formatted,
+        Ok(source) => source,
         Err(error) => {
             eprintln!(
                 "rustfmt cannot format {}; fix the syntax error or the line it cannot fit, or, if \
@@ -600,16 +602,16 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         .map(|session_id| sanitise_session_id(&session_id))
         .filter(|session_id| !session_id.is_empty())
         .map(|session_id| state.join(format!("attempts-{session_id}")));
-    let fingerprint = tree_fingerprint(root);
-    let passed = fs::read_to_string(state.join(GATE_PASSED_FILE)).ok();
-    let passed = passed.as_deref().map(str::trim);
-    if gate_decision(fingerprint.as_deref(), base_tree(root).as_deref(), passed) == Gate::Skip {
+    let tree = tree_fingerprint(root);
+    let recorded = fs::read_to_string(state.join(GATE_PASSED_FILE)).ok();
+    let passed = recorded.as_deref().map(str::trim);
+    if gate_decision(tree.as_deref(), base_tree(root).as_deref(), passed) == Gate::Skip {
         discard(attempts.as_deref());
         return ExitCode::SUCCESS;
     }
     let output = match run_gate(root) {
         Ok(()) => {
-            if let Some(fingerprint) = fingerprint
+            if let Some(fingerprint) = tree
                 && let Err(error) = fs::write(state.join(GATE_PASSED_FILE), fingerprint)
             {
                 eprintln!("hook stop: cannot record the passing state: {error}");
@@ -627,8 +629,8 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
 /// Returns the output of a gate that did not pass: one that failed, could not start, or ran
 /// out of time. Each of them is a failed gate.
 fn run_gate(root: &Path) -> Result<(), String> {
-    let mut command = Command::new("just");
-    let command = command
+    let mut just = Command::new("just");
+    let command = just
         .args(GATE_RECIPES)
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
@@ -675,15 +677,15 @@ fn stop_failed(attempts: Option<&Path>, stop_hook_active: bool, output_tail: &st
 
 fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
     // Claude Code applies the env file to the session's later shell commands.
-    let env_file = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
-    let env_file = env_file.map(PathBuf::from);
+    let configured = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
+    let env_file = configured.map(PathBuf::from);
     let exported = export_session_id(env_file.as_deref(), payload)
         .and_then(|note| export_cargo_bin(env_file.as_deref()).map(|()| note));
     let status = match exported {
-        Ok(note) => {
+        Ok(outcome) => {
             // Claude Code adds stdout to the agent's context: the agent learns why its claims
             // will be refused.
-            if let Some(note) = note {
+            if let Some(note) = outcome {
                 println!("{note}");
             }
             ExitCode::SUCCESS
@@ -693,9 +695,9 @@ fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
             ExitCode::FAILURE
         }
     };
-    if let Some(root) = root {
+    if let Some(checkout) = root {
         // A finding informs; it never fails the hook.
-        for finding in crate::doctor::findings(root) {
+        for finding in crate::doctor::findings(checkout) {
             println!("{finding}");
         }
     }
@@ -718,7 +720,7 @@ fn export_session_id(env_file: Option<&Path>, payload: &str) -> io::Result<Optio
              xtask task claim` refuses to claim from this session"
         ))
     };
-    let Some(env_file) = env_file else {
+    let Some(path) = env_file else {
         return Ok(unexported("CLAUDE_ENV_FILE is not set"));
     };
     let session_id = json_string_field(payload, "session_id").unwrap_or_default();
@@ -731,9 +733,9 @@ fn export_session_id(env_file: Option<&Path>, payload: &str) -> io::Result<Optio
     let shell_special = ['\n', '\'', '"', '$', ';', ' ', '`', '\\'];
     assert!(!session_id.contains(shell_special), "the ID needs no shell quoting");
     let line = format!("export {SESSION_ID_VARIABLE}={session_id}");
-    let existing = read_env_file(env_file)?;
+    let existing = read_env_file(path)?;
     if let Some(addition) = session_addition(&existing, &line) {
-        append(env_file, &addition)?;
+        append(path, &addition)?;
     }
     Ok(None)
 }
@@ -772,14 +774,14 @@ fn is_safe_session_character(character: char) -> bool {
 /// The session's `PATH` comes from `NAMI_SESSION_PATH`, which the hook command sets. This
 /// process's own `PATH` cannot tell: the hook command and the rustup proxy both extend it.
 fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
-    let (Some(env_file), Ok(home)) = (env_file, std::env::var("HOME")) else {
+    let (Some(path), Ok(home)) = (env_file, std::env::var("HOME")) else {
         return Ok(());
     };
     let session_path = std::env::var("NAMI_SESSION_PATH").ok();
     if path_lists_cargo_bin(session_path.as_deref(), &home) {
         return Ok(());
     }
-    append_once(env_file, CARGO_BIN_EXPORT)
+    append_once(path, CARGO_BIN_EXPORT)
 }
 
 /// Appends `line` to `env_file` on a line of its own, unless the file has it already.
@@ -849,10 +851,10 @@ pub enum Gate {
 /// cannot name runs the gate.
 #[must_use]
 pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Option<&str>) -> Gate {
-    let Some(fingerprint) = fingerprint else {
+    let Some(current) = fingerprint else {
         return Gate::Run;
     };
-    if base == Some(fingerprint) || passed == Some(fingerprint) { Gate::Skip } else { Gate::Run }
+    if base == Some(current) || passed == Some(current) { Gate::Skip } else { Gate::Run }
 }
 
 /// What the stop hook does when the gate fails.
@@ -899,11 +901,11 @@ fn tail(text: &str, lines_max: usize) -> String {
 
 /// Removes a state file, if there is one.
 fn discard(file: Option<&Path>) {
-    if let Some(file) = file
-        && let Err(error) = fs::remove_file(file)
+    if let Some(path) = file
+        && let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        eprintln!("hook stop: cannot remove {}: {error}", file.display());
+        eprintln!("hook stop: cannot remove {}: {error}", path.display());
     }
 }
 
@@ -925,7 +927,7 @@ pub fn tree_fingerprint(root: &Path) -> Option<String> {
     let is_built = steps.iter().all(|step| git(root, Some(&index), step).is_some());
     let tree = if is_built { git(root, Some(&index), &["write-tree"]) } else { None };
     discard(Some(&index));
-    tree.filter(|tree| is_object_id(tree))
+    tree.filter(|written| is_object_id(written))
 }
 
 /// The tree of the commit where the work in the checkout at `root` started: the merge base of
@@ -935,8 +937,8 @@ pub fn base_tree(root: &Path) -> Option<String> {
     let branch = git(root, None, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
     base_candidates(branch.as_deref()).find_map(|base| {
         let commit = git(root, None, &["merge-base", "HEAD", base])?;
-        let tree = format!("{commit}^{{tree}}");
-        git(root, None, &["rev-parse", "--verify", "--quiet", &tree])
+        let revision = format!("{commit}^{{tree}}");
+        git(root, None, &["rev-parse", "--verify", "--quiet", &revision])
             .filter(|tree| is_object_id(tree))
     })
 }
@@ -958,7 +960,7 @@ fn git(root: &Path, index: Option<&Path>, arguments: &[&str]) -> Option<String> 
     let output = Command::new("git")
         .args(arguments)
         .current_dir(root)
-        .envs(index.map(|index| ("GIT_INDEX_FILE", index)))
+        .envs(index.map(|file| ("GIT_INDEX_FILE", file)))
         .stdin(Stdio::null())
         .output()
         .ok()?;
@@ -1005,8 +1007,8 @@ fn format_with_checkout_toolchain(
     let input = output_log(root, "format-input");
     let written = fs::write(&input, source);
     written.map_err(|error| format!("cannot write {}: {error}", input.display()))?;
-    let mut command = Command::new(work.rustfmt);
-    let command = command
+    let mut rustfmt = Command::new(work.rustfmt);
+    let command = rustfmt
         .arg(crate::fmt::toolchain_argument(&nightly))
         .args(["--edition", crate::fmt::EDITION, "--emit", "stdout"])
         .current_dir(root)
@@ -1034,8 +1036,8 @@ pub fn gate_state(root: &Path) -> PathBuf {
 /// checkout belongs to the checkout around it.
 #[must_use]
 pub fn checkout_around(path: &Path) -> Option<PathBuf> {
-    let path = std::path::absolute(path).ok()?;
-    let mut candidate = Some(path.as_path());
+    let absolute = std::path::absolute(path).ok()?;
+    let mut candidate = Some(absolute.as_path());
     for _ in 0..ANCESTORS_MAX {
         let directory = candidate?;
         if directory.join("rust-toolchain.toml").is_file() && directory.join("xtask").is_dir() {
@@ -1165,11 +1167,11 @@ mod tests {
             &scratch.root().join("broken.rs"),
             "fn a( {\n",
             Some(&mut edit_work()),
-        );
-        let broken = broken.expect_err("a syntax error cannot be formatted");
+        )
+        .expect_err("a syntax error cannot be formatted");
         assert!(is(broken, ExitCode::from(EXIT_FEEDBACK)), "feedback, got {broken:?}");
-        let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None);
-        let unwritable = unwritable.expect_err("a directory cannot be written as a file");
+        let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None)
+            .expect_err("a directory cannot be written as a file");
         assert!(is(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
     }
 
@@ -1284,9 +1286,8 @@ mod tests {
         use super::{in_own_process_group, wait_until};
         let mut leader = blocked_cat(in_own_process_group(&mut std::process::Command::new("cat")));
         let group = i32::try_from(leader.id()).unwrap();
-        let mut member_command = std::process::Command::new("cat");
-        let member_command =
-            std::os::unix::process::CommandExt::process_group(&mut member_command, group);
+        let mut cat = std::process::Command::new("cat");
+        let member_command = std::os::unix::process::CommandExt::process_group(&mut cat, group);
         let mut member = blocked_cat(member_command);
         let mut budget = budget_with_deadline(50);
         let error = wait_until(&mut leader, &mut budget).expect_err("only a kill ends the leader");
@@ -1324,8 +1325,8 @@ mod tests {
         let scratch = Scratch::new("hook-bounded");
         let log = scratch.root().join("run.log");
         let shell = |script: &str, input: Option<&std::path::Path>, budget: &mut Budget| {
-            let mut command = std::process::Command::new("sh");
-            let command = command.args(["-c", script]).current_dir(scratch.root());
+            let mut shell_command = std::process::Command::new("sh");
+            let command = shell_command.args(["-c", script]).current_dir(scratch.root());
             run_bounded(command, input, &log, budget)
         };
         let ample = || Budget::of_seconds(GATE_SECONDS_MAX);
@@ -1336,11 +1337,13 @@ mod tests {
         assert!(!log.with_extension("err").exists(), "both of them");
         scratch.write("input.txt", "from the file\n");
         let input = scratch.root().join("input.txt");
-        let read = shell("cat", Some(&input), &mut ample());
-        let Outcome::Exited(0, read) = read else { panic!("`cat` of the input fails: {read:?}") };
+        let piped = shell("cat", Some(&input), &mut ample());
+        let Outcome::Exited(0, read) = piped else { panic!("`cat` of the input fails: {piped:?}") };
         assert_eq!(read.stdout, "from the file\n", "stdin comes from the input file");
-        let empty = shell("cat", None, &mut ample());
-        let Outcome::Exited(0, empty) = empty else { panic!("`cat` of nothing fails: {empty:?}") };
+        let unpiped = shell("cat", None, &mut ample());
+        let Outcome::Exited(0, empty) = unpiped else {
+            panic!("`cat` of nothing fails: {unpiped:?}")
+        };
         assert_eq!(empty.stdout, "", "and without one, stdin is empty");
         let mut nonexistent = std::process::Command::new("/nonexistent");
         let missing = run_bounded(&mut nonexistent, None, &log, &mut ample());
@@ -1416,8 +1419,8 @@ mod tests {
         let mut budget = budget_with_deadline(5);
         let total = budget.polls_left;
         let mut run = |script: &str| {
-            let mut command = std::process::Command::new("sh");
-            let command = command.args(["-c", script]).current_dir(scratch.root());
+            let mut shell_command = std::process::Command::new("sh");
+            let command = shell_command.args(["-c", script]).current_dir(scratch.root());
             run_bounded(command, None, &log, &mut budget)
         };
         let first = run("read x < f");
@@ -1439,13 +1442,12 @@ mod tests {
     #[test]
     fn budgets_are_within_the_hook_timeouts() {
         use super::{EDIT_BUDGET_SECONDS_MAX, GATE_SECONDS_MAX, OWN_WORK_SECONDS_MIN};
-        let settings =
-            std::fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
-                .expect("the settings are readable");
-        let settings = crate::json::parse(&settings).expect("the settings are JSON");
+        let source = std::fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
+            .expect("the settings are readable");
+        let settings = crate::json::parse(&source).expect("the settings are JSON");
         let timeout = |event: &str| -> u32 {
-            let hook = settings.get("hooks").and_then(|hooks| hooks.get(event));
-            let hook = hook.and_then(|entries| entries.as_array()?.first()?.get("hooks"));
+            let event_hooks = settings.get("hooks").and_then(|hooks| hooks.get(event));
+            let hook = event_hooks.and_then(|entries| entries.as_array()?.first()?.get("hooks"));
             let timeout = hook.and_then(|hooks| hooks.as_array()?.first()?.get("timeout"));
             let Some(crate::json::Value::Number(seconds)) = timeout else {
                 panic!("the {event} hook has no timeout: {timeout:?}");
@@ -1657,8 +1659,9 @@ mod tests {
         }
         assert_eq!(contents(), again, "nothing unsafe is written");
 
-        let unset = super::export_session_id(None, r#"{"session_id":"s3"}"#).expect("no file");
-        let unset = unset.expect("the hook says why it exports nothing");
+        let unset = super::export_session_id(None, r#"{"session_id":"s3"}"#)
+            .expect("no file")
+            .expect("the hook says why it exports nothing");
         assert!(unset.starts_with("hook session-start: CLAUDE_ENV_FILE is not set"), "{unset}");
         assert!(unset.contains("NAMI_SESSION_ID is not exported"), "{unset}");
         let unreadable = super::export_session_id(Some(scratch.root()), r#"{"session_id":"s4"}"#);

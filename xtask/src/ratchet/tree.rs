@@ -92,8 +92,9 @@ fn visit(
         return Ok(());
     }
     let (key, named) = key_of(&relative);
-    let why = if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
-    if let Some(why) = why {
+    let refusal =
+        if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
+    if let Some(why) = refusal {
         let content = if kind.is_file() { fs::read(entry.path())? } else { Vec::new() };
         insert(found, key, Entry::Refused { why, content });
     } else if kind.is_symlink() {

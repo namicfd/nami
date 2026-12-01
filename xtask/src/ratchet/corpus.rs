@@ -78,8 +78,8 @@ pub fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {FIXTURE_DIRECTORY}: {error}"))?;
     let mut names: Vec<String> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
+    for read in entries {
+        let entry = read.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names.sort();
@@ -116,10 +116,10 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
         let Some((rule, _message)) = rest.split_once("]: ") else {
             continue;
         };
-        let Some((path, number)) = location.rsplit_once(':') else {
+        let Some((path, digits)) = location.rsplit_once(':') else {
             continue;
         };
-        if let Ok(number) = number.parse::<u32>() {
+        if let Ok(number) = digits.parse::<u32>() {
             reports.push(Report { path: path.to_owned(), line: number, rule: rule.to_owned() });
         }
     }
@@ -210,17 +210,17 @@ pub fn observe(
     tools: &Tools<'_>,
     observed: &mut Observations,
 ) {
-    let ready = copied.and_then(|copy| built.map(|xtask| (copy, xtask)));
-    let (scratch, head_xtask) = match super::observing(tools, Step::TidyCorpus, ready) {
+    let inputs = copied.and_then(|copy| built.map(|xtask| (copy, xtask)));
+    let (scratch, head_xtask) = match super::observing(tools, Step::TidyCorpus, inputs) {
         Ok(ready) => ready,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    let drawn = fixtures(base).and_then(|fixtures| {
+    let drawing = fixtures(base).and_then(|fixtures| {
         let files = files_of(scratch.root())?;
         let plantings = plan(base, &fixtures, scratch.root(), &files, &mut rng(observed.seed))?;
         Ok((fixtures, plantings))
     });
-    let (fixtures, plantings) = match drawn {
+    let (fixtures, plantings) = match drawing {
         Ok(drawn) => drawn,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
@@ -264,7 +264,7 @@ fn run_tidy(
         subject: fixture.file.clone(),
         placement: placement.to_string_lossy().into_owned(),
         mode: mode.to_owned(),
-        exit: output.as_ref().ok().and_then(|output| output.status.code()),
+        exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |o| lossy(&o.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |o| lossy(&o.stderr)),
         files: std::collections::BTreeMap::new(),
@@ -316,10 +316,10 @@ pub fn judge(
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::TidyCorpus);
-    let Some(observations) = observations else {
+    let Some(observed) = observations else {
         return verdict.skip(Step::TidyCorpus, NO_OBSERVATIONS);
     };
-    for reason in observations.failures_of(Step::TidyCorpus) {
+    for reason in observed.failures_of(Step::TidyCorpus) {
         verdict.fail(Step::TidyCorpus, format!("observing failed: {reason}"));
     }
     let fixtures = match verdict.inject(Step::TidyCorpus, tools, fixtures(base)) {
@@ -333,7 +333,7 @@ pub fn judge(
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
     };
     let drawn = files_of(head)
-        .and_then(|files| plan(base, &fixtures, head, &files, &mut rng(observations.seed)));
+        .and_then(|files| plan(base, &fixtures, head, &files, &mut rng(observed.seed)));
     let plantings = match drawn {
         Ok(plantings) => plantings,
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
@@ -347,8 +347,7 @@ pub fn judge(
         let at = planting.placement.to_string_lossy().into_owned();
         let modes: &[&str] = if fixture.fires { &["file", "tree"] } else { &["file"] };
         for mode in modes {
-            let Some(run) =
-                observations.runs_of(&fixture.file, mode).find(|run| run.placement == at)
+            let Some(run) = observed.runs_of(&fixture.file, mode).find(|run| run.placement == at)
             else {
                 let reason = format!(
                     "no `tidy` {mode} run of {} at {at}, which the seed draws",
@@ -365,7 +364,7 @@ pub fn judge(
             }
         }
     }
-    let recorded = observations.runs.iter().filter(|run| run.mode == "file" || run.mode == "tree");
+    let recorded = observed.runs.iter().filter(|run| run.mode == "file" || run.mode == "tree");
     let present = recorded.count();
     if present != found_runs {
         let reason = format!(
@@ -429,10 +428,10 @@ fn reports_of(run: &Run) -> Result<Vec<Report>, String> {
 
 /// The pairs of `reports` at `path`.
 fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
-    let path = path.to_string_lossy();
+    let wanted = path.to_string_lossy();
     reports
         .iter()
-        .filter(|report| report.path == path)
+        .filter(|report| report.path == wanted)
         .map(|report| (report.rule.clone(), report.line))
         .collect()
 }

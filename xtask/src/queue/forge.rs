@@ -187,8 +187,8 @@ pub trait Forge {
 ///
 /// Names the field that is missing or has the wrong type.
 pub fn pull_from_json(value: &Value) -> Result<Pull, String> {
-    let number = value.get("number").and_then(as_id).and_then(|id| u32::try_from(id).ok());
-    let number = number.ok_or("a pull request has no `number`")?;
+    let found = value.get("number").and_then(as_id).and_then(|id| u32::try_from(id).ok());
+    let number = found.ok_or("a pull request has no `number`")?;
     Ok(Pull { number, author: string_at(value, &["user", "login"])? })
 }
 
@@ -469,8 +469,8 @@ mod tests {
     // clash check needs; a missing previous name is `None`, and broken entries are errors.
     #[test]
     fn pulls_files_and_comments_are_read() {
-        let pull = parse(r#"{"number": 45, "user": {"login": "nami-agent[bot]"}, "title": "x"}"#);
-        let pull = pull_from_json(&pull.unwrap()).expect("a pull request");
+        let parsed = parse(r#"{"number": 45, "user": {"login": "nami-agent[bot]"}, "title": "x"}"#);
+        let pull = pull_from_json(&parsed.unwrap()).expect("a pull request");
         assert_eq!((pull.number, pull.author.as_str()), (45, "nami-agent[bot]"));
         assert!(
             pull_from_json(&parse(r#"{"number": 0, "user": {"login": "a"}}"#).unwrap())
@@ -482,9 +482,9 @@ mod tests {
                 .is_err()
         );
 
-        let renamed = r#"{"filename": "docs/design/0023-x.md", "status": "renamed",
+        let renamed_text = r#"{"filename": "docs/design/0023-x.md", "status": "renamed",
             "previous_filename": "docs/design/0022-x.md"}"#;
-        let renamed = pull_file_from_json(&parse(renamed).unwrap()).expect("a renamed file");
+        let renamed = pull_file_from_json(&parse(renamed_text).unwrap()).expect("a renamed file");
         assert_eq!(
             renamed,
             PullFile {
@@ -497,9 +497,9 @@ mod tests {
         assert_eq!(pull_file_from_json(&added).unwrap().previous, None);
         assert!(pull_file_from_json(&parse(r#"{"status": "added"}"#).unwrap()).is_err());
 
-        let comment =
+        let comment_text =
             r#"{"id": 9876543210, "user": {"login": "github-actions[bot]"}, "body": "b"}"#;
-        let comment = pull_comment_from_json(&parse(comment).unwrap()).expect("a comment");
+        let comment = pull_comment_from_json(&parse(comment_text).unwrap()).expect("a comment");
         assert_eq!((comment.id, comment.author.as_str()), (9_876_543_210, "github-actions[bot]"));
         let no_id = parse(r#"{"user": {"login": "a"}, "body": "b"}"#).unwrap();
         assert!(pull_comment_from_json(&no_id).expect_err("no id").contains("`id`"));
@@ -569,8 +569,8 @@ mod tests {
             })
         );
         assert!(!state(&rest, &free).unwrap().is_queued);
-        let merged = parse(r#"{"state": "closed", "merged": true, "user": {"login": "a"}}"#);
-        let merged = state(&merged.unwrap(), &free).unwrap();
+        let merged_pull = parse(r#"{"state": "closed", "merged": true, "user": {"login": "a"}}"#);
+        let merged = state(&merged_pull.unwrap(), &free).unwrap();
         assert!(!merged.is_open && merged.is_merged, "{merged:?}");
         let empty = parse(r#"{"data": {"repository": {"pullRequest": {}}}}"#).unwrap();
         assert!(state(&rest, &empty).expect_err("no entry").contains("mergeQueueEntry"));

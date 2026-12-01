@@ -44,13 +44,13 @@ impl PullHead {
     #[must_use]
     pub fn from_event(branch: &str, head_repository: &str, repository: &str, author: &str) -> Self {
         assert!(!repository.is_empty(), "the event names this repository");
-        let branch = if head_repository == repository {
+        let qualified = if head_repository == repository {
             branch.to_owned()
         } else {
             let owner = head_repository.split('/').next().filter(|owner| !owner.is_empty());
             format!("{}:{branch}", owner.unwrap_or("(unknown)"))
         };
-        Self { branch, author: author.to_owned() }
+        Self { branch: qualified, author: author.to_owned() }
     }
 }
 
@@ -109,8 +109,8 @@ pub fn execute(root: &Path, services: Services<'_>, arguments: &[&str]) -> Resul
         ["check-pr", base] => check_pr(root, &change(base, "", None), services),
         ["check-pr", base, branch] => check_pr(root, &change(base, branch, None), services),
         ["check-pr", base, branch, pull] => {
-            let pull = pull_number(pull)?;
-            check_pr(root, &change(base, branch, pull), services)
+            let number = pull_number(pull)?;
+            check_pr(root, &change(base, branch, number), services)
         }
         [
             "check-pr",
@@ -124,12 +124,12 @@ pub fn execute(root: &Path, services: Services<'_>, arguments: &[&str]) -> Resul
             "--repo",
             repository,
         ] => {
-            let pull = pull_number(pull)?.ok_or("the event's PR needs its number")?;
+            let number = pull_number(pull)?.ok_or("the event's PR needs its number")?;
             if repository.is_empty() || author.is_empty() || branch.is_empty() {
                 return Err("the event names no repository, author or branch".to_owned());
             }
             let head = PullHead::from_event(branch, head_repository, repository, author);
-            let known = Change { head: Some(&head), ..change(base, branch, Some(pull)) };
+            let known = Change { head: Some(&head), ..change(base, branch, Some(number)) };
             check_pr(root, &known, services)
         }
         _ => Err(USAGE.to_owned()),
@@ -142,8 +142,8 @@ fn pull_number(text: &str) -> Result<Option<u32>, String> {
     if text.is_empty() {
         return Ok(None);
     }
-    let number = text.parse::<u32>().ok().filter(|number| number.to_string() == text);
-    let number = number.filter(|number| *number > 0);
+    let parsed = text.parse::<u32>().ok().filter(|value| value.to_string() == text);
+    let number = parsed.filter(|value| *value > 0);
     number.map(Some).ok_or_else(|| format!("`{text}` is not a pull request number"))
 }
 
@@ -152,8 +152,8 @@ fn pull_number(text: &str) -> Result<Option<u32>, String> {
 /// from the base, so a PR that edits its own list is judged on `main`'s.
 fn test(root: &Path, tests: &dyn Acceptance, id: &str) -> Result<String, String> {
     let tasks = super::valid_tasks(root)?;
-    let task = tasks.iter().find(|task| task.id == id);
-    let task = task.ok_or_else(|| format!("no task `{id}` in the plans"))?;
+    let found = tasks.iter().find(|task| task.id == id);
+    let task = found.ok_or_else(|| format!("no task `{id}` in the plans"))?;
     let verdicts = tests.check(&[task])?;
     assert_eq!(verdicts.len(), 1, "one verdict per task");
     let verdict = verdicts.into_iter().next().expect("one verdict per task");
@@ -300,7 +300,7 @@ fn head_branch(change: &Change<'_>, pulls: &dyn Pulls) -> Result<String, String>
     match change.pull.or(queued) {
         Some(number) => {
             let head = pulls.head(number);
-            head.map(|head| head.branch)
+            head.map(|found| found.branch)
                 .map_err(|error| format!("cannot read pull request #{number}: {error}"))
         }
         None => Ok(change.branch.to_owned()),

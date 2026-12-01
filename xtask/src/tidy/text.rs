@@ -191,11 +191,11 @@ fn inline_triggers<'text>(
         } else {
             vec![(index, event_name(value))]
         };
-    let below = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
+    let next_content = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
         let content = line.trim_start();
         !content.is_empty() && !content.starts_with('#')
     });
-    if let Some((below, line)) = below
+    if let Some((below, line)) = next_content
         && line.starts_with(char::is_whitespace)
     {
         triggers.push((below, Err("an indented line below a one-line `on:`")));

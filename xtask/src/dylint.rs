@@ -37,12 +37,12 @@ pub fn run(root: &Path) -> ExitCode {
         }
     };
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    let status = Command::new(cargo)
+    let outcome = Command::new(cargo)
         .args(["dylint", "--all", "--", "--workspace", "--all-targets", "--locked"])
         .env("DYLINT_RUSTFLAGS", rustflags(std::env::var("DYLINT_RUSTFLAGS").ok(), fingerprint))
         .current_dir(root)
         .status();
-    match status {
+    match outcome {
         Ok(status) if status.success() => ExitCode::SUCCESS,
         Ok(_) => ExitCode::FAILURE,
         Err(error) => {
@@ -106,7 +106,7 @@ fn source_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// Continues a 64-bit FNV-1a hash over `bytes`.
 pub(crate) fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
     // FNV multiplies modulo 2^64 by definition, so wrapping is the intended arithmetic.
-    bytes.iter().fold(hash, |hash, &byte| (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME))
+    bytes.iter().fold(hash, |state, &byte| (state ^ u64::from(byte)).wrapping_mul(FNV_PRIME))
 }
 
 #[cfg(test)]

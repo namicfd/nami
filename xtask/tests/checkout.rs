@@ -215,8 +215,8 @@ impl Scratch {
     }
 
     /// Stops the agent of `session` in the checkout.
-    fn stop(&self, session: Option<&str>, stop_hook_active: bool) -> Stopped {
-        let session = session.map_or_default(|id| format!(r#""session_id":"{id}","#));
+    fn stop(&self, id: Option<&str>, stop_hook_active: bool) -> Stopped {
+        let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();
         let payload = format!(
             r#"{{{session}"cwd":"{}","stop_hook_active":{stop_hook_active}}}"#,
@@ -481,7 +481,7 @@ fn claim_under_claude_code_needs_a_session_id() {
         let mut command = Command::new(&xtask);
         let _ = command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
         let _ = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
-        let _ = session.map(|session| command.env("NAMI_SESSION_ID", session));
+        let _ = session.map(|id| command.env("NAMI_SESSION_ID", id));
         let output = command.output().expect("xtask runs");
         assert_eq!(output.status.code(), Some(1), "the claim fails either way");
         String::from_utf8(output.stderr).expect("xtask prints UTF-8")
@@ -511,8 +511,8 @@ fn a_claim_under_claude_code_records_its_session() {
   "owner_paths": ["src/a"], "acceptance": ["a::works"], "passes": false}]}"#;
     scratch.write("docs/exec-plans/active/p/tasks.json", tasks);
     scratch.commit("plan");
-    let remote = scratch.directory.join("remote.git");
-    let remote = remote.to_str().expect("the path is UTF-8");
+    let remote_path = scratch.directory.join("remote.git");
+    let remote = remote_path.to_str().expect("the path is UTF-8");
     git(&scratch.directory, &["init", "--quiet", "--bare", remote]);
     for config in [["user.name", "nami-test"], ["commit.gpgsign", "false"]] {
         scratch.git(&["config", config[0], config[1]]);

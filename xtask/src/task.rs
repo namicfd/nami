@@ -222,9 +222,9 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
             (Ok(found), Err(error)) if queue_failure_pull(&found).is_some() => {
                 format!("{}; its fix's state is unknown: {error}", claimed(claim))
             }
-            (Ok(found), siblings) => {
-                let siblings = siblings.unwrap_or(&[]);
-                match queue_failure_hold(github, &found, repository.as_deref(), siblings) {
+            (Ok(found), read) => {
+                let others = read.unwrap_or(&[]);
+                match queue_failure_hold(github, &found, repository.as_deref(), others) {
                     Ok(Some(reason)) => format!("{}; {reason}", claimed(claim)),
                     Ok(None) => claimed(claim),
                     Err(error) => {
@@ -246,12 +246,12 @@ fn claimed(claim: &Claim) -> String {
 
 fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
-    let ready: Vec<String> = tasks
+    let ready_lines: Vec<String> = tasks
         .iter()
         .filter(|(_, state)| *state == State::Ready)
         .map(|(task, _)| format!("{}\t{}\n", task.id, task.title))
         .collect();
-    let ready = ready.concat();
+    let ready = ready_lines.concat();
     match ready_issues(root, remote, github, &current) {
         Ok((issues, left_out)) if left_out.is_empty() => Ok(ready + &issues),
         Ok((issues, left_out)) => Err(format!(
@@ -380,8 +380,8 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
 
 /// The commit that `HEAD` names.
 fn head_commit(root: &Path) -> Result<String, String> {
-    let head = claims::git(root, &["rev-parse", "--verify", "HEAD^{commit}"], &[], None);
-    let head = head.map_err(|error| format!("cannot read HEAD: {error}"))?.trim().to_owned();
+    let output = claims::git(root, &["rev-parse", "--verify", "HEAD^{commit}"], &[], None);
+    let head = output.map_err(|error| format!("cannot read HEAD: {error}"))?.trim().to_owned();
     assert!(!head.is_empty(), "rev-parse --verify names a commit");
     Ok(head)
 }
@@ -393,8 +393,8 @@ fn bases<'tips>(
     main: Option<&'tips str>,
     stacked: &[&'tips str],
 ) -> Result<Vec<&'tips str>, String> {
-    let main = main.ok_or_else(|| format!("{remote} has no `main` to claim on"))?;
-    let all: Vec<&str> = std::iter::once(main).chain(stacked.iter().copied()).collect();
+    let main_tip = main.ok_or_else(|| format!("{remote} has no `main` to claim on"))?;
+    let all: Vec<&str> = std::iter::once(main_tip).chain(stacked.iter().copied()).collect();
     assert_eq!(all.len(), stacked.len() + 1, "main and every stacked branch");
     Ok(all)
 }
@@ -678,21 +678,21 @@ fn holder_of(
     user_name: Option<&str>,
     session: Option<&str>,
 ) -> Result<String, String> {
-    let agent = [agent, user_name]
+    let name = [agent, user_name]
         .into_iter()
         .flatten()
         .map(str::trim)
-        .find(|name| !name.is_empty())
+        .find(|given| !given.is_empty())
         .unwrap_or("unknown");
-    if agent.contains(char::is_control) {
+    if name.contains(char::is_control) {
         return Err("cannot claim: the agent's name (NAMI_AGENT_ID, or else git's user.name) \
                     holds a control character, such as a line break"
             .to_owned());
     }
-    let session = claim_session(session, false)?;
-    let text = format!("agent: {agent}\nsession: {session}");
+    let recorded = claim_session(session, false)?;
+    let text = format!("agent: {name}\nsession: {recorded}");
     assert!(!text.contains("\n\n"), "the holder is one paragraph of the claim commit");
-    assert!(text.ends_with(&format!("\nsession: {session}")), "the session is the last line");
+    assert!(text.ends_with(&format!("\nsession: {recorded}")), "the session is the last line");
     Ok(text)
 }
 
@@ -715,8 +715,8 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
         crate::hook::is_safe_session_id(id)
             && id.chars().any(|character| character.is_ascii_alphanumeric())
     };
-    match session.filter(|session| !session.is_empty()) {
-        Some(session) if is_id(session) => Ok(session.to_owned()),
+    match session.filter(|given| !given.is_empty()) {
+        Some(id) if is_id(id) => Ok(id.to_owned()),
         Some(_) => Err(format!(
             "cannot claim: {variable} must be 1 to {} letters, digits, `_` and `-`, with a \
              letter or digit among them",
@@ -756,12 +756,12 @@ fn owner_path_warnings(
         claims::git(root, arguments, &[], None).map_err(|error| error.to_string())
     };
     let changed = git(&["diff", "--name-only", base, "HEAD"])?;
-    let own_file = base_tasks.iter().find(|task| task.id == id).map(|task| &task.file);
-    let own_file = own_file.map(|file| file.to_string_lossy().into_owned());
+    let own_path = base_tasks.iter().find(|task| task.id == id).map(|task| &task.file);
+    let own_file = own_path.map(|file| file.to_string_lossy().into_owned());
     let only_its_flip = |file: &str| {
-        let before = git(&["show", &format!("{base}:{file}")]);
-        let after = git(&["show", &format!("HEAD:{file}")]);
-        match (before, after) {
+        let at_base = git(&["show", &format!("{base}:{file}")]);
+        let at_head = git(&["show", &format!("HEAD:{file}")]);
+        match (at_base, at_head) {
             (Ok(before), Ok(after)) => passes::only_passes_set(file, &before, &after).is_ok(),
             _ => false,
         }
@@ -803,8 +803,8 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
 /// can never make a flip look as if it already passed.
 #[must_use]
 pub fn plan_stage(file: &str) -> Option<bool> {
-    let rest = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
-    let (stage, rest) = rest.split_once('/')?;
+    let relative = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
+    let (stage, rest) = relative.split_once('/')?;
     let name = rest.strip_suffix("/tasks.json")?;
     let active = match stage {
         "active" => true,
@@ -924,8 +924,8 @@ mod tests {
             ("GIT_COMMITTER_NAME", "a"),
             ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
         ];
-        let git = |directory: &str, arguments: &[&str]| {
-            let directory = scratch.root().join(directory);
+        let git = |relative: &str, arguments: &[&str]| {
+            let directory = scratch.root().join(relative);
             claims::git(&directory, arguments, &identity, None)
                 .expect("git works")
                 .trim()

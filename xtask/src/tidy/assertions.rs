@@ -82,7 +82,7 @@ struct Counter {
 impl<'ast> Visit<'ast> for Counter {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let name = node.path.segments.last().map(|segment| segment.ident.to_string());
-        if name.is_some_and(|name| ASSERTION_MACROS.contains(&name.as_str())) {
+        if name.is_some_and(|called| ASSERTION_MACROS.contains(&called.as_str())) {
             self.count += 1;
         }
         visit::visit_macro(self, node);

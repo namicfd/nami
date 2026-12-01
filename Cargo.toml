@@ -88,6 +88,7 @@ infinite_loop = "warn"
 wildcard_enum_match_arm = "warn"
 shadow_unrelated = "warn"
 shadow_same = "warn"
+shadow_reuse = "warn"
 
 # One form for each choice, the other banned (ADR-0033, point 2): `1_u32`, not `1u32`; `a.rs`
 # beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; in public functions, generic

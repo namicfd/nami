@@ -109,8 +109,8 @@ pub fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {UI_DIRECTORY}: {error}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
+    for listed in entries {
+        let entry = listed.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names.sort();
@@ -324,9 +324,9 @@ pub fn observe(
         Err(reason) => observed.fail(Step::LintLibrary, reason),
     }
     let ready =
-        drawn.and_then(|drawn| copied.and_then(|copy| built.map(|xtask| (drawn, copy, xtask))));
+        drawn.and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))));
     let (placements, scratch, head_xtask) = match super::observing(tools, Step::LintCases, ready) {
-        Ok(ready) => ready,
+        Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
     };
     for (case, placement) in cases.iter().zip(&placements) {
@@ -347,11 +347,11 @@ fn plan(
     rng: &mut Rng,
 ) -> (String, Result<Vec<String>, String>) {
     let name = rng.stem();
-    let placements = crates.map(|crates| {
+    let placements = crates.map(|directories| {
         let placements: Vec<String> = cases
             .iter()
             .map(|case| {
-                let crate_directory = rng.pick(&crates);
+                let crate_directory = rng.pick(&directories);
                 format!("{crate_directory}/{}/{}.rs", directory_of(case), rng.stem())
             })
             .collect();
@@ -400,9 +400,9 @@ fn run_dylint(
         .arg("dylint")
         .env("CARGO", &tools.cargo)
         .env("CARGO_TARGET_DIR", tools.work.join("end-to-end-target"));
-    let output = command.output();
+    let launched = command.output();
     planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
-    let output = output.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
+    let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
     Ok(Run {
         subject: format!("{UI_DIRECTORY}/{}.rs", case.stem),
         placement: placement.to_owned(),
@@ -464,7 +464,7 @@ pub fn judge(
 fn corpus_step(
     base: &Path,
     head: &Path,
-    observations: Option<&Observations>,
+    observed: Option<&Observations>,
     tools: &Tools<'_>,
     changed: bool,
     setup: &mut Option<Setup>,
@@ -474,7 +474,7 @@ fn corpus_step(
     if !changed {
         return verdict.skip(Step::LintCorpus, "nothing below `lints/` changed");
     }
-    let Some(observations) = observations else {
+    let Some(observations) = observed else {
         return verdict.skip(Step::LintCorpus, super::NO_OBSERVATIONS);
     };
     verdict.reach(Step::LintCorpus, tools);
@@ -497,13 +497,13 @@ fn corpus_step(
 /// head's library reports too. A run whose exit code disagrees with what it printed shows
 /// nothing, and fails the step.
 fn library_step(
-    observations: Option<&Observations>,
-    setup: Option<&Setup>,
+    observed: Option<&Observations>,
+    prepared: Option<&Setup>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::LintLibrary);
-    let (Some(observations), Some(setup)) = (observations, setup) else {
+    let (Some(observations), Some(setup)) = (observed, prepared) else {
         return verdict.skip(Step::LintLibrary, NO_CORPUS);
     };
     verdict.reach(Step::LintLibrary, tools);
@@ -531,13 +531,13 @@ fn library_step(
 /// diagnostics. Each finding is recorded as its run is judged; a run that is missing or cannot
 /// be read fails the step, and the others are judged on (review of #57, round 11).
 fn cases_step(
-    observations: Option<&Observations>,
-    setup: Option<&Setup>,
+    observed: Option<&Observations>,
+    prepared: Option<&Setup>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::LintCases);
-    let (Some(observations), Some(setup)) = (observations, setup) else {
+    let (Some(observations), Some(setup)) = (observed, prepared) else {
         return verdict.skip(Step::LintCases, NO_CORPUS);
     };
     verdict.reach(Step::LintCases, tools);
@@ -626,10 +626,10 @@ fn judge_dylint(
     }
     // Without escapes, so that a finding quotes no color either.
     let printed = without_escapes(&format!("{}\n{}", run.stdout, run.stderr));
-    let located = parse_located(&printed);
-    let errors = located.iter().filter(|diagnostic| diagnostic.level == "error").count();
+    let parsed = parse_located(&printed);
+    let errors = parsed.iter().filter(|diagnostic| diagnostic.level == "error").count();
     exits_agree(&format!("the head's `xtask dylint` on {}", run.subject), run.exit, errors)?;
-    let found: BTreeSet<(String, u32, u32)> = located
+    let found: BTreeSet<(String, u32, u32)> = parsed
         .into_iter()
         .filter(|located| located.path == *placement)
         .map(|located| (located.level, located.line, located.column))
@@ -760,10 +760,10 @@ fn missing_diagnostics(
     actual: &[Diagnostic],
     head_output: &str,
 ) -> Vec<Finding> {
-    let actual: BTreeSet<&Diagnostic> = actual.iter().collect();
+    let reported: BTreeSet<&Diagnostic> = actual.iter().collect();
     let mut findings: Vec<Finding> = expected
         .iter()
-        .filter(|diagnostic| !actual.contains(diagnostic))
+        .filter(|diagnostic| !reported.contains(diagnostic))
         .map(|diagnostic| {
             let place = format!(
                 "{UI_DIRECTORY}/{}:{}:{}",
@@ -777,7 +777,7 @@ fn missing_diagnostics(
             Finding::new(&place, Check::LintCorpus, message)
         })
         .collect();
-    if actual.is_empty() && !expected.is_empty() {
+    if reported.is_empty() && !expected.is_empty() {
         let message = format!(
             "the head's lint library reported nothing on the base's UI cases; does it build? {}",
             super::tail(head_output, QUOTED_LINES)

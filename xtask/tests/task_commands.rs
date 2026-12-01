@@ -136,8 +136,8 @@ fn issue(number: u32, author: &str, labels: &[&str]) -> Issue {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git").args(arguments).current_dir(directory).output();
-    let output = output.expect("git runs");
+    let ran = Command::new("git").args(arguments).current_dir(directory).output();
+    let output = ran.expect("git runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {arguments:?} failed: {stderr}");
     String::from_utf8(output.stdout).expect("git prints UTF-8")
@@ -236,9 +236,9 @@ fn issue_commands_trust_the_code_owners_on_main() {
     );
     assert!(issue_command(&["list"]).expect_err("usage").starts_with("usage:"));
 
-    let decision = root.join("decision.md");
-    std::fs::write(&decision, "Agents may\nremove it.\n").expect("decision is written");
-    let decision = decision.to_string_lossy().into_owned();
+    let decision_file = root.join("decision.md");
+    std::fs::write(&decision_file, "Agents may\nremove it.\n").expect("decision is written");
+    let decision = decision_file.to_string_lossy().into_owned();
     let decide = |number: &str, by: &str| {
         let options = ["--by", by, "--date", "2026-11-26", "--source", "lead session"];
         issue_command(&[&["decide", number][..], &options, &[decision.as_str()]].concat())

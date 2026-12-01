@@ -48,13 +48,13 @@ impl Record {
     /// body.
     pub fn parse(body: &str) -> Result<Self, String> {
         let lines: Vec<&str> = body.lines().collect();
-        let [marker, decision, decided_by, source] = lines[..] else {
+        let [marker, decision_line, decided_by, source_line] = lines[..] else {
             return Err(format!("it has {} lines, not the four of a record", lines.len()));
         };
         if marker != MARKER {
             return Err(format!("its first line is not `{MARKER}`"));
         }
-        let decision = text_after(decision, DECISION)?;
+        let decision = text_after(decision_line, DECISION)?;
         let (decider, date) = decided_by
             .strip_prefix(DECIDED_BY)
             .and_then(|rest| rest.split_once(", "))
@@ -65,7 +65,7 @@ impl Record {
         if !is_date(date) {
             return Err("its date is not a day in the form YYYY-MM-DD".to_owned());
         }
-        let source = text_after(source, SOURCE)?;
+        let source = text_after(source_line, SOURCE)?;
         let record = Self {
             decision: decision.to_owned(),
             decider: decider.to_owned(),

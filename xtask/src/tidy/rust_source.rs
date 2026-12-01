@@ -696,7 +696,7 @@ fn adaptor_step<'ast>(
         return Step::Known(false);
     }
     match (combine_of(method), argument) {
-        (Some(combine), Some(argument)) => Step::Pair(combine, receiver, argument),
+        (Some(combine), Some(other)) => Step::Pair(combine, receiver, other),
         _ => Step::Through(receiver),
     }
 }
@@ -987,10 +987,10 @@ impl<'ast> Visit<'ast> for FloatEqualityFinder {
         let floats = &self.floats;
         let has_float =
             is_float_operand(&node.left, floats) || is_float_operand(&node.right, floats);
-        if let Some(operator) = operator
+        if let Some(spelled) = operator
             && has_float
         {
-            self.found.push((node.op.span(), operator));
+            self.found.push((node.op.span(), spelled));
         }
         visit::visit_expr_binary(self, node);
     }
@@ -1095,8 +1095,8 @@ mod tests {
     }
 
     /// The rules that fire on `text` in a file at `path`. The scope follows from the path.
-    fn rules_at(path: &str, text: &str) -> Vec<&'static str> {
-        let path = Path::new(path);
+    fn rules_at(relative: &str, text: &str) -> Vec<&'static str> {
+        let path = Path::new(relative);
         let report = check(path, text, Scope::of(path));
         report.violations.iter().map(|violation| violation.rule).collect()
     }

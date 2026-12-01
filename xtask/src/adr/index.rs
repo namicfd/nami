@@ -62,8 +62,8 @@ impl Entry {
         if kind == self.kind {
             return self.file.clone();
         }
-        let directory = Path::new(self.kind.directory()).file_name().map(|name| name.display());
-        let directory = directory.expect("an ADR directory has a name").to_string();
+        let name = Path::new(self.kind.directory()).file_name().map(|name| name.display());
+        let directory = name.expect("an ADR directory has a name").to_string();
         assert!(!directory.is_empty(), "the link names the other directory");
         format!("../{directory}/{}", self.file)
     }
@@ -79,8 +79,8 @@ pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for path in crate::tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-        let kind = path.parent().and_then(Kind::of_directory);
-        let kind = kind.expect("the ADR directories are the kinds' directories");
+        let parent_kind = path.parent().and_then(Kind::of_directory);
+        let kind = parent_kind.expect("the ADR directories are the kinds' directories");
         if let Some(id) = AdrId::of_file_name(&name) {
             entries.push(entry_of(id, kind, &name, &fs::read_to_string(root.join(&path))?));
         }
@@ -265,8 +265,8 @@ fn header(kind: Kind) -> Vec<String> {
 }
 
 fn row(cells: &[&str]) -> String {
-    let cells: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
-    format!("| {} |", cells.join(" | "))
+    let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", escaped.join(" | "))
 }
 
 /// The kinds whose directory exists below `root`, and so have an index. The policy directory
@@ -400,9 +400,9 @@ mod tests {
     fn references_are_found_in_text() {
         // Built at run time, so that this file cites no malformed ID itself.
         let found = references(&format!("ADR-0001, ADR-NNNN and ADR-{} (ADR-0002)", "123"));
-        let expected = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
+        let first = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
         let expected: Vec<Reference> =
-            expected.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
+            first.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
         assert_eq!(found, expected);
         assert_eq!(references("no reference"), Vec::new());
     }

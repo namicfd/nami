@@ -96,8 +96,8 @@ pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
 /// title check catches an ADR that was moved by renaming its file alone.
 pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
-    let id = crate::adr::id::AdrId::of_file_name(&name);
-    let id = id.expect("check_adr_number is called on ADR files only");
+    let parsed = crate::adr::id::AdrId::of_file_name(&name);
+    let id = parsed.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
     let id_of = |path: &str| {
         let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());

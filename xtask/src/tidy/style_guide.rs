@@ -231,10 +231,10 @@ fn runner_and_tool<'a>(words: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
     let is_option = |word: &&str| word.starts_with('-') || word.starts_with('+');
     let (runner, rest) =
         words.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word))?;
-    let tool: Vec<&str> = rest.iter().copied().skip_while(is_option).collect();
-    let xtask = tool.split_first().filter(|(word, _)| *runner == "cargo" && **word == "xtask");
+    let command: Vec<&str> = rest.iter().copied().skip_while(is_option).collect();
+    let xtask = command.split_first().filter(|(word, _)| *runner == "cargo" && **word == "xtask");
     let tool = xtask
-        .map_or(tool.clone(), |(_, tail)| tail.iter().copied().skip_while(is_option).collect());
+        .map_or(command.clone(), |(_, tail)| tail.iter().copied().skip_while(is_option).collect());
     Some((runner, tool))
 }
 
@@ -284,13 +284,13 @@ fn problem(content: &str, mechanisms: &Mechanisms) -> Option<String> {
              `[deny]` and `[review]`. If this is code, write it so that it does not read as a tag"
         ));
     }
-    let Some(name) = name else {
+    let Some(named) = name else {
         return Some(format!(
             "tag `[{mechanism}]` does not say which one; write `[{mechanism}:<name>]`, so that \
              tidy can check that it exists"
         ));
     };
-    named_problem(mechanism, name, mechanisms)
+    named_problem(mechanism, named, mechanisms)
 }
 
 /// Checks a `[mechanism:name]` tag against what exists.
