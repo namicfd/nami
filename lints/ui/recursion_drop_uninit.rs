@@ -1,5 +1,5 @@
 // UI test for `nami_recursion`: values that a `Drop` impl of another crate holds in a
-// `ManuallyDrop` or a `MaybeUninit` (#158). `core::array::IntoIter<T, N>` holds
+// `ManuallyDrop` or a `MaybeUninit`. `core::array::IntoIter<T, N>` holds
 // `[MaybeUninit<T>; N]` and drops the elements left in it, so dropping one drops `T`s. A
 // `ManuallyDrop` or a `MaybeUninit` that no such impl holds drops nothing.
 
