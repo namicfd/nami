@@ -478,10 +478,10 @@ mod tests {
             tree.write("lints/src/\\xff.rs", "spelled like the escape");
             tree.write("crates/a/\\xff.rs", "spelled like the escape");
         }
-        let held = ["lints/src", "crates/a"]
+        let held_per_directory = ["lints/src", "crates/a"]
             .map(|directory| write_odd(&head.root().join(directory).join(odd), "hidden"));
-        assert_eq!(held[0], held[1], "one file system holds both names or neither");
-        let held = held[0];
+        let [held, held_in_crates] = held_per_directory;
+        assert_eq!(held, held_in_crates, "one file system holds both names or neither");
         let found = entries(base.root()).unwrap();
         let outside = found.get("crates/a/\\xff.rs");
         assert_eq!(outside, Some(&Entry::File(b"spelled like the escape".to_vec())), "outside");
