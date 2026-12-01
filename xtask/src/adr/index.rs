@@ -101,7 +101,7 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         |key: &str| items.iter().find_map(|candidate| candidate.strip_prefix(key)).map(str::trim);
     let amends: Vec<AdrId> = items
         .iter()
-        .filter(|item| item.starts_with("Amends"))
+        .filter(|item| is_amends(item))
         .flat_map(|item| references(&outside_parentheses(item)))
         .filter_map(|reference| match reference {
             Reference::Id(amended) => Some(amended),
@@ -118,6 +118,13 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         summary: value_of("Summary:").map(str::to_owned),
         amends,
     }
+}
+
+/// Whether the header item `item` is an `Amends` item, its key in any case: `- amends:` amends
+/// as surely as `- Amends:` does, so `adr-kind` and the index read both (#136).
+fn is_amends(item: &str) -> bool {
+    const KEY: &str = "amends";
+    item.get(..KEY.len()).is_some_and(|start| start.eq_ignore_ascii_case(KEY))
 }
 
 /// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
