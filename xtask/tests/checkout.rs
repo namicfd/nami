@@ -415,9 +415,10 @@ fn stop_without_a_session_follows_stop_hook_active() {
     assert_eq!(scratch.gate_runs(), 2, "and the gate does not run for it");
 }
 
-// Goal: the session-start hook puts cargo's tools on the session's `PATH` once, and only if
-// they are missing; doctor findings go to stdout and do not fail the hook. Method: run the
-// binary with a scratch env file. The scratch checkout pins no tools, so the doctor has findings.
+// Goal: the session-start hook exports the session's ID, and puts cargo's tools on the
+// session's `PATH` once, and only if they are missing; doctor findings go to stdout and do not
+// fail the hook. Method: run the binary with a scratch env file. The scratch checkout pins no
+// tools, so the doctor has findings.
 #[test]
 fn session_start_extends_path_and_reports_findings() {
     let scratch = Scratch::new("session-start");
@@ -434,7 +435,9 @@ fn session_start_extends_path_and_reports_findings() {
 
     let output = start(&format!("/usr/bin:{home}/.cargo/bin:/bin"));
     assert_eq!(output.status.code(), Some(0), "findings do not fail the hook");
-    assert!(!env_file.exists(), "a `PATH` that lists cargo's tools is left alone");
+    let session = "export NAMI_SESSION_ID=s1\n";
+    let only_session = fs::read_to_string(&env_file).unwrap();
+    assert_eq!(only_session, session, "a `PATH` that lists cargo's tools is left alone");
     let stdout = String::from_utf8(output.stdout).unwrap();
     let findings: Vec<&str> = stdout.lines().collect();
     assert_eq!(findings.len(), 2, "no pinned tools and no pinned nightly: {stdout}");
@@ -443,7 +446,7 @@ fn session_start_extends_path_and_reports_findings() {
     let no_nightly = "error[doctor]: lints/rust-toolchain.toml names no toolchain; ";
     assert!(findings[1].starts_with(no_nightly), "{stdout}");
 
-    let export = "export PATH=\"$HOME/.cargo/bin:$PATH\"\n";
+    let export = format!("{session}export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
     assert_eq!(start("/usr/bin:/bin").status.code(), Some(0), "the hook succeeds");
     assert_eq!(fs::read_to_string(&env_file).unwrap(), export, "the export is appended");
     assert_eq!(start("/usr/bin:/bin").status.code(), Some(0), "the hook succeeds again");

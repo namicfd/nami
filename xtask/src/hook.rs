@@ -8,8 +8,9 @@
 //!   needs only that file: Rust sources, manifests, ADRs and the style guide.
 //! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
 //!   state is the unchanged base or has already passed.
-//! - `session-start`: puts `$HOME/.cargo/bin` on the session's `PATH` and reports tools whose
-//!   version is not the pinned one.
+//! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
+//!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the
+//!   pinned one.
 //!
 //! # Which checkout, and whose rules
 //!
@@ -107,8 +108,12 @@ const GATE_PASSED_FILE: &str = "passed";
 /// Branches that mark where the work started, in order of preference.
 const BASE_BRANCHES: [&str; 2] = ["main", "origin/main"];
 
-/// Upper bound on the characters of a session id that go into a file name.
-const SESSION_ID_CHARACTERS_MAX: usize = 128;
+/// Upper bound on the characters of a session id that go into a file name or an env file.
+pub const SESSION_ID_CHARACTERS_MAX: usize = 128;
+
+/// The variable that holds the session's ID in every command after session start, and that a
+/// claim commit records (`cargo xtask task claim`).
+pub const SESSION_ID_VARIABLE: &str = "NAMI_SESSION_ID";
 
 /// The line that puts cargo's tools on `PATH`. The shell expands it when it reads the file.
 const CARGO_BIN_EXPORT: &str = r#"export PATH="$HOME/.cargo/bin:$PATH""#;
@@ -184,7 +189,7 @@ pub fn run(event: &str) -> ExitCode {
                 ExitCode::SUCCESS
             }
         }
-        Event::SessionStart => session_start(root.as_deref()),
+        Event::SessionStart => session_start(root.as_deref(), &payload),
     }
 }
 
@@ -664,17 +669,28 @@ fn stop_failed(attempts: Option<&Path>, stop_hook_active: bool, output_tail: &st
     }
 }
 
-fn session_start(root: Option<&Path>) -> ExitCode {
-    let status = match export_cargo_bin() {
-        Ok(()) => ExitCode::SUCCESS,
+fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
+    // Claude Code applies the env file to the session's later shell commands.
+    let env_file = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
+    let env_file = env_file.map(PathBuf::from);
+    let exported = export_session_id(env_file.as_deref(), payload)
+        .and_then(|note| export_cargo_bin(env_file.as_deref()).map(|()| note));
+    let status = match exported {
+        Ok(note) => {
+            // Claude Code adds stdout to the agent's context: the agent learns why its claims
+            // will be refused.
+            if let Some(note) = note {
+                println!("{note}");
+            }
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             eprintln!("hook session-start: cannot extend the file CLAUDE_ENV_FILE names: {error}");
             ExitCode::FAILURE
         }
     };
     if let Some(root) = root {
-        // Claude Code adds stdout to the agent's context. A finding informs; it never fails the
-        // hook.
+        // A finding informs; it never fails the hook.
         for finding in crate::doctor::findings(root) {
             println!("{finding}");
         }
@@ -682,14 +698,58 @@ fn session_start(root: Option<&Path>) -> ExitCode {
     status
 }
 
-/// Appends [`CARGO_BIN_EXPORT`] to the file that `CLAUDE_ENV_FILE` names, unless the session's
-/// `PATH` already lists the directory. Claude Code applies that file to the session's later
-/// shell commands, where `just` and `cargo` are otherwise not found.
+/// Appends `export NAMI_SESSION_ID=<id>` ([`SESSION_ID_VARIABLE`]) to `env_file`, the file that
+/// `CLAUDE_ENV_FILE` names, with the `session_id` of the session-start `payload`, so that every
+/// later command of the session sees it and a claim commit records it (`cargo xtask task
+/// claim`). The line goes in once per ID; a later one, after a resume or `/clear`, wins.
+///
+/// Returns a note for the agent when it exports nothing: without an env file, or without a
+/// session ID that is safe in a shell line ([`is_safe_session_id`]). An unsafe ID is never
+/// written, nor echoed.
+fn export_session_id(env_file: Option<&Path>, payload: &str) -> io::Result<Option<String>> {
+    let unexported = |why: &str| {
+        Some(format!(
+            "hook session-start: {why}, so {SESSION_ID_VARIABLE} is not exported, and `cargo \
+             xtask task claim` refuses to claim from this session"
+        ))
+    };
+    let Some(env_file) = env_file else {
+        return Ok(unexported("CLAUDE_ENV_FILE is not set"));
+    };
+    let session_id = json_string_field(payload, "session_id").unwrap_or_default();
+    if !is_safe_session_id(&session_id) {
+        return Ok(unexported(&format!(
+            "the payload's session_id is missing, or is not 1 to {SESSION_ID_CHARACTERS_MAX} \
+             letters, digits, `_` and `-`"
+        )));
+    }
+    let shell_special = ['\n', '\'', '"', '$', ';', ' ', '`', '\\'];
+    assert!(!session_id.contains(shell_special), "the ID needs no shell quoting");
+    let line = format!("export {SESSION_ID_VARIABLE}={session_id}");
+    append_once(env_file, &line)?;
+    Ok(None)
+}
+
+/// True if `session_id` is 1 to [`SESSION_ID_CHARACTERS_MAX`] characters of `[A-Za-z0-9_-]`:
+/// safe in a file name, a shell line and a commit message without quoting.
+#[must_use]
+pub fn is_safe_session_id(session_id: &str) -> bool {
+    let length = session_id.chars().count();
+    (1..=SESSION_ID_CHARACTERS_MAX).contains(&length)
+        && session_id.chars().all(is_safe_session_character)
+}
+
+/// True for the characters [`is_safe_session_id`] allows.
+fn is_safe_session_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '_' || character == '-'
+}
+
+/// Appends [`CARGO_BIN_EXPORT`] to `env_file`, unless the session's `PATH` already lists the
+/// directory, so that `just` and `cargo` are found in the session's later shell commands.
 ///
 /// The session's `PATH` comes from `NAMI_SESSION_PATH`, which the hook command sets. This
 /// process's own `PATH` cannot tell: the hook command and the rustup proxy both extend it.
-fn export_cargo_bin() -> io::Result<()> {
-    let env_file = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
+fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
     let (Some(env_file), Ok(home)) = (env_file, std::env::var("HOME")) else {
         return Ok(());
     };
@@ -697,11 +757,18 @@ fn export_cargo_bin() -> io::Result<()> {
     if path_lists_cargo_bin(session_path.as_deref(), &home) {
         return Ok(());
     }
-    let existing = fs::read_to_string(&env_file).unwrap_or_default();
-    let Some(addition) = env_file_addition(&existing) else {
+    append_once(env_file, CARGO_BIN_EXPORT)
+}
+
+/// Appends `line` to `env_file` on a line of its own, unless the file has it already.
+fn append_once(env_file: &Path, line: &str) -> io::Result<()> {
+    assert!(!line.is_empty() && !line.contains('\n'), "one line is appended");
+    let existing = fs::read_to_string(env_file).unwrap_or_default();
+    let Some(addition) = env_file_addition(&existing, line) else {
         return Ok(());
     };
-    fs::OpenOptions::new().create(true).append(true).open(&env_file)?.write_all(addition.as_bytes())
+    assert!(addition.ends_with('\n'), "the file ends with a whole line");
+    fs::OpenOptions::new().create(true).append(true).open(env_file)?.write_all(addition.as_bytes())
 }
 
 /// True if `session_path`, a `PATH` value, lists `<home>/.cargo/bin`. An unknown `PATH` does
@@ -711,13 +778,13 @@ fn path_lists_cargo_bin(session_path: Option<&str>, home: &str) -> bool {
     session_path.is_some_and(|path| std::env::split_paths(path).any(|entry| entry == cargo_bin))
 }
 
-/// The text to append to an env file that holds `existing`, or `None` if the export is there.
-fn env_file_addition(existing: &str) -> Option<String> {
-    if existing.lines().any(|line| line.trim() == CARGO_BIN_EXPORT) {
+/// The text that adds `line` to an env file that holds `existing`, or `None` if it is there.
+fn env_file_addition(existing: &str, line: &str) -> Option<String> {
+    if existing.lines().any(|present| present.trim() == line) {
         return None;
     }
     let separator = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
-    Some(format!("{separator}{CARGO_BIN_EXPORT}\n"))
+    Some(format!("{separator}{line}\n"))
 }
 
 /// What the stop hook does with the gate for one working state.
@@ -772,10 +839,8 @@ fn failures_stored(attempts: &Path) -> u32 {
 /// Makes a session id safe as part of a file name: every character outside `[A-Za-z0-9_-]`
 /// becomes `_`.
 fn sanitise_session_id(session_id: &str) -> String {
-    let sanitise = |character: char| {
-        let is_safe = character.is_ascii_alphanumeric() || character == '_' || character == '-';
-        if is_safe { character } else { '_' }
-    };
+    let sanitise =
+        |character: char| if is_safe_session_character(character) { character } else { '_' };
     session_id.chars().take(SESSION_ID_CHARACTERS_MAX).map(sanitise).collect()
 }
 
@@ -1452,10 +1517,66 @@ mod tests {
     fn export_line_is_added_once() {
         let export = super::CARGO_BIN_EXPORT;
         assert_eq!(export, "export PATH=\"$HOME/.cargo/bin:$PATH\"");
-        assert_eq!(super::env_file_addition(""), Some(format!("{export}\n")));
-        assert_eq!(super::env_file_addition("export A=1\n"), Some(format!("{export}\n")));
-        assert_eq!(super::env_file_addition("export A=1"), Some(format!("\n{export}\n")));
-        assert_eq!(super::env_file_addition(&format!("export A=1\n{export}\n")), None);
-        assert_eq!(super::env_file_addition(&format!("  {export}")), None);
+        let addition = |existing: &str| super::env_file_addition(existing, export);
+        assert_eq!(addition(""), Some(format!("{export}\n")));
+        assert_eq!(addition("export A=1\n"), Some(format!("{export}\n")));
+        assert_eq!(addition("export A=1"), Some(format!("\n{export}\n")));
+        assert_eq!(addition(&format!("export A=1\n{export}\n")), None);
+        assert_eq!(addition(&format!("  {export}")), None);
+    }
+
+    // Goal: the session-start hook appends `export NAMI_SESSION_ID=<id>` to the env file once
+    // per ID, a later ID after the earlier one; without an env file, or with a missing or unsafe
+    // ID, it writes nothing and says so. Method: call it with a scratch env file.
+    #[test]
+    fn session_start_exports_the_session_id() {
+        let scratch = Scratch::new("hook-session-id");
+        let env_file = scratch.root().join("env");
+        let export = |payload: &str| {
+            super::export_session_id(Some(&env_file), payload).expect("the env file is writable")
+        };
+        let contents = || std::fs::read_to_string(&env_file).expect("the env file exists");
+
+        scratch.write("env", "export A=1");
+        assert_eq!(export(r#"{"session_id":"s-1_A","cwd":"/"}"#), None, "exported");
+        assert_eq!(contents(), "export A=1\nexport NAMI_SESSION_ID=s-1_A\n");
+        assert_eq!(export(r#"{"session_id":"s-1_A"}"#), None, "the same ID again");
+        assert_eq!(contents(), "export A=1\nexport NAMI_SESSION_ID=s-1_A\n", "goes in once");
+        assert_eq!(export(r#"{"session_id":"s2"}"#), None, "a new ID");
+        let both = "export A=1\nexport NAMI_SESSION_ID=s-1_A\nexport NAMI_SESSION_ID=s2\n";
+        assert_eq!(contents(), both, "comes last, so it wins");
+
+        let too_long = format!(r#"{{"session_id":"{}"}}"#, "a".repeat(129));
+        for payload in [
+            r#"{"cwd":"/"}"#,
+            r#"{"session_id":""}"#,
+            r#"{"session_id":"a b"}"#,
+            r#"{"session_id":"a;touch x"}"#,
+            r#"{"session_id":"$(touch x)"}"#,
+            r#"{"session_id":"a\nexport B=2"}"#,
+            &too_long,
+        ] {
+            let note = export(payload).expect("an unsafe ID is reported");
+            assert!(note.contains("the payload's session_id is missing"), "{payload}: {note}");
+            assert!(note.contains("refuses to claim"), "{note}");
+            assert!(!note.contains("touch"), "the ID is not echoed: {note}");
+        }
+        assert_eq!(contents(), both, "nothing unsafe is written");
+
+        let unset = super::export_session_id(None, r#"{"session_id":"s3"}"#).expect("no file");
+        let unset = unset.expect("the hook says why it exports nothing");
+        assert!(unset.starts_with("hook session-start: CLAUDE_ENV_FILE is not set"), "{unset}");
+        assert!(unset.contains("NAMI_SESSION_ID is not exported"), "{unset}");
+    }
+
+    // Goal: a session ID is safe only as 1 to 128 characters of `[A-Za-z0-9_-]`.
+    #[test]
+    fn safe_session_ids_are_told_apart() {
+        assert!(super::is_safe_session_id("11138fd0-0bc9-4b59-9456-029e50f6aa55"));
+        assert!(super::is_safe_session_id(&"a".repeat(128)), "at the limit");
+        assert!(!super::is_safe_session_id(&"a".repeat(129)), "over the limit");
+        for unsafe_id in ["", "a b", "a\n", "a'", "a\"", "a$", "a/b", "ä"] {
+            assert!(!super::is_safe_session_id(unsafe_id), "{unsafe_id:?}");
+        }
     }
 }
