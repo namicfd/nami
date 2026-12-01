@@ -66,6 +66,9 @@ If the PR does pass those checks, the checks are not where the risk is.
    - Names say what a value is, with its unit or role, and are not abbreviated.
    - Comments explain why.
    - Each test starts with a goal comment that states what it proves and how.
+   - Comments and doc comments that the diff adds or touches, or that sit on code it changes, are still true. A wrong one is blocking: quote what it says and what the code does.
+   - Comments hold no history: no review rounds, issue or pull request numbers, or earlier versions ("used to", "no longer"). That belongs in the commit message, and a lasting reason cites an ADR. Blocking.
+   - A comment that narrates the next lines, or a doc comment that only restates the item's name, is a non-blocking suggestion.
 8. **Tests that cannot fail.** For each new test, ask whether a no-op or half-finished implementation would still pass it. If so, say which implementation would pass, and treat it as blocking for acceptance tests.
 9. **Scope.**
    - Changes stay inside the task's `owner_paths`, or the PR explains why not.

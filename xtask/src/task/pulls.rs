@@ -1,5 +1,5 @@
-//! GitHub's pull requests for `check-pr` (ADR-20261129-1827), through `gh`: the head of a
-//! merge-queue entry that sets `passes`. It only reads, as `GH_TOKEN`, in CI the workflow's own
+//! GitHub's pull requests for `check-pr` (ADR-20261129-1827, ADR-20261201-2013), through
+//! `gh`: the head of a merge-queue entry. It only reads, as `GH_TOKEN`, in CI the workflow's own
 //! read-only token.
 //!
 //! What GitHub's answers mean is decided by plain functions of its JSON, tested without gh.

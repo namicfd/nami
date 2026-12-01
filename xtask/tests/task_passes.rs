@@ -309,9 +309,10 @@ fn check_pr_panics_on_too_few_verdicts() {
     assert!(output.is_empty(), "check-pr returned instead of panicking: {output}");
 }
 
-// Goal: in the merge queue, the PR comes from the queue branch's name, GitHub gives its head
-// only when the entry sets `passes`, and each entry is judged on its own squashed commit: a's
-// flip passes behind another PR, and a PR behind it is not taken for one that sets `passes`.
+// Goal: in the merge queue, the PR comes from the queue branch's name, GitHub gives its head,
+// and each entry is judged on its own squashed commit: a's flip passes behind another PR, a PR
+// behind it is not taken for one that sets `passes`, and a task's PR behind it that leaves its
+// own `passes` false is refused.
 #[test]
 fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let (root, clone, group_base) = setup("queue", false);
@@ -320,10 +321,9 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let _ = commit(&clone, "Another PR (#6)");
     let _ = finish_a(&clone, "Do a (#7)");
     let tests = FakeTests::default();
-    let github = FakePulls {
-        heads: [(6, head("feature")), (7, head("task/a")), (8, head("task/b"))].into(),
-        ..FakePulls::default()
-    };
+    let heads = [(6, head("feature")), (7, head("task/a")), (8, head("docs/x"))];
+    let heads = heads.into_iter().chain([(10, head("task/b"))]);
+    let github = FakePulls { heads: heads.collect(), ..FakePulls::default() };
     let queue = |pull: u32| format!("gh-readonly-queue/main/pr-{pull}-{group_base}");
     let own = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(7), ""]);
     assert!(own.starts_with("ok: `a` sets its own"), "{own}");
@@ -336,8 +336,18 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let _ = commit(&clone, "A later PR (#8)");
     github.asked.borrow_mut().clear();
     let later = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(8), ""]);
-    assert_eq!(later, "ok: ", "the flip ahead of #8 is not #8's, and no warning in the queue");
-    assert!(github.asked.borrow().is_empty(), "an entry that sets no passes asks GitHub nothing");
+    assert_eq!(later, "ok: ", "the flip ahead of #8 is not #8's");
+    assert_eq!(*github.asked.borrow(), [8], "an entry that sets no passes names its branch too");
+
+    std::fs::create_dir_all(clone.join("src/b")).expect("writable");
+    std::fs::write(clone.join("src/b/lib.rs"), "// b\n").expect("written");
+    let _ = commit(&clone, "Part of b (#10)");
+    let unset = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(10), ""]);
+    let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
+    assert!(unset.starts_with(refusal), "a's flip ahead of #10 is not b's: {unset}");
+    let _ = commit(&clone, "A PR that GitHub cannot name (#11)");
+    let lost = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(11), ""]);
+    assert!(lost.contains("cannot read pull request #11"), "sets no passes, still fails: {lost}");
     let error = check(&clone, &github, &tests, &["check-pr", &group_base, "task/a", "x"]);
     assert!(error.contains("`x` is not a pull request number"), "{error}");
 }
@@ -380,24 +390,41 @@ fn check_pr_takes_the_head_from_the_event() {
     assert!(offline.asked.borrow().is_empty(), "the event is enough");
 }
 
-// Goal: a PR from `task/<id>` that leaves its task's `passes` false passes with a warning
-// that the task is ready again once its branch is deleted; an issue's branch and any other
-// branch get none.
+// Goal: a PR from `task/<id>` that leaves its task's `passes` false is refused, from the event
+// as from the branch name, because the merge deletes the branch and the task would be ready
+// again; the refusal names the way out, a release. An issue's branch, a plan change, any other
+// branch, a fork's `task/<id>`, a task that already passes and a task that is not in the base's
+// plans set no `passes` and pass.
 #[test]
-fn check_pr_warns_when_a_task_leaves_its_passes_unset() {
-    let (root, clone, base) = setup("unset", false);
+fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
+    let (root, clone, base) = setup("unset", true);
     let _cleanup = Cleanup(root);
-    std::fs::create_dir_all(clone.join("src/a")).expect("writable");
-    std::fs::write(clone.join("src/a/lib.rs"), "// a\n").expect("written");
-    let _ = commit(&clone, "Part of a");
+    std::fs::create_dir_all(clone.join("src/b")).expect("writable");
+    std::fs::write(clone.join("src/b/lib.rs"), "// b\n").expect("written");
+    let _ = commit(&clone, "Part of b");
+    let offline = FakePulls::default();
     let tests = FakeTests::default();
-    let own = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/a"]);
-    let warning = "ok: warning: this PR from `task/a` leaves `passes` of `a` false";
-    assert!(own.starts_with(warning) && own.contains("ready again"), "{own}");
-    for branch in ["task/issue-3", "feature"] {
-        let other = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, branch]);
-        assert_eq!(other, "ok: ", "{branch}");
+    let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
+    let own = check(&clone, &offline, &tests, &["check-pr", &base, "task/b"]);
+    assert!(own.starts_with(refusal) && own.contains("ready again"), "{own}");
+    assert!(own.contains("`cargo xtask task release b`"), "{own}");
+    let event = |head_repository: &str| {
+        let arguments = ["check-pr", &base, "task/b", "12", "--author", "a"];
+        let arguments = [&arguments[..], &["--head-repo", head_repository, "--repo", "o/n"]];
+        check(&clone, &offline, &tests, &arguments.concat())
+    };
+    assert!(event("o/n").starts_with(refusal), "the event's branch is the task's");
+    assert_eq!(event("x/n"), "ok: ", "a fork's `task/b` is not the task's branch");
+    for branch in ["task/issue-3", "plan/p", "feature", "task/a", "task/c", ""] {
+        let other = check(&clone, &offline, &tests, &["check-pr", &base, branch]);
+        let only_warnings = other.lines().skip(1).all(|line| line.starts_with("warning: "));
+        assert!(
+            other.starts_with("ok: ") && only_warnings,
+            "{branch} need not set passes: {other}"
+        );
     }
+    assert!(tests.ran.borrow().is_empty(), "no flip, so no acceptance test runs");
+    assert!(offline.asked.borrow().is_empty(), "nothing asks GitHub outside the queue");
 }
 
 // Goal: `test <id>` runs one task's acceptance tests and says whether its PR may set
