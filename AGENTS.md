@@ -188,7 +188,8 @@ The protected paths are:
   `.cargo/` and `.config/`.
 - **Tooling and automation:** `xtask/`, `lints/`, `justfile`, `.github/` and `.claude/`, except
   the rule paths (ADR-0022): the files that define what a tidy rule or a dylint lint reports, their
-  fixtures and UI cases. A PR that changes only rule paths is either:
+  fixtures and UI cases, and `docs/RULES.md`, which is no longer committed (`rules-doc` keeps it
+  out, ADR-20261201-1517). A PR that changes only rule paths is either:
   - **additive** (new functions and types beside the old code, a new lint at `Deny`, new
     fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,
