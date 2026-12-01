@@ -128,10 +128,11 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
     const SUCCESSOR: &str = "superseded";
     let status = super::index::status_value(line).expect("each status line has a value");
-    // A successor in any wording is one, so that no message tells its author to drop it.
+    // A status whose first word, without punctuation, is `superseded` is a successor in any
+    // wording, so that the message asks to rewrite it rather than to drop it.
     let first_word = status
         .split_whitespace()
-        .map(|word| word.trim_matches(['*', '_', '`', ':', ',']))
+        .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
         .find(|word| !word.is_empty());
     let is_successor = first_word.is_some_and(|word| word.eq_ignore_ascii_case(SUCCESSOR));
     let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
@@ -411,10 +412,11 @@ mod tests {
             adr(13, "- Status: `Superseded by ADR-0035`"),
             adr(14, "- Status:Superseded by ADR-0035"),
             adr(15, "- Status: Superseded"),
+            adr(16, "- Status: (Superseded by ADR-0035)"),
         ];
         let violations = check_in_force(&entries);
         let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
-        assert_eq!(lines, [3; 15], "one violation for each ADR, at its status line");
+        assert_eq!(lines, [3; 16], "one violation for each ADR, at its status line");
         for deleted in &violations[..4] {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
