@@ -52,10 +52,8 @@ pub struct ChangedFile {
 }
 
 /// A review thread that the reviewer app opened and has not resolved itself. A thread that
-/// someone else resolved is among them, a code owner's included: the commands drop the
-/// code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the reviewer
-/// and the code owners resolve its threads (ADR-20261129-2029), so the author cannot clear
-/// a finding by resolving it.
+/// someone else resolved is still open: only the reviewer resolves its threads (ADR-0022), so
+/// the author cannot clear a finding by resolving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
@@ -79,12 +77,8 @@ pub struct OpenThread {
     /// True when the thread has more comments than were read ([`COMMENTS_MAX`]).
     pub more_replies: bool,
     /// True when someone other than the reviewer resolved it: the reviewer opens it again,
-    /// or resolves it itself if the head fixes it. A code owner's resolution sets it too; the
-    /// commands then drop the thread (`review::unsettled`).
+    /// or resolves it itself if the head fixes it.
     pub resolved_by_other: bool,
-    /// Who resolved it, if someone other than the reviewer did, as GitHub reports the account:
-    /// an app's login ends in `[bot]`. `None` while it is open, or for a deleted account.
-    pub resolver: Option<String>,
 }
 
 /// A reply on a review thread.
@@ -515,20 +509,8 @@ fn reviewer_thread(
     }
     let resolved = node.get("isResolved").and_then(Value::as_bool);
     let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
-    let resolved_by = node.get("resolvedBy").filter(|by| **by != Value::Null);
-    // GraphQL names an app here as a `User` whose login ends in `[bot]`; one named as a `Bot`
-    // gets the `[bot]` too, so that no app is ever taken for a code owner.
-    let resolved_by_app =
-        resolved_by.and_then(|by| by.get("__typename")).and_then(Value::as_str) == Some("Bot");
-    let resolver_login = resolved_by.and_then(|by| by.get("login")).and_then(Value::as_str);
-    let resolver = resolver_login.filter(|_| resolved).map(|name| {
-        if resolved_by_app && !name.ends_with("[bot]") {
-            format!("{name}[bot]")
-        } else {
-            name.to_owned()
-        }
-    });
-    let resolved_by_it = resolver.as_deref() == Some(reviewer);
+    let resolver = node.get("resolvedBy").and_then(|by| by.get("login")).and_then(Value::as_str);
+    let resolved_by_it = resolved && resolver == Some(reviewer);
     if resolved_by_it != resolved_by_reviewer {
         return Ok(None);
     }
@@ -554,7 +536,6 @@ fn reviewer_thread(
         replies,
         more_replies: more_replies != Some(false),
         resolved_by_other: resolved && !resolved_by_it,
-        resolver: resolver.filter(|_| !resolved_by_it),
     }))
 }
 
@@ -633,19 +614,15 @@ mod tests {
 
     // Goal: the open threads are the reviewer app's threads that the app has not resolved: not
     // one it resolved, not one by a user with the same bare login, not another app's; a thread
-    // that the author resolved is still open, marked as resolved by another, with its replies
-    // and who resolved it, an app with `[bot]` however GraphQL names it; a second page is an
-    // error.
+    // that the author resolved is still open, marked as resolved by another, with its replies;
+    // a second page is an error.
     #[test]
     fn only_the_reviewer_s_open_threads_count() {
         let thread = |id: &str, resolver: &str, kind: &str, login: &str| {
             let (resolved, by) = if resolver.is_empty() {
                 ("false", "null".to_owned())
             } else {
-                // `Bot:<login>` is an app named as GraphQL names an author.
-                let (by_kind, by_login) = resolver.split_once(':').unwrap_or(("User", resolver));
-                let by = format!(r#"{{"__typename": "{by_kind}", "login": "{by_login}"}}"#);
-                ("true", by)
+                ("true", format!(r#"{{"__typename": "User", "login": "{resolver}"}}"#))
             };
             format!(
                 r#"{{"id": "{id}", "isResolved": {resolved}, "resolvedBy": {by}, "path": "a.rs",
@@ -671,15 +648,11 @@ mod tests {
             thread("T3", "", "User", "nami-reviewer"),
             thread("T4", "", "Bot", "nami-agent"),
             thread("T5", "nami-agent[bot]", "Bot", "nami-reviewer"),
-            thread("T6", "owner", "Bot", "nami-reviewer"),
-            thread("T7", "Bot:owner", "Bot", "nami-reviewer"),
         ];
         let open = threads_from_json(&answer(false, &nodes), "nami-reviewer[bot]").unwrap();
         let ids: Vec<(&str, bool)> =
             open.iter().map(|found| (found.id.as_str(), found.resolved_by_other)).collect();
-        assert_eq!(ids, [("T1", false), ("T5", true), ("T6", true), ("T7", true)]);
-        let resolvers: Vec<_> = open.iter().map(|found| found.resolver.as_deref()).collect();
-        assert_eq!(resolvers, [None, Some("nami-agent[bot]"), Some("owner"), Some("owner[bot]")]);
+        assert_eq!(ids, [("T1", false), ("T5", true)]);
         assert_eq!(open[0].line, Some(3));
         let reply = Reply {
             author: "nami-agent[bot]".to_owned(),

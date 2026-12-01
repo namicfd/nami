@@ -5,7 +5,7 @@ use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFact
 use super::placement::Commentable;
 use super::{
     Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
-    describe_threads, execute, select, unsettled,
+    describe_threads, execute, select,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -110,7 +110,6 @@ fn thread(id: &str) -> OpenThread {
         replies: vec![],
         more_replies: false,
         resolved_by_other: false,
-        resolver: None,
     }
 }
 
@@ -164,7 +163,7 @@ fn a_withheld_finding_is_never_resolved() {
 
 // Goal: a thread that the author resolved still blocks the approval and is opened again; when
 // the head fixes it, it is opened again and resolved by the reviewer, and the review approves
-// (#98's review: only the reviewer and the code owners resolve its threads, ADR-20261129-2029).
+// (#98's review: only the reviewer resolves its threads).
 #[test]
 fn a_thread_resolved_by_the_author_stays_open() {
     let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
@@ -176,43 +175,6 @@ fn a_thread_resolved_by_the_author_stays_open() {
     assert!(kept.resolve.is_empty(), "not fixed, so not resolved");
     let fixed = decide(&findings(vec![], &["T1"]), &open, &diff(&files), HEAD, "1");
     assert_eq!((fixed.event, fixed.reopen.len(), fixed.resolve.len()), ("APPROVE", 1, 1));
-}
-
-// Goal: ADR-20261129-2029: a thread that a code owner resolved is settled: it is neither opened
-// again nor counted as open, whatever case GitHub gives the login in. One that the agents' app,
-// another app (one named like the owner included), a human who is no owner, or a deleted
-// account resolved stays open, and so does one that nobody resolved, and one that a code owner
-// resolved on a pull request they opened.
-#[test]
-fn a_thread_resolved_by_a_code_owner_is_settled() {
-    let resolved = |id: &str, by: Option<&str>| {
-        let mut found = thread(id);
-        found.resolved_by_other = true;
-        found.resolver = by.map(str::to_owned);
-        found
-    };
-    let threads = vec![
-        resolved("owner", Some("owner")),
-        resolved("Owner", Some("Owner")),
-        resolved("agent", Some("nami-agent[bot]")),
-        resolved("app", Some("owner[bot]")),
-        resolved("stranger", Some("stranger")),
-        resolved("deleted", None),
-        thread("open"),
-    ];
-    let kept: Vec<String> = unsettled(threads.clone(), &owners(), "nami-agent[bot]")
-        .into_iter()
-        .map(|found| found.id)
-        .collect();
-    assert_eq!(kept, ["agent", "app", "stranger", "deleted", "open"]);
-    let unknown = unsettled(threads.clone(), &owners(), "");
-    assert_eq!(unknown.len(), 7, "an empty author could be anyone, so no owner settles a thread");
-    let own = unsettled(threads, &owners(), "OWNER");
-    assert_eq!(own.len(), 7, "an owner does not settle their own pull request's threads");
-    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
-    let settled = unsettled(vec![resolved("T1", Some("owner"))], &owners(), "nami-agent[bot]");
-    let approved = decide(&findings(vec![], &[]), &settled, &diff(&files), HEAD, "1");
-    assert_eq!((approved.event, approved.reopen.len()), ("APPROVE", 0), "{approved:?}");
 }
 
 // Goal: the model sees only replies by the agents' app and the code owners: never a
@@ -443,61 +405,6 @@ fn post_reopens_before_it_resolves() {
     let writes = fake.writes.borrow();
     assert_eq!(writes[..2], ["unresolve T1".to_owned(), "resolve T1".to_owned()]);
     assert!(writes[2].contains(r#""event": "APPROVE""#), "{writes:?}");
-}
-
-/// A code owner that this checkout's `.github/CODEOWNERS`, `main`'s in CI, names.
-fn real_owner() -> String {
-    let path = crate::workspace_root().join(".github/CODEOWNERS");
-    let text = std::fs::read_to_string(path).unwrap();
-    let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-    let mut owners = lines.flat_map(str::split_whitespace).filter_map(|w| w.strip_prefix('@'));
-    let owner = owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user");
-    assert!(Trust::from_codeowners(&text).is_owner(owner), "{owner} is a code owner");
-    owner.to_owned()
-}
-
-/// The reviewer's threads `T1`, which a code owner resolved, and `T2`, which a stranger did.
-fn owner_and_stranger_threads() -> Vec<OpenThread> {
-    let resolved = |id: &str, by: &str| {
-        let mut found = thread(id);
-        found.resolved_by_other = true;
-        found.resolver = Some(by.to_owned());
-        found
-    };
-    vec![resolved("T1", &real_owner()), resolved("T2", "stranger")]
-}
-
-// Goal: ADR-20261129-2029, through the commands: `post` leaves the thread that a code owner of
-// `main` resolved as it is, and opens again only the stranger's; `context` shows the model only
-// the stranger's. On a pull request that the code owner opened, `post` opens both again and
-// `context` shows both.
-#[test]
-fn the_commands_leave_a_code_owner_s_resolution_standing() {
-    let posted = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
-    let printed = post(&posted, &answer(r#""T2""#));
-    assert!(printed.starts_with("APPROVE on #1"), "{printed}");
-    let writes = posted.writes.borrow();
-    assert_eq!(writes[..2], ["unresolve T2".to_owned(), "resolve T2".to_owned()]);
-    assert_eq!(writes.len(), 3, "nothing is written about T1: {writes:?}");
-    let out = std::env::temp_dir().join(format!("nami-review-owner-{}", std::process::id()));
-    std::fs::create_dir_all(&out).unwrap();
-    let out_text = out.display().to_string();
-    let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
-    let shown = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
-    let _ = execute(&crate::workspace_root(), &shown, &shown, REVIEWER, &arguments).unwrap();
-    let threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
-    assert!(threads.contains("## Thread `T2`"), "{threads}");
-    assert!(!threads.contains("`T1`"), "{threads}");
-    let own_shown = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
-    let _ =
-        execute(&crate::workspace_root(), &own_shown, &own_shown, REVIEWER, &arguments).unwrap();
-    let own_threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
-    std::fs::remove_dir_all(&out).unwrap();
-    assert!(own_threads.contains("## Thread `T1`"), "on the owner's own PR: {own_threads}");
-    let own = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
-    let refused = post(&own, &answer(""));
-    assert!(refused.starts_with("COMMENT on #1"), "{refused}");
-    assert_eq!(own.writes.borrow()[..2], ["unresolve T1".to_owned(), "unresolve T2".to_owned()]);
 }
 
 // Goal: when numerical files changed and numerics-verifier did not run, there is no verdict;

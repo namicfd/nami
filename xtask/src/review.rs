@@ -19,8 +19,7 @@
 //!   cites it stays open, so the review fails closed.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
-//!   reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that the head
-//!   fixes, and posts one review
+//!   reviewer resolves them, ADR-0022), resolves those that the head fixes, and posts one review
 //!   on `<sha>`: `APPROVE` when nothing blocks and no earlier thread stays open, otherwise
 //!   `COMMENT` with each blocking finding as an inline thread. It posts a `COMMENT` that says
 //!   there is no verdict, and approves nothing, when the review ran over its budget or stopped
@@ -242,14 +241,13 @@ fn context(
 ) -> Result<String, String> {
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
-    let trust = trust(root)?;
-    let threads = owner_edits(forge.open_threads(number, reviewer)?, &trust);
-    let threads = unsettled(threads, &trust, &pull.author);
+    let threads = owner_edits(forge.open_threads(number, reviewer)?, &trust(root)?);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
         .replace("{context}", &out.display().to_string());
     let agents = agents_json(root)?;
+    let trust = trust(root)?;
     let written = [
         ("pr.md", describe(number, &pull, &files)),
         ("threads.md", describe_threads(&threads, &trust)),
@@ -565,8 +563,7 @@ fn definition(text: &str) -> Option<(String, String)> {
     Some((description.trim().to_owned(), prompt.trim_start().to_owned()))
 }
 
-/// Posts the review of `head` that `answer` gives (see the module's docs); `trust` names the
-/// code owners, whose resolution of a thread stands.
+/// Posts the review of `head` that `answer` gives (see the module's docs).
 fn post(
     forge: &dyn Forge,
     poster: &dyn Poster,
@@ -582,7 +579,6 @@ fn post(
         ));
     }
     let threads = owner_edits(forge.open_threads(number, reviewer)?, trust);
-    let threads = unsettled(threads, trust, &pull.author);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -624,26 +620,6 @@ fn post(
     Ok(format!("{} on #{number} at {head}: {url}{note}\n", decision.event))
 }
 
-/// The reviewer's `threads` without those that a code owner resolved, which are settled: only
-/// the reviewer and the code owners that `trust` names resolve its threads, and a code owner
-/// not on a pull request they opened, whose login is `author` (ADR-20261129-2029). `trust`
-/// comes from `main`'s CODEOWNERS, so a pull request cannot make its author an owner, and an
-/// app (a login with `[bot]`) is never one.
-fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenThread> {
-    // An author that GitHub left empty could be anyone, so no owner's resolution counts then.
-    let may_be_author = |login: &str| author.is_empty() || login.eq_ignore_ascii_case(author);
-    threads
-        .into_iter()
-        .filter(|thread| {
-            let settled = thread
-                .resolver
-                .as_deref()
-                .is_some_and(|login| trust.is_owner(login) && !may_be_author(login));
-            !(thread.resolved_by_other && settled)
-        })
-        .collect()
-}
-
 /// The open `threads`, with a finding that a code owner edited last no longer withheld: the
 /// maintainer may fix a finding's wording, and such a thread can then be judged and resolved.
 /// An edit by anyone else still withholds it, and the thread stays open until a code owner
@@ -663,8 +639,7 @@ fn owner_edits(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
-/// only it and the code owners resolve its threads, and [`unsettled`] already dropped the
-/// code owners' (ADR-20261129-2029).
+/// only it resolves its threads (ADR-0022).
 fn reopened(threads: &[OpenThread]) -> Vec<String> {
     let ids: Vec<String> = threads
         .iter()
