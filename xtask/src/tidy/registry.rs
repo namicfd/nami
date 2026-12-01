@@ -69,11 +69,12 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
-        detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
-                 below it, and reports any other status, a second status line, one below the \
-                 header, and a successor without an ID. An indented status line, another \
-                 bullet (`*`, `+`) or emphasis (`- **Status:**`), and a status named in prose \
-                 are not read.",
+        detail: "Reads every status line, in the header or below it, in any case and any form \
+                 of list item: indented, with the bullet `-`, `*` or `+`, and with emphasis \
+                 or spacing around the key (`- **Status:**`, `- Status :`). It reports any \
+                 other status, a second status line, one below the header, a successor in \
+                 another form, and a successor without an ID. A status named in prose is not \
+                 read.",
         reference: "ADR-20261129-1613",
     },
     Rule {
@@ -129,8 +130,10 @@ pub const RULES: &[Rule] = &[
         id: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
-        detail: "An ADR needs none. Which status the tree allows is the workspace rule \
-                 `adr-in-force`.",
+        detail: "An ADR needs none. A well-formed line starts `- Status: ` at the start of the \
+                 line; a status line in any other form (indented, the bullet `*` or `+`, \
+                 emphasis, another case or spacing) is malformed. Which status the tree allows \
+                 is the workspace rule `adr-in-force`.",
         reference: "ADR-0000",
     },
     Rule {

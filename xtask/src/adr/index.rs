@@ -39,9 +39,9 @@ pub struct Entry {
     /// The text of the `- Status:` line, or empty. The only status is `Superseded by ADR-<id>`
     /// (ADR-20261129-1613).
     pub status: String,
-    /// Every status line of the file, wherever it stands and whatever its case: each line that
-    /// starts with `- status:` in any case, with its number. The rule `adr-in-force` judges
-    /// them all, so that a second status line, or one below the header, is seen too.
+    /// Every status line of the file, wherever it stands and whatever its form
+    /// ([`status_value`]), with its number. The rule `adr-in-force` judges them all, so that a
+    /// second status line, one below the header, or one in another form, is seen too.
     pub status_lines: Vec<(u32, String)>,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
@@ -120,21 +120,39 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
     }
 }
 
-/// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
+/// Every status line of `text`, in any form ([`status_value`]), with its 1-based number.
 #[must_use]
 pub fn status_lines(text: &str) -> Vec<(u32, String)> {
-    const PREFIX: &str = "- status:";
-    let is_status = |line: &str| {
-        line.get(..PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
-    };
     let found: Vec<(u32, String)> = text
         .lines()
         .zip(1_u32..)
-        .filter(|(line, _)| is_status(line))
+        .filter(|(line, _)| status_value(line).is_some())
         .map(|(line, number)| (number, line.to_owned()))
         .collect();
     assert!(found.is_sorted(), "the lines are in file order");
     found
+}
+
+/// The value of `line` if it is a status line in any form, or `None`: a list item, its bullet
+/// `-`, `*` or `+` at any indentation, whose key is `status` in any case, with or without
+/// emphasis (`**`, `__`, `*`, `_`) and spacing around it, followed by a colon. So
+/// `- **Status:** Accepted`, `* Status: Accepted` and `  - Status : Accepted` all have the
+/// value `Accepted`, and `adr-in-force` and `adr-status` see every one of them (#132).
+#[must_use]
+pub fn status_value(line: &str) -> Option<&str> {
+    const KEY: &str = "status";
+    let is_emphasis = |c: char| c == '*' || c == '_';
+    let item = line.trim_start().strip_prefix(['-', '*', '+'])?;
+    if !item.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let key = item.trim_start().trim_start_matches(is_emphasis);
+    let after_key = key.get(..KEY.len()).filter(|start| start.eq_ignore_ascii_case(KEY));
+    let rest = after_key.and_then(|_| key.get(KEY.len()..))?;
+    let value = rest.trim_start_matches(is_emphasis).trim_start().strip_prefix(':')?;
+    let value = value.trim().trim_matches(is_emphasis).trim();
+    assert!(value.len() < line.len(), "the value is a part of the line");
+    Some(value)
 }
 
 /// The items of an ADR's header: each top-level `- ` line between the title and the first
@@ -349,20 +367,47 @@ mod tests {
         assert_eq!(bare.summary, None);
     }
 
-    // Goal: every status line counts, in the header or below it and in any case, with its line
-    // number; an indented one, or one that only mentions a status, does not.
+    // Goal: every status line counts, in the header or below it, in any case and any form,
+    // with its line number; one that only mentions a status, or is no list item, does not.
     #[test]
     fn status_lines_are_found_anywhere() {
         let text = "# ADR-0001: T\n\n- Status: Superseded by ADR-0002\n- STATUS: Accepted\n\n\
-                    ## Context\n\n- status: proposed\n  - Status: quoted\n- A status: no\n";
+                    ## Context\n\n- status: proposed\n  - Status: quoted\n- A status: no\n\
+                    Status: prose\n-Status: no space\n- Statuses: no\n";
         let found = super::status_lines(text);
         let expected = [
             (3, "- Status: Superseded by ADR-0002"),
             (4, "- STATUS: Accepted"),
             (8, "- status: proposed"),
+            (9, "  - Status: quoted"),
         ];
         assert_eq!(found, expected.map(|(number, line)| (number, line.to_owned())));
         assert_eq!(super::status_lines("- Stat"), Vec::new(), "a short line is no status");
+    }
+
+    // Goal: a status line in any of the forms of #132 has its value, without the emphasis
+    // and spacing around it; a line that is no status line has none.
+    #[test]
+    fn status_values_are_read_in_any_form() {
+        let forms = [
+            "- Status: Accepted",
+            "- **Status:** Accepted",
+            "- **Status**: Accepted",
+            "- __status__: Accepted",
+            "* Status: Accepted",
+            "+ Status: Accepted",
+            "  - Status: Accepted",
+            "-  Status : Accepted",
+            "- Status: **Accepted**",
+        ];
+        for form in forms {
+            assert_eq!(super::status_value(form), Some("Accepted"), "{form}");
+        }
+        let others = ["Status: Accepted", "-Status: Accepted", "- Statuses: A", "- Status A", ""];
+        for other in others {
+            assert_eq!(super::status_value(other), None, "{other}");
+        }
+        assert_eq!(super::status_value("- Status:"), Some(""), "an empty status is one too");
     }
 
     // Goal: references are read after each prefix, and placeholders are skipped.
