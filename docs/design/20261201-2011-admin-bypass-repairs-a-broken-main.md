@@ -2,7 +2,9 @@
 
 - Date: 2026-12-01
 - Deciders: maintainer
-- Amends: ADR-0022 (point 3: "the admin bypass is for deliberate loosenings"; point 8)
+- Amends: ADR-0022 (point 3: "the admin bypass is for deliberate loosenings" and the Lint
+  corpus row; point 8; Consequences: an edit needs a code owner's approval "but never the admin
+  bypass")
 - Summary: When `main`'s own cases make the ratchet give no verdict on every pull request of a
   kind, the maintainer may merge the pull request that repairs `main` with the admin bypass,
   once a local ratchet run from the repaired base proves it and the decision is recorded on the
@@ -29,8 +31,10 @@ this. The maintainer decided to merge #186 with the bypass, and to record that u
 
 #187 closes the hole that let #147 through: the ratchet now also runs the head's lint library
 on the head's own UI cases, and a case whose `.stderr` it does not reproduce is a finding before
-it merges. `main` can still break in ways no pull request's own check sees, such as a toolchain
-or `dylint_testing` update that changes what the harness or the UI test prints.
+it merges. `main` can still break in ways no pull request's own check sees: a change outside
+`lints/`, where the ratchet runs no lint step, such as a change to the harness itself
+(`xtask/src/ratchet/lint.rs`) or to the `cargo-dylint` that CI installs
+(`.github/actions/setup`).
 
 ## Decision
 
@@ -39,7 +43,8 @@ or `dylint_testing` update that changes what the harness or the UI test prints.
    that no pull request of that kind can prove itself, the maintainer may merge the pull request
    that repairs `main` with the ruleset's admin bypass. All three conditions must hold:
    - **It repairs `main`.** The pull request fixes the cases or the harness that break the
-     base's check, and changes nothing else that the repair does not need.
+     base's check, and changes nothing else that the repair does not need. The repair may be
+     an edit to existing rule code, as #186 was.
    - **A local ratchet run from a fixed base proves it.** The author runs `cargo xtask ratchet`
      with a base that is `main` with the repair of its cases applied, and the pull request's
      head as the head. Every step that `main`'s cases stopped reaches a result there, with no
@@ -50,6 +55,11 @@ or `dylint_testing` update that changes what the harness or the UI test prints.
    point 3's invariant, that a verdict with a finding fails whoever approved, stands. Deliberate
    loosenings keep point 8's route.
 3. **The first use was #186** (fixing #185), decided at the link above.
+4. **The lint corpus also judges the head's own cases** (#187). ADR-0022's Lint corpus row
+   compiles only the base's cases. The ratchet now also runs the head's library on the head's
+   own UI cases, and each place where that run does not reproduce the head's `.stderr` is a
+   finding on the pull request. A pull request below `lints/` can no longer bring a case that
+   breaks the base's check for the next one.
 
 ## Enforcement
 
@@ -64,8 +74,9 @@ or `dylint_testing` update that changes what the harness or the UI test prints.
 
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
-- The repair merges without the ratchet's proof in CI. The local run from the fixed base and the
-  review stand in for it, and the bypass shows on the pull request.
+- The bypass skips every required check, not only `ratchet`. The local run from the fixed base,
+  the other checks' results on the pull request, and the review stand in for them, and the
+  bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
   guardrail gap to file and close, as #187 closes #147's.
 
