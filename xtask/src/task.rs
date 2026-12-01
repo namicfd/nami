@@ -12,8 +12,8 @@
 //! - `validate`: the plan checks that `cargo xtask tidy` also runs.
 //! - `test <id>`: run a task's acceptance tests as `check-pr` does.
 //! - `check-pr <base> [<branch> [<pull request>]]`: CI's check that a change sets only its own
-//!   task's `passes`, from false to true, with its tests passing, plus advisory lines on a
-//!   branch `task/<id>` ([`passes`]).
+//!   task's `passes`, from false to true, with its tests passing, and that a branch `task/<id>`
+//!   sets it, plus advisory lines on such a branch ([`passes`]).
 //!
 //! The remote is `origin`, or `$NAMI_TASK_REMOTE`. A claim records `$NAMI_AGENT_ID` (default:
 //! git's `user.name`) and `$NAMI_SESSION_ID`, which the session-start hook exports. Under
