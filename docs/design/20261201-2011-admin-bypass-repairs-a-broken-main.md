@@ -61,8 +61,10 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 4. **The lint corpus also judges the head's own cases** (#187). ADR-0022's Lint corpus row
    compiles only the base's cases. The ratchet now also runs the head's library on the head's
    own UI cases, in the observing job and under a random package name of its own, as the run on
-   the base's cases is. Each place where that run does not reproduce the head's `.stderr` is a
-   finding on the pull request. A pull request below `lints/` can no longer bring a case that
+   the base's cases is. It must reproduce the head's `.stderr` files as the base's run must
+   reproduce the base's: each located error there is a diagnostic of the run, and each
+   diagnostic of a declared lint is located there. Each place where it does not is a finding on
+   the pull request; other levels and rustc's own diagnostics are left to the UI test. A pull request below `lints/` can no longer bring a case that
    breaks the base's check for the next one.
 
 ## Enforcement
@@ -74,7 +76,8 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 - Point 4: the ratchet's `lint head cases` step (`xtask/src/ratchet/lint.rs`; tests
   `the_head_s_own_ui_cases_must_reproduce_their_stderr` and
   `a_mismatch_on_an_unchanged_case_points_at_the_base` in `xtask/tests/ratchet.rs`) compares
-  each of the head's `.stderr` files with the head's library run through the ratchet's harness.
+  the located errors and the declared lints' diagnostics of each of the head's `.stderr` files
+  with the head's library run through the ratchet's harness.
   It never runs the UI test itself, but the UI test compares the same `.stderr` files, so a case
   that both pass is compiled alike by the two (#187).
 
@@ -82,7 +85,8 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
-- The bypass skips every required check, not only `ratchet`. The fourth condition keeps the
+- The bypass skips every required check, not only `ratchet`. The condition that every other
+  required check passes keeps the
   others: only `ratchet` is skipped in effect, and the local run from the fixed base and the
   review stand in for it. The bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
