@@ -83,7 +83,8 @@ decision.
   it is queued again. The queue order is yours to decide.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.
-- **A test failure in the queue is a bug, never a flake to retry** (ADR-0009). The queue
+- **A test failure in the queue is a bug, never retried** (ADR-0009, "No retries for test
+  failures"). The queue
   files one issue per failed merge group. Have an agent fix it before the PR is queued again.
 - **Squash merges never put branch commits on `main`.** `git branch -d` refuses a
   squash-merged branch, because git does not see it as merged. Anything that must name a

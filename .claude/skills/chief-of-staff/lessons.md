@@ -1,6 +1,7 @@
 # Lessons
 
-Promotion PRs add lessons from the chief of staff's feedback memories here (`SKILL.md`,
+Promotion PRs add lessons here, from the sanitised list the chief of staff writes from its
+feedback memories (`SKILL.md`,
 "Self-improvement"), when a lesson fits none of the other files. The newest goes last. Each
 entry has:
 

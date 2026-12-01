@@ -145,7 +145,8 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - Push with `git push origin <branch>`, never `-u` (`.git/config` is read-only).
 - Prefix every gh and `cargo xtask issue`/`task` command with `GH_TOKEN=$(xtask/agent-token.sh)`,
   one command at a time. Never print the token.
-- <Machine-specific environment prefixes for cargo and just, from your memory.>
+- (Supervisor: add here the machine-specific environment prefixes for cargo and just from
+  your memory, or delete this line.)
 - Write files with Write or Edit, never with a heredoc. Commit messages and PR bodies go in
   files (`-F`, `--body-file`).
 - Never use git stash.
@@ -178,13 +179,21 @@ Add to it as needed:
 
 ## Brief: update the chief-of-staff skill
 
-Use this brief for the promotion step in `SKILL.md`. Before you start the agent, copy the
-`feedback` memories that are candidates into the agent's `target/cos-context/` directory.
+Use this brief for the promotion step in `SKILL.md`. Never hand the agent your raw memories:
+they hold the maintainer's words and personal details. First write a sanitised lesson list
+yourself, as `target/cos-context/lessons.md` in the agent's worktree, which is gitignored.
+Each entry gives:
+- the lesson, as a general rule;
+- a one-line why, in general terms;
+- the date.
+
+It has no quotes and nothing personal or machine-specific: no names, emails, money or quota
+figures, paths, IDs or the provider name.
 
 ```markdown
 ## Task
-Fold the lessons in `target/cos-context/*.md` (the chief of staff's feedback memories; never
-commit them) into `.claude/skills/chief-of-staff/`.
+Fold the lessons in `target/cos-context/lessons.md` (a sanitised list from the supervisor;
+never commit it) into `.claude/skills/chief-of-staff/`.
 
 - Add each lesson that is general, repo-relevant and still true to the reference file it
   belongs to (`reporting.md`, `delegation.md`, `github.md`), or, if it fits none, append it to
