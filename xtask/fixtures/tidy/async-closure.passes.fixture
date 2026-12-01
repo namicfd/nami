@@ -1,0 +1,7 @@
+// path: crates/solver/src/example.rs
+//! A closure, and one that moves its captures: both run to completion.
+
+fn schedule(guard: &u32) {
+    let _step = || {};
+    let _held = move |count: u32| count + *guard;
+}
