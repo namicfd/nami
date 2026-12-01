@@ -130,7 +130,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 4 | `lints-signatures-division` | `lints-signatures`, `lints-integer-division` | lint table, `clippy.toml`, `base` helpers | owner |
 | 5 | `naming-rules` | `lints-ident-length`, `tidy-naming` | `clippy.toml`, tidy rules | owner (fixes in `xtask/` and `lints/`) |
 | 6 | `kernel-shape` | | tidy rule | ratchet |
-| 7 | `assertion-comment-shape` | `assertion-shape`, `comment-sentence` | tidy rules | owner (about 140 assertions and 2 comments in `xtask/`) |
+| 7 | `assertion-comment-shape` | `assertion-shape`, `comment-sentence`, `comment-history` (2026-12-01) | tidy rules | owner (about 140 assertions and 250 comments in `xtask/`, 2 crate docs) |
 | 8 | `literal-and-cfg-forms` | | tidy rules | ratchet |
 | 9 | `same-type-params` | | dylint lint | ratchet |
 | 10 | `test-cheat-lints` | | dylint lints | ratchet |
@@ -217,8 +217,16 @@ the module where the item name alone is ambiguous (`fs::read`, `io::Error`).
 
 Switch on `missing_docs_in_private_items` and `too_long_first_doc_paragraph`, and fix their
 firings: 3 in the nami crates, 140 in `xtask/`. A doc comment says what the item is for, in one
-sentence first. Rewrite `TIGER_STYLE.md`'s "every public item has a doc comment" to "every
-item", tagged with both lints.
+sentence first, and says something that the item's name and type do not: "One claimed task." on
+`Claim` or "Its title." on `title` adds nothing (the survey of 2026-12-01 found about 150 such
+docs; rewrite the ones in files this task already edits). Rewrite `TIGER_STYLE.md`'s "every
+public item has a doc comment" to "every item, and it says what the name does not", tagged with
+both lints.
+
+While here, make true three docs that the survey found wrong: `xtask/fixtures/clippy/float_cmp.rs`
+("bitwise equal", but `==` compares values), `xtask/fixtures/clippy/excessive_nesting.rs` ("Counts
+down", which it does not), and the module doc of `crates/base/src/index.rs`, which says that no
+other module may use `usize`, although tidy allows it in private constants.
 
 ### lints-signatures-division
 
@@ -290,7 +298,8 @@ helper that asserts on the caller's behalf is not credited.
 
 ### assertion-comment-shape
 
-Two tidy rules whose fixes are in core files of `xtask/`, so this task waits for the owner.
+Three tidy rules whose fixes are in core files of `xtask/`, so this task waits for the owner, and
+the comments that the survey of 2026-12-01 found wrong.
 
 #### Assertion shape
 
@@ -309,6 +318,50 @@ comment block, starts with a capital letter or a code span and ends with `.`, `:
 block (`TIGER_STYLE.md`, Comments). End-of-line comments are exempt, as the style guide says, and
 so are `lints/ui/` and the `// path:` line of fixtures. Today it fires on 2 comments, in
 `xtask/src/ratchet/mutants.rs` and `xtask/src/task/passes.rs`.
+
+#### Comment history
+
+Tidy rule `comment-history`, in `text.rs` beside `debt-marker`: a Rust comment (`//`, `///`,
+`//!`) holds no issue or pull request number (`#<digits>`) and no review provenance (`review of`,
+`'s review`, `round <n>`, `rounds <n>`), outside code spans (`TIGER_STYLE.md`, Comments, docs
+and commits). Exempt, as for `comment-sentence`: `lints/ui/` and the `// path:` line of
+fixtures. The message says how to fix it: drop the reference and keep the reason; history goes
+in the commit message, a reason that outlives the change cites an ADR, and open work is a task.
+
+Today it fires on about 245 comment lines, 68 of them test `Goal:` lines: about 110 review tags
+such as "(review of #57, round 14)" or "(#98's review)", most in `xtask/src/ratchet/`,
+`xtask/src/review/` and `xtask/tests/ratchet.rs`, and the rest bare numbers such as
+"(issue #30)" or "(#129 was refused)".
+Fix each by deleting the reference. Rewrite a sentence only where it makes no sense without it,
+such as "the exploit of #57's review": say what the exploit was. A history sentence that names no
+number ("was committed until ADR-20261201-1517", "is no longer checked") is not the rule's to
+find, but fix the ones the survey found: `xtask/src/tidy/rules_doc.rs` (`RULES_DOC`),
+`xtask/src/tidy/docs.rs` (`check_adr`), `xtask/src/tidy/cli.rs` (`refuse_rules_write`) and the
+module doc of `xtask/src/task/passes.rs`.
+
+The rule comes from the maintainer's decision of 2026-12-01, after a survey of every comment in
+the tree found that the history tags were the one kind of low-value comment nami has in bulk. The
+style guide states the rule since that decision, so the rule needs no ADR.
+
+#### Wrong comments
+
+The survey of 2026-12-01 found these comments wrong. Make each true:
+
+- `xtask/src/task/passes.rs`, in `flip_problems`: "Before the zip" names a `zip` that the
+  function no longer has.
+- `xtask/src/ratchet/plant.rs`, module doc: cites ADR-0022, §6 (the review gate) for the
+  placements, which are §3 and §4.
+- `xtask/src/issue/github.rs`, the `GitHub` trait: "Every error says what failed and how to fix
+  it", which "GitHub sent no string at …" does not.
+- `xtask/src/adr/id.rs`, `Stamp::new`: leaves out the upper bound, year 9999.
+- `crates/solver/src/lib.rs`, crate doc: describes `Solver::init` and a time loop, which do not
+  exist yet. Describe what exists; what is planned lives in the M0 plan.
+- `crates/reference/src/lib.rs`, crate doc: cites `tools/reference-gen/`, which does not exist.
+  Say it is planned, or drop it.
+
+Rewrite these two, which are right but too terse to read: `xtask/src/queue.rs`, "For the CI log
+only" in the failed-job loop, and `xtask/src/ratchet/mutants.rs`, "Without a class, no hunk can be
+told exempt".
 
 Out of scope: a limit on file length. ADR-0033, point 10, says why it was left out.
 
@@ -423,7 +476,9 @@ string names something that exists:
 - `error[<id>]` and `tidy rule <id>`: a registered rule;
 - `cargo xtask <command>`: a command that `xtask/src/main.rs` dispatches.
 
-References inside `docs/research/` and to other repositories are exempt.
+References inside `docs/research/` and to other repositories are exempt. The survey of
+2026-12-01 found two firings: "`TIGER_STYLE.md`, Limits" in `xtask/src/tidy.rs` and
+`xtask/src/ratchet/tree.rs`, a section that is called "Put a limit on everything".
 
 #### Expect reasons
 
@@ -552,7 +607,7 @@ With code blocks skipped, it fires nowhere today.
 One PR to the core: tag in `docs/TIGER_STYLE.md` every rule of this plan that a tidy rule or a
 dylint lint now checks and that its task did not tag (`crate-header`, `qualifier-last`,
 `abbreviation`, `callbacks-last`, `kernel-shape`, `assertion-shape`, `float-literal-form`,
-`target-cfg`, `comment-sentence`, `markdown-title`, `nami_same_type_params`,
+`target-cfg`, `comment-sentence`, `comment-history`, `markdown-title`, `nami_same_type_params`,
 `nami_cfg_test_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
 whole rule. Add a style-guide test that names each of these rules and requires its tag. If #77
 has moved the tags into the registry by then, tag the rows there instead, and the PR may merge
