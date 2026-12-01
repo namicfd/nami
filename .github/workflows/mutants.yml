@@ -13,11 +13,19 @@
 # shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
 # cannot be read) turns this advisory workflow red too. What made it fail when nothing was wrong
 # (#108):
-# - `--timeout 120` limited the unmutated baseline as well as each mutant, and xtask's tests take
-#   66 to over 120 seconds on a runner. Each mutant keeps its 120 seconds, through
-#   `--minimum-test-timeout 120 --timeout-multiplier 0` (cargo-mutants 27.1.0 sets a mutant's
-#   limit to the larger of the minimum and the multiple of the baseline). The baseline has no
-#   limit of its own, only the step's.
+# - a fixed limit per mutant: xtask's tests take 66 to over 120 seconds on a runner, so a fixed
+#   limit near the suite's time turns a missed mutant on a slow runner into a timed-out one, and
+#   `--timeout` limits the unmutated baseline too. Each mutant's limit is twice the baseline's
+#   test time on the same runner instead (`--timeout-multiplier 2`; cargo-mutants 27.1.0 takes
+#   the larger of that and `--minimum-test-timeout`, 20 seconds by default). A missed mutant runs
+#   the suite once, about as long as the baseline, so it is reported as missed. A mutant that
+#   hangs a test is stopped by nextest's `terminate-after` or by this limit, and fails the shard
+#   either way. The baseline has no limit of its own, only the step's.
+# - the suite's time: xtask's ratchet tests spend most of it in `syn` and the other dependencies,
+#   which a debug build leaves unoptimised. The shards build the dependencies at `opt-level = 2`
+#   (`--cargo-arg`, for both the build and the test run), which about halves the suite's time
+#   and runs every test as before. Only the workspace's own crates are rebuilt for each mutant,
+#   and they keep the debug build, with its checks.
 # - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, so the
 #   job was cancelled at its timeout. `shards` counts the mutants and splits them into slices of
 #   at most `PER_SHARD`, each tested by its own job, which may take 17 minutes.
@@ -48,7 +56,7 @@ jobs:
     env:
       # Mutants per shard: 30 caught ones at 15 to 20 seconds each and a baseline of up to three
       # minutes leave about four to six of the step's 17 minutes. A missed mutant runs the whole
-      # suite (one to two minutes) and a timed-out one takes two minutes, so a shard with more
+      # suite (one to two minutes) and a timed-out one twice the baseline, so a shard with more
       # than two or three of them may run out of time, which fails it as they would.
       PER_SHARD: 30
       # At most this many shards, so that one PR does not hold every runner. A larger diff gets
@@ -112,7 +120,8 @@ jobs:
         run: |
           status=0
           cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
-            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
+            --cargo-arg='--config=profile.dev.package."*".opt-level=2' \
+            --timeout-multiplier 2 --no-shuffle || status=$?
           echo "$status" > mutants.exit
           exit "$status"
       - name: Say whether the shard ran out of time
