@@ -20,8 +20,9 @@
 //!   and the base check above would stop every later PR below `lints/` (#187). A mismatch is a
 //!   finding on the PR that brings it.
 //!
-//! The head's library and xtask run in one job ([`observe`], under a random package name); the
-//! base's library runs in the judging job, on the base's own checkout ([`judge`]).
+//! The head's library and xtask run in one job ([`observe`]): on the base's cases under a
+//! random package name, and on the head's own under a fixed one. The base's library runs in the
+//! judging job, on the base's own checkout ([`judge`]).
 
 use super::observations::{Observations, Run};
 use super::plant::Rng;
@@ -120,6 +121,12 @@ pub struct Located {
 pub fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let directory = root.join(UI_DIRECTORY);
+    // The judge reads the head's cases too, and never follows a link (ADR-0022).
+    let is_link = fs::symlink_metadata(root.join("lints")).is_ok_and(|meta| meta.is_symlink())
+        || fs::symlink_metadata(&directory).is_ok_and(|meta| meta.is_symlink());
+    if is_link {
+        return Err(format!("the {side}'s {UI_DIRECTORY} goes through a symbolic link"));
+    }
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the {side}'s {UI_DIRECTORY}: {error}"))?;
@@ -135,8 +142,9 @@ pub fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
         if stem.is_empty() || !is_target_name {
             return Err(format!("the {side}'s {UI_DIRECTORY}/{stem}.rs is not a target name"));
         }
-        let text = fs::read_to_string(directory.join(format!("{stem}.rs")))
-            .map_err(|error| format!("cannot read {UI_DIRECTORY}/{stem}.rs: {error}"))?;
+        let source = format!("{UI_DIRECTORY}/{stem}.rs");
+        let text = super::source::read_optional(root, &source)?
+            .ok_or_else(|| format!("{source} is gone while it is read"))?;
         let expected = format!("{UI_DIRECTORY}/{stem}.stderr");
         let stderr = super::source::read_optional(root, &expected)?.unwrap_or_default();
         let is_test = is_test_case(&text).map_err(|flags| {
@@ -352,11 +360,13 @@ pub fn observe(
 }
 
 /// The phase of `observe` for [`Step::LintHeadCases`]: runs the head's lint library on the
-/// head's own UI cases, as the judge's [`HEAD_CASES`] run. A head without cases records
-/// nothing; the judge reads the cases again and expects no run then.
+/// head's own UI cases, as the judge's [`HEAD_CASES`] run. A head without cases, or whose cases
+/// cannot be read, records nothing: the judge reads the same tree, expects no run then, and
+/// reports cases it cannot read as a finding.
 fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observations) {
+    assert!(head.is_absolute(), "the head tree has an absolute path");
     let package = tools.work.join("ui-head-cases");
-    let ran = cases(head, "head").and_then(|cases| {
+    let ran = cases(head, "head").map_or(Ok(None), |cases| {
         if cases.is_empty() {
             return Ok(None);
         }
@@ -500,7 +510,7 @@ pub fn judge(
     }
     library_step(observations, setup.as_ref(), tools, verdict);
     cases_step(observations, setup.as_ref(), tools, verdict);
-    head_cases_step(head, observations, tools, changed, verdict);
+    head_cases_step(base, head, observations, tools, changed, verdict);
     assert!(setup.is_none() || changed, "the lint corpus is read only when lints changed");
 }
 
@@ -619,16 +629,19 @@ fn cases_step(
 
 /// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
 /// own cases, reproduces the head's `.stderr` files, as the base's must on the base's
-/// ([`base_expectations`]). Each place where it does not is a finding: the UI test and the
-/// ratchet compile that case differently, and once it merged, the base check would give every
-/// PR below `lints/` no verdict (#187). The head's cases and lint declarations are read as data.
+/// ([`base_expectations`]). Each place where it does not is a finding: the `.stderr` is stale,
+/// or the UI test and the ratchet compile that case differently, and once it merged, the base
+/// check would give every PR below `lints/` no verdict (#187). The head's cases and lint
+/// declarations are read as data.
 fn head_cases_step(
+    base: &Path,
     head: &Path,
     observations: Option<&Observations>,
     tools: &Tools<'_>,
     changed: bool,
     verdict: &mut Verdict,
 ) {
+    assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
     verdict.enter(Step::LintHeadCases);
     if !changed {
         return verdict.skip(Step::LintHeadCases, "nothing below `lints/` changed");
@@ -660,26 +673,56 @@ fn head_cases_step(
     if let Err(reason) = exits_agree(what, library.exit, errors) {
         return verdict.fail(Step::LintHeadCases, reason);
     }
-    let names: BTreeSet<String> = match crate::tidy::lints::declared(head) {
-        Ok(declared) => declared.into_iter().map(|lint| lint.name).collect(),
-        Err(error) => {
-            let reason = format!("cannot read the head's lint declarations: {error}");
-            return verdict.fail(Step::LintHeadCases, reason);
-        }
-    };
+    // Without the declarations, the errors the `.stderr` files expect are still judged, before
+    // the step fails (ADR-0022, point 3: findings first).
+    let declared = crate::tidy::lints::declared(head);
+    let names: BTreeSet<&str> = declared.iter().flatten().map(|lint| lint.name.as_str()).collect();
     let lints: Vec<Diagnostic> =
-        all.iter().filter(|diagnostic| names.contains(&diagnostic.lint)).cloned().collect();
+        all.iter().filter(|diagnostic| names.contains(diagnostic.lint.as_str())).cloned().collect();
+    let on_main = cases_as_on(base, &cases);
     verdict.ran(Check::LintCorpus);
     for (place, problem) in mismatches(&cases, &all, &lints, "head") {
-        let message = format!(
-            "{problem}. Once merged, this would give every PR below `lints/` no verdict \
-             (#187). Either the `.stderr` is stale, and the UI test fails too: bless it again; \
-             or the UI test and the ratchet, which compiles the cases in edition \
-             {UI_EDITION}, compile this case differently: make it compile alike in both, or \
-             make the UI test's flags in `lints/src/lib.rs` match the ratchet's"
-        );
+        let unchanged = on_main.iter().any(|case| place.starts_with(case));
+        let message = head_case_message(&problem, unchanged);
         verdict.record(Finding::new(&place, Check::LintCorpus, message));
     }
+    if let Err(error) = declared {
+        let reason = format!("cannot read the head's lint declarations: {error}");
+        verdict.fail(Step::LintHeadCases, reason);
+    }
+}
+
+/// The places' prefix `lints/ui/<case>.rs:` of each of the head's `cases` whose source and
+/// `.stderr` are as in the base; none if the base's cases cannot be read.
+fn cases_as_on(base: &Path, cases: &[UiCase]) -> Vec<String> {
+    assert!(!cases.is_empty(), "the head's cases are judged only when there are some");
+    // A base whose cases cannot be read has none in common; the lint-corpus step says why.
+    let base_cases = self::cases(base, "base").unwrap_or_default();
+    cases
+        .iter()
+        .filter(|case| base_cases.contains(case))
+        .map(|case| format!("{UI_DIRECTORY}/{}.rs:", case.stem))
+        .collect()
+}
+
+/// The finding's message for a `problem` of the head's own case: `unchanged` if the case and
+/// its `.stderr` are as in the base, where the PR did not bring the case.
+fn head_case_message(problem: &str, unchanged: bool) -> String {
+    assert!(!problem.is_empty(), "a mismatch says what is wrong");
+    let cause = if unchanged {
+        "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
+         fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
+         the PR's change to the lint library changes this case's output: bless its `.stderr` \
+         again"
+    } else {
+        "Either the `.stderr` is stale, and the UI test fails too: bless it again; or the UI \
+         test and the ratchet compile this case differently: make it compile alike in both, \
+         or make the UI test's flags in `lints/src/lib.rs` match the ratchet's"
+    };
+    format!(
+        "{problem}, compiled in edition {UI_EDITION} as the ratchet compiles the cases. Once \
+         merged, this would give every PR below `lints/` no verdict (#187). {cause}"
+    )
 }
 
 /// The lint diagnostics of the base's own library on its cases, after checking that they
@@ -883,7 +926,10 @@ fn mismatches(
             found.push((place, problem));
         }
     }
-    assert!(found.iter().all(|(place, _)| place.starts_with(UI_DIRECTORY)), "a case's place");
+    assert!(
+        cases.windows(2).all(|pair| matches!(pair, [first, second] if first.stem < second.stem)),
+        "the cases are sorted by name, each once, so the mismatches are in their order"
+    );
     found
 }
 

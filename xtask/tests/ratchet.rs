@@ -784,11 +784,28 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
     assert!(messages[0].contains("does not report lints/ui/drop_capture.rs:5:1"), "{messages:?}");
     assert!(messages[1].contains("which the head's .stderr does not expect"), "{messages:?}");
     assert!(messages.iter().all(|message| message.contains("#187")), "{messages:?}");
-    fs::remove_file(case.head().join("lints/ui/drop_capture.stderr")).expect("written above");
     write(&case.head(), "lints/ui/Bad-Name.rs", "fn main() {}\n");
     let unreadable = check(&case.base(), &case.head(), &tools).unwrap();
-    let place = (Check::LintCorpus, "lints/ui".to_owned());
-    assert!(found(&unreadable).contains(&place), "{}", unreadable.summary());
+    let named = unreadable.findings.iter().any(|finding| {
+        finding.place == "lints/ui" && finding.message.contains("the head's lints/ui/Bad-Name.rs")
+    });
+    assert!(named, "{}", unreadable.summary());
+    assert!(unreadable.failed.is_empty(), "observe records no failure of its own for it");
+}
+
+// Goal: a mismatch on a case that the PR left as it is in the base says so, and names the two
+// causes: a broken base (ADR-20261201-2011) or the PR's own change to the lint library.
+#[test]
+fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
+    let case = Case::new("head-cases-unchanged");
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let verdict = check(&case.base(), &case.head(), &tools).unwrap();
+    let at = (Check::LintCorpus, "lints/ui/main.rs:1:1".to_owned());
+    assert_eq!(found(&verdict), [at], "{}", verdict.summary());
+    let message = &verdict.findings[0].message;
+    assert!(message.contains("are as in the base"), "{message}");
+    assert!(message.contains("ADR-20261201-2011"), "{message}");
 }
 
 // Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`
