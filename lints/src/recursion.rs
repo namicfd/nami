@@ -105,7 +105,8 @@
 //!   and for `drop(value)`: `std::mem::drop` is a function of another crate too. (#157)
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
-//!   pointer cannot stand for them, because `Weak<T>` holds one to the value it does not own.
+//!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
+//!   drops.
 //!   (#158)
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop
 //!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
@@ -554,9 +555,10 @@ fn callee_instance<'tcx>(
 /// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
 /// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
 /// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
-/// holds a `T`. `Weak<T>` has none, and holds no `T`. A type without a `Drop` impl drops only
-/// its fields, and a type of this crate cannot own a value behind a pointer without `unsafe`
-/// and has its `Drop` body walked, so there a `PhantomData<T>` holds nothing.
+/// holds a `T`, and so does a `ManuallyDrop<T>`, which such an impl may drop (`marker_holds`).
+/// `Weak<T>` has neither, and holds no `T`. A type without a `Drop` impl drops only its fields,
+/// and a type of this crate cannot own a value behind a pointer without `unsafe` and has its
+/// `Drop` body walked, so there a `PhantomData<T>` or a `ManuallyDrop<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -599,7 +601,8 @@ fn drop_callees<'tcx>(
                     }
                 }
                 // Only a type of another crate owns values behind a pointer: a type of this crate
-                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
+                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing, and
+                // neither does its `ManuallyDrop` (`marker_holds`).
                 let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx

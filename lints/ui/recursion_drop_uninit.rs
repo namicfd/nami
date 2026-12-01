@@ -22,14 +22,18 @@ fn guards(n: u32) -> std::array::IntoIter<Guard, 1> {
 }
 
 // Not recursive: a `ManuallyDrop` of a `Lone` never drops it, and neither does a
-// `MaybeUninit`, when no `Drop` impl of another crate holds them.
+// `MaybeUninit`, when no `Drop` impl of another crate holds them. Each sits beside a `String`,
+// so that the value has drop glue and its drop is walked. A `Vec` has a `Drop` impl of another
+// crate, but holds its elements through a `PhantomData` of them, so a `ManuallyDrop` element
+// still drops nothing.
 struct Lone(u32);
 
 impl Drop for Lone {
     fn drop(&mut self) {
         if self.0 > 0 {
-            let kept = ManuallyDrop::new(Lone(self.0 - 1));
-            let slot = MaybeUninit::new(Lone(self.0 - 1));
+            let kept = Some((ManuallyDrop::new(Lone(self.0 - 1)), String::new()));
+            let slot = (MaybeUninit::new(Lone(self.0 - 1)), String::new());
+            let listed = vec![ManuallyDrop::new(Lone(self.0 - 1))];
         }
     }
 }
