@@ -17,8 +17,10 @@ restates AGENTS.md and the ADRs, which outrank it.
 
 The CI review of the PR that adds the skill (#195) found parts of its brief template that
 AGENTS.md and the ADRs do not record, and ADR-20261129-0742 point 1 makes the agents' workflow
-policy. Stacking itself is ADR-20261129-1827 point 4; only the depth cap below is new. Each
-part came from a cost that the supervisor saw:
+policy. Points 2 to 6 record the supervisor's practice. Two numbers in them are new here, not
+practice: the default of two fix rounds (point 2) and the cap of three levels (point 3).
+Stacking itself is ADR-20261129-1827 point 4. Each part came from a cost that the supervisor
+saw:
 
 - **Fix rounds:** the reviewer is stateless and finds new points in each round. #138 took six
   CI rounds and #147 five, each a push and a paid review.
@@ -37,12 +39,13 @@ part came from a cost that the supervisor saw:
    writes no code itself: every change goes to an agent in its own worktree, through a brief.
    It queues only what point 5 allows. The skill restates AGENTS.md and the ADRs for that
    session, and where they conflict, they win.
-2. **Fix rounds.** A brief may cap the rounds an agent spends on review findings, by default
-   two after the PR is marked ready. At the cap, the agent reports and stops. A blocking
-   finding that is left goes to the maintainer. Only a gap that ADR-20261129-1954 point 3
-   allows goes to a filed issue instead. A cap only shortens work; it settles no thread.
+2. **Fix rounds.** A brief may cap the rounds an agent spends on review findings. The default,
+   new in this ADR, is two after the PR is marked ready. At the cap, the agent reports and
+   stops. A blocking finding that is left goes to the maintainer. Only a gap that
+   ADR-20261129-1954 point 3 allows goes to a filed issue instead. A cap only shortens work;
+   it settles no thread.
 3. **Stack depth.** A brief may start a task stacked on a pending dependency, as
-   ADR-20261129-1827 point 4 allows, at most three levels deep.
+   ADR-20261129-1827 point 4 allows, at most three levels deep (a cap new in this ADR).
 4. **Parking.** The supervisor may park a PR when the maintainer puts it on hold:
    1. its agent stops;
    2. the PR goes back to draft, so no paid review runs;
@@ -77,8 +80,16 @@ part came from a cost that the supervisor saw:
      heredoc that ended early once ran runbook text as commands (#69).
    - **No tight API loops.** All agents share the bot's GitHub rate limits. A pagination loop
      stops when its cursor stops changing.
-   - **No secrets or personal details out.** An agent never prints the bot's token, and never
-     puts the maintainer's personal details in a request to an outside service.
+   - **No secrets or personal details out.** An agent never prints the bot's token. It never
+     puts the maintainer's personal details in a request to any service: a web request, an
+     issue, a PR or a commit.
+   - **Agents get only sanitised context.** The supervisor never hands an agent its raw
+     memories, which hold the maintainer's words. It hands over only text it has written in
+     general terms, with no quotes and nothing personal or machine-specific.
+   - **Rewrites only where the rules call for them,** pushed with `--force-with-lease`: a
+     stacked branch onto `main` (`docs/exec-plans/README.md`), or a merge-queue failure on
+     the failing PR's own branch (ADR-0021 point 6). Otherwise an agent adds commits. A
+     refused force-push is reported, not worked around.
 
 ## Enforcement
 
