@@ -909,13 +909,14 @@ mod tests {
     #[test]
     fn a_claim_records_the_session_id() {
         let scratch = Scratch::new("task-claim-session");
+        // CI's runners have no git identity: every commit, the claim's too, gets this one.
+        let identity = [
+            ("GIT_AUTHOR_NAME", "a"),
+            ("GIT_AUTHOR_EMAIL", "a@example.invalid"),
+            ("GIT_COMMITTER_NAME", "a"),
+            ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
+        ];
         let git = |directory: &str, arguments: &[&str]| {
-            let identity = [
-                ("GIT_AUTHOR_NAME", "a"),
-                ("GIT_AUTHOR_EMAIL", "a@example.invalid"),
-                ("GIT_COMMITTER_NAME", "a"),
-                ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
-            ];
             let directory = scratch.root().join(directory);
             claims::git(&directory, arguments, &identity, None)
                 .expect("git works")
@@ -931,7 +932,7 @@ mod tests {
 
         let session = "11138fd0-0bc9-4b59-9456-029e50f6aa55";
         let holder = holder_of(Some("bot"), Some("user"), Some(session)).expect("a session ID");
-        let _ = claims::claim(&clone, "origin", &[], "t", &holder, &head).expect("t is free");
+        let _ = claims::claim(&clone, "origin", &identity, "t", &holder, &head).expect("t is free");
         let listed = claims::list(&clone, "origin").expect("the claims can be read");
         let recorded: Vec<&str> = listed.claims.iter().map(|claim| claim.holder.as_str()).collect();
         assert_eq!(recorded, [format!("agent: bot\nsession: {session}")], "the claim records it");
