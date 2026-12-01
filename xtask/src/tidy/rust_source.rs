@@ -48,12 +48,12 @@ const USE_TREES_MAX: u32 = 100_000;
 const TESTS_DIRECTORY: &str = "tests";
 
 /// The result of checking one file.
-pub struct Report {
+pub(crate) struct Report {
     pub violations: Vec<Violation>,
 }
 
 /// Parses `text` and runs every syntax rule that applies to `scope`.
-pub fn check(path: &Path, text: &str, scope: Scope) -> Report {
+pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     let file = match syn::parse_file(text) {
         Ok(file) => file,
         Err(error) => {

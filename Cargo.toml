@@ -43,6 +43,7 @@ missing_debug_implementations = "warn"
 redundant_lifetimes = "warn"
 unused_lifetimes = "warn"
 unused_qualifications = "warn"
+unreachable_pub = "warn"
 ambiguous_negative_literals = "warn"
 
 [workspace.lints.clippy]

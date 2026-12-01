@@ -15,7 +15,7 @@ use super::registry::{self, BanScope, RuleKind};
 use super::{Violation, lints, style_guide};
 
 /// Where the document was committed until ADR-20261201-1517, relative to the root.
-pub const RULES_DOC: &str = "docs/RULES.md";
+pub(crate) const RULES_DOC: &str = "docs/RULES.md";
 
 /// The command that prints the document.
 const PRINT_COMMAND: &str = "cargo xtask rules";
@@ -29,7 +29,7 @@ const TASKS_FILE: &str = "tasks.json";
 /// Renders the rules document for the tree at `root`: the tidy rules and bans from the registry,
 /// the dylint lints declared in `lints/src/`, the planned mechanisms, and the number of rules
 /// that the style guide leaves to review.
-pub fn render(root: &Path) -> io::Result<String> {
+pub(crate) fn render(root: &Path) -> io::Result<String> {
     let style_guide = fs::read_to_string(root.join(style_guide::STYLE_GUIDE))?;
     let review_count = style_guide::review_count(&style_guide);
     let mut lines: Vec<String> = Vec::new();
@@ -49,7 +49,7 @@ pub fn render(root: &Path) -> io::Result<String> {
 /// # Errors
 ///
 /// When the path cannot be inspected for another reason than its absence.
-pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
+pub(crate) fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let path = Path::new(RULES_DOC);
     if let Err(error) = root.join(path).symlink_metadata() {
         return if error.kind() == io::ErrorKind::NotFound { Ok(Vec::new()) } else { Err(error) };
@@ -65,7 +65,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// The rule `planned-task`: every planned mechanism has a task with the same id in some
 /// `docs/exec-plans/active/<plan>/tasks.json`.
-pub fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
+pub(crate) fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     let mut tasks = String::new();
     if root.join(ACTIVE_PLANS).is_dir() {
         for plan in super::entries_of(root, ACTIVE_PLANS)? {

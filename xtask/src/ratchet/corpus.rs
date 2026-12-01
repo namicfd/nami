@@ -26,7 +26,7 @@ use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
 
 /// Where the tidy fixtures live, relative to the root.
-pub const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
+pub(crate) const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
 
 /// The name endings of a firing and a passing fixture.
 const FIRES_SUFFIX: &str = ".fires.fixture";
@@ -43,7 +43,7 @@ const QUOTED_LINES: usize = 8;
 
 /// One fixture of the base.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fixture {
+pub(crate) struct Fixture {
     /// The rule it belongs to.
     pub id: String,
     /// True for `<id>.fires.fixture`, false for `<id>.passes.fixture`.
@@ -58,7 +58,7 @@ pub struct Fixture {
 
 /// One violation that a tidy run printed, as `path:line: error[rule]: message`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Report {
+pub(crate) struct Report {
     /// The path, relative to the tree's root.
     pub path: String,
     /// The line, or 0 for the whole file.
@@ -73,7 +73,7 @@ pub struct Report {
 ///
 /// Returns what is wrong if the directory or a fixture cannot be read, or if a fixture's first
 /// line does not name a plain relative path.
-pub fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
+pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     let directory = base.join(FIXTURE_DIRECTORY);
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {FIXTURE_DIRECTORY}: {error}"))?;
@@ -107,7 +107,7 @@ pub fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
 
 /// Reads the violations a tidy run printed. Lines in another form are skipped.
 #[must_use]
-pub fn parse_reports(text: &str) -> Vec<Report> {
+pub(crate) fn parse_reports(text: &str) -> Vec<Report> {
     let mut reports = Vec::new();
     for line in text.lines() {
         let Some((location, rest)) = line.split_once(": error[") else {
@@ -129,7 +129,7 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
 /// One case to plant: a base fixture, the path it goes to, and its text there, whose
 /// `// path:` header is disguised.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Planting {
+pub(crate) struct Planting {
     /// The fixture's index in [`fixtures`].
     pub fixture: usize,
     /// Where it goes, relative to the tree.
@@ -145,7 +145,7 @@ pub struct Planting {
 /// # Errors
 ///
 /// Returns what failed if a base fixture is broken.
-pub fn plan(
+pub(crate) fn plan(
     base: &Path,
     fixtures: &[Fixture],
     tree: &Path,
@@ -203,7 +203,7 @@ fn files_of(root: &Path) -> Result<Vec<String>, String> {
 /// copy of the head tree as [`plan`] says, and runs the head's `tidy --file` on it, and for a
 /// firing fixture `tidy --root` on the whole tree, into `observed`. Runs head code; judges
 /// nothing. What fails is recorded as the phase's failure, and the runs gathered are kept.
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     copied: Result<&Scratch, String>,
     built: Result<&Path, String>,
@@ -298,7 +298,7 @@ fn base_reports(
 /// draws from a stream of its own ([`super::lint::rng`]), so that each is drawn whatever the
 /// other could not be.
 #[must_use]
-pub fn rng(seed: u64) -> Rng {
+pub(crate) fn rng(seed: u64) -> Rng {
     Rng::new(seed)
 }
 
@@ -308,7 +308,7 @@ pub fn rng(seed: u64) -> Rng {
 /// planting without its run, a run that cannot be read, or runs that the seed does not draw
 /// each fail the step, and none of them drops a finding of another planting (review of #57,
 /// round 11). Without `observations` of these trees, it finds nothing.
-pub fn judge(
+pub(crate) fn judge(
     base: &Path,
     head: &Path,
     observations: Option<&Observations>,

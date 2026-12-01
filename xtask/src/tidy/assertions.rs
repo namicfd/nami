@@ -51,7 +51,7 @@ impl AssertionStats {
 
 /// The number of assertion macros in a function body, at any depth.
 #[must_use]
-pub fn count_in(block: &Block) -> u32 {
+pub(crate) fn count_in(block: &Block) -> u32 {
     let mut counter = Counter { count: 0 };
     counter.visit_block(block);
     counter.count
@@ -61,7 +61,7 @@ pub fn count_in(block: &Block) -> u32 {
 /// than [`FUNCTION_LINES_TRIVIAL_MAX`] lines, outside `#[cfg(test)]` modules and `#[test]`
 /// functions. A file that does not parse counts as nothing; the `parse` rule reports it.
 #[must_use]
-pub fn stats(text: &str, scope: Scope) -> AssertionStats {
+pub(crate) fn stats(text: &str, scope: Scope) -> AssertionStats {
     if !scope.is_nami() {
         return AssertionStats::zero();
     }

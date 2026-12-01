@@ -29,7 +29,7 @@ use super::{Check, Finding, Step, Tools, Verdict};
 use crate::json::{self, Value};
 
 /// Where the UI cases live, relative to the root.
-pub const UI_DIRECTORY: &str = "lints/ui";
+pub(crate) const UI_DIRECTORY: &str = "lints/ui";
 
 /// The header line of a UI case that passes flags to the compiler.
 const COMPILE_FLAGS: &str = "// compile-flags:";
@@ -58,7 +58,7 @@ const LINT_STREAM: u64 = 0x6C69_6E74;
 
 /// One UI case of the base.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UiCase {
+pub(crate) struct UiCase {
     /// The file name without `.rs`, which is also the target name.
     pub stem: String,
     /// True if the case is compiled as a test harness (`// compile-flags: --test`).
@@ -71,7 +71,7 @@ pub struct UiCase {
 
 /// One diagnostic of a lint, at its primary location.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Diagnostic {
+pub(crate) struct Diagnostic {
     /// The file it points at, relative to the package or workspace.
     pub file: String,
     /// One-based line.
@@ -87,7 +87,7 @@ pub struct Diagnostic {
 /// A diagnostic as the compiler prints it for people: a `level: message` line, then
 /// `--> path:line:column`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Located {
+pub(crate) struct Located {
     /// `error` or `warning`.
     pub level: String,
     /// The path as printed.
@@ -104,7 +104,7 @@ pub struct Located {
 ///
 /// Returns what is wrong if a case cannot be read, has a name that is not a target name, or
 /// passes a compiler flag that the ratchet cannot reproduce.
-pub fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
+pub(crate) fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
     let directory = base.join(UI_DIRECTORY);
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
@@ -160,7 +160,7 @@ fn is_test_case(text: &str) -> Result<bool, String> {
 /// The diagnostics that `cargo --message-format=json` printed for lints: messages with a lint
 /// code and a primary span. Other lines are skipped.
 #[must_use]
-pub fn parse_json(text: &str) -> Vec<Diagnostic> {
+pub(crate) fn parse_json(text: &str) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for line in text.lines().filter(|line| line.starts_with('{')) {
         let Ok(value) = json::parse(line) else {
@@ -199,7 +199,7 @@ fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
 /// `.stderr` or what `cargo dylint` prints, in color or not: the ratchet runs its tools without
 /// color, but a head's xtask could still print some (#151).
 #[must_use]
-pub fn parse_located(text: &str) -> Vec<Located> {
+pub(crate) fn parse_located(text: &str) -> Vec<Located> {
     let plain = without_escapes(text);
     let mut found = Vec::new();
     let mut level: Option<&str> = None;
@@ -287,7 +287,7 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// planted in a crate drawn from the head tree, into `observed`. Runs head code;
 /// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
 /// runs gathered, are kept (review of #57, round 14).
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     head: &Path,
     copied: Result<&Scratch, String>,
@@ -418,7 +418,7 @@ fn run_dylint(
 /// own, apart from the tidy corpus's ([`super::corpus::rng`]), so that the lint cases are drawn
 /// whatever the tidy corpus could not draw.
 #[must_use]
-pub fn rng(seed: u64) -> Rng {
+pub(crate) fn rng(seed: u64) -> Rng {
     Rng::new(seed ^ LINT_STREAM)
 }
 
@@ -440,7 +440,7 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// library run leaves the placed cases to be judged (review of #57, round 13). `changed` is
 /// false when nothing below `lints/` changed, which skips them; without `observations` of
 /// these trees, they find nothing.
-pub fn judge(
+pub(crate) fn judge(
     base: &Path,
     head: &Path,
     observations: Option<&Observations>,

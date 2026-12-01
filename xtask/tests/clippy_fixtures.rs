@@ -58,6 +58,10 @@ const ONE_FORM_LINTS: [&str; 11] = [
 /// `lints-shadowing-visibility`).
 const SHADOWING_LINTS: [&str; 3] = ["shadow_unrelated", "shadow_same", "shadow_reuse"];
 
+/// The lints that make a crate-private item say so (ADR-0033, point 2; strict-rust task
+/// `lints-shadowing-visibility`).
+const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
+
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
     code: String,
@@ -126,6 +130,14 @@ fn one_form_lints_fire() {
 #[test]
 fn shadowing_lints_fire() {
     assert_lints_fire(&SHADOWING_LINTS, "shadowing");
+}
+
+// Goal: an item that is reachable only inside its crate is `pub(crate)`, not `pub`
+// (ADR-0033, point 2): `unreachable_pub` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn visibility_lints_fire() {
+    assert_lints_fire(&VISIBILITY_LINTS, "visibility");
 }
 
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the

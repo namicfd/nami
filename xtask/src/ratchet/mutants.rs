@@ -85,7 +85,7 @@ const NULL_FILES: &str = "null-files";
 
 /// Seconds the null mutant's test run may take, its build in a fresh target directory
 /// included, before it is killed and gives no verdict.
-pub const NULL_SECONDS_MAX: u64 = 3600;
+pub(crate) const NULL_SECONDS_MAX: u64 = 3600;
 
 /// How often a running null mutant is looked at, in milliseconds.
 const NULL_POLL_MILLISECONDS: u64 = 200;
@@ -127,7 +127,7 @@ fn sources<'a>(head: &Path, rule_paths: &'a [String], workspace: &Workspace) -> 
 /// nothing. What fails is recorded as its phase's failure, naming the workspace, and the runs
 /// gathered are kept: a null mutant that cannot be made keeps the mutation run and its missed
 /// mutants (review of #57, round 14).
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     head: &Path,
     rule_paths: &[String],
@@ -174,7 +174,7 @@ pub fn observe(
 ///
 /// No verdict: the head's file already holds the null mutant's comment, so a test could tell
 /// the null mutant from the head by it (review of #57, round 9).
-pub fn null_mutant(file: &str, text: &str) -> Result<String, String> {
+pub(crate) fn null_mutant(file: &str, text: &str) -> Result<String, String> {
     // `listed_files` gives only plain relative paths; another name here is a caller's bug.
     assert!(
         super::tree::is_plain_relative(Path::new(file)),
@@ -323,7 +323,7 @@ fn polls_within(seconds: u64) -> u64 {
 ///
 /// No verdict: a line that is not of that form, or whose path is not a plain relative one, so
 /// that no null mutant is written outside the copy or to a file nobody named.
-pub fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
+pub(crate) fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
     let mut files = BTreeSet::new();
     let mut lines: u32 = 0;
     for line in listing.lines().filter(|line| !line.trim().is_empty()) {
@@ -407,7 +407,7 @@ fn judge_null(
 }
 
 /// What the mutation steps judge.
-pub struct Inputs<'a> {
+pub(crate) struct Inputs<'a> {
     /// The base tree.
     pub base: &'a Path,
     /// The head tree.
@@ -432,7 +432,7 @@ type Starts = BTreeMap<&'static str, BTreeMap<String, Vec<u32>>>;
 /// Judges the recorded runs in two steps, workspace by workspace: [`Step::Mutants`], the
 /// mutation runs, and [`Step::NullRun`], the null-mutant runs. A workspace that cannot be
 /// judged fails its step, and the other workspaces are judged on (review of #57, round 11).
-pub fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
+pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
     let mut starts = Starts::new();
     mutation_step(inputs, &mut starts, verdict);
     null_step(inputs, &starts, verdict);
@@ -751,7 +751,7 @@ fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result
 /// Replaces the headers that `git diff --no-index` writes, which name the two trees, with the
 /// headers of an ordinary diff of `relative`.
 #[must_use]
-pub fn with_headers(diff: &str, relative: &str, is_new: bool) -> String {
+pub(crate) fn with_headers(diff: &str, relative: &str, is_new: bool) -> String {
     let Some(first_hunk) = diff.find("\n@@").map(|index| index + 1) else {
         return String::new();
     };
@@ -830,7 +830,7 @@ fn run_mutants(
 
 /// One finding per line of cargo-mutants' `missed.txt`: `path:line:column: what`.
 #[must_use]
-pub fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
+pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
     let findings: Vec<Finding> = missed
         .lines()
         .filter(|line| !line.trim().is_empty())

@@ -18,7 +18,7 @@ use std::path::Path;
 use std::{fs, io};
 
 // Which file is the style guide decides what `doc-tag` checks, so it is core (ADR-0022).
-pub use super::STYLE_GUIDE;
+pub(crate) use super::STYLE_GUIDE;
 use super::{Violation, lints, manifest, registry};
 
 /// The tag of a rule that no tool checks.
@@ -63,7 +63,7 @@ const TOOL_NAMES: [&str; 13] = [
 
 /// One mechanism tag in the style guide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tag<'a> {
+pub(crate) struct Tag<'a> {
     /// One-based line number.
     pub line: u32,
     /// The text between `[` and `]`, such as `tidy:usize`.
@@ -72,7 +72,7 @@ pub struct Tag<'a> {
 
 /// What exists in the tree for a tag to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mechanisms {
+pub(crate) struct Mechanisms {
     /// Lints switched on under `[workspace.lints.clippy]`.
     pub clippy: Vec<String>,
     /// Lints switched on under `[workspace.lints.rust]`.
@@ -83,7 +83,7 @@ pub struct Mechanisms {
 
 impl Mechanisms {
     /// Reads the lint tables of the root manifest and the lint declarations in `lints/src/`.
-    pub fn load(root: &Path) -> io::Result<Self> {
+    pub(crate) fn load(root: &Path) -> io::Result<Self> {
         let manifest = fs::read_to_string(root.join("Cargo.toml"))?;
         let declared = lints::declared(root)?;
         let enforced = declared.into_iter().filter(lints::DylintLint::is_enforced);
@@ -97,7 +97,7 @@ impl Mechanisms {
 
 /// The mechanism tags in the rules of the style guide: every `[tag]` in backticks from the
 /// first `## ` heading on, outside fenced code blocks.
-pub fn tags(text: &str) -> Vec<Tag<'_>> {
+pub(crate) fn tags(text: &str) -> Vec<Tag<'_>> {
     let mut found = Vec::new();
     for (line_number, line) in rule_lines(text) {
         let spans = line.split("`[").skip(1).filter_map(|piece| piece.split_once("]`"));
@@ -135,13 +135,13 @@ fn rule_lines(text: &str) -> Vec<(u32, &str)> {
 }
 
 /// The number of `[review]` tags: rules that no tool checks.
-pub fn review_count(text: &str) -> usize {
+pub(crate) fn review_count(text: &str) -> usize {
     tags(text).iter().filter(|tag| tag.content == REVIEW).count()
 }
 
 /// The rules of the style guide: `doc-tag`, every tag has a known form and names something
 /// that exists, and `doc-tool-name` ([`check_tool_names`]).
-pub fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violation> {
+pub(crate) fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violation> {
     let mut violations = check_tool_names(relative, text);
     for tag in tags(text) {
         if let Some(problem) = problem(tag.content, mechanisms) {
@@ -155,7 +155,7 @@ pub fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violat
 /// The rule `doc-tool-name`: the prose of a rule names no checking tool, and no code span in it
 /// is a command of one. Other code spans, tags among them, are not prose. A line with an odd
 /// number of backticks is reported, because a code span across lines would swap code and prose.
-pub fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_number, line) in rule_lines(text) {
         let lower = line.to_lowercase();

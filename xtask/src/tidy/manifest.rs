@@ -44,7 +44,7 @@ enum Section {
 
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
 /// directory (ADR-0015).
-pub fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<String> = fs::read_dir(root.join("crates"))?
         .map(|entry| entry.map(|directory| directory.file_name().to_string_lossy().into_owned()))
         .collect::<io::Result<_>>()?;
@@ -55,7 +55,11 @@ pub fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 
 /// Checks the normal and build dependencies of one crate manifest: each is `libm` or a
 /// workspace crate, and none is renamed.
-pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) -> Vec<Violation> {
+pub(crate) fn check_manifest(
+    relative: &Path,
+    text: &str,
+    workspace_crates: &[String],
+) -> Vec<Violation> {
     let is_allowed = |name: &str| name == "libm" || workspace_crates.iter().any(|ok| ok == name);
     let mut violations = Vec::new();
     let mut section = Section::Other;
@@ -91,7 +95,7 @@ pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) 
 /// Checks the workspace manifest. Crates inherit `[workspace.dependencies]` with
 /// `name.workspace = true`, so a rename there would hide a crate from [`check_manifest`]. A
 /// `[patch]` or `[replace]` there would swap the source of `libm` under its own name.
-pub fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = check_overrides(relative, text);
     let mut section = Section::Other;
     for (line_index, untrimmed) in text.lines().enumerate() {
@@ -185,7 +189,7 @@ fn overridden(key: &str) -> String {
 
 /// The lints that the table `[<table>]` of a manifest switches on: those set to `warn`, `deny`
 /// or `forbid`, as a plain string or as `{ level = "..." }`. A lint set to `allow` is not listed.
-pub fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
+pub(crate) fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
     let mut lints = Vec::new();
     let mut in_table = false;
     for line in manifest.lines().map(str::trim) {
