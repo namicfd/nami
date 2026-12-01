@@ -39,12 +39,13 @@
 //!   away, returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of
 //!   every type of this crate that the value holds. Those are its own type and the types it holds
 //!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
-//!   captures of closures. Below a type with a `Drop` impl of a crate outside nami, a
-//!   `PhantomData<T>` holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that
-//!   they own values behind a pointer, and what the compiler's drop check reads. `Weak<T>` has
-//!   no such field and holds no `T`. A type of this crate, or of another nami crate
-//!   (`NAMI_CRATES`), would need `unsafe` to own a value behind a pointer, which nami bans, so its
-//!   `PhantomData<T>` holds nothing, as it does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
+//!   captures of closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>`
+//!   holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values
+//!   behind a pointer, and what the compiler's drop check reads. It also stands for the `T`s
+//!   that the impl's body may drop, which the lint does not walk. `Weak<T>` has no such field
+//!   and holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
+//!   which nami bans, and its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it
+//!   does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
 //!   that the compiler generates, which drops the closure's captures after the call. So the
@@ -108,6 +109,12 @@
 //! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
 //!   read as dropping its captures: only a `Box` around it is peeled off. That is a false
 //!   positive, not a missed cycle.
+//! - A `Drop` type of another nami crate, such as a handle that only tags a type with
+//!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That
+//!   is a false positive, kept on purpose: the body of a `Drop` impl of another crate is not
+//!   walked, and it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what
+//!   stands for it. Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
+//!   (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its
@@ -150,15 +157,6 @@ const DROPPED_TYPES_MAX: usize = 2_000;
 /// Upper bound on the `Box`es peeled off a value called through `FnOnce::call_once`. A value
 /// boxed deeper than this counts as dropped when it is called, so the search fails closed.
 const BOXES_MAX: usize = 64;
-
-/// The crates of nami's workspace, by crate name, except `alloc_guard`, the one crate that may
-/// use `unsafe` (ADR-0014). A type of theirs cannot own a value behind a pointer, so its
-/// `PhantomData<T>` holds nothing, as for a type of the crate being checked. A crate missing
-/// here counts as owning a `T` behind its `PhantomData<T>`, so a new crate that nobody adds
-/// fails closed, with a report too many and never one too few. No package in nami's
-/// `Cargo.lock` outside the workspace shares these names; one that did would fail open, and
-/// nothing checks the list against the workspace yet (#192).
-const NAMI_CRATES: [&str; 5] = ["base", "kernels", "reference", "solver", "xtask"];
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
@@ -547,13 +545,12 @@ fn callee_instance<'tcx>(
 /// does not normalize.
 ///
 /// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
-/// `Vec<T>` and `Rc<T>` do. Such a type of a crate outside nami says so with a `PhantomData<T>`
-/// among its fields, directly or in a field's fields, which is what the compiler's drop check
-/// reads as well. So
-/// below such a `Drop` impl, a `PhantomData<T>` holds a `T`. `Weak<T>` has none, and holds no
-/// `T`. A type without a `Drop` impl drops only its fields, and a type of this crate or of
-/// another nami crate cannot own a value behind a pointer without `unsafe`, so there a
-/// `PhantomData<T>` holds nothing.
+/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
+/// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
+/// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
+/// holds a `T`. `Weak<T>` has none, and holds no `T`. A type without a `Drop` impl drops only
+/// its fields, and a type of this crate cannot own a value behind a pointer without `unsafe`
+/// and has its `Drop` body walked, so there a `PhantomData<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -562,10 +559,10 @@ fn drop_callees<'tcx>(
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
     // Every type that the value holds, in the order found, and whether it is a part of a type
-    // of a crate outside nami with a `Drop` impl. It is also the work list. A type without drop
-    // glue is walked too: it holds no `Drop` impl, except behind the markers and pointers the
-    // walk stops at, and asking the compiler about drop glue overflows on a type nested deeper
-    // than its limit.
+    // of another crate with a `Drop` impl. It is also the work list. A type without drop glue
+    // is walked too: it holds no `Drop` impl, except behind the markers and pointers the walk
+    // stops at, and asking the compiler about drop glue overflows on a type nested deeper than
+    // its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> = FxIndexSet::default();
     let _newly_added = held.insert((dropped, false));
     for index in 0..=DROPPED_TYPES_MAX {
@@ -595,7 +592,9 @@ fn drop_callees<'tcx>(
                         _ => return Err(DropUnknown::Unnormalized),
                     }
                 }
-                let owning = is_outside_nami(tcx, adt.did()) && (below_drop_impl || has_drop_impl);
+                // Only a type of another crate owns values behind a pointer: a type of this crate
+                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
+                let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
                         .try_normalize_erasing_regions(typing_env, field.ty(tcx, adt_args))
@@ -621,16 +620,9 @@ fn drop_callees<'tcx>(
     unreachable!("the walk returns at the latest when it reaches the type bound");
 }
 
-/// Whether `item` is of a crate outside nami: neither the crate being checked nor one of
-/// `NAMI_CRATES`. Only a type of such a crate owns values behind a pointer, because a type of a
-/// nami crate would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
-fn is_outside_nami(tcx: TyCtxt<'_>, item: DefId) -> bool {
-    !item.is_local() && !NAMI_CRATES.contains(&tcx.crate_name(item.krate).as_str())
-}
-
 /// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
-/// below a `Drop` impl of a crate outside nami and nothing elsewhere. A `ManuallyDrop<T>` never
-/// drops its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
+/// below a `Drop` impl of another crate and nothing elsewhere. A `ManuallyDrop<T>` never drops
+/// its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
 /// `ManuallyDrop<T>`.
 fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
