@@ -1,0 +1,46 @@
+error: `widen` is recursive: widen -> widen::<Fan<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:26:1
+   |
+LL | fn widen<T>(n: u32, value: T) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `start_widen` cannot be shown to be free of recursion: the search reached `widen`, which drops a value whose type holds more than 2000 types. If the type grows with generic arguments that grow with every call, rewrite the call as a bounded loop; if it is simply that large, split it (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:32:1
+   |
+LL | fn start_widen() {
+   | ^^^^^^^^^^^^^^^^
+
+error: `deeper` is recursive: deeper -> deeper::<std::option::Option<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:38:1
+   |
+LL | fn deeper<T>(value: T, n: u32) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `start_deeper` cannot be shown to be free of recursion: its calls reach more than 100000 function instances, or nest more than 500 deep. The search stopped in `deeper`, which probably calls itself with generic arguments that grow with every call. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:44:1
+   |
+LL | fn start_deeper() {
+   | ^^^^^^^^^^^^^^^^^
+
+error: `climb` is recursive: climb -> climb::<std::option::Option<T>>. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:63:1
+   |
+LL | fn climb<T: Grow>(n: u32, value: T) {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: `start_climb` cannot be shown to be free of recursion: the search reached `climb`, which drops a value whose type, or a type that it holds, does not normalize, so the `Drop` impls that the drop runs are not known. Most likely the type grows with generic arguments that grow with every call until the compiler gives up on it, then rewrite the call as a bounded loop. If not, this is a gap in the lint: file it with `cargo xtask issue file --kind bug <file.md>` (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:70:1
+   |
+LL | fn start_climb() {
+   | ^^^^^^^^^^^^^^^^
+
+error: `main` cannot be shown to be free of recursion: the search reached `widen`, which drops a value whose type holds more than 2000 types. If the type grows with generic arguments that grow with every call, rewrite the call as a bounded loop; if it is simply that large, split it (ADR-0006)
+  --> $DIR/recursion_drop_growth.rs:74:1
+   |
+LL | fn main() {
+   | ^^^^^^^^^
+
+error: aborting due to 7 previous errors
+
