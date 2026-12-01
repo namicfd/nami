@@ -292,6 +292,7 @@ mod tests {
             adr(3, Kind::Policy, "- Date: 2026-11-29"),
             adr(35, Kind::Technical, "- Amends: ADR-0036 (see ADR-0001)"),
             adr(36, Kind::Technical, "- Status: Superseded by ADR-0035"),
+            adr(37, Kind::Technical, "- Context: ADR-0001"),
         ];
         assert_eq!(check_kinds(&clean), Vec::new());
         let misfiled = [
