@@ -140,8 +140,8 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     } else if position > 0 {
         "an ADR has one status line at most. Delete this one"
     } else if !line.starts_with(SUPERSEDED) {
-        "`adr-kind` and the index read the status line in this form alone. Write it so, at the \
-         start of the line, without emphasis"
+        "`adr-kind` and the index read only `- Status: Superseded by ADR-<id>`, exactly: in \
+         this case and spacing, at the start of the line, without emphasis. Rewrite the line so"
     } else if !in_header {
         "a status line below the header is not read by `adr-kind` or the index. Move it into \
          the header"
@@ -405,7 +405,7 @@ mod tests {
             assert!(deleted.message.contains("Delete the line"), "{deleted}");
         }
         for rewritten in &violations[4..] {
-            assert!(rewritten.message.contains("in this form alone"), "{rewritten}");
+            assert!(rewritten.message.contains("Rewrite the line so"), "{rewritten}");
         }
     }
 

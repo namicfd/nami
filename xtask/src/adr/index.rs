@@ -151,7 +151,7 @@ pub fn status_value(line: &str) -> Option<&str> {
     let rest = after_key.and_then(|_| key.get(KEY.len()..))?;
     let value = rest.trim_start_matches(is_emphasis).trim_start().strip_prefix(':')?;
     let value = value.trim().trim_matches(is_emphasis).trim();
-    assert!(value.len() < line.len(), "the value is a part of the line");
+    assert!(value.trim() == value, "the value has no spacing around it");
     Some(value)
 }
 

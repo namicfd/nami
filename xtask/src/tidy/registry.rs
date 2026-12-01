@@ -73,8 +73,10 @@ pub const RULES: &[Rule] = &[
                  of list item: indented, with the bullet `-`, `*` or `+`, and with emphasis \
                  or spacing around the key (`- **Status:**`, `- Status :`). It reports any \
                  other status, a second status line, one below the header, a successor in \
-                 another form, and a successor without an ID. A status named in prose is not \
-                 read.",
+                 another form, and a successor without an ID. Lines in fenced code count too. \
+                 Not read: a status named in prose, a line without a bullet (`Status:`, \
+                 `**Status:**`), an ordered item (`1. Status:`), a `## Status` heading, a key \
+                 in backticks, and a table row.",
         reference: "ADR-20261129-1613",
     },
     Rule {

@@ -213,7 +213,9 @@ mod tests {
         assert_eq!(rules(&violations)[..1], ["adr-status"]);
         assert_eq!(violations.len(), 6, "status and five missing sections");
         let forms = ["- **Status:** Accepted", "* Status: Accepted", "+ Status: Proposed"];
-        for form in forms.into_iter().chain(["  - Status: Accepted", "- status: Accepted"]) {
+        let others =
+            ["  - Status: Accepted", "- status: Accepted", "* Status: Superseded by ADR-0002"];
+        for form in forms.into_iter().chain(others) {
             let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
             assert_eq!(rules(&check_adr(path, &malformed)), ["adr-status"], "{form}");
         }
