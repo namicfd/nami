@@ -453,6 +453,38 @@ fn session_start_extends_path_and_reports_findings() {
     assert_eq!(fs::read_to_string(&env_file).unwrap(), export, "but only once");
 }
 
+// Goal: `cargo xtask task claim` refuses to claim under Claude Code without a session ID, or
+// with `-`, before it does anything else, and lets a claim with one through. Method: run the
+// binary in a scratch workspace with an ID that is not a task ID, so that a claim that gets past
+// the session check stops at the ID check, with no git and no network.
+#[test]
+fn claim_under_claude_code_needs_a_session_id() {
+    let scratch = Scratch::new("claim-session");
+    scratch.write("Cargo.toml", "[workspace]\n");
+    scratch.write("xtask/Cargo.toml", "[package]\n");
+    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    let claim = |session: Option<&str>| {
+        let mut command = Command::new(&xtask);
+        let _ = command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
+        let _ = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
+        let _ = session.map(|session| command.env("NAMI_SESSION_ID", session));
+        let output = command.output().expect("xtask runs");
+        assert_eq!(output.status.code(), Some(1), "the claim fails either way");
+        String::from_utf8(output.stderr).expect("xtask prints UTF-8")
+    };
+    for missing in [None, Some("")] {
+        let refused = claim(missing);
+        let why = "task: cannot claim: this runs under Claude Code (CLAUDECODE is set), but \
+                   NAMI_SESSION_ID is not";
+        assert!(refused.starts_with(why), "{refused}");
+    }
+    let dash = claim(Some("-"));
+    assert!(dash.starts_with("task: cannot claim: NAMI_SESSION_ID must be"), "{dash}");
+    let through = claim(Some("s1"));
+    assert!(through.starts_with("task: `Not-A-Task` is not a task id"), "{through}");
+}
+
 /// The calls the fake `cargo` recorded in `checkout`:
 /// `<directory>|<toolchain>|<toolchain source>|<arguments>`.
 fn cargo_calls(checkout: &Path) -> Vec<String> {

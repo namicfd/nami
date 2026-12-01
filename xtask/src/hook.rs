@@ -701,7 +701,8 @@ fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
 /// Appends `export NAMI_SESSION_ID=<id>` ([`SESSION_ID_VARIABLE`]) to `env_file`, the file that
 /// `CLAUDE_ENV_FILE` names, with the `session_id` of the session-start `payload`, so that every
 /// later command of the session sees it and a claim commit records it (`cargo xtask task
-/// claim`). The line goes in once per ID; a later one, after a resume or `/clear`, wins.
+/// claim`). The line goes in unless it is the last export of the variable there already; the
+/// last one wins, as after a resume or `/clear` with a new ID.
 ///
 /// Returns a note for the agent when it exports nothing: without an env file, or without a
 /// session ID that is safe in a shell line ([`is_safe_session_id`]). An unsafe ID is never
@@ -726,8 +727,25 @@ fn export_session_id(env_file: Option<&Path>, payload: &str) -> io::Result<Optio
     let shell_special = ['\n', '\'', '"', '$', ';', ' ', '`', '\\'];
     assert!(!session_id.contains(shell_special), "the ID needs no shell quoting");
     let line = format!("export {SESSION_ID_VARIABLE}={session_id}");
-    append_once(env_file, &line)?;
+    let existing = fs::read_to_string(env_file).unwrap_or_default();
+    if let Some(addition) = session_addition(&existing, &line) {
+        append(env_file, &addition)?;
+    }
     Ok(None)
+}
+
+/// The text that makes `line`, an export of [`SESSION_ID_VARIABLE`], the last such export in an
+/// env file that holds `existing`, or `None` if it is already: an earlier ID's line wins again
+/// only by coming last (IDs A, B, A).
+fn session_addition(existing: &str, line: &str) -> Option<String> {
+    let prefix = format!("export {SESSION_ID_VARIABLE}=");
+    assert!(line.starts_with(&prefix), "the line exports the session ID");
+    let mut exports =
+        existing.lines().map(str::trim).filter(|present| present.starts_with(&prefix));
+    if exports.next_back() == Some(line) {
+        return None;
+    }
+    Some(own_line(existing, line))
 }
 
 /// True if `session_id` is 1 to [`SESSION_ID_CHARACTERS_MAX`] characters of `[A-Za-z0-9_-]`:
@@ -764,9 +782,14 @@ fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
 fn append_once(env_file: &Path, line: &str) -> io::Result<()> {
     assert!(!line.is_empty() && !line.contains('\n'), "one line is appended");
     let existing = fs::read_to_string(env_file).unwrap_or_default();
-    let Some(addition) = env_file_addition(&existing, line) else {
-        return Ok(());
-    };
+    match env_file_addition(&existing, line) {
+        Some(addition) => append(env_file, &addition),
+        None => Ok(()),
+    }
+}
+
+/// Appends `addition`, whole lines, to `env_file`.
+fn append(env_file: &Path, addition: &str) -> io::Result<()> {
     assert!(addition.ends_with('\n'), "the file ends with a whole line");
     fs::OpenOptions::new().create(true).append(true).open(env_file)?.write_all(addition.as_bytes())
 }
@@ -783,8 +806,14 @@ fn env_file_addition(existing: &str, line: &str) -> Option<String> {
     if existing.lines().any(|present| present.trim() == line) {
         return None;
     }
+    Some(own_line(existing, line))
+}
+
+/// `line` as text to append to `existing` so that it stands on a line of its own.
+fn own_line(existing: &str, line: &str) -> String {
+    assert!(!line.contains('\n'), "one line");
     let separator = if existing.is_empty() || existing.ends_with('\n') { "" } else { "\n" };
-    Some(format!("{separator}{line}\n"))
+    format!("{separator}{line}\n")
 }
 
 /// What the stop hook does with the gate for one working state.
@@ -1545,6 +1574,11 @@ mod tests {
         assert_eq!(export(r#"{"session_id":"s2"}"#), None, "a new ID");
         let both = "export A=1\nexport NAMI_SESSION_ID=s-1_A\nexport NAMI_SESSION_ID=s2\n";
         assert_eq!(contents(), both, "comes last, so it wins");
+        assert_eq!(export(r#"{"session_id":"s-1_A"}"#), None, "the first ID once more");
+        let again = format!("{both}export NAMI_SESSION_ID=s-1_A\n");
+        assert_eq!(contents(), again, "comes last again, so it wins again");
+        assert_eq!(export(r#"{"session_id":"s-1_A"}"#), None, "and stays last");
+        assert_eq!(contents(), again, "without another line");
 
         let too_long = format!(r#"{{"session_id":"{}"}}"#, "a".repeat(129));
         for payload in [
@@ -1561,7 +1595,7 @@ mod tests {
             assert!(note.contains("refuses to claim"), "{note}");
             assert!(!note.contains("touch"), "the ID is not echoed: {note}");
         }
-        assert_eq!(contents(), both, "nothing unsafe is written");
+        assert_eq!(contents(), again, "nothing unsafe is written");
 
         let unset = super::export_session_id(None, r#"{"session_id":"s3"}"#).expect("no file");
         let unset = unset.expect("the hook says why it exports nothing");

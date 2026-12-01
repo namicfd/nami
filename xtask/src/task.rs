@@ -655,24 +655,43 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
 ///
 /// # Errors
 ///
-/// Fails if `NAMI_SESSION_ID` is set but not a safe session ID ([`claim_session`]).
+/// Fails as [`holder_of`] does.
 fn holder(root: &Path) -> Result<String, String> {
-    let agent = std::env::var("NAMI_AGENT_ID").ok().filter(|value| !value.is_empty());
-    let agent = agent.or_else(|| {
-        let name = claims::git(root, &["config", "user.name"], &[], None).ok()?;
-        Some(name.trim().to_owned()).filter(|name| !name.is_empty())
-    });
+    let agent = std::env::var("NAMI_AGENT_ID").ok();
+    let user_name = claims::git(root, &["config", "user.name"], &[], None).ok();
     // `run` has already refused a claim under Claude Code without a session.
-    let session = claim_session(session_variable().as_deref(), false)?;
-    Ok(holder_text(agent.as_deref().unwrap_or("unknown"), &session))
+    holder_of(agent.as_deref(), user_name.as_deref(), session_variable().as_deref())
 }
 
-/// The holder paragraph of a claim commit: `agent` and `session` on a line each.
-fn holder_text(agent: &str, session: &str) -> String {
-    assert!(!agent.contains('\n') && !session.contains('\n'), "one line each");
+/// The holder paragraph of a claim commit, `agent: <agent>` and `session: <session>` on a line
+/// each. The agent is `agent` (`NAMI_AGENT_ID`), else `user_name` (git's `user.name`), else
+/// `unknown`; the session is `session` (`NAMI_SESSION_ID`) as [`claim_session`] takes it.
+///
+/// # Errors
+///
+/// Fails if the agent's name holds a control character, such as a line break, or if
+/// `session` is set but not a session ID.
+fn holder_of(
+    agent: Option<&str>,
+    user_name: Option<&str>,
+    session: Option<&str>,
+) -> Result<String, String> {
+    let agent = [agent, user_name]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or("unknown");
+    if agent.contains(char::is_control) {
+        return Err("cannot claim: the agent's name (NAMI_AGENT_ID, or else git's user.name) \
+                    holds a control character, such as a line break"
+            .to_owned());
+    }
+    let session = claim_session(session, false)?;
     let text = format!("agent: {agent}\nsession: {session}");
-    assert_eq!(text.lines().count(), 2, "the holder is agent and session");
-    text
+    assert!(!text.contains("\n\n"), "the holder is one paragraph of the claim commit");
+    assert!(text.ends_with(&format!("\nsession: {session}")), "the session is the last line");
+    Ok(text)
 }
 
 /// The value of `NAMI_SESSION_ID`, which the session-start hook exports.
@@ -686,21 +705,26 @@ fn session_variable() -> Option<String> {
 ///
 /// # Errors
 ///
-/// Fails if `session` is set but not a safe session ID, or, under Claude Code, if it is unset
-/// or empty.
+/// Fails if `session` is set but not a session ID: unsafe ([`crate::hook::is_safe_session_id`]),
+/// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
 fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<String, String> {
     let variable = crate::hook::SESSION_ID_VARIABLE;
+    let is_id = |id: &str| {
+        crate::hook::is_safe_session_id(id)
+            && id.chars().any(|character| character.is_ascii_alphanumeric())
+    };
     match session.filter(|session| !session.is_empty()) {
-        Some(session) if crate::hook::is_safe_session_id(session) => Ok(session.to_owned()),
+        Some(session) if is_id(session) => Ok(session.to_owned()),
         Some(_) => Err(format!(
-            "cannot claim: {variable} must be 1 to {} letters, digits, `_` and `-`",
+            "cannot claim: {variable} must be 1 to {} letters, digits, `_` and `-`, with a \
+             letter or digit among them",
             crate::hook::SESSION_ID_CHARACTERS_MAX
         )),
         None if under_claude_code => Err(format!(
             "cannot claim: this runs under Claude Code (CLAUDECODE is set), but {variable} is \
              not, so the claim could not name its session; the session-start hook (`cargo \
-             xtask hook session-start`) exports it into new sessions: start a new session, or \
-             export {variable} as your session's ID"
+             xtask hook session-start`) exports it into each new session, so start a new \
+             session (or `/clear`) and claim from there; never make an ID up"
         )),
         None => Ok("-".to_owned()),
     }
@@ -809,9 +833,10 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 
 #[cfg(test)]
 mod tests {
-    use super::{State, claim_session, holder_text, outside_owner_paths, plan_stage, states};
+    use super::{State, claim_session, claims, holder_of, outside_owner_paths, plan_stage, states};
     use crate::task::claims::Claim;
     use crate::task::plan::Task;
+    use crate::tidy::scratch::Scratch;
     use std::path::PathBuf;
 
     fn task(id: &str, depends_on: &[&str], passes: bool) -> Task {
@@ -877,26 +902,50 @@ mod tests {
         );
     }
 
-    // Goal: a claim commit's holder names the session from `NAMI_SESSION_ID`, under Claude Code
-    // and outside it, and `-` only outside Claude Code without one. Method: build the holder as
-    // `take` does, and read it back as `claims::list` does, from the second paragraph.
+    // Goal: a claim commit records the session from `NAMI_SESSION_ID`, and `-` only without
+    // one; a session or agent that would break the commit's holder paragraph is refused, not
+    // a panic. Method: claim with the holder that `take` builds, in a scratch remote, and read
+    // the claim back with `claims::list`.
     #[test]
     fn a_claim_records_the_session_id() {
+        let scratch = Scratch::new("task-claim-session");
+        let git = |directory: &str, arguments: &[&str]| {
+            let identity = [
+                ("GIT_AUTHOR_NAME", "a"),
+                ("GIT_AUTHOR_EMAIL", "a@example.invalid"),
+                ("GIT_COMMITTER_NAME", "a"),
+                ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
+            ];
+            let directory = scratch.root().join(directory);
+            claims::git(&directory, arguments, &identity, None)
+                .expect("git works")
+                .trim()
+                .to_owned()
+        };
+        let _ = git(".", &["init", "--quiet", "--bare", "remote.git"]);
+        let _ = git(".", &["clone", "--quiet", "remote.git", "clone"]);
+        let _ = git("clone", &["commit", "--quiet", "--allow-empty", "-m", "main"]);
+        let _ = git("clone", &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+        let head = git("clone", &["rev-parse", "HEAD"]);
+        let clone = scratch.root().join("clone");
+
         let session = "11138fd0-0bc9-4b59-9456-029e50f6aa55";
-        for under_claude_code in [true, false] {
-            let recorded = claim_session(Some(session), under_claude_code).expect("a safe ID");
-            assert_eq!(recorded, session, "the ID is recorded as it is");
-            let holder = holder_text("nami-agent[bot]", &recorded);
-            let message = format!("Claim t\n\n{holder}\n\nNonce: 1\n");
-            let read_back = message.split("\n\n").nth(1).expect("the holder paragraph");
-            assert_eq!(read_back, format!("agent: nami-agent[bot]\nsession: {session}"));
+        let holder = holder_of(Some("bot"), Some("user"), Some(session)).expect("a session ID");
+        let _ = claims::claim(&clone, "origin", &[], "t", &holder, &head).expect("t is free");
+        let listed = claims::list(&clone, "origin").expect("the claims can be read");
+        let recorded: Vec<&str> = listed.claims.iter().map(|claim| claim.holder.as_str()).collect();
+        assert_eq!(recorded, [format!("agent: bot\nsession: {session}")], "the claim records it");
+
+        let fallback = holder_of(Some(" "), Some("user\n"), None);
+        assert_eq!(fallback, Ok("agent: user\nsession: -".to_owned()), "outside Claude Code");
+        assert_eq!(holder_of(None, None, Some("")), Ok("agent: unknown\nsession: -".to_owned()));
+        for unsafe_id in ["-", "--", "a b", "a\n\nagent: other", "$(x)", &"a".repeat(129)] {
+            let refused = holder_of(Some("bot"), None, Some(unsafe_id)).expect_err("refused");
+            assert!(refused.contains("NAMI_SESSION_ID must be 1 to 128"), "{unsafe_id}: {refused}");
         }
-        assert_eq!(claim_session(None, false), Ok("-".to_owned()), "outside Claude Code");
-        assert_eq!(claim_session(Some(""), false), Ok("-".to_owned()), "an empty one is none");
-        for unsafe_id in ["a b", "a\n\nagent: other", "$(x)", &"a".repeat(129)] {
-            let refused = claim_session(Some(unsafe_id), false).expect_err("never recorded");
-            assert!(refused.contains("NAMI_SESSION_ID must be 1 to 128"), "{refused}");
-        }
+        let broken_agent = holder_of(Some("a\nsession: other"), None, Some(session));
+        let refused = broken_agent.expect_err("an agent name on two lines is refused");
+        assert!(refused.contains("holds a control character"), "{refused}");
     }
 
     // Goal: under Claude Code, a claim without `NAMI_SESSION_ID`, unset or empty, is refused
@@ -908,8 +957,11 @@ mod tests {
             assert!(refused.starts_with("cannot claim: this runs under Claude Code"), "{refused}");
             assert!(refused.contains("NAMI_SESSION_ID is not"), "{refused}");
             assert!(refused.contains("start a new session"), "says how: {refused}");
+            assert!(refused.contains("never make an ID up"), "{refused}");
         }
+        assert!(claim_session(Some("-"), true).is_err(), "`-` names no session");
         assert_eq!(claim_session(Some("s1"), true), Ok("s1".to_owned()), "with one it claims");
+        assert_eq!(claim_session(None, false), Ok("-".to_owned()), "outside Claude Code");
     }
 
     // Goal: only the plan files that `plan::load` reads count at the base, each with its stage;
