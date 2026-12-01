@@ -10,10 +10,9 @@
 //!
 //! - a free function, an inherent method, or a trait method whose impl is now known: the search
 //!   continues in that function, with the resolved arguments;
-//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the
-//!   search continues in the trait's own declaration. A default body there is taken to be the
-//!   one that runs, so a default method that calls itself is found; a method without a body
-//!   ends the path;
+//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the search
+//!   continues in the trait's own declaration. A default body there is taken to be the one that
+//!   runs, so a default method that calls itself is found; a method without a body ends the path;
 //! - a function of another crate: the path ends.
 //!
 //! So `fn through<P: Probe>(p: &P) { p.value() }` has no cycle on its own, but
@@ -26,12 +25,12 @@
 //!
 //! A call is any of these in a function body:
 //!
-//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the
-//!   `f` in `apply(f, x)` or `.map(T::f)`;
+//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the `f`
+//!   in `apply(f, x)` or `.map(T::f)`;
 //! - a method call `x.f()`;
 //! - an operator that type checking resolved to a trait method: `a + b`, `a == b`, `-a`, `!a`,
-//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place
-//!   is mutated);
+//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place is
+//!   mutated);
 //! - a deref that the compiler inserts through `Deref` or `DerefMut`: autoderef of a method
 //!   receiver or a field access, and deref coercion.
 //!
@@ -49,22 +48,22 @@
 //! # Known gaps
 //!
 //! - A cycle that crosses crates through a generic callback is not seen. If a function of this
-//!   crate calls a generic function of another crate, which calls back through a trait impl or
-//!   a closure of this crate, the path ends at the foreign function: its body is not available
-//!   under `cargo check`. Closures still count for the function that defines them.
+//!   crate calls a generic function of another crate, which calls back through a trait impl or a
+//!   closure of this crate, the path ends at the foreign function: its body is not available under
+//!   `cargo check`. Closures still count for the function that defines them.
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
 //!   impls whose values were coerced to `dyn Trait`.
-//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is
-//!   seen only where it is named, so a pointer that is stored (in a struct, a static or a
-//!   table) and called from a function that did not name it closes no cycle. Kernels ban `dyn`
-//!   and function pointers (ADR-0003), but not `impl Fn` parameters.
+//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
+//!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
+//!   called from a function that did not name it closes no cycle. Kernels ban `dyn` and function
+//!   pointers (ADR-0003), but not `impl Fn` parameters.
 //! - `Drop` is not an edge: the compiler inserts drop glue after type checking, where this lint
 //!   does not look.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
-//! - A generic function is searched with its own parameters, so it is reported only if its
-//!   cycle does not depend on them. If only some instantiation is recursive, the report is at
-//!   the function whose call chooses that instantiation, when that function is in this crate.
+//! - A generic function is searched with its own parameters, so it is reported only if its cycle
+//!   does not depend on them. If only some instantiation is recursive, the report is at the
+//!   function whose call chooses that instantiation, when that function is in this crate.
 
 use clippy_utils::diagnostics::span_lint;
 use rustc_data_structures::Limit;

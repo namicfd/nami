@@ -4,14 +4,14 @@
 //! authoritative (ADR-0009). Each hook reads the event JSON on stdin. Exit code 2 sends stderr
 //! back to the agent; any other failure is reported to the human as a hook error.
 //!
-//! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just
-//!   fmt` does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that
-//!   file: Rust sources, manifests, ADRs and the style guide.
+//! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just fmt`
+//!   does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that file:
+//!   Rust sources, manifests, ADRs and the style guide.
 //! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
 //!   state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
-//!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the
-//!   pinned one.
+//!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the pinned
+//!   one.
 //!
 //! # Which checkout, and whose rules
 //!
@@ -25,19 +25,18 @@
 //! the exit code. The checkout's own code runs only as a check, a plain command with a deadline
 //! whose process group is killed when the deadline passes:
 //!
-//! - At stop, the gate is `just check dylint` in whatever nami checkout is around the `cwd`, as
-//!   on `main`: that runs the checkout's own `justfile` and code, wherever it came from. A gate
-//!   that fails, cannot start or runs out of time is a failed gate, never a pass.
-//! - After an edit in another worktree of this repository, the file is formatted by the rustfmt
-//!   of the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that
-//!   new rules on a branch apply to it. Such a worktree is one whose git toplevel is the
-//!   checkout, whose git common directory is this repository's, and whose `HEAD` is a local
-//!   branch: a detached `HEAD`, such as a fork's pull request checked out for review, is not.
-//!   If its formatting or check cannot run, for example because the toolchain it pins is
-//!   missing or its xtask is too old to know `--file`, this process formats or checks the file
-//!   itself and says so. Any other checkout, and any that git cannot name, is formatted and
-//!   checked by this process: an edit builds no code that is not on a local branch of this
-//!   repository.
+//! - At stop, the gate is `just check dylint` in whatever nami checkout is around the `cwd`, as on
+//!   `main`: that runs the checkout's own `justfile` and code, wherever it came from. A gate that
+//!   fails, cannot start or runs out of time is a failed gate, never a pass.
+//! - After an edit in another worktree of this repository, the file is formatted by the rustfmt of
+//!   the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that new rules
+//!   on a branch apply to it. Such a worktree is one whose git toplevel is the checkout, whose git
+//!   common directory is this repository's, and whose `HEAD` is a local branch: a detached `HEAD`,
+//!   such as a fork's pull request checked out for review, is not. If its formatting or check
+//!   cannot run, for example because the toolchain it pins is missing or its xtask is too old to
+//!   know `--file`, this process formats or checks the file itself and says so. Any other checkout,
+//!   and any that git cannot name, is formatted and checked by this process: an edit builds no code
+//!   that is not on a local branch of this repository.
 //!
 //! # The stop gate
 //!
@@ -1104,10 +1103,13 @@ fn json_escape(characters: &mut std::str::Chars<'_>) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, failure_decision, gate_decision};
-    use super::{format_in_place, json_bool_field, json_string_field};
-    use crate::tidy::scratch::Scratch;
     use std::process::ExitCode;
+
+    use super::{
+        EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, failure_decision, format_in_place,
+        gate_decision, json_bool_field, json_string_field,
+    };
+    use crate::tidy::scratch::Scratch;
 
     /// `ExitCode` has no equality, so compare what it prints.
     fn is(code: ExitCode, expected: ExitCode) -> bool {

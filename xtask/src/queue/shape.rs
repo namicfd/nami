@@ -12,11 +12,12 @@
 //! The body is untrusted text, so nothing here asserts on it: whatever it holds, the answer is
 //! `false`, never a panic.
 
+use std::collections::BTreeSet;
+
 use super::failure::{Codes, FailedJob, Failure, Vocabulary, entry_of_title, finding};
 use super::forge::{Job, repository_from_text};
 use crate::issue::Draft;
 use crate::issue::trust::BOT_LOGIN;
-use std::collections::BTreeSet;
 
 /// What the body says before the repository.
 const FOUND_IN: &str = "- Found in: merge-queue run https://github.com/";
@@ -177,13 +178,14 @@ fn quoted_list(list: &str) -> Option<BTreeSet<String>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeSet;
+
     use super::is_finding;
     use crate::issue::Draft;
     use crate::queue::failure::{
         Codes, FailedJob, Failure, QUEUE_WORKFLOWS, Vocabulary, finding, title,
     };
     use crate::queue::forge::Job;
-    use std::collections::BTreeSet;
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()

@@ -1,7 +1,8 @@
 //! Line-based rules.
 
-use super::Violation;
 use std::path::Path;
+
+use super::Violation;
 
 /// Maximum line length in Rust sources (`TIGER_STYLE.md`, Style by the numbers).
 const LINE_COLUMNS_MAX: usize = 100;
@@ -269,8 +270,9 @@ fn without_comment(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::check;
     use std::path::Path;
+
+    use super::check;
 
     fn rules(text: &str) -> Vec<&'static str> {
         check(Path::new("fixture.rs"), text).iter().map(|violation| violation.rule).collect()

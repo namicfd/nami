@@ -2,12 +2,11 @@
 //! ADR-20261129-0742).
 //!
 //! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
-//!   named after the current UTC minute, and regenerates the indexes; `--technical` writes it
-//!   in `docs/decisions/`. Agents never type an ID: two branches then clash only if they start
-//!   an ADR in the same minute, and the `adr clashes` check on each pull request fails the one
-//!   that moves. The kind has no default, so that every new ADR is classified on purpose.
-//! - `adr index [--write]` prints or writes `docs/design/README.md` and
-//!   `docs/decisions/README.md`.
+//!   named after the current UTC minute, and regenerates the indexes; `--technical` writes it in
+//!   `docs/decisions/`. Agents never type an ID: two branches then clash only if they start an ADR
+//!   in the same minute, and the `adr clashes` check on each pull request fails the one that moves.
+//!   The kind has no default, so that every new ADR is classified on purpose.
+//! - `adr index [--write]` prints or writes `docs/design/README.md` and `docs/decisions/README.md`.
 //!
 //! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]). Both kinds share one ID
 //! space.
@@ -16,13 +15,14 @@ pub mod id;
 pub mod index;
 pub mod rules;
 
-use crate::tidy::{ADR_DIRECTORIES, Violation};
-use id::{AdrId, Stamp, is_slug};
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::{fs, io};
+
+use id::{AdrId, Stamp, is_slug};
+
+use crate::tidy::{ADR_DIRECTORIES, Violation};
 
 const USAGE: &str =
     "usage: cargo xtask adr new --policy <slug> | new --technical <slug> | index [--write]";
@@ -240,10 +240,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::id::Stamp;
     use super::{Kind, check, index, new_adr};
     use crate::tidy::scratch::Scratch;
-    use std::fs;
 
     fn stamp(hour: u32, minute: u32) -> Stamp {
         Stamp::new(2026, 11, 28, hour, minute).expect("a valid minute")

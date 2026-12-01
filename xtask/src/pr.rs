@@ -5,16 +5,17 @@
 //! These commands check both, so that the rule does not depend on anyone remembering it.
 //!
 //! - `protected` prints the changed paths that `.github/CODEOWNERS` protects, one per line.
-//! - `pr-body` checks the description in the environment variable `PR_BODY`. On the branch of
-//!   a claimed issue, `task/issue-<number>` (from `PR_BRANCH`, or git), the description must
-//!   close that issue. Every problem reads `error[pr-body]: what; fix`, like a tidy violation.
+//! - `pr-body` checks the description in the environment variable `PR_BODY`. On the branch of a
+//!   claimed issue, `task/issue-<number>` (from `PR_BRANCH`, or git), the description must close
+//!   that issue. Every problem reads `error[pr-body]: what; fix`, like a tidy violation.
 
-use crate::issue::github::{Gh, GitHub};
-use crate::issue::trust::{self, Trust};
 use std::cell::OnceCell;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+
+use crate::issue::github::{Gh, GitHub};
+use crate::issue::trust::{self, Trust};
 
 /// The file that lists the protected paths, relative to the workspace root.
 const CODEOWNERS_FILE: &str = ".github/CODEOWNERS";
@@ -615,30 +616,39 @@ mod tests {
                 body: String::new(),
             })
         }
+
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             Err("not used".to_owned())
         }
+
         fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
             Err("not used".to_owned())
         }
+
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
             Err("not used".to_owned())
         }
+
         fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
             Err("not used".to_owned())
         }
+
         fn comment(&self, _number: u32, _body: &str) -> Result<Comment, String> {
             Err("not used".to_owned())
         }
+
         fn remove_label(&self, _number: u32, _label: &str) -> Result<(), String> {
             Err("not used".to_owned())
         }
+
         fn repository_labels(&self) -> Result<Vec<String>, String> {
             Err("not used".to_owned())
         }
+
         fn is_queued(&self, _number: u32) -> Result<bool, String> {
             Err("not used".to_owned())
         }
+
         fn head_is_here(&self, _number: u32) -> Result<bool, String> {
             Err("not used".to_owned())
         }

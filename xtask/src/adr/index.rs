@@ -9,12 +9,12 @@
 //! `adr-index-doc` fails when a committed index differs from what [`render`] generates, so it
 //! cannot drift.
 
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
 use super::Kind;
 use super::id::{AdrId, Reference};
 use crate::tidy::Violation;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// The command that regenerates the indexes.
 pub const WRITE_COMMAND: &str = "cargo xtask adr index --write";

@@ -5,52 +5,47 @@
 //! behaviour; the independent review caught each one. So the ratchet sorts each diff into one
 //! of two classes, and the class decides what stands behind a pass:
 //!
-//! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on
-//!   the ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data
-//!   checks. The review gate needs no review by the reviewer app, only that none of its
-//!   requests for changes or threads is open ([`super::review`]).
-//! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the
-//!   review gate also needs an approval of the head commit by the reviewer app; until the app
-//!   exists (#59), a code owner's approval.
+//! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
+//!   ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data checks.
+//!   The review gate needs no review by the reviewer app, only that none of its requests for
+//!   changes or threads is open ([`super::review`]).
+//! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the review
+//!   gate also needs an approval of the head commit by the reviewer app; until the app exists
+//!   (#59), a code owner's approval.
 //!
 //! A diff is additive when each change in the rule paths is one of these:
 //!
-//! - (a) a new top-level item of a Rust file, new or existing: a function, a struct, enum,
-//!   union or trait, a lint declared at `Deny` or `Forbid` with `declare_lint!` or
-//!   `declare_tool_lint!` (one below `Deny` fails no gate, so it is an edit), a lint pass
-//!   declared with `declare_lint_pass!`, a test module, and in a new file an import without a
-//!   glob, in an existing file a file module `mod name;`. Its attributes, and those of
-//!   everything in it, are only those of [`ATTRIBUTES`]; it, a test or test module among it,
-//!   names none of
-//!   [`SENSITIVE`] and uses none of [`INPUT_MACROS`]; it holds no `unsafe` code, `extern`
-//!   block, associated constant (a constant is an edit at any depth, since no mutant tests its
-//!   value), or `impl`, trait, module or `macro_rules!` nested inside; and in an existing file
-//!   its name is no
-//!   identifier of the base's file, so that it shadows nothing the existing code names (a
-//!   prelude item such as `drop`, an import, a glob). A new `impl` is additive only for a type
-//!   new in the same file, named by one plain segment, with no type or const parameters and no
-//!   `where` clause, and with lifetime parameters only where they appear in the trait path and
-//!   the method signatures alone (`impl<'tcx> LateLintPass<'tcx> for NewPass`). Its trait may be
-//!   any trait: an `impl` for a plain new type cannot change which method a call on an existing
-//!   type resolves to. Any other `impl` (of an existing type, in another file, generic or
-//!   blanket) can override a trait method or change which method an existing call resolves to,
-//!   so it is an edit;
+//! - (a) a new top-level item of a Rust file, new or existing: a function, a struct, enum, union or
+//!   trait, a lint declared at `Deny` or `Forbid` with `declare_lint!` or `declare_tool_lint!` (one
+//!   below `Deny` fails no gate, so it is an edit), a lint pass declared with `declare_lint_pass!`,
+//!   a test module, and in a new file an import without a glob, in an existing file a file module
+//!   `mod name;`. Its attributes, and those of everything in it, are only those of [`ATTRIBUTES`];
+//!   it, a test or test module among it, names none of [`SENSITIVE`] and uses none of
+//!   [`INPUT_MACROS`]; it holds no `unsafe` code, `extern` block, associated constant (a constant
+//!   is an edit at any depth, since no mutant tests its value), or `impl`, trait, module or
+//!   `macro_rules!` nested inside; and in an existing file its name is no identifier of the base's
+//!   file, so that it shadows nothing the existing code names (a prelude item such as `drop`, an
+//!   import, a glob). A new `impl` is additive only for a type new in the same file, named by one
+//!   plain segment, with no type or const parameters and no `where` clause, and with lifetime
+//!   parameters only where they appear in the trait path and the method signatures alone
+//!   (`impl<'tcx> LateLintPass<'tcx> for NewPass`). Its trait may be any trait: an `impl` for a
+//!   plain new type cannot change which method a call on an existing type resolves to. Any other
+//!   `impl` (of an existing type, in another file, generic or blanket) can override a trait method
+//!   or change which method an existing call resolves to, so it is an edit;
 //! - (b) a dispatch call ([`dispatch`]): a statement inserted at the top level of an existing
-//!   function's body that calls a new function with shared references and literals only, hands
-//!   the result of a new function returning `Vec<Violation>` to `extend` on a report list of
-//!   that function ([`sinks`]), or registers a new lint or lint pass; each new item is
-//!   dispatched once;
-//! - (c) new registry rows, and changed rows that the data checks prove only tighten: no
-//!   changed field outside those the rule-set check compares or that only document
+//!   function's body that calls a new function with shared references and literals only, hands the
+//!   result of a new function returning `Vec<Violation>` to `extend` on a report list of that
+//!   function ([`sinks`]), or registers a new lint or lint pass; each new item is dispatched once;
+//! - (c) new registry rows, and changed rows that the data checks prove only tighten: no changed
+//!   field outside those the rule-set check compares or that only document
 //!   ([`super::dialect::registry::unproven_rows`]);
 //! - (d) new fixtures, UI cases and other new files in the rule paths, but no manifest or build
-//!   file ([`BUILD_FILES`]); and the items of a new test module, and new items inside an
-//!   existing test module whose existing items stay as they are, if they name none of
-//!   [`SENSITIVE`], use none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the
-//!   attribute, nesting and `unsafe` checks of (a) at every depth, no constant, static,
-//!   `extern` block, module or macro, and an `impl` only of a type the test module declares
-//!   (review of #55, thread 1); and a null-mutant run shows that no test depends on the source
-//!   text of a mutated file ([`super::mutants`]);
+//!   file ([`BUILD_FILES`]); and the items of a new test module, and new items inside an existing
+//!   test module whose existing items stay as they are, if they name none of [`SENSITIVE`], use
+//!   none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the attribute, nesting and `unsafe`
+//!   checks of (a) at every depth, no constant, static, `extern` block, module or macro, and an
+//!   `impl` only of a type the test module declares (review of #55, thread 1); and a null-mutant
+//!   run shows that no test depends on the source text of a mutated file ([`super::mutants`]);
 //! - (e) a changed documentation field of a registry row, and a changed doc comment anywhere;
 //! - (f) the regenerated `docs/RULES.md`.
 //!
@@ -62,11 +57,13 @@
 pub mod dispatch;
 pub mod sinks;
 
-use super::dialect;
-use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::spanned::Spanned;
+
+use super::dialect;
 
 /// Names that reach the environment, the clock, processes, threads, the network or files:
 /// `std::env`, `env!`, `option_env!`, `std::time`, `std::process`, `std::thread`, `std::net`,

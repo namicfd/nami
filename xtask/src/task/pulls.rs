@@ -5,11 +5,12 @@
 //! What GitHub's answers mean is decided by plain functions of its JSON, tested without gh.
 //! [`GhProcess`] only runs the program.
 
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
 use super::passes::{PullHead, Pulls};
 use crate::issue::github::string_at;
 use crate::json::{self, Value};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// Runs gh.
 pub trait Api {
@@ -108,10 +109,11 @@ pub fn head_from_json(pull: &Value) -> Result<PullHead, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::{Api, GitHubPulls, head_from_json, printed};
     use crate::json;
     use crate::task::passes::{PullHead, Pulls};
-    use std::cell::RefCell;
 
     /// gh with a fixed answer, which logs each call.
     struct Fake {
@@ -168,6 +170,6 @@ mod tests {
         assert_eq!(printed(&["api", "x"], true, b"ok".to_vec(), b""), Ok("ok".to_owned()));
         let failed = printed(&["api", "x"], false, b"ok".to_vec(), b" HTTP 404 \n");
         assert_eq!(failed, Err("`gh api x` failed: HTTP 404".to_owned()));
-        assert!(printed(&["x"], true, vec![0xff], b"").is_err(), "not UTF-8");
+        assert!(printed(&["x"], true, vec![0xFF], b"").is_err(), "not UTF-8");
     }
 }

@@ -256,8 +256,9 @@ impl Diff {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIFFS, Diff};
     use std::collections::BTreeMap;
+
+    use super::{DIFFS, Diff};
 
     /// The first line of every new function's body in `text`, where cargo-mutants puts the
     /// mutant that replaces the function: the end-to-end runs found one in each.

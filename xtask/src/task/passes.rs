@@ -2,24 +2,25 @@
 //! mechanism): a pull request sets only its own task's `passes`, from `false` to `true`, and
 //! only when that task's acceptance tests pass in this run. No change sets it back to `false`.
 //!
-//! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository.
-//!   On `pull_request` events CI passes the PR's head from the event; in the merge queue the
-//!   branch names the PR, and GitHub is asked for its head only when the entry sets `passes`.
+//! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository. On
+//!   `pull_request` events CI passes the PR's head from the event; in the merge queue the branch
+//!   names the PR, and GitHub is asked for its head only when the entry sets `passes`.
 //! - **Its tests.** The task's acceptance tests, by the names the base gives them, run on the
-//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own,
-//!   as it was under ADR-0017: review guards a weakened test, not this check.
-//! - **Never back.** A task that passes at the base passes after the change too (#129 was
-//!   refused). The maintainer reopens a task in a PR merged with the admin bypass.
+//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own, as
+//!   it was under ADR-0017: review guards a weakened test, not this check.
+//! - **Never back.** A task that passes at the base passes after the change too (#129 was refused).
+//!   The maintainer reopens a task in a PR merged with the admin bypass.
 //!
 //! In the merge queue each entry is judged on its own squashed commit ([`own_base`]), so a flip
 //! ahead of it in the group is not taken for its own.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::acceptance::Acceptance;
 use super::claims::{self, git};
 use super::plan::Task;
 use crate::queue::failure::{pull_of_message, queue_entry};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// The line that marks a task as not passing yet, as the plans write it.
 const NOT_PASSING: &str = "\"passes\": false";
@@ -435,9 +436,10 @@ pub fn flip_problems(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{flips, only_passes_set, reopened, task_of_branch};
     use crate::task::plan::Task;
-    use std::path::PathBuf;
 
     fn task(id: &str, passes: bool) -> Task {
         Task {

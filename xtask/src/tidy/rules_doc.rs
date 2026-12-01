@@ -5,11 +5,11 @@
 //! `planned-task` ties every planned mechanism to a task (ADR-0011), so the backlog cannot be
 //! forgotten either.
 
+use std::path::Path;
+use std::{fs, io};
+
 use super::registry::{self, BanScope, RuleKind};
 use super::{Violation, lints, style_guide};
-use std::fs;
-use std::io;
-use std::path::Path;
 
 /// The generated document, relative to the root.
 pub const RULES_DOC: &str = "docs/RULES.md";

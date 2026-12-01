@@ -8,8 +8,8 @@
 //! The work is split in two, so that the judge never runs the pull request's code:
 //!
 //! - **observe** (`cargo xtask ratchet observe`) runs in the job that builds the head. It plants
-//!   the base's cases in a scratch copy of the head tree, runs the head's tools on them, and
-//!   writes what they printed as plain data ([`observations`]).
+//!   the base's cases in a scratch copy of the head tree, runs the head's tools on them, and writes
+//!   what they printed as plain data ([`observations`]).
 //! - **judge** (`cargo xtask ratchet judge`) runs in a job that runs no head code. It reads the
 //!   base's corpus from its own checkout, the head's source as data ([`source`]), and the
 //!   observations, and decides.
@@ -61,14 +61,13 @@
 //! **Exit code.** 0: pass, also when paths outside the rule paths changed (`pass, outside the
 //! rule paths`: CODEOWNERS decides on those). 1: fail, at least one finding. 2: no verdict, in
 //! three kinds:
-//! - in all cases, whoever reviews or approved: bad arguments, a tool that could not run or
-//!   answer, an output or observation that cannot be read or is of other trees, a skipped
-//!   check, a failed null-mutant run, or a merge group whose rule-path diff is not the carried
-//!   one. The fix is a change to the PR or a re-run, never an approval;
+//! - in all cases, whoever reviews or approved: bad arguments, a tool that could not run or answer,
+//!   an output or observation that cannot be read or is of other trees, a skipped check, a failed
+//!   null-mutant run, or a merge group whose rule-path diff is not the carried one. The fix is a
+//!   change to the PR or a re-run, never an approval;
 //! - until a code owner approves the head commit: a form the ratchet refuses, such as a file
-//!   outside the dialect, a symbolic link, a name that is not valid UTF-8, a rule path whose
-//!   name holds a `\` or a character outside printable ASCII, or two names with one key
-//!   ([`tree`]);
+//!   outside the dialect, a symbolic link, a name that is not valid UTF-8, a rule path whose name
+//!   holds a `\` or a character outside printable ASCII, or two names with one key ([`tree`]);
 //! - where no code owner reviews or has approved the head commit: something the ratchet cannot
 //!   vouch for though its evidence is complete, a hunk without a mutant, an edit without the
 //!   reviewer app's approval, or a build file.
@@ -89,12 +88,12 @@ pub mod scope;
 pub mod source;
 pub mod tree;
 
-use observations::Observations;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::{fmt, fs};
+
+use observations::Observations;
 use tree::Scratch;
 
 /// Variables that the tools the ratchet runs never inherit: the GitHub token, which only the

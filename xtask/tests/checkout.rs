@@ -9,6 +9,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
 use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
 use xtask::pr::{body_problems, changed_protected};
@@ -982,30 +983,39 @@ impl GitHub for Issues {
             body: String::new(),
         })
     }
+
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
         Err("not used".to_owned())
     }
+
     fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
         Err("not used".to_owned())
     }
+
     fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
         Err("not used".to_owned())
     }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("not used".to_owned())
     }
+
     fn comment(&self, _number: u32, _body: &str) -> Result<Comment, String> {
         Err("not used".to_owned())
     }
+
     fn remove_label(&self, _number: u32, _label: &str) -> Result<(), String> {
         Err("not used".to_owned())
     }
+
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         Err("not used".to_owned())
     }
+
     fn is_queued(&self, _number: u32) -> Result<bool, String> {
         Err("not used".to_owned())
     }
+
     fn head_is_here(&self, _number: u32) -> Result<bool, String> {
         Err("not used".to_owned())
     }

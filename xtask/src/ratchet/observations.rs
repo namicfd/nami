@@ -5,11 +5,12 @@
 //! the base's code. The head's code can lie in what it prints; the threat model covers that.
 //! What the judge cannot read is no verdict, never a pass.
 
-use super::Step;
-use crate::json::{self, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+
+use super::Step;
+use crate::json::{self, Value};
 
 /// The version of this format. A judge refuses any other.
 const FORMAT: &str = "4";
@@ -254,8 +255,9 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Observations, Run, Step, corpus_fingerprint};
     use std::collections::BTreeMap;
+
+    use super::{Observations, Run, Step, corpus_fingerprint};
 
     fn run(exit: Option<i32>) -> Run {
         Run {

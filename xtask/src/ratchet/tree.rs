@@ -16,9 +16,8 @@
 //! - a key that two names map to.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
 use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
 
 /// Paths below the root that are never compared or copied: version control, build output and
 /// cargo-mutants' output. All of them are ignored by git at the root.
@@ -229,7 +228,7 @@ pub fn fingerprint(root: &Path) -> io::Result<(String, Vec<String>)> {
                 hash = crate::dylint::fnv1a(hash, &content);
             }
         }
-        hash = crate::dylint::fnv1a(hash, &[0xff]);
+        hash = crate::dylint::fnv1a(hash, &[0xFF]);
     }
     Ok((format!("{hash:016x}"), links))
 }
@@ -370,10 +369,11 @@ impl Planted {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, Scratch, changed_paths, entries, is_plain_relative};
-    use crate::tidy::scratch::Scratch as Temporary;
     use std::collections::BTreeMap;
     use std::path::Path;
+
+    use super::{Entry, Scratch, changed_paths, entries, is_plain_relative};
+    use crate::tidy::scratch::Scratch as Temporary;
 
     // Goal: the walk lists files and links by slashed relative path, and skips version control,
     // build output at the root and nested checkouts, but not a `target` directory elsewhere.

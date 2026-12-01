@@ -261,7 +261,7 @@ impl Parser<'_> {
                     let mut buffer = [0; 4];
                     decoded.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
                 }
-                0x00..=0x1f => return Err("control character in a string".to_owned()),
+                0x00..=0x1F => return Err("control character in a string".to_owned()),
                 _ => decoded.push(byte),
             }
         }

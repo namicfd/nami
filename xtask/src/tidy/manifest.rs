@@ -4,10 +4,10 @@
 //! the way manifests are written here. Where a line is ambiguous the rule reports it, so that an
 //! unusual spelling cannot hide a dependency.
 
-use super::Violation;
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
+
+use super::Violation;
 
 /// The rule that the dependency tables are checked against.
 const RULE: &str = "runtime-dependency";
@@ -327,9 +327,12 @@ fn inline_table_keys(value: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Section, check_manifest, check_workspace_manifest, workspace_crates};
-    use super::{enforced_lints, header_segments, inline_table_keys, key_segments, section_of};
     use std::path::Path;
+
+    use super::{
+        Section, check_manifest, check_workspace_manifest, enforced_lints, header_segments,
+        inline_table_keys, key_segments, section_of, workspace_crates,
+    };
 
     /// No line is reported.
     const NONE: [u32; 0] = [];

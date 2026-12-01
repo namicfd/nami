@@ -8,10 +8,9 @@
 //! so that a changed library makes cargo check every crate again (ADR-0018).
 
 use std::ffi::OsString;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::{fs, io};
 
 /// Files of the lint library outside `lints/src` that decide what the lints do.
 const LINT_FILES: [&str; 3] = ["lints/Cargo.toml", "lints/Cargo.lock", "lints/rust-toolchain.toml"];
@@ -23,10 +22,10 @@ const LINT_SOURCES: &str = "lints/src";
 const DIRECTORIES_MAX: u32 = 1_000;
 
 /// Offset basis of the 64-bit FNV-1a hash.
-pub(crate) const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+pub(crate) const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 
 /// Prime of the 64-bit FNV-1a hash.
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
 /// Runs `cargo dylint` over the workspace with the library's fingerprint in `DYLINT_RUSTFLAGS`.
 pub fn run(root: &Path) -> ExitCode {
@@ -112,9 +111,10 @@ pub(crate) fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{FNV_OFFSET, fingerprint, fnv1a, rustflags};
     use std::fs;
     use std::path::{Path, PathBuf};
+
+    use super::{FNV_OFFSET, fingerprint, fnv1a, rustflags};
 
     fn library(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("nami-dylint-{name}-{}", std::process::id()));
@@ -140,9 +140,9 @@ mod tests {
     // empty string, "a" and "foobar".
     #[test]
     fn fnv1a_matches_the_published_vectors() {
-        assert_eq!(fnv1a(FNV_OFFSET, b""), 0xcbf2_9ce4_8422_2325);
-        assert_eq!(fnv1a(FNV_OFFSET, b"a"), 0xaf63_dc4c_8601_ec8c);
-        assert_eq!(fnv1a(FNV_OFFSET, b"foobar"), 0x8594_4171_f739_67e8);
+        assert_eq!(fnv1a(FNV_OFFSET, b""), 0xCBF2_9CE4_8422_2325);
+        assert_eq!(fnv1a(FNV_OFFSET, b"a"), 0xAF63_DC4C_8601_EC8C);
+        assert_eq!(fnv1a(FNV_OFFSET, b"foobar"), 0x8594_4171_F739_67E8);
     }
 
     // Goal: the fingerprint stays the same while nothing changes, so cargo keeps its cache.
@@ -195,7 +195,7 @@ mod tests {
     // digits.
     #[test]
     fn rustflags_keep_what_the_caller_set() {
-        assert_eq!(rustflags(None, 0xab), "--cfg nami_lints_00000000000000ab");
+        assert_eq!(rustflags(None, 0xAB), "--cfg nami_lints_00000000000000ab");
         assert_eq!(rustflags(Some("  ".to_owned()), 1), "--cfg nami_lints_0000000000000001");
         assert_eq!(
             rustflags(Some("-Dwarnings ".to_owned()), u64::MAX),

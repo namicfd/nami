@@ -1,10 +1,10 @@
 //! `cargo xtask issue`: findings outside a task, as GitHub issues (ADR-0021).
 //!
-//! - `file --kind <kind> [--needs-decision] [--new] <file.md>` opens an issue for something
-//!   the current task does not need fixed. It first looks for a possible duplicate among the
-//!   trusted open issues, and stops if it finds one, unless `--new` says none is the same.
-//! - `show <number>` prints a trusted issue and its trusted comments. Agents read issues only
-//!   this way: it refuses an issue by anyone but the bot and the code owners.
+//! - `file --kind <kind> [--needs-decision] [--new] <file.md>` opens an issue for something the
+//!   current task does not need fixed. It first looks for a possible duplicate among the trusted
+//!   open issues, and stops if it finds one, unless `--new` says none is the same.
+//! - `show <number>` prints a trusted issue and its trusted comments. Agents read issues only this
+//!   way: it refuses an issue by anyone but the bot and the code owners.
 //! - `decide <number> --by <login> --date <YYYY-MM-DD> --source <text> <decision.md>` records a
 //!   code owner's decision on an issue that the bot opened and that has `needs-decision`, then
 //!   removes the label (ADR-0021, point 7). The file holds the decision: one paragraph.
@@ -17,11 +17,12 @@ pub mod decision;
 pub mod github;
 pub mod trust;
 
-use decision::Record;
-use github::{Comment, Gh, GitHub, Issue, LabelEvent};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
+
+use decision::Record;
+use github::{Comment, Gh, GitHub, Issue, LabelEvent};
 use trust::{BOT_LOGIN, KINDS, NEEDS_DECISION, Trust};
 
 const USAGE: &str = "usage: cargo xtask issue file --kind <guardrail-gap|bug|docs> \
@@ -594,13 +595,14 @@ fn significant_words(title: &str) -> BTreeSet<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
     use super::trust::{BOT_LOGIN, Trust};
     use super::{
         DecideOptions, Draft, FileOptions, decide, file, id_of, number_of_id, possible_duplicates,
         render, show,
     };
-    use std::cell::RefCell;
 
     /// A finding with every part.
     const DRAFT: &str = "\n# Loop rule misses cycle()\n\n- Found in: task euler1d-hllc\n\n\
@@ -641,27 +643,33 @@ mod tests {
             let found = self.issues.iter().find(|issue| issue.number == number);
             found.cloned().ok_or_else(|| format!("no #{number}"))
         }
+
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             Ok(self.issues.clone())
         }
+
         fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
             let posted = self.posted.borrow();
             let posted = posted.iter().map(|(_, body)| self.posted_comment(body));
             Ok(self.comments.iter().cloned().chain(posted).chain(self.racing.clone()).collect())
         }
+
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
             let meanwhile = if self.posted.borrow().is_empty() { &[][..] } else { &self.meanwhile };
             Ok([&self.events[..], meanwhile].concat())
         }
+
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
             let labels = labels.iter().map(|label| (*label).to_owned()).collect();
             self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), labels));
             Ok(40)
         }
+
         fn comment(&self, number: u32, body: &str) -> Result<Comment, String> {
             self.posted.borrow_mut().push((number, body.to_owned()));
             Ok(self.posted_comment(body))
         }
+
         fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
             if self.refuses_removal {
                 return Err("GitHub refused".to_owned());
@@ -669,12 +677,15 @@ mod tests {
             self.removed.borrow_mut().push((number, label.to_owned()));
             Ok(())
         }
+
         fn repository_labels(&self) -> Result<Vec<String>, String> {
             Err("the issue commands never list the labels".to_owned())
         }
+
         fn is_queued(&self, number: u32) -> Result<bool, String> {
             Err(format!("the issue commands never ask whether #{number} is queued"))
         }
+
         fn head_is_here(&self, number: u32) -> Result<bool, String> {
             Err(format!("the issue commands never ask where #{number}'s head is"))
         }

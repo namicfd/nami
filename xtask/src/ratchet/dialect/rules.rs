@@ -7,11 +7,13 @@
 //! through another receiver or path, a trait method, a local function or a mention inside a
 //! macro, is outside the dialect, so a call cannot be redirected to a look-alike.
 
+use std::collections::BTreeSet;
+
+use syn::visit::{self, Visit};
+
 use super::{
     TABLES, identifiers, is_doc, is_test_module, outside, parse, path_text, without_tests,
 };
-use std::collections::BTreeSet;
-use syn::visit::{self, Visit};
 
 /// The macros a rule module may use: standard expression macros that take expressions and
 /// cannot define an item or hide a string.

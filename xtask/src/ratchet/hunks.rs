@@ -19,9 +19,11 @@
 //! ([`super::class`]), the reviewer app's approval stands in for a hunk without a mutant, and
 //! the per-hunk rule is what an additive diff's new code has to meet.
 
-use super::dialect;
 use std::path::Path;
+
 use syn::spanned::Spanned;
+
+use super::dialect;
 
 /// One hunk of a zero-context diff: the head lines it adds and the base lines it removes.
 #[derive(Clone, Debug, PartialEq, Eq)]

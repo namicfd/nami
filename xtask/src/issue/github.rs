@@ -5,9 +5,10 @@
 //! GitHub repository. Tests implement the trait with fixed data. Parsing is kept apart from the
 //! process calls, so that it is tested on JSON in the shape that GitHub returns.
 
-use crate::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::json::{self, Value};
 
 /// Most entries one listing may return. A longer list is an error, not truncated.
 pub const LIST_MAX: usize = 2_000;

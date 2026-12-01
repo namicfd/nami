@@ -8,14 +8,15 @@
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 
-use super::registry::{self, MACRO_BANS, PATH_BANS};
-use super::tokens;
-use super::{Scope, Violation, assertions};
-use proc_macro2::{Ident, Span, TokenTree};
 use std::path::Path;
+
+use proc_macro2::{Ident, Span, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
+
+use super::registry::{self, MACRO_BANS, PATH_BANS};
+use super::{Scope, Violation, assertions, tokens};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
 const FUNCTION_LINES_MAX: u32 = 70;
@@ -1081,9 +1082,10 @@ fn line_of_end(span: Span) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::check;
     use crate::tidy::Scope;
-    use std::path::Path;
 
     const NONE: [&str; 0] = [];
 

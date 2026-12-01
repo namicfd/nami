@@ -3,10 +3,10 @@
 //! Each rule lives in exactly one tool, so tidy only checks what clippy and rustfmt do not. Every
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
-//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests,
-//!   ADRs, the style guide and the GitHub workflows;
-//! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion
-//!   density of each crate, and the documents generated from the registry.
+//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
+//!   the style guide and the GitHub workflows;
+//! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
+//!   of each crate, and the documents generated from the registry.
 //!
 //! Most new guardrails are a ban: one row in [`registry::PATH_BANS`] or
 //! [`registry::MACRO_BANS`] plus two fixtures.
@@ -31,10 +31,8 @@ mod text;
 mod tokens;
 mod workspace;
 
-use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 pub use assertions::AssertionStats;
 
@@ -269,9 +267,9 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 /// Two things differ from [`check`]:
 ///
 /// - the `#[expect]` budget is read from `policy_root`, not from the tree;
-/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped. They compare the tree's
-///   documents with this binary's own registry, and a tree whose registry differs fails them by
-///   construction, which would make every guardrail change look like a loosening.
+/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped. They compare the tree's documents
+///   with this binary's own registry, and a tree whose registry differs fails them by construction,
+///   which would make every guardrail change look like a loosening.
 ///
 /// Every other rule runs as usual. On the style guide that is `doc-tool-name`, which reads only
 /// the guide's text, so a pull request cannot drop the rule and add tool prose in one change.
@@ -450,11 +448,14 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::scratch::Scratch;
-    use super::{FileKind, Scope, check, check_single_file, check_with_policy, registry};
-    use super::{rules_doc, style_guide};
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use super::scratch::Scratch;
+    use super::{
+        FileKind, Scope, check, check_single_file, check_with_policy, registry, rules_doc,
+        style_guide,
+    };
 
     // Goal: the repository itself is tidy. This is what makes tidy part of every test run.
     #[test]

@@ -1,10 +1,9 @@
 //! Rules about documents: the ADRs (ADR-0000).
 
-use super::Violation;
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
 
+use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
 pub use super::is_adr_file_name;
 
@@ -128,9 +127,10 @@ pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{adr_file_names, check_adr, check_adr_number};
     use crate::tidy::entries_of;
-    use std::path::Path;
 
     fn rules(violations: &[super::Violation]) -> Vec<&'static str> {
         violations.iter().map(|violation| violation.rule).collect()

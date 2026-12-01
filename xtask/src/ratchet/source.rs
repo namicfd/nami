@@ -13,13 +13,14 @@
 //! diff an edit ([`super::dialect::registry::unproven_rows`]). A table in a form this module
 //! does not read is no verdict, never a pass.
 
-use super::dialect;
-use super::{Check, Finding, Reason, Step, Tools, Verdict};
-use crate::tidy::lints::DylintLint;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+
 use syn::{Expr, ExprArray, Lit};
+
+use super::{Check, Finding, Reason, Step, Tools, Verdict, dialect};
+use crate::tidy::lints::DylintLint;
 
 /// The rule registry, relative to the root.
 pub const REGISTRY: &str = "xtask/src/tidy/registry.rs";
@@ -491,12 +492,13 @@ pub fn new_rules_without_cases(base: &Path, head: &Path) -> Result<Vec<String>, 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         Ban, check_calls, loosened_rows, parse_registry, read_optional, rules_without_cases,
         weakened_lints,
     };
     use crate::tidy::lints::DylintLint;
-    use std::collections::BTreeSet;
 
     // Goal: the judge reads a regular file, `None` for a missing one, and no verdict for a path
     // through a symbolic link, to a file or a directory, or for something that is not a file.

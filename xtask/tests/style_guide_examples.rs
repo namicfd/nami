@@ -6,11 +6,11 @@
 //!
 //! - `rust`, a complete example: it becomes a module of a scratch crate under the root's lint
 //!   tables, its `edition` and `rust-version`, `clippy.toml` and `rustfmt.toml`. It must be
-//!   formatted, compile with no diagnostic from clippy, and pass tidy's source rules as a file of
-//!   a nami crate;
-//! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from
-//!   a source file under `crates/` that a chain of `mod` from its crate's root reaches, which
-//!   must equal consecutive lines of that file. The file is compiled and tidied in the tree.
+//!   formatted, compile with no diagnostic from clippy, and pass tidy's source rules as a file of a
+//!   nami crate;
+//! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from a
+//!   source file under `crates/` that a chain of `mod` from its crate's root reaches, which must
+//!   equal consecutive lines of that file. The file is compiled and tidied in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
@@ -43,6 +43,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+
 use xtask::json::{self, Value};
 use xtask::tidy::{self, AssertionStats};
 

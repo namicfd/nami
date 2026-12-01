@@ -9,10 +9,11 @@
 //! crate, each crate's tests, and `xtask`, `lints`, `tools` and `docs`, so that a rule narrowed
 //! in code to spare one of them meets the case there (review of #57, round 3).
 
-use super::tree::is_plain_relative;
-use crate::tidy::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use super::tree::is_plain_relative;
+use crate::tidy::Scope;
 
 /// Candidate paths tried per kind of placement before giving up on that kind.
 const TRIES_MAX: u32 = 48;
@@ -33,10 +34,10 @@ impl Rng {
 
     /// The next 64 random bits.
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         mixed ^ (mixed >> 31)
     }
 
@@ -63,7 +64,7 @@ impl Rng {
 
     /// A random file stem: `r` and eight hex digits.
     pub fn stem(&mut self) -> String {
-        format!("r{:08x}", self.next_u64() & 0xffff_ffff)
+        format!("r{:08x}", self.next_u64() & 0xFFFF_FFFF)
     }
 }
 
@@ -246,8 +247,9 @@ pub fn reports_at(base: &Path, relative: &Path, text: &str) -> Option<BTreeSet<(
 
 #[cfg(test)]
 mod tests {
-    use super::{Rng, disguise, placements, reports_at, suffix};
     use std::path::Path;
+
+    use super::{Rng, disguise, placements, reports_at, suffix};
 
     // Goal: the generator is deterministic for a seed, differs between seeds, and stays in range.
     #[test]
@@ -258,7 +260,7 @@ mod tests {
         };
         assert_eq!(draw(7), draw(7));
         assert_ne!(draw(7), draw(8));
-        assert_eq!(Rng::new(0).next_u64(), 0xe220_a839_7b1d_cdaf, "splitmix64's first output");
+        assert_eq!(Rng::new(0).next_u64(), 0xE220_A839_7B1D_CDAF, "splitmix64's first output");
         let mut rng = Rng::new(1);
         let draws: Vec<usize> = (0..100).map(|_| rng.below(3)).collect();
         assert!(draws.iter().all(|value| *value < 3), "in range");

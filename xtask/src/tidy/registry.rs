@@ -18,8 +18,9 @@
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
 //! checks the rows. `docs/RULES.md` is generated from them (`cargo xtask rules --write`).
 
-use super::Scope;
 use std::path::Path;
+
+use super::Scope;
 
 /// How much of the tree a rule needs to see before it can decide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -629,10 +630,13 @@ fn ban_ids() -> impl Iterator<Item = &'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind};
-    use super::{is_allowed, is_planned, is_registered, rule_ids, rule_ids_of};
-    use crate::tidy::Scope;
     use std::path::Path;
+
+    use super::{
+        BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind,
+        is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
+    };
+    use crate::tidy::Scope;
 
     fn is_sorted_and_unique(ids: &[&str]) -> bool {
         ids.is_sorted_by(|a, b| a < b)

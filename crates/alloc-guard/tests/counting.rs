@@ -1,7 +1,8 @@
 //! The counting allocator sees allocations, and the guard rejects them.
 
-use alloc_guard::{CountingAllocator, allocations_on_this_thread, assert_no_allocations};
 use std::hint::black_box;
+
+use alloc_guard::{CountingAllocator, allocations_on_this_thread, assert_no_allocations};
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;

@@ -33,13 +33,14 @@
 //! [`Reviews`] is what the check needs from GitHub. [`GhReviews`] asks through `gh api`, as
 //! whoever `GH_TOKEN` names; the tests use fixed data.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
 use super::{Check, Finding, Step, Tools, Verdict};
 use crate::issue::github::parse_lines;
 use crate::issue::trust::Trust;
 use crate::json::{self, Value};
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// The agents' own app, which writes the pull requests and can never be the reviewer.
 pub const AUTHOR_APP: &str = "nami-agent[bot]";
@@ -726,12 +727,15 @@ impl Reviews for GhReviews {
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, Thread};
-    use super::{THREADS_PER_PAGE, THREADS_QUERY, ThreadPage, Verdict};
-    use super::{check, dismissed_from, owner_approved, reviews_from, threads_from};
+    use std::collections::BTreeMap;
+
+    use super::{
+        AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
+        THREADS_QUERY, Thread, ThreadPage, Verdict, check, dismissed_from, owner_approved,
+        reviews_from, threads_from,
+    };
     use crate::issue::trust::Trust;
     use crate::json;
-    use std::collections::BTreeMap;
 
     struct Fixed {
         author: Actor,
@@ -744,9 +748,11 @@ mod tests {
         fn pull(&self, _pull: u32) -> Result<Pull, String> {
             Ok(Pull { head: "b".to_owned(), author: self.author.clone() })
         }
+
         fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
             Ok(self.reviews.clone())
         }
+
         fn threads(&self, _pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             // Pages of a hundred, as GitHub's, with the page number as the cursor.
             let size = usize::try_from(THREADS_PER_PAGE).expect("a page size fits");
@@ -755,6 +761,7 @@ mod tests {
             let next = ((index + 1) * size < self.threads.len()).then(|| (index + 1).to_string());
             Ok(ThreadPage { threads, next })
         }
+
         fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
             Ok(self.dismissed.clone())
         }
@@ -916,12 +923,15 @@ mod tests {
         fn pull(&self, _pull: u32) -> Result<Pull, String> {
             Err("GitHub is down".to_owned())
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             self.0.reviews(pull)
         }
+
         fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             self.0.threads(pull, after)
         }
+
         fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
             self.0.dismissed(pull)
         }
@@ -981,9 +991,11 @@ mod tests {
         fn pull(&self, pull: u32) -> Result<Pull, String> {
             self.0.pull(pull)
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             if self.1 { self.0.reviews(pull) } else { Err("no reviews".to_owned()) }
         }
+
         fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             if after.is_some() {
                 Err("no second page".to_owned())
@@ -991,6 +1003,7 @@ mod tests {
                 self.0.threads(pull, after)
             }
         }
+
         fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
             Err("no dismissals".to_owned())
         }
@@ -1044,14 +1057,17 @@ mod tests {
         fn pull(&self, pull: u32) -> Result<Pull, String> {
             self.0.pull(pull)
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             self.0.reviews(pull)
         }
+
         fn threads(&self, _pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             let page = after.map_or(0, |cursor| cursor.parse::<u32>().expect("a cursor"));
             let next = if self.1 { 0 } else { page + 1 };
             Ok(ThreadPage { threads: vec![thread(Some(reviewer()))], next: Some(next.to_string()) })
         }
+
         fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
             self.0.dismissed(pull)
         }

@@ -266,8 +266,10 @@ fn names_toolchain(line: &str, channel: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pin, pinned_tools, reported_version, tool_finding, toolchain_channel};
-    use super::{toolchain_finding, version_command};
+    use super::{
+        Pin, pinned_tools, reported_version, tool_finding, toolchain_channel, toolchain_finding,
+        version_command,
+    };
 
     fn pin(name: &str, version: &str) -> Pin {
         Pin { name: name.to_owned(), version: version.to_owned() }

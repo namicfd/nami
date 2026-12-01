@@ -3,14 +3,13 @@
 //!
 //! A dispatch call is a statement of its own, ending in `;`, in one of these forms:
 //!
-//! - `f(args);` or `module::f(args);`, a call of a new function, or `Type::f(args);` of a
-//!   function of a new type, each resolved by its path to the file that defines it
-//!   ([`module_file`]);
+//! - `f(args);` or `module::f(args);`, a call of a new function, or `Type::f(args);` of a function
+//!   of a new type, each resolved by its path to the file that defines it ([`module_file`]);
 //! - `place.extend(call);`, where `call` calls a new function whose return type is exactly
 //!   `Vec<Violation>`, and `place` is a report list of the function the call is in, such as
-//!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones,
-//!   and nothing else is. On any other place, such as an allow-list, it is an edit (review of
-//!   #57, round 6);
+//!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
+//!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
+//!   round 6);
 //! - `place.register_lints(&[NEW, ..]);` with new lints only, and the base's
 //!   `place.register_lints(&[..]);` with new lints appended;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
@@ -31,11 +30,13 @@
 //! a dylint run whose exit code disagrees with the errors it printed, as one whose error count
 //! a pass reset would, gives no verdict.
 
-use super::NewNames;
-use super::sinks::place_name;
 use std::collections::BTreeSet;
+
 use syn::spanned::Spanned;
 use syn::{Expr, Stmt};
+
+use super::NewNames;
+use super::sinks::place_name;
 
 /// The methods that register a lint pass.
 const PASS_REGISTRATIONS: [&str; 2] = ["register_late_lint_pass", "register_early_lint_pass"];
