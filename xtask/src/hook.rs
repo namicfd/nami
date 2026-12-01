@@ -4,8 +4,9 @@
 //! authoritative (ADR-0009). Each hook reads the event JSON on stdin. Exit code 2 sends stderr
 //! back to the agent; any other failure is reported to the human as a hook error.
 //!
-//! - `post-edit`: formats an edited Rust file, and runs on the edited file every tidy rule that
-//!   needs only that file: Rust sources, manifests, ADRs and the style guide.
+//! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just
+//!   fmt` does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that
+//!   file: Rust sources, manifests, ADRs and the style guide.
 //! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
 //!   state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
@@ -28,7 +29,7 @@
 //!   on `main`: that runs the checkout's own `justfile` and code, wherever it came from. A gate
 //!   that fails, cannot start or runs out of time is a failed gate, never a pass.
 //! - After an edit in another worktree of this repository, the file is formatted by the rustfmt
-//!   of the toolchain that worktree pins and checked by its `cargo xtask tidy --file`, so that
+//!   of the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that
 //!   new rules on a branch apply to it. Such a worktree is one whose git toplevel is the
 //!   checkout, whose git common directory is this repository's, and whose `HEAD` is a local
 //!   branch: a detached `HEAD`, such as a fork's pull request checked out for review, is not.
@@ -123,7 +124,7 @@ const PROJECT_VARIABLE: &str = "CLAUDE_PROJECT_DIR";
 
 /// Variables that rustup sets for the process it runs. Removed for a command in a checkout, so
 /// that the toolchain that checkout pins applies, not the one this process runs with.
-const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE"];
+pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE"];
 
 /// A Claude Code hook event that `cargo xtask hook` handles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -553,10 +554,10 @@ fn own_file_check(
     }
 }
 
-/// Formats a Rust file and writes it back if the text changed. With `checkout_work`, the
-/// rustfmt of the toolchain that `root` pins formats it within that work's budget, or, if that
-/// cannot run, this process's own. Returns the formatted text, or the exit code to stop with:
-/// feedback for a syntax error, failure if the file cannot be written.
+/// Formats a Rust file with the rustfmt of the nightly that `root` pins, and writes it back if
+/// the text changed. With `checkout_work`, that work's rustfmt formats it within the work's
+/// budget, or, if that cannot run, an unbounded run does. Returns the formatted text, or the exit
+/// code to stop with: feedback if rustfmt cannot format it, failure if the file cannot be written.
 fn format_in_place(
     root: &Path,
     file: &Path,
@@ -567,7 +568,7 @@ fn format_in_place(
         Some(work) => match format_with_checkout_toolchain(root, original, work) {
             Err(error) => format_source(root, original).inspect(|_| {
                 let first = error.lines().next().unwrap_or_default();
-                eprintln!("note: the rustfmt that {} pins did not run ({first})", root.display());
+                eprintln!("note: the bounded rustfmt in {} did not run ({first})", root.display());
             }),
             formatted => formatted,
         },
@@ -576,7 +577,11 @@ fn format_in_place(
     let text = match formatted {
         Ok(formatted) => formatted,
         Err(error) => {
-            eprintln!("rustfmt cannot format {}; fix the syntax error first:", file.display());
+            eprintln!(
+                "rustfmt cannot format {}; fix the syntax error or the line it cannot fit, or, if \
+                 the pinned nightly is missing, run `cargo xtask doctor`:",
+                file.display()
+            );
             eprintln!("{error}");
             return Err(ExitCode::from(EXIT_FEEDBACK));
         }
@@ -964,10 +969,13 @@ fn git(root: &Path, index: Option<&Path>, arguments: &[&str]) -> Option<String> 
 
 /// Formats one file's source through stdin, so that rustfmt does not follow `mod` declarations
 /// into sibling files, which may not exist yet. Runs in `root` to pick up `rustfmt.toml`, with
-/// this process's toolchain.
+/// the rustfmt of the nightly that `root` pins ([`crate::fmt::pinned_nightly`]), picked by a
+/// `+<nightly>` argument, which outranks any toolchain override in this process's environment.
 fn format_source(root: &Path, source: &str) -> Result<String, String> {
+    let nightly = crate::fmt::pinned_nightly(root)?;
     let mut child = Command::new("rustfmt")
-        .args(["--edition", "2024", "--emit", "stdout"])
+        .arg(crate::fmt::toolchain_argument(&nightly))
+        .args(["--edition", crate::fmt::EDITION, "--emit", "stdout"])
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -985,21 +993,23 @@ fn format_source(root: &Path, source: &str) -> Result<String, String> {
     }
 }
 
-/// Formats one file's source like [`format_source`], but with the rustfmt of the toolchain that
-/// `root` pins, as a bounded check: within what is left of the work's budget, its process group
-/// killed at the deadline. Returns what went wrong if it did not format the source, so that the
-/// caller can fall back to this process's rustfmt.
+/// Formats one file's source like [`format_source`], with the work's rustfmt program, as a
+/// bounded check: within what is left of the work's budget, its process group killed at the
+/// deadline. Returns what went wrong if it did not format the source, so that the caller can fall
+/// back to [`format_source`].
 fn format_with_checkout_toolchain(
     root: &Path,
     source: &str,
     work: &mut WorktreeWork<'_>,
 ) -> Result<String, String> {
+    let nightly = crate::fmt::pinned_nightly(root)?;
     let input = output_log(root, "format-input");
     let written = fs::write(&input, source);
     written.map_err(|error| format!("cannot write {}: {error}", input.display()))?;
     let mut command = Command::new(work.rustfmt);
     let command = command
-        .args(["--edition", "2024", "--emit", "stdout"])
+        .arg(crate::fmt::toolchain_argument(&nightly))
+        .args(["--edition", crate::fmt::EDITION, "--emit", "stdout"])
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1]);
@@ -1159,6 +1169,40 @@ mod tests {
         let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None);
         let unwritable = unwritable.expect_err("a directory cannot be written as a file");
         assert!(is(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
+    }
+
+    // Goal: the edit hook formats with the rustfmt of the nightly that the checkout pins and with
+    // the repository's `rustfmt.toml`, both in this process and in a worktree's bounded run, so
+    // that an edited file comes out as `just fmt` writes it. Method: two imports from one module,
+    // which only the nightly's `imports_granularity` merges. The stable rustfmt that
+    // `rust-toolchain.toml` pins passes them as they are, so the test tells the two apart.
+    #[test]
+    fn edit_hook_formats_with_the_pinned_nightly() {
+        let workspace = crate::workspace_root();
+        let scratch = Scratch::new("hook-pinned-nightly");
+        for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
+            scratch.write(copied, &std::fs::read_to_string(workspace.join(copied)).unwrap());
+        }
+        scratch.write("xtask/README", "tooling\n");
+        let root = scratch.root();
+        let apart = "//! A file.\n\nuse std::fs::read;\nuse std::fs::write;\n";
+        let merged = "//! A file.\n\nuse std::fs::{read, write};\n";
+        scratch.write("stable.rs", apart);
+        let stable = std::process::Command::new("rustfmt")
+            .args(["--edition", "2024", "--check", "stable.rs"])
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(stable.status.success(), "the stable rustfmt keeps them apart: {stable:?}");
+        for (name, work) in [("own.rs", None), ("worktree.rs", Some(edit_work()))] {
+            scratch.write(name, apart);
+            let file = root.join(name);
+            let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
+            let exit = super::check_edit(root, &payload, work);
+            assert!(is(exit, ExitCode::SUCCESS), "{name}: formatted and clean, got {exit:?}");
+            let formatted = std::fs::read_to_string(&file).unwrap();
+            assert_eq!(formatted, merged, "{name}: the pinned nightly merged the imports");
+        }
     }
 
     // Goal: the file path is extracted from a PostToolUse payload, with escapes decoded.
@@ -1322,8 +1366,9 @@ mod tests {
         use super::{WorktreeWork, check_edit};
         let scratch = Scratch::new("hook-shared-budget");
         let workspace = crate::workspace_root();
-        let toolchain = std::fs::read_to_string(workspace.join("rust-toolchain.toml")).unwrap();
-        scratch.write("rust-toolchain.toml", &toolchain);
+        for copied in ["rust-toolchain.toml", "lints/rust-toolchain.toml"] {
+            scratch.write(copied, &std::fs::read_to_string(workspace.join(copied)).unwrap());
+        }
         scratch.write("xtask/README", "tooling\n");
         // Unformatted, and with a debt marker that tidy reports. The marker is put together
         // here so that this file does not carry it.

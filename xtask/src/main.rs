@@ -17,6 +17,7 @@ fn main() -> ExitCode {
         ["adr", rest @ ..] => xtask::adr::run(rest),
         ["ratchet", options @ ..] => xtask::ratchet::cli::run(options),
         ["doctor"] => xtask::doctor::run(),
+        ["fmt", options @ ..] => xtask::fmt::run(options),
         ["dylint"] => xtask::dylint::run(&xtask::workspace_root()),
         ["protected", options @ ..] => xtask::pr::run_protected(options),
         ["pr-body", options @ ..] => xtask::pr::run_body(options),
@@ -28,7 +29,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: cargo xtask tidy [--file <path> | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules [--write] | adr <new <slug> | index [--write]>");
-            eprintln!("       | ratchet <options>");
+            eprintln!("       | ratchet <options> | fmt [--check]");
             eprintln!(
                 "       | doctor | dylint | protected [--base <ref>] | pr-body [--base <ref>]"
             );
