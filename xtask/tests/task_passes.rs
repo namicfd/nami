@@ -344,6 +344,9 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let unset = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(10), ""]);
     let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
     assert!(unset.starts_with(refusal), "a's flip ahead of #10 is not b's: {unset}");
+    let _ = commit(&clone, "A PR that GitHub cannot name (#11)");
+    let lost = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(11), ""]);
+    assert!(lost.contains("cannot read pull request #11"), "sets no passes, still fails: {lost}");
     let error = check(&clone, &github, &tests, &["check-pr", &group_base, "task/a", "x"]);
     assert!(error.contains("`x` is not a pull request number"), "{error}");
 }
@@ -388,8 +391,9 @@ fn check_pr_takes_the_head_from_the_event() {
 
 // Goal: a PR from `task/<id>` that leaves its task's `passes` false is refused, from the event
 // as from the branch name, because the merge deletes the branch and the task would be ready
-// again. An issue's branch, a plan change, any other branch, a fork's `task/<id>`, a task that
-// already passes and a task that is new in the change set no `passes` and pass.
+// again; the refusal names the way out, a release. An issue's branch, a plan change, any other
+// branch, a fork's `task/<id>`, a task that already passes and a task that is not in the base's
+// plans set no `passes` and pass.
 #[test]
 fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
     let (root, clone, base) = setup("unset", true);
@@ -402,6 +406,7 @@ fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
     let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
     let own = check(&clone, &offline, &tests, &["check-pr", &base, "task/b"]);
     assert!(own.starts_with(refusal) && own.contains("ready again"), "{own}");
+    assert!(own.contains("`cargo xtask task release b`"), "{own}");
     let event = |head_repository: &str| {
         let arguments = ["check-pr", &base, "task/b", "12", "--author", "a"];
         let arguments = [&arguments[..], &["--head-repo", head_repository, "--repo", "o/n"]];

@@ -368,18 +368,18 @@ pub fn check_pr(
 #[must_use]
 pub fn left_unset(branch: &str, base_tasks: &[Task]) -> Option<String> {
     let id = task_of_branch(branch)?;
+    assert_eq!(branch.strip_prefix(claims::PREFIX), Some(id), "a task's branch is task/<id>");
+    assert!(!id.starts_with(crate::issue::ID_PREFIX), "an issue's branch sets no passes");
     let task = base_tasks.iter().find(|task| task.id == id)?;
-    assert_eq!(task.id, id, "the task its branch names");
     if task.passes {
         return None;
     }
-    let problem = format!(
-        "this PR from `{branch}` leaves `passes` of `{id}` false; set it to true in this PR \
-         once `cargo xtask task test {id}` passes, because the merge deletes the branch and \
-         `{id}` would be ready again although its PR merged"
-    );
-    assert!(problem.contains(id), "the problem names the task");
-    Some(problem)
+    Some(format!(
+        "this PR from `{branch}` leaves `passes` of `{id}` false, and the merge deletes the \
+         branch, so `{id}` would be ready again although its PR merged; set it to true in this \
+         PR once `cargo xtask task test {id}` passes, or, to stop unfinished, run \
+         `cargo xtask task release {id}` and record why in a PR from a `plan/<name>` branch"
+    ))
 }
 
 /// Why the change from `branch` may not set `passes` on the tasks `flipped`, given the tasks
