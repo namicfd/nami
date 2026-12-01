@@ -35,8 +35,13 @@ dylint_linting::declare_lint! {
     ///
     /// Reports functions that call themselves, directly or through other functions, including
     /// through closures, through trait methods resolved to a concrete impl, through generic
-    /// functions that call back into a trait impl, through functions passed as values, and
-    /// through overloaded operators and derefs.
+    /// functions that call back into a trait impl, through functions passed as values, through
+    /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
+    /// It misses, among others, calls through `dyn Trait` into impls, calls through stored
+    /// function pointers, and drops inside functions of other crates (`Vec::clear`, `drop`); the
+    /// module doc of `lints/src/recursion.rs` lists every known gap. Drops are read from optimized
+    /// MIR, so its verdict holds for the dev profile that `just dylint` uses: the MIR inliner
+    /// (opt-level 2 or more) makes some drops inside other crates visible.
     ///
     /// ### Why is this bad?
     ///
