@@ -103,8 +103,9 @@ things".
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
-  - This is about the order in which safeguards are built. It never lets you silence a check
-    that fires, or send a bug that a PR adds to an issue.
+  - This is about the order in which safeguards are built or switched on. It never lets you
+    silence a check that fires, or send to an issue a bug that a PR adds or a gap that the
+    PR's own task needs closed (ADR-20261129-1954).
   - A few extra easy approvals are fine for a while.
   - Don't toggle settings to close a gap of a day, and don't build experiments or checklists
     for problems that have not happened.
