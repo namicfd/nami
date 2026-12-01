@@ -61,9 +61,10 @@ exec "$NAMI_TEST_XTASK" "$@"
 
 /// A stand-in for `rustfmt`: it records where it runs, the toolchain overrides it inherits and
 /// its arguments, and "formats" stdin by putting a line in front that names the toolchain it ran
-/// with, chosen as rustup chooses: a `+<toolchain>` first argument, else the inherited override,
-/// else the one the checkout pins. If `rustfmt-fails` exists, it removes it and fails once, like
-/// a run that did not finish.
+/// with: a `+<toolchain>` first argument, as rustup ranks it first, else `RUSTUP_TOOLCHAIN`, else
+/// the placeholder text `the pinned toolchain`. The edit hook always passes `+<nightly>`, so the
+/// tests see only the first. If `rustfmt-fails` exists, it removes it and fails once, like a run
+/// that did not finish.
 const FAKE_RUSTFMT: &str = r#"#!/bin/sh
 mkdir -p target
 echo "$PWD|$RUSTUP_TOOLCHAIN|$RUSTUP_TOOLCHAIN_SOURCE|$*" >> target/rustfmt-calls
