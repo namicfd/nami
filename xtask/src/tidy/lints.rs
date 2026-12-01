@@ -1,7 +1,7 @@
 //! The lints that the project's dylint library declares (`lints/`, ADR-0006).
 //!
 //! Tidy does not run them; `just dylint` does. Tidy reads their declarations, so that the style
-//! guide can only name a lint that exists (`doc-tag`) and `docs/RULES.md` can list them.
+//! guide can only name a lint that exists (`doc-tag`) and `cargo xtask rules` can list them.
 
 use super::tokens;
 use proc_macro2::{TokenStream, TokenTree};
@@ -269,7 +269,7 @@ mod tests {
         assert_eq!(documented(&crate::workspace_root().join("no-such-dir")).unwrap(), []);
     }
 
-    // Goal: every lint that gates says what it sees and misses, because docs/RULES.md shows
+    // Goal: every lint that gates says what it sees and misses, because `cargo xtask rules` shows
     // that section and the style guide no longer does.
     #[test]
     fn every_enforced_lint_has_what_it_does() {

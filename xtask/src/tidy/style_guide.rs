@@ -10,7 +10,7 @@
 //!
 //! A rule in the style guide states the rule, its reason and its tag, with an example where one
 //! helps. What a mechanism sees and misses lives in the registry (a rule's `detail`) or in a
-//! lint's `### What it does` doc, and `docs/RULES.md` shows it. Then tightening a rule changes
+//! lint's `### What it does` doc, and `cargo xtask rules` shows it. Then tightening a rule changes
 //! only the rule paths, not the code-owned style guide (issue #53). The rule `doc-tool-name`
 //! holds that line: rule prose that names a checking tool is describing the tool.
 
@@ -178,7 +178,7 @@ pub fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
                 "rule prose names the tool `{name}`; the tag already names the mechanism. Keep \
                  the rule, its reason and an example here, and put what the mechanism sees and \
                  misses in the `detail` of its row in xtask/src/tidy/registry.rs, or in the \
-                 `### What it does` doc of a dylint lint, then run `cargo xtask rules --write` \
+                 `### What it does` doc of a dylint lint, which `cargo xtask rules` prints \
                  {REFERENCE}"
             );
             violations.push(Violation::new(relative, line_number, "doc-tool-name", message));
@@ -298,7 +298,9 @@ fn problem(content: &str, mechanisms: &Mechanisms) -> Option<String> {
 fn named_problem(mechanism: &str, name: &str, mechanisms: &Mechanisms) -> Option<String> {
     let lists = |lints: &[String]| lints.iter().any(|lint| lint == name);
     let (exists, missing) = match mechanism {
-        "tidy" => (registry::is_registered(name), "is not a tidy rule in docs/RULES.md".to_owned()),
+        "tidy" => {
+            (registry::is_registered(name), "is not a tidy rule in `cargo xtask rules`".to_owned())
+        }
         "planned" => (
             registry::is_planned(name),
             "is not in PLANNED in xtask/src/tidy/registry.rs; add it there with a task".to_owned(),

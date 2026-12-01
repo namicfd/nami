@@ -32,8 +32,8 @@ the owner.
 - **A new clippy lint or ban gets a planted violation** in the harness of guardrails task
   `clippy-fixtures`, and the task's acceptance test names it.
 - **A new tidy rule** follows `docs/playbooks/add-a-guardrail.md`: a row in the registry, two
-  fixtures (or a case in `broken_workspace()` for a workspace rule), `docs/RULES.md`
-  regenerated.
+  fixtures (or a case in `broken_workspace()` for a workspace rule). `cargo xtask rules` shows
+  the result; nothing is committed for it (ADR-20261201-1517).
 - **A source rule is written additively** in the existing module that parses its input
   (`rust_source.rs`, `tokens.rs`, `text.rs`, `docs.rs`): new functions beside the old code, one
   dispatch call, no new constant and no `use` added to an existing file (ADR-0022, point 2). It

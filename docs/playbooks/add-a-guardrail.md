@@ -92,7 +92,7 @@ replacement, not only the offence.
 ## 5. Make the documents agree
 
 Tidy fails until all of these are done, but the tag: no check asks for a tag yet, so a rule may
-merge untagged, and `docs/RULES.md` lists it. Until #77 moves the tags out of the style guide, a
+merge untagged, and `cargo xtask rules` lists it. Until #77 moves the tags out of the style guide, a
 rule whose tag you add there makes the PR wait for the owner, since the style guide is core.
 
 - Tag the rule in `docs/TIGER_STYLE.md`: `[tidy:<id>]`, `[clippy:<lint>]`, `[rustc:<lint>]` or
@@ -101,7 +101,7 @@ rule whose tag you add there makes the PR wait for the owner, since the style gu
 - Write what the check sees and misses, its exemptions and its known gaps, in the `detail` of the
   rule's row in the registry, or in the `### What it does` section of the lint's doc comment.
   Tightening a rule later then changes only these, not the style guide.
-- Run `cargo xtask rules --write` to regenerate `docs/RULES.md`.
+- Read the result in `cargo xtask rules`. Nothing is committed for it (ADR-20261201-1517).
 - If the mechanism was planned: delete its row from `PLANNED` in the registry, and replace its
   `[planned:<id>]` tags. Leave `passes` in `tasks.json` alone.
 - If it came from an issue: write `Fixes #<n>` in the PR description, so that the merge closes it.
@@ -126,9 +126,10 @@ not ready: file an issue and leave it out.
 CI's base gate then shows the code owner what your rule finds in `main`'s tree.
 
 If the PR changes only rule paths (ADR-0022: the rule tables and source-rule modules of tidy,
-`lints/src/`, the fixtures, the UI cases and `docs/RULES.md`), the required `ratchet` check runs
-`main`'s `cargo xtask ratchet` on your tree. It fails when a case that `main` writes down no longer
-holds through your tools, or when a mutant of your changed lines survives your tests. A finding
+`lints/src/`, the fixtures, the UI cases and `docs/RULES.md`, which is no longer committed), the
+required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
+that `main` writes down no longer holds through your tools, or when a mutant of your changed
+lines survives your tests. A finding
 names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
 whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
 bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
@@ -159,7 +160,7 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   tests on a copy with a blank line and a comment added, and gives no verdict if one fails.
   **Tags:** until #77 (rule tags out of the style guide) lands, a new rule whose tag goes
   in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
-  untagged: `docs/RULES.md` lists it.
+  untagged: `cargo xtask rules` lists it.
 - **Edit:** any change to an existing function, constant, `impl`, test, fixture or UI case; a new
   constant or static; a new `PLANNED` row; a `use` added to an existing file; a new top-level
   `macro_rules!` or inline module; a new lint below `Deny`; a manifest or build file in a rule
