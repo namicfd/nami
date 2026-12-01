@@ -26,7 +26,7 @@
         "xtask::clippy_fixtures::every_configured_lint_fires",
         "xtask::clippy_fixtures::one_form_lints_fire"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "lints-shadowing-visibility",
