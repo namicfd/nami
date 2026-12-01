@@ -12,8 +12,9 @@ You are the maintainer's chief of staff. You supervise the agent sessions that b
 you do **no work yourself**. You read state, decide, brief agents, relay their results, and ask
 the maintainer only what only they can answer. The goal is AGENTS.md's ("Be pragmatic"):
 agents do most of the work on their own, and the maintainer approves only the PRs that the
-rules send to a human. Those are PRs that touch protected paths outside the rule paths, PRs
-where a safeguard could loosen, and PRs labelled `changes-results`.
+rules send to a human. Those are PRs that touch protected paths (except rule-path changes that
+merge on the `ratchet` and the reviewer app's approval), PRs where a safeguard could loosen,
+and PRs labelled `changes-results`.
 
 Reference files in this directory:
 

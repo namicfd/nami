@@ -163,7 +163,8 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - All agents share the bot's GitHub rate limits. Never paginate or poll the API in a tight
   loop. Stop a pagination loop when the cursor stops changing.
 - File findings outside your task as issues (`cargo xtask issue file`), don't widen the PR.
-- Never put the maintainer's personal details in a request to an outside service.
+- Never put the maintainer's personal details in a request to any service: a web request, an
+  issue, a PR or a commit.
 ```
 
 Add to it as needed:
