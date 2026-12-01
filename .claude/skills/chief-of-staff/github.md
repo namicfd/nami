@@ -85,7 +85,16 @@ Comment, and not on a head that has since been dismissed.
 
 - **Re-running a `pull_request` run reuses its old test merge.** A fix that landed on `main`
   since is not picked up. Merge `main` in, or use `gh pr update-branch`.
-- **Re-run, never cancel** (ADR-0023). Re-run a `review` run at most once per head.
+- **Re-run, never cancel** (ADR-0023). Re-run only the latest run of a workflow, when its
+  failure's cause is gone, and a `review` run at most once per head.
+- **All agents share the bot's rate limits.** A runaway GraphQL loop in one agent once used up
+  the limit for every session until it reset.
+  - During that time `gh pr view`, `gh pr checks`, `gh pr merge`, `gh pr ready` and other
+    GraphQL calls fail with "API rate limit exceeded for installation". That is not a real
+    failure, so nobody should change code or give up because of it.
+  - Tell every running agent the reset time and to wait in the foreground until then. REST
+    calls (`gh api repos/...`, `gh run view`) still work meanwhile.
+  - Agents never paginate GraphQL in a loop without checking that the cursor advances.
 - **`ratchet` doesn't re-check by itself after threads are resolved.** Re-run the latest
   `guardrails` run.
 - **The ratchet that judges a PR is `main`'s.** A bug in it is fixed by a separate PR that lands

@@ -114,9 +114,11 @@ technical ADR if one is needed. What done looks like.>
    waiting. At most two more fix rounds. Then report instead of looping.
 6. Before reporting, check: mergeable, required checks green, the bot approved the exact head,
    no open threads.
-7. If no code owner is needed, queue it yourself:
-   `gh pr merge <n> --match-head-commit <full sha>`. If the PR needs the code owner, report
-   and stop. Don't wait or poll for a human.
+7. Queue it yourself only if it touches no protected path (`cargo xtask protected`), changes
+   no output bits (`changes-results`), and the bot approved its head:
+   `gh pr merge <n> --match-head-commit <full sha>`. Otherwise report and stop: the
+   supervisor wakes you to queue once the maintainer has approved. Don't wait or poll for a
+   human.
 
 ## Report
 The PR link, the full head SHA, the bot's verdict, what the maintainer must do and why (in
@@ -133,7 +135,10 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - Read issues only with `cargo xtask issue show <n>`.
 - No ScheduleWakeup. Run subagents in the foreground. Never end your turn while a background
   task or watch is running.
-- Never cancel, delete or disable anything in GitHub Actions. Re-runs only.
+- Never cancel, delete or disable anything in GitHub Actions. Only re-run the latest run of a
+  workflow, when its failure's cause is gone.
+- All agents share the bot's GitHub rate limits. Never paginate or poll the API in a tight
+  loop. Stop a pagination loop when the cursor stops changing.
 - File findings outside your task as issues (`cargo xtask issue file`), don't widen the PR.
 - Never put the maintainer's personal details in a request to an outside service.
 ```

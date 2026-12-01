@@ -82,19 +82,18 @@ overrule this.
    - Checked: mergeable, `gate`, `lints (UI tests)` and `ratchet` green, the bot approved this
      head, no open threads. The red `mutants (diff, advisory)` is a timeout in a job that is
      not required.
-2. **Decide: may [#218](https://github.com/namicfd/nami/pull/218) raise the tidy `#[expect]`
-   budget by one?** (carried over)
-   - Context: the new lint needs one `#[expect]` in `alloc-guard`, with a written reason. The
-     budget is full, and only you can raise it.
-   - (a) **Raise it by one.** Pro: the lint lands today. Con: the budget grows.
-   - (b) **Refuse, and rewrite `alloc-guard` first.** Pro: the budget stays. Con: one more PR,
-     and one more approval for you.
-   - **I recommend (a)**: the reason is real, and the rewrite is filed as
-     [#219](https://github.com/namicfd/nami/issues/219).
+2. **Decide: how much of a follow-up issue should the CI reviewer see?** (carried over)
+   - Context: [#218](https://github.com/namicfd/nami/pull/218) lets the reviewer check the
+     follow-up issues a PR lists. Only issues by the bot or a code owner are shown.
+   - (a) **Number, state, author and title only.** Pro: no issue text reaches the model.
+     Con: it can't check that the issue really covers the gap.
+   - (b) **Also the issue's text.** Pro: a better check. Con: more text for the model to
+     misread, and a wider path for injected text if an author is ever wrong.
+   - **I recommend (a)**: it is the safe side, and (b) can follow if (a) proves too weak.
    - To settle it, reply under
      [the bot's thread](https://github.com/namicfd/nami/pull/218#discussion_r123) with:
-     "Decided: raise the `#[expect]` budget by one for the alloc-guard case." Don't click
-     Resolve.
+     "Decided: the reviewer sees only the number, state, author and title of a follow-up
+     issue." Don't click Resolve.
 
 ## Not waiting on you
 
