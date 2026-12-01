@@ -189,8 +189,14 @@ struct Temporary {
 }
 
 impl Temporary {
+    /// Creates the directory below the canonical temporary directory. A shell started in it
+    /// sets `$PWD` to the physical path, and `FAKE_XTASK` strips `$PWD` from the paths it is
+    /// given, so they must be spelled the same way. On macOS the temporary directory is below
+    /// `/var`, a symbolic link to `/private/var`.
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        let temporary = fs::canonicalize(std::env::temp_dir()).expect("the temporary directory");
+        let root = temporary.join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        assert!(root.is_absolute(), "the temporary directory is absolute: {}", root.display());
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale directory can be removed");
         }
@@ -231,7 +237,7 @@ const EILSEQ_MACOS: i32 = 92;
 
 /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
 /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name there,
-/// and a test checks what it can without one (#189). Any other error, or a refusal on another
+/// and a test checks what it can without one. Any other error, or a refusal on another
 /// platform, fails the test. The unit tests of `ratchet::tree` hold the same helper.
 fn write_odd(path: &Path, text: &str) -> bool {
     let name = path.file_name().expect("the path names a file");
@@ -398,17 +404,18 @@ impl Case {
         self.place.path("head")
     }
 
-    /// Makes `relative` in the head a symbolic link to a file outside the head tree, which
-    /// the case creates beside it. A host file such as `/etc/hostname` would not do: macOS has
-    /// none, and a dangling link breaks the lint library's read before the ratchet judges the
-    /// link (#205).
+    /// Makes `relative` in the head a symbolic link to a file outside the head tree. The case
+    /// creates the target beside the head, so the link resolves on every host: a dangling link
+    /// would break the lint library's read before the ratchet judges the link.
     fn link_outside(&self, relative: &str) {
         let target = self.place.path("outside.txt");
         fs::write(&target, "a file outside the head tree\n").expect("writable");
         let link = self.head().join(relative);
         std::os::unix::fs::symlink(&target, &link).expect("the head can hold a link");
         assert!(fs::symlink_metadata(&link).expect("the link exists").is_symlink(), "a link");
-        assert!(!target.starts_with(self.head()), "the target is outside the head tree");
+        let resolved = fs::canonicalize(&link).expect("the link resolves");
+        let head = fs::canonicalize(self.head()).expect("the head exists");
+        assert!(!resolved.starts_with(head), "the link leads outside the head tree");
         let through = fs::read(&link).expect("the link resolves");
         assert_eq!(through, fs::read(&target).expect("readable"), "the link reads the target");
     }
@@ -644,12 +651,15 @@ fn a_rule_that_fires_on_correct_code_fails() {
     let tools = case.tools(NOTHING, "any", "STEPS_MAX", &REVIEWED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     let passing = "xtask/fixtures/tidy/unbounded-loop.passes.fixture:1";
+    let Some(first) = verdict.findings.first() else {
+        panic!("the added report is a finding: {}", verdict.summary());
+    };
     assert!(
         verdict.findings.iter().all(|finding| finding.place == passing),
         "{}",
         verdict.summary()
     );
-    assert!(verdict.findings[0].message.contains("fire on correct code"));
+    assert!(first.message.contains("fire on correct code"), "{}", verdict.summary());
 }
 
 // Goal: a head whose walk skips `crates/` passes the corpus, because `tidy --file` still sees
