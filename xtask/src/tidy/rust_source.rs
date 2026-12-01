@@ -1086,7 +1086,7 @@ fn async_closures(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
         assert!(*line > 0, "a closure's `async` keyword lies on a line of the file");
         violations.push(Violation::new(path, *line, "async-closure", message));
     }
-    assert_eq!(violations.len(), finder.lines.len(), "one report per async closure");
+    assert!(finder.lines.is_sorted(), "syn visits the closures in source order");
     violations
 }
 

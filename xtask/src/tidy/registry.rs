@@ -167,9 +167,9 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "No `async` closures: functions run to completion.",
         detail: "The `async` rule's closure half: it reports every closure marked `async`, \
-                 `move` or not, in test code too. A separate id, so that it came with fixtures \
-                 of its own (#163). Like `async`, it does not see code inside a macro call, \
-                 whose arguments `syn` does not parse.",
+                 `move` or not, in test code too. Separate from `async` so that adding it \
+                 changed no existing rule code (ADR-0022). Like `async`, it does not see code \
+                 inside a macro call, whose arguments `syn` does not parse.",
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
