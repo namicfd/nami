@@ -93,7 +93,9 @@ impl Pulls for GitHubPulls<'_> {
 }
 
 /// Reads a pull request's head branch and author from GitHub's pulls API. A head in another
-/// repository, or in one that was deleted, is written `<owner>:<branch>`.
+/// repository, or in one that was deleted, is written `<owner>:<branch>`. GitHub sends a
+/// deleted repository as `head.repo: null`; anything else that names no repository is an
+/// error, so that `check-pr` never takes an unreadable head for a fork's (#197).
 ///
 /// # Errors
 ///
@@ -101,9 +103,16 @@ impl Pulls for GitHubPulls<'_> {
 pub fn head_from_json(pull: &Value) -> Result<PullHead, String> {
     let branch = string_at(pull, &["head", "ref"])?;
     let base = string_at(pull, &["base", "repo", "full_name"])?;
-    let head = string_at(pull, &["head", "repo", "full_name"]).unwrap_or_default();
+    let deleted = pull.get("head").and_then(|head| head.get("repo")) == Some(&Value::Null);
+    let head =
+        if deleted { String::new() } else { string_at(pull, &["head", "repo", "full_name"])? };
+    if head.is_empty() != deleted {
+        return Err("GitHub sent an empty `head.repo.full_name`".to_owned());
+    }
     let author = string_at(pull, &["user", "login"])?;
-    Ok(PullHead::from_event(&branch, &head, &base, &author))
+    let pull_head = PullHead::from_event(&branch, &head, &base, &author);
+    assert_eq!(pull_head.branch == branch, head == base, "a bare branch only from this repository");
+    Ok(pull_head)
 }
 
 #[cfg(test)]
@@ -159,6 +168,34 @@ mod tests {
         assert_eq!(deleted.branch, "(unknown):task/a", "a deleted fork is not this repository");
         let gone = json::parse(r#"{"head": {"ref": "b"}}"#).expect("JSON");
         assert!(head_from_json(&gone).is_err(), "no base");
+    }
+
+    // Goal: only `head.repo: null` is a deleted fork. A head repository that is missing, has no
+    // name, or names it with anything but a non-empty string is an error, never a fork's head,
+    // so that `check-pr` cannot let a task PR's queue entry past as one (#197).
+    #[test]
+    fn unreadable_head_repositories_are_errors() {
+        let pull = |head: &str| {
+            json::parse(&format!(
+                r#"{{"user": {{"login": "nami-agent[bot]"}}, "base": {{"repo": {{"full_name":
+                "o/n"}}}}, "head": {{"ref": "task/a"{head}}}}}"#
+            ))
+            .expect("the fixture is JSON")
+        };
+        let deleted = head_from_json(&pull(r#", "repo": null"#)).expect("a deleted fork");
+        assert_eq!(deleted.branch, "(unknown):task/a");
+        let cases = [
+            ("", "head.repo.full_name"),
+            (r#", "repo": {}"#, "head.repo.full_name"),
+            (r#", "repo": {"full_name": null}"#, "head.repo.full_name"),
+            (r#", "repo": {"full_name": 7}"#, "head.repo.full_name"),
+            (r#", "repo": "o/n""#, "head.repo.full_name"),
+            (r#", "repo": {"full_name": ""}"#, "empty `head.repo.full_name`"),
+        ];
+        for (head, reason) in cases {
+            let error = head_from_json(&pull(head)).expect_err(head);
+            assert!(error.contains(reason), "{head}: {error}");
+        }
     }
 
     // Goal: gh's output is returned only when it succeeded; a failure names the command and
