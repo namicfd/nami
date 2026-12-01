@@ -485,6 +485,46 @@ fn claim_under_claude_code_needs_a_session_id() {
     assert!(through.starts_with("task: `Not-A-Task` is not a task id"), "{through}");
 }
 
+// Goal: a claim made under Claude Code records the session that `NAMI_SESSION_ID` names, read
+// from the environment of `cargo xtask task claim` itself. Method: run the binary in a scratch
+// workspace with a one-task plan and a bare remote, then read the claim commit on `task/a`.
+#[test]
+fn a_claim_under_claude_code_records_its_session() {
+    let scratch = Scratch::new("claim-records-session");
+    scratch.write("Cargo.toml", "[workspace]\n");
+    scratch.write("xtask/Cargo.toml", "[package]\n");
+    scratch.write("docs/exec-plans/active/p/plan.md", "# Plan\n### a\n");
+    let tasks = r#"{"tasks": [{"id": "a", "title": "Task a", "depends_on": [],
+  "owner_paths": ["src/a"], "acceptance": ["a::works"], "passes": false}]}"#;
+    scratch.write("docs/exec-plans/active/p/tasks.json", tasks);
+    scratch.commit("plan");
+    let remote = scratch.directory.join("remote.git");
+    let remote = remote.to_str().expect("the path is UTF-8");
+    git(&scratch.directory, &["init", "--quiet", "--bare", remote]);
+    for config in [["user.name", "nami-test"], ["commit.gpgsign", "false"]] {
+        scratch.git(&["config", config[0], config[1]]);
+    }
+    scratch.git(&["remote", "add", "origin", remote]);
+    scratch.git(&["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+
+    let xtask = std::env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    let output = Command::new(&xtask)
+        .args(["task", "claim", "a"])
+        .current_dir(scratch.root())
+        .env_remove("NAMI_TASK_REMOTE")
+        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1"), ("NAMI_AGENT_ID", "bot")])
+        .envs([("GIT_AUTHOR_NAME", "nami-test"), ("GIT_COMMITTER_NAME", "nami-test")])
+        .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
+        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")])
+        .output()
+        .expect("xtask runs");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
+    let message = git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"]);
+    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
+}
+
 /// The calls the fake `cargo` recorded in `checkout`:
 /// `<directory>|<toolchain>|<toolchain source>|<arguments>`.
 fn cargo_calls(checkout: &Path) -> Vec<String> {

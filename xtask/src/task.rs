@@ -724,7 +724,9 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
             "cannot claim: this runs under Claude Code (CLAUDECODE is set), but {variable} is \
              not, so the claim could not name its session; the session-start hook (`cargo \
              xtask hook session-start`) exports it into each new session, so start a new \
-             session (or `/clear`) and claim from there; never make an ID up"
+             session (or `/clear`) and claim from there; never make an ID up. If that \
+             session's start says CLAUDE_ENV_FILE is not set, a new session will not help: \
+             ask the human"
         )),
         None => Ok("-".to_owned()),
     }
@@ -902,10 +904,13 @@ mod tests {
         );
     }
 
-    // Goal: a claim commit records the session from `NAMI_SESSION_ID`, and `-` only without
-    // one; a session or agent that would break the commit's holder paragraph is refused, not
-    // a panic. Method: claim with the holder that `take` builds, in a scratch remote, and read
-    // the claim back with `claims::list`.
+    // Goal: a claim commit records the session it is given, and `-` only without one; a
+    // session or agent that would break the commit's holder paragraph is refused, not a panic.
+    // Method: claim in a scratch remote with the holder that `holder_of` builds from a session,
+    // and read the claim back with `claims::list`. A test here cannot set `NAMI_SESSION_ID`
+    // (no `unsafe`, and tests share the process), so `holder`'s read of it is covered by
+    // `a_claim_under_claude_code_records_its_session` in `tests/checkout.rs`, which runs the
+    // binary.
     #[test]
     fn a_claim_records_the_session_id() {
         let scratch = Scratch::new("task-claim-session");

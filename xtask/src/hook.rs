@@ -727,7 +727,7 @@ fn export_session_id(env_file: Option<&Path>, payload: &str) -> io::Result<Optio
     let shell_special = ['\n', '\'', '"', '$', ';', ' ', '`', '\\'];
     assert!(!session_id.contains(shell_special), "the ID needs no shell quoting");
     let line = format!("export {SESSION_ID_VARIABLE}={session_id}");
-    let existing = fs::read_to_string(env_file).unwrap_or_default();
+    let existing = read_env_file(env_file)?;
     if let Some(addition) = session_addition(&existing, &line) {
         append(env_file, &addition)?;
     }
@@ -781,10 +781,23 @@ fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
 /// Appends `line` to `env_file` on a line of its own, unless the file has it already.
 fn append_once(env_file: &Path, line: &str) -> io::Result<()> {
     assert!(!line.is_empty() && !line.contains('\n'), "one line is appended");
-    let existing = fs::read_to_string(env_file).unwrap_or_default();
+    let existing = read_env_file(env_file)?;
     match env_file_addition(&existing, line) {
         Some(addition) => append(env_file, &addition),
         None => Ok(()),
+    }
+}
+
+/// What `env_file` holds: nothing if it does not exist yet.
+///
+/// # Errors
+///
+/// Fails if the file exists but cannot be read as text, rather than appending to it blindly.
+fn read_env_file(env_file: &Path) -> io::Result<String> {
+    match fs::read_to_string(env_file) {
+        Ok(existing) => Ok(existing),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
     }
 }
 
@@ -1601,6 +1614,8 @@ mod tests {
         let unset = unset.expect("the hook says why it exports nothing");
         assert!(unset.starts_with("hook session-start: CLAUDE_ENV_FILE is not set"), "{unset}");
         assert!(unset.contains("NAMI_SESSION_ID is not exported"), "{unset}");
+        let unreadable = super::export_session_id(Some(scratch.root()), r#"{"session_id":"s4"}"#);
+        assert!(unreadable.is_err(), "an env file that cannot be read is an error, not empty");
     }
 
     // Goal: a session ID is safe only as 1 to 128 characters of `[A-Za-z0-9_-]`.
