@@ -126,9 +126,10 @@ not ready: file an issue and leave it out.
 CI's base gate then shows the code owner what your rule finds in `main`'s tree.
 
 If the PR changes only rule paths (ADR-0022: the rule tables and source-rule modules of tidy,
-`lints/src/`, the fixtures and the UI cases), the required `ratchet` check runs `main`'s `cargo
-xtask ratchet` on your tree. It fails when a case that `main` writes down no longer
-holds through your tools, or when a mutant of your changed lines survives your tests. A finding
+`lints/src/`, the fixtures, the UI cases and `docs/RULES.md`, which is no longer committed), the
+required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
+that `main` writes down no longer holds through your tools, or when a mutant of your changed
+lines survives your tests. A finding
 names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
 whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
 bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
