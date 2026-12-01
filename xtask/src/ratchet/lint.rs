@@ -20,9 +20,9 @@
 //!   and the base check above would stop every later PR below `lints/` (#187). A mismatch is a
 //!   finding on the PR that brings it.
 //!
-//! The head's library and xtask run in one job ([`observe`]): on the base's cases under a
-//! random package name, and on the head's own under a fixed one. The base's library runs in the
-//! judging job, on the base's own checkout ([`judge`]).
+//! The head's library and xtask run in one job ([`observe`]), each run of the library under a
+//! random package name of its own. The base's library runs in the judging job, on the base's
+//! own checkout ([`judge`]).
 
 use super::observations::{Observations, Run};
 use super::plant::Rng;
@@ -57,9 +57,11 @@ const BENCHES: &str = "benches";
 /// finds a head whose UI test and this harness disagree on a case (#187).
 const UI_EDITION: &str = "2024";
 
-/// The package name of the head's own cases. They are the head's, so a random name hides
-/// nothing from it.
-const HEAD_CASES_PACKAGE: &str = "nami-ratchet-ui-head";
+/// What the random package name of the head's own cases mixes into the seed: "head" in ASCII.
+/// A stream of its own, so that drawing the name moves none of the placements the judge draws
+/// again ([`plan`]), and the head's library cannot tell this run from the base cases' run by
+/// the package name it compiles (ADR-0022, point 4).
+const HEAD_CASES_STREAM: u64 = 0x6865_6164;
 
 /// The mode of the run of the head's library on the head's own cases.
 const HEAD_CASES: &str = "head-cases";
@@ -366,14 +368,15 @@ pub fn observe(
 fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observations) {
     assert!(head.is_absolute(), "the head tree has an absolute path");
     let package = tools.work.join("ui-head-cases");
+    let name = Rng::new(observed.seed ^ HEAD_CASES_STREAM).stem();
     let ran = cases(head, "head").map_or(Ok(None), |cases| {
         if cases.is_empty() {
             return Ok(None);
         }
-        write_package(&package, HEAD_CASES_PACKAGE, &cases)
+        write_package(&package, &name, &cases)
             .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
-        // The head's library on the base's cases builds in the same target directory, so the
-        // library is built once.
+        // The same target directory as the run on the base's cases, so that the library is
+        // built once; the two packages differ in name and path.
         run_library(tools, head, "head", &package).map(Some)
     });
     match super::observing(tools, Step::LintHeadCases, ran) {
@@ -681,10 +684,10 @@ fn head_cases_step(
         all.iter().filter(|diagnostic| names.contains(diagnostic.lint.as_str())).cloned().collect();
     let on_main = cases_as_on(base, &cases);
     verdict.ran(Check::LintCorpus);
-    for (place, problem) in mismatches(&cases, &all, &lints, "head") {
-        let unchanged = on_main.iter().any(|case| place.starts_with(case));
-        let message = head_case_message(&problem, unchanged);
-        verdict.record(Finding::new(&place, Check::LintCorpus, message));
+    for mismatch in mismatches(&cases, &all, &lints, "head") {
+        let unchanged = on_main.iter().any(|case| mismatch.place.starts_with(case));
+        let message = head_case_message(&mismatch, unchanged);
+        verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
     }
     if let Err(error) = declared {
         let reason = format!("cannot read the head's lint declarations: {error}");
@@ -705,14 +708,20 @@ fn cases_as_on(base: &Path, cases: &[UiCase]) -> Vec<String> {
         .collect()
 }
 
-/// The finding's message for a `problem` of the head's own case: `unchanged` if the case and
+/// The finding's message for a `mismatch` of the head's own case: `unchanged` if the case and
 /// its `.stderr` are as in the base, where the PR did not bring the case.
-fn head_case_message(problem: &str, unchanged: bool) -> String {
+fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
+    let problem = &mismatch.problem;
     assert!(!problem.is_empty(), "a mismatch says what is wrong");
-    let cause = if unchanged {
+    let cause = if unchanged && mismatch.missing {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
          fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
-         the PR's change to the lint library changes this case's output: bless its `.stderr` \
+         the PR's lint library no longer reports what the base's does: restore the diagnostic, \
+         which the lint-library step reports too"
+    } else if unchanged {
+        "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
+         fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
+         the PR's change to the lint library adds this diagnostic: bless the case's `.stderr` \
          again"
     } else {
         "Either the `.stderr` is stale, and the UI test fails too: bless it again; or the UI \
@@ -816,7 +825,7 @@ fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> std::io::Res
     }
     fs::create_dir_all(directory)?;
     let mut manifest: Vec<String> = vec![format!(
-        "# Written by `cargo xtask ratchet`: the base's lint UI cases as targets.\n[package]\n\
+        "# Written by `cargo xtask ratchet`: lint UI cases as targets.\n[package]\n\
          name = \"{name}\"\nversion = \"0.0.0\"\nedition = \"{UI_EDITION}\"\n\
          publish = false\nautobins = false\nautotests = false\nautoexamples = false\n\
          autobenches = false\n"
@@ -875,9 +884,21 @@ fn reproduces_expectations(
     lints: &[Diagnostic],
 ) -> Result<(), String> {
     match mismatches(cases, all, lints, "base").into_iter().next() {
-        Some((_, problem)) => Err(problem),
+        Some(mismatch) => Err(mismatch.problem),
         None => Ok(()),
     }
+}
+
+/// A place where a library's run and the `.stderr` files disagree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mismatch {
+    /// `lints/ui/<case>.rs:line:column`.
+    place: String,
+    /// What is wrong there.
+    problem: String,
+    /// True if the `.stderr` expects an error that the run lacks; false if the run reports a
+    /// lint diagnostic that the `.stderr` does not hold.
+    missing: bool,
 }
 
 /// Where the `side`'s library, run through this harness, disagrees with the `side`'s `.stderr`
@@ -889,7 +910,7 @@ fn mismatches(
     all: &[Diagnostic],
     lints: &[Diagnostic],
     side: &str,
-) -> Vec<(String, String)> {
+) -> Vec<Mismatch> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let mut found = Vec::new();
     for case in cases {
@@ -910,7 +931,7 @@ fn mismatches(
             let problem = format!(
                 "the {side}'s library does not report {place}, which the {side}'s .stderr expects"
             );
-            found.push((place, problem));
+            found.push(Mismatch { place, problem, missing: true });
         }
         let unwritten = lints
             .iter()
@@ -923,7 +944,7 @@ fn mismatches(
                  not expect",
                 diagnostic.lint
             );
-            found.push((place, problem));
+            found.push(Mismatch { place, problem, missing: false });
         }
     }
     assert!(
@@ -1071,6 +1092,28 @@ mod tests {
         );
     }
 
+    // Goal: the judge reads the head's cases without following a link: `lints/ui`, `lints` or a
+    // case that is a symbolic link is an error that names the side.
+    #[cfg(unix)]
+    #[test]
+    fn ui_cases_are_never_read_through_a_link() {
+        let elsewhere = Scratch::new("ratchet-ui-elsewhere");
+        elsewhere.write("ui/main.rs", "fn main() {}\n");
+        let head = Scratch::new("ratchet-ui-linked");
+        head.write("lints/src/lib.rs", "\n");
+        let link = |from: &std::path::Path, to: &str| {
+            std::os::unix::fs::symlink(from, head.root().join(to)).expect("a link")
+        };
+        link(&elsewhere.root().join("ui"), "lints/ui");
+        let directory = cases(head.root(), "head").expect_err("lints/ui is a link");
+        assert!(directory.contains("the head's lints/ui goes through a symbolic link"));
+        std::fs::remove_file(head.root().join("lints/ui")).expect("the link");
+        head.write("lints/ui/other.rs", "fn main() {}\n");
+        link(&elsewhere.root().join("ui/main.rs"), "lints/ui/main.rs");
+        let case = cases(head.root(), "head").expect_err("a case is a link");
+        assert!(case.contains("lints/ui/main.rs goes through a symbolic link"), "{case}");
+    }
+
     // Goal: cases are read in order with their expected output; `--test` makes a test harness,
     // and any other compiler flag or a name that is not a target name is an error.
     #[test]
@@ -1162,10 +1205,13 @@ mod tests {
         let unwritten = diagnostic("loops.rs", 8, 2, "nami_unbounded_for", "error");
         let all = [diagnostic("loops.rs", 3, 1, "nami_unbounded_for", "error"), unwritten.clone()];
         let found = super::mismatches(&cases, &all, &all, "head");
-        let places: Vec<&str> = found.iter().map(|(place, _)| place.as_str()).collect();
+        let places: Vec<&str> = found.iter().map(|mismatch| mismatch.place.as_str()).collect();
         assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
-        assert!(found[0].1.contains("the head's library does not report"), "{found:?}");
-        assert!(found[1].1.contains("which the head's .stderr does not expect"), "{found:?}");
+        assert!(found[0].problem.contains("the head's library does not report"), "{found:?}");
+        assert!(found[0].missing, "an expected error that the run lacks: {found:?}");
+        let unwritten = &found[1];
+        assert!(unwritten.problem.contains("which the head's .stderr does not expect"));
+        assert!(!unwritten.missing, "a diagnostic that no .stderr holds: {found:?}");
         let reproduced = super::mismatches(&cases[1..], &all[..1], &all[..1], "head");
         assert_eq!(reproduced, Vec::new(), "a run that reproduces the `.stderr` has none");
     }

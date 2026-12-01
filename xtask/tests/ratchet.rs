@@ -784,6 +784,8 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
     assert!(messages[0].contains("does not report lints/ui/drop_capture.rs:5:1"), "{messages:?}");
     assert!(messages[1].contains("which the head's .stderr does not expect"), "{messages:?}");
     assert!(messages.iter().all(|message| message.contains("#187")), "{messages:?}");
+    let stale = "Either the `.stderr` is stale";
+    assert!(messages.iter().all(|message| message.contains(stale)), "changed: {messages:?}");
     write(&case.head(), "lints/ui/Bad-Name.rs", "fn main() {}\n");
     let unreadable = check(&case.base(), &case.head(), &tools).unwrap();
     let named = unreadable.findings.iter().any(|finding| {
@@ -794,7 +796,8 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
 }
 
 // Goal: a mismatch on a case that the PR left as it is in the base says so, and names the two
-// causes: a broken base (ADR-20261201-2011) or the PR's own change to the lint library.
+// causes: a broken base (ADR-20261201-2011) or the PR's own change to the lint library, whose
+// new diagnostic is blessed and whose dropped one is restored.
 #[test]
 fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
     let case = Case::new("head-cases-unchanged");
@@ -806,6 +809,29 @@ fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
     let message = &verdict.findings[0].message;
     assert!(message.contains("are as in the base"), "{message}");
     assert!(message.contains("ADR-20261201-2011"), "{message}");
+    assert!(message.contains("bless the case's `.stderr` again"), "{message}");
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n");
+    let dropped = check(&case.base(), &case.head(), &tools).unwrap();
+    let restore = dropped.findings.iter().filter(|finding| {
+        finding.place == "lints/ui/main.rs:4:1"
+            && finding.message.contains("restore the diagnostic")
+    });
+    assert_eq!(restore.count(), 1, "{}", dropped.summary());
+}
+
+// Goal: a head without UI cases has none of its own to judge: the step reaches its body and
+// fails on nothing, though `observe` recorded no run of them.
+#[test]
+fn a_head_without_ui_cases_has_none_to_judge() {
+    let case = Case::new("head-cases-none");
+    fs::remove_dir_all(case.head().join("lints/ui")).expect("the head's cases");
+    fs::create_dir_all(case.head().join("lints/ui")).expect("an empty directory");
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert_eq!(observed.runs.iter().filter(|run| run.mode == "head-cases").count(), 0);
+    let verdict = judge_all(&case.base(), &case.head(), &observed, &tools);
+    assert!(verdict.reached.contains(&Step::LintHeadCases), "{}", verdict.summary());
+    assert!(!verdict.has_failed(Step::LintHeadCases), "{:?}", verdict.failed);
 }
 
 // Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`
@@ -821,6 +847,8 @@ fn a_test_harness_case_is_checked_end_to_end() {
         write(&root, "lints/ui/in_test.rs", text);
         write(&root, "lints/ui/in_test.stderr", stderr);
     }
+    // The head's lint reports one more place, so its `.stderr` files, `in_test`'s included,
+    // expect it too; the base keeps the two above.
     set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
