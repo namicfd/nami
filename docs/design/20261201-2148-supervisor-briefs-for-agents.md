@@ -48,19 +48,22 @@ part came from a cost that the supervisor saw:
    3. its state goes to the supervisor's memory;
    4. the agent is archived.
 5. **Queueing.** An agent, or the supervisor, may queue a PR with
-   `gh pr merge <n> --match-head-commit <full head SHA>` only when both of these hold:
-   - `nami-reviewer[bot]` approved that head;
-   - AGENTS.md sends the PR to no human. Every protected path it touches ("Protected paths")
-     is a rule path that AGENTS.md lets merge on the `ratchet` and `nami-reviewer[bot]`'s
-     approval, never a manifest. Nothing in it could loosen a safeguard, and it is not
-     `changes-results`.
+   `gh pr merge <n> --match-head-commit <full head SHA>` only when `nami-reviewer[bot]`
+   approved that head, and either the maintainer approved that same head or AGENTS.md sends
+   the PR to no human. AGENTS.md sends it to no human when all of these hold:
+   - every protected path it touches ("Protected paths") is a rule path that AGENTS.md lets
+     merge on the `ratchet` and `nami-reviewer[bot]`'s approval, never a manifest;
+   - nothing in it could loosen a safeguard;
+   - it is not `changes-results`.
 
-   In doubt, the PR goes to the maintainer. Otherwise the agent reports and stops, and it is
-   woken to queue only after the maintainer has approved the same head.
+   In doubt, the PR goes to the maintainer: the agent reports and stops, and it is woken to
+   queue only after the maintainer has approved the same head.
 6. **Working rules in every brief.** A brief carries the rules that AGENTS.md already states
    by pointing to them: `git push origin <branch>`, the `GH_TOKEN` prefix, reading issues only
-   with `cargo xtask issue show`, and never cancelling, deleting or disabling anything in
-   Actions. It also carries this recorded practice for agent sessions in the sandbox:
+   with `cargo xtask issue show`, filing findings outside the task as issues, and never
+   cancelling, deleting or disabling anything in Actions. It points to ADR-0032 for what the
+   sandbox forbids: no `push -u`, since the shared git config is read-only. It also carries
+   this recorded practice for agent sessions in the sandbox:
    - **No git stash.** The stash is shared by every worktree of a checkout, so one session
      can pop another's changes.
    - **Wait in the foreground.** An agent that waits for CI, the reviewer or a merge does so
@@ -73,6 +76,8 @@ part came from a cost that the supervisor saw:
      heredoc that ended early once ran runbook text as commands (#69).
    - **No tight API loops.** All agents share the bot's GitHub rate limits. A pagination loop
      stops when its cursor stops changing.
+   - **No secrets or personal details out.** An agent never prints the bot's token, and never
+     puts the maintainer's personal details in a request to an outside service.
 
 ## Enforcement
 
