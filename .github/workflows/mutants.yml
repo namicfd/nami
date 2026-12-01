@@ -6,12 +6,17 @@
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
 #
-# The time budget is each job's 20 minutes. A shard fails when cargo-mutants reports a missed
-# mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the shard runs
-# out of time, which its last step says. What made it fail when nothing was wrong (#108):
-# - a fixed `--timeout 120` also limited the unmutated baseline, and xtask's tests take 66 to
-#   over 120 seconds on a runner. The baseline now has no limit of its own (the step's has), and
-#   each mutant's test run may take three times the baseline's.
+# ADR-0009 asks for a fixed time budget; this workflow sets it at 20 minutes a job, so a push may
+# hold up to `SHARDS_MAX` runners for that long. A shard fails when cargo-mutants reports a
+# missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the
+# shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
+# cannot be read) turns this advisory workflow red too. What made it fail when nothing was wrong
+# (#108):
+# - `--timeout 120` limited the unmutated baseline as well as each mutant, and xtask's tests take
+#   66 to over 120 seconds on a runner. Each mutant keeps its 120 seconds, through
+#   `--minimum-test-timeout 120 --timeout-multiplier 0` (cargo-mutants 27.1.0 sets a mutant's
+#   limit to the larger of the minimum and the multiple of the baseline). The baseline has no
+#   limit of its own, only the step's.
 # - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, so the
 #   job was cancelled at its timeout. `shards` counts the mutants and splits them into slices of
 #   at most `PER_SHARD`, each tested by its own job, which may take 17 minutes.
@@ -41,8 +46,9 @@ jobs:
       matrix: ${{ steps.count.outputs.matrix }}
     env:
       # Mutants per shard: 30 caught ones at 15 to 20 seconds each and a baseline of up to three
-      # minutes leave about four to six of the step's 17 minutes for missed mutants, which run
-      # the whole suite (one to two minutes each), and timed-out ones.
+      # minutes leave about four to six of the step's 17 minutes. A missed mutant runs the whole
+      # suite (one to two minutes) and a timed-out one takes two minutes, so a shard with more
+      # than two or three of them may run out of time, which fails it as they would.
       PER_SHARD: 30
       # At most this many shards, so that one PR does not hold every runner. A larger diff gets
       # fuller shards, which may run out of their budget and say so.
@@ -61,7 +67,8 @@ jobs:
         run: |
           cargo mutants --in-diff pr.diff --list > mutants.list
           # Only mutant lines: on a diff with no Rust, cargo-mutants prints a log line instead.
-          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list || true)
+          # grep exits 1 when it counts none; any other failure stops the step.
+          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
           shards=$(( (count + PER_SHARD - 1) / PER_SHARD ))
           shards=$(( shards < 1 ? 1 : shards > SHARDS_MAX ? SHARDS_MAX : shards ))
           include=$(for k in $(seq 0 $(( shards - 1 ))); do
@@ -102,7 +109,7 @@ jobs:
         run: |
           status=0
           cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
-            --timeout-multiplier 3 --no-shuffle || status=$?
+            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
           echo "$status" > mutants.exit
           exit "$status"
       - name: Say whether the shard ran out of time
