@@ -84,7 +84,7 @@ struct Slot {
     next: u32,
 }
 
-// Not reported: a generic type that holds another instance of a different type.
+// Not reported: a generic type whose argument here is another type, which does not hold it.
 struct Wrapper<T> {
     inner: T,
 }
@@ -123,9 +123,35 @@ struct Flat {
     values: Vec<f64>,
 }
 
+// Reported: the line names an integer constant of another module, not of the type's own.
+mod caps {
+    pub const ROUNDS_MAX: u32 = 4;
+}
+
+/// Nesting depth capped by `ROUNDS_MAX`.
+struct Elsewhere {
+    children: Vec<Elsewhere>,
+}
+
+// Reported, the `Drop` impl: the depth cap exempts the drop glue of the type, not a `Drop::drop`
+// that reaches itself. The type itself is not reported.
+/// Nesting depth capped by `LEVELS_MAX`.
+struct CappedLink {
+    next: Option<Rc<CappedLink>>,
+}
+
+impl Drop for CappedLink {
+    fn drop(&mut self) {
+        self.next = None;
+    }
+}
+
 fn main() {
     let _levels = LEVELS_MAX;
     let _scale = SCALE;
+    let _rounds = caps::ROUNDS_MAX;
+    let _elsewhere = Elsewhere { children: Vec::new() };
+    let _capped_link = CappedLink { next: None };
     let _capped = Capped { children: Vec::new() };
     let _unnamed = Unnamed { children: Vec::new() };
     let _fractional = Fractional { children: Vec::new() };

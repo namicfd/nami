@@ -75,9 +75,10 @@
 //! `drop(value)`, becomes visible too. `just dylint` checks in the dev profile, which does not
 //! inline.
 //!
-//! The lint also reports every struct and enum of this crate that holds itself, such as
+//! The lint also reports a struct or enum of this crate that holds itself, such as
 //! `struct Node(Option<Box<Node>>)`, two types that hold each other, or a `Tree<T>` with a
-//! `Vec<Tree<T>>`. What a type holds is read as for a dropped value, from its fields. Dropping
+//! `Vec<Tree<T>>`. What a type holds is read as for a dropped value, from its fields, with the
+//! type's own generic parameters; the known gaps below list the shapes it misses. Dropping
 //! such a value runs drop glue that the compiler generates, which drops the values of the same
 //! type that it holds, so the drop recurses as deep as the values are linked. A `Drop` impl on
 //! a type that owns the first value, which unlinks the rest in a loop, does not help: a value
@@ -85,16 +86,16 @@
 //! `u32` index instead, as nami stores everything. A type that holds itself only through a
 //! `Weak`, a reference, a `ManuallyDrop` or a `PhantomData` holds no value of itself, and is not
 //! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or one that does not
-//! normalize, is reported too: the check fails closed.
+//! normalize, is reported too, whatever its doc says: the check fails closed.
 //!
-//! One exception is written down on the type: a type that holds itself is not reported if a
-//! line of its doc starts with `Nesting depth capped by` and then names, in backticks, an
-//! integer `const` item of this crate, such as ``/// Nesting depth capped by `DEPTH_MAX`.``.
-//! The constant caps how deep the values nest, so it bounds the drop's stack depth too; the
-//! code that links the values must check it, which the lint does not verify. A line with that
-//! start that names no such constant is reported, and so is one on a type that does not hold
-//! itself. The exception covers only the drop glue: a `Drop::drop` of the type that reaches
-//! itself is still reported as above.
+//! One exception is written down on the type (ADR-20261202-0649): a type that holds itself is
+//! not reported if a line of its doc starts with `Nesting depth capped by` and then names, in
+//! backticks, an integer `const` item of the type's own module, such as
+//! ``/// Nesting depth capped by `DEPTH_MAX`.``. The constant caps how deep the values nest, so
+//! it bounds the drop's stack depth too; the code that links the values must check it, which the
+//! lint does not verify. A line with that start that names no such constant is reported, and so
+//! is one on a type that does not hold itself. The exception covers only the drop glue: a
+//! `Drop::drop` of the type that reaches itself is still reported as above.
 //!
 //! # Known gaps
 //!
@@ -104,7 +105,12 @@
 //!   `cargo check`. Closures still count for the function that defines them.
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
 //!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
-//!   drops nothing that the lint sees.
+//!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
+//!   another `dyn Trait` is not reported.
+//! - A type that holds itself only in some instantiation is not reported. A type is checked with
+//!   its own generic parameters, so in `struct Node<F: Family> { next: F::Next }` with `type Next =
+//!   Option<Box<Node<Boxed>>>` in `impl Family for Boxed`, the field's type stays the opaque `<F as
+//!   Family>::Next`, and dropping a `Node<Boxed>` recurses unreported.
 //! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
 //!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
 //!   called from a function that did not name it closes no cycle. Kernels ban `dyn` and function
@@ -174,7 +180,8 @@ const BOXES_MAX: usize = 64;
 
 /// How a doc line of a type that holds itself starts when it names the constant that caps how
 /// deep its values nest, such as ``/// Nesting depth capped by `DEPTH_MAX`.``. Such a type is
-/// not reported: the stack depth of its drop glue is bounded by that constant.
+/// not reported if the constant is an integer `const` item of its module: the stack depth of
+/// its drop glue is bounded by that constant (ADR-20261202-0649).
 const DEPTH_CAP_MARKER: &str = "Nesting depth capped by";
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
@@ -279,13 +286,13 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
     }
 }
 
-/// Reports every struct and enum of the crate that holds itself. Dropping a value of
-/// such a type drops the values of its own type that it holds, through drop glue that the
-/// compiler generates, so the drop recurses as deep as the values are linked, whatever `Drop`
-/// impls say. The type is not checked for a value that it never drops: a `ManuallyDrop` or a
-/// `PhantomData` of itself, a reference, or a `Weak`. A type whose doc names the constant that
-/// caps how deep its values nest (see `DEPTH_CAP_MARKER`) is not reported, and a doc line that
-/// names no such constant, or sits on a type that does not hold itself, is.
+/// Reports the structs and enums of the crate that hold themselves, as far as `holds_itself`
+/// sees. Dropping a value of such a type drops the values of its own type that it holds, through
+/// drop glue that the compiler generates, so the drop recurses as deep as the values are linked,
+/// whatever `Drop` impls say. The type is not checked for a value that it never drops: a
+/// `ManuallyDrop` or a `PhantomData` of itself, a reference, or a `Weak`. A type whose doc names
+/// the constant that caps how deep its values nest (see `DEPTH_CAP_MARKER`) is not reported, and
+/// a doc line that names no such constant, or sits on a type that does not hold itself, is.
 pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
     let tcx = cx.tcx;
     for item in tcx.hir_crate_items(()).definitions() {
@@ -297,20 +304,22 @@ pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
             (Ok(false), None) | (Ok(true), Some(DepthCap::Named)) => continue,
             (Ok(false), Some(_)) => format!(
                 "`{name}` holds no value of its own type, but its doc says `{DEPTH_CAP_MARKER} \
-                 ..`: remove that line, which exempts only a type that holds itself (ADR-0006)"
+                 ..`: remove that line, which exempts only a type that holds itself \
+                 (ADR-20261202-0649)"
             ),
             (Ok(true), None) => format!(
                 "`{name}` holds values of its own type, so dropping one recurses through the drop \
                  glue that the compiler generates, as deep as the values are linked. Store the \
                  values in one boxed slice and link them by `u32` index instead. If a constant \
                  caps how deep they nest, and the code that links them checks it, name it in a \
-                 doc line of the type: ``{DEPTH_CAP_MARKER} `NAME`.`` (ADR-0006)"
+                 doc line of the type: ``{DEPTH_CAP_MARKER} `NAME`.`` (ADR-0006, \
+                 ADR-20261202-0649)"
             ),
             (Ok(true), Some(DepthCap::Unnamed)) => format!(
                 "`{name}` holds values of its own type, and the doc line that starts \
                  `{DEPTH_CAP_MARKER}` does not go on with the name of an integer `const` item of \
-                 this crate in backticks. Write ``{DEPTH_CAP_MARKER} `NAME`.``, naming the \
-                 constant that caps how deep the values nest (ADR-0006)"
+                 the type's module in backticks. Write ``{DEPTH_CAP_MARKER} `NAME`.``, naming \
+                 the constant that caps how deep the values nest (ADR-20261202-0649)"
             ),
             (Err(DropUnknown::TooLarge), _) => format!(
                 "`{name}` cannot be shown not to hold itself: its fields hold more than \
@@ -346,29 +355,30 @@ fn depth_cap(tcx: TyCtxt<'_>, item: LocalDefId) -> Option<DepthCap> {
         .find_map(|line| line.trim().strip_prefix(DEPTH_CAP_MARKER))?;
     let quoted = line.trim_start().strip_prefix('`').and_then(|rest| rest.split_once('`'));
     match quoted {
-        Some((name, _)) if is_integer_constant(tcx, name) => Some(DepthCap::Named),
+        Some((name, _)) if is_integer_constant(tcx, item, name) => Some(DepthCap::Named),
         _ => Some(DepthCap::Unnamed),
     }
 }
 
 /// What a doc line that starts with `DEPTH_CAP_MARKER` names.
 enum DepthCap {
-    /// An integer `const` item of this crate, in backticks right after the marker.
+    /// An integer `const` item of the type's module, in backticks right after the marker.
     Named,
     /// Nothing else counts as naming the cap.
     Unnamed,
 }
 
-/// Whether `name` is the name of a `const` item of this crate whose type is an integer.
-fn is_integer_constant(tcx: TyCtxt<'_>, name: &str) -> bool {
+/// Whether `name` is the name of a `const` item in the module of the type `item` whose type is
+/// an integer. A constant of another module does not count, so that renaming or deleting the
+/// cap next to the type cannot leave the line naming an unrelated constant elsewhere.
+fn is_integer_constant(tcx: TyCtxt<'_>, item: LocalDefId, name: &str) -> bool {
     assert!(!name.contains('`'), "the name is read from between backticks");
-    if name.is_empty() {
-        return false;
-    }
-    tcx.hir_crate_items(()).definitions().any(|item| {
-        matches!(tcx.def_kind(item), DefKind::Const { .. })
-            && tcx.item_name(item.to_def_id()).as_str() == name
-            && tcx.type_of(item).instantiate_identity().skip_norm_wip().is_integral()
+    let module = tcx.parent_module_from_def_id(item);
+    tcx.hir_crate_items(()).definitions().any(|constant| {
+        matches!(tcx.def_kind(constant), DefKind::Const { .. })
+            && tcx.parent_module_from_def_id(constant) == module
+            && tcx.item_name(constant.to_def_id()).as_str() == name
+            && tcx.type_of(constant).instantiate_identity().skip_norm_wip().is_integral()
     })
 }
 
