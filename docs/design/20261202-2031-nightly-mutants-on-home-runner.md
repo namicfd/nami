@@ -12,7 +12,8 @@
 
 ## Context
 
-The nightly full mutation run needs about 20 to 26 runner-hours a week (ADR-20261202-1025).
+The nightly full mutation run needs about 20 runner-hours a week (ADR-20261202-1025), 20 to
+26 by the estimate in `post-merge.yml`.
 On GitHub's runners it shares the pool with the pull requests' CI, which agents keep busy at
 all hours, so the rotation holds at most four runners a night. The maintainer set up a
 self-hosted runner on his own machine, live since 2026-12-02 19:51 UTC, to take that load.
@@ -57,7 +58,7 @@ for which jobs may run there, and what such a job can reach, are policy.
 
    | App | Bot | Role | Where its key lives |
    |---|---|---|---|
-   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Never CI, never an agent's sandbox. |
+   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Never CI. Kept out of the agents' sandbox by the maintainer's setup. |
 
    Its only permission is the organisation permission "Self-hosted runners: write", which
    needs an installation on the organisation, so it is the exception to "each app is installed
@@ -82,9 +83,11 @@ for which jobs may run there, and what such a job can reach, are policy.
   waits for the code owner, so no job starts to ask for the runner's labels, and no cache step
   loses its condition, without his approval. This is the only check of points 1, 3 and 5 in the
   repository.
-- **GitHub's runner group** keeps every other repository's jobs off the runners (point 6).
+- **GitHub's runner group** keeps every other repository's jobs off the runners (point 6),
+  while the `nami-runners` key stays secret: its holder can change the group.
 - **Not enforced in the repository:** the virtual machine's isolation and its network rule
-  (point 4), and where the app's key lives (point 6). They live on the maintainer's machine and
+  (point 4), and where the app's key lives and that the agents' sandbox cannot read it
+  (point 6). They live on the maintainer's machine and
   rest on his setup.
 
 ## Consequences
@@ -92,7 +95,10 @@ for which jobs may run there, and what such a job can reach, are policy.
 - The nightly shards no longer use GitHub's runners while the variable is set, which leaves
   those to the pull requests.
 - Every job on the home runner builds from scratch, which adds a cold build to each shard's
-  time. The shard step's limit of 185 minutes includes it.
+  time. The shard step's limit of 185 minutes includes it. At the slowest speed seen, 43
+  seconds a mutant, a full shard of 250 takes about 179 minutes, which leaves little room for
+  a cold build. A shard that runs out of time says so; then lower `PER_SHARD`, or delete the
+  variable.
 - A change of a pinned toolchain or tool makes the jobs there install it until the maintainer
   rebuilds the image: slower, but correct.
 - When the pool is down, the shards wait for a runner; GitHub cancels a job that waits 24
@@ -114,4 +120,5 @@ for which jobs may run there, and what such a job can reach, are policy.
 
 - The runner has been live since 2026-12-02 19:51 UTC, as the maintainer reported through his
   supervisor session.
-- ADR-20261202-1025 measured the full set at about 4,700 mutants and 20 to 26 runner-hours.
+- ADR-20261202-1025 counted about 4,700 mutants and estimated about 20 runner-hours for the
+  full set; the comment in `post-merge.yml` estimates 20 to 26.

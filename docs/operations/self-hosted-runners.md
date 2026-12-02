@@ -13,7 +13,7 @@ nami's CI runs on GitHub's hosted runners, except for the jobs listed here, whic
 
 A job on the home runner runs `main`'s code, build scripts and tests included, on the machine where the agents work. So the virtual machine is the boundary (ADR-20261202-2031, point 4):
 
-- it holds no app key: not `nami-agent`'s (`$NAMI_AGENT_KEY`, `~/.config/nami/nami-agent.pem` on the host), not `nami-runners'`, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
+- it holds no app key: not `nami-agent`'s (where it lives: [github-setup.md](github-setup.md), step 5), not the `nami-runners` key, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
 - it shares no folder or mount with the host, so neither the maintainer's home directory nor the agents' checkouts are in it;
 - it reaches only DNS and public TCP ports 80 and 443, so not the host, the local network or a service on either;
 - it starts from the image and is thrown away after one job, so no job sees another's files.
