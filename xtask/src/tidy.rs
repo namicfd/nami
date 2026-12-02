@@ -4,7 +4,7 @@
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
 //! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
-//!   the style guide, the GitHub workflows and the `justfile`;
+//!   the style guide, the GitHub workflows and composite actions, and the `justfile`;
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
@@ -77,6 +77,19 @@ fn is_workflow(relative: &Path) -> bool {
     let is_yaml =
         relative.extension().is_some_and(|extension| extension == "yml" || extension == "yaml");
     is_yaml && relative.parent() == Some(Path::new(WORKFLOW_DIRECTORY))
+}
+
+/// The directory that holds the repository's own composite actions, one directory each.
+const ACTION_DIRECTORY: &str = ".github/actions";
+
+/// True for a composite action's metadata, relative to the root: a file named `action.yml` or
+/// `action.yaml` anywhere below [`ACTION_DIRECTORY`], since a step may use an action at any
+/// depth (`uses: ./.github/actions/<path>`).
+fn is_composite_action(relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the path is relative to the workspace root");
+    let is_metadata =
+        relative.file_name().is_some_and(|name| name == "action.yml" || name == "action.yaml");
+    is_metadata && relative.starts_with(ACTION_DIRECTORY)
 }
 
 /// The files directly inside the ADR directories that exist below `root`, as paths relative
@@ -222,6 +235,8 @@ enum FileKind {
     SnapshotDraft,
     /// A `.yml` or `.yaml` file directly in `.github/workflows/`.
     Workflow,
+    /// An `action.yml` or `action.yaml` below `.github/actions/`.
+    CompositeAction,
     /// The root `justfile`.
     Justfile,
     /// Anything else: no rule applies.
@@ -247,6 +262,8 @@ impl FileKind {
             Self::StyleGuide
         } else if is_workflow(relative) {
             Self::Workflow
+        } else if is_composite_action(relative) {
+            Self::CompositeAction
         } else if relative == Path::new("justfile") {
             Self::Justfile
         } else {
@@ -346,9 +363,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide, a workflow or the root `justfile`. Any
-/// other file has no rules and yields nothing. `text` is the file's content, which need not be on
-/// disk yet.
+/// crate or workspace manifest, an ADR, the style guide, a workflow, a composite action or the
+/// root `justfile`. Any other file has no rules and yields nothing. `text` is the file's content,
+/// which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
@@ -393,7 +410,9 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
             report.violations = text::check_workflow(relative, text);
             report.violations.extend(text::check_cargo_locked(relative, text));
         }
-        FileKind::Justfile => report.violations = text::check_cargo_locked(relative, text),
+        FileKind::CompositeAction | FileKind::Justfile => {
+            report.violations = text::check_cargo_locked(relative, text);
+        }
         FileKind::Other => {}
     }
     Ok(report)
@@ -732,6 +751,10 @@ mod tests {
             rules(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy]`\n"),
             ["doc-tag"]
         );
+        let action = ".github/actions/setup/action.yml";
+        let step = "runs:\n  steps:\n    - shell: bash\n      run: cargo install just\n";
+        assert_eq!(rules(action, step), ["cargo-locked"], "a composite action's step");
+        assert_eq!(rules(action, &step.replace("install", "install --locked")), Vec::<&str>::new());
         assert_eq!(rules("docs/RULES.md", "stale"), Vec::<&str>::new(), "a workspace rule");
         assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
     }
@@ -847,7 +870,12 @@ mod tests {
         assert_eq!(kind("crates/a/tests/snapshots/a.snap.new"), FileKind::SnapshotDraft);
         assert_eq!(kind("crates/a/tests/snapshots/a.snap"), FileKind::Other);
         assert_eq!(kind(".github/workflows/ci.yml"), FileKind::Workflow);
-        assert_eq!(kind(".github/actions/setup/action.yml"), FileKind::Other);
+        assert_eq!(kind(".github/actions/setup/action.yml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/setup/action.yaml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/a/b/action.yml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/setup/README.md"), FileKind::Other);
+        assert_eq!(kind(".github/actions/setup/other.yml"), FileKind::Other, "not the metadata");
+        assert_eq!(kind("action.yml"), FileKind::Other, "only the actions directory");
         assert_eq!(kind(".github/workflows/ci.yaml"), FileKind::Workflow);
         assert_eq!(
             kind(".github/workflows/sub/ci.yml"),
@@ -859,6 +887,7 @@ mod tests {
         assert_eq!(kind("lints/justfile"), FileKind::Other, "only the root's recipes");
         assert!(FileKind::Workflow.reads_text(), "the workflow rule reads the triggers");
         assert!(FileKind::Justfile.reads_text(), "the cargo rule reads the recipes");
+        assert!(FileKind::CompositeAction.reads_text(), "the cargo rule reads the steps");
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
     }
