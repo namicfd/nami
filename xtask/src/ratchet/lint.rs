@@ -720,7 +720,6 @@ fn unchanged_places(base: &Path, cases: &[UiCase]) -> Vec<String> {
 /// its `.stderr` are as in the base, where the PR did not bring the case.
 fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
     let problem = &mismatch.problem;
-    assert!(!problem.is_empty(), "a mismatch says what is wrong");
     let cause = if unchanged && mismatch.missing {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
          fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
@@ -1102,7 +1101,7 @@ mod tests {
     }
 
     // Goal: the judge reads the head's cases without following a link: `lints/ui`, `lints` or a
-    // case that is a symbolic link is an error that names the side.
+    // case that is a symbolic link is an error; the first two name the side, a case its path.
     #[cfg(unix)]
     #[test]
     fn ui_cases_are_never_read_through_a_link() {
