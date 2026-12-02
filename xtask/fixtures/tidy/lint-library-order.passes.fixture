@@ -1,5 +1,8 @@
 // path: lints/src/lib.rs
 //! A lint library whose lints each sit at their place by name, in every list.
+//!
+//! - `nami_float_reduction`: no naive float sums.
+//! - `nami_recursion`: no function may reach itself through calls.
 
 mod float_reduction;
 mod recursion;

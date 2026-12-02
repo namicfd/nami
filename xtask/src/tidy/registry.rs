@@ -288,16 +288,21 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
                   that two pull requests that each add a lint edit different lines.",
-        detail: "Applies to the Rust files below `lints/src/`. The lists are the top-level \
-                 `mod` items, the lint declarations (`declare_lint!`, `declare_tool_lint!`, by \
-                 the name after `pub`), the `declare_lint_pass!` items, the `impl`s of \
-                 `LateLintPass` and `EarlyLintPass` (by type), and, in a top-level function \
-                 `register_lints`, the lints that its `register_lints(&[..])` statements name, \
-                 in order across statements, and the passes that its \
-                 `register_late_lint_pass` and `register_early_lint_pass` statements register \
-                 (the last path of one segment in the argument). Names compare as text, and a \
-                 duplicate is out of order. Not seen: items inside a module or behind a macro, \
-                 and registrations nested in a block or a condition.",
+        detail: "Applies to the Rust files below `lints/src/`. The lists are the lints that \
+                 `lib.rs`'s inner doc comment lists, as items that start with `- ` and the \
+                 lint's name in backticks, the lint declarations \
+                 (`declare_lint!`, `declare_tool_lint!`, by the name after `pub`), the \
+                 `declare_lint_pass!` items, the `impl`s of `LateLintPass` and `EarlyLintPass` \
+                 (by type), and, in a top-level function `register_lints`, the lints that its \
+                 `register_lints(&[..])` statements name, in order across statements, and the \
+                 passes that its `register_late_lint_pass` and `register_early_lint_pass` \
+                 statements register (the last path of one segment in the argument). Names \
+                 compare in lower case without underscores, so `NAMI_FLOAT_REDUCTION`, \
+                 `NamiFloatReduction` and `nami_float_reduction` sort alike; two names equal \
+                 that way are reported as a repeat. A `register_lints` call that names more than \
+                 one lint is reported too. The `mod` lines are left to rustfmt, which sorts \
+                 them. Not seen: items inside a module or behind a macro, and registrations \
+                 nested in a block or a condition.",
         reference: "ADR-0022",
     },
     Rule {

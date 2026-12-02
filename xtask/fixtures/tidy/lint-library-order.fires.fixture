@@ -1,8 +1,11 @@
 // path: lints/src/lib.rs
 //! A lint library whose second lint was appended at the end of each list, not at its place.
+//!
+//! - `nami_recursion`: no function may reach itself through calls.
+//! - `nami_float_reduction`: no naive float sums.
 
-mod recursion;
 mod float_reduction;
+mod recursion;
 
 dylint_linting::declare_lint! {
     pub NAMI_RECURSION,
