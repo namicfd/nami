@@ -70,7 +70,7 @@
         "xtask::clippy_fixtures::path_lints_fire",
         "xtask::clippy_fixtures::doc_lints_fire"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "comment-history",

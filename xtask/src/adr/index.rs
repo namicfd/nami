@@ -6,10 +6,10 @@
 //!
 //! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, the ADRs
 //! that its `- Status: Superseded by` line names, its `- Summary:` line, and, from every other
-//! ADR's `- Amends` line, the ADRs that amend it, of either kind. An ADR on `main` is in force,
-//! so no other status is shown (ADR-20261129-1613). The `README.md` of each ADR directory is
-//! written by hand, and the rule `adr-index-doc` fails when it holds a table, so that no copy
-//! of the index is committed to go stale or to conflict.
+//! ADR's `- Amends` line, its key in any case, the ADRs that amend it, of either kind. An ADR
+//! on `main` is in force, so no other status is shown (ADR-20261129-1613). The `README.md` of
+//! each ADR directory is written by hand, and the rule `adr-index-doc` fails when it holds a
+//! table, so that no copy of the index is committed to go stale or to conflict.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -47,7 +47,7 @@ pub struct Entry {
     pub status_lines: Vec<(u32, String)>,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
-    /// The ADRs that the `- Amends` lines name.
+    /// The ADRs that the `- Amends` lines name, the key in any case.
     pub amends: Vec<AdrId>,
 }
 
@@ -103,7 +103,7 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         |key: &str| items.iter().find_map(|candidate| candidate.strip_prefix(key)).map(str::trim);
     let amends: Vec<AdrId> = items
         .iter()
-        .filter(|item| item.starts_with("Amends"))
+        .filter(|item| is_amends(item))
         .flat_map(|item| references(&outside_parentheses(item)))
         .filter_map(|reference| match reference {
             Reference::Id(amended) => Some(amended),
@@ -120,6 +120,13 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         summary: value_of("Summary:").map(str::to_owned),
         amends,
     }
+}
+
+/// Whether the header item `item` has the key `Amends` in any case: `- amends:` amends as
+/// surely as `- Amends:` does, so `adr-kind` and the index read both (#136).
+fn is_amends(item: &str) -> bool {
+    const KEY: &str = "amends";
+    item.get(..KEY.len()).is_some_and(|start| start.eq_ignore_ascii_case(KEY))
 }
 
 /// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
