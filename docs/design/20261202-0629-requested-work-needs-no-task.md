@@ -89,11 +89,14 @@ nothing lists.
 - **Point 6:** `check-pr` refuses a change to `passes` from any branch but the task's own;
   `check_pr_accepts_requested_work_but_no_flip_from_it` in `xtask/tests/task_passes.rs` tests
   it for `req/`, and that a `req/` PR that sets no `passes` gets no warning.
-- **Point 5:** not checked. `pr-body` asks for `Fixes #<n>` only on a `task/issue-<n>` branch,
-  so nothing checks that a request's PR closes the issues it includes, or that its Summary
-  names them; the reviewer reads the Summary. That no other agent is briefed on such an issue
-  is the supervisor's practice (`.claude/skills/chief-of-staff/delegation.md`) until #220
-  makes `ready` hold it.
+- **Point 5:** `cargo xtask task ready` leaves out, and `claim` refuses, an issue while an open
+  PR by the bot or a code owner says `Fixes #<n>` for it (`fixing_pull_hold` in
+  `xtask/src/task.rs`; `an_issue_that_an_open_pull_request_fixes_is_held` in
+  `xtask/tests/task_commands.rs`), so no other agent takes an issue that a request includes
+  once its PR is open. Before that, keeping other agents off it is the supervisor's practice
+  (`.claude/skills/chief-of-staff/delegation.md`). `pr-body` asks for `Fixes #<n>` only on a
+  `task/issue-<n>` branch, so nothing checks that a request's PR closes the issues it
+  includes, or that its Summary names them; the reviewer reads the Summary.
 - **Point 1:** not checked. Nothing proves that the maintainer asked for the work, and nothing
   checks the slug's form. The reviewer sees the Summary; the maintainer and the supervisor see
   every `req/` branch they started.
