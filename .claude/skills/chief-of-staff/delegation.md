@@ -25,7 +25,8 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
   claim (ADR-20261129-1827). Don't invent branch names such as `fix/issue-<n>`: other sessions
   would not see the claim. Work the maintainer asks for directly goes on `req/<slug>`, made
   from `origin/main` with no plan task, issue or claim, and its PR's Summary says what was
-  asked and what it touches (ADR-20261202-0629).
+  asked and what it touches (ADR-20261202-0629). An issue that such a request includes stays
+  listed by `task ready`: brief no other agent on it.
 - **Before you brief an agent on an issue,** read the issue's decision record. A brief that
   contradicts a decision the maintainer recorded costs review rounds and an ADR.
 

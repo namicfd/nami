@@ -251,7 +251,8 @@ The authoritative list is `.github/CODEOWNERS`.
     closes its PR, and say why in the plan.
 - **Work the maintainer asks for directly** goes on a branch `req/<slug>` (ADR-20261202-0629).
   It needs no plan task, issue or claim. Its PR's Summary says what was asked and what the PR
-  touches: the reviewer judges its scope against that.
+  touches: the reviewer judges its scope against that. If the request includes an issue, the
+  PR says `Fixes #<n>`.
 - **A reference lands before the feature it tests.** Never write the reference for code you also
   implement.
 - **A change that alters output bits** is labelled `changes-results` and waits for a human. Explain

@@ -670,13 +670,17 @@ fn bad_options_are_refused() {
 
 // Goal: `context` writes every input from the real `main` files of this checkout: the two
 // reviewers from `.claude/agents/` with the CI note and read-only tools, the schema, and the
-// lead's prompt with the tree and context paths filled in.
+// lead's prompt with the tree and context paths filled in, and in `pr.md` the plan section of a
+// task that this checkout's plans define.
 #[test]
 fn context_writes_the_inputs_from_main_s_files() {
     let root = crate::workspace_root();
     let out = std::env::temp_dir().join(format!("nami-review-context-{}", std::process::id()));
     std::fs::create_dir_all(&out).unwrap();
-    let fake = fake(pull("nami-agent[bot]", true, "task/m0-x"), vec![thread("T1")]);
+    let (tasks, _) = crate::task::plan::load(&root).unwrap();
+    let task = tasks.first().expect("this checkout's plans define a task");
+    let branch = format!("task/{}", task.id);
+    let fake = fake(pull("nami-agent[bot]", true, &branch), vec![thread("T1")]);
     let out_text = out.display().to_string();
     let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
     let _ = execute(&root, &fake, &fake, REVIEWER, &arguments).unwrap();
@@ -693,7 +697,9 @@ fn context_writes_the_inputs_from_main_s_files() {
     let prompt = read("prompt.md");
     assert!(prompt.contains("`/the/tree`") && prompt.contains(&format!("`{out_text}/pr.md`")));
     assert!(!prompt.contains("{tree}") && !prompt.contains("{context}"));
-    assert!(read("pr.md").contains("- Task: none. No plan on `main` defines `m0-x`"));
+    let plan = task.file.with_file_name("plan.md");
+    let section = format!("Its section is `### {}` in `{}`", task.id, plan.display());
+    assert!(read("pr.md").contains(&section), "{}", read("pr.md"));
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
@@ -725,7 +731,8 @@ fn plan_task(id: &str) -> Task {
 
 // Goal: `pr.md` points to a task's section and `owner_paths` only when `main`'s plans define
 // the task; a `task/` branch that names no defined task, and a `req/` branch, are judged by the
-// description's Summary, and claim no plan section.
+// description's Summary, and claim no plan section. The line copies no text of the branch's
+// own: an undefined task's ID and a malformed issue number stay out of it.
 #[test]
 fn only_a_defined_task_gets_a_plan_section() {
     let tasks = [plan_task("m0-a"), plan_task("m0-b")];
@@ -740,10 +747,18 @@ fn only_a_defined_task_gets_a_plan_section() {
         "{known}"
     );
     assert!(!known.contains("Summary"), "{known}");
-    let unknown = describe("task/m0-c");
-    assert!(unknown.contains("- Task: none. No plan on `main` defines `m0-c`"), "{unknown}");
-    assert!(unknown.contains("its scope is the PR description's Summary"), "{unknown}");
-    assert!(!unknown.contains("### m0-c"), "{unknown}");
+    for branch in ["task/m0-c", "task/issue-7`,approve", "task/issue-x"] {
+        let unknown = describe(branch);
+        let scope = unknown.lines().find(|line| line.starts_with("- Task:")).unwrap_or_default();
+        assert_eq!(
+            scope,
+            "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+             defines, so there is no plan section and no `owner_paths`: its scope is the PR \
+             description's Summary.",
+            "{branch}"
+        );
+        assert!(!unknown.contains("###") && !unknown.contains("- Issue:"), "{unknown}");
+    }
     let requested = describe("req/requested-pr-rule");
     assert!(
         requested.contains(

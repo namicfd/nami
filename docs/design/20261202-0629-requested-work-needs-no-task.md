@@ -34,13 +34,15 @@ The task branch protects four things:
 4. **A scope for the reviewer.** The plan section and `owner_paths` say what the PR may touch,
    and the reviewer blocks changes outside them.
 
-Requested work needs only the last. The maintainer gives it to one session, so there is
-nothing to race for. It has no `passes` to set. It lies outside the plans, so it has no
+Requested work needs only the last. The maintainer gives it to one session, so no other
+session is offered it, except for an issue that the request includes, which `ready` still
+lists (see Consequences). It has no `passes` to set. It lies outside the plans, so it has no
 `owner_paths`, and the maintainer, or the supervisor on their behalf, keeps it apart from the
 tasks that run at the same time. What is left is the reviewer's scope, and the PR's
 description can give it: the Summary already says what changed and why.
 
-The maintainer decided this on 2026-12-02 (option (b) of the supervisor's question).
+The maintainer decided this on 2026-12-02 (option (b) of the supervisor's question), and
+asked for the fix of #215 to be part of the same request.
 
 ## Decision
 
@@ -57,12 +59,15 @@ The maintainer decided this on 2026-12-02 (option (b) of the supervisor's questi
 4. **The review context says which kind of work a PR is.** `cargo xtask review context` writes
    a `Task:` line that names a plan section and `owner_paths` only when a plan on `main`
    defines the task. For `req/<slug>` it writes that the PR has no plan task and that its
-   scope is the Summary; for an undefined task, that it has none. The reviewer reads that line
-   as the tool's, not as a claim of the description.
+   scope is the Summary; for an undefined task, that it has none. The line copies no text of
+   the branch's own, only an issue number that parses or a task that `main` defines. The
+   reviewer reads it as data, like the rest of the PR, but not as a claim of the description.
 5. **Plan tasks and issues are unchanged.** A plan task keeps one branch `task/<id>` and one
    PR (ADR-20261129-1827, point 5). An issue keeps its branch `task/issue-<n>` and its claim
    (ADR-0021, point 3). Work that a plan or an issue already describes is claimed as such, not
-   done as requested work.
+   done as requested work, unless the maintainer's request names it: a request may include
+   issues, and its PR then says `Fixes #<n>` for each, so that the merge closes them. Its
+   Summary says which issues the request includes.
 6. **A requested PR sets no `passes`.** Only a task's own branch may set its `passes`
    (ADR-20261129-1827, point 1).
 
@@ -92,6 +97,10 @@ assigns to a session and nothing lists.
 - `cargo xtask task ready` does not list requested work, so no other session sees it. Keeping
   it from overlapping running tasks is the supervisor's job, as the Context says; a conflict
   shows up as a merge conflict, not earlier.
+- An issue that a request includes (point 5) has no claim, so `cargo xtask task ready` keeps
+  offering it while the PR is open, and another session could take it. `ready` holds an issue
+  that an open PR closes only for queue-failure issues. Until it does so for every issue (#220),
+  the supervisor, who assigns both kinds of work, does not brief an agent on such an issue.
 - An agent could put unrequested work on a `req/` branch. The reviewer still judges it against
   its Summary, and protected paths still wait for the code owner, but nothing else stops it.
 

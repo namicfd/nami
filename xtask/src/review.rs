@@ -303,15 +303,16 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile], tasks: &[Task]
 /// the task that a `task/<id>` branch names; an issue, on `task/issue-<n>`; or the description's
 /// Summary, for requested work on `req/<slug>` and for a `task/` branch that no plan defines.
 /// Any other branch gets no line: its description says what the change is for.
+///
+/// The line holds no text of the branch's own: only an issue number that parses, or a task ID
+/// and files that `main`'s plans define. The branch's name is on the `Branch:` line already.
 fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
+    let summary = "its scope is the PR description's Summary";
     if branch.starts_with("req/") {
-        return Some(
-            "- Requested work: no plan task; its scope is the PR description's Summary.\n"
-                .to_owned(),
-        );
+        return Some(format!("- Requested work: no plan task; {summary}.\n"));
     }
     let id = branch.strip_prefix("task/")?;
-    if let Some(issue) = id.strip_prefix("issue-") {
+    if let Ok(Some(issue)) = crate::issue::number_of_id(id) {
         return Some(format!(
             "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
              no `owner_paths` (docs/exec-plans/README.md).\n"
@@ -319,20 +320,19 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
     }
     let Some(task) = tasks.iter().find(|task| task.id == id) else {
         return Some(format!(
-            "- Task: none. No plan on `main` defines `{id}`, the task that the branch names, so \
-             there is no plan section and no `owner_paths`: its scope is the PR description's \
-             Summary.\n"
+            "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+             defines, so there is no plan section and no `owner_paths`: {summary}.\n"
         ));
     };
+    assert!(task.file.ends_with("tasks.json"), "a task is defined in a tasks.json");
+    assert!(plan::is_valid_id(&task.id), "a plan's task ID is lowercase letters, digits, `-`");
     let plan = task.file.with_file_name("plan.md");
-    let line = format!(
+    Some(format!(
         "- Task: `{id}`. Its section is `### {id}` in `{}`, and its `owner_paths` are in `{}`, \
          in the tree.\n",
         plan.display(),
         task.file.display()
-    );
-    assert!(line.contains(&format!("### {id}`")), "the line names the task's section");
-    Some(line)
+    ))
 }
 
 /// The reviewer's open threads, for the lead to mark as fixed or not, with the replies of
