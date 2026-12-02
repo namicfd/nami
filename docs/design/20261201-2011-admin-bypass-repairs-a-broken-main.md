@@ -43,7 +43,7 @@ cannot pass, and only the repair route below leads out.
 1. **The admin bypass may repair a broken `main`.** When `main`'s own cases make the ratchet give
    no verdict on every pull request of a kind, such as every pull request below `lints/`, so
    that no pull request of that kind can prove itself, the maintainer may merge the pull request
-   that repairs `main` with the ruleset's admin bypass. All four conditions must hold:
+   that repairs `main` with the ruleset's admin bypass. All five conditions must hold:
    - **It repairs `main`.** The pull request fixes the cases or the harness that break the
      base's check, and changes nothing else that the repair does not need. The repair may be
      an edit to existing rule code, as #186 was.
@@ -55,18 +55,18 @@ cannot pass, and only the repair route below leads out.
      corpus`, `lint library`, `lint cases` and `lint head cases`) reaches a result, with no
      finding and no failure: the summary's `Checks run` names `lint-corpus` and `end-to-end`,
      no line says `Not judged`, and the only unproven items are those of `--no-mutants` and
-     `--no-review`. The pull request description gives the command and that summary. A repair
-     that changes Rust code (a function, constant or test, in `lints/` or `xtask/`, not only UI
-     cases and their `.stderr` files) is also mutation-tested in that exact form, as ADR-0022
-     point 3 asks of any rule text: CI's mutation run on the pull request's head (`mutants`,
-     which diffs the head against `main`) has no missed, timed-out or otherwise unjudged mutant
-     anywhere in the run; a run that is missing, failed to start or drew no mutant of the
-     repair's Rust code does not count. A repair of UI cases and their `.stderr` files alone
-     draws no mutant and needs no mutation run. That run is
-     advisory (ADR-0009) and fails no check, so the code owner who records the decision reads
-     its missed and timed-out lists before approving. The local run cannot stand in for it: its
-     diff holds only the probe case, not the repair, so no mutant of the repair is drawn.
-     #186's CI mutation run passed, with none missed or timed out.
+     `--no-review`. The pull request description gives the command and that summary.
+   - **The repair is mutation-tested in that exact form,** as ADR-0022 point 3 asks of any rule
+     text. The evidence is the `ratchet` check's own run on the pull request's head, whose
+     observing job mutates the whole rule-path diff, `lints/` included, whatever the lint
+     corpus gave: in its summary, the `mutants` and `null mutant` steps are judged, with no
+     finding (no missed mutant) and no `Not judged` line (no timed-out mutant, no missing or
+     broken run). Its only `Not judged` lines are those of the steps that `main`'s cases stop,
+     and its only unproven items are of the kinds a code owner's approval settles (ADR-0022
+     point 3), such as a hunk of a UI case without a mutant. The code owner who records the
+     decision reads that summary before approving. Neither the local run, whose diff holds only
+     the probe case, nor CI's advisory `mutants` job, which runs in the root workspace and so
+     never mutates `lints/`, stands in for it. #186 came before this condition.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
@@ -93,7 +93,7 @@ cannot pass, and only the repair route below leads out.
 ## Enforcement
 
 - Point 1 is the maintainer's judgement: only the maintainer holds the bypass, and no check can
-  tell a repair from another use of it. The four conditions are on the pull request, where the
+  tell a repair from another use of it. The five conditions are on the pull request, where the
   reviewer app and the sampled audits (ADR-0008) read them; the required checks' results are on
   its head commit.
 - Point 4: the ratchet's `lint head cases` step (`xtask/src/ratchet/lint.rs`; tests
@@ -109,8 +109,9 @@ cannot pass, and only the repair route below leads out.
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
 - The bypass skips every required check, not only `ratchet`. Because every other required
-  check must pass, only `ratchet` is skipped in effect; the local run from the fixed base, CI's
-  mutation run and the review stand in for it. The bypass shows on the pull request.
+  check must pass, only `ratchet` is skipped in effect; the local run from the fixed base, the
+  ratchet's own mutation steps on the head and the review stand in for its lint steps. The
+  bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
   guardrail gap to file and close, as #187 closes #147's.
 
