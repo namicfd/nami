@@ -202,6 +202,8 @@ pub enum Step {
     LintLibrary,
     /// The head's `xtask dylint` on each placed case.
     LintCases,
+    /// The head's lint library on the head's own cases, which must reproduce their `.stderr`.
+    LintHeadCases,
     /// The class of the rule-path diff.
     Classify,
     /// The carried mutation evidence of a merge group.
@@ -216,7 +218,7 @@ pub enum Step {
 }
 
 /// Every step, in the order the judge runs them.
-pub const STEPS: [Step; 13] = [
+pub const STEPS: [Step; 14] = [
     Step::Scope,
     Step::RuleSet,
     Step::OwnerApproval,
@@ -225,6 +227,7 @@ pub const STEPS: [Step; 13] = [
     Step::LintCorpus,
     Step::LintLibrary,
     Step::LintCases,
+    Step::LintHeadCases,
     Step::Classify,
     Step::Carry,
     Step::Mutants,
@@ -245,6 +248,7 @@ impl Step {
             Self::LintCorpus => "lint corpus",
             Self::LintLibrary => "lint library",
             Self::LintCases => "lint cases",
+            Self::LintHeadCases => "lint head cases",
             Self::Classify => "classify",
             Self::Carry => "carried evidence",
             Self::Mutants => "mutants",
@@ -776,13 +780,14 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     Ok((now, after))
 }
 
-/// Runs the head's tools on the base's cases and records what they printed.
+/// Runs the head's tools on the base's cases, and its lint library on its own UI cases, and
+/// records what they printed.
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
 /// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
-/// the lint cases, and the mutation and null-mutant runs of each workspace. The judge's step for a
-/// phase fails on its recorded failure.
+/// the lint cases, the head's own lint cases, and the mutation and null-mutant runs of each
+/// workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
