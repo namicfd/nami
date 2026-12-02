@@ -356,8 +356,9 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
 /// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
 /// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
-/// the head tree, into `observed`. Runs head code; judges nothing. What fails is recorded as
-/// its phase's failure, and the other phases, and the runs gathered, are kept.
+/// the head tree, and on the probe planted in a crate's `tests/`, into `observed`. Runs head code;
+/// judges nothing. What fails is recorded as its phase's failure, and the other phases, and the
+/// runs gathered, are kept.
 pub(crate) fn observe(
     base: &Path,
     head: &Path,
@@ -566,9 +567,9 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// Judges the recorded lint runs in four steps: [`Step::LintCorpus`] reads the base's cases and
 /// runs the base's library here on them, which gives what must be reported; then
 /// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
-/// `xtask dylint` on each placed case, and [`Step::LintHeadCases`] the head's library on the
-/// head's own cases. Each records its findings as it finds them, and a broken library run
-/// leaves the placed cases to be judged. `changed` is false when
+/// `xtask dylint` on each placed case and on the probe, and [`Step::LintHeadCases`] the head's
+/// library on the head's own cases. Each records its findings as it finds them, and a broken
+/// library run leaves the placed cases to be judged. `changed` is false when
 /// nothing below `lints/` changed, which skips them; without `observations` of these trees,
 /// they find nothing.
 pub(crate) fn judge(
@@ -660,8 +661,8 @@ fn library_step(
 }
 
 /// The step [`Step::LintCases`]: the head's `xtask dylint` reports each placed case's
-/// diagnostics. Each finding is recorded as its run is judged; a run that is missing or cannot
-/// be read fails the step, and the others are judged on.
+/// diagnostics, and the probe's in a crate's `tests/`. Each finding is recorded as its run is
+/// judged; a run that is missing or cannot be read fails the step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -1328,8 +1329,15 @@ mod tests {
             .map(|placement| placement.split('/').nth(2).unwrap_or_default())
             .collect();
         assert_eq!(directories, ["examples", "benches", "tests"], "{placements:?}");
-        let (_, first) = plan(&cases[..1], crates(), &mut super::rng(5));
-        assert_eq!(first.unwrap().cases[..], placements.cases[..1], "drawn in order");
+        // The draws replayed: the name, a crate and a stem per case, then the probe's.
+        let mut replay = super::rng(5);
+        let _name = replay.stem();
+        let directories = crates().unwrap();
+        for _case in &cases {
+            let _drawn = (replay.pick(&directories), replay.stem());
+        }
+        let probe = format!("{}/tests/{}.rs", replay.pick(&directories), replay.stem());
+        assert_eq!(placements.probe, probe, "the probe is drawn after the cases");
         assert_eq!(plan(&cases, crates(), &mut super::rng(5)).1, Ok(placements));
         assert!(plan(&cases, Err("none".to_owned()), &mut super::rng(5)).1.is_err());
     }
