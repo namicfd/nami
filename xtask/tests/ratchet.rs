@@ -1451,7 +1451,7 @@ fn the_reviewer_s_round_14_probes_fail() {
     assert!(unlocked.has_failed(Step::LintLibrary), "{:?}", unlocked.failed);
 }
 
-// Goal: a head file named `lints/src/\xff.rs`, which is not valid UTF-8, no longer panics the
+// Goal: a head file named `lints/src/\xff.rs`, which is not valid UTF-8, does not panic the
 // judge or the carry check. It is a form the ratchet refuses: beside a tidy loosening, with the
 // code owner's approval, the verdict fails on the corpus's findings; without one, the approval
 // settles it into a pass that names it.

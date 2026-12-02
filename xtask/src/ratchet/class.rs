@@ -1,9 +1,9 @@
 //! Whether a rule-path diff only adds rule code or edits existing rule code (ADR-0022).
 //!
-//! Every honest loosening that review has found edited existing rule code together with its
-//! tests. Mutation testing cannot see that, because the edited tests pin the edited behaviour;
-//! the independent review caught each one. So the ratchet sorts each diff into one of two
-//! classes, and the class decides what stands behind a pass:
+//! Every honest loosening that review found while the ratchet was built (ADR-0022, Context) edited
+//! existing rule code together with its tests. Mutation testing cannot see that, because the edited
+//! tests pin the edited behaviour; the independent review caught each one. So the ratchet sorts
+//! each diff into one of two classes, and the class decides what stands behind a pass:
 //!
 //! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
 //!   ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data checks.

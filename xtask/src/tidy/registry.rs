@@ -175,11 +175,14 @@ pub const RULES: &[Rule] = &[
                   round (`round <n>`): comments describe the code as it is.",
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
-                 is wrapped over two lines is found. Text inside backticks and inside ``` \
-                 fences is code and is not read. `lints/ui/` is exempt, because its files are \
-                 compiler test input, and so is a fixture's virtual-path line. History without \
-                 a number, such as \"used to\" or \"review of the head\", is not reported: the \
-                 words also describe the review code itself, so review finds that kind.",
+                 is wrapped over two lines is found. Code is not read: a code span, which \
+                 Markdown ends with its paragraph, and the lines of a ``` or ~~~ fence. \
+                 `lints/ui/` is exempt, because its files are compiler test input, and so is a \
+                 fixture's virtual-path line. Not reported, and left to review: history \
+                 without a number, such as \"used to\" or \"review of the head\", whose words \
+                 also describe the review code itself; a number written without `#`, such as \
+                 \"PR 51\", which tests use for their own data; a backtick escaped with a \
+                 backslash, which still opens a span here.",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {

@@ -22,9 +22,9 @@
 //! with no review by the reviewer app needed, though none of the app's requests for changes or
 //! threads may be open. An edit changes existing rule code; every check still runs, and the
 //! review gate also needs the reviewer app's approval of the head commit, or, until the app
-//! exists, a code owner's. The reason: every honest loosening that review has found
-//! edited existing rule code together with its tests, which mutation testing cannot see, and
-//! the independent review caught each one.
+//! exists, a code owner's. The reason: every honest loosening that review found while the ratchet
+//! was built (ADR-0022, Context) edited existing rule code together with its tests, which mutation
+//! testing cannot see, and the independent review caught each one.
 //!
 //! **Threat model.** The ratchet is sound against honest mistakes, within what it checks. Its
 //! `syn` checks are sound for files in the dialect of [`dialect`], and a rule-path file outside

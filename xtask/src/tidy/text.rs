@@ -44,9 +44,6 @@ const COMMENT_HISTORY: &str = "comment-history";
 /// Files that `comment-history` skips: compiler test input, whose comments are part of the case.
 const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
 
-/// Upper bound on the nesting of block comments, which Rust allows to nest.
-const BLOCK_COMMENT_DEPTH_MAX: u32 = 1_000;
-
 /// Reports every line of a comment block whose prose names an issue or pull request number
 /// (`#<digits>`) or a review round (`round <n>`, `rounds <n>`).
 ///
@@ -148,6 +145,7 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
             }
             Lexer::Block(depth) => block_step(rest, index, depth),
         };
+        assert!(resume <= text.len(), "the lexer resumes inside the text, or at its end");
     }
     let mut pairs = comments.array_windows::<2>();
     assert!(pairs.all(|[a, b]| a.line < b.line), "at most one line comment per line, in order");
@@ -170,6 +168,7 @@ fn line_comment(body: &str, line: u32, trailing: bool) -> LineComment<'_> {
 /// The lexer's state after the code byte at `index` of `text`, and the index it resumes at: a
 /// literal or a block comment may start there, and a character literal is skipped whole.
 fn code_step(text: &str, index: usize) -> (Lexer, usize) {
+    assert!(text.is_char_boundary(index) && index < text.len(), "a step starts at a character");
     let rest = &text[index..];
     let follows_word =
         text[..index].ends_with(|previous: char| previous.is_alphanumeric() || previous == '_');
@@ -216,8 +215,9 @@ fn block_step(rest: &str, index: usize, depth: u32) -> (Lexer, usize) {
         let state = if depth == 1 { Lexer::Code } else { Lexer::Block(depth - 1) };
         (state, index + 2)
     } else if rest.starts_with("/*") {
-        assert!(depth < BLOCK_COMMENT_DEPTH_MAX, "block comments nest at most 1000 deep");
-        (Lexer::Block(depth + 1), index + 2)
+        // Each level opens with two bytes, so the depth stays below the length of the text.
+        let deeper = depth.checked_add(1).expect("a source file is shorter than 2^32 bytes");
+        (Lexer::Block(deeper), index + 2)
     } else {
         (Lexer::Block(depth), index + 1)
     }
@@ -243,23 +243,51 @@ fn comment_blocks<'list, 'text>(
 fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     assert!(!block.is_empty(), "a block has a comment");
     let mut prose = String::new();
+    let mut paragraph = String::new();
     let mut starts = Vec::new();
-    let mut fenced = false;
+    let mut fence: Option<(char, usize)> = None;
     for comment in block {
         let content = comment.content.trim();
-        if content.starts_with("```") {
-            fenced = !fenced;
-        } else if !fenced {
-            starts.push((prose.len(), comment.line));
-            prose.push_str(content);
-            prose.push(' ');
-        } else {
-            // A line of a fenced code block is code, not prose.
+        let run = fence_run(content);
+        match fence {
+            Some((open, length)) => {
+                // A line inside the fence is code, not prose, up to a closing fence: the same
+                // character, at least as long, with nothing after it.
+                let closes = run.is_some_and(|(close, count)| {
+                    close == open && count >= length && content[count..].trim().is_empty()
+                });
+                fence = if closes { None } else { fence };
+            }
+            None if run.is_some() || content.is_empty() => {
+                // A fence or a blank line ends the paragraph: a code span never crosses it.
+                prose.push_str(&without_code_spans(&paragraph));
+                paragraph.clear();
+                fence = run;
+            }
+            None => {
+                starts.push((prose.len() + paragraph.len(), comment.line));
+                paragraph.push_str(content);
+                paragraph.push(' ');
+            }
         }
     }
-    let blanked = without_code_spans(&prose);
-    assert_eq!(blanked.len(), prose.len(), "blanking keeps every offset");
-    (blanked, starts)
+    prose.push_str(&without_code_spans(&paragraph));
+    let first = block.first().map_or(0, |comment| comment.line);
+    let last = block.last().map_or(0, |comment| comment.line);
+    let inside = starts.iter().all(|&(_, line)| (first..=last).contains(&line));
+    assert!(inside, "each line of prose is a line of the block");
+    (prose, starts)
+}
+
+/// The fence that `content` opens or closes, as its character and length: a run of at least
+/// three backticks with no backtick after it, or of at least three tildes, as in Markdown.
+fn fence_run(content: &str) -> Option<(char, usize)> {
+    let opening = ["```", "~~~"].into_iter().find(|&opening| content.starts_with(opening))?;
+    let fence = opening.chars().next().expect("a fence has a character");
+    let count = content.len() - content.trim_start_matches(fence).len();
+    assert!(count >= 3, "a fence is at least three characters long");
+    let is_fence = fence == '~' || !content[count..].contains('`');
+    is_fence.then_some((fence, count))
 }
 
 /// `prose` with every code span, its backticks included, turned into one space per byte, so
@@ -274,6 +302,8 @@ fn without_code_spans(prose: &str) -> String {
             _ => {}
         }
     }
+    let mut ordered = runs.array_windows::<2>();
+    assert!(ordered.all(|[(a, n), (b, _)]| a + n < *b), "runs are sorted, with a gap between them");
     let mut bytes = prose.as_bytes().to_vec();
     let mut next = 0;
     for (index, &(start, length)) in runs.iter().enumerate() {
@@ -304,7 +334,8 @@ fn history_offsets(prose: &str) -> Vec<usize> {
             offsets.push(offset);
         }
     }
-    assert!(offsets.iter().all(|&offset| offset < prose.len()), "offsets lie in the prose");
+    let mut pairs = offsets.array_windows::<2>();
+    assert!(pairs.all(|[a, b]| a < b), "offsets are found in order, each once");
     offsets
 }
 
@@ -319,8 +350,13 @@ fn starts_with_round(text: &str) -> bool {
     };
     let number = tail.trim_start();
     let spaced = number.len() < tail.len();
-    assert!(number.len() <= tail.len(), "trimming only removes text");
-    spaced && number.starts_with(|next: char| next.is_ascii_digit())
+    let digits = number.len() - number.trim_start_matches(|next: char| next.is_ascii_digit()).len();
+    // A decimal such as `2.5` is a value that rounds, not a review round.
+    let after = &number[digits..];
+    let is_decimal =
+        after.starts_with('.') && after[1..].starts_with(|next: char| next.is_ascii_digit());
+    assert!(digits <= number.len(), "the digits are a prefix of the number");
+    spaced && digits > 0 && !is_decimal
 }
 
 /// True if the first line above the test's attributes is a comment.
@@ -636,6 +672,21 @@ mod tests {
         assert_eq!(history_lines("// The round of 2025 is over; see #[test] and #a.\n"), none);
         assert_eq!(history_lines("/// An odd ` tick, then #4.\nfn a() {}\n"), [1]);
         assert_eq!(history_lines("/// ```\n/// f();\n/// ```\n/// Then #4.\nfn a() {}\n"), [4]);
+        assert_eq!(history_lines("/// ~~~\n/// f(#1);\n/// ~~~\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
+    }
+
+    // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
+    // hide history after a blank comment line or a fence; within a paragraph it does.
+    #[test]
+    fn comment_history_code_spans_end_with_the_paragraph() {
+        let text = "/// Uses a ` tick.\n///\n/// Fixed in #12, see `b`.\nfn a() {}\n";
+        assert_eq!(history_lines(text), [3]);
+        let fenced = "/// A ` tick.\n/// ```\n/// f();\n/// ```\n/// Fixed in #12, see `b`.\n";
+        assert_eq!(history_lines(fenced), [5]);
+        assert_eq!(history_lines("// The ` key.\n// Fixed in #12, see `b`.\n"), Vec::<u32>::new());
     }
 
     // Goal: `//` inside string, raw string and character literals and block comments opens no
