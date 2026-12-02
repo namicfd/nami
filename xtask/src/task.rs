@@ -518,10 +518,10 @@ fn fixing_pull_hold(
     let number = found.number;
     let pull = open
         .iter()
-        .filter(|other| other.is_pull_request && other.is_open && other.number != number)
-        .filter(|other| trust.is_trusted(&other.author))
+        .filter(|other| other.is_pull_request && trust.is_trusted(&other.author))
         .find(|other| crate::pr::closes(&other.body, number, repository))?;
-    assert!(pull.is_open && trust.is_trusted(&pull.author), "an open, trusted pull request");
+    assert!(pull.is_open, "#{} is in the listing of open issues, so it is open", pull.number);
+    assert_ne!(pull.number, number, "an issue is no pull request, so it never fixes itself");
     let fix = pull.number;
     Some(format!(
         "#{fix} says `Fixes #{number}`: the fix is in flight and #{fix}'s merge closes the issue, \
