@@ -8,12 +8,14 @@
 //! file's first line names the diagnostic it plants (`// expect: clippy::float_cmp`);
 //! `pedantic.rs` plants one lint of the group. The test builds a crate of those files under the
 //! root's lint table and `clippy.toml`, runs clippy on it and expects every planted diagnostic
-//! in its own file.
+//! in its own file. `mod_module_files.rs` is planted as `src/mod_module_files/mod.rs`, since its
+//! lint reports the file's name.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{fs, process};
+
 use xtask::json::{self, Value};
 
 /// The fixtures, relative to the root.
@@ -31,6 +33,41 @@ const BAN_LISTS: [(&str, &str); 3] = [
 
 /// The lint tables of the root manifest, as in `[workspace.lints.<table>]`.
 const LINT_TABLES: [&str; 2] = ["rust", "clippy"];
+
+/// Fixtures planted as a directory module, `src/<name>/mod.rs`, not as `src/<name>.rs`: their
+/// lint reports the file's name.
+const MOD_FILE_FIXTURES: [&str; 1] = ["mod_module_files"];
+
+/// The lints that leave one form for each choice and fired at most a few times when they were
+/// switched on (ADR-0033, point 2; strict-rust task `rustfmt-nightly`).
+const ONE_FORM_LINTS: [&str; 11] = [
+    "unseparated_literal_suffix",
+    "mod_module_files",
+    "ambiguous_negative_literals",
+    "else_if_without_else",
+    "impl_trait_in_params",
+    "doc_paragraphs_missing_punctuation",
+    "unused_qualifications",
+    "shadow_same",
+    "missing_debug_implementations",
+    "redundant_lifetimes",
+    "unused_lifetimes",
+];
+
+/// The lints that ban shadowing a name, for whatever reason (ADR-0033, point 2; strict-rust task
+/// `lints-shadowing-visibility`).
+const SHADOWING_LINTS: [&str; 3] = ["shadow_unrelated", "shadow_same", "shadow_reuse"];
+
+/// The lints that make a crate-private item say so (ADR-0033, point 2; strict-rust task
+/// `lints-shadowing-visibility`).
+const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
+
+/// The lints that make code import a name instead of writing its path inline (ADR-0033, point 2).
+const PATH_LINTS: [&str; 1] = ["absolute_paths"];
+
+/// The lints that make every item, private ones too, carry a doc comment, and keep a public
+/// item's first doc paragraph short (ADR-0033, point 2).
+const DOC_LINTS: [&str; 2] = ["missing_docs_in_private_items", "too_long_first_doc_paragraph"];
 
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
@@ -69,15 +106,7 @@ fn every_configured_lint_fires() {
     let stray: Vec<&&str> = names.iter().filter(|name| !required.contains(**name)).collect();
     assert!(stray.is_empty(), "fixtures in {FIXTURES}/ for lints nobody configures: {stray:?}");
     let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
-    let mut silent = Vec::new();
-    for (name, text) in &fixtures {
-        let file = format!("src/{name}.rs");
-        for code in expected_codes(name, text) {
-            if !diagnostics.iter().any(|found| found.code == code && found.file == file) {
-                silent.push(format!("{code} in {FIXTURES}/{name}.rs"));
-            }
-        }
-    }
+    let mut silent = silent_fixtures(&fixtures, &diagnostics);
     for (list, lint) in BAN_LISTS {
         let file = format!("src/{lint}.rs");
         for path in banned_paths(&configuration, list) {
@@ -93,6 +122,95 @@ fn every_configured_lint_fires() {
         }
     }
     assert!(silent.is_empty(), "these planted violations did not fire: {silent:#?}");
+}
+
+// Goal: the one-form lints of ADR-0033, point 2, stay switched on and keep firing. Dropping one
+// from the lint table, or a toolchain that renames one, fails here by name. Method: a crate of
+// their fixtures alone, under the root's lint tables and `clippy.toml`.
+#[test]
+fn one_form_lints_fire() {
+    assert_lints_fire(&ONE_FORM_LINTS, "one-form");
+}
+
+// Goal: no name is shadowed, not even to refine the same quantity (ADR-0033, point 2): the
+// three shadowing lints stay switched on and keep firing. Method: as `one_form_lints_fire`.
+#[test]
+fn shadowing_lints_fire() {
+    assert_lints_fire(&SHADOWING_LINTS, "shadowing");
+}
+
+// Goal: an item that is reachable only inside its crate is `pub(crate)`, not `pub`
+// (ADR-0033, point 2): `unreachable_pub` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn visibility_lints_fire() {
+    assert_lints_fire(&VISIBILITY_LINTS, "visibility");
+}
+
+// Goal: code imports a name, or its module, and writes the short name, instead of a path from
+// its crate (ADR-0033, point 2): `absolute_paths` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn path_lints_fire() {
+    assert_lints_fire(&PATH_LINTS, "path");
+}
+
+// Goal: every item, private ones too, has a doc comment, and a public item's first paragraph
+// is short (ADR-0033, point 2): both doc lints stay switched on and keep firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn doc_lints_fire() {
+    assert_lints_fire(&DOC_LINTS, "doc");
+}
+
+/// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
+/// planted violation of each, in a crate of their fixtures alone. `family` names the lints in
+/// the messages.
+fn assert_lints_fire(lints: &[&str], family: &str) {
+    assert!(!lints.is_empty(), "the {family} lints are listed");
+    let root = xtask::workspace_root();
+    let manifest = read(&root.join("Cargo.toml"));
+    let configuration = read(&root.join("clippy.toml"));
+    let mut enabled = Vec::new();
+    for table in LINT_TABLES {
+        enabled.extend(enabled_lints(&manifest, &format!("[workspace.lints.{table}]")));
+    }
+    let off: Vec<&&str> =
+        lints.iter().filter(|lint| !enabled.iter().any(|on| on == **lint)).collect();
+    assert!(off.is_empty(), "the lint table does not switch on {off:?} (ADR-0033, point 2)");
+    let fixtures: Vec<(String, String)> = fixtures(&root)
+        .into_iter()
+        .filter(|(name, _text)| lints.contains(&name.as_str()))
+        .collect();
+    assert_eq!(fixtures.len(), lints.len(), "a fixture for each {family} lint");
+    let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
+    let silent = silent_fixtures(&fixtures, &diagnostics);
+    assert!(silent.is_empty(), "these {family} lints did not fire: {silent:#?}");
+}
+
+/// The planted diagnostics of `fixtures` that are not among `diagnostics`, each in its own file.
+fn silent_fixtures(fixtures: &[(String, String)], diagnostics: &[Diagnostic]) -> Vec<String> {
+    assert!(!fixtures.is_empty(), "there are fixtures to check");
+    let mut silent = Vec::new();
+    for (name, text) in fixtures {
+        let file = planted_file(name);
+        for code in expected_codes(name, text) {
+            if !diagnostics.iter().any(|found| found.code == code && found.file == file) {
+                silent.push(format!("{code} in {FIXTURES}/{name}.rs"));
+            }
+        }
+    }
+    silent
+}
+
+/// Where the fixture crate holds the fixture `name`, relative to the crate.
+fn planted_file(name: &str) -> String {
+    assert!(!name.is_empty(), "a fixture has a name");
+    if MOD_FILE_FIXTURES.contains(&name) {
+        format!("src/{name}/mod.rs")
+    } else {
+        format!("src/{name}.rs")
+    }
 }
 
 fn read(path: &Path) -> String {
@@ -120,10 +238,10 @@ fn fixtures(root: &Path) -> Vec<(String, String)> {
 /// The diagnostic codes that the fixture plants, from its first line.
 fn expected_codes(name: &str, text: &str) -> Vec<String> {
     let first = text.lines().next().unwrap_or_default();
-    let codes = first.strip_prefix(MARKER).unwrap_or_else(|| {
+    let listed = first.strip_prefix(MARKER).unwrap_or_else(|| {
         panic!("{FIXTURES}/{name}.rs must start with `{MARKER}<code>`, the diagnostic it plants")
     });
-    let codes: Vec<String> = codes.split(", ").map(str::to_owned).collect();
+    let codes: Vec<String> = listed.split(", ").map(str::to_owned).collect();
     assert!(codes.iter().all(|code| !code.is_empty()), "{FIXTURES}/{name}.rs names an empty code");
     codes
 }
@@ -166,15 +284,15 @@ fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
 /// The lints that the section `header` sets to `warn`, `deny` or `forbid`.
 fn enabled_lints(manifest: &str, header: &str) -> Vec<String> {
     let mut enabled = Vec::new();
-    for line in section(manifest, header) {
-        let line = line.trim();
+    for raw in section(manifest, header) {
+        let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let (name, value) = line.split_once('=').unwrap_or_else(|| {
+        let (key, value) = line.split_once('=').unwrap_or_else(|| {
             panic!("{header} line `{line}` is not `lint = level`; teach this test its form")
         });
-        let name = name.trim();
+        let name = key.trim();
         let is_name =
             name.chars().all(|character| character.is_ascii_lowercase() || character == '_');
         assert!(is_name, "{header} names the lint `{name}`, which is no lint name");
@@ -218,8 +336,7 @@ fn run_clippy(
     configuration: &str,
     fixtures: &[(String, String)],
 ) -> Vec<Diagnostic> {
-    let scratch =
-        Scratch(root.join("target").join(format!("clippy-fixtures-{}", std::process::id())));
+    let scratch = Scratch(root.join("target").join(format!("clippy-fixtures-{}", process::id())));
     write_crate(&scratch.0, manifest, configuration, fixtures);
     let output = Command::new("cargo")
         .args(["clippy", "--locked", "--offline", "--quiet", "--message-format=json"])
@@ -273,7 +390,10 @@ fn write_crate(
         .collect();
     let library = format!("//! Planted violations, one module per lint.\n{}", modules.concat());
     for (name, text) in fixtures {
-        fs::write(directory.join("src").join(format!("{name}.rs")), text).expect("writable");
+        let file = directory.join(planted_file(name));
+        let parent = file.parent().expect("a planted file is in a directory");
+        fs::create_dir_all(parent).expect("the fixture crate is writable");
+        fs::write(file, text).expect("writable");
     }
     let files = [
         ("Cargo.toml", crate_manifest.as_str()),

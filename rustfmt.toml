@@ -1,4 +1,6 @@
-# Stable rustfmt options only, so that formatting never needs a nightly toolchain.
+# Formatted with the rustfmt of the nightly that lints/rust-toolchain.toml pins (ADR-0033, point
+# 6): the options that fix import layout, item order and comment width are all unstable. `just
+# fmt`, `just fmt-check` and the edit hook run that nightly; `cargo xtask doctor` checks it.
 # 100 columns: two copies of the code side by side on one screen (TIGER_STYLE.md).
 max_width = 100
 newline_style = "Unix"
@@ -6,3 +8,17 @@ use_field_init_shorthand = true
 use_try_shorthand = true
 # Use the full width before wrapping (TIGER_STYLE.md: "Use it up. Never go beyond.").
 use_small_heuristics = "Max"
+style_edition = "2024"
+# One form for each choice (ADR-0033): imports, item order, comments and literals.
+imports_granularity = "Module"
+group_imports = "StdExternalCrate"
+reorder_impl_items = true
+wrap_comments = true
+comment_width = 100
+format_code_in_doc_comments = true
+normalize_doc_attributes = true
+format_macro_matchers = true
+hex_literal_case = "Upper"
+# A line that rustfmt cannot fit, or code that it cannot format, is an error, not left as is.
+error_on_line_overflow = true
+error_on_unformatted = true

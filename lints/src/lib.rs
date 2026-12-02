@@ -1,11 +1,11 @@
 //! nami's dylint library: rules that need the compiler's types and name resolution (ADR-0006).
 //!
-//! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
+//! - `nami_recursion`: no function may reach itself through calls (ADR-0006).
+//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
+//!   on everything).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
 //!   (TIGER_STYLE.md, Errors).
-//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a
-//!   limit on everything).
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.
@@ -33,29 +33,6 @@ dylint_linting::dylint_library!();
 dylint_linting::declare_lint! {
     /// ### What it does
     ///
-    /// Reports functions that call themselves, directly or through other functions, including
-    /// through closures, through trait methods resolved to a concrete impl, through generic
-    /// functions that call back into a trait impl, through functions passed as values, through
-    /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
-    /// It misses, among others, calls through `dyn Trait` into impls, calls through stored
-    /// function pointers, and drops inside functions of other crates (`Vec::clear`, `drop`); the
-    /// module doc of `lints/src/recursion.rs` lists every known gap. Drops are read from optimized
-    /// MIR, so its verdict holds for the dev profile that `just dylint` uses: the MIR inliner
-    /// (opt-level 2 or more) makes some drops inside other crates visible.
-    ///
-    /// ### Why is this bad?
-    ///
-    /// Recursion makes stack depth depend on the input, so some executions that should be
-    /// bounded are not (TigerStyle, NASA Power of Ten). Use a loop over a bounded range with an
-    /// explicit work list instead.
-    pub NAMI_RECURSION,
-    Deny,
-    "function that can call itself (ADR-0006)"
-}
-
-dylint_linting::declare_lint! {
-    /// ### What it does
-    ///
     /// Reports `sum` and `product` with a float result, also inside `Option` or `Result`, and
     /// `fold`, `rfold`, `try_fold`, `try_rfold` and `reduce` with a float accumulator whose
     /// function adds to or subtracts from it: a path to `Add::add` or `Sub::sub` such as
@@ -76,9 +53,85 @@ dylint_linting::declare_lint! {
     "naive float sum (ADR-0005)"
 }
 
+dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
+    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
+        float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, expression);
+    }
+}
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports functions that call themselves, directly or through other functions, including
+    /// through closures, through trait methods resolved to a concrete impl, through generic
+    /// functions that call back into a trait impl, through functions passed as values, through
+    /// overloaded operators and derefs, and through the `Drop` impls that dropping a value runs.
+    /// It also reports a struct or enum that holds itself, such as
+    /// `struct Node(Option<Box<Node>>)`, whose compiler-generated drop glue recurses, unless a
+    /// line of the type's doc names the integer constant that caps how deep its values nest:
+    /// ``/// Nesting depth capped by `DEPTH_MAX`.`` (ADR-20261202-0649). Such a line that names
+    /// no integer `const` of the type's module, or that sits on a type that does not hold
+    /// itself, is reported. The exemption applies only where the lint's walk of the type finishes:
+    /// a type whose fields hold too many types, or that does not normalize, is reported whatever
+    /// its doc says. It misses, among others, types that hold themselves only through an
+    /// associated type or a `dyn Trait`, calls through `dyn Trait` into impls, calls through
+    /// stored function pointers, and drops inside functions of other crates (`Vec::clear`,
+    /// `drop`); the module doc of `lints/src/recursion.rs` lists every known gap. Drops are read
+    /// from optimized MIR, so its verdict holds for the dev profile that `just dylint` uses: the
+    /// MIR inliner (opt-level 2 or more) makes some drops inside other crates visible.
+    ///
+    /// ### Why is this bad?
+    ///
+    /// Recursion makes stack depth depend on the input, so some executions that should be
+    /// bounded are not (TigerStyle, NASA Power of Ten). Use a loop over a bounded range with an
+    /// explicit work list instead.
+    pub NAMI_RECURSION,
+    Deny,
+    "function that can call itself (ADR-0006)"
+}
+
 dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
 
-dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
+impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
+    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
+        recursion::check_crate(cx, NAMI_RECURSION);
+        recursion::check_types(cx, NAMI_RECURSION);
+    }
+}
+
+dylint_linting::declare_lint! {
+    /// ### What it does
+    ///
+    /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
+    /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
+    /// with a bounded side follows. The type is read through any other adaptor of
+    /// `core::iter`, `&mut` and `Box`, with every `impl Trait` revealed, so an iterator bound to
+    /// a variable, held in a field or returned by a function, also as `impl IntoIterator`, is
+    /// seen. A type of more than 256 types in all, and one that cannot be normalized, are
+    /// reported too. A `scan` state is not walked. Not seen, and for review: a generic or `dyn`
+    /// iterator, a custom iterator that never ends, a struct that wraps an endless iterator, an
+    /// endless iterator that is an item (`once(repeat(1)).flatten()`), and consuming methods
+    /// other than `for` (`for_each`, `count`).
+    ///
+    /// ### Why is this bad?
+    ///
+    /// A loop without a fixed upper bound can run forever on bad input. Every loop names its
+    /// limit, and asserts after the loop that it ended for the expected reason (TIGER_STYLE.md,
+    /// Put a limit on everything).
+    pub NAMI_UNBOUNDED_FOR,
+    Deny,
+    "`for` over an iterator that never ends (TIGER_STYLE.md, Put a limit on everything)"
+}
+
+dylint_linting::declare_lint_pass!(NamiUnboundedFor => [NAMI_UNBOUNDED_FOR]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiUnboundedFor {
+    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
+        unbounded_for::check_expr(cx, NAMI_UNBOUNDED_FOR, expression);
+    }
+}
 
 dylint_linting::declare_lint! {
     /// ### What it does
@@ -108,74 +161,34 @@ dylint_linting::declare_lint! {
 
 dylint_linting::declare_lint_pass!(NamiUnderscoreMustUse => [NAMI_UNDERSCORE_MUST_USE]);
 
-dylint_linting::declare_lint! {
-    /// ### What it does
-    ///
-    /// Reports a `for` loop whose iterator, by its type, never ends: it starts from `start..`,
-    /// `repeat`, `repeat_with`, `from_fn`, `successors` or `cycle`, and no `take` and no `zip`
-    /// with a bounded side follows. The type is read through any other adaptor of
-    /// `core::iter`, `&mut` and `Box`, with every `impl Trait` revealed, so an iterator bound to
-    /// a variable, held in a field or returned by a function, also as `impl IntoIterator`, is
-    /// seen. A type of more than 256 types in all, and one that cannot be normalized, are
-    /// reported too. A `scan` state is not walked. Not seen, and for review: a generic or `dyn`
-    /// iterator, a custom iterator that never ends, a struct that wraps an endless iterator, an
-    /// endless iterator that is an item (`once(repeat(1)).flatten()`), and consuming methods
-    /// other than `for` (`for_each`, `count`).
-    ///
-    /// ### Why is this bad?
-    ///
-    /// A loop without a fixed upper bound can run forever on bad input. Every loop names its
-    /// limit, and asserts after the loop that it ended for the expected reason (TIGER_STYLE.md,
-    /// Put a limit on everything).
-    pub NAMI_UNBOUNDED_FOR,
-    Deny,
-    "`for` over an iterator that never ends (TIGER_STYLE.md, Put a limit on everything)"
-}
-
-dylint_linting::declare_lint_pass!(NamiUnboundedFor => [NAMI_UNBOUNDED_FOR]);
-
-/// Registers the lints. dylint calls this once per compiler session.
-///
-/// dylint finds this function by its symbol name, so the name must not be mangled, and no other
-/// symbol in the library has it. `declare_late_lint!` generated the same attribute while the
-/// library held a single lint; a library with several lints has to write it out.
-#[unsafe(no_mangle)]
-pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
-    dylint_linting::init_config(session);
-    lint_store.register_lints(&[
-        NAMI_RECURSION,
-        NAMI_FLOAT_REDUCTION,
-        NAMI_UNBOUNDED_FOR,
-        NAMI_UNDERSCORE_MUST_USE,
-    ]);
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnderscoreMustUse)));
-}
-
-impl<'tcx> LateLintPass<'tcx> for NamiRecursion {
-    fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        recursion::check_crate(cx, NAMI_RECURSION);
-    }
-}
-
-impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {
-    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
-        float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, expression);
-    }
-}
-
 impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx rustc_hir::LetStmt<'tcx>) {
         underscore_must_use::check_local(cx, NAMI_UNDERSCORE_MUST_USE, local);
     }
 }
 
-impl<'tcx> LateLintPass<'tcx> for NamiUnboundedFor {
-    fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
-        unbounded_for::check_expr(cx, NAMI_UNBOUNDED_FOR, expression);
-    }
+/// Registers the lints. dylint calls this once per compiler session.
+///
+/// dylint finds this function by its symbol name, so the name must not be mangled, and no other
+/// symbol in the library has it. `declare_late_lint!` generated the same attribute while the
+/// library held a single lint; a library with several lints has to write it out.
+///
+/// Each lint has its own `register_lints` call, followed by its pass, sorted by name like the
+/// lints' blocks above (tidy's `lint-library-order`). So a new lint adds its lines at its own
+/// place in each list, and two pull requests that add lints whose names sort into different
+/// places edit different lines. Two names that sort between the same neighbours still insert at
+/// the same place, and the second pull request resolves that conflict by hand.
+#[unsafe(no_mangle)]
+pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
+    dylint_linting::init_config(session);
+    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
+    lint_store.register_lints(&[NAMI_RECURSION]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
+    lint_store.register_lints(&[NAMI_UNBOUNDED_FOR]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnboundedFor)));
+    lint_store.register_lints(&[NAMI_UNDERSCORE_MUST_USE]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiUnderscoreMustUse)));
 }
 
 // Goal: each lint fires exactly on the cases in `ui/`, compared against the expected output in

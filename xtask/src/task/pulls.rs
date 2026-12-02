@@ -5,13 +5,15 @@
 //! What GitHub's answers mean is decided by plain functions of its JSON, tested without gh.
 //! [`GhProcess`] only runs the program.
 
-use super::passes::{PullHead, Pulls};
-use crate::issue::github::string_at;
-use crate::json::{self, Value};
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Runs gh.
+use super::passes::{PullHead, Pulls};
+use crate::issue::github::string_at;
+use crate::json::{self, Value};
+
+/// The gh calls that [`GitHubPulls`] makes, so that tests can answer them with fixed JSON.
 pub trait Api {
     /// Runs `gh <arguments>` and returns what it printed.
     ///
@@ -24,6 +26,7 @@ pub trait Api {
 /// [`Api`] through the gh program, run in the checkout at `root`, which decides the repository.
 #[derive(Debug, Clone)]
 pub struct GhProcess {
+    /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
 }
 
@@ -67,10 +70,19 @@ pub fn printed(
     String::from_utf8(stdout).map_err(|_| "gh printed invalid UTF-8".to_owned())
 }
 
-/// [`Pulls`] through an [`Api`].
+/// [`Pulls`] that reads a pull request's head from GitHub's pulls API, with `gh api` through
+/// an [`Api`].
 #[derive(Clone, Copy)]
 pub struct GitHubPulls<'api> {
+    /// The API that every request goes through.
     api: &'api dyn Api,
+}
+
+/// The API is a trait object without `Debug`, so only the type is named.
+impl fmt::Debug for GitHubPulls<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("GitHubPulls").finish_non_exhaustive()
+    }
 }
 
 impl<'api> GitHubPulls<'api> {
@@ -92,26 +104,54 @@ impl Pulls for GitHubPulls<'_> {
     }
 }
 
-/// Reads a pull request's head branch and author from GitHub's pulls API. A head in another
-/// repository, or in one that was deleted, is written `<owner>:<branch>`.
+/// Reads a pull request's head branch and author from GitHub's pulls API.
+///
+/// A head in another repository is written `<owner>:<branch>`, and one in a deleted repository,
+/// which GitHub sends as `head.repo: null`, `(unknown):<branch>`. Anything else that does not name
+/// a repository as `<owner>/<name>` is an error, so that `check-pr` never takes an unreadable
+/// head for a fork's: a merge-queue entry whose PR GitHub cannot name fails
+/// (ADR-20261201-2013, point 2).
 ///
 /// # Errors
 ///
-/// Names the field that is missing or has the wrong type.
+/// Names the field that is missing, has the wrong type, or is not `<owner>/<name>`.
 pub fn head_from_json(pull: &Value) -> Result<PullHead, String> {
     let branch = string_at(pull, &["head", "ref"])?;
-    let base = string_at(pull, &["base", "repo", "full_name"])?;
-    let head = string_at(pull, &["head", "repo", "full_name"]).unwrap_or_default();
+    let base = repository_at(pull, &["base", "repo", "full_name"])?;
+    let deleted = pull.get("head").and_then(|head| head.get("repo")) == Some(&Value::Null);
+    let head =
+        if deleted { String::new() } else { repository_at(pull, &["head", "repo", "full_name"])? };
     let author = string_at(pull, &["user", "login"])?;
-    Ok(PullHead::from_event(&branch, &head, &base, &author))
+    let pull_head = PullHead::from_event(&branch, &head, &base, &author);
+    assert_eq!(pull_head.branch == branch, head == base, "a bare branch only from this repository");
+    Ok(pull_head)
+}
+
+/// The repository full name at `path` in `value`: `<owner>/<name>`, both non-empty.
+///
+/// # Errors
+///
+/// When the field is not a string of that shape.
+fn repository_at(value: &Value, path: &[&str]) -> Result<String, String> {
+    let name = string_at(value, path)?;
+    let parts = name.split_once('/');
+    let valid = parts.is_some_and(|(owner, repository)| {
+        !owner.is_empty() && !repository.is_empty() && !repository.contains('/')
+    });
+    if !valid {
+        return Err(format!("GitHub sent `{name}` as `{}`, not `<owner>/<name>`", path.join(".")));
+    }
+    assert!(name.contains('/') && !name.starts_with('/'), "an owner, then its repository");
+    Ok(name)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::{Api, GitHubPulls, head_from_json, printed};
     use crate::json;
     use crate::task::passes::{PullHead, Pulls};
-    use std::cell::RefCell;
 
     /// gh with a fixed answer, which logs each call.
     struct Fake {
@@ -161,6 +201,43 @@ mod tests {
         assert!(head_from_json(&gone).is_err(), "no base");
     }
 
+    // Goal: only `head.repo: null` is a deleted fork. A head repository that is missing, or
+    // whose name is not a string `<owner>/<name>` with both halves, is an error, never a fork's
+    // head, so that `check-pr` cannot let a task PR's queue entry past as one; the base's name
+    // is checked the same way (ADR-20261201-2013, point 2).
+    #[test]
+    fn unreadable_head_repositories_are_errors() {
+        let pull = |head: &str| {
+            json::parse(&format!(
+                r#"{{"user": {{"login": "nami-agent[bot]"}}, "base": {{"repo": {{"full_name":
+                "o/n"}}}}, "head": {{"ref": "task/a"{head}}}}}"#
+            ))
+            .expect("the fixture is JSON")
+        };
+        let deleted = head_from_json(&pull(r#", "repo": null"#)).expect("a deleted fork");
+        assert_eq!(deleted.branch, "(unknown):task/a");
+        let cases = [
+            ("", "no string at `head.repo.full_name`"),
+            (r#", "repo": {}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": {"full_name": null}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": {"full_name": 7}"#, "no string at `head.repo.full_name`"),
+            (r#", "repo": "o/n""#, "no string at `head.repo.full_name`"),
+        ];
+        for name in ["", "n", "/n", "o/", "/", "o/n/x", "o//n"] {
+            let head = format!(r#", "repo": {{"full_name": "{name}"}}"#);
+            let error = head_from_json(&pull(&head)).expect_err(name);
+            assert!(error.contains("as `head.repo.full_name`, not `<owner>/<name>`"), "{error}");
+        }
+        for (head, reason) in cases {
+            let error = head_from_json(&pull(head)).expect_err(head);
+            assert!(error.contains(reason), "{head}: {error}");
+        }
+        let no_base = r#"{"user": {"login": "a"}, "base": {"repo": {"full_name": ""}}, "head":
+            {"ref": "task/a", "repo": {"full_name": "o/n"}}}"#;
+        let error = head_from_json(&json::parse(no_base).expect("JSON")).expect_err("no base");
+        assert!(error.contains("as `base.repo.full_name`, not"), "{error}");
+    }
+
     // Goal: gh's output is returned only when it succeeded; a failure names the command and
     // what gh said, and output that is not UTF-8 is an error.
     #[test]
@@ -168,6 +245,6 @@ mod tests {
         assert_eq!(printed(&["api", "x"], true, b"ok".to_vec(), b""), Ok("ok".to_owned()));
         let failed = printed(&["api", "x"], false, b"ok".to_vec(), b" HTTP 404 \n");
         assert_eq!(failed, Err("`gh api x` failed: HTTP 404".to_owned()));
-        assert!(printed(&["x"], true, vec![0xff], b"").is_err(), "not UTF-8");
+        assert!(printed(&["x"], true, vec![0xFF], b"").is_err(), "not UTF-8");
     }
 }

@@ -4,16 +4,17 @@
 //! token rules: workspace rules have no fixtures, so the ratchet could not prove that a change
 //! to them only tightens, and their code stays with the code owner (ADR-0022).
 
-use super::{AssertionStats, Violation};
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+
+use super::{AssertionStats, Violation};
 
 /// File holding the maximum number of `#[expect]` attributes. Only humans raise it (ADR-0006).
-pub const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
+pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
 
 /// The attribute argument that suppresses a lint: `expect(lint, reason = "...")`.
 const EXPECT: &str = "expect";
@@ -25,7 +26,7 @@ const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 /// outer, at any depth. That includes `#[cfg_attr(.., expect(..))]` and attributes inside macro
 /// bodies. A file that does not lex counts as zero; the `parse` rule reports it.
 #[must_use]
-pub fn expect_count(text: &str) -> u32 {
+pub(crate) fn expect_count(text: &str) -> u32 {
     let Ok(stream) = text.parse::<TokenStream>() else {
         return 0;
     };
@@ -92,12 +93,13 @@ fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     panic!("more than {TOKEN_GROUPS_MAX} token groups in one stream");
 }
 
+/// True if `tree` is the punctuation `character`.
 fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
 /// Counts that only mean something once every file has been seen.
-pub struct Tally {
+pub(crate) struct Tally {
     /// `#[expect]` attributes in the whole tree.
     pub expect_count: u32,
     /// Assertion statistics per nami crate, keyed by `crates/<name>`.
@@ -105,13 +107,13 @@ pub struct Tally {
 }
 
 impl Tally {
-    /// A tally of no files.
-    pub fn new() -> Self {
+    /// The tally before the walk adds its first file: no `#[expect]` and no crate's statistics.
+    pub(crate) fn new() -> Self {
         Self { expect_count: 0, stats_by_crate: BTreeMap::new() }
     }
 
     /// Adds the counts of one Rust source file.
-    pub fn add(&mut self, relative: &Path, expect_count: u32, stats: AssertionStats) {
+    pub(crate) fn add(&mut self, relative: &Path, expect_count: u32, stats: AssertionStats) {
         self.expect_count += expect_count;
         if let Some(crate_root) = crate_root(relative) {
             self.stats_by_crate.entry(crate_root).or_insert_with(AssertionStats::zero).add(stats);
@@ -120,7 +122,7 @@ impl Tally {
 }
 
 /// Returns `crates/<name>` for files inside a nami crate.
-pub fn crate_root(relative: &Path) -> Option<PathBuf> {
+pub(crate) fn crate_root(relative: &Path) -> Option<PathBuf> {
     let mut components = relative.components();
     let first = components.next()?;
     let second = components.next()?;
@@ -128,12 +130,12 @@ pub fn crate_root(relative: &Path) -> Option<PathBuf> {
 }
 
 /// True for an insta snapshot that has not been reviewed.
-pub fn is_snapshot_draft(relative: &Path) -> bool {
+pub(crate) fn is_snapshot_draft(relative: &Path) -> bool {
     relative.to_string_lossy().ends_with(".snap.new")
 }
 
-/// The violation for an unreviewed snapshot.
-pub fn snapshot_draft_violation(relative: &Path) -> Violation {
+/// The `snapshot-draft` violation for `relative`, a `.snap.new` file, on line 0: the whole file.
+pub(crate) fn snapshot_draft_violation(relative: &Path) -> Violation {
     assert!(is_snapshot_draft(relative), "only snapshot drafts are reported as such");
     let message = "unreviewed insta snapshot; review it with `cargo insta review` or delete it, \
                    never accept snapshots blindly (ADR-0006)";
@@ -143,7 +145,10 @@ pub fn snapshot_draft_violation(relative: &Path) -> Violation {
 /// The `#[expect]` count must equal the budget: higher needs a human, lower ratchets down.
 /// The budget is read from `policy_root`, which is the tree itself unless tidy checks a tree
 /// against another revision's policy.
-pub fn check_expect_budget(policy_root: &Path, expect_count: u32) -> io::Result<Vec<Violation>> {
+pub(crate) fn check_expect_budget(
+    policy_root: &Path,
+    expect_count: u32,
+) -> io::Result<Vec<Violation>> {
     let path = Path::new(EXPECT_BUDGET_FILE);
     let text = fs::read_to_string(policy_root.join(path))?;
     let Ok(budget) = text.trim().parse::<u32>() else {
@@ -164,7 +169,9 @@ pub fn check_expect_budget(policy_root: &Path, expect_count: u32) -> io::Result<
 }
 
 /// Assertion density: at least two assertions per non-trivial function, per crate (ADR-0004).
-pub fn density_violations(stats_by_crate: &BTreeMap<PathBuf, AssertionStats>) -> Vec<Violation> {
+pub(crate) fn density_violations(
+    stats_by_crate: &BTreeMap<PathBuf, AssertionStats>,
+) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (crate_root, stats) in stats_by_crate {
         if !stats.meets_density() {
@@ -181,11 +188,13 @@ pub fn density_violations(stats_by_crate: &BTreeMap<PathBuf, AssertionStats>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::is_snapshot_draft;
-    use super::{Tally, check_expect_budget, crate_root, density_violations, expect_count};
+    use std::path::Path;
+
+    use super::{
+        Tally, check_expect_budget, crate_root, density_violations, expect_count, is_snapshot_draft,
+    };
     use crate::tidy::AssertionStats;
     use crate::tidy::scratch::Scratch;
-    use std::path::Path;
 
     // Goal: suppressions are counted as tokens: plain, inner, inside `cfg_attr`, several in one
     // attribute, and inside a macro body.

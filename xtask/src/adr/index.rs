@@ -1,21 +1,23 @@
-//! The indexes of the policy and the technical ADRs, generated from their files
-//! (ADR-20261128-1856, ADR-20261129-0742) and printed by `cargo xtask adr index`. They are not
+//! The indexes of the policy and the technical ADRs, printed by `cargo xtask adr index`.
+//!
+//! They are generated from the ADR files (ADR-20261128-1856, ADR-20261129-0742) and not
 //! committed (ADR-20261201-1517): a committed index made every two open ADR pull requests
 //! conflict, because each appended a row after the same last one.
 //!
 //! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, the ADRs
 //! that its `- Status: Superseded by` line names, its `- Summary:` line, and, from every other
-//! ADR's `- Amends` line, the ADRs that amend it, of either kind. An ADR on `main` is in force,
-//! so no other status is shown (ADR-20261129-1613). The `README.md` of each ADR directory is
-//! written by hand, and the rule `adr-index-doc` fails when it holds a table, so that no copy
-//! of the index is committed to go stale or to conflict.
+//! ADR's `- Amends` line, its key in any case, the ADRs that amend it, of either kind. An ADR
+//! on `main` is in force, so no other status is shown (ADR-20261129-1613). The `README.md` of
+//! each ADR directory is written by hand, and the rule `adr-index-doc` fails when it holds a
+//! table, so that no copy of the index is committed to go stale or to conflict.
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use super::Kind;
 use super::id::{AdrId, Reference};
+use crate::tidy;
 use crate::tidy::Violation;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// The command that prints the indexes.
 pub const PRINT_COMMAND: &str = "cargo xtask adr index";
@@ -39,13 +41,13 @@ pub struct Entry {
     /// The text of the `- Status:` line, or empty. The only status is `Superseded by ADR-<id>`
     /// (ADR-20261129-1613).
     pub status: String,
-    /// Every status line of the file, wherever it stands and whatever its case: each line that
-    /// starts with `- status:` in any case, with its number. The rule `adr-in-force` judges
-    /// them all, so that a second status line, or one below the header, is seen too.
+    /// Every status line of the file, wherever it stands and whatever its form
+    /// ([`status_value`]), with its number. The rule `adr-in-force` judges them all, so that a
+    /// second status line, one below the header, or one in another form, is seen too.
     pub status_lines: Vec<(u32, String)>,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
-    /// The ADRs that the `- Amends` lines name.
+    /// The ADRs that the `- Amends` lines name, the key in any case.
     pub amends: Vec<AdrId>,
 }
 
@@ -63,8 +65,8 @@ impl Entry {
         if kind == self.kind {
             return self.file.clone();
         }
-        let directory = Path::new(self.kind.directory()).file_name().map(|name| name.display());
-        let directory = directory.expect("an ADR directory has a name").to_string();
+        let name = Path::new(self.kind.directory()).file_name().map(|name| name.display());
+        let directory = name.expect("an ADR directory has a name").to_string();
         assert!(!directory.is_empty(), "the link names the other directory");
         format!("../{directory}/{}", self.file)
     }
@@ -78,10 +80,10 @@ impl Entry {
 /// When a directory or a file in one cannot be read.
 pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    for path in crate::tidy::adr_directory_entries(root)? {
+    for path in tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-        let kind = path.parent().and_then(Kind::of_directory);
-        let kind = kind.expect("the ADR directories are the kinds' directories");
+        let parent_kind = path.parent().and_then(Kind::of_directory);
+        let kind = parent_kind.expect("the ADR directories are the kinds' directories");
         if let Some(id) = AdrId::of_file_name(&name) {
             entries.push(entry_of(id, kind, &name, &fs::read_to_string(root.join(&path))?));
         }
@@ -101,7 +103,7 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         |key: &str| items.iter().find_map(|candidate| candidate.strip_prefix(key)).map(str::trim);
     let amends: Vec<AdrId> = items
         .iter()
-        .filter(|item| item.starts_with("Amends"))
+        .filter(|item| is_amends(item))
         .flat_map(|item| references(&outside_parentheses(item)))
         .filter_map(|reference| match reference {
             Reference::Id(amended) => Some(amended),
@@ -120,22 +122,61 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
     }
 }
 
-/// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
+/// Whether the header item `item` has the key `Amends` in any case: `- amends:` amends as
+/// surely as `- Amends:` does, so `adr-kind` and the index read both (#136).
+fn is_amends(item: &str) -> bool {
+    const KEY: &str = "amends";
+    item.get(..KEY.len()).is_some_and(|start| start.eq_ignore_ascii_case(KEY))
+}
+
+/// Every status line of `text`, in any form ([`status_value`]), with its 1-based number.
 #[must_use]
 pub fn status_lines(text: &str) -> Vec<(u32, String)> {
-    const PREFIX: &str = "- status:";
-    let is_status = |line: &str| {
-        line.get(..PREFIX.len()).is_some_and(|start| start.eq_ignore_ascii_case(PREFIX))
-    };
     let found: Vec<(u32, String)> = text
         .lines()
         .zip(1_u32..)
-        .filter(|(line, _)| is_status(line))
+        .filter(|(line, _)| status_value(line).is_some())
         .map(|(line, number)| (number, line.to_owned()))
         .collect();
     assert!(found.is_sorted(), "the lines are in file order");
     found
 }
+
+/// The value of `line` if it is a status line in any form, or `None`.
+///
+/// A status line is a list item, its bullet `-`, `*` or `+` at any indentation, nested in up to
+/// [`MAX_BULLETS`] bullets (`- - Status:`), whose key is `status` in any case, with or without
+/// emphasis (`**`, `__`, `*`, `_`) and spacing around it, followed by a colon. So `- **Status:**
+/// Accepted`, `* Status: Accepted`, `- **Status **: Accepted` and `  - Status : Accepted` all have
+/// the value `Accepted`, and `adr-in-force` and `adr-status` see every one of them.
+#[must_use]
+pub fn status_value(line: &str) -> Option<&str> {
+    const KEY: &str = "status";
+    fn status_value_trim(text: &str) -> &str {
+        text.trim_start().trim_start_matches(['*', '_']).trim_start()
+    }
+    let mut item = line;
+    let mut bullets: u32 = 0;
+    for _ in 0..MAX_BULLETS {
+        let Some(after) = item.trim_start().strip_prefix(['-', '*', '+']) else { break };
+        if !after.starts_with(char::is_whitespace) {
+            break;
+        }
+        (item, bullets) = (after, bullets + 1);
+    }
+    if bullets == 0 {
+        return None;
+    }
+    let key = status_value_trim(item);
+    let after_key = key.get(..KEY.len()).filter(|start| start.eq_ignore_ascii_case(KEY));
+    let rest = after_key.and_then(|_| key.get(KEY.len()..))?;
+    let value = status_value_trim(rest).strip_prefix(':')?;
+    Some(value.trim().trim_matches(['*', '_']).trim())
+}
+
+/// The most bullets that [`status_value`] strips before the key: a status line nests in a list
+/// a few levels deep at most, and the loop that strips them is bounded.
+pub const MAX_BULLETS: u32 = 4;
 
 /// The items of an ADR's header: each top-level `- ` line between the title and the first
 /// `## ` heading, without the dash, joined with its indented continuation lines.
@@ -210,6 +251,7 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
     lines.join("\n") + "\n"
 }
 
+/// The lines above the table of the index of `kind`: its title and where it comes from.
 fn header(kind: Kind) -> Vec<String> {
     let title = match kind {
         Kind::Policy => "# Architecture decision records: policy",
@@ -227,9 +269,10 @@ fn header(kind: Kind) -> Vec<String> {
     ]
 }
 
+/// One Markdown table row of `cells`, with each `|` in a cell escaped.
 fn row(cells: &[&str]) -> String {
-    let cells: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
-    format!("| {} |", cells.join(" | "))
+    let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", escaped.join(" | "))
 }
 
 /// The kinds whose directory exists below `root`, and so have an index. The policy directory
@@ -281,11 +324,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 /// True for a line of a Markdown table: one that starts with a pipe, indented or not, or a
 /// delimiter row, which a table without outer pipes has too, such as `--- | :---`.
 fn is_table_line(line: &str) -> bool {
-    let line = line.trim();
-    let is_delimiter = line.contains('|')
-        && line.contains('-')
-        && line.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
-    line.starts_with('|') || is_delimiter
+    let trimmed = line.trim();
+    let is_delimiter = trimmed.contains('|')
+        && trimmed.contains('-')
+        && trimmed.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
+    trimmed.starts_with('|') || is_delimiter
 }
 
 /// The rule `adr-summary`: every ADR has a `- Summary:` line, which is its row's last column.
@@ -309,9 +352,12 @@ pub fn check_summaries(entries: &[Entry]) -> Vec<Violation> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{Entry, entry_of, header_items, references, render};
     use crate::adr::Kind;
     use crate::adr::id::{AdrId, Reference};
+    use crate::tidy::scratch::Scratch;
 
     const TEXT: &str = "<!-- a comment -->\n# ADR-0007: A title\n\n- Status: Accepted\n\
                         - Date: 2026-11-24\n- Amends, once accepted: ADR-0003 (point 2 of \
@@ -349,20 +395,56 @@ mod tests {
         assert_eq!(bare.summary, None);
     }
 
-    // Goal: every status line counts, in the header or below it and in any case, with its line
-    // number; an indented one, or one that only mentions a status, does not.
+    // Goal: every status line counts, in the header or below it, in any case and any form,
+    // with its line number; one that only mentions a status, or is no list item, does not.
     #[test]
     fn status_lines_are_found_anywhere() {
         let text = "# ADR-0001: T\n\n- Status: Superseded by ADR-0002\n- STATUS: Accepted\n\n\
-                    ## Context\n\n- status: proposed\n  - Status: quoted\n- A status: no\n";
+                    ## Context\n\n- status: proposed\n  - Status: quoted\n- A status: no\n\
+                    Status: prose\n-Status: no space\n- Statuses: no\n";
         let found = super::status_lines(text);
         let expected = [
             (3, "- Status: Superseded by ADR-0002"),
             (4, "- STATUS: Accepted"),
             (8, "- status: proposed"),
+            (9, "  - Status: quoted"),
         ];
         assert_eq!(found, expected.map(|(number, line)| (number, line.to_owned())));
         assert_eq!(super::status_lines("- Stat"), Vec::new(), "a short line is no status");
+    }
+
+    // Goal: a status line in any form (bullet, nesting, case, emphasis, spacing) has its
+    // value, without the emphasis and spacing around it; a line that is no status line has
+    // none.
+    #[test]
+    fn status_values_are_read_in_any_form() {
+        let forms = [
+            "- Status: Accepted",
+            "- **Status:** Accepted",
+            "- **Status**: Accepted",
+            "- __status__: Accepted",
+            "* Status: Accepted",
+            "+ Status: Accepted",
+            "  - Status: Accepted",
+            "-  Status : Accepted",
+            "- Status: **Accepted**",
+            "- **Status **: Accepted",
+            "- Status **: Accepted",
+            "- ** Status:** Accepted",
+            "- - Status: Accepted",
+            "- * Status: Accepted",
+            "* - Status: Accepted",
+            "  + - * - Status: Accepted",
+        ];
+        for form in forms {
+            assert_eq!(super::status_value(form), Some("Accepted"), "{form}");
+        }
+        let others = ["Status: Accepted", "-Status: Accepted", "- Statuses: A", "- Status A", ""];
+        let lists = ["- * * *", "- - - - - Status: too deep"];
+        for other in others.into_iter().chain(lists) {
+            assert_eq!(super::status_value(other), None, "{other}");
+        }
+        assert_eq!(super::status_value("- Status:"), Some(""), "an empty status is one too");
     }
 
     // Goal: references are read after each prefix, and placeholders are skipped.
@@ -370,9 +452,9 @@ mod tests {
     fn references_are_found_in_text() {
         // Built at run time, so that this file cites no malformed ID itself.
         let found = references(&format!("ADR-0001, ADR-NNNN and ADR-{} (ADR-0002)", "123"));
-        let expected = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
+        let first = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
         let expected: Vec<Reference> =
-            expected.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
+            first.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
         assert_eq!(found, expected);
         assert_eq!(references("no reference"), Vec::new());
     }
@@ -432,7 +514,7 @@ mod tests {
     // read is an error.
     #[test]
     fn a_committed_index_is_reported() {
-        let scratch = crate::tidy::scratch::Scratch::new("adr-index-doc");
+        let scratch = Scratch::new("adr-index-doc");
         assert_eq!(super::check(scratch.root()).unwrap(), Vec::new(), "no README.md at all");
         scratch.write("docs/design/README.md", "# Policy\n\nProse about ADR-0001 | and a pipe.\n");
         assert_eq!(super::check(scratch.root()).unwrap(), Vec::new(), "prose is no table");
@@ -449,8 +531,8 @@ mod tests {
         let lines: Vec<u32> =
             super::check(scratch.root()).unwrap().iter().map(|violation| violation.line).collect();
         assert_eq!(lines, [4, 3], "a table without outer pipes, by its delimiter row");
-        std::fs::remove_file(scratch.root().join("docs/design/README.md")).unwrap();
-        std::fs::create_dir(scratch.root().join("docs/design/README.md")).unwrap();
+        fs::remove_file(scratch.root().join("docs/design/README.md")).unwrap();
+        fs::create_dir(scratch.root().join("docs/design/README.md")).unwrap();
         assert!(super::check(scratch.root()).is_err(), "an unreadable README.md is an error");
     }
 }

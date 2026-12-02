@@ -6,11 +6,11 @@
 //!
 //! - `rust`, a complete example: it becomes a module of a scratch crate under the root's lint
 //!   tables, its `edition` and `rust-version`, `clippy.toml` and `rustfmt.toml`. It must be
-//!   formatted, compile with no diagnostic from clippy, and pass tidy's source rules as a file of
-//!   a nami crate;
-//! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from
-//!   a source file under `crates/` that a chain of `mod` from its crate's root reaches, which
-//!   must equal consecutive lines of that file. The file is compiled and tidied in the tree.
+//!   formatted, by the pinned nightly's rustfmt as the code is, compile with no diagnostic from
+//!   clippy, and pass tidy's source rules as a file of a nami crate;
+//! - `rust excerpt=<path>`: a copy of at least three lines of code, not counting comments, from a
+//!   source file under `crates/` that a chain of `mod` from its crate's root reaches, which must
+//!   equal consecutive lines of that file. The file is compiled and tidied in the tree.
 //!
 //! A planted canary module proves that the output of both tools is read: clippy must report
 //! `missing_docs` in it, and rustfmt that it is not formatted. Tests on planted blocks prove
@@ -40,9 +40,11 @@
 //! rules for `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint
 //! lints (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
 
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::{fs, panic, process};
+
+use xtask::fmt::{pinned_nightly, toolchain_argument};
 use xtask::json::{self, Value};
 use xtask::tidy::{self, AssertionStats};
 
@@ -263,8 +265,8 @@ fn excerpts_must_equal_their_source() {
     let root = xtask::workspace_root();
     let source = read(&root.join("crates/kernels/src/update.rs"));
     let lines: Vec<&str> = source.lines().collect();
-    let function = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
-    let function = function.expect("update.rs defines update_pencil");
+    let found = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
+    let function = found.expect("update.rs defines update_pencil");
     let copied =
         lines.iter().skip(function).take(3).fold(String::new(), |text, line| text + line + "\n");
     let mut block = block_with_info("rust excerpt=crates/kernels/src/update.rs");
@@ -292,7 +294,7 @@ fn excerpts_must_equal_their_source() {
         "README.md",
     ] {
         let problem = excerpt_problem(&root, &block, unchecked);
-        let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
+        let says = problem.is_some_and(|report| report.contains("that the gate checks"));
         assert!(says, "{unchecked} is not a file that the gate checks");
     }
 }
@@ -314,9 +316,8 @@ fn tidy_problems_name_the_style_guide_line() {
     ];
     block.text = counting.map(|line| format!("{line}\n")).concat();
     let problems = tidy_problems(&[&block]);
-    let usize_problem = problems.iter().find(|problem| problem.contains("error[usize]"));
-    let usize_problem =
-        usize_problem.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
+    let found = problems.iter().find(|problem| problem.contains("error[usize]"));
+    let usize_problem = found.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
     assert!(usize_problem.starts_with("docs/TIGER_STYLE.md:9: error[usize]: "), "{usize_problem}");
     let density = "docs/TIGER_STYLE.md:7: this example holds 0 assertions in 1 non-trivial";
     assert!(problems.iter().any(|problem| problem.starts_with(density)), "{problems:?}");
@@ -430,7 +431,7 @@ fn hidden_code_is_rejected() {
         ("<CODE>fn a() {}</CODE>\n", 1, "raw HTML"),
     ];
     for (text, line, phrase) in hidden {
-        let payload = std::panic::catch_unwind(|| blocks(text)).expect_err(text);
+        let payload = panic::catch_unwind(|| blocks(text)).expect_err(text);
         let message = payload.downcast_ref::<String>().map_or("", String::as_str);
         let place = format!("docs/TIGER_STYLE.md:{line}: ");
         assert!(message.starts_with(&place), "{text}: {message}");
@@ -463,8 +464,7 @@ fn list_and_quote_prose_is_read() {
 
 /// A tree of two crates whose modules are reached, gated, renamed by `#[path]` or orphaned.
 fn planted_module_tree(root: &Path) -> Scratch {
-    let tree =
-        Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
+    let tree = Scratch(root.join("target").join(format!("style-guide-modules-{}", process::id())));
     let files = [
         (
             "crates/a/src/lib.rs",
@@ -568,7 +568,7 @@ fn excerpt_files_must_be_compiled() {
         Block { text: "fn a() {}\nfn b() {}\nfn c() {}\n".to_owned(), ..block_with_info("rust") };
     let problem = excerpt_problem(&tree.0, &orphan, "crates/a/src/orphan.rs");
     let says = "docs/TIGER_STYLE.md:7: no `mod` from its crate's root reaches the excerpt's file";
-    assert!(problem.is_some_and(|problem| problem.starts_with(says)), "the orphan's report");
+    assert!(problem.is_some_and(|report| report.starts_with(says)), "the orphan's report");
 }
 
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
@@ -773,7 +773,7 @@ fn check_list_marker(trimmed: &str, indent: usize, lists: &Lists, code_advice: &
     let number =
         trimmed.get(..marker.saturating_sub(1)).and_then(|digits| digits.parse::<u32>().ok());
     let continues = lists.items.iter().any(|item| item.ordered && item.marker == indent);
-    let is_late_number = number.is_some_and(|number| number != 1) && !continues;
+    let is_late_number = number.is_some_and(|value| value != 1) && !continues;
     assert!(
         !is_late_number,
         "{code_advice}: straight after text, a numbered item other than 1 starts no list in \
@@ -934,8 +934,8 @@ fn doc_holds_code(literal: &str) -> bool {
     let text = literal.replace("\\n", "\n");
     let fenced = text.contains(FENCE) || text.contains(TILDE_FENCE);
     let indented = text.lines().any(|line| {
-        let line = line.trim_start_matches(['"', 'r', '#']);
-        line.starts_with("    ") && !line.trim().is_empty()
+        let unquoted = line.trim_start_matches(['"', 'r', '#']);
+        unquoted.starts_with("    ") && !unquoted.trim().is_empty()
     });
     fenced || indented
 }
@@ -1135,10 +1135,10 @@ fn tidy_problems(examples: &[&Block]) -> Vec<String> {
 
 /// Formats and lints the examples in a scratch crate, and returns what fails.
 fn compiler_problems(root: &Path, examples: &[&Block], label: &str) -> Vec<String> {
-    let name = format!("style-guide-{label}-{}", std::process::id());
+    let name = format!("style-guide-{label}-{}", process::id());
     let scratch = Scratch(root.join("target").join(name));
     write_crate(root, &scratch.0, examples);
-    let mut problems = format_problems(&scratch.0, examples);
+    let mut problems = format_problems(root, &scratch.0, examples);
     problems.extend(clippy_problems(&scratch.0, examples));
     let names_a_place = |problem: &String| {
         problem.starts_with(STYLE_GUIDE) || problem.starts_with("the scratch crate's ")
@@ -1150,17 +1150,21 @@ fn compiler_problems(root: &Path, examples: &[&Block], label: &str) -> Vec<Strin
 /// Where the line `line` of the scratch crate's file `file` comes from: a line of the style
 /// guide for an example, or the file itself for what the harness wrote.
 fn place(examples: &[&Block], file: &str, line: u32) -> String {
-    let block = examples.iter().find(|block| file == format!("src/{}.rs", module_name(block.line)));
-    block.map_or_else(
+    let found = examples.iter().find(|block| file == format!("src/{}.rs", module_name(block.line)));
+    found.map_or_else(
         || format!("the scratch crate's {file}:{line}"),
         |block| format!("{STYLE_GUIDE}:{}", block.line + line),
     )
 }
 
-/// What `cargo fmt --check` would change in the examples. The canary is unformatted and must be
-/// reported, so that a change in rustfmt's output cannot pass every example silently.
-fn format_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
-    let format = cargo(directory, &["fmt", "--check"]);
+/// What `cargo fmt --check` would change in the examples, with the rustfmt of the nightly that
+/// the checkout at `root` pins, as `just fmt-check` formats the code (ADR-0033). The canary is
+/// unformatted and must be reported, so that a change in rustfmt's output cannot pass every
+/// example silently.
+fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<String> {
+    let nightly = pinned_nightly(root).expect("the checkout pins a nightly");
+    let toolchain = toolchain_argument(&nightly);
+    let format = cargo(directory, &[toolchain.as_str(), "fmt", "--check"]);
     let stdout = String::from_utf8(format.stdout).expect("rustfmt writes UTF-8");
     let prefix = format!("Diff in {}/", directory.display());
     let mut canary_fired = false;
@@ -1168,8 +1172,8 @@ fn format_problems(directory: &Path, examples: &[&Block]) -> Vec<String> {
     for chunk in stdout.split(prefix.as_str()).skip(1) {
         let (heading, hunk) = chunk.split_once('\n').unwrap_or((chunk, ""));
         let parsed = heading.strip_suffix(':').and_then(|rest| rest.rsplit_once(':'));
-        let (file, line) = parsed.unwrap_or_else(|| panic!("rustfmt's heading `{heading}`"));
-        let line = line.parse().unwrap_or_else(|_| panic!("rustfmt's line number `{line}`"));
+        let (file, digits) = parsed.unwrap_or_else(|| panic!("rustfmt's heading `{heading}`"));
+        let line = digits.parse().unwrap_or_else(|_| panic!("rustfmt's line number `{digits}`"));
         if file == format!("src/{CANARY}.rs") {
             canary_fired = true;
         } else {

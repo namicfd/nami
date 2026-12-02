@@ -13,11 +13,14 @@
 //! dylint lints' names. Everything else it builds from numbers. The fixer reads the log
 //! through the link.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use super::forge::Job;
 use crate::issue::canonical_number;
 use crate::issue::trust::BOT_LOGIN;
-use std::collections::BTreeSet;
-use std::path::Path;
+use crate::task::claims;
+use crate::tidy::{lints, registry};
 
 /// The prefix of the branches that the merge queue tests.
 pub const QUEUE_PREFIX: &str = "gh-readonly-queue/";
@@ -25,10 +28,11 @@ pub const QUEUE_PREFIX: &str = "gh-readonly-queue/";
 /// The workflow whose job and step names an issue may quote, relative to the root.
 pub const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
 
-/// The workflow of the required `ratchet` check (ADR-0022), whose merge-queue failures are
-/// filed too: a rule PR whose carried mutation evidence
-/// no longer matches, because another rule PR changed the same files first, is fixed by a
-/// rebase, like any other queue failure.
+/// The workflow of the required `ratchet` check (ADR-0022).
+///
+/// Its merge-queue failures are filed too: a rule PR whose carried mutation evidence no longer
+/// matches, because another rule PR changed the same files first, is fixed by a rebase, like
+/// any other queue failure.
 pub const GUARDRAILS_WORKFLOW: &str = ".github/workflows/guardrails.yml";
 
 /// The workflows whose failed merge-queue runs are filed, and whose job and step names an issue
@@ -56,7 +60,8 @@ pub struct Vocabulary {
     pub names: BTreeSet<String>,
     /// Tidy's rule IDs.
     pub rules: BTreeSet<String>,
-    /// The dylint lints' names.
+    /// The names of the dylint lints that `root`'s `lints/` declares, which is main's in CI
+    /// (see [`Vocabulary::load`]).
     pub lints: BTreeSet<String>,
 }
 
@@ -73,7 +78,7 @@ impl Vocabulary {
         let mut workflows = Vec::new();
         for path in QUEUE_WORKFLOWS {
             let object = format!("{reference}:{path}");
-            let workflow = crate::task::claims::git(root, &["show", &object], &[], None)
+            let workflow = claims::git(root, &["show", &object], &[], None)
                 .map_err(|error| format!("cannot read {path} on {reference}: {error}"))?;
             workflows.push(workflow);
         }
@@ -87,11 +92,11 @@ impl Vocabulary {
     ///
     /// When the lint sources cannot be read.
     pub fn from_workflow(workflow: &str, root: &Path) -> Result<Self, String> {
-        let lints = crate::tidy::lints::declared(root)
+        let lints = lints::declared(root)
             .map_err(|error| format!("cannot read the dylint lints: {error}"))?;
         let vocabulary = Self {
             names: workflow_names(workflow),
-            rules: crate::tidy::registry::rule_ids().map(str::to_owned).collect(),
+            rules: registry::rule_ids().map(str::to_owned).collect(),
             lints: lints.into_iter().map(|lint| lint.name).collect(),
         };
         assert!(!vocabulary.rules.is_empty(), "tidy has rules");
@@ -99,17 +104,19 @@ impl Vocabulary {
     }
 }
 
-/// The values of the `name:` keys in a workflow file that are plain names: the workflow's,
-/// the jobs' and the steps'. A name with a character outside letters, digits, blanks and
-/// `()-_.,:/` is left out, so that a quoted name cannot end a Markdown code span.
+/// The values of the `name:` keys in a workflow file that are plain names.
+///
+/// They are the names of the workflow, the jobs and the steps. A name with a character outside
+/// letters, digits, blanks and `()-_.,:/` is left out, so that a quoted name cannot end a
+/// Markdown code span.
 #[must_use]
 pub fn workflow_names(workflow: &str) -> BTreeSet<String> {
     workflow
         .lines()
         .filter_map(|line| {
-            let line = line.trim_start();
-            let line = line.strip_prefix("- ").unwrap_or(line);
-            line.strip_prefix("name:")
+            let indented = line.trim_start();
+            let item = indented.strip_prefix("- ").unwrap_or(indented);
+            item.strip_prefix("name:")
         })
         .map(|value| value.trim().trim_matches(['"', '\'']).to_owned())
         .filter(|name| is_plain_name(name))
@@ -174,7 +181,7 @@ pub fn codes_in_log(log: &str, vocabulary: &Vocabulary) -> Codes {
 /// True if `word` occurs in `text` with no identifier character on either side.
 fn contains_word(text: &str, word: &str) -> bool {
     let is_identifier = |character: Option<char>| {
-        character.is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
+        character.is_some_and(|found| found.is_ascii_alphanumeric() || found == '_')
     };
     text.match_indices(word).any(|(start, _)| {
         let before = text.get(..start).and_then(|head| head.chars().next_back());
@@ -183,7 +190,7 @@ fn contains_word(text: &str, word: &str) -> bool {
     })
 }
 
-/// A failed job, as the issue reports it.
+/// A job of the run that failed or timed out, and what of its log the issue may quote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailedJob {
     /// The job, whose names are quoted only if [`Vocabulary`] has them.
@@ -205,7 +212,8 @@ pub struct Failure {
     pub repository: String,
     /// The run's ID.
     pub run: u64,
-    /// The jobs that failed.
+    /// The jobs that failed or timed out, one line of the issue each; empty if the run reports
+    /// none.
     pub jobs: Vec<FailedJob>,
     /// Open issues about earlier failed runs of the same PR, whose fix may already be on it.
     pub earlier: BTreeSet<u32>,
@@ -222,9 +230,9 @@ pub fn title(pull: u32, run: u64) -> String {
 #[must_use]
 pub fn entry_of_title(title: &str) -> Option<(u32, u64)> {
     let (number, rest) = title.strip_prefix(TITLE_PREFIX)?.split_once(TITLE_MIDDLE)?;
-    let run = rest.strip_suffix(')')?;
-    let is_canonical = !run.starts_with('0') && run.bytes().all(|byte| byte.is_ascii_digit());
-    let run = run.parse::<u64>().ok().filter(|_| is_canonical)?;
+    let digits = rest.strip_suffix(')')?;
+    let is_canonical = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let run = digits.parse::<u64>().ok().filter(|_| is_canonical)?;
     Some((canonical_number(number)?, run))
 }
 
@@ -363,13 +371,15 @@ fn proposed_fix(pull: u32, by_bot: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+
     use super::{
         Codes, FailedJob, Failure, QueueEntry, Vocabulary, codes_in_log, finding, pull_of_message,
         queue_entry, title, workflow_names,
     };
     use crate::issue::Draft;
     use crate::queue::forge::Job;
-    use std::collections::BTreeSet;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -517,7 +527,7 @@ mod tests {
         let root = crate::workspace_root();
         let texts: Vec<String> = super::QUEUE_WORKFLOWS
             .iter()
-            .map(|path| std::fs::read_to_string(root.join(path)).unwrap())
+            .map(|path| fs::read_to_string(root.join(path)).unwrap())
             .collect();
         let vocabulary =
             Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");

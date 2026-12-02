@@ -7,15 +7,19 @@
 //! the macro's level and name then are. Nothing else may bind a declared name, so a
 //! registration names the declaration that was read.
 
-use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
-use crate::tidy::lints::DylintLint;
 use std::collections::BTreeSet;
 use std::path::Path;
+
 use syn::parse::{Parse, ParseStream};
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
-/// The lint library's directory and root module.
+use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
+use crate::tidy::lints::DylintLint;
+
+/// The lint library's directory.
 const SOURCES: &str = "lints/src/";
+/// The lint library's root module, the only file that may declare others.
 const ROOT: &str = "lints/src/lib.rs";
 
 /// The macros that declare a lint, in the form the ratchet reads.
@@ -34,7 +38,8 @@ const LEVELS: [&str; 4] = ["Allow", "Warn", "Deny", "Forbid"];
 /// What the lint library declares and registers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Library {
-    /// Every declaration, sorted.
+    /// Every lint that a top-level `declare_lint!` or `declare_tool_lint!` of a compiled file
+    /// declares, sorted.
     pub declarations: Vec<DylintLint>,
     /// The lower-case names passed to `register_lints(&[..])`.
     pub registered: BTreeSet<String>,
@@ -98,10 +103,10 @@ fn read_library(files: &[(String, syn::File)]) -> Result<Library, String> {
     let mut library = Library::default();
     for (relative, file) in files {
         for item in &file.items {
-            if let syn::Item::Macro(item) = item
-                && is_declaring(&item.mac)
+            if let syn::Item::Macro(invocation) = item
+                && is_declaring(&invocation.mac)
             {
-                library.declarations.push(declaration(relative, item)?);
+                library.declarations.push(declaration(relative, invocation)?);
             }
         }
     }
@@ -168,6 +173,7 @@ fn unconditional_registrations(file: &syn::File) -> usize {
 
 /// Finds a way out of a function, or code the reader cannot see: a `return`, a `?` or a macro.
 struct Exits {
+    /// True once any exit or macro has been seen.
     found: bool,
 }
 
@@ -234,6 +240,7 @@ impl Parse for Declaration {
     }
 }
 
+/// Checks one compiled file against the dialect and collects the lints that it registers.
 struct Reader<'n> {
     /// The declared names, in upper case as written.
     names: &'n BTreeSet<String>,
@@ -241,19 +248,24 @@ struct Reader<'n> {
     root: bool,
     /// Depth of items around the current one; 0 at the top of the file.
     depth: u32,
+    /// The lower-case names that the file passes to `register_lints(&[..])`.
     registered: BTreeSet<String>,
     /// The `register_lints` calls seen.
     calls: usize,
+    /// The first construct found outside the dialect, if any.
     problem: Option<String>,
 }
 
 impl Reader<'_> {
+    /// Records `problem`, unless an earlier one is recorded: the first one is reported.
     fn flag(&mut self, problem: String) {
         if self.problem.is_none() {
             self.problem = Some(problem);
         }
     }
 
+    /// Flags `ident` when it is a declared lint's name: `what` binds it, which only the
+    /// declaration may.
     fn binding(&mut self, ident: &syn::Ident, what: &str) {
         if self.names.contains(&ident.to_string()) {
             self.flag(format!("{what} named `{ident}`, like a declared lint"));
@@ -384,9 +396,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
 }
 
 /// The lower-case names of `register_lints(&[NAME, ..])`'s one argument, if it has that form.
-fn registered_names(
-    arguments: &syn::punctuated::Punctuated<syn::Expr, syn::Token![,]>,
-) -> Option<Vec<String>> {
+fn registered_names(arguments: &Punctuated<syn::Expr, syn::Token![,]>) -> Option<Vec<String>> {
     let [syn::Expr::Reference(reference)] = arguments.iter().collect::<Vec<_>>().as_slice() else {
         return None;
     };
@@ -403,5 +413,5 @@ fn registered_names(
             path.path.get_ident().map(ToString::to_string)
         })
         .collect();
-    names.map(|names| names.iter().map(|name| name.to_lowercase()).collect())
+    names.map(|found| found.iter().map(|name| name.to_lowercase()).collect())
 }

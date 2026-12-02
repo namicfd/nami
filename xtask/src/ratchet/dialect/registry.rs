@@ -12,11 +12,13 @@
 //! changes must be one that check compares ([`COMPARED`]) or one that only documents
 //! ([`DOCUMENTATION`]); any other makes the diff an edit ([`unproven_rows`]).
 
-use super::{is_doc, outside, parse};
-use proc_macro2::TokenStream;
 use std::collections::{BTreeMap, BTreeSet};
+
+use proc_macro2::TokenStream;
 use syn::spanned::Spanned;
 use syn::{Expr, Lit};
+
+use super::{is_doc, outside, parse};
 
 /// The registry, relative to the root.
 const REGISTRY: &str = super::super::source::REGISTRY;
@@ -105,7 +107,8 @@ fn table(constant: &syn::ItemConst, row_type: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The elements of `&[..]`, which carry no attribute.
+/// The rows of the table `table`, which must be written as a plain `&[..]`, with no `mut` and
+/// no attribute.
 fn elements<'a>(expr: &'a Expr, table: &str) -> Result<Vec<&'a Expr>, String> {
     let not_a_slice = || outside(REGISTRY, &format!("`{table}` not written as `&[..]`"));
     let Expr::Reference(reference) = expr else {
@@ -209,14 +212,17 @@ pub fn variant_of(path: &syn::Path) -> Option<(&'static str, String)> {
 
 /// One row of a table: its line, and each field's value as normalised token text.
 struct Row {
+    /// The line the row starts on, 1-based, for the unproven item that names it.
     line: usize,
+    /// Each field's value as normalised token text, by field name.
     fields: BTreeMap<String, String>,
 }
 
-/// Every changed field of a registry row that the rule-set check neither compares
-/// ([`COMPARED`]) nor is documentation only ([`DOCUMENTATION`]), as an unproven item: no
-/// data check proves it, and a table makes no mutant. Rows are matched by table and id; a new
-/// or removed row changes every field it has.
+/// Every changed field of a registry row that no check proves, as an unproven item.
+///
+/// Those are the fields that the rule-set check does not compare ([`COMPARED`]) and that are
+/// not documentation only ([`DOCUMENTATION`]): no data check proves them, and a table makes no
+/// mutant. Rows are matched by table and id; a new or removed row changes every field it has.
 ///
 /// # Errors
 ///
@@ -269,8 +275,10 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
         };
         for row in elements(&constant.expr, table)? {
             let fields = row_fields(text, row, table)?;
-            let id = fields.get("id").and_then(|id| syn::parse_str::<syn::LitStr>(id).ok());
-            let id = id.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
+            let literal =
+                fields.get("id").and_then(|value| syn::parse_str::<syn::LitStr>(value).ok());
+            let id =
+                literal.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
             let line = row.span().start().line;
             let key = ((*table).to_owned(), id.value());
             if rows.insert(key, Row { line, fields }).is_some() {

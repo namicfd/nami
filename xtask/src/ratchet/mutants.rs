@@ -39,12 +39,16 @@
 //! output is kept in `null-<workspace>.stdout` and `.stderr` in the work directory (round 9).
 //! A run that was killed, or that left out a file with mutants, is no verdict.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus};
+use std::time::Duration;
+use std::{fs, thread};
+
 use super::observations::{Observations, Run};
 use super::{Check, Finding, Reason, Step, Tools, Verdict};
+use crate::hook;
 use crate::json::{self, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
 
 /// One cargo workspace whose rule paths are mutated.
 struct Workspace {
@@ -78,13 +82,14 @@ const WORKSPACES: [Workspace; 2] = [
     },
 ];
 
-/// The mode of a null-mutant run, and the name under which it keeps the files it changed.
+/// The mode of a null-mutant run.
 const NULL: &str = "null";
+/// The name under which a null-mutant run keeps the files it changed, one per line.
 const NULL_FILES: &str = "null-files";
 
 /// Seconds the null mutant's test run may take, its build in a fresh target directory
 /// included, before it is killed and gives no verdict.
-pub const NULL_SECONDS_MAX: u64 = 3600;
+pub(crate) const NULL_SECONDS_MAX: u64 = 3600;
 
 /// How often a running null mutant is looked at, in milliseconds.
 const NULL_POLL_MILLISECONDS: u64 = 200;
@@ -98,10 +103,13 @@ const NULL_COMMENT: &str = "// The ratchet's null mutant: a change that alters n
 /// Seconds a test run may take under one mutant before it counts as timed out.
 const TEST_SECONDS_MAX: &str = "300";
 
-/// The names under which an observation keeps cargo-mutants' results.
+/// The name under which an observation keeps how many mutants cargo-mutants listed.
 const LISTED: &str = "listed";
+/// cargo-mutants' outcomes file, which an observation keeps under the same name.
 const OUTCOMES: &str = "outcomes.json";
+/// cargo-mutants' list of missed mutants, which an observation keeps under the same name.
 const MISSED: &str = "missed.txt";
+/// cargo-mutants' list of timed-out mutants, which an observation keeps under the same name.
 const TIMEOUT: &str = "timeout.txt";
 
 /// The number of non-blank lines of `text`.
@@ -126,7 +134,7 @@ fn sources<'a>(head: &Path, rule_paths: &'a [String], workspace: &Workspace) -> 
 /// nothing. What fails is recorded as its phase's failure, naming the workspace, and the runs
 /// gathered are kept: a null mutant that cannot be made keeps the mutation run and its missed
 /// mutants (review of #57, round 14).
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     head: &Path,
     rule_paths: &[String],
@@ -138,13 +146,13 @@ pub fn observe(
         if changed.is_empty() {
             continue;
         }
-        let diff: Result<String, String> = changed
+        let unified: Result<String, String> = changed
             .iter()
             .map(|path| unified_diff(base, head, path, workspace.directory))
             .collect();
-        let ran = diff.and_then(|diff| run_mutants(head, workspace, &diff, tools));
+        let ran = unified.and_then(|diff| run_mutants(head, workspace, &diff, tools));
         let (mutation, mutated) = match super::observing(tools, Step::Mutants, ran) {
-            Ok(ran) => ran,
+            Ok(parts) => parts,
             Err(reason) => {
                 observed.fail(Step::Mutants, format!("{}: {reason}", workspace.name));
                 continue;
@@ -173,7 +181,7 @@ pub fn observe(
 ///
 /// No verdict: the head's file already holds the null mutant's comment, so a test could tell
 /// the null mutant from the head by it (review of #57, round 9).
-pub fn null_mutant(file: &str, text: &str) -> Result<String, String> {
+pub(crate) fn null_mutant(file: &str, text: &str) -> Result<String, String> {
     // `listed_files` gives only plain relative paths; another name here is a caller's bug.
     assert!(
         super::tree::is_plain_relative(Path::new(file)),
@@ -253,7 +261,7 @@ fn run_null(
 ///
 /// Returns what failed if the command or its output files cannot be started or read.
 fn output_within(
-    command: &mut std::process::Command,
+    command: &mut Command,
     log: &Path,
     seconds: u64,
 ) -> Result<(Option<i32>, String, String), String> {
@@ -264,13 +272,13 @@ fn output_within(
         fs::File::create(path).map_err(|error| format!("cannot create {}: {error}", path.display()))
     };
     let _redirected = command.stdout(file(&out)?).stderr(file(&err)?);
-    let mut child = crate::hook::in_own_process_group(command)
+    let mut child = hook::in_own_process_group(command)
         .spawn()
         .map_err(|error| format!("cannot run the null mutant: {error}"))?;
-    let status = wait_within(&mut child, seconds)?;
+    let waited = wait_within(&mut child, seconds)?;
     let read = |path: &Path| fs::read_to_string(path).unwrap_or_default();
-    let Some(status) = status else {
-        let killed = match crate::hook::kill_process_group(&mut child) {
+    let Some(status) = waited else {
+        let killed = match hook::kill_process_group(&mut child) {
             Ok(()) => "its process group was killed".to_owned(),
             Err(error) => error,
         };
@@ -293,17 +301,14 @@ fn output_within(
 /// # Errors
 ///
 /// Returns what failed if the child cannot be waited for.
-fn wait_within(
-    child: &mut std::process::Child,
-    seconds: u64,
-) -> Result<Option<std::process::ExitStatus>, String> {
+fn wait_within(child: &mut Child, seconds: u64) -> Result<Option<ExitStatus>, String> {
     for _ in 0..polls_within(seconds) {
         let status =
             child.try_wait().map_err(|error| format!("cannot wait for the tests: {error}"))?;
         if status.is_some() {
             return Ok(status);
         }
-        std::thread::sleep(std::time::Duration::from_millis(NULL_POLL_MILLISECONDS));
+        thread::sleep(Duration::from_millis(NULL_POLL_MILLISECONDS));
     }
     child.try_wait().map_err(|error| format!("cannot wait for the tests: {error}"))
 }
@@ -322,15 +327,15 @@ fn polls_within(seconds: u64) -> u64 {
 ///
 /// No verdict: a line that is not of that form, or whose path is not a plain relative one, so
 /// that no null mutant is written outside the copy or to a file nobody named.
-pub fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
+pub(crate) fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
     let mut files = BTreeSet::new();
     let mut lines: u32 = 0;
     for line in listing.lines().filter(|line| !line.trim().is_empty()) {
         let mut parts = line.splitn(4, ':');
-        let (file, number, column) = (parts.next(), parts.next(), parts.next());
+        let (file_field, number, column) = (parts.next(), parts.next(), parts.next());
         let numbered = [number, column].iter().all(|part| part.is_some_and(is_number));
-        let plain = file.is_some_and(|file| super::tree::is_plain_relative(Path::new(file)));
-        let (Some(file), true, true, Some(_)) = (file, numbered, plain, parts.next()) else {
+        let plain = file_field.is_some_and(|file| super::tree::is_plain_relative(Path::new(file)));
+        let (Some(file), true, true, Some(_)) = (file_field, numbered, plain, parts.next()) else {
             return Err(format!(
                 "cargo-mutants listed `{line}`, which is no `path:line:column: mutant` with a \
                  plain relative path"
@@ -406,12 +411,13 @@ fn judge_null(
 }
 
 /// What the mutation steps judge.
-pub struct Inputs<'a> {
-    /// The base tree.
+pub(crate) struct Inputs<'a> {
+    /// The base tree, the old side of each changed hunk.
     pub base: &'a Path,
-    /// The head tree.
+    /// The head tree, whose changed rule-path sources need mutants.
     pub head: &'a Path,
-    /// The changed rule paths.
+    /// The changed rule paths, relative to the root, from which each workspace's changed sources
+    /// are picked.
     pub rule_paths: &'a [String],
     /// The observations or the carried evidence that hold the runs; `None` when neither could
     /// be judged, which a failed step already says.
@@ -431,7 +437,7 @@ type Starts = BTreeMap<&'static str, BTreeMap<String, Vec<u32>>>;
 /// Judges the recorded runs in two steps, workspace by workspace: [`Step::Mutants`], the
 /// mutation runs, and [`Step::NullRun`], the null-mutant runs. A workspace that cannot be
 /// judged fails its step, and the other workspaces are judged on (review of #57, round 11).
-pub fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
+pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
     let mut starts = Starts::new();
     mutation_step(inputs, &mut starts, verdict);
     null_step(inputs, &starts, verdict);
@@ -523,6 +529,8 @@ fn mutation_run(
              about it (a changed constant or a deleted line makes none); {first}",
             workspace.name
         ));
+    } else {
+        // No mutant and no uncovered change: the workspace has nothing to prove.
     }
 }
 
@@ -586,8 +594,8 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
         if summary != "CaughtMutant" && summary != "MissedMutant" {
             continue;
         }
-        let file = mutant.get("file").and_then(Value::as_str);
-        let line = match mutant
+        let file_field = mutant.get("file").and_then(Value::as_str);
+        let line_field = match mutant
             .get("span")
             .and_then(|span| span.get("start"))
             .and_then(|start| start.get("line"))
@@ -595,7 +603,7 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
             Some(Value::Number(digits)) => digits.parse::<u32>().ok(),
             _ => None,
         };
-        let (Some(file), Some(line)) = (file, line) else {
+        let (Some(file), Some(line)) = (file_field, line_field) else {
             return Err(format!("a mutant in {OUTCOMES} of {} has no file or line", run.subject));
         };
         let path =
@@ -722,8 +730,8 @@ fn is_rust_source(path: &str) -> bool {
 /// The diff of one file between base and head, with paths relative to the workspace in
 /// `directory`, as cargo-mutants reads them. Empty if the file did not change.
 fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result<String, String> {
-    let old = base.join(path);
-    let old = if old.is_file() { old } else { Path::new("/dev/null").to_path_buf() };
+    let base_file = base.join(path);
+    let old = if base_file.is_file() { base_file } else { Path::new("/dev/null").to_path_buf() };
     let mut command = super::command("git", head);
     let _command = command
         .args(["diff", "--no-index", "--no-color", "--no-ext-diff", "--unified=3", "--"])
@@ -748,7 +756,7 @@ fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result
 /// Replaces the headers that `git diff --no-index` writes, which name the two trees, with the
 /// headers of an ordinary diff of `relative`.
 #[must_use]
-pub fn with_headers(diff: &str, relative: &str, is_new: bool) -> String {
+pub(crate) fn with_headers(diff: &str, relative: &str, is_new: bool) -> String {
     let Some(first_hunk) = diff.find("\n@@").map(|index| index + 1) else {
         return String::new();
     };
@@ -798,12 +806,12 @@ fn run_mutants(
     };
     let listing = mutants(true)?;
     let listing_text = String::from_utf8_lossy(&listing.stdout).into_owned();
-    let listed = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
+    let listed_count = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
     // A listing that cannot be read leaves the mutation run to be made and kept; only the
     // null mutant needs the files.
     let mutated =
         if listing.status.success() { listed_files(&listing_text) } else { Ok(BTreeSet::new()) };
-    let listed = if listing.status.success() { Some(listed.to_string()) } else { None };
+    let listed = if listing.status.success() { Some(listed_count.to_string()) } else { None };
     let output = if listed.as_deref() == Some("0") { listing } else { mutants(false)? };
     let read =
         |name: &str| fs::read_to_string(output_directory.join("mutants.out").join(name)).ok();
@@ -827,16 +835,16 @@ fn run_mutants(
 
 /// One finding per line of cargo-mutants' `missed.txt`: `path:line:column: what`.
 #[must_use]
-pub fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
+pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
     let findings: Vec<Finding> = missed
         .lines()
         .filter(|line| !line.trim().is_empty())
         .map(|line| {
-            let (place, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
+            let (location, mutation) = line.split_once(": ").unwrap_or((line, "a mutation"));
             let place = if directory.is_empty() {
-                place.to_owned()
+                location.to_owned()
             } else {
-                format!("{directory}/{place}")
+                format!("{directory}/{location}")
             };
             let message = format!(
                 "the mutant `{mutation}` survives the head's tests; add a case that tells the \
@@ -854,10 +862,17 @@ pub fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LISTED, MISSED, OUTCOMES, TIMEOUT, missed_findings, read_run, with_headers};
-    use super::{NULL, NULL_COMMENT, NULL_FILES, WORKSPACES, judge_null, listed_files};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::process::Command;
+    use std::time::Duration;
+    use std::{fs, thread};
+
+    use super::{
+        LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES, judge_null,
+        listed_files, missed_findings, read_run, with_headers,
+    };
     use crate::ratchet::observations::{Observations, Run};
-    use std::collections::BTreeMap;
+    use crate::tidy::scratch::Scratch;
 
     // Goal: the null mutant shifts every line by one and appends a comment, and keeps the text
     // in between; a head file that already holds the comment is no verdict. The files of a
@@ -873,7 +888,7 @@ mod tests {
         let listing = "src/a.rs:1:1: replace a\n\nsrc/a.rs:3:1: delete !\nsrc/b.rs:2:5: x: y\n";
         let files = listed_files(listing).unwrap();
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
-        assert_eq!(listed_files("\n"), Ok(std::collections::BTreeSet::new()));
+        assert_eq!(listed_files("\n"), Ok(BTreeSet::new()));
         let malformed = [":3:1: y", "src/a.rs:3: y", "src/a.rs:x:1: y", "src/a.rs:3:1", "a b"];
         let escaping = ["../a.rs:1:1: y", "/a.rs:1:1: y", "src/../a.rs:1:1: y", "src/a.rs::1: y"];
         for line in malformed.iter().chain(&escaping) {
@@ -888,28 +903,28 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_null_run_has_a_time_limit() {
-        let work = crate::tidy::scratch::Scratch::new("ratchet-null-time");
+        let work = Scratch::new("ratchet-null-time");
         let log = work.root().join("null-lints");
-        let mut quick = std::process::Command::new("sh");
+        let mut quick = Command::new("sh");
         let _quick = quick.args(["-c", "echo out; echo err >&2; exit 3"]);
         let (exit, stdout, stderr) = super::output_within(&mut quick, &log, 5).unwrap();
         assert_eq!((exit, stdout.as_str(), stderr.as_str()), (Some(3), "out\n", "err\n"));
-        let kept = std::fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
+        let kept = fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
         assert_eq!(kept, "err\n", "the output is kept per workspace");
         let pid_file = work.root().join("grandchild.pid");
         let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
-        let mut slow = std::process::Command::new("sh");
+        let mut slow = Command::new("sh");
         let _slow = slow.args(["-c", &script]);
         let (killed, _, why) = super::output_within(&mut slow, &log, 1).unwrap();
         assert_eq!(killed, None);
         assert!(why.contains("did not finish within 1 s; its process group was killed"), "{why}");
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = fs::read_to_string(&pid_file).unwrap();
         let alive = || {
-            let probe = std::process::Command::new("kill").args(["-0", pid.trim()]).output();
+            let probe = Command::new("kill").args(["-0", pid.trim()]).output();
             probe.unwrap().status.success()
         };
         let gone = (0..50).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            thread::sleep(Duration::from_millis(100));
             !alive()
         });
         assert!(gone, "the grandchild {} was killed with its group", pid.trim());

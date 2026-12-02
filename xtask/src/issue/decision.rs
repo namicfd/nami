@@ -15,12 +15,16 @@
 //! only looks like a record never counts. Whether the decider is a code owner, and whether the
 //! record comes right before the removal, is decided in [`super::trust`].
 
+use std::ops::Range;
+
 /// The first line of every decision record. An HTML comment, so GitHub does not show it.
 pub const MARKER: &str = "<!-- nami:decision -->";
 
-/// The prefixes of the record's lines after the marker, in order.
+/// The prefix of the record's second line, which holds the decision.
 const DECISION: &str = "Decision: ";
+/// The prefix of the record's third line, which names the decider and the date.
 const DECIDED_BY: &str = "Decided by: @";
+/// The prefix of the record's last line, which says where it was decided.
 const SOURCE: &str = "Source: ";
 
 /// Longest GitHub login.
@@ -48,13 +52,13 @@ impl Record {
     /// body.
     pub fn parse(body: &str) -> Result<Self, String> {
         let lines: Vec<&str> = body.lines().collect();
-        let [marker, decision, decided_by, source] = lines[..] else {
+        let [marker, decision_line, decided_by, source_line] = lines[..] else {
             return Err(format!("it has {} lines, not the four of a record", lines.len()));
         };
         if marker != MARKER {
             return Err(format!("its first line is not `{MARKER}`"));
         }
-        let decision = text_after(decision, DECISION)?;
+        let decision = text_after(decision_line, DECISION)?;
         let (decider, date) = decided_by
             .strip_prefix(DECIDED_BY)
             .and_then(|rest| rest.split_once(", "))
@@ -65,7 +69,7 @@ impl Record {
         if !is_date(date) {
             return Err("its date is not a day in the form YYYY-MM-DD".to_owned());
         }
-        let source = text_after(source, SOURCE)?;
+        let source = text_after(source_line, SOURCE)?;
         let record = Self {
             decision: decision.to_owned(),
             decider: decider.to_owned(),
@@ -120,7 +124,7 @@ pub fn is_date(text: &str) -> bool {
     if !is_shaped {
         return false;
     }
-    let number = |range: std::ops::Range<usize>| text.get(range).and_then(|t| t.parse().ok());
+    let number = |range: Range<usize>| text.get(range).and_then(|t| t.parse().ok());
     let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
         return false;
     };

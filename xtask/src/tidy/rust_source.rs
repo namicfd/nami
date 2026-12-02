@@ -8,14 +8,16 @@
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 
-use super::registry::{self, MACRO_BANS, PATH_BANS};
-use super::tokens;
-use super::{Scope, Violation, assertions};
-use proc_macro2::{Ident, Span, TokenTree};
 use std::path::Path;
+use std::{cmp, mem};
+
+use proc_macro2::{Ident, Span, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
+
+use super::registry::{self, MACRO_BANS, PATH_BANS};
+use super::{Scope, Violation, assertions, tokens};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
 const FUNCTION_LINES_MAX: u32 = 70;
@@ -47,12 +49,13 @@ const USE_TREES_MAX: u32 = 100_000;
 const TESTS_DIRECTORY: &str = "tests";
 
 /// The result of checking one file.
-pub struct Report {
+pub(crate) struct Report {
+    /// The violations of the syntax rules, or one `parse` violation if the file does not parse.
     pub violations: Vec<Violation>,
 }
 
 /// Parses `text` and runs every syntax rule that applies to `scope`.
-pub fn check(path: &Path, text: &str, scope: Scope) -> Report {
+pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     let file = match syn::parse_file(text) {
         Ok(file) => file,
         Err(error) => {
@@ -75,13 +78,17 @@ pub fn check(path: &Path, text: &str, scope: Scope) -> Report {
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
+    visitor.violations.extend(lint_library_order(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     Report { violations: visitor.violations }
 }
 
+/// Walks one file's syntax tree and collects the violations of the syntax rules.
 struct Visitor<'a> {
+    /// The file being checked.
     path: &'a Path,
+    /// Where the file lives, which decides the rules that apply to it.
     scope: Scope,
     /// Depth of `#[cfg(test)]` modules around the current item.
     test_depth: u32,
@@ -95,21 +102,29 @@ struct Visitor<'a> {
     const_depth: u32,
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
+    /// The violations found so far, in the order the walk finds them.
     violations: Vec<Violation>,
 }
 
 /// The parts of a function with a body that the rules look at.
 struct Function<'a> {
+    /// Its attributes, such as `#[test]`.
     attributes: &'a [Attribute],
+    /// Its signature: its name goes in messages, its `fn` token marks its first line and where
+    /// reports go, and its typed parameters seed the float-equality check.
     signature: &'a Signature,
+    /// Its body, whose closing brace is its last line, and in which assertions and float
+    /// comparisons are found.
     block: &'a Block,
 }
 
 impl Visitor<'_> {
+    /// Records a violation of `rule` on the line where `span` starts.
     fn report(&mut self, span: Span, rule: &'static str, message: impl Into<String>) {
         self.violations.push(Violation::new(self.path, line_of(span), rule, message));
     }
 
+    /// True inside a `#[cfg(test)]` module.
     fn in_tests(&self) -> bool {
         self.test_depth > 0
     }
@@ -119,6 +134,7 @@ impl Visitor<'_> {
         self.in_tests() || self.test_function_depth > 0 || self.is_test_file
     }
 
+    /// True where `usize` is banned: in nami crates, outside the index module (ADR-0002).
     fn usize_restricted(&self) -> bool {
         self.scope.is_nami() && self.scope != Scope::IndexModule
     }
@@ -165,6 +181,8 @@ impl Visitor<'_> {
         self.check_float_equality(function);
     }
 
+    /// Reports a function of `lines` lines, more than [`FUNCTION_LINES_UNASSERTED_MAX`], that
+    /// has no assertion.
     fn count_assertions(&mut self, function: &Function<'_>, lines: u32) {
         if lines > FUNCTION_LINES_UNASSERTED_MAX && assertions::count_in(function.block) == 0 {
             let message = format!(
@@ -176,6 +194,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports each derive of `Default` among `attributes` in nami crates.
     fn check_derives(&mut self, attributes: &[Attribute]) {
         if !self.scope.is_nami() {
             return;
@@ -187,6 +206,8 @@ impl Visitor<'_> {
         }
     }
 
+    /// Rules about the type of a field in nami crates: no `usize` outside the index module, and
+    /// no `Vec`.
     fn check_field_type(&mut self, field_type: &Type) {
         if self.usize_restricted() && type_mentions_usize(field_type) {
             let message = "`usize` in a field; use a typed index or count (ADR-0002)";
@@ -199,6 +220,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Rules about the type of a constant, static or type alias: no `usize` if it is public.
     fn check_public_item_type(&mut self, visibility: &Visibility, item_type: &Type) {
         if is_public(visibility) && self.usize_restricted() && type_mentions_usize(item_type) {
             let message = "`usize` in a public constant, static or alias; use a typed index or \
@@ -255,7 +277,7 @@ impl Visitor<'_> {
     /// Enters a `const` item. Returns the state to hand back to [`Self::leave_const`].
     fn enter_const(&mut self) -> bool {
         self.const_depth += 1;
-        std::mem::replace(&mut self.const_holds_tolerance, false)
+        mem::replace(&mut self.const_holds_tolerance, false)
     }
 
     /// Leaves a `const` item: a constant that holds a tolerance must say where it comes from.
@@ -289,6 +311,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports `unsafe` at `span`, unless the file lies in [`UNSAFE_ALLOWED_CRATE`].
     fn report_unsafe(&mut self, span: Span) {
         if !self.path.starts_with(UNSAFE_ALLOWED_CRATE) {
             let message = "`unsafe` outside crates/alloc-guard; nami has no other unsafe \
@@ -297,6 +320,8 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span` in kernels
+    /// code outside tests.
     fn report_kernel_indirection(&mut self, span: Span, what: &str) {
         if self.scope == Scope::Kernels && !self.in_tests() {
             let message = format!(
@@ -427,7 +452,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                            call site (TIGER_STYLE.md)";
             self.report(node.impl_token.span, "default", message);
         }
-        let outer = std::mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
+        let outer = mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
         visit::visit_item_impl(self, node);
         self.in_trait_impl = outer;
     }
@@ -525,7 +550,9 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
 
 /// Finds a path that satisfies `matches` anywhere inside a type or signature.
 struct PathFinder {
+    /// The test a path must pass.
     matches: fn(&syn::Path) -> bool,
+    /// True once a path passes it.
     found: bool,
 }
 
@@ -536,14 +563,17 @@ impl<'ast> Visit<'ast> for PathFinder {
     }
 }
 
+/// True for the bare path `usize`.
 fn is_usize(path: &syn::Path) -> bool {
     path.is_ident("usize")
 }
 
+/// True for a path that ends in `Vec`.
 fn is_vec(path: &syn::Path) -> bool {
     last_segment_is(path, "Vec")
 }
 
+/// True for `usize` anywhere inside the type.
 fn type_mentions_usize(node: &Type) -> bool {
     let mut finder = PathFinder { matches: is_usize, found: false };
     finder.visit_type(node);
@@ -581,9 +611,12 @@ enum Combine {
 enum Verdict<'ast> {
     /// The loop has an upper bound, or tidy cannot tell that it has none.
     Bounded,
-    /// The loop has no upper bound. `bare_source` is a source called by its bare name, such as
-    /// `from_fn`, which may be another function of that name imported from elsewhere.
-    Unbounded { bare_source: Option<&'ast Ident> },
+    /// The loop has no upper bound.
+    Unbounded {
+        /// A source called by its bare name, such as `from_fn`, which may be another function
+        /// of that name imported from elsewhere.
+        bare_source: Option<&'ast Ident>,
+    },
 }
 
 /// One step of the walk over an iterable.
@@ -600,7 +633,9 @@ enum Step<'ast> {
 
 /// Work left in [`iterates_without_bound`]: an expression to look at, or two results to combine.
 enum Pending<'ast> {
+    /// An expression whose boundedness is still to decide.
     Visit(&'ast Expr),
+    /// Combines the last two results in the way `zip` or `chain` does.
     Combine(Combine),
 }
 
@@ -676,7 +711,8 @@ fn step(expression: &Expr) -> Step<'_> {
     Step::Known(false)
 }
 
-/// [`step`] for `receiver.method(..)`.
+/// [`step`] for `receiver.method(..)`, judged by [`adaptor_step`] from the method's name and
+/// its first argument.
 fn method_step(call: &syn::ExprMethodCall) -> Step<'_> {
     adaptor_step(&call.method, &call.receiver, call.args.first())
 }
@@ -696,7 +732,7 @@ fn adaptor_step<'ast>(
         return Step::Known(false);
     }
     match (combine_of(method), argument) {
-        (Some(combine), Some(argument)) => Step::Pair(combine, receiver, argument),
+        (Some(combine), Some(other)) => Step::Pair(combine, receiver, other),
         _ => Step::Through(receiver),
     }
 }
@@ -789,14 +825,17 @@ fn is_tolerance(value: f64) -> bool {
     value > 0.0 && value <= MAGIC_TOLERANCE_MAX
 }
 
+/// True for any visibility written out, `pub(crate)` and `pub(super)` among them.
 fn is_public(visibility: &Visibility) -> bool {
     !matches!(visibility, Visibility::Inherited)
 }
 
+/// True if the last segment of `path` is `name`, so `Vec` and `std::vec::Vec` both match.
 fn last_segment_is(path: &syn::Path, name: &str) -> bool {
     path.segments.last().is_some_and(|segment| segment.ident == name)
 }
 
+/// True if one of `attributes` has the single-segment path `name`, such as `test`.
 fn has_attribute(attributes: &[Attribute], name: &str) -> bool {
     attributes.iter().any(|attribute| attribute.path().is_ident(name))
 }
@@ -808,6 +847,7 @@ fn has_doc_comment(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// True if one of `attributes` is a `#[cfg(..)]` that names `test`.
 fn is_cfg_test(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
@@ -819,6 +859,7 @@ fn is_cfg_test(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// True for a `#[derive(..)]` that names `Default`, by any path.
 fn derives_default(attribute: &Attribute) -> bool {
     if !attribute.path().is_ident("derive") {
         return false;
@@ -896,6 +937,8 @@ impl FloatEqualityFinder {
         }
     }
 
+    /// Binds a pattern with a type: its names stop being floats, and a single name becomes one
+    /// if the type is a float type as [`is_float_type`] reads it, arrays and slices included.
     fn bind_typed(&mut self, typed: &syn::PatType) {
         self.unbind(&typed.pat);
         if let syn::Pat::Ident(pattern) = &*typed.pat
@@ -938,6 +981,7 @@ impl FloatEqualityFinder {
 
 /// Collects every name that a pattern binds.
 struct BindingCollector {
+    /// The names bound, in the order the pattern binds them.
     names: Vec<Ident>,
 }
 
@@ -987,10 +1031,10 @@ impl<'ast> Visit<'ast> for FloatEqualityFinder {
         let floats = &self.floats;
         let has_float =
             is_float_operand(&node.left, floats) || is_float_operand(&node.right, floats);
-        if let Some(operator) = operator
+        if let Some(spelled) = operator
             && has_float
         {
-            self.found.push((node.op.span(), operator));
+            self.found.push((node.op.span(), spelled));
         }
         visit::visit_expr_binary(self, node);
     }
@@ -1006,8 +1050,8 @@ fn float_cmp_is_silent_in(name: &str) -> bool {
 
 /// True for `f32` or `f64` under references, parentheses, arrays and slices: `&[f64; NVAR]`,
 /// nami's state, is a float type here.
-fn is_float_type(declared: &Type) -> bool {
-    let mut declared = declared;
+fn is_float_type(written: &Type) -> bool {
+    let mut declared = written;
     for _ in 0..FLOAT_WRAPPERS_MAX {
         if let Type::Reference(reference) = declared {
             declared = &reference.elem;
@@ -1047,8 +1091,8 @@ fn is_float_path(path: &syn::Path, floats: &[Ident]) -> bool {
 /// True for an operand that is a float by its syntax: a float literal, a float constant, a cast
 /// to a float type, or a name in `floats`, under parentheses, references, negation,
 /// dereference and indexing.
-fn is_float_operand(operand: &Expr, floats: &[Ident]) -> bool {
-    let mut operand = operand;
+fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
+    let mut operand = written;
     for _ in 0..FLOAT_WRAPPERS_MAX {
         if let Expr::Paren(paren) = operand {
             operand = &paren.expr;
@@ -1092,6 +1136,7 @@ fn async_closures(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
 
 /// Collects the line of each `async` closure's `async` keyword.
 struct AsyncClosureFinder {
+    /// The lines found, in source order.
     lines: Vec<u32>,
 }
 
@@ -1104,19 +1149,296 @@ impl<'ast> Visit<'ast> for AsyncClosureFinder {
     }
 }
 
+/// The directory of the lint library, whose lists [`lint_library_order`] keeps sorted.
+const LINT_LIBRARY: &str = "lints/src";
+
+/// The macros that declare a lint, by the last segment of their path.
+const LINT_DECLARING_MACROS: [&str; 2] = ["declare_lint", "declare_tool_lint"];
+
+/// The macro that declares a lint pass, by the last segment of its path.
+const LINT_PASS_MACRO: &str = "declare_lint_pass";
+
+/// The traits that a lint pass implements, by the last segment of their path.
+const LINT_PASS_TRAITS: [&str; 2] = ["EarlyLintPass", "LateLintPass"];
+
+/// The function that dylint calls, and the method of it that registers lints.
+const LINT_REGISTRATION: &str = "register_lints";
+
+/// The methods that register a lint pass.
+const LINT_PASS_REGISTRATIONS: [&str; 2] = ["register_early_lint_pass", "register_late_lint_pass"];
+
+/// The file name of the lint library's root, whose inner doc comment lists the lints.
+const LINT_LIBRARY_ROOT: &str = "lib.rs";
+
+/// The start of an item of the root's list of lints, in its inner doc comment, before the
+/// lint's name in backticks.
+const LINT_DOC_ITEM: &str = "- `";
+
+/// One sorted list of the lint library: what it holds, and each entry's name and line.
+struct LintLibraryList {
+    /// What the list holds, in the plural that the messages use, such as `lint declarations`.
+    holds: &'static str,
+    /// Each entry's name and line, in source order.
+    entries: Vec<(String, u32)>,
+}
+
+/// What the lint library holds in the lists that [`lint_library_order`] keeps sorted.
+struct LintLibrary {
+    /// The documented lints, the lint declarations, the lint pass declarations, the lint pass
+    /// `impl`s, the registered lints and the registered lint passes, in that order.
+    lists: [LintLibraryList; 6],
+    /// The `register_lints` calls that name more than one lint: their first name and line.
+    shared_registrations: Vec<(String, u32)>,
+}
+
+/// Reports, in a file of the lint library, each entry of a list whose name does not sort after
+/// the entry before it, and each `register_lints` call that names more than one lint. The lists
+/// are the items of the inner doc comment's lint list, the lint declarations, the
+/// `declare_lint_pass!` items, the lint pass `impl`s, and in the function `register_lints` the
+/// lints its `register_lints` calls name, in order across calls, and the passes it registers.
+/// Two pull requests that each add a lint then insert at different places, and git merges them.
+fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let mut violations = Vec::new();
+    if !path.starts_with(LINT_LIBRARY) {
+        return violations;
+    }
+    let is_root = path.file_name().is_some_and(|name| name == LINT_LIBRARY_ROOT);
+    let library = lint_library(file, is_root);
+    for list in &library.lists {
+        let in_source_order = list.entries.is_sorted_by_key(|(_, line)| *line);
+        assert!(in_source_order, "the {} are read in source order", list.holds);
+        for pair in list.entries.windows(2) {
+            let [(before, _), (name, line)] = pair else {
+                panic!("`windows(2)` yields pairs");
+            };
+            let (before_key, key) = (sort_key(before), sort_key(name));
+            let message = match before_key.cmp(&key) {
+                cmp::Ordering::Less => continue,
+                cmp::Ordering::Equal => format!(
+                    "`{name}` repeats `{before}` among the lint library's {}; remove one of \
+                     them, so that each lint has one line in each list (ADR-0022)",
+                    list.holds
+                ),
+                cmp::Ordering::Greater => format!(
+                    "`{name}` is out of order among the lint library's {}: it sorts before \
+                     `{before}`; move it to its place by name, so that pull requests that add \
+                     lints whose names sort apart edit different lines (ADR-0022)",
+                    list.holds
+                ),
+            };
+            violations.push(Violation::new(path, *line, "lint-library-order", message));
+        }
+    }
+    for (first, line) in &library.shared_registrations {
+        let message = format!(
+            "this `register_lints` call names `{first}` and more lints; give each lint its own \
+             `register_lints(&[NAME]);` statement, so that a new lint adds a statement instead \
+             of editing a shared one (ADR-0022)"
+        );
+        violations.push(Violation::new(path, *line, "lint-library-order", message));
+    }
+    violations
+}
+
+/// The key that the lint library's lists sort by: the name in lower case without underscores,
+/// so that `NAMI_FLOAT_REDUCTION`, `NamiFloatReduction` and `nami_float_reduction` sort alike.
+fn sort_key(name: &str) -> String {
+    let key: String = name
+        .chars()
+        .filter(|&character| character != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    key
+}
+
+/// The lists of the lint library that [`lint_library_order`] keeps sorted, read from `file`.
+fn lint_library(file: &syn::File, is_root: bool) -> LintLibrary {
+    let list = |holds| LintLibraryList { holds, entries: Vec::new() };
+    let [mut documented, mut lints, mut passes, mut impls, mut registered, mut pass_registered] = [
+        list("documented lints"),
+        list("lint declarations"),
+        list("lint pass declarations"),
+        list("lint pass `impl`s"),
+        list("registered lints"),
+        list("registered lint passes"),
+    ];
+    if is_root {
+        documented.entries.extend(file.attrs.iter().filter_map(documented_lint));
+    }
+    let mut shared_registrations = Vec::new();
+    for item in &file.items {
+        if let syn::Item::Macro(invocation) = item {
+            let path = &invocation.mac.path;
+            let macro_name = path.segments.last().map(|last| last.ident.to_string());
+            let tokens: Vec<TokenTree> = invocation.mac.tokens.clone().into_iter().collect();
+            if macro_name.as_deref() == Some(LINT_PASS_MACRO) {
+                passes.entries.extend(tokens.iter().find_map(identifier).map(named));
+            } else if macro_name.is_some_and(|name| LINT_DECLARING_MACROS.contains(&&*name)) {
+                lints.entries.extend(declared_lint(&tokens));
+            } else {
+                // Any other macro declares nothing that these lists hold.
+            }
+        } else if let syn::Item::Impl(implementation) = item {
+            impls.entries.extend(lint_pass_impl(implementation));
+        } else if let syn::Item::Fn(function) = item
+            && function.sig.ident == LINT_REGISTRATION
+        {
+            let lists = [&mut registered, &mut pass_registered];
+            read_registrations(function, lists, &mut shared_registrations);
+        } else {
+            // Any other item belongs to no list.
+        }
+    }
+    let lists = [documented, lints, passes, impls, registered, pass_registered];
+    LintLibrary { lists, shared_registrations }
+}
+
+/// The lint that `attribute` names, if it is a line `//! - `name`: ...` of an inner doc comment.
+fn documented_lint(attribute: &Attribute) -> Option<(String, u32)> {
+    let syn::Meta::NameValue(pair) = &attribute.meta else {
+        return None;
+    };
+    let Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(text), .. }) = &pair.value else {
+        return None;
+    };
+    if !pair.path.is_ident("doc") {
+        return None;
+    }
+    let value = text.value();
+    let (name, _) = value.trim_start().strip_prefix(LINT_DOC_ITEM)?.split_once('`')?;
+    let line = line_of(attribute.span());
+    assert!(line > 0, "a doc comment lies on a line of the file");
+    Some((name.to_owned(), line))
+}
+
+/// Adds the lints and the passes that the statements of `function` register, in order, to
+/// `lints` and `passes`, and each call that registers more than one lint to `shared`.
+fn read_registrations(
+    function: &syn::ItemFn,
+    [lints, passes]: [&mut LintLibraryList; 2],
+    shared: &mut Vec<(String, u32)>,
+) {
+    assert_eq!(function.sig.ident, LINT_REGISTRATION, "only dylint's entry point registers");
+    for statement in &function.block.stmts {
+        let syn::Stmt::Expr(Expr::MethodCall(call), _) = statement else {
+            continue;
+        };
+        let [argument] = call.args.iter().collect::<Vec<_>>()[..] else {
+            continue;
+        };
+        if call.method == LINT_REGISTRATION {
+            let names = registered_lints(argument);
+            if let [first, _, ..] = &names[..] {
+                shared.push(first.clone());
+            }
+            lints.entries.extend(names);
+        } else if LINT_PASS_REGISTRATIONS.iter().any(|method| call.method == method) {
+            passes.entries.extend(registered_pass(argument));
+        } else {
+            // Any other call registers nothing.
+        }
+    }
+}
+
+/// The name and line of `ident`.
+fn named(ident: &Ident) -> (String, u32) {
+    let line = line_of(ident.span());
+    assert!(line > 0, "an identifier of the file lies on one of its lines");
+    (ident.to_string(), line)
+}
+
+/// The lint that the arguments `tokens` of a declaring macro declare: the last identifier
+/// between the first top-level `pub` and the comma after it, so `NAME` in `pub NAME, ..` and in
+/// `pub tool::NAME, ..`.
+fn declared_lint(tokens: &[TokenTree]) -> Option<(String, u32)> {
+    let is_pub = |token: &&TokenTree| identifier(token).is_some_and(|ident| ident == "pub");
+    let after = tokens.iter().skip_while(|token| !is_pub(token)).skip(1);
+    let path = after.take_while(|token| !tokens::is_punct(token, ','));
+    path.filter_map(identifier).last().map(named)
+}
+
+/// The identifier that `token` is, if it is one.
+fn identifier(token: &TokenTree) -> Option<&Ident> {
+    match token {
+        TokenTree::Ident(ident) => Some(ident),
+        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+    }
+}
+
+/// The type that `item` implements a lint pass trait for, if it does.
+fn lint_pass_impl(item: &syn::ItemImpl) -> Option<(String, u32)> {
+    let (trait_path, _) = item.trait_.as_ref()?;
+    let trait_name = &trait_path.segments.last()?.ident;
+    if !LINT_PASS_TRAITS.iter().any(|known| trait_name == known) {
+        return None;
+    }
+    let Type::Path(self_type) = &*item.self_ty else {
+        return None;
+    };
+    self_type.path.segments.last().map(|last| named(&last.ident))
+}
+
+/// The lints that `argument`, the argument `&[NAME, ..]` of a `register_lints` call, names.
+fn registered_lints(argument: &Expr) -> Vec<(String, u32)> {
+    let Expr::Reference(reference) = argument else {
+        return Vec::new();
+    };
+    let Expr::Array(array) = &*reference.expr else {
+        return Vec::new();
+    };
+    let names: Vec<(String, u32)> = array
+        .elems
+        .iter()
+        .filter_map(|element| {
+            let Expr::Path(path) = element else {
+                return None;
+            };
+            path.path.segments.last().map(|last| named(&last.ident))
+        })
+        .collect();
+    names
+}
+
+/// The pass that `argument`, such as `Box::new(|_| Box::new(Pass))`, registers: the last path
+/// of one segment in it.
+fn registered_pass(argument: &Expr) -> Option<(String, u32)> {
+    let mut finder = SingleSegmentPaths { found: Vec::new() };
+    finder.visit_expr(argument);
+    finder.found.last().map(named)
+}
+
+/// Collects every path of one segment in an expression, such as the pass in a registration.
+struct SingleSegmentPaths {
+    /// The identifiers of those paths, in the order the visit meets them.
+    found: Vec<Ident>,
+}
+
+impl<'ast> Visit<'ast> for SingleSegmentPaths {
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if let [segment] = node.path.segments.iter().collect::<Vec<_>>()[..] {
+            self.found.push(segment.ident.clone());
+        }
+        visit::visit_expr_path(self, node);
+    }
+}
+
+/// The line on which `span` starts, counted from 1.
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
 }
 
+/// The line on which `span` ends, counted from 1.
 fn line_of_end(span: Span) -> u32 {
     u32::try_from(span.end().line).expect("source files have fewer than 2^32 lines")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::check;
     use crate::tidy::Scope;
-    use std::path::Path;
 
     const NONE: [&str; 0] = [];
 
@@ -1125,9 +1447,9 @@ mod tests {
         report.violations.iter().map(|violation| violation.rule).collect()
     }
 
-    /// The rules that fire on `text` in a file at `path`. The scope follows from the path.
-    fn rules_at(path: &str, text: &str) -> Vec<&'static str> {
-        let path = Path::new(path);
+    /// The rules that fire on `text` in a file at `relative`. The scope follows from the path.
+    fn rules_at(relative: &str, text: &str) -> Vec<&'static str> {
+        let path = Path::new(relative);
         let report = check(path, text, Scope::of(path));
         report.violations.iter().map(|violation| violation.rule).collect()
     }
@@ -1635,5 +1957,79 @@ mod tests {
             rules("fn a() { let _f = || {}; let _g = move |x: u32| x; }", Scope::Tooling),
             NONE
         );
+    }
+
+    // Goal: in the lint library, an entry that does not sort after the one before it is
+    // reported in each list, and only there; sorted lists and other directories pass.
+    #[test]
+    fn lint_library_lists_are_sorted() {
+        let library = "lints/src/lib.rs";
+        let fires = [
+            "declare_lint! { pub B, Deny, \"b\" }\nd::declare_lint! { pub A, Deny, \"a\" }",
+            "declare_tool_lint! { pub a::B, Deny, \"b\" }\ndeclare_lint! { pub A, Deny, \"\" }",
+            "declare_lint! { pub FLOATS_A, Deny, \"\" }\ndeclare_lint! { pub FLOAT_B, Deny, \"\" }",
+            "declare_lint_pass!(B => [B]);\ndeclare_lint_pass!(A => [A]);",
+            "declare_lint_pass!(NB => []);\ndeclare_lint_pass!(Na => []);",
+            "impl<'t> LateLintPass<'t> for B {}\nimpl rustc_lint::EarlyLintPass for A {}",
+            "fn register_lints(s: &mut S) { s.register_lints(&[B]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }",
+            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(f(B));\n    \
+                 s.register_early_lint_pass(f(A));\n}",
+        ];
+        for text in fires {
+            assert_eq!(rules_at(library, text), ["lint-library-order"], "{text}");
+            assert_eq!(rules_at("lints/src/other.rs", text), ["lint-library-order"], "{text}");
+            assert_eq!(rules_at("xtask/src/example.rs", text), NONE, "{text}");
+        }
+        let unsorted_list = "//! - `nami_b`: b.\n//! - `nami_a`: a.";
+        assert_eq!(rules_at(library, unsorted_list), ["lint-library-order"]);
+        assert_eq!(rules_at("lints/src/other.rs", unsorted_list), NONE, "only the root's list");
+        let passes = [
+            "//! - `nami_a`: a.\n//!   more.\n//! Text.\n//! - `nami_b`: b.\nmod b;\nmod a;",
+            "declare_lint! { pub A, Deny, \"\" }\ndeclare_lint! { pub B, Deny, \"\" }",
+            "declare_tool_lint! { pub z::A, Deny, \"\" }\ndeclare_lint! { pub B, Deny, \"\" }",
+            "declare_lint! { pub FLOAT_B, Deny, \"\" }\ndeclare_lint! { pub FLOATS_A, Deny, \"\" }",
+            "declare_lint_pass!(FloatB => []);\ndeclare_lint_pass!(FloatsA => []);",
+            "declare_lint_pass!(A => [A]);\nimpl<'t> LateLintPass<'t> for A {}\nstruct B;",
+            "impl Other for B {}\nimpl Other for A {}\nmacro_rules! b { () => {} }\nb!();",
+            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[B]); }",
+            "fn other(s: &mut S) { s.register_lints(&[B, A]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(Box::new(|_| f(A)));\n\
+                 s.register_late_lint_pass(Box::new(|_| f(B)));\n}",
+        ];
+        for text in passes {
+            assert_eq!(rules_at(library, text), NONE, "{text}");
+        }
+    }
+
+    // Goal: each report of the lint library's order names what is wrong, points at the entry to
+    // move or the shared call to split, and says how to fix it.
+    #[test]
+    fn lint_library_reports_name_the_entry() {
+        let library = "lints/src/lib.rs";
+        let messages = |text: &str| -> Vec<String> {
+            let path = Path::new(library);
+            let report = check(path, text, Scope::of(path));
+            report.violations.into_iter().map(|violation| violation.message).collect()
+        };
+        let lines = |text: &str| -> Vec<u32> {
+            let path = Path::new(library);
+            let report = check(path, text, Scope::of(path));
+            report.violations.iter().map(|violation| violation.line).collect()
+        };
+        let late = "declare_lint_pass!(C => []);\n\ndeclare_lint_pass!(B => []);\nstruct A;";
+        assert_eq!(lines(late), [3], "the entry that is out of order is reported");
+        let call = "fn register_lints(s: &mut S) {\n    s.register_lints(&[A]);\n    \
+                    s.register_lints(&[B,\n        C]);\n}";
+        assert_eq!(lines(call), [3], "a shared call is reported at its first name");
+        let both = messages("fn register_lints(s: &mut S) { s.register_lints(&[B, A]); }");
+        assert_eq!(both.len(), 2, "out of order, and shared: {both:?}");
+        let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");
+        assert!(repeated[0].contains("repeats `A`") && repeated[0].contains("remove one"));
+        let unsorted = messages("declare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);");
+        assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
+        let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
+        assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
     }
 }

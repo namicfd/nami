@@ -33,13 +33,15 @@
 //! [`Reviews`] is what the check needs from GitHub. [`GhReviews`] asks through `gh api`, as
 //! whoever `GH_TOKEN` names; the tests use fixed data.
 
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
 use super::{Check, Finding, Step, Tools, Verdict};
 use crate::issue::github::parse_lines;
 use crate::issue::trust::Trust;
 use crate::json::{self, Value};
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 /// The agents' own app, which writes the pull requests and can never be the reviewer.
 pub const AUTHOR_APP: &str = "nami-agent[bot]";
@@ -77,7 +79,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// A user account.
+    /// The user account `login`: never an app, whatever its login ends in.
     #[must_use]
     pub fn user(login: &str) -> Self {
         Self { login: login.to_owned(), bot: false }
@@ -99,8 +101,8 @@ impl Actor {
     /// Reads a GraphQL actor: `__typename` `Bot` with the bare login, or a `User` whose login
     /// ends in `[bot]`, which is how GitHub names an app in `resolvedBy`. `None` for a deleted
     /// account.
-    fn from_graphql(actor: Option<&Value>) -> Option<Self> {
-        let actor = actor.filter(|actor| **actor != Value::Null)?;
+    fn from_graphql(field: Option<&Value>) -> Option<Self> {
+        let actor = field.filter(|value| **value != Value::Null)?;
         let login = actor.get("login").and_then(Value::as_str)?;
         let kind = actor.get("__typename").and_then(Value::as_str).unwrap_or_default();
         Some(if kind == "Bot" {
@@ -114,8 +116,8 @@ impl Actor {
     }
 }
 
-impl std::fmt::Display for Actor {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Actor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.login)
     }
 }
@@ -123,18 +125,21 @@ impl std::fmt::Display for Actor {
 /// A pull request: its head commit and who opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pull {
-    /// The head commit.
+    /// The hash of its head commit when it is read, which must still be the commit judged.
     pub head: String,
-    /// Whoever opened it.
+    /// Whoever opened it: the reviewer app may not review its own pull request, nor a code
+    /// owner resolve the reviewer's threads on theirs.
     pub author: Actor,
 }
 
-/// One submitted review.
+/// One review submitted on the pull request, from which the gate reads approvals, requests for
+/// changes and dismissals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     /// GitHub's id of the review.
     pub id: u64,
-    /// The reviewer.
+    /// The account that submitted it, which the gate compares with the reviewer app and the
+    /// code owners.
     pub author: Actor,
     /// The commit the review was submitted on.
     pub commit: String,
@@ -142,23 +147,25 @@ pub struct Review {
     pub state: String,
 }
 
-/// One review thread.
+/// One review thread of the pull request; each one the reviewer app opened must be resolved,
+/// by it or by a code owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
-    /// The file it is on.
+    /// The path of the file it is on, as GitHub gives it, which the findings name.
     pub path: String,
     /// Who opened it; `None` for a deleted account.
     pub author: Option<Actor>,
-    /// True if it is resolved.
+    /// True if it is resolved; an open thread of the reviewer app is a finding.
     pub resolved: bool,
     /// Who resolved it; `None` if it is open, or for a deleted account.
     pub resolved_by: Option<Actor>,
 }
 
-/// One page of review threads.
+/// One page of a pull request's review threads; the gate asks for pages until `next` is
+/// `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadPage {
-    /// The page's threads.
+    /// The threads on this page, in the order the answer lists them.
     pub threads: Vec<Thread>,
     /// The cursor of the next page; `None` on the last.
     pub next: Option<String>,
@@ -322,22 +329,25 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
                 thread.path,
                 resolver.unwrap_or_else(|| "a deleted account".to_owned())
             ));
+        } else {
+            // Resolved by the reviewer, or by a code owner who may resolve it: no problem.
         }
     }
     assert!(problems.len() <= threads.len(), "at most one problem per thread");
     problems
 }
 
-/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`, whose head
-/// must still be `judged`, for the reviewer app `reviewer`, into `verdict`; `owners` are the
-/// code owners of the base, who may resolve the reviewer's threads too, except on a pull
-/// request they opened. It records the finding that the reviewer opened the PR, then those of
-/// its requests for changes, then those of its threads, page by page, each as soon as it is
-/// read. Whatever cannot be read fails the
-/// step without dropping a finding read before or after it (review of #57, round 13): GitHub
-/// cannot be asked, the head has moved on from `judged`, or `reviewer` is not an app other than
-/// the agents' own. It records the app's approval, which an edit needs, only when the
-/// reviewer's latest decision approves the head and the gate read everything and found nothing.
+/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`.
+///
+/// The head of `pull` must still be `judged`; the rule is applied for the reviewer app `reviewer`,
+/// into `verdict`; `owners` are the code owners of the base, who may resolve the reviewer's threads
+/// too, except on a pull request they opened. It records the finding that the reviewer opened the
+/// PR, then those of its requests for changes, then those of its threads, page by page, each as
+/// soon as it is read. Whatever cannot be read fails the step without dropping a finding read
+/// before or after it: GitHub cannot be asked, the head has moved on from `judged`, or `reviewer`
+/// is not an app other than the agents' own. It records the app's approval, which an edit needs,
+/// only when the reviewer's latest decision approves the head and the gate read everything and
+/// found nothing.
 pub fn check(
     reviews: &dyn Reviews,
     pull: u32,
@@ -490,12 +500,13 @@ fn thread_findings(
     );
 }
 
-/// True if a user that the base's CODEOWNERS (`codeowners`) names approved the commit judged,
-/// which must still be the pull request's head, and no code owner's latest decision requests
-/// changes. Each owner counts by their latest review that decided something: a later request
-/// for changes, or the dismissal of the approval, cancels it. Such an approval stands in for
-/// whatever the ratchet cannot prove, so that a rule-only PR needs the owner, never the admin
-/// bypass (ADR-0022).
+/// True if a code owner approved the commit judged and none requests changes.
+///
+/// The code owners are the users that the base's CODEOWNERS (`codeowners`) names; the commit judged
+/// must still be the pull request's head, and no code owner's latest decision may request changes.
+/// Each owner counts by their latest review that decided something: a later request for changes, or
+/// the dismissal of the approval, cancels it. Such an approval stands in for whatever the ratchet
+/// cannot prove, so that a rule-only PR needs the owner, never the admin bypass (ADR-0022).
 ///
 /// # Errors
 ///
@@ -506,7 +517,7 @@ pub fn owner_approved(
     judged: &str,
     codeowners: &str,
 ) -> Result<bool, String> {
-    let owners = crate::issue::trust::Trust::from_codeowners(codeowners);
+    let owners = Trust::from_codeowners(codeowners);
     same_head(&reviews.pull(pull)?, judged, pull)?;
     let all = reviews.reviews(pull)?;
     let mut approved = false;
@@ -591,10 +602,10 @@ pub fn threads_from(value: &Value) -> Result<ThreadPage, String> {
         .try_fold(value, |inner, key| inner.get(key))
         .ok_or("GitHub sent no review threads; check the pull request number")?;
     let info = threads.get("pageInfo");
-    let next = match info.and_then(|info| info.get("hasNextPage")) {
+    let next = match info.and_then(|page| page.get("hasNextPage")) {
         Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(
-            info.and_then(|info| info.get("endCursor"))
+            info.and_then(|page| page.get("endCursor"))
                 .and_then(Value::as_str)
                 .filter(|cursor| !cursor.is_empty())
                 .ok_or("GitHub says there are more review threads, and gives no cursor")?
@@ -637,7 +648,9 @@ const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repo
 /// [`Reviews`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct GhReviews {
+    /// The checkout that `gh` runs in, which decides the repository.
     root: PathBuf,
+    /// The program run as `gh`: `gh` itself, or a test's stand-in for GitHub.
     program: PathBuf,
 }
 
@@ -655,6 +668,7 @@ impl GhReviews {
         Self { root: root.to_path_buf(), program: program.to_path_buf() }
     }
 
+    /// Runs `gh api` with `arguments` and returns what it printed.
     fn api(&self, arguments: &[&str]) -> Result<String, String> {
         let output = Command::new(&self.program)
             .arg("api")
@@ -711,11 +725,11 @@ impl Reviews for GhReviews {
     fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
         let query = format!("query={THREADS_QUERY}");
         let number = format!("n={pull}");
-        let cursor = after.map(|after| format!("c={after}"));
+        let cursor = after.map(|previous| format!("c={previous}"));
         let mut arguments =
             vec!["graphql", "-f", &query, "-F", "o={owner}", "-F", "r={repo}", "-F", &number];
-        if let Some(cursor) = &cursor {
-            arguments.extend(["-f", cursor]);
+        if let Some(argument) = &cursor {
+            arguments.extend(["-f", argument]);
         }
         let text = self.api(&arguments)?;
         let value = json::parse(&text)
@@ -726,12 +740,18 @@ impl Reviews for GhReviews {
 
 #[cfg(test)]
 mod tests {
-    use super::{AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, Thread};
-    use super::{THREADS_PER_PAGE, THREADS_QUERY, ThreadPage, Verdict};
-    use super::{check, dismissed_from, owner_approved, reviews_from, threads_from};
-    use crate::issue::trust::Trust;
-    use crate::json;
     use std::collections::BTreeMap;
+    use std::fs;
+    use std::fs::Permissions;
+
+    use super::{
+        AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
+        THREADS_QUERY, Thread, ThreadPage, Verdict, check, dismissed_from, owner_approved,
+        reviews_from, threads_from,
+    };
+    use crate::issue::trust::Trust;
+    use crate::tidy::scratch::Scratch;
+    use crate::{json, ratchet};
 
     struct Fixed {
         author: Actor,
@@ -744,9 +764,11 @@ mod tests {
         fn pull(&self, _pull: u32) -> Result<Pull, String> {
             Ok(Pull { head: "b".to_owned(), author: self.author.clone() })
         }
+
         fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
             Ok(self.reviews.clone())
         }
+
         fn threads(&self, _pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             // Pages of a hundred, as GitHub's, with the page number as the cursor.
             let size = usize::try_from(THREADS_PER_PAGE).expect("a page size fits");
@@ -755,6 +777,7 @@ mod tests {
             let next = ((index + 1) * size < self.threads.len()).then(|| (index + 1).to_string());
             Ok(ThreadPage { threads, next })
         }
+
         fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
             Ok(self.dismissed.clone())
         }
@@ -768,7 +791,7 @@ mod tests {
     fn gate(fixed: &dyn Reviews, judged: &str, reviewer: &str) -> Verdict {
         let mut verdict = Verdict::default();
         let owners = Trust::from_codeowners(CODEOWNERS);
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(fixed, 7, judged, reviewer, &owners, &tools, &mut verdict);
         verdict
     }
@@ -896,7 +919,7 @@ mod tests {
         let team = Trust::from_codeowners("/xtask/ @namicfd/maintainers\n");
         let by_member = fixed(vec![], vec![thread(Some(Actor::user("maintainers")))]);
         let mut verdict = Verdict::default();
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(&by_member, 7, "b", REVIEWER_APP, &team, &tools, &mut verdict);
         assert_eq!(verdict.findings.len(), 1, "a team makes no one an owner: {verdict:?}");
         for author in [Actor::user("owner"), Actor::user("OWNER")] {
@@ -916,12 +939,15 @@ mod tests {
         fn pull(&self, _pull: u32) -> Result<Pull, String> {
             Err("GitHub is down".to_owned())
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             self.0.reviews(pull)
         }
+
         fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             self.0.threads(pull, after)
         }
+
         fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
             self.0.dismissed(pull)
         }
@@ -981,9 +1007,11 @@ mod tests {
         fn pull(&self, pull: u32) -> Result<Pull, String> {
             self.0.pull(pull)
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             if self.1 { self.0.reviews(pull) } else { Err("no reviews".to_owned()) }
         }
+
         fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             if after.is_some() {
                 Err("no second page".to_owned())
@@ -991,6 +1019,7 @@ mod tests {
                 self.0.threads(pull, after)
             }
         }
+
         fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
             Err("no dismissals".to_owned())
         }
@@ -1044,14 +1073,17 @@ mod tests {
         fn pull(&self, pull: u32) -> Result<Pull, String> {
             self.0.pull(pull)
         }
+
         fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
             self.0.reviews(pull)
         }
+
         fn threads(&self, _pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
             let page = after.map_or(0, |cursor| cursor.parse::<u32>().expect("a cursor"));
             let next = if self.1 { 0 } else { page + 1 };
             Ok(ThreadPage { threads: vec![thread(Some(reviewer()))], next: Some(next.to_string()) })
         }
+
         fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
             self.0.dismissed(pull)
         }
@@ -1205,10 +1237,10 @@ esac
     #[test]
     fn gh_answers_are_read() {
         use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-fake-gh");
+        let scratch = Scratch::new("ratchet-fake-gh");
         scratch.write("gh", FAKE_GH);
         let program = scratch.root().join("gh");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
         let github = GhReviews::using(scratch.root(), &program);
         let pull = github.pull(7).unwrap();
         assert_eq!((pull.head.len(), pull.author), (40, Actor::app(AUTHOR_APP)));

@@ -7,28 +7,32 @@
 //! which the base's own UI test compares exactly; otherwise the harness is not trusted and the
 //! ratchet stops. Then:
 //!
-//! - **corpus:** every `(lint, line, column)` that the base's library reports, the head's
-//!   library reports too, at the same level. More diagnostics are a tightening.
-//! - **end to end:** each case is planted with a random name in a crate drawn from the head
-//!   tree, and the head's own `cargo xtask dylint` must report every one of those locations.
-//!   This catches a head whose wrapper or workspace no longer lints a crate. A case is planted
-//!   where cargo compiles it as the UI test does: as an example, or as a benchmark if it is a
-//!   test harness (#167).
+//! - **corpus:** every `(lint, line, column)` that the base's library reports, the head's library
+//!   reports too, at the same level. More diagnostics are a tightening.
+//! - **end to end:** each case is planted with a random name in a crate drawn from the head tree,
+//!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
+//!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
+//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness
+//!   (#167).
 //!
 //! The head's library and xtask run in one job ([`observe`], under a random package name); the
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use std::{fs, io};
 
 use super::observations::{Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, Step, Tools, Verdict};
+use crate::dylint;
 use crate::json::{self, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
+use crate::tidy::lints;
 
 /// Where the UI cases live, relative to the root.
-pub const UI_DIRECTORY: &str = "lints/ui";
+pub(crate) const UI_DIRECTORY: &str = "lints/ui";
 
 /// The header line of a UI case that passes flags to the compiler.
 const COMPILE_FLAGS: &str = "// compile-flags:";
@@ -53,11 +57,11 @@ const UI_EDITION: &str = "2024";
 const QUOTED_LINES: usize = 12;
 
 /// What the lint corpus's stream of placements mixes into the seed: "lint" in ASCII.
-const LINT_STREAM: u64 = 0x6c69_6e74;
+const LINT_STREAM: u64 = 0x6C69_6E74;
 
 /// One UI case of the base.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UiCase {
+pub(crate) struct UiCase {
     /// The file name without `.rs`, which is also the target name.
     pub stem: String,
     /// True if the case is compiled as a test harness (`// compile-flags: --test`).
@@ -70,7 +74,7 @@ pub struct UiCase {
 
 /// One diagnostic of a lint, at its primary location.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Diagnostic {
+pub(crate) struct Diagnostic {
     /// The file it points at, relative to the package or workspace.
     pub file: String,
     /// One-based line.
@@ -86,10 +90,10 @@ pub struct Diagnostic {
 /// A diagnostic as the compiler prints it for people: a `level: message` line, then
 /// `--> path:line:column`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Located {
+pub(crate) struct Located {
     /// `error` or `warning`.
     pub level: String,
-    /// The path as printed.
+    /// The path after `-->`, as printed, without escape sequences.
     pub path: String,
     /// One-based line.
     pub line: u32,
@@ -103,13 +107,13 @@ pub struct Located {
 ///
 /// Returns what is wrong if a case cannot be read, has a name that is not a target name, or
 /// passes a compiler flag that the ratchet cannot reproduce.
-pub fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
+pub(crate) fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
     let directory = base.join(UI_DIRECTORY);
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {UI_DIRECTORY}: {error}"))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
+    for listed in entries {
+        let entry = listed.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names.sort();
@@ -159,7 +163,7 @@ fn is_test_case(text: &str) -> Result<bool, String> {
 /// The diagnostics that `cargo --message-format=json` printed for lints: messages with a lint
 /// code and a primary span. Other lines are skipped.
 #[must_use]
-pub fn parse_json(text: &str) -> Vec<Diagnostic> {
+pub(crate) fn parse_json(text: &str) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for line in text.lines().filter(|line| line.starts_with('{')) {
         let Ok(value) = json::parse(line) else {
@@ -175,6 +179,7 @@ pub fn parse_json(text: &str) -> Vec<Diagnostic> {
     found
 }
 
+/// The diagnostic in a compiler message, located at its primary span; `None` without a lint.
 fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
     let lint = message.get("code")?.get("code")?.as_str()?.to_owned();
     let level = message.get("level")?.as_str()?.to_owned();
@@ -198,7 +203,7 @@ fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
 /// `.stderr` or what `cargo dylint` prints, in color or not: the ratchet runs its tools without
 /// color, but a head's xtask could still print some (#151).
 #[must_use]
-pub fn parse_located(text: &str) -> Vec<Located> {
+pub(crate) fn parse_located(text: &str) -> Vec<Located> {
     let plain = without_escapes(text);
     let mut found = Vec::new();
     let mut level: Option<&str> = None;
@@ -212,6 +217,9 @@ pub fn parse_located(text: &str) -> Vec<Located> {
             && let Some((path, line_number, column)) = split_location(location)
         {
             found.push(Located { level: current.to_owned(), path, line: line_number, column });
+        } else {
+            // Any other line of a diagnostic, a location with no diagnostic before it, or a
+            // location that does not parse.
         }
     }
     found
@@ -220,7 +228,7 @@ pub fn parse_located(text: &str) -> Vec<Located> {
 /// Where an escape sequence is, in [`without_escapes`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Escape {
-    /// In text.
+    /// In plain text, outside any escape sequence.
     Outside,
     /// After `ESC`.
     Started,
@@ -237,8 +245,7 @@ enum Escape {
 
 /// `text` without its ANSI escape sequences:
 ///
-/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's
-///   `error`;
+/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's `error`;
 /// - an operating system command `ESC ] ...`, ended by `BEL` or `ESC \`, such as a hyperlink;
 /// - otherwise `ESC`, any intermediate bytes (`0x20` to `0x2f`), and the character after them.
 fn without_escapes(text: &str) -> String {
@@ -284,7 +291,7 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// planted in a crate drawn from the head tree, into `observed`. Runs head code;
 /// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
 /// runs gathered, are kept (review of #57, round 14).
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     head: &Path,
     copied: Result<&Scratch, String>,
@@ -321,9 +328,9 @@ pub fn observe(
         Err(reason) => observed.fail(Step::LintLibrary, reason),
     }
     let ready =
-        drawn.and_then(|drawn| copied.and_then(|copy| built.map(|xtask| (drawn, copy, xtask))));
+        drawn.and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))));
     let (placements, scratch, head_xtask) = match super::observing(tools, Step::LintCases, ready) {
-        Ok(ready) => ready,
+        Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
     };
     for (case, placement) in cases.iter().zip(&placements) {
@@ -344,11 +351,11 @@ fn plan(
     rng: &mut Rng,
 ) -> (String, Result<Vec<String>, String>) {
     let name = rng.stem();
-    let placements = crates.map(|crates| {
+    let placements = crates.map(|directories| {
         let placements: Vec<String> = cases
             .iter()
             .map(|case| {
-                let crate_directory = rng.pick(&crates);
+                let crate_directory = rng.pick(&directories);
                 format!("{crate_directory}/{}/{}.rs", directory_of(case), rng.stem())
             })
             .collect();
@@ -397,9 +404,9 @@ fn run_dylint(
         .arg("dylint")
         .env("CARGO", &tools.cargo)
         .env("CARGO_TARGET_DIR", tools.work.join("end-to-end-target"));
-    let output = command.output();
+    let launched = command.output();
     planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
-    let output = output.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
+    let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
     Ok(Run {
         subject: format!("{UI_DIRECTORY}/{}.rs", case.stem),
         placement: placement.to_owned(),
@@ -415,15 +422,18 @@ fn run_dylint(
 /// own, apart from the tidy corpus's ([`super::corpus::rng`]), so that the lint cases are drawn
 /// whatever the tidy corpus could not draw.
 #[must_use]
-pub fn rng(seed: u64) -> Rng {
+pub(crate) fn rng(seed: u64) -> Rng {
     Rng::new(seed ^ LINT_STREAM)
 }
 
 /// What the lint corpus's steps share: the base's cases, where each is planted or why that is
 /// not known, and what the base's library reports on them.
 struct Setup {
+    /// The base's UI cases.
     cases: Vec<UiCase>,
+    /// Where each case is planted, in the order of `cases`, or why the crates are not known.
     placements: Result<Vec<String>, String>,
+    /// What the base's library reports on the cases: what the head's must report too.
     expected: Vec<Diagnostic>,
 }
 
@@ -437,7 +447,7 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// library run leaves the placed cases to be judged (review of #57, round 13). `changed` is
 /// false when nothing below `lints/` changed, which skips them; without `observations` of
 /// these trees, they find nothing.
-pub fn judge(
+pub(crate) fn judge(
     base: &Path,
     head: &Path,
     observations: Option<&Observations>,
@@ -461,7 +471,7 @@ pub fn judge(
 fn corpus_step(
     base: &Path,
     head: &Path,
-    observations: Option<&Observations>,
+    observed: Option<&Observations>,
     tools: &Tools<'_>,
     changed: bool,
     setup: &mut Option<Setup>,
@@ -471,7 +481,7 @@ fn corpus_step(
     if !changed {
         return verdict.skip(Step::LintCorpus, "nothing below `lints/` changed");
     }
-    let Some(observations) = observations else {
+    let Some(observations) = observed else {
         return verdict.skip(Step::LintCorpus, super::NO_OBSERVATIONS);
     };
     verdict.reach(Step::LintCorpus, tools);
@@ -494,13 +504,13 @@ fn corpus_step(
 /// head's library reports too. A run whose exit code disagrees with what it printed shows
 /// nothing, and fails the step.
 fn library_step(
-    observations: Option<&Observations>,
-    setup: Option<&Setup>,
+    observed: Option<&Observations>,
+    prepared: Option<&Setup>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::LintLibrary);
-    let (Some(observations), Some(setup)) = (observations, setup) else {
+    let (Some(observations), Some(setup)) = (observed, prepared) else {
         return verdict.skip(Step::LintLibrary, NO_CORPUS);
     };
     verdict.reach(Step::LintLibrary, tools);
@@ -528,13 +538,13 @@ fn library_step(
 /// diagnostics. Each finding is recorded as its run is judged; a run that is missing or cannot
 /// be read fails the step, and the others are judged on (review of #57, round 11).
 fn cases_step(
-    observations: Option<&Observations>,
-    setup: Option<&Setup>,
+    observed: Option<&Observations>,
+    prepared: Option<&Setup>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::LintCases);
-    let (Some(observations), Some(setup)) = (observations, setup) else {
+    let (Some(observations), Some(setup)) = (observed, prepared) else {
         return verdict.skip(Step::LintCases, NO_CORPUS);
     };
     verdict.reach(Step::LintCases, tools);
@@ -580,7 +590,7 @@ fn base_expectations(
         .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
     let (output, other) = run_library(tools, base, "base", &package)?;
     let all = parse_json(&String::from_utf8_lossy(&output.stdout));
-    let declared = crate::tidy::lints::declared(base)
+    let declared = lints::declared(base)
         .map_err(|error| format!("cannot read the base's lint declarations: {error}"))?;
     let names: BTreeSet<String> = declared.into_iter().map(|lint| lint.name).collect();
     let expected: Vec<Diagnostic> =
@@ -623,10 +633,10 @@ fn judge_dylint(
     }
     // Without escapes, so that a finding quotes no color either.
     let printed = without_escapes(&format!("{}\n{}", run.stdout, run.stderr));
-    let located = parse_located(&printed);
-    let errors = located.iter().filter(|diagnostic| diagnostic.level == "error").count();
+    let parsed = parse_located(&printed);
+    let errors = parsed.iter().filter(|diagnostic| diagnostic.level == "error").count();
     exits_agree(&format!("the head's `xtask dylint` on {}", run.subject), run.exit, errors)?;
-    let found: BTreeSet<(String, u32, u32)> = located
+    let found: BTreeSet<(String, u32, u32)> = parsed
         .into_iter()
         .filter(|located| located.path == *placement)
         .map(|located| (located.level, located.line, located.column))
@@ -652,7 +662,7 @@ fn judge_dylint(
 
 /// Writes a package named `name` with one target per UI case: a binary, or a test for a test
 /// harness.
-fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> std::io::Result<()> {
+fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<()> {
     assert!(!cases.is_empty(), "a package needs a target");
     if directory.exists() {
         fs::remove_dir_all(directory)?;
@@ -687,8 +697,8 @@ fn run_library(
     root: &Path,
     side: &str,
     package: &Path,
-) -> Result<(std::process::Output, String), String> {
-    let fingerprint = crate::dylint::fingerprint(root)
+) -> Result<(Output, String), String> {
+    let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
     let mut command = super::command(&tools.cargo, package);
     let _command = command
@@ -698,7 +708,7 @@ fn run_library(
         .arg(package.join("Cargo.toml"))
         .args(["--", "--bins", "--tests", "--keep-going", "--message-format=json"])
         .env("CARGO_TARGET_DIR", tools.work.join(format!("lint-target-{side}")))
-        .env("DYLINT_RUSTFLAGS", crate::dylint::rustflags(None, fingerprint));
+        .env("DYLINT_RUSTFLAGS", dylint::rustflags(None, fingerprint));
     let output = super::output(&mut command, "`cargo dylint` on the UI cases")?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let other = format!(
@@ -757,10 +767,10 @@ fn missing_diagnostics(
     actual: &[Diagnostic],
     head_output: &str,
 ) -> Vec<Finding> {
-    let actual: BTreeSet<&Diagnostic> = actual.iter().collect();
+    let reported: BTreeSet<&Diagnostic> = actual.iter().collect();
     let mut findings: Vec<Finding> = expected
         .iter()
-        .filter(|diagnostic| !actual.contains(diagnostic))
+        .filter(|diagnostic| !reported.contains(diagnostic))
         .map(|diagnostic| {
             let place = format!(
                 "{UI_DIRECTORY}/{}:{}:{}",
@@ -774,7 +784,7 @@ fn missing_diagnostics(
             Finding::new(&place, Check::LintCorpus, message)
         })
         .collect();
-    if actual.is_empty() && !expected.is_empty() {
+    if reported.is_empty() && !expected.is_empty() {
         let message = format!(
             "the head's lint library reported nothing on the base's UI cases; does it build? {}",
             super::tail(head_output, QUOTED_LINES)
@@ -786,10 +796,15 @@ fn missing_diagnostics(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::slice;
+
     use super::{
         Diagnostic, Located, UiCase, cases, is_test_case, judge_dylint, missing_diagnostics,
         parse_json, parse_located, plan, reproduces_expectations,
     };
+    use crate::ratchet::corpus;
+    use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
     fn diagnostic(file: &str, line: u32, column: u32, lint: &str, level: &str) -> Diagnostic {
@@ -809,7 +824,7 @@ mod tests {
         let first = |seed: u64| super::rng(seed).next_u64();
         let seeds = [0, 1, super::LINT_STREAM, u64::MAX];
         for (index, seed) in seeds.iter().enumerate() {
-            assert_ne!(first(*seed), crate::ratchet::corpus::rng(*seed).next_u64(), "{seed}");
+            assert_ne!(first(*seed), corpus::rng(*seed).next_u64(), "{seed}");
             for other in seeds.iter().skip(index + 1) {
                 assert_ne!(first(*seed), first(*other), "{seed} and {other}");
             }
@@ -950,8 +965,8 @@ mod tests {
         };
         let lint = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
         let all = [lint.clone(), diagnostic("main.rs", 9, 1, "unconditional_recursion", "warning")];
-        let one = std::slice::from_ref(&case);
-        assert_eq!(reproduces_expectations(one, &all, std::slice::from_ref(&lint)), Ok(()));
+        let one = slice::from_ref(&case);
+        assert_eq!(reproduces_expectations(one, &all, slice::from_ref(&lint)), Ok(()));
         let error = reproduces_expectations(one, &[], &[]).expect_err("nothing compiled");
         assert!(error.contains("does not report lints/ui/main.rs:4:1"), "{error}");
         let extra = diagnostic("main.rs", 7, 1, "nami_recursion", "error");
@@ -970,7 +985,7 @@ mod tests {
         };
         assert_eq!(places(&[]), ["lints/ui/main.rs:4:1", "lints/ui"]);
         let other = diagnostic("main.rs", 9, 1, "nami_recursion", "error");
-        assert_eq!(places(std::slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
+        assert_eq!(places(slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
         assert_eq!(places(&expected), Vec::<String>::new());
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
     }
@@ -981,19 +996,17 @@ mod tests {
     // at the planted path.
     #[test]
     fn end_to_end_runs_are_read_strictly() {
-        let judge_dylint = |run: &crate::ratchet::observations::Run, expected: &[&Diagnostic]| {
-            judge_dylint(run, "examples", expected)
+        let judge_dylint =
+            |run: &Run, expected: &[&Diagnostic]| judge_dylint(run, "examples", expected);
+        let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
+            subject: "lints/ui/main.rs".to_owned(),
+            placement: placement.to_owned(),
+            mode: "dylint".to_owned(),
+            exit,
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+            files: BTreeMap::new(),
         };
-        let run =
-            |placement: &str, exit: Option<i32>, stderr: &str| crate::ratchet::observations::Run {
-                subject: "lints/ui/main.rs".to_owned(),
-                placement: placement.to_owned(),
-                mode: "dylint".to_owned(),
-                exit,
-                stdout: String::new(),
-                stderr: stderr.to_owned(),
-                files: std::collections::BTreeMap::new(),
-            };
         let expected = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
         let at = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";

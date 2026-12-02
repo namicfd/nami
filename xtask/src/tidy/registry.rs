@@ -18,8 +18,9 @@
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
 //! checks the rows. `cargo xtask rules` prints the rules document from them.
 
-use super::Scope;
 use std::path::Path;
+
+use super::Scope;
 
 /// How much of the tree a rule needs to see before it can decide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +32,8 @@ pub enum RuleKind {
     Workspace,
 }
 
-/// One tidy rule.
+/// A row of [`RULES`]: a rule's ID, what it requires, its reach and where its reason is
+/// written, from which `cargo xtask rules` prints its entry in the rules document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
@@ -69,11 +71,17 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
-        detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
-                 below it, and reports any other status, a second status line, one below the \
-                 header, and a successor without an ID. An indented status line, another \
-                 bullet (`*`, `+`) or emphasis (`- **Status:**`), and a status named in prose \
-                 are not read.",
+        detail: "Reads every status line, in the header or below it, in any case and any form \
+                 of list item: indented, nested up to four bullets deep (`- - Status:`), with \
+                 the bullet `-`, `*` or `+`, and with emphasis or spacing around the key \
+                 (`- **Status:**`, `- Status :`). It reports any other status, a second \
+                 status line, one below the header, a successor in another form, and a \
+                 successor without an ID. Lines in fenced code count too. \
+                 Not read: a status named in prose, a line without a bullet (`Status:`, \
+                 `**Status:**`), an ordered item (`1. Status:`), a `## Status` heading, a key \
+                 in backticks, a table row, a blockquoted item (`> - Status:`), a task-list item \
+                 (`- [ ] Status:`), doubled emphasis (`- ** **Status:**`), and an item nested \
+                 deeper than four bullets.",
         reference: "ADR-20261129-1613",
     },
     Rule {
@@ -129,8 +137,12 @@ pub const RULES: &[Rule] = &[
         id: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
-        detail: "An ADR needs none. Which status the tree allows is the workspace rule \
-                 `adr-in-force`.",
+        detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
+                 `- Status: Superseded by ADR-`; any other status (`Proposed`, `Accepted`, \
+                 `Deprecated`), and a status line in any other form (indented, nested, the \
+                 bullet `*` or `+`, emphasis, another case or spacing), is malformed. The \
+                 workspace rule `adr-in-force` also checks that the line is single, in the \
+                 header, and names an ADR.",
         reference: "ADR-0000",
     },
     Rule {
@@ -271,6 +283,30 @@ pub const RULES: &[Rule] = &[
         summary: "Lines in Rust sources are at most 100 columns.",
         detail: "rustfmt cannot wrap long string literals or comments, so tidy checks the limit.",
         reference: "TIGER_STYLE.md, Style by the numbers",
+    },
+    Rule {
+        id: "lint-library-order",
+        kind: RuleKind::Source,
+        summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
+                  that two pull requests that add lints whose names sort into different places \
+                  edit different lines.",
+        detail: "Applies to the Rust files below `lints/src/`. The lists are the lints that \
+                 `lib.rs`'s inner doc comment lists, as items that start with `- ` and the \
+                 lint's name in backticks, the lint declarations \
+                 (`declare_lint!`, `declare_tool_lint!`, by the name after `pub`), the \
+                 `declare_lint_pass!` items, the `impl`s of `LateLintPass` and `EarlyLintPass` \
+                 (by type), and, in a top-level function `register_lints`, the lints that its \
+                 `register_lints(&[..])` statements name, in order across statements, and the \
+                 passes that its `register_late_lint_pass` and `register_early_lint_pass` \
+                 statements register (the last path of one segment in the argument). Names \
+                 compare in lower case without underscores, so `NAMI_FLOAT_REDUCTION`, \
+                 `NamiFloatReduction` and `nami_float_reduction` sort alike; two names equal \
+                 that way are reported as a repeat. A `register_lints` call that names more than \
+                 one lint is reported too. The `mod` lines are left to rustfmt, which sorts \
+                 them. Not seen: items inside a module or behind a macro, registrations \
+                 nested in a block or a condition, and a pass registered through a path of \
+                 more than one segment, such as `Box::new(Pass::default())`.",
+        reference: "ADR-0022",
     },
     Rule {
         id: "magic-tolerance",
@@ -518,6 +554,7 @@ pub struct Planned {
     pub reference: &'static str,
 }
 
+/// One row of [`PLANNED`], with its fields in order, so that the table reads as rows.
 const fn planned(
     id: &'static str,
     mechanism: &'static str,
@@ -593,9 +630,10 @@ pub const PLANNED: &[Planned] = &[
     ),
 ];
 
-/// The tidy rules that compare the tree's documents with this binary's own registry. A tree
-/// from another revision, whose registry differs, fails them by construction, so they are
-/// skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
+/// The tidy rules that compare the tree's documents with this binary's own registry.
+///
+/// A tree from another revision, whose registry differs, fails them by construction, so they
+/// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
 pub const REGISTRY_BOUND_RULES: [&str; 2] = ["doc-tag", "planned-task"];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
@@ -627,16 +665,20 @@ pub fn rule_ids_of(kind: RuleKind) -> impl Iterator<Item = &'static str> {
     coded.chain(ban_ids().filter(move |_| kind == RuleKind::Source))
 }
 
+/// The id of every ban, path bans first.
 fn ban_ids() -> impl Iterator<Item = &'static str> {
     PATH_BANS.iter().map(|ban| ban.id).chain(MACRO_BANS.iter().map(|ban| ban.id))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind};
-    use super::{is_allowed, is_planned, is_registered, rule_ids, rule_ids_of};
-    use crate::tidy::Scope;
     use std::path::Path;
+
+    use super::{
+        BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind,
+        is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
+    };
+    use crate::tidy::Scope;
 
     fn is_sorted_and_unique(ids: &[&str]) -> bool {
         ids.is_sorted_by(|a, b| a < b)

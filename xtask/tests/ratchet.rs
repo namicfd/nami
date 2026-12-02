@@ -9,18 +9,22 @@
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::ffi::OsStr;
+use std::os::unix;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{env, fs, process};
+
+use xtask::ratchet;
 use xtask::ratchet::observations::Observations;
 use xtask::ratchet::review::{
     AUTHOR_APP, Actor, Pull, REVIEWER_APP, Review, Reviews, Thread, ThreadPage,
 };
 use xtask::ratchet::tree::Scratch;
 use xtask::ratchet::{
-    Check, Faults, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry, check,
-    check_all, judge, judge_all, judge_unobserved, observe, settled,
+    Check, Faults, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry,
+    check, check_all, judge, judge_all, judge_unobserved, observe, scope, settled, tree,
 };
 
 /// A head's xtask: runs the real one and drops every output line that matches `@DROP@`, for the
@@ -52,26 +56,25 @@ exit "$code"
 "#;
 
 /// A stand-in for cargo.
-/// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build`
-///   exists.
+/// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
 ///   mutant on the first added line of each hunk of the diff; a run writes `outcomes.json`, with
 ///   each mutant's place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves
 ///   `missed.txt` out while `<dir>/src/no-missed-file` exists. The mutants listed in
-///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and
-///   the run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
+///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and the
+///   run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
-/// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports
-///   them in human form on the examples and benchmarks of the crates of the workspace it runs
-///   in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As
-///   `cargo check --all-targets` compiles an example without `--test`, it reports nothing in an
-///   example from its first `#[test]` line on; a benchmark is compiled with `--test` (#167).
+/// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
+///   human form on the examples and benchmarks of the crates of the workspace it runs in, in color
+///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As `cargo check
+///   --all-targets` compiles an example without `--test`, it reports nothing in an example from its
+///   first `#[test]` line on; a benchmark is compiled with `--test` (#167).
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
-///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its
-///   size: a test that pins the source text.
+///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its size: a
+///   test that pins the source text.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 if [ "$1" = build ]; then
     if [ -e broken-build ]; then
@@ -189,8 +192,14 @@ struct Temporary {
 }
 
 impl Temporary {
+    /// Creates the directory below the canonical temporary directory. A shell started in it
+    /// sets `$PWD` to the physical path, and `FAKE_XTASK` strips `$PWD` from the paths it is
+    /// given, so they must be spelled the same way. On macOS the temporary directory is below
+    /// `/var`, a symbolic link to `/private/var`.
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        let temporary = fs::canonicalize(env::temp_dir()).expect("the temporary directory");
+        let root = temporary.join(format!("nami-ratchet-{name}-{}", process::id()));
+        assert!(root.is_absolute(), "the temporary directory is absolute: {}", root.display());
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale directory can be removed");
         }
@@ -231,7 +240,7 @@ const EILSEQ_MACOS: i32 = 92;
 
 /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
 /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name there,
-/// and a test checks what it can without one (#189). Any other error, or a refusal on another
+/// and a test checks what it can without one. Any other error, or a refusal on another
 /// platform, fails the test. The unit tests of `ratchet::tree` hold the same helper.
 fn write_odd(path: &Path, text: &str) -> bool {
     let name = path.file_name().expect("the path names a file");
@@ -257,7 +266,7 @@ fn executable(path: &Path, text: &str) -> PathBuf {
 /// The frozen copy of the rule-path file `relative` (`xtask::ratchet::frozen`), never the live
 /// file, so that an additive change to a rule file cannot break these tests.
 fn real(relative: &str) -> String {
-    xtask::ratchet::frozen(relative)
+    ratchet::frozen(relative)
 }
 
 /// A CODEOWNERS that owns a core file and `.github/`, and leaves the rule paths unowned, as the
@@ -348,6 +357,7 @@ impl Reviews for FakeReviews {
     fn pull(&self, _pull: u32) -> Result<Pull, String> {
         Ok(Pull { head: "head".to_owned(), author: Actor::app(AUTHOR_APP) })
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         let state = self.state.to_owned();
         let commit = self.commit.to_owned();
@@ -363,6 +373,7 @@ impl Reviews for FakeReviews {
         }
         Ok(reviews)
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         let resolved_by = self.resolved_by.map(actor);
         let path = "lints/src/lib.rs".to_owned();
@@ -370,6 +381,7 @@ impl Reviews for FakeReviews {
         let thread = Thread { path, author, resolved: resolved_by.is_some(), resolved_by };
         Ok(ThreadPage::last(vec![thread]))
     }
+
     fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
         Ok(BTreeMap::new())
     }
@@ -396,6 +408,22 @@ impl Case {
 
     fn head(&self) -> PathBuf {
         self.place.path("head")
+    }
+
+    /// Makes `relative` in the head a symbolic link to a file outside the head tree. The case
+    /// creates the target beside the head, so the link resolves on every host: a dangling link
+    /// would break the lint library's read before the ratchet judges the link.
+    fn link_outside(&self, relative: &str) {
+        let target = self.place.path("outside.txt");
+        fs::write(&target, "a file outside the head tree\n").expect("writable");
+        let link = self.head().join(relative);
+        unix::fs::symlink(&target, &link).expect("the head can hold a link");
+        assert!(fs::symlink_metadata(&link).expect("the link exists").is_symlink(), "a link");
+        let resolved = fs::canonicalize(&link).expect("the link resolves");
+        let head = fs::canonicalize(self.head()).expect("the head exists");
+        assert!(!resolved.starts_with(head), "the link leads outside the head tree");
+        let through = fs::read(&link).expect("the link resolves");
+        assert_eq!(through, fs::read(&target).expect("readable"), "the link reads the target");
     }
 
     /// The tools: a head xtask that drops `drop` from the output of `only` and adds a report
@@ -432,13 +460,13 @@ impl Case {
 
 /// Writes the stand-in for cargo at `path`; see [`FAKE_CARGO`].
 fn fake_cargo(path: &Path) -> PathBuf {
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     executable(path, &FAKE_CARGO.replace("@REAL@", &real))
 }
 
 /// The script of a head's xtask; see [`FAKE_XTASK`].
 fn fake_xtask(drop: &str, only: &str, add: &str) -> String {
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let script = FAKE_XTASK.replace("@REAL@", &real).replace("@DROP@", drop);
     script.replace("@ONLY@", only).replace("@ADD@", add)
 }
@@ -512,9 +540,9 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
     write(&case.head(), text, &replaced(&real(text), message, reworded));
     let line = real(text).lines().position(|line| line.contains(message)).unwrap() + 1;
-    let commented =
+    let checked =
         check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &REVIEWED));
-    let commented = commented.unwrap();
+    let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
     let edit = "edit to existing rule code needs the reviewer app's approval or a code owner's";
     assert!(commented.unproven[0].starts_with(edit), "{}", commented.summary());
@@ -530,9 +558,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(verdict.unproven.iter().any(|what| what.contains(&uncovered)), "{}", verdict.summary());
     let per_hunk = verdict.unproven.iter().all(|what| !what.contains("yields no mutant"));
     assert!(per_hunk, "a workspace with a mutant is judged per hunk: {}", verdict.summary());
-    let approved =
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
-    let approved = approved.unwrap();
+    let judged = check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
+    let approved = judged.unwrap();
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
@@ -629,12 +656,15 @@ fn a_rule_that_fires_on_correct_code_fails() {
     let tools = case.tools(NOTHING, "any", "STEPS_MAX", &REVIEWED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     let passing = "xtask/fixtures/tidy/unbounded-loop.passes.fixture:1";
+    let Some(first) = verdict.findings.first() else {
+        panic!("the added report is a finding: {}", verdict.summary());
+    };
     assert!(
         verdict.findings.iter().all(|finding| finding.place == passing),
         "{}",
         verdict.summary()
     );
-    assert!(verdict.findings[0].message.contains("fire on correct code"));
+    assert!(first.message.contains("fire on correct code"), "{}", verdict.summary());
 }
 
 // Goal: a head whose walk skips `crates/` passes the corpus, because `tidy --file` still sees
@@ -774,7 +804,7 @@ fn a_test_harness_case_is_checked_end_to_end() {
 fn the_after_line_is_the_verdict_after_the_flip() {
     let case = Case::new("flip");
     let today = "/xtask/ @owner\n/lints/ @owner\n/docs/ @owner\n/.github/ @owner\n";
-    let flipped = xtask::ratchet::scope::flipped_codeowners(today);
+    let flipped = scope::flipped_codeowners(today);
     let run = |codeowners: &str| {
         for tree in [case.base(), case.head()] {
             write(&tree, ".github/CODEOWNERS", codeowners);
@@ -913,7 +943,7 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     assert!(judged().unwrap_err().contains("another head tree"), "a mismatched fingerprint");
     write(&carried.join("head"), text, "fn rule() -> bool {\n    false\n}\n");
     let mut other = observed.clone();
-    other.head = xtask::ratchet::tree::fingerprint(&carried.join("head")).expect("readable").0;
+    other.head = tree::fingerprint(&carried.join("head")).expect("readable").0;
     keep(&other);
     assert!(judged().unwrap_err().contains("another rule-path diff"), "another diff");
     // Rule text that was not mutation-tested in this form never merges on an approval: the PR
@@ -1075,7 +1105,7 @@ fn the_judge_reads_the_head_that_was_observed() {
     );
     let error = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
     assert!(error.contains("another head tree"), "{error}");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let linked = check(&case.base(), &case.head(), &tools).unwrap_err();
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
@@ -1087,7 +1117,7 @@ fn the_judge_reads_the_head_that_was_observed() {
 #[test]
 fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let settle = |reviews: &FakeReviews| {
         let tools = case.tools(NOTHING, "any", NOTHING, reviews);
         settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools))
@@ -1106,8 +1136,8 @@ fn a_code_owner_approval_settles_a_no_verdict() {
     assert!(settle(&earlier).is_err(), "an approval of an earlier commit");
     fs::remove_file(case.head().join("lints/src/linked.rs")).unwrap();
     let tools = case.tools("unbounded-loop", "any", NOTHING, &owner);
-    let failed = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let failed = failed.unwrap();
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let failed = outcome.unwrap();
     assert!(failed.line().starts_with("ratchet: fail"), "findings still fail: {}", failed.line());
 }
 
@@ -1118,12 +1148,15 @@ impl Reviews for BrokenThreads {
     fn pull(&self, pull: u32) -> Result<Pull, String> {
         self.0.pull(pull)
     }
+
     fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
         self.0.reviews(pull)
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         Err("GitHub answered 502 for the review threads".to_owned())
     }
+
     fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
         self.0.dismissed(pull)
     }
@@ -1222,8 +1255,8 @@ fn one_workspace_s_timeout_keeps_another_s_misses() {
     declare_module(&case.head(), "extra");
     write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
     let tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
-    let verdict = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let verdict = verdict.expect("the misses are a verdict");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let verdict = outcome.expect("the misses are a verdict");
     assert_eq!(found(&verdict), vec![(Check::Mutants, "xtask/src/tidy/text.rs:1:1".to_owned())]);
     assert!(verdict.failed.iter().any(|why| why.contains("timed out")), "{:?}", verdict.failed);
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.line());
@@ -1283,8 +1316,8 @@ fn findings_without_observations_still_fail() {
     write(&case.head(), "broken-build", "");
     let mut tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     tools.head_xtask = None;
-    let unbuilt = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let unbuilt = unbuilt.expect("a verdict with a finding");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let unbuilt = outcome.expect("a verdict with a finding");
     assert!(unbuilt.line().starts_with("ratchet: fail"), "{}", unbuilt.summary());
     assert!(unbuilt.findings.iter().any(|finding| finding.check == Check::RuleSet));
     assert!(
@@ -1298,7 +1331,7 @@ fn findings_without_observations_still_fail() {
     let requested = other.tools(NOTHING, "any", NOTHING, &changes);
     let observed = observed_cleanly(&other.base(), &other.head(), &requested);
     write(&other.head(), "docs/later.md", "Written after the observation.\n");
-    let raw = xtask::ratchet::judge_all(&other.base(), &other.head(), &observed, &requested);
+    let raw = judge_all(&other.base(), &other.head(), &observed, &requested);
     let mismatched = settled(&other.base(), &requested, raw).expect("a verdict with a finding");
     assert!(mismatched.line().starts_with("ratchet: fail"), "{}", mismatched.summary());
     assert!(mismatched.findings.iter().any(|finding| finding.check == Check::Review));
@@ -1313,12 +1346,15 @@ impl Reviews for BrokenReviews {
     fn pull(&self, pull: u32) -> Result<Pull, String> {
         self.0.pull(pull)
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         Err("GitHub answered 502 for the reviews".to_owned())
     }
+
     fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
         self.0.threads(pull, after)
     }
+
     fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
         self.0.dismissed(pull)
     }
@@ -1373,7 +1409,7 @@ fn a_symlinked_head_keeps_its_findings() {
     let registry = real("xtask/src/tidy/registry.rs");
     let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
     let tools = case.tools(NOTHING, "any", NOTHING, &changes);
@@ -1428,7 +1464,7 @@ fn the_reviewer_s_round_14_probes_fail() {
 fn a_name_that_is_not_utf8_is_refused() {
     use std::os::unix::ffi::OsStrExt;
     let case = Case::new("round-15-utf8");
-    let odd = std::ffi::OsStr::from_bytes(b"\xff.rs");
+    let odd = OsStr::from_bytes(b"\xff.rs");
     let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
     let refusal = "scope: the head's path `lints/src/\\xff.rs` is not valid UTF-8";
     let loose = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
@@ -1466,8 +1502,8 @@ fn a_clash_against_the_base_is_refused() {
         for tree in [case.base(), case.head()] {
             write(&tree, &spelled, "fn spelled() {}\n");
         }
-        let odd = [b"\xff.", extension.as_bytes()].concat();
-        let odd = std::ffi::OsStr::from_bytes(&odd);
+        let odd_bytes = [b"\xff.", extension.as_bytes()].concat();
+        let odd = OsStr::from_bytes(&odd_bytes);
         let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
         let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
@@ -1532,16 +1568,23 @@ fn assert_accounted(raw: &Verdict, what: &str) {
     }
 }
 
-/// Asserts what a planted finding of `find` gives in `raw`, with the code owner's approval: the
-/// step kept it if it reached its body. With the finding the verdict fails. Without it, the
-/// step that dropped it says why; a planted failure of missing evidence stays no verdict, and
-/// one of a refused form, `refused`, which is all that is left, settles into a pass that lists
-/// it.
-fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: Step, refused: bool, what: &str) {
+/// Asserts what the planted findings of the steps `find` give in `raw`, with the code owner's
+/// approval: each step kept its own if it reached its body, and no other finding is planted.
+/// With a finding the verdict fails. Without one, a planted failure of missing evidence stays no
+/// verdict, and one of a refused form, `refused`, which is all that is left, settles into a pass
+/// that lists it. (The callers' `assert_accounted` checks that each step that did not reach its
+/// body says why.)
+fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: &[Step], refused: bool, what: &str) {
     let base = tools.work.parent().expect("the work directory is in the case").join("base");
-    let place = format!("injected/{}", find.name());
-    let kept = raw.findings.iter().any(|finding| finding.place == place);
-    assert_eq!(kept, raw.reached.contains(&find), "{what}: {}", raw.summary());
+    let planted = |finding: &&Finding| finding.place.starts_with("injected/");
+    let places: Vec<&str> =
+        raw.findings.iter().filter(planted).map(|finding| finding.place.as_str()).collect();
+    for step in STEPS {
+        let kept = places.contains(&format!("injected/{}", step.name()).as_str());
+        let expected = find.contains(&step) && raw.reached.contains(&step);
+        assert_eq!(kept, expected, "{what}: {}: {}", step.name(), raw.summary());
+    }
+    let kept = !places.is_empty();
     match settled(&base, tools, raw) {
         Ok(verdict) if kept => {
             assert!(verdict.line().starts_with("ratchet: fail"), "{what}: {}", verdict.summary());
@@ -1556,18 +1599,24 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: Step, refused: boo
     }
 }
 
-// Goal: rounds 13 and 14 of #57's review: no failure drops a finding, and the owner's approval
-// never turns a dropped one into a pass. The faults act at the steps' real read and record
-// points. Every step reaches its body or says why, with observations, without them and with
-// carried evidence that cannot be read. For every pair of a step S that fails and a step T that
-// finds, S itself included (it finds, then fails), S's failure is listed, T's finding is kept
-// whenever T reached its body, and with the owner's approval the verdict fails or stays no
-// verdict. S fails once with missing evidence and once with a refused form, which settles into
-// a pass only when no finding is left (round 15). The same holds when a phase of `observe`
-// fails instead, also without a fixed seed, as in CI. A step added to the judge is in `STEPS`,
-// or the first check fails; once there, the matrix covers it.
+// Goal: no failure drops a finding, and the owner's approval never turns a dropped one into a
+// pass. The faults act at the steps' real read and record points. Every step reaches its body
+// or says why, with observations, without them and with carried evidence that cannot be read.
+// For every step S that fails, S's failure is listed, and the judge runs three times: every
+// other step finds, each its own finding, on the same route as when nothing finds; S alone
+// finds, then fails; nothing finds (ADR-20261202-0814). So for every pair of S and a step T that
+// finds, S itself included, T's finding is kept whenever T reached its body, and with the
+// owner's approval the verdict fails or stays no verdict. S fails once
+// with missing evidence and once with a refused form, which settles into a pass only when no
+// finding is left. The same holds when a phase of `observe` fails instead, also without a fixed
+// seed, as in CI. A step added to the judge is in `STEPS`, or the first check fails; once
+// there, the matrix covers it.
 #[test]
 fn no_failed_step_drops_another_step_s_finding() {
+    // The finding steps of each failing step: declared first, since the tools borrow them.
+    let others: Vec<Vec<Step>> =
+        STEPS.iter().map(|fail| STEPS.into_iter().filter(|step| step != fail).collect()).collect();
+    let alone = STEPS.map(|step| [step]);
     let case = Case::new("faults");
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
@@ -1588,30 +1637,69 @@ fn no_failed_step_drops_another_step_s_finding() {
     tools.carried = Some(Err("the carried evidence cannot be read".to_owned()));
     assert_accounted(&judge_all(&base, &head, &observed, &tools), "unreadable carried evidence");
     tools.carried = Some(carry::Carried::read(&carried));
-    for (fail, find, fail_as) in STEPS
-        .into_iter()
-        .flat_map(|fail| STEPS.map(|find| (fail, find)))
-        .flat_map(|(fail, find)| [None, Some(Reason::Refused)].map(|kind| (fail, find, kind)))
-    {
-        tools.faults = Faults { fail: Some(fail), find: Some(find), fail_as, ..Faults::default() };
-        let pair = format!("{} fails as {fail_as:?}, {} finds", fail.name(), find.name());
-        let raw = judge_all(&base, &head, &observed, &tools);
-        assert_accounted(&raw, &pair);
-        // The step handles the planted failure as a real one, in its own words.
-        let step = format!("{}: ", fail.name());
-        let listed = |why: &String| why.starts_with(&step) && why.ends_with("injected failure");
-        assert!(raw.failed.iter().any(listed), "{pair}: {:?}", raw.failed);
-        assert_never_passes(&tools, raw, find, fail_as.is_some(), &pair);
-    }
+    assert_failures_keep_findings((&base, &head), &observed, &mut tools, (&others, &alone));
     tools.carried = None;
-    // The last phase runs as CI runs it, without a fixed seed (review of #57, round 15).
+    assert_observe_failures_keep_findings(&base, &head, &mut tools);
+}
+
+/// The route a judge run took: the steps that reached their bodies, those that skipped them and
+/// why, and the failures, in order.
+type Route = (Vec<Step>, Vec<(Step, String)>, Vec<String>);
+
+/// The route that `raw` took.
+fn route_of(raw: &Verdict) -> Route {
+    (raw.reached.clone(), raw.skipped.clone(), raw.failed.clone())
+}
+
+/// Asserts, for each step S that fails, once with missing evidence and once with a refused form,
+/// that S's failure is listed and that no finding is dropped: with every other step finding,
+/// each its own finding; with S alone finding, then failing; and with nothing found. Planting the
+/// other steps' findings changes no step's route: the run with them takes the same route as the
+/// run with none (ADR-20261202-0814).
+fn assert_failures_keep_findings<'a>(
+    (base, head): (&Path, &Path),
+    observed: &Observations,
+    tools: &mut Tools<'a>,
+    (others, alone): (&'a [Vec<Step>], &'a [[Step; 1]]),
+) {
+    assert_eq!(others.len(), STEPS.len(), "one set of other steps per step");
+    assert_eq!(alone.len(), STEPS.len(), "one set of the step alone per step");
+    let cases = STEPS.into_iter().zip(others).zip(alone).flat_map(|((fail, rest), own)| {
+        [None, Some(Reason::Refused)].map(|fail_as| (fail, rest, own, fail_as))
+    });
+    for (fail, rest, own, fail_as) in cases {
+        let mut routes: Vec<Route> = Vec::new();
+        for find in [rest.as_slice(), own.as_slice(), &[]] {
+            tools.faults = Faults { fail: Some(fail), find, fail_as, ..Faults::default() };
+            let names: Vec<&str> = find.iter().map(|step| step.name()).collect();
+            let what = format!("{} fails as {fail_as:?}, {names:?} find", fail.name());
+            let raw = judge_all(base, head, observed, tools);
+            assert_accounted(&raw, &what);
+            // The step handles the planted failure as a real one, in its own words.
+            let step = format!("{}: ", fail.name());
+            let listed = |why: &String| why.starts_with(&step) && why.ends_with("injected failure");
+            assert!(raw.failed.iter().any(listed), "{what}: {:?}", raw.failed);
+            routes.push(route_of(&raw));
+            assert_never_passes(tools, raw, find, fail_as.is_some(), &what);
+        }
+        let what = format!("{} fails as {fail_as:?}", fail.name());
+        let planted = "planting the other steps' findings changes no route";
+        assert_eq!(routes.first(), routes.last(), "{what}: {planted}");
+    }
+}
+
+/// Asserts, for each phase of `observe` that fails, that the phase's step fails and that no
+/// finding is dropped: once with every step finding, each its own finding, and once with none.
+/// The last phase runs as CI runs it, without a fixed seed.
+fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut Tools<'_>) {
+    const ALL: &[Step] = &STEPS;
     let phases = [Step::Observations, Step::TidyCorpus, Step::LintLibrary, Step::LintCases];
     let seeded =
         phases.into_iter().chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
     for (phase, fixed) in seeded.chain([(Step::Observations, false)]) {
         tools.faults = Faults { fail_observing: Some(phase), ..Faults::default() };
         tools.seed = if fixed { Some(11) } else { None };
-        let partial = observe(&base, &head, &tools);
+        let partial = observe(base, head, tools);
         assert_eq!(
             partial.failures_of(phase).count(),
             1,
@@ -1619,14 +1707,18 @@ fn no_failed_step_drops_another_step_s_finding() {
             phase.name(),
             partial.failures
         );
-        for find in STEPS {
-            tools.faults = Faults { find: Some(find), ..Faults::default() };
-            let what = format!("observing {} fails, {} finds", phase.name(), find.name());
-            let raw = judge_all(&base, &head, &partial, &tools);
+        let mut routes: Vec<Route> = Vec::new();
+        for find in [ALL, &[]] {
+            tools.faults = Faults { find, ..Faults::default() };
+            let what = format!("observing {} fails, {} steps find", phase.name(), find.len());
+            let raw = judge_all(base, head, &partial, tools);
             assert_accounted(&raw, &what);
             assert!(raw.has_failed(phase), "{what}: the phase's step fails: {:?}", raw.failed);
-            assert_never_passes(&tools, raw, find, false, &what);
+            routes.push(route_of(&raw));
+            assert_never_passes(tools, raw, find, false, &what);
         }
+        let name = phase.name();
+        assert_eq!(routes.first(), routes.last(), "observing {name}: planting changes no route");
     }
 }
 
@@ -1658,8 +1750,7 @@ fn the_judge_draws_the_placements_again() {
     assert!(
         judge(&case.base(), &case.head(), &extra, &tools).unwrap_err().contains("does not draw")
     );
-    let reseeded =
-        xtask::ratchet::observations::Observations { seed: observed.seed ^ 1, ..observed.clone() };
+    let reseeded = Observations { seed: observed.seed ^ 1, ..observed.clone() };
     assert!(judge(&case.base(), &case.head(), &reseeded, &tools).unwrap_err().contains("seed"));
     tools.commits = Some(format!("{}..{}", "b".repeat(40), "c".repeat(40)));
     let other = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
@@ -1727,7 +1818,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let case = Case::new("command-line");
     // A core change: the owner reviews, so no review and no mutants are needed for a verdict.
     write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
     let loosened = fake_xtask("error\\[line-length\\]", "any", NOTHING);
     let loose = executable(&case.place.path("loose.sh"), &loosened);
@@ -1793,12 +1884,12 @@ fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
     // A change under `lints/`, so that the lint steps run.
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
-    let real = std::env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
+    let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let bin = case.place.path("bin");
     fs::create_dir_all(&bin).expect("writable");
     let _cargo = fake_cargo(&bin.join("cargo"));
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
-    let path = std::env::var("PATH").expect("tests run with a PATH");
+    let path = env::var("PATH").expect("tests run with a PATH");
     let observations = case.place.path("observations.json");
     let observe = |color: &str| {
         let output = Command::new(&real)
@@ -1867,12 +1958,15 @@ impl Reviews for Unreviewed {
     fn pull(&self, _pull: u32) -> Result<Pull, String> {
         Ok(Pull { head: "head".to_owned(), author: Actor::app(AUTHOR_APP) })
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         Ok(Vec::new())
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         Ok(ThreadPage::default())
     }
+
     fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
         Ok(BTreeMap::new())
     }
@@ -1947,11 +2041,11 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
     println!("{}", pull_request.summary());
-    let carried = place.path("carried");
+    let carried_directory = place.path("carried");
     for (tree, from) in [("carried/base", &base), ("carried/head", &head)] {
         let _copy = Scratch::copy_of(from, &place.path(tree)).expect("the trees can be copied");
     }
-    fs::write(carried.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
+    fs::write(carried_directory.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
     let (queue_base, queue_head) = (copy("queue-base"), copy("queue-head"));
     for tree in [&queue_base, &queue_head] {
         write(tree, "docs/queued-meanwhile.md", "Another PR merged ahead in the queue.\n");
@@ -1962,7 +2056,7 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     println!("canonical {}: the merge group starts", diff.name);
     let queue_observe = real_tools(place.path("work-queue"), false, None);
     let queued = observed_cleanly(&queue_base, &queue_head, &queue_observe);
-    let carried = carry::Carried::read(&carried).expect("the carried evidence reads");
+    let carried = carry::Carried::read(&carried_directory).expect("the carried evidence reads");
     let queue_judge = real_tools(place.path("work-queue-judge"), true, Some(carried));
     let merge_group = judge(&queue_base, &queue_head, &queued, &queue_judge).expect("a verdict");
     println!("canonical {}: the merge group ends\n{}", diff.name, merge_group.summary());

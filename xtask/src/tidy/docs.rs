@@ -1,11 +1,13 @@
 //! Rules about documents: the ADRs (ADR-0000).
 
-use super::Violation;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
-pub use super::is_adr_file_name;
+pub(crate) use super::is_adr_file_name;
+use crate::adr::id::AdrId;
+use crate::adr::index;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -17,26 +19,23 @@ const ADR_SECTIONS: [&str; 6] = [
     "## Evidence",
 ];
 
-/// Well-formed beginnings of an ADR status line (ADR-0000). An ADR needs none: one on `main` is
-/// in force, and the workspace rule `adr-in-force` allows only `Superseded by` in the tree
-/// (ADR-20261129-1613). The other forms stay well-formed here so that this per-file rule judges
-/// the form alone.
-const ADR_STATUSES: [&str; 4] = [
-    "- Status: Proposed",
-    "- Status: Accepted",
-    "- Status: Superseded by ADR-",
-    "- Status: Deprecated",
-];
+/// The well-formed beginning of an ADR status line (ADR-0000). An ADR needs none: one on
+/// `main` is in force, so the only status is `Superseded by` (ADR-20261129-1613). This per-file
+/// rule rejects `Proposed`, `Accepted` and `Deprecated` as the file is saved, before the
+/// workspace rule `adr-in-force` sees them. A status line in another form, such as
+/// `- **Status:** Superseded by ADR-<id>`, `* Status:` or an indented one, is malformed too.
+const ADR_STATUSES: [&str; 1] = ["- Status: Superseded by ADR-"];
 
 /// Checks one ADR: any status line it has is well formed, and it has every section (ADR-0000,
 /// ADR-20261129-1613). Whether it is indexed is no longer checked: the index is printed from
 /// the ADR files, so it lists every one (ADR-20261201-1517).
-pub fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
     let mut violations = Vec::new();
     let is_malformed = |line: &&str| {
-        line.starts_with("- Status:") && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
+        index::status_value(line).is_some()
+            && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
     };
     if text.lines().any(|line| is_malformed(&line)) {
         let message = "ADR has a malformed status line; delete it, because an ADR on `main` is \
@@ -54,8 +53,8 @@ pub fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
 
 /// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
 /// context of the rule `adr-number`. Both kinds share one ID space (ADR-20261129-0742).
-pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
-    let is_adr = |path: &&std::path::PathBuf| {
+pub(crate) fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
+    let is_adr = |path: &&PathBuf| {
         path.file_name().is_some_and(|name| is_adr_file_name(&name.to_string_lossy()))
     };
     let mut paths: Vec<String> = super::adr_directory_entries(root)?
@@ -75,14 +74,18 @@ pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
 /// Two branches that each start an ADR in the same UTC minute merge without a conflict,
 /// because the slugs differ. This rule sees the clash, in the merge queue at the latest. The
 /// title check catches an ADR that was moved by renaming its file alone.
-pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Vec<Violation> {
+pub(crate) fn check_adr_number(
+    relative: &Path,
+    text: &str,
+    adr_paths: &[String],
+) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
-    let id = crate::adr::id::AdrId::of_file_name(&name);
-    let id = id.expect("check_adr_number is called on ADR files only");
+    let parsed = AdrId::of_file_name(&name);
+    let id = parsed.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
     let id_of = |path: &str| {
         let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());
-        crate::adr::id::AdrId::of_file_name(&file)
+        AdrId::of_file_name(&file)
     };
     let is_same =
         |other: &&String| Path::new(other.as_str()) != relative && id_of(other) == Some(id);
@@ -107,9 +110,10 @@ pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Ve
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{adr_file_names, check_adr, check_adr_number};
     use crate::tidy::entries_of;
-    use std::path::Path;
 
     fn rules(violations: &[super::Violation]) -> Vec<&'static str> {
         violations.iter().map(|violation| violation.rule).collect()
@@ -210,6 +214,20 @@ mod tests {
         let violations = check_adr(Path::new("docs/design/0002-y.md"), bad);
         assert_eq!(rules(&violations)[..1], ["adr-status"]);
         assert_eq!(violations.len(), 6, "status and five missing sections");
+        let forms = ["- **Status:** Accepted", "* Status: Accepted", "+ Status: Proposed"];
+        let others = [
+            "  - Status: Accepted",
+            "- status: Accepted",
+            "* Status: Superseded by ADR-0002",
+            "- - Status: A",
+            "- Status: Accepted",
+            "- Status: Proposed",
+            "- Status: Deprecated",
+        ];
+        for form in forms.into_iter().chain(others) {
+            let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
+            assert_eq!(rules(&check_adr(path, &malformed)), ["adr-status"], "{form}");
+        }
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.

@@ -14,12 +14,15 @@
 //! The extension is not `.rs` on purpose: rustfmt, the edit hook and tidy's own walk then leave
 //! the deliberate violations alone. Context such as the ADR index comes from the real workspace.
 
-use super::fixture_virtual_path as virtual_path;
-use super::registry::{self, RuleKind};
-use super::{FIXTURE_DIRECTORY, FIXTURE_PATH_MARKER as PATH_MARKER, check_single_file};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use super::registry::{self, RuleKind};
+use super::{
+    FIXTURE_DIRECTORY, FIXTURE_PATH_MARKER as PATH_MARKER, check_single_file,
+    fixture_virtual_path as virtual_path,
+};
 
 /// Directory of tidy's fixtures, below [`FIXTURE_DIRECTORY`].
 const TIDY_FIXTURES: &str = "tidy";
@@ -50,12 +53,12 @@ fn rules_fired(id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String
 fn problems(outcome: &str, expected: impl Fn(&'static str) -> BTreeSet<&'static str>) -> String {
     let mut problems = Vec::new();
     for id in registry::rule_ids_of(RuleKind::Source) {
-        let expected = expected(id);
+        let wanted = expected(id);
         match rules_fired(id, outcome) {
-            Ok(fired) if fired == expected => {}
+            Ok(fired) if fired == wanted => {}
             Ok(fired) => {
                 let name = format!("{id}.{outcome}.fixture");
-                problems.push(format!("{name}: expected {expected:?}, but {fired:?} fired"));
+                problems.push(format!("{name}: expected {wanted:?}, but {fired:?} fired"));
             }
             Err(problem) => problems.push(problem),
         }

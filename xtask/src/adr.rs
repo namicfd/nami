@@ -2,27 +2,31 @@
 //! ADR-20261129-0742).
 //!
 //! - `adr new --policy <slug>` writes `docs/design/YYYYMMDD-HHMM-<slug>.md` from the template,
-//!   named after the current UTC minute; `--technical` writes it in `docs/decisions/`. Agents
-//!   never type an ID: two branches then clash only if they start an ADR in the same minute,
-//!   and the `adr clashes` check on each pull request fails the one that moves. The kind has no
-//!   default, so that every new ADR is classified on purpose.
+//!   named after the current UTC minute; `--technical` writes it in `docs/decisions/`. Agents never
+//!   type an ID: two branches then clash only if they start an ADR in the same minute, and the `adr
+//!   clashes` check on each pull request fails the one that moves. The kind has no default, so that
+//!   every new ADR is classified on purpose.
 //! - `adr index` prints the index of each kind. It is not committed (ADR-20261201-1517).
 //!
 //! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]). Both kinds share one ID
 //! space.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 pub mod id;
 pub mod index;
 pub mod rules;
 
-use crate::tidy::{ADR_DIRECTORIES, Violation};
-use id::{AdrId, Stamp, is_slug};
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::{fs, io};
 
+use id::{AdrId, Stamp, is_slug};
+
+use crate::tidy::{ADR_DIRECTORIES, Violation};
+
+/// The usage line that ends `cargo xtask adr`'s errors for unknown or malformed arguments.
 const USAGE: &str = "usage: cargo xtask adr new --policy <slug> | new --technical <slug> | index";
 
 /// Minutes that [`new_adr`] tries after the current one when that one is taken.
@@ -127,7 +131,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
               clock (ADR-20261128-1856)"
 )]
 fn now() -> Result<Stamp, String> {
-    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let seconds = since
         .map_err(|_| "the clock is before 1970, which no ADR ID names; set the clock".to_owned())?
         .as_secs();
@@ -136,9 +140,11 @@ fn now() -> Result<Stamp, String> {
     })
 }
 
-/// Writes a new ADR named `slug` in the tree at `root`, with the ID `now`, or the first later
-/// minute that no ADR of either kind has, in the directory of `kind`. Nothing else is written.
-/// Returns the new file, relative to `root`.
+/// Writes a new ADR named `slug` in the directory of `kind` in the tree at `root`.
+///
+/// Its ID is `now`, or the first later minute that no ADR of either kind has. Apart from that
+/// directory, if it is missing, nothing else is written. Returns the new file, relative to
+/// `root`.
 ///
 /// # Errors
 ///
@@ -227,10 +233,13 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::process::ExitCode;
+
     use super::id::Stamp;
     use super::{Kind, check, index, new_adr};
+    use crate::tidy;
     use crate::tidy::scratch::Scratch;
-    use std::fs;
 
     fn stamp(hour: u32, minute: u32) -> Stamp {
         Stamp::new(2026, 11, 28, hour, minute).expect("a valid minute")
@@ -275,7 +284,7 @@ mod tests {
         let root = crate::workspace_root();
         let readme = fs::read_to_string(root.join(Kind::Policy.readme())).unwrap();
         let code = |arguments: &[&str]| format!("{:?}", super::run(arguments));
-        let failure = format!("{:?}", std::process::ExitCode::FAILURE);
+        let failure = format!("{:?}", ExitCode::FAILURE);
         assert_eq!(code(&["index", "--write"]), failure, "`--write` is refused");
         assert_eq!(fs::read_to_string(root.join(Kind::Policy.readme())).unwrap(), readme);
         assert_ne!(code(&["index"]), failure, "printing succeeds");
@@ -295,7 +304,7 @@ mod tests {
             let path = new_adr(scratch.root(), kind, "x", stamp(23, minute)).unwrap();
             assert!(path.starts_with(kind.directory()), "{}", path.display());
             let text = fs::read_to_string(scratch.root().join(&path)).unwrap();
-            let violations = crate::tidy::check_single_file(scratch.root(), &path, &text).unwrap();
+            let violations = tidy::check_single_file(scratch.root(), &path, &text).unwrap();
             assert_eq!(violations, Vec::new());
         }
     }

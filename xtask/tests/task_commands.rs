@@ -2,13 +2,29 @@
 //! GitHub issues from a fake (ADR-0021).
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{env, fs, process};
+
+use xtask::issue;
+use xtask::issue::Draft;
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
+use xtask::queue::failure;
+use xtask::queue::failure::{Failure, Vocabulary};
 use xtask::task::acceptance::Acceptance;
-use xtask::task::execute;
 use xtask::task::passes::{self, PullHead, Pulls, Services};
 use xtask::task::plan::Task;
+use xtask::task::{claims, execute};
+
+/// A kind of request that fails alone.
+#[derive(PartialEq, Eq)]
+enum Partly {
+    /// The lookup of a pull request's head.
+    Heads,
+    /// The listing of the open issues and pull requests.
+    Listing,
+}
 
 /// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
 /// It records whose comments were asked for, the comments posted and the labels removed. The
@@ -21,8 +37,8 @@ struct Fake {
     queued: Vec<u32>,
     /// The pull requests whose head branch is in a fork.
     forks: Vec<u32>,
-    /// True if only the lookup of a pull request's head fails.
-    heads_down: bool,
+    /// The one kind of request that fails, if any, while the others work.
+    partly_down: Option<Partly>,
     is_down: bool,
     is_label_gone: bool,
     asked: RefCell<Vec<u32>>,
@@ -35,37 +51,49 @@ impl GitHub for Fake {
         let found = self.issues.iter().find(|issue| issue.number == number).cloned();
         found.filter(|_| !self.is_down).ok_or_else(|| format!("no issue #{number}"))
     }
+
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
         let open = self.issues.iter().filter(|issue| issue.is_open).cloned().collect();
-        if self.is_down { Err("GitHub is down".to_owned()) } else { Ok(open) }
+        if self.is_down || self.partly_down == Some(Partly::Listing) {
+            Err("GitHub is down".to_owned())
+        } else {
+            Ok(open)
+        }
     }
+
     fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
         self.asked.borrow_mut().push(number);
         let comments = self.comments.iter().filter(|(of, _)| *of == number);
         Ok(comments.map(|(_, comment)| comment.clone()).collect())
     }
+
     fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String> {
         let events = self.events.iter().filter(|(of, _)| *of == number);
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("the task commands never file issues".to_owned())
     }
+
     fn comment(&self, number: u32, body: &str) -> Result<Comment, String> {
         self.posted.borrow_mut().push((number, body.to_owned()));
         let at = Timestamp::parse("2026-11-26T09:00:00Z")?;
         let author = "nami-agent[bot]".to_owned();
         Ok(Comment { author, body: body.to_owned(), created_at: at.clone(), updated_at: at })
     }
+
     fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
         self.removed.borrow_mut().push((number, label.to_owned()));
         Ok(())
     }
+
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         let names = ["bug", "docs", "guardrail-gap", "needs-decision"];
         let kept = names.iter().filter(|name| !self.is_label_gone || **name != "needs-decision");
         Ok(kept.map(|name| (*name).to_owned()).collect())
     }
+
     fn is_queued(&self, number: u32) -> Result<bool, String> {
         if self.is_down {
             Err("GitHub is down".to_owned())
@@ -73,8 +101,9 @@ impl GitHub for Fake {
             Ok(self.queued.contains(&number))
         }
     }
+
     fn head_is_here(&self, number: u32) -> Result<bool, String> {
-        if self.is_down || self.heads_down {
+        if self.is_down || self.partly_down == Some(Partly::Heads) {
             Err(format!("cannot read #{number}'s head"))
         } else {
             Ok(!self.forks.contains(&number))
@@ -126,8 +155,8 @@ fn issue(number: u32, author: &str, labels: &[&str]) -> Issue {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git").args(arguments).current_dir(directory).output();
-    let output = output.expect("git runs");
+    let ran = Command::new("git").args(arguments).current_dir(directory).output();
+    let output = ran.expect("git runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {arguments:?} failed: {stderr}");
     String::from_utf8(output.stdout).expect("git prints UTF-8")
@@ -146,11 +175,11 @@ fn tasks_json(a_passes: bool) -> String {
 
 /// A bare remote and one clone holding a committed plan with tasks `a` and `b` (b needs a).
 fn setup(name: &str) -> (PathBuf, PathBuf) {
-    let root = std::env::temp_dir().join(format!("nami-task-{name}-{}", std::process::id()));
+    let root = env::temp_dir().join(format!("nami-task-{name}-{}", process::id()));
     if root.exists() {
-        std::fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
+        fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
     }
-    std::fs::create_dir_all(&root).expect("temporary directory is writable");
+    fs::create_dir_all(&root).expect("temporary directory is writable");
     let _ = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
     let _ = git(&root, &["clone", "--quiet", "remote.git", "clone"]);
     let clone = root.join("clone");
@@ -159,9 +188,9 @@ fn setup(name: &str) -> (PathBuf, PathBuf) {
     }
     let _ = git(&clone, &["config", "commit.gpgsign", "false"]);
     let plan = clone.join("docs/exec-plans/active/p");
-    std::fs::create_dir_all(&plan).expect("plan directory is writable");
-    std::fs::write(plan.join("plan.md"), "# Plan\n### a\n### b\n").expect("plan.md is written");
-    std::fs::write(plan.join("tasks.json"), tasks_json(false)).expect("tasks.json is written");
+    fs::create_dir_all(&plan).expect("plan directory is writable");
+    fs::write(plan.join("plan.md"), "# Plan\n### a\n### b\n").expect("plan.md is written");
+    fs::write(plan.join("tasks.json"), tasks_json(false)).expect("tasks.json is written");
     let _ = git(&clone, &["add", "."]);
     let _ = git(&clone, &["commit", "--quiet", "-m", "plan"]);
     assert!(clone.join(".git").exists(), "the clone is a git checkout");
@@ -174,8 +203,8 @@ fn run(clone: &Path, arguments: &[&str]) -> Result<String, String> {
 
 /// Commits `.github/CODEOWNERS` naming `@owner` and pushes it as the remote's `main`.
 fn push_code_owners(clone: &Path) {
-    std::fs::create_dir_all(clone.join(".github")).expect("directory is writable");
-    std::fs::write(clone.join(".github/CODEOWNERS"), "/x/ @owner\n").expect("file is written");
+    fs::create_dir_all(clone.join(".github")).expect("directory is writable");
+    fs::write(clone.join(".github/CODEOWNERS"), "/x/ @owner\n").expect("file is written");
     let _ = git(clone, &["add", "."]);
     let _ = git(clone, &["commit", "--quiet", "-m", "code owners"]);
     let _ = git(clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
@@ -196,12 +225,11 @@ fn issue_commands_trust_the_code_owners_on_main() {
         created_at: Timestamp::parse("2026-11-26T08:00:00Z").expect("a time"),
     };
     let github = Fake { issues, events: vec![(5, added)], ..Fake::default() };
-    let issue_command =
-        |arguments: &[&str]| xtask::issue::execute(&clone, "origin", &github, arguments);
+    let issue_command = |arguments: &[&str]| issue::execute(&clone, "origin", &github, arguments);
     let unknown = issue_command(&["show", "3"]).expect_err("no main yet");
     assert!(unknown.contains("on origin/main"), "{unknown}");
     push_code_owners(&clone);
-    std::fs::write(clone.join(".github/CODEOWNERS"), "/x/ @other\n").expect("file is written");
+    fs::write(clone.join(".github/CODEOWNERS"), "/x/ @other\n").expect("file is written");
     let _ = git(&clone, &["add", "."]);
 
     let shown = issue_command(&["show", "#3"]).expect("owner is a code owner on main");
@@ -212,11 +240,11 @@ fn issue_commands_trust_the_code_owners_on_main() {
     let draft = root.join("finding.md");
     let finding =
         "# A finding\n\n- Found in: task a\n\n## What happened\n\nX.\n\n## Proposed fix\n\nY.\n";
-    std::fs::write(&draft, finding).expect("draft is written");
+    fs::write(&draft, finding).expect("draft is written");
     let path = draft.to_string_lossy().into_owned();
     let filed = issue_command(&["file", "--kind", "bug", &path]).expect_err("the fake refuses");
     assert!(filed.contains("never file issues"), "the draft reached GitHub: {filed}");
-    std::fs::write(&draft, "# A finding\n").expect("draft is written");
+    fs::write(&draft, "# A finding\n").expect("draft is written");
     let broken = issue_command(&["file", "--kind", "bug", &path]).expect_err("incomplete");
     assert!(broken.contains("the finding needs"), "{broken}");
     let missing = issue_command(&["file", "--kind", "bug", "/no/such/file.md"]);
@@ -226,9 +254,9 @@ fn issue_commands_trust_the_code_owners_on_main() {
     );
     assert!(issue_command(&["list"]).expect_err("usage").starts_with("usage:"));
 
-    let decision = root.join("decision.md");
-    std::fs::write(&decision, "Agents may\nremove it.\n").expect("decision is written");
-    let decision = decision.to_string_lossy().into_owned();
+    let decision_file = root.join("decision.md");
+    fs::write(&decision_file, "Agents may\nremove it.\n").expect("decision is written");
+    let decision = decision_file.to_string_lossy().into_owned();
     let decide = |number: &str, by: &str| {
         let options = ["--by", by, "--date", "2026-11-26", "--source", "lead session"];
         issue_command(&[&["decide", number][..], &options, &[decision.as_str()]].concat())
@@ -248,7 +276,7 @@ fn issue_commands_trust_the_code_owners_on_main() {
                   2026-11-26\nSource: lead session\n";
     assert_eq!(*github.posted.borrow(), [(5, record.to_owned())]);
     assert_eq!(*github.removed.borrow(), [(5, "needs-decision".to_owned())]);
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 /// The label history of issue `number` in which an owner removes the bot's `needs-decision`
@@ -402,7 +430,71 @@ fn issues_are_claimed_like_tasks() {
 
     let check = check_pr(&clone, &["HEAD", "task/issue-3"]);
     assert_eq!(check, Ok(String::new()), "an issue has no owner paths to warn about");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: an issue that an open PR by the bot or a code owner says it fixes is held, though no
+// claim holds it, as on a `req/<slug>` branch (ADR-20261202-0629, point 5): `ready` leaves it
+// out and `claim` says why, whatever closing word the PR uses. A stranger's PR, a closed PR,
+// an issue, a closing word in a comment or another issue's number holds nothing; when the
+// open PRs cannot be listed, both fail.
+#[test]
+fn an_issue_that_an_open_pull_request_fixes_is_held() {
+    let (root, clone) = setup("fixing-pulls");
+    push_code_owners(&clone);
+    let pull = |number: u32, author: &str, body: &str| Issue {
+        is_pull_request: true,
+        body: body.to_owned(),
+        ..issue(number, author, &[])
+    };
+    let mut github = Fake {
+        issues: vec![issue(3, "nami-agent[bot]", &["bug"]), pull(40, "outsider", "Fixes #3\n")],
+        ..Fake::default()
+    };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let listed = "a\tTask a\nissue-3\tIssue 3\n".to_owned();
+    let held = "a\tTask a\n".to_owned();
+    assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a stranger's PR holds nothing");
+    let claimed = task(&github, &["claim", "issue-3"]).expect("a stranger's PR holds nothing");
+    assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
+    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+
+    let reason = "cannot claim `issue-3`: #40's description closes issue #3: the fix is in \
+                  flight and #40's merge closes the issue, so take other work";
+    for author in ["nami-agent[bot]", "Owner"] {
+        github.issues[1].author = author.to_owned();
+        assert_eq!(task(&github, &["ready"]), Ok(held.clone()), "{author}'s PR holds it");
+        let refused = task(&github, &["claim", "issue-3"]).expect_err("held");
+        assert_eq!(refused, reason, "{author}");
+    }
+    for (body, why) in [
+        ("<!-- Fixes #3 -->\n", "a comment closes nothing"),
+        ("Fixes #30\n", "another issue"),
+        ("Refs #3\n", "no closing word"),
+    ] {
+        github.issues[1].body = body.to_owned();
+        assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "{why}");
+    }
+    github.issues[1].body = "Part of the request.\n\nCloses #3\n".to_owned();
+    assert_eq!(task(&github, &["ready"]), Ok(held), "any closing word");
+    let by_closes = task(&github, &["claim", "issue-3"]).expect_err("held by `Closes`");
+    assert_eq!(by_closes, reason, "the reason quotes none of the description's words");
+    github.issues[1].is_pull_request = false;
+    assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "an issue fixes nothing");
+    github.issues[1].is_pull_request = true;
+    github.issues[1].is_open = false;
+    assert_eq!(task(&github, &["ready"]), Ok(listed), "a closed PR is not listed as open");
+
+    github.issues[1].is_open = true;
+    github.partly_down = Some(Partly::Listing);
+    let unknown = task(&github, &["ready"]).expect_err("the open PRs are unknown");
+    let incomplete = "cannot list the issues, so this list is incomplete: GitHub is down";
+    assert!(unknown.starts_with(incomplete) && unknown.ends_with("\na\tTask a\n"), "{unknown}");
+    let refused = task(&github, &["claim", "issue-3"]).expect_err("the open PRs are unknown");
+    let unlisted = "cannot claim `issue-3`: cannot list the open pull requests, so whether one \
+                    fixes it is unknown: GitHub is down";
+    assert_eq!(refused, unlisted, "never claimed while a fix may be in flight");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 /// The bot's issue about failed run `run` of PR #45.
@@ -466,10 +558,14 @@ fn queue_failures_wait_for_their_fix() {
     assert!(no_pull.contains("#45, which issue #3 names, is not a pull request"), "{no_pull}");
     github.issues[1].is_pull_request = true;
     github.issues[0].author = "owner".to_owned();
+    let ordinary = task(&github, &["claim", "issue-3"]).expect_err("#45 still fixes it");
+    assert!(ordinary.ends_with("#45's merge closes the issue, so take other work"), "{ordinary}");
+    assert!(!ordinary.contains("ADR-0021, point 6"), "no queue failure's reason: {ordinary}");
+    github.issues[1].body = "Summary.\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(listed), "only the bot files queue failures");
     let plain = task(&github, &["claim", "issue-3"]).expect("an ordinary issue");
     assert!(plain.contains("work on the branch `task/issue-3`"), "{plain}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: without the repository's `needs-decision` label, renamed or deleted, nobody can tell
@@ -490,7 +586,7 @@ fn a_missing_decision_label_holds_every_issue() {
     assert!(ready.ends_with("\na\tTask a\n"), "the plan tasks are still named: {ready}");
     let claim = task(&["claim", "issue-3"]).expect_err("held");
     assert!(claim.contains("cannot claim `issue-3`: the repository has no"), "{claim}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a queue failure of a PR that the bot did not open is held whatever its labels say, so
@@ -508,62 +604,56 @@ fn a_humans_failed_pull_request_is_held_without_the_label() {
     let handover =
         "a human rebases it or moves its ADR, re-queues it and closes issue #3 (ADR-0021";
     assert!(refused.contains(handover), "{refused}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 /// A fixture whose `main` has the two queue workflows, `ci.yml` and `guardrails.yml`, and
 /// whose `origin` stands for `https://github.com/namicfd/nami`, rewritten to the local remote,
 /// so that the CI app's issues can be checked; and the vocabulary of that `main`.
-fn ci_setup(name: &str) -> (PathBuf, PathBuf, xtask::queue::failure::Vocabulary) {
+fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
     let (root, clone) = setup(name);
-    std::fs::create_dir_all(clone.join(".github/workflows")).expect("directory is writable");
+    fs::create_dir_all(clone.join(".github/workflows")).expect("directory is writable");
     let workflow = "name: ci\njobs:\n  gate:\n    name: gate\n";
-    std::fs::write(clone.join(".github/workflows/ci.yml"), workflow).expect("file is written");
+    fs::write(clone.join(".github/workflows/ci.yml"), workflow).expect("file is written");
     let guardrails = "name: guardrails\njobs:\n  ratchet:\n    name: ratchet\n";
-    std::fs::write(clone.join(".github/workflows/guardrails.yml"), guardrails)
-        .expect("file is written");
+    fs::write(clone.join(".github/workflows/guardrails.yml"), guardrails).expect("file is written");
     let github = "https://github.com/namicfd/nami";
     let local = root.join("remote.git");
     let rewrite = format!("url.{}.insteadOf", local.display());
     let _ = git(&clone, &["config", "remote.origin.url", github]);
     let _ = git(&clone, &["config", &rewrite, github]);
     push_code_owners(&clone);
-    let vocabulary = xtask::queue::failure::Vocabulary::load(&clone, "origin/main")
-        .expect("main's queue workflows are readable");
+    let vocabulary =
+        Vocabulary::load(&clone, "origin/main").expect("main's queue workflows are readable");
     (root, clone, vocabulary)
 }
 
 /// The CI app's issue #`number` with the title and body that `queue failed` writes for run
 /// `run` of PR #45 in `repository`.
-fn ci_failure(
-    vocabulary: &xtask::queue::failure::Vocabulary,
-    number: u32,
-    run: u64,
-    repository: &str,
-) -> Issue {
+fn ci_failure(vocabulary: &Vocabulary, number: u32, run: u64, repository: &str) -> Issue {
     ci_failure_naming(vocabulary, number, run, repository, &[])
 }
 
 /// Like [`ci_failure`], for an issue that names the open issues `earlier` about #45's
 /// failures in other merge groups, as `queue failed` writes it when it sees them.
 fn ci_failure_naming(
-    vocabulary: &xtask::queue::failure::Vocabulary,
+    vocabulary: &Vocabulary,
     number: u32,
     run: u64,
     repository: &str,
     earlier: &[u32],
 ) -> Issue {
-    let report = xtask::queue::failure::Failure {
+    let report = Failure {
         pull: 45,
         author: "nami-agent[bot]".to_owned(),
-        group: std::collections::BTreeSet::new(),
+        group: BTreeSet::new(),
         repository: repository.to_owned(),
         run,
         jobs: Vec::new(),
         earlier: earlier.iter().copied().collect(),
     };
-    let finding = xtask::queue::failure::finding(&report, vocabulary);
-    let draft = xtask::issue::Draft::parse(&finding).expect("the finding parses");
+    let finding = failure::finding(&report, vocabulary);
+    let draft = Draft::parse(&finding).expect("the finding parses");
     Issue { author: "nami-ci[bot]".to_owned(), body: draft.body, ..queue_failure(number, run) }
 }
 
@@ -596,7 +686,7 @@ fn the_ci_apps_queue_failures_wait_like_the_bots() {
     assert_eq!(task(&github, &["ready"]), Ok(listed), "no fix in flight: work for an agent");
     let claimed = task(&github, &["claim", "issue-3"]).expect("work for an agent");
     assert!(claimed.contains("fix it on #45's own branch"), "{claimed}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a queue-failure issue, by the CI app or the bot, is work for agents only if its PR
@@ -624,7 +714,7 @@ fn queue_failures_of_other_prs_are_held() {
     github.forks.clear();
     let listed = task(&github, &["ready"]).expect("both are work");
     assert!(listed.contains("issue-3\t") && listed.contains("issue-4\t"), "{listed}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: when GitHub cannot say where a queue-failure PR's head is, the issue is never
@@ -638,7 +728,7 @@ fn an_unknown_head_holds_the_issue() {
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let claimed = task(&github, &["claim", "issue-3"]).expect("work while the head is known");
     assert!(claimed.contains("fix it on #45's own branch"), "{claimed}");
-    github.heads_down = true;
+    github.partly_down = Some(Partly::Heads);
     let status = task(&github, &["status"]).expect("status works");
     assert!(status.contains("its fix's state is unknown: cannot read #45's head"), "{status}");
     assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
@@ -646,7 +736,7 @@ fn an_unknown_head_holds_the_issue() {
     assert!(ready.starts_with("1 issue(s) left out"), "{ready}");
     let refused = task(&github, &["claim", "issue-3"]).expect_err("the head is unknown");
     assert!(refused.contains("cannot read #45's head"), "{refused}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: when the CI app's issues cannot be checked here, `ready` says so and fails instead
@@ -663,7 +753,7 @@ fn an_unchecked_ci_issue_makes_ready_fail() {
     let ready = execute(&clone, "origin", &github, &["ready"]).expect_err("incomplete");
     assert!(ready.starts_with("1 issue(s) left out"), "{ready}");
     assert!(ready.ends_with("a\tTask a\nissue-5\tIssue 5\n"), "{ready}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: hostile bodies under a queue-failure title by the CI app make `task ready` and
@@ -695,7 +785,7 @@ fn hostile_ci_bodies_never_panic() {
         let refused = task(&["claim", &format!("issue-{number}")]).expect_err("untrusted");
         assert!(refused.contains("`nami-ci[bot]`, whom agents trust only"), "{refused}");
     }
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a second failed run of the same PR, in another merge group, is new work. Its issue,
@@ -714,7 +804,7 @@ fn a_second_queue_failure_is_ready_while_the_first_waits() {
     assert_eq!(task(&github, &["ready"]), Ok(second_line.clone()), "new work");
     assert!(task(&github, &["claim", "issue-3"]).expect_err("waits").contains("in flight"));
     let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let first_claim = xtask::task::claims::claim(&clone, "origin", &[], "issue-3", "first", &main);
+    let first_claim = claims::claim(&clone, "origin", &[], "issue-3", "first", &main);
     let _ = first_claim.expect("the first fixer keeps its claim");
     assert_eq!(task(&github, &["ready"]), Ok(second_line), "the first's claim holds nothing");
     let claimed = task(&github, &["claim", "issue-4"]).expect("the new failure");
@@ -723,7 +813,7 @@ fn a_second_queue_failure_is_ready_while_the_first_waits() {
     assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", true)));
     github.issues[2].body = "Fixes #3\nFixes #4".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both wait now");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: when both queue workflows failed for one merge group and each run filed before it saw
@@ -756,7 +846,7 @@ fn two_issues_of_one_merge_group_take_one_session() {
     assert!(other.contains("claimed issue-5"), "{other}");
     // A claim that raced past the check shows in `status` as held by the other.
     let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let raced = xtask::task::claims::claim(&clone, "origin", &[], "issue-4", "racer", &main);
+    let raced = claims::claim(&clone, "origin", &[], "issue-4", "racer", &main);
     let _ = raced.expect("a claim made without `task claim`");
     let status = task(&github, &["status"]).expect("status works");
     let line = |id: &str| status.lines().find(|line| line.starts_with(id)).unwrap_or("");
@@ -773,7 +863,7 @@ fn two_issues_of_one_merge_group_take_one_session() {
         in_flight.contains("#45 says `Fixes #3`, and it records a failure of #45"),
         "{in_flight}"
     );
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a lookup that fails for one issue leaves out only that issue: `ready` fails, says how
@@ -793,7 +883,7 @@ fn a_failed_lookup_leaves_out_only_its_issue() {
         "1 issue(s) left out because their state is unknown or cannot be checked, so this list \
          is incomplete; the rest of the list:\na\tTask a\nissue-5\tIssue 5\n"
     );
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: validate, ready, status, claim and release agree with each other and with the
@@ -822,7 +912,7 @@ fn commands_follow_a_task_through_its_life() {
     let again = run(&clone, &["claim", "a"]).expect_err("a held task cannot be claimed");
     assert!(again.contains("claimed by agent: "), "{again}");
     assert_eq!(run(&clone, &["ready"]), Ok(String::new()), "nothing is ready while a is held");
-    let holder = std::env::var("NAMI_AGENT_ID").unwrap_or_else(|_| "tester".to_owned());
+    let holder = env::var("NAMI_AGENT_ID").unwrap_or_else(|_| "tester".to_owned());
     let held = run(&clone, &["status"]).expect("status works");
     assert!(held.contains(&format!("by agent: {holder}, session: ")), "{held}");
     assert!(held.contains("blocked on a; can stack on task/a"), "{held}");
@@ -864,7 +954,7 @@ fn commands_follow_a_task_through_its_life() {
         let _ = git(&clone, &["push", "--quiet", "origin", &format!("HEAD:{nested}")]);
     }
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "a is still free");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: check-pr refuses a change that sets `passes` from a branch that is not the task's,
@@ -875,7 +965,7 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     let (root, clone) = setup("check-pr");
     let base = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
     let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
-    std::fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
+    fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
     let error = check_pr(&clone, &[&base]).expect_err("setting passes is rejected");
     assert!(error.contains("sets `passes` on `a`, but comes from ``"), "{error}");
     let check = run(&clone, &["check-pr", &base]).expect_err("not a command of execute");
@@ -885,12 +975,12 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     let marked = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
     assert_eq!(check_pr(&clone, &[&marked]), Ok(String::new()), "unchanged passes are fine");
 
-    std::fs::create_dir_all(clone.join("src/a")).expect("source directory is writable");
-    std::fs::write(clone.join("src/a/lib.rs"), "").expect("owned file is written");
-    std::fs::write(clone.join("outside.rs"), "").expect("outside file is written");
+    fs::create_dir_all(clone.join("src/a")).expect("source directory is writable");
+    fs::write(clone.join("src/a/lib.rs"), "").expect("owned file is written");
+    fs::write(clone.join("outside.rs"), "").expect("outside file is written");
     // Widening its own owner paths does not help a task: the base definition counts, and the
     // edit to tasks.json is itself reported.
-    std::fs::write(&tasks, tasks_json(true).replace("\"src/a\"", "\"src\"")).expect("written");
+    fs::write(&tasks, tasks_json(true).replace("\"src/a\"", "\"src\"")).expect("written");
     let _ = git(&clone, &["add", "."]);
     let _ = git(&clone, &["commit", "--quiet", "-m", "work on a"]);
     let output = check_pr(&clone, &[&marked, "task/a"]).expect("warnings do not fail");
@@ -904,10 +994,10 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     assert_eq!(output.lines().collect::<Vec<_>>(), expected);
     assert_eq!(check_pr(&clone, &[&marked, "feature/x"]), Ok(String::new()), "not a task");
 
-    std::fs::write(&tasks, "{").expect("tasks.json is written");
+    fs::write(&tasks, "{").expect("tasks.json is written");
     let invalid = run(&clone, &["ready"]).expect_err("invalid plans block the commands");
     assert!(invalid.contains("invalid JSON") && invalid.contains("1 problem(s)"), "{invalid}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a PR's test merge is judged against its first parent, so a `passes` flip that `main`
@@ -920,12 +1010,12 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let (root, clone) = setup("check-pr-merge");
     let fork = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
     let _ = git(&clone, &["checkout", "--quiet", "-b", "feature"]);
-    std::fs::write(clone.join("feature.rs"), "").expect("feature file is written");
+    fs::write(clone.join("feature.rs"), "").expect("feature file is written");
     let _ = git(&clone, &["add", "."]);
     let _ = git(&clone, &["commit", "--quiet", "-m", "feature work"]);
     let _ = git(&clone, &["checkout", "--quiet", "--detach", &fork]);
     let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
-    std::fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
+    fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
     let _ = git(&clone, &["commit", "--quiet", "-am", "Set passes: a"]);
     let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
     let parent = git(&clone, &["rev-parse", "HEAD^1"]).trim().to_owned();
@@ -942,16 +1032,15 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let _ = git(&clone, &["checkout", "--quiet", "feature"]);
     let b_passes = tasks_json(true)
         .replace(r#"["b::works"], "passes": false"#, r#"["b::works"], "passes": true"#);
-    std::fs::write(&tasks, b_passes).expect("tasks.json is written");
+    fs::write(&tasks, b_passes).expect("tasks.json is written");
     let _ = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
     let _ = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
     let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
     let flip = check_pr(&clone, &[&parent, "feature"]).expect_err("the PR's own flip is refused");
     assert!(flip.contains("on `b`, but comes from `feature`") && !flip.contains("`a`"), "{flip}");
 
-    let workflow =
-        std::fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
-            .expect("ci.yml is readable");
+    let workflow = fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
+        .expect("ci.yml is readable");
     assert!(!workflow.contains("pull_request.base.sha"), "ci.yml names no stale base");
     assert!(workflow.contains("base=\"$(git rev-parse HEAD^1)\""), "a PR's base is HEAD^1");
     let is_merge_of_head = "\"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\"";
@@ -963,7 +1052,7 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
         calls == 2 && on_base == calls,
         "both check-pr calls take \"$base\": {on_base}/{calls}"
     );
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a dependency on a task in a completed plan counts as passing. Method: a completed plan
@@ -972,8 +1061,8 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
 fn completed_plans_unblock_their_dependants() {
     let (root, clone) = setup("completed");
     let done = clone.join("docs/exec-plans/completed/done");
-    std::fs::create_dir_all(&done).expect("plan directory is writable");
-    std::fs::write(done.join("plan.md"), "### c\n").expect("plan.md is written");
+    fs::create_dir_all(&done).expect("plan directory is writable");
+    fs::write(done.join("plan.md"), "### c\n").expect("plan.md is written");
     let task = |id: &str, depends: &str, passes: bool| {
         format!(
             r#"{{"id": "{id}", "title": "Task {id}", "depends_on": [{depends}],
@@ -981,13 +1070,13 @@ fn completed_plans_unblock_their_dependants() {
         )
     };
     let completed = format!("{{\"tasks\": [{}]}}", task("c", "", true));
-    std::fs::write(done.join("tasks.json"), completed).expect("tasks.json is written");
+    fs::write(done.join("tasks.json"), completed).expect("tasks.json is written");
     let active = clone.join("docs/exec-plans/active/p");
-    std::fs::write(active.join("plan.md"), "### d\n").expect("plan.md is written");
+    fs::write(active.join("plan.md"), "### d\n").expect("plan.md is written");
     let pending = format!("{{\"tasks\": [{}]}}", task("d", "\"c\"", false));
-    std::fs::write(active.join("tasks.json"), pending).expect("tasks.json is written");
+    fs::write(active.join("tasks.json"), pending).expect("tasks.json is written");
     assert_eq!(run(&clone, &["ready"]), Ok("d\tTask d\n".to_owned()), "c passes, so d is ready");
     let status = run(&clone, &["status"]).expect("status works");
     assert!(!status.contains("Task c"), "completed plans are not listed: {status}");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }

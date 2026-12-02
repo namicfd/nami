@@ -5,9 +5,12 @@
 //! GitHub repository. Tests implement the trait with fixed data. Parsing is kept apart from the
 //! process calls, so that it is tested on JSON in the shape that GitHub returns.
 
-use crate::json::{self, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::{env, io};
+
+use crate::json::{self, Value};
+use crate::task::claims;
 
 /// Most entries one listing may return. A longer list is an error, not truncated.
 pub const LIST_MAX: usize = 2_000;
@@ -15,30 +18,31 @@ pub const LIST_MAX: usize = 2_000;
 /// One issue or pull request: GitHub's issues API returns both.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issue {
-    /// Its number in the repository.
+    /// The number after `#`, from 1, in the one sequence that issues and pull requests share.
     pub number: u32,
-    /// Its title.
+    /// Its one-line title, which `issue file` compares when it looks for duplicates.
     pub title: String,
     /// The login of whoever opened it.
     pub author: String,
-    /// True while it is open.
+    /// False once it is closed: agents then neither work on it nor count it as a duplicate.
     pub is_open: bool,
-    /// True for a pull request.
+    /// True for a pull request, which the issues API lists too and agents never read as an issue.
     pub is_pull_request: bool,
-    /// The names of its labels.
+    /// The names of its labels, such as its kind and `needs-decision`.
     pub labels: Vec<String>,
     /// Its description; empty if it has none.
     pub body: String,
 }
 
-/// One comment on an issue.
+/// A comment on an issue, as the issue-comments API returns it; agents see only those by
+/// trusted authors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
     /// The login of whoever wrote it.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text; empty if it has none.
     pub body: String,
-    /// When it was posted.
+    /// When it was posted, which places it among the issue's label events.
     pub created_at: Timestamp,
     /// When its text last changed: `created_at` if it never did.
     pub updated_at: Timestamp,
@@ -47,13 +51,13 @@ pub struct Comment {
 /// A label that someone added to an issue or removed from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LabelEvent {
-    /// The label's name.
+    /// The name of the label, such as `needs-decision`.
     pub label: String,
     /// The login of whoever added or removed it.
     pub actor: String,
     /// True if it was added, false if it was removed.
     pub added: bool,
-    /// When it happened.
+    /// When it happened, which places it among the issue's comments.
     pub created_at: Timestamp,
 }
 
@@ -180,7 +184,7 @@ pub trait GitHub {
 pub fn head_is_here_from_json(pull: &Value) -> Result<bool, String> {
     let base = string_at(pull, &["base", "repo", "full_name"])?;
     let head = string_at(pull, &["head", "repo", "full_name"]).ok();
-    Ok(head.is_some_and(|head| head == base))
+    Ok(head.is_some_and(|name| name == base))
 }
 
 /// Reads an issue or pull request in the shape of GitHub's issues API.
@@ -196,9 +200,10 @@ pub fn issue_from_json(value: &Value) -> Result<Issue, String> {
         "closed" => false,
         other => return Err(format!("issue #{number} has the unknown state `{other}`")),
     };
-    let labels = value.get("labels").and_then(Value::as_array);
-    let labels = labels.ok_or_else(|| format!("issue #{number} has no `labels` array"))?;
-    let labels: Option<Vec<String>> = labels
+    let label_array = value.get("labels").and_then(Value::as_array);
+    let label_values =
+        label_array.ok_or_else(|| format!("issue #{number} has no `labels` array"))?;
+    let labels: Option<Vec<String>> = label_values
         .iter()
         .map(|label| label.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
@@ -278,9 +283,9 @@ pub fn parse_lines(text: &str) -> Result<Vec<Value>, String> {
             })
         })
         .collect();
-    let values = values?;
-    assert_eq!(values.len(), lines.len(), "one value per line");
-    Ok(values)
+    let parsed = values?;
+    assert_eq!(parsed.len(), lines.len(), "one value per line");
+    Ok(parsed)
 }
 
 /// The text at `path` below `value`: `["user", "login"]` is `value.user.login`.
@@ -323,7 +328,7 @@ fn as_number(value: &Value) -> Option<u32> {
 #[must_use]
 pub fn repository_of(root: &Path, remote: &str) -> Option<String> {
     let key = format!("remote.{remote}.url");
-    let urls = crate::task::claims::git(root, &["config", "--get-all", &key], &[], None).ok()?;
+    let urls = claims::git(root, &["config", "--get-all", &key], &[], None).ok()?;
     let mut lines = urls.lines().map(str::trim).filter(|line| !line.is_empty());
     let url = lines.next()?;
     if lines.next().is_some() {
@@ -336,11 +341,11 @@ pub fn repository_of(root: &Path, remote: &str) -> Option<String> {
 /// `git@github.com:owner/name(.git)` or `ssh://git@github.com/owner/name(.git)`.
 #[must_use]
 pub fn repository_of_url(url: &str) -> Option<String> {
-    let path = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
+    let after_host = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
         .iter()
         .find_map(|prefix| url.strip_prefix(prefix))?;
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let unslashed = after_host.trim_end_matches('/');
+    let path = unslashed.strip_suffix(".git").unwrap_or(unslashed);
     let is_part = |part: &str| {
         !part.is_empty()
             && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
@@ -352,6 +357,7 @@ pub fn repository_of_url(url: &str) -> Option<String> {
 /// [`GitHub`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct Gh {
+    /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
     /// The environment variable whose token gh uses instead of `GH_TOKEN`, if any. Only its
     /// name is kept, so that no token is ever printed with the struct.
@@ -376,6 +382,13 @@ impl Gh {
         Self { root: root.to_path_buf(), token_variable: Some(variable), hidden: None }
     }
 
+    /// The checkout that gh runs in, which decides the repository.
+    #[must_use]
+    pub(crate) fn root(&self) -> &Path {
+        assert!(!self.root.as_os_str().is_empty(), "gh runs in a checkout");
+        &self.root
+    }
+
     /// This client, with `variable` removed from gh's environment, so that gh never acts as
     /// the token it holds.
     #[must_use]
@@ -395,8 +408,8 @@ impl Gh {
         let mut command = Command::new("gh");
         let _ = command.arg("api").args(arguments).current_dir(&self.root);
         if let Some(variable) = self.token_variable {
-            let token = lookup(variable).filter(|token| !token.trim().is_empty());
-            let token = token.ok_or_else(|| format!("`{variable}` holds no token for gh"))?;
+            let found = lookup(variable).filter(|token| !token.trim().is_empty());
+            let token = found.ok_or_else(|| format!("`{variable}` holds no token for gh"))?;
             let _ = command.env("GH_TOKEN", token).env_remove(variable);
         }
         if let Some(variable) = self.hidden {
@@ -407,7 +420,7 @@ impl Gh {
 
     /// Runs `gh api` with `arguments`, and `input` on stdin; returns what gh printed.
     pub(crate) fn api(&self, arguments: &[&str], input: Option<&str>) -> Result<String, String> {
-        let mut command = self.command(arguments, &|name| std::env::var(name).ok())?;
+        let mut command = self.command(arguments, &|name| env::var(name).ok())?;
         let _ = command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
         let _ = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command
@@ -415,7 +428,7 @@ impl Gh {
             .map_err(|error| format!("cannot run gh: {error}; install the GitHub CLI"))?;
         if let Some(text) = input {
             let mut pipe = child.stdin.take().expect("stdin is piped");
-            std::io::Write::write_all(&mut pipe, text.as_bytes())
+            io::Write::write_all(&mut pipe, text.as_bytes())
                 .map_err(|error| format!("cannot write to gh: {error}"))?;
         }
         let output = child.wait_with_output().map_err(|error| format!("gh failed: {error}"))?;
@@ -466,12 +479,12 @@ impl GitHub for Gh {
     }
 
     fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
-        let labels: Vec<String> = labels.iter().map(|label| json::quote(label)).collect();
+        let quoted: Vec<String> = labels.iter().map(|label| json::quote(label)).collect();
         let request = format!(
             "{{\"title\": {}, \"body\": {}, \"labels\": [{}]}}",
             json::quote(title),
             json::quote(body),
-            labels.join(", ")
+            quoted.join(", ")
         );
         let arguments = ["--method", "POST", "repos/{owner}/{repo}/issues", "--input", "-"];
         Ok(issue_from_json(&self.one(&arguments, Some(&request))?)?.number)
@@ -514,10 +527,19 @@ impl Gh {
         let query = "query($owner: String!, $name: String!, $number: Int!) { \
                      repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
                      mergeQueueEntry { state } } } }";
-        let number = format!("number={number}");
-        let query = format!("query={query}");
-        let arguments =
-            ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
+        let number_field = format!("number={number}");
+        let query_field = format!("query={query}");
+        let arguments = [
+            "graphql",
+            "-f",
+            &query_field,
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number_field,
+        ];
         self.one(&arguments, None)
     }
 }
@@ -532,18 +554,23 @@ pub fn is_queued_from_json(graphql: &Value) -> Result<bool, String> {
     let path = ["data", "repository", "pullRequest"];
     let pull = path.iter().try_fold(graphql, |inner, key| inner.get(key));
     let entry = pull
-        .and_then(|pull| pull.get("mergeQueueEntry"))
+        .and_then(|request| request.get("mergeQueueEntry"))
         .ok_or_else(|| format!("GitHub sent no `{}.mergeQueueEntry`", path.join(".")))?;
     Ok(*entry != Value::Null)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+    use std::path::Path;
+
     use super::{
         Comment, Issue, LabelEvent, Timestamp, comment_from_json, issue_from_json,
         label_event_from_json, parse_lines,
     };
     use crate::json::parse;
+    use crate::task::claims;
+    use crate::tidy::scratch::Scratch;
 
     // Goal: a PR's head is here only when its head repository is its base repository; a
     // fork's head or a deleted one is not, and an answer without a base is an error.
@@ -585,8 +612,9 @@ mod tests {
             body: "Text.".to_owned(),
         };
         assert_eq!(issue, expected);
-        let pull = ISSUE.replace("\"body\": \"Text.\"", "\"body\": null, \"pull_request\": {}");
-        let pull = issue_from_json(&parse(&pull).unwrap()).expect("a pull request");
+        let pull_text =
+            ISSUE.replace("\"body\": \"Text.\"", "\"body\": null, \"pull_request\": {}");
+        let pull = issue_from_json(&parse(&pull_text).unwrap()).expect("a pull request");
         assert!(pull.is_pull_request && pull.body.is_empty(), "{pull:?}");
         let not_pull = ISSUE.replace("\"state\"", "\"pull_request\": null, \"state\"");
         assert!(!issue_from_json(&parse(&not_pull).unwrap()).unwrap().is_pull_request);
@@ -711,9 +739,9 @@ mod tests {
         ] {
             assert_eq!(super::repository_of_url(url), None, "{url}");
         }
-        let scratch = crate::tidy::scratch::Scratch::new("repository-of");
+        let scratch = Scratch::new("repository-of");
         let git = |arguments: &[&str]| {
-            crate::task::claims::git(scratch.root(), arguments, &[], None).expect("git runs")
+            claims::git(scratch.root(), arguments, &[], None).expect("git runs")
         };
         let _ = git(&["init", "--quiet"]);
         let _ = git(&["remote", "add", "origin", "git@github.com:namicfd/nami.git"]);
@@ -754,7 +782,7 @@ mod tests {
             _ => None,
         };
         let command = gh.command(&["x"], &tokens).expect("the token is set");
-        let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+        let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
         command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
     }
 
@@ -763,7 +791,7 @@ mod tests {
     // token (ADR-0023). An empty or unset token is an error, never a fallback to GH_TOKEN.
     #[test]
     fn each_client_takes_only_its_own_token() {
-        let root = std::path::Path::new(".");
+        let root = Path::new(".");
         let writes = super::Gh::with_token_from(root, "NAMI_FILING_TOKEN");
         let reads = super::Gh::new(root).hiding("NAMI_FILING_TOKEN");
         let removed = ("NAMI_FILING_TOKEN".to_owned(), None);

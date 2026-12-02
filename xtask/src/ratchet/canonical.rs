@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 pub struct Edit {
     /// The file, relative to the root.
     pub path: &'static str,
-    /// The anchor.
+    /// The anchor: text that occurs exactly once in the file and is replaced.
     pub from: &'static str,
     /// What replaces it; it keeps the anchor where the diff only inserts.
     pub to: &'static str,
@@ -28,7 +28,7 @@ pub struct Edit {
 pub struct Diff {
     /// Its name, for scratch directories and messages.
     pub name: &'static str,
-    /// The edits to files of the base.
+    /// The edits to files that the base already has, applied in order.
     pub edits: &'static [Edit],
     /// The new files: path relative to the root, and text.
     pub files: &'static [(&'static str, &'static str)],
@@ -37,9 +37,10 @@ pub struct Diff {
 /// The tail of `text::check`, after which the new rule's dispatch call goes.
 const TEXT_TAIL: &str = "    }\n    violations\n}\n\n/// True if the first line above";
 
-/// A new line rule, `trailing-space`: a function dispatched at the tail of `text::check` with
-/// a shared parameter passed as it is, its registry row, and a fixture on which it fires and
-/// one on which it does not.
+/// A new line rule, `trailing-space`, with its registry row and two fixtures.
+///
+/// The rule is a function dispatched at the tail of `text::check` with a shared parameter passed as
+/// it is; one fixture makes it fire and one does not.
 pub const TEXT_RULE: Diff = Diff {
     name: "text-rule",
     edits: &[
@@ -256,8 +257,10 @@ impl Diff {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIFFS, Diff};
     use std::collections::BTreeMap;
+
+    use super::{DIFFS, Diff};
+    use crate::tidy::scratch::Scratch;
 
     /// The first line of every new function's body in `text`, where cargo-mutants puts the
     /// mutant that replaces the function: the end-to-end runs found one in each.
@@ -288,7 +291,7 @@ mod tests {
     /// Asserts that `diff`, on the frozen copies, is additive and leaves no hunk of a changed
     /// source without a mutant, with one in each new function's body.
     fn assert_additive_and_covered(diff: Diff) {
-        let scratch = crate::tidy::scratch::Scratch::new(&format!("canonical-{}", diff.name));
+        let scratch = Scratch::new(&format!("canonical-{}", diff.name));
         let changes = diff.changes().unwrap();
         for (path, base, head) in &changes {
             if let Some(text) = base {
@@ -322,7 +325,7 @@ mod tests {
     // fix, rather than applied somewhere else.
     #[test]
     fn a_drifted_anchor_is_named() {
-        let diff = super::Diff {
+        let diff = Diff {
             name: "drifted",
             edits: &[super::Edit { path: "xtask/src/tidy/text.rs", from: "no such text", to: "" }],
             files: &[],

@@ -10,10 +10,9 @@
 //!
 //! - a free function, an inherent method, or a trait method whose impl is now known: the search
 //!   continues in that function, with the resolved arguments;
-//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the
-//!   search continues in the trait's own declaration. A default body there is taken to be the
-//!   one that runs, so a default method that calls itself is found; a method without a body
-//!   ends the path;
+//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the search
+//!   continues in the trait's own declaration. A default body there is taken to be the one that
+//!   runs, so a default method that calls itself is found; a method without a body ends the path;
 //! - a function of another crate: the path ends.
 //!
 //! So `fn through<P: Probe>(p: &P) { p.value() }` has no cycle on its own, but
@@ -26,30 +25,42 @@
 //!
 //! A call is any of these in a function body:
 //!
-//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the
-//!   `f` in `apply(f, x)` or `.map(T::f)`;
+//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the `f`
+//!   in `apply(f, x)` or `.map(T::f)`;
 //! - a method call `x.f()`;
 //! - an operator that type checking resolved to a trait method: `a + b`, `a == b`, `-a`, `!a`,
-//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place
-//!   is mutated);
+//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place is
+//!   mutated);
 //! - a deref that the compiler inserts through `Deref` or `DerefMut`: autoderef of a method
 //!   receiver or a field access, and deref coercion;
 //! - a drop of a value: a `Drop` terminator in the function's MIR, which is where the compiler
-//!   drops a local, a temporary or the old value of an assigned place. A value that is moved
-//!   away, returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of
-//!   every type of this crate that the value holds. Those are its own type and the types it holds
-//!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
-//!   captures of closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>`
-//!   holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values
-//!   behind a pointer, and what the compiler's drop check reads. `Weak<T>` has no such field and
-//!   holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
-//!   which nami bans, so its `PhantomData<T>` holds nothing, as it does elsewhere. Neither do
-//!   `ManuallyDrop<T>` and `&T`;
+//!   drops a local, a temporary or the old value of an assigned place. A value that is moved away,
+//!   returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of every type
+//!   of this crate that the value holds. Those are its own type and the types it holds in turn: the
+//!   fields of a struct or enum, the elements of tuples, arrays and slices, and the captures of
+//!   closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>` holds a `T`:
+//!   that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values behind a
+//!   pointer, and what the compiler's drop check reads. It also stands for the `T`s that the impl's
+//!   body may drop, which the lint does not walk. `Weak<T>` has no such field and holds no `T`. A
+//!   type of this crate would need `unsafe` to own a value behind a pointer, which nami bans, and
+//!   its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it does elsewhere. A
+//!   `ManuallyDrop<T>` holds a `T` in the same places: its `T` is not dropped with it, but the
+//!   `Drop` impl of another crate around it may drop the `T`, as `array::IntoIter` does with the
+//!   `[MaybeUninit<T>; N]` it holds (`MaybeUninit<T>` holds a `ManuallyDrop<T>`). Unlike a
+//!   `PhantomData<T>`'s, its `T` sits inline in that impl's own storage, so the parts of the `T`
+//!   count as below the impl too, through types of other crates, tuples and arrays. The walk stops
+//!   counting them so at a type of this crate and at a closure's captures, whose parts it walks as
+//!   values of their own. Elsewhere it holds nothing, and neither does `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
-//!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
-//!   that the compiler generates, which drops the closure's captures after the call. So the
-//!   call counts as a drop of the value, unless the value is a closure of kind `FnOnce`, whose
-//!   own body drops its captures or moves them out.
+//!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
+//!   the compiler generates, which drops the closure's captures after the call. So the call counts
+//!   as a drop of the value, unless the value is a closure of this crate of kind `FnOnce`, whose
+//!   own body drops its captures or moves them out, and is searched as part of the function that
+//!   defines it. A closure of another crate has no body here, so calling it counts as dropping its
+//!   captures, whatever its kind. A `Box<F>` is called by moving the `F` out and calling it, so a
+//!   boxed closure counts as the closure it holds. `Box` is the only owning pointer that implements
+//!   `FnOnce`. A box with an allocator other than the global one counts as dropped, because the
+//!   call drops the allocator with the box.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -70,46 +81,87 @@
 //! `drop(value)`, becomes visible too. `just dylint` checks in the dev profile, which does not
 //! inline.
 //!
+//! The lint also reports a struct or enum of this crate that holds itself, such as
+//! `struct Node(Option<Box<Node>>)`, two types that hold each other, or a `Tree<T>` with a
+//! `Vec<Tree<T>>`. What a type holds is read as for a dropped value, from its fields, with the
+//! type's own generic parameters; the known gaps below list the shapes it misses. Dropping
+//! such a value runs drop glue that the compiler generates, which drops the values of the same
+//! type that it holds, so the drop recurses as deep as the values are linked. A `Drop` impl on
+//! a type that owns the first value, which unlinks the rest in a loop, does not help: a value
+//! dropped anywhere else still recurses. Store the values in one boxed slice and link them by
+//! `u32` index instead, as nami stores everything. A type that holds itself only through a
+//! `Weak`, a reference, a `ManuallyDrop` or a `PhantomData` holds no value of itself, and is not
+//! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or one that does not
+//! normalize, is reported too, whatever its doc says: the check fails closed.
+//!
+//! One exception is written down on the type (ADR-20261202-0649): a type that holds itself is
+//! not reported if a line of its doc starts with `Nesting depth capped by` and then names, in
+//! backticks, an integer `const` item declared directly in the type's module, such as
+//! ``/// Nesting depth capped by `DEPTH_MAX`.``. The constant caps how deep the values nest, so
+//! it bounds the drop's stack depth too; the code that links the values must check it, which the
+//! lint does not verify. A line with that start that names no such constant is reported, and so
+//! is one on a type that does not hold itself. The exception covers only the drop glue: a
+//! `Drop::drop` of the type that reaches itself is still reported as above.
+//!
 //! # Known gaps
 //!
 //! - A cycle that crosses crates through a generic callback is not seen. If a function of this
-//!   crate calls a generic function of another crate, which calls back through a trait impl or
-//!   a closure of this crate, the path ends at the foreign function: its body is not available
-//!   under `cargo check`. Closures still count for the function that defines them.
+//!   crate calls a generic function of another crate, which calls back through a trait impl or a
+//!   closure of this crate, the path ends at the foreign function: its body is not available under
+//!   `cargo check`. Closures still count for the function that defines them.
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
-//!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a
-//!   `dyn Trait` drops nothing that the lint sees.
-//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is
-//!   seen only where it is named, so a pointer that is stored (in a struct, a static or a
-//!   table) and called from a function that did not name it closes no cycle. Kernels ban `dyn`
-//!   and function pointers (ADR-0003), but not `impl Fn` parameters.
-//! - The drop glue of a type that holds itself, such as `struct Node(Option<Box<Node>>)`,
-//!   recurses as deep as the value is, but it is generated by the compiler and is not reported.
-//!   Only a `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list
-//!   in a loop, inside `impl Drop for Node`, is reported, because each round drops a `Node`.
-//!   Put the `Drop` impl on a type that owns the head instead, such as `struct List(Option<..>)`,
-//!   and `take()` each node's `next` in a loop before the node drops. (#160)
-//! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the
-//!   elements of a `Vec` inside `Vec::clear`, whose body is not in this crate, so
-//!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
-//!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
-//!   and for `drop(value)`: `std::mem::drop` is a function of another crate too. (#157)
-//! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
-//!   `PhantomData` of them among its fields, is not followed into those values, and neither is
-//!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
-//!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
-//!   `[MaybeUninit<T>; N]`. (#158)
-//! - Dropping an `async` block, an async closure's future or another coroutine does not drop
-//!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
-//!   ban misses async closures. (#163)
-//! - Two false positives remain: a boxed closure of kind `FnOnce` called through `FnOnce` is
-//!   read as dropping its captures, and a `Drop` type of a sibling nami crate reads its
-//!   `PhantomData<T>` as owning a `T`. (#164)
+//!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
+//!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
+//!   another `dyn Trait` is not reported.
+//! - A type that holds itself only in some instantiation is not reported. A type is checked with
+//!   its own generic parameters, so in `struct Node<F: Family> { next: F::Next }` with `type Next =
+//!   Option<Box<Node<Boxed>>>` in `impl Family for Boxed`, the field's type stays the opaque `<F as
+//!   Family>::Next`, and dropping a `Node<Boxed>` recurses unreported.
+//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
+//!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
+//!   called from a function that did not name it closes no cycle. Kernels ban `dyn` and function
+//!   pointers (ADR-0003), but not `impl Fn` parameters.
+//! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the elements
+//!   of a `Vec` inside `Vec::clear`, whose body is not in this crate, so `impl Drop for Guard { fn
+//!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
+//!   holds for `truncate`, `retain` and the like, and for `drop(value)`: `std::mem::drop` is a
+//!   function of another crate too. (#157)
+//! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
+//!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
+//!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
+//!   drops. Nor is such an impl followed into the parts of a value it holds through a
+//!   `PhantomData`: that value is taken to be dropped as a whole, as `Rc` drops its `RcInner<T>`'s
+//!   `value`, and is walked as a type of its own. So a type inside it with a `Drop` impl of its own
+//!   is still followed, as in `Rc<array::IntoIter<T, 1>>`, which reaches the `T`. Missed is only a
+//!   `ManuallyDrop` or a `MaybeUninit` in that value that no `Drop` impl of the value's own types
+//!   holds, which the outer impl alone could reach into.
+//! - Below a `Drop` impl of another crate, a `ManuallyDrop` or a `MaybeUninit` inside a value that
+//!   the impl holds inline, in a `ManuallyDrop` of its own, counts as dropping what it holds,
+//!   though the impl may drop the value as a whole and drop nothing inside it.
+//!   `array::IntoIter<(ManuallyDrop<T>, String), 1>` is read as dropping a `T`. That is a false
+//!   positive, not a missed cycle.
+//! - The other way round, a `MaybeUninit` or a `ManuallyDrop` inside a type of this crate, or in a
+//!   closure's captures, that such an impl holds inline is not counted as dropping what it holds:
+//!   the walk stops counting parts as below the impl there. In `array::IntoIter<ManuallyDrop<Wrap>,
+//!   1>` with a local `struct Wrap(MaybeUninit<T>)`, the `T` is not reached. Safe drop glue never
+//!   drops what a `MaybeUninit` holds, so a cycle through it needs the foreign impl to reach into
+//!   the local type's storage.
+//! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
+//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
+//!   async closures. (#163)
+//! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
+//!   read as dropping its captures: only a `Box` around it is peeled off. That is a false positive,
+//!   not a missed cycle.
+//! - A `Drop` type of another nami crate, such as a handle that only tags a type with
+//!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That is a
+//!   false positive, kept on purpose: the body of a `Drop` impl of another crate is not walked, and
+//!   it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what stands for it.
+//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning. (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
-//! - A generic function is searched with its own parameters, so it is reported only if its
-//!   cycle does not depend on them. If only some instantiation is recursive, the report is at
-//!   the function whose call chooses that instantiation, when that function is in this crate.
+//! - A generic function is searched with its own parameters, so it is reported only if its cycle
+//!   does not depend on them. If only some instantiation is recursive, the report is at the
+//!   function whose call chooses that instantiation, when that function is in this crate.
 
 use clippy_utils::diagnostics::span_lint;
 use rustc_data_structures::Limit;
@@ -143,6 +195,16 @@ const TYPES_PER_NAME_MAX: usize = 32;
 /// whatever the type. The search instantiates a function that calls itself with a growing
 /// generic argument with ever larger types, so a value it drops can hold ever more types.
 const DROPPED_TYPES_MAX: usize = 2_000;
+
+/// Upper bound on the `Box`es peeled off a value called through `FnOnce::call_once`. A value
+/// boxed deeper than this counts as dropped when it is called, so the search fails closed.
+const BOXES_MAX: usize = 64;
+
+/// How a doc line of a type that holds itself starts when it names the constant that caps how
+/// deep its values nest, such as ``/// Nesting depth capped by `DEPTH_MAX`.``. Such a type is
+/// not reported if the constant is an integer `const` item of its module: the stack depth of
+/// its drop glue is bounded by that constant (ADR-20261202-0649).
+const DEPTH_CAP_MARKER: &str = "Nesting depth capped by";
 
 /// A call in a function body: the declared callee and the call's generic arguments, written in
 /// the generic parameters of the function that contains the call.
@@ -244,6 +306,131 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
         };
         span_lint(cx, lint, tcx.def_span(root), message);
     }
+}
+
+/// Reports the structs and enums of the crate that hold themselves, as far as `holds_itself`
+/// sees. Dropping a value of such a type drops the values of its own type that it holds, through
+/// drop glue that the compiler generates, so the drop recurses as deep as the values are linked,
+/// whatever `Drop` impls say. Every struct and enum is checked, but a field that holds a value
+/// of the type without ever dropping it, through a `ManuallyDrop` or a `PhantomData` of itself,
+/// a reference or a `Weak`, does not count as holding it. A type whose doc names
+/// the constant that caps how deep its values nest (see `DEPTH_CAP_MARKER`) is not reported, and
+/// a doc line that names no such constant, or sits on a type that does not hold itself, is. The
+/// exemption applies only where the walk finishes: a type that the walk cannot finish
+/// (`DropUnknown::TooLarge`, `DropUnknown::Unnormalized`) is reported whatever its doc says.
+pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
+    let tcx = cx.tcx;
+    for item in tcx.hir_crate_items(()).definitions() {
+        if !matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum) {
+            continue;
+        }
+        let name = tcx.def_path_str(item.to_def_id());
+        let message = match (holds_itself(tcx, item), depth_cap(tcx, item)) {
+            (Ok(false), None) | (Ok(true), Some(DepthCap::Named)) => continue,
+            (Ok(false), Some(_)) => format!(
+                "`{name}` holds no value of its own type, but its doc says `{DEPTH_CAP_MARKER} \
+                 ..`: remove that line, which exempts only a type that holds itself \
+                 (ADR-20261202-0649)"
+            ),
+            (Ok(true), None) => format!(
+                "`{name}` holds values of its own type, so dropping one recurses through the drop \
+                 glue that the compiler generates, as deep as the values are linked. Store the \
+                 values in one boxed slice and link them by `u32` index instead. If a constant \
+                 caps how deep they nest, and the code that links them checks it, name it in a \
+                 doc line of the type: ``{DEPTH_CAP_MARKER} `NAME`.`` (ADR-0006, \
+                 ADR-20261202-0649)"
+            ),
+            (Ok(true), Some(DepthCap::Unnamed)) => format!(
+                "`{name}` holds values of its own type, and the doc line that starts \
+                 `{DEPTH_CAP_MARKER}` does not go on with the name of an integer `const` item of \
+                 the type's module in backticks. Write ``{DEPTH_CAP_MARKER} `NAME`.``, naming \
+                 the constant that caps how deep the values nest (ADR-20261202-0649)"
+            ),
+            (Err(DropUnknown::TooLarge), _) => format!(
+                "`{name}` cannot be shown not to hold itself: its fields hold more than \
+                 {DROPPED_TYPES_MAX} types. If they grow with its generic arguments, it holds \
+                 ever larger versions of itself, and dropping one recurses (ADR-0006)"
+            ),
+            (Err(DropUnknown::Unnormalized), _) => format!(
+                "`{name}` cannot be shown not to hold itself: a type that its fields hold does \
+                 not normalize. If this is not a type that grows with its generic arguments, it \
+                 is a gap in the lint: file it with `cargo xtask issue file --kind bug \
+                 <file.md>` (ADR-0006)"
+            ),
+        };
+        span_lint(cx, lint, tcx.def_span(item), message);
+    }
+}
+
+/// What the doc of the struct or enum `item` says caps how deep its values nest: `None` if no
+/// doc line starts with `DEPTH_CAP_MARKER`, else what the first such line names.
+fn depth_cap(tcx: TyCtxt<'_>, item: LocalDefId) -> Option<DepthCap> {
+    assert!(
+        matches!(tcx.def_kind(item), DefKind::Struct | DefKind::Enum),
+        "only a struct or an enum has its depth cap read"
+    );
+    let docs: Vec<_> = tcx
+        .hir_attrs(tcx.local_def_id_to_hir_id(item))
+        .iter()
+        .filter_map(|attribute| attribute.doc_str())
+        .collect();
+    let line = docs
+        .iter()
+        .flat_map(|doc| doc.as_str().lines())
+        .find_map(|line| line.trim().strip_prefix(DEPTH_CAP_MARKER))?;
+    let quoted = line.trim_start().strip_prefix('`').and_then(|rest| rest.split_once('`'));
+    match quoted {
+        Some((name, _)) if is_integer_constant(tcx, item, name) => Some(DepthCap::Named),
+        _ => Some(DepthCap::Unnamed),
+    }
+}
+
+/// What a doc line that starts with `DEPTH_CAP_MARKER` names.
+enum DepthCap {
+    /// An integer `const` item declared directly in the type's module, in backticks right after
+    /// the marker.
+    Named,
+    /// Nothing else counts as naming the cap.
+    Unnamed,
+}
+
+/// Whether `name` is the name of a `const` item declared directly in the module that declares
+/// the type `item`, whose type is an integer. A constant of another module, or one declared
+/// inside a function or a block of the same module, does not count, so that renaming or
+/// deleting the cap next to the type cannot leave the line naming an unrelated constant. A type
+/// declared inside a function has no module of its own to hold a cap, so it never counts.
+fn is_integer_constant(tcx: TyCtxt<'_>, item: LocalDefId, name: &str) -> bool {
+    let module = tcx.local_parent(item);
+    if tcx.def_kind(module) != DefKind::Mod {
+        return false;
+    }
+    // The type of a `const` item is written out in full, so it needs no normalizing.
+    tcx.hir_crate_items(()).definitions().any(|constant| {
+        matches!(tcx.def_kind(constant), DefKind::Const { .. })
+            && tcx.local_parent(constant) == module
+            && tcx.item_name(constant.to_def_id()).as_str() == name
+            && tcx.type_of(constant).instantiate_identity().skip_norm_wip().is_integral()
+    })
+}
+
+/// Whether dropping a value of the struct or enum `item`, with its own generic parameters, drops
+/// a value of `item` with any arguments, through its fields. Fails as `held_types` does.
+fn holds_itself(tcx: TyCtxt<'_>, item: LocalDefId) -> Result<bool, DropUnknown> {
+    let typing_env = TypingEnv::post_analysis(tcx, item);
+    let adt = tcx.adt_def(item);
+    assert!(adt.is_struct() || adt.is_enum(), "only a struct or an enum is checked");
+    let own = GenericArgs::identity_for_item(tcx, item);
+    let mut fields = Vec::new();
+    for field in adt.all_fields() {
+        let field_type = tcx
+            .try_normalize_erasing_regions(typing_env, field.ty(tcx, own))
+            .map_err(|_| DropUnknown::Unnormalized)?;
+        fields.push(field_type);
+    }
+    let held = held_types(tcx, typing_env, fields)?;
+    Ok(held.iter().any(|&(value, _)| {
+        matches!(value.kind(), TyKind::Adt(held_adt, _) if held_adt.did() == item.to_def_id())
+    }))
 }
 
 /// Prints an instance as a path. Generic arguments are shown only where the search filled them
@@ -468,9 +655,12 @@ fn instance_callees<'tcx>(
             .try_instantiate_and_normalize_erasing_regions(args, typing_env, dropped)
             .map_err(|_| DropUnknown::Unnormalized)?;
         // A closure of kind `FnOnce` called so drops, or moves out, its captures in its own
-        // body, which the search reaches through the function that defines it.
+        // body, which the search reaches through the function that defines it. So does one in
+        // a box, which the call moves out and calls. Only a closure of this crate has its body
+        // in the graph: one of another crate counts as dropping its captures.
         if called
-            && let TyKind::Closure(_, closure_args) = instantiated.kind()
+            && let TyKind::Closure(closure, closure_args) = unboxed(tcx, instantiated).kind()
+            && closure.is_local()
             && closure_args.as_closure().kind() == ClosureKind::FnOnce
         {
             continue;
@@ -478,6 +668,22 @@ fn instance_callees<'tcx>(
         drop_callees(tcx, graph, typing_env, instantiated, callees)?;
     }
     Ok(())
+}
+
+/// What a call through `FnOnce::call_once` on a value of type `called` finally calls: `called`
+/// with every `Box` of the global allocator around it peeled off. A `Box<F>` is called by moving
+/// the `F` out and calling it. A box with another allocator is left, because the call drops the
+/// allocator, and so is one past `BOXES_MAX` boxes. A box left counts as dropped: the search
+/// fails closed.
+fn unboxed<'tcx>(tcx: TyCtxt<'tcx>, called: Ty<'tcx>) -> Ty<'tcx> {
+    let mut inner = called;
+    for _ in 0..BOXES_MAX {
+        let Some(content) = inner.boxed_ty().filter(|_| inner.is_box_global(tcx)) else {
+            return inner;
+        };
+        inner = content;
+    }
+    inner
 }
 
 /// The instance that a call site reaches when the function around it is instantiated with
@@ -512,14 +718,6 @@ fn callee_instance<'tcx>(
 /// Adds to `callees` the `Drop::drop` of every type of this crate that dropping a value of
 /// `dropped` runs. Fails if the value holds more than `DROPPED_TYPES_MAX` types, or a type that
 /// does not normalize.
-///
-/// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
-/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>`
-/// among its fields, directly or in a field's fields, which is what the compiler's drop check
-/// reads as well. So
-/// below such a `Drop` impl, a `PhantomData<T>` holds a `T`. `Weak<T>` has none, and holds no
-/// `T`. A type without a `Drop` impl drops only its fields, and a type of this crate cannot own
-/// a value behind a pointer without `unsafe`, so there a `PhantomData<T>` holds nothing.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -527,42 +725,88 @@ fn drop_callees<'tcx>(
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
-    // Every type that the value holds, in the order found, and whether it is a part of a type
-    // of another crate with a `Drop` impl. It is also the work list. A type without drop glue
+    for &(value, _) in &held_types(tcx, typing_env, [dropped])? {
+        // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a trait
+        // method is resolved. An impl of another crate has no body here.
+        let TyKind::Adt(adt, _) = *value.kind() else {
+            continue;
+        };
+        if adt.destructor(tcx).is_none() {
+            continue;
+        }
+        let args = tcx.mk_args(&[value.into()]);
+        match Instance::try_resolve(tcx, typing_env, graph.drop_method, args) {
+            Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
+                callees.extend(local_instance(tcx, callee, args));
+            }
+            // Believed unreachable: a `Drop` impl may not add bounds (E0367), so it resolves
+            // for every instance of its type. If not, fail closed.
+            _ => return Err(DropUnknown::Unnormalized),
+        }
+    }
+    Ok(())
+}
+
+/// Every type that dropping values of the types `roots` drops, the roots included, each with
+/// whether it is a part of a type of another crate with a `Drop` impl, in the order found.
+/// Fails if they hold more than `DROPPED_TYPES_MAX` types, or a type that does not normalize.
+///
+/// A type with a `Drop` impl may own values that it reaches through a pointer, as `Box<T>`,
+/// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
+/// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
+/// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
+/// holds a `T`. Such an impl may also drop a value that it holds inline but not as itself, in a
+/// `ManuallyDrop<T>`, as `array::IntoIter` drops the elements of its `[MaybeUninit<T>; N]`
+/// (`MaybeUninit<T>` holds a `ManuallyDrop<T>`), so there a `ManuallyDrop<T>` holds a `T` too
+/// (`marker_holds`). The `T` of such a `ManuallyDrop<T>` sits inline in the impl's own storage,
+/// which the impl may reach into, so it is walked as below that impl too: a `ManuallyDrop` of a
+/// type of another crate that holds a `MaybeUninit<U>` still reaches the `U`. That
+/// over-approximates where the impl drops the `T` as a whole. The flag passes on through types
+/// of other crates, tuples and arrays only: a type of this crate and a closure's captures are
+/// walked with it off, a known gap. The `T` of a `PhantomData<T>` is
+/// taken to be a value behind a pointer that the impl drops as a whole, so it is walked as a
+/// value of its own, and a `Vec<ManuallyDrop<U>>` holds no `U`. An impl that reaches into that
+/// value instead is a known gap. `Weak<T>` has neither, and holds no `T`.
+///
+/// A type without a `Drop` impl drops only its fields. A type of this crate cannot make its own
+/// `PhantomData<T>` own a `T` without `unsafe` (ADR-0014), so there a `PhantomData<T>` holds
+/// nothing. Nor does its `ManuallyDrop<T>`: dropping the value around it does not drop the `T`.
+/// The `T` is dropped only by code that reaches it. The walk sees the drop where it happens in a
+/// body of this crate: when code assigns through `DerefMut`, or moves the `T` out with
+/// `into_inner` or the `unsafe` `take` and drops it there. It does not see a drop inside a
+/// function of another crate: the `unsafe` `ManuallyDrop::drop` drops the `T` inside `core`, and
+/// so does `drop(ManuallyDrop::into_inner(value))`, in the dev profile that `just dylint` uses;
+/// with the MIR inliner on, an inlined `drop` becomes visible. The module doc lists that gap.
+fn held_types<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    roots: impl IntoIterator<Item = Ty<'tcx>>,
+) -> Result<FxIndexSet<(Ty<'tcx>, bool)>, DropUnknown> {
+    // Every type that the value holds, in the order found, and whether it is still below a `Drop`
+    // impl of another crate (`marker_holds`). It is also the work list. A type without drop glue
     // is walked too: it holds no `Drop` impl, except behind the markers and pointers the walk
     // stops at, and asking the compiler about drop glue overflows on a type nested deeper than
     // its limit.
-    let mut held: FxIndexSet<(Ty<'tcx>, bool)> = FxIndexSet::default();
-    let _newly_added = held.insert((dropped, false));
+    let mut held: FxIndexSet<(Ty<'tcx>, bool)> =
+        roots.into_iter().map(|root| (root, false)).collect();
     for index in 0..=DROPPED_TYPES_MAX {
         let Some(&(value, below_drop_impl)) = held.get_index(index) else {
-            return Ok(());
+            return Ok(held);
         };
         if index == DROPPED_TYPES_MAX {
             return Err(DropUnknown::TooLarge);
         }
         if let Some(marked) = marker_holds(value, below_drop_impl) {
-            held.extend(marked.map(|owned| (owned, false)));
+            held.extend(marked);
             continue;
         }
         match *value.kind() {
             TyKind::Adt(adt, adt_args) => {
-                // Its `drop` is found by resolving `Drop::drop` for the type, as a call to a
-                // trait method is resolved. An impl of another crate has no body here.
                 let has_drop_impl = adt.destructor(tcx).is_some();
-                if has_drop_impl {
-                    let args = tcx.mk_args(&[value.into()]);
-                    match Instance::try_resolve(tcx, typing_env, graph.drop_method, args) {
-                        Ok(Some(Instance { def: InstanceKind::Item(callee), args })) => {
-                            callees.extend(local_instance(tcx, callee, args));
-                        }
-                        // Believed unreachable: a `Drop` impl may not add bounds (E0367), so it
-                        // resolves for every instance of its type. If not, fail closed.
-                        _ => return Err(DropUnknown::Unnormalized),
-                    }
-                }
-                // Only a type of another crate owns values behind a pointer: a type of this crate
-                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
+                // Only a type of another crate makes its `PhantomData` own a value: a type of this
+                // crate would need `unsafe`, which nami bans. Dropping it does not drop the `T` of
+                // its `ManuallyDrop` either: only code that reaches that `T` drops it
+                // (`held_types`).
                 let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
@@ -589,18 +833,23 @@ fn drop_callees<'tcx>(
     unreachable!("the walk returns at the latest when it reaches the type bound");
 }
 
-/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
-/// below a `Drop` impl of another crate and nothing elsewhere. A `ManuallyDrop<T>` never drops
-/// its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
-/// `ManuallyDrop<T>`.
-fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
+/// What a `PhantomData<T>` or a `ManuallyDrop<T>` holds for the walk, or `None` if `value` is
+/// neither. Neither drops a `T` when it is dropped: a `PhantomData<T>` has none, and a
+/// `ManuallyDrop<T>` holds one but leaves it. Both count as holding a `T` below a `Drop` impl of
+/// another crate, which may drop one, and as holding nothing elsewhere. `MaybeUninit<T>` holds a
+/// `ManuallyDrop<T>`, so it follows.
+///
+/// The `T` held comes with whether it is still below that impl. A `ManuallyDrop` holds its `T`
+/// inline, in the storage of the `Drop` type around it, whose impl may reach into the `T` as into
+/// its own fields, so it is. A `PhantomData` is taken to stand for a value behind a pointer that
+/// the impl drops as a whole, so it is not (`held_types`).
+fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<(Ty<'_>, bool)>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
         return None;
     };
-    if adt.is_phantom_data() {
-        return Some(below_drop_impl.then(|| adt_args.type_at(0)));
-    }
-    adt.is_manually_drop().then_some(None)
+    let inline = adt.is_manually_drop();
+    let is_phantom_or_manually_drop = adt.is_phantom_data() || inline;
+    is_phantom_or_manually_drop.then(|| below_drop_impl.then(|| (adt_args.type_at(0), inline)))
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to

@@ -8,14 +8,14 @@
 //! rule `planned-task` ties every planned mechanism to a task (ADR-0011), so the backlog cannot
 //! be forgotten either.
 
+use std::path::Path;
+use std::{fs, io};
+
 use super::registry::{self, BanScope, RuleKind};
 use super::{Violation, lints, style_guide};
-use std::fs;
-use std::io;
-use std::path::Path;
 
 /// Where the document was committed until ADR-20261201-1517, relative to the root.
-pub const RULES_DOC: &str = "docs/RULES.md";
+pub(crate) const RULES_DOC: &str = "docs/RULES.md";
 
 /// The command that prints the document.
 const PRINT_COMMAND: &str = "cargo xtask rules";
@@ -29,7 +29,7 @@ const TASKS_FILE: &str = "tasks.json";
 /// Renders the rules document for the tree at `root`: the tidy rules and bans from the registry,
 /// the dylint lints declared in `lints/src/`, the planned mechanisms, and the number of rules
 /// that the style guide leaves to review.
-pub fn render(root: &Path) -> io::Result<String> {
+pub(crate) fn render(root: &Path) -> io::Result<String> {
     let style_guide = fs::read_to_string(root.join(style_guide::STYLE_GUIDE))?;
     let review_count = style_guide::review_count(&style_guide);
     let mut lines: Vec<String> = Vec::new();
@@ -49,7 +49,7 @@ pub fn render(root: &Path) -> io::Result<String> {
 /// # Errors
 ///
 /// When the path cannot be inspected for another reason than its absence.
-pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
+pub(crate) fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let path = Path::new(RULES_DOC);
     if let Err(error) = root.join(path).symlink_metadata() {
         return if error.kind() == io::ErrorKind::NotFound { Ok(Vec::new()) } else { Err(error) };
@@ -65,7 +65,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// The rule `planned-task`: every planned mechanism has a task with the same id in some
 /// `docs/exec-plans/active/<plan>/tasks.json`.
-pub fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
+pub(crate) fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     let mut tasks = String::new();
     if root.join(ACTIVE_PLANS).is_dir() {
         for plan in super::entries_of(root, ACTIVE_PLANS)? {
@@ -92,6 +92,7 @@ pub fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
+/// The document's title, and where it comes from.
 fn header_section() -> Vec<String> {
     vec![
         "# Rules that are checked mechanically".to_owned(),
@@ -108,6 +109,7 @@ fn header_section() -> Vec<String> {
     ]
 }
 
+/// The section that tables the tidy rules of [`registry::RULES`].
 fn rules_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -133,6 +135,7 @@ fn rules_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the bans of [`registry::PATH_BANS`] and [`registry::MACRO_BANS`].
 fn bans_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -155,8 +158,8 @@ fn bans_section() -> Vec<String> {
         lines.push(row(&[&code(ban.id), &bans, &code_list(ban.allowed), scope, ban.message]));
     }
     for ban in registry::MACRO_BANS {
-        let names: Vec<String> = ban.names.iter().map(|name| format!("{name}!")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let invocations: Vec<String> = ban.names.iter().map(|name| format!("{name}!")).collect();
+        let names: Vec<&str> = invocations.iter().map(String::as_str).collect();
         let bans = format!("the macros {}", code_list(&names));
         let allowed = code_list(ban.allowed);
         lines.push(row(&[&code(ban.id), &bans, &allowed, "every Rust file", ban.message]));
@@ -164,6 +167,8 @@ fn bans_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the `declared` dylint lints, each with its `documented` detail,
+/// and then the section on the clippy and rustc lint tables.
 fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]) -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -199,6 +204,7 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
     lines
 }
 
+/// The section that tables the planned mechanisms of [`registry::PLANNED`].
 fn planned_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -220,6 +226,7 @@ fn planned_section() -> Vec<String> {
     lines
 }
 
+/// The section that counts the style guide's `[review]` tags, `review_count` of them.
 fn review_section(review_count: usize) -> Vec<String> {
     vec![
         String::new(),
@@ -234,6 +241,7 @@ fn review_section(review_count: usize) -> Vec<String> {
     ]
 }
 
+/// The section on `--root` and `--policy`, which names the rules that a foreign gate skips.
 fn foreign_gate_section() -> Vec<String> {
     let skipped = code_list(&registry::REGISTRY_BOUND_RULES);
     vec![
@@ -255,24 +263,28 @@ fn foreign_gate_section() -> Vec<String> {
 
 /// One row of a Markdown table. A `|` inside a cell is escaped.
 fn row(cells: &[&str]) -> String {
-    let cells: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
-    format!("| {} |", cells.join(" | "))
+    let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", escaped.join(" | "))
 }
 
+/// `text` as inline Markdown code, in backticks.
 fn code(text: &str) -> String {
     format!("`{text}`")
 }
 
+/// `items` as inline Markdown code, joined by commas.
 fn code_list(items: &[&str]) -> String {
-    let items: Vec<String> = items.iter().map(|item| code(item)).collect();
-    items.join(", ")
+    let quoted: Vec<String> = items.iter().map(|item| code(item)).collect();
+    quoted.join(", ")
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{RULES_DOC, check, check_planned_tasks, code_list, render, row};
-    use crate::tidy::registry;
     use crate::tidy::scratch::Scratch;
+    use crate::tidy::{Violation, lints, registry};
 
     /// A tree with a style guide of two reviewed rules and one lint.
     fn tree(name: &str) -> Scratch {
@@ -285,7 +297,7 @@ mod tests {
         scratch
     }
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
+    fn rules(violations: &[Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
@@ -332,9 +344,9 @@ mod tests {
         let committed = check(scratch.root()).unwrap();
         assert_eq!(rules(&committed), [("rules-doc", 0)], "even a current copy");
         assert!(committed[0].message.contains("run `cargo xtask rules`"), "names the command");
-        std::fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
+        fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(check(scratch.root()).unwrap(), Vec::new(), "deleting it is the fix");
-        std::fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
+        fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(rules(&check(scratch.root()).unwrap()), [("rules-doc", 0)], "a directory too");
         let other = Scratch::new("rules-doc-unreadable");
         other.write("docs", "a file where the directory belongs\n");
@@ -369,7 +381,7 @@ mod tests {
     fn the_repository_document_renders() {
         let root = crate::workspace_root();
         let text = render(&root).unwrap();
-        let lints = crate::tidy::lints::declared(&root).unwrap();
+        let lints = lints::declared(&root).unwrap();
         assert!(!lints.is_empty(), "the repository declares dylint lints");
         for lint in lints {
             assert!(text.contains(&format!("| `{}` |", lint.name)), "lint `{}`", lint.name);

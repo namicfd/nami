@@ -39,7 +39,7 @@ impl Drop for Keep {
     }
 }
 
-// Not recursive: below a `Drop` impl too, a `ManuallyDrop<Note>` never drops its `Note`.
+// Not recursive: `Slot`'s `Drop` impl is of this crate and drops no `Note` it holds.
 struct Slot {
     _held: ManuallyDrop<Note>,
 }

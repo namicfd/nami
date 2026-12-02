@@ -7,11 +7,15 @@
 //! through another receiver or path, a trait method, a local function or a mention inside a
 //! macro, is outside the dialect, so a call cannot be redirected to a look-alike.
 
+use std::collections::BTreeSet;
+use std::{mem, ptr};
+
+use syn::punctuated::Punctuated;
+use syn::visit::{self, Visit};
+
 use super::{
     TABLES, identifiers, is_doc, is_test_module, outside, parse, path_text, without_tests,
 };
-use std::collections::BTreeSet;
-use syn::visit::{self, Visit};
 
 /// The macros a rule module may use: standard expression macros that take expressions and
 /// cannot define an item or hide a string.
@@ -99,8 +103,9 @@ pub fn literals(relative: &str, text: &str) -> Result<BTreeSet<String>, String> 
 
 /// The `check_*` functions and inherent methods defined at the top of a module.
 struct Definitions {
+    /// The names of the top-level `check_*` functions.
     functions: BTreeSet<String>,
-    /// `(type, method)`.
+    /// The inherent `check_*` methods, as `(type, method)` pairs of names.
     methods: BTreeSet<(String, String)>,
 }
 
@@ -112,6 +117,7 @@ fn type_name(self_ty: &syn::Type) -> Option<String> {
     path.path.segments.last().map(|segment| segment.ident.to_string())
 }
 
+/// The `check_*` top-level functions and inherent methods among `items`.
 fn definitions(items: &[&syn::Item]) -> Definitions {
     let mut found = Definitions { functions: BTreeSet::new(), methods: BTreeSet::new() };
     for item in items {
@@ -141,7 +147,9 @@ fn checking_methods(block: &syn::ItemImpl) -> impl Iterator<Item = String> + '_ 
     })
 }
 
+/// Checks a rule module against the dialect and collects its `check_*` call sites.
 struct Reader<'d> {
+    /// The `check_*` definitions that a call must resolve to.
     definitions: &'d Definitions,
     /// The attributes already allowed in their position, by address.
     approved: BTreeSet<usize>,
@@ -149,28 +157,34 @@ struct Reader<'d> {
     impl_type: Option<String>,
     /// The functions around the current point, outermost first.
     function: Vec<String>,
+    /// The call sites that resolve to a definition.
     sites: BTreeSet<CallSite>,
     /// The `check_*` names in calls that resolve.
     accounted: usize,
+    /// The first construct found outside the dialect, if any.
     problem: Option<String>,
 }
 
 impl Reader<'_> {
+    /// Records `problem`, unless an earlier one is recorded: the first one is reported.
     fn flag(&mut self, problem: String) {
         if self.problem.is_none() {
             self.problem = Some(problem);
         }
     }
 
+    /// Approves `attribute` when `allowed`, so the visit accepts it; otherwise flags it on
+    /// `position`.
     fn approve_if(&mut self, attribute: &syn::Attribute, allowed: bool, position: &str) {
         if allowed {
-            let _new = self.approved.insert(std::ptr::from_ref(attribute).addr());
+            let _new = self.approved.insert(ptr::from_ref(attribute).addr());
         } else {
             let name = path_text(attribute.path());
             self.flag(format!("the attribute `#[{name}]` on {position}"));
         }
     }
 
+    /// Approves each of `attributes` that [`ITEM_ATTRIBUTES`] allows, and flags the others.
     fn item_attributes(&mut self, attributes: &[syn::Attribute], position: &str) {
         for attribute in attributes {
             let allowed = ITEM_ATTRIBUTES.iter().any(|name| attribute.path().is_ident(name));
@@ -187,6 +201,7 @@ impl Reader<'_> {
         }
     }
 
+    /// Runs `visit_body` with the function `name` pushed as the innermost enclosing one.
     fn within(&mut self, name: &syn::Ident, visit_body: impl FnOnce(&mut Self)) {
         self.function.push(name.to_string());
         visit_body(self);
@@ -235,6 +250,8 @@ impl Reader<'_> {
         panic!("a `use` item has more than {USE_TREES_MAX} subtrees");
     }
 
+    /// Flags the import of `ident` under `prefix` when it brings in a table, or a module named
+    /// `registry`, from anywhere but the registry module.
     fn imported(&mut self, prefix: &[String], ident: &syn::Ident) {
         let is_registry = |path: &[String]| {
             REGISTRY_PATHS
@@ -284,7 +301,7 @@ impl Reader<'_> {
 
 impl<'ast> Visit<'ast> for Reader<'_> {
     fn visit_attribute(&mut self, node: &'ast syn::Attribute) {
-        if !self.approved.contains(&std::ptr::from_ref(node).addr()) {
+        if !self.approved.contains(&ptr::from_ref(node).addr()) {
             let name = path_text(node.path());
             self.flag(format!("the attribute `#[{name}]` in a position that takes none"));
         }
@@ -341,7 +358,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
-        let outer = std::mem::replace(&mut self.impl_type, type_name(&node.self_ty));
+        let outer = mem::replace(&mut self.impl_type, type_name(&node.self_ty));
         visit::visit_item_impl(self, node);
         self.impl_type = outer;
     }
@@ -404,9 +421,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
             self.flag(format!("the macro `{}!`", path_text(&node.path)));
         }
         let only_strings = node
-            .parse_body_with(
-                syn::punctuated::Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated,
-            )
+            .parse_body_with(Punctuated::<syn::LitStr, syn::Token![,]>::parse_terminated)
             .is_ok();
         if node.path.is_ident("concat") && !only_strings {
             self.flag("a `concat!` of something other than string literals".to_owned());
@@ -443,7 +458,8 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     }
 }
 
-/// The attributes of an item.
+/// The attributes of `item`, which are checked as an item's; `None` for an extern crate, a
+/// foreign module, a macro, a module, a trait alias or verbatim tokens.
 fn item_attrs(item: &syn::Item) -> Option<&Vec<syn::Attribute>> {
     match item {
         syn::Item::Const(inner) => Some(&inner.attrs),

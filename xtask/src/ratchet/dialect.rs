@@ -10,22 +10,21 @@
 //!
 //! In every rule-path Rust file, no raw identifier (`r#name`) appears anywhere. Beyond that:
 //!
-//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS` and
-//!   `PLANNED`, written as slices of struct literals or `planned(..)` calls whose arguments are
-//!   string literals, `&[..]` of string literals, or enum variants written with their full type
-//!   path (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
+//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS` and `PLANNED`,
+//!   written as slices of struct literals or `planned(..)` calls whose arguments are string
+//!   literals, `&[..]` of string literals, or enum variants written with their full type path
+//!   (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
 //! - **A rule module** ([`rules`]): the attributes `doc`, `derive`, `must_use`, `inline` and
-//!   `expect` on items, fields and variants only, and `#[cfg(test)]` only on an inline
-//!   `mod tests`, which the readers skip; no other module; no item macro and no macro but the
-//!   standard expression macros of [`rules::MACROS`]; no glob or renamed import; a table, or
-//!   the `registry` module, named only as the registry's own; and every `check_*` name either
-//!   the definition of a top-level function or of a method in an inherent `impl`, or a call
-//!   `self.check_*(..)` or `check_*(..)` that resolves to such a definition in the file.
-//! - **The lint library** ([`lints`]): exactly the files that `lib.rs` declares with `mod`;
-//!   no `#[path]`, no `include!` and no `macro_rules!`; `#[cfg(test)]` only on an inline
-//!   module; each lint declared at the top of a file with `declare_lint!` or
-//!   `declare_tool_lint!` in the form `pub NAME, Level, "description"`, and no other binding
-//!   of its name.
+//!   `expect` on items, fields and variants only, and `#[cfg(test)]` only on an inline `mod tests`,
+//!   which the readers skip; no other module; no item macro and no macro but the standard
+//!   expression macros of [`rules::MACROS`]; no glob or renamed import; a table, or the `registry`
+//!   module, named only as the registry's own; and every `check_*` name either the definition of a
+//!   top-level function or of a method in an inherent `impl`, or a call `self.check_*(..)` or
+//!   `check_*(..)` that resolves to such a definition in the file.
+//! - **The lint library** ([`lints`]): exactly the files that `lib.rs` declares with `mod`; no
+//!   `#[path]`, no `include!` and no `macro_rules!`; `#[cfg(test)]` only on an inline module; each
+//!   lint declared at the top of a file with `declare_lint!` or `declare_tool_lint!` in the form
+//!   `pub NAME, Level, "description"`, and no other binding of its name.
 //!
 //! The dialect makes the readings sound; it does not keep existing code as it was. Whether a
 //! diff changes existing rule code at all is the class's question ([`super::class`]): an edit
@@ -35,8 +34,9 @@ pub mod lints;
 pub mod registry;
 pub mod rules;
 
-use proc_macro2::{TokenStream, TokenTree};
 use std::path::Path;
+
+use proc_macro2::{TokenStream, TokenTree};
 
 /// The names of the registry's tables that the rule-set check reads.
 pub const TABLES: [&str; 3] = ["RULES", "PATH_BANS", "MACRO_BANS"];
@@ -122,7 +122,8 @@ fn concatenated(parts: &[TokenTree]) -> String {
     values.concat()
 }
 
-/// The value of a string literal token, if it is one.
+/// The unescaped value of `literal` if it is a string literal, raw or not; `None` for any other
+/// literal.
 fn string_value(literal: &proc_macro2::Literal) -> Option<String> {
     syn::parse_str::<syn::LitStr>(&literal.to_string()).ok().map(|text| text.value())
 }
@@ -233,11 +234,15 @@ fn without_tests(relative: &str, text: &str) -> Result<TokenStream, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{check_head, lints, registry, rules};
+    use crate::ratchet;
+    use crate::tidy::scratch::Scratch;
 
     /// The frozen copy of the rule-path file `relative` ([`crate::ratchet::frozen`]).
     fn real(relative: &str) -> String {
-        crate::ratchet::frozen(relative)
+        ratchet::frozen(relative)
     }
 
     /// Replaces the one occurrence of `from` in `text`.
@@ -289,7 +294,7 @@ mod tests {
                     #[doc = \"d\"]\nmod tests { const K: &str = \"kept\"; }\n\
                     #[must_use]\nimpl tests { const L: &str = \"also\"; }\n";
         let found = rules::literals("m.rs", text).unwrap();
-        let expected: std::collections::BTreeSet<String> =
+        let expected: BTreeSet<String> =
             ["li", "bm", "libm", "x", "y", "d", "kept", "also"].map(str::to_owned).into();
         assert_eq!(found, expected);
     }
@@ -542,12 +547,12 @@ mod tests {
     fn a_look_alike_call_is_another_call_site() {
         let module = "xtask/src/tidy/rust_source.rs";
         let base = real(module);
-        let head = replaced(
+        let unqualified = replaced(
             &base,
             "        self.check_derives(&node.attrs);\n        visit::visit_item_struct",
             "        check_derives(&node.attrs);\n        visit::visit_item_struct",
         );
-        let head = format!("{head}\nfn check_derives(_: &[Attribute]) {{}}\n");
+        let head = format!("{unqualified}\nfn check_derives(_: &[Attribute]) {{}}\n");
         let before = rules::call_sites(module, &base).unwrap();
         let after = rules::call_sites(module, &head).unwrap();
         let site = ("Visitor::visit_item_struct".to_owned(), "self.check_derives".to_owned());
@@ -561,7 +566,7 @@ mod tests {
         edit: impl Fn(&str) -> String,
         extra: &[(&str, &str)],
     ) -> Result<lints::Library, String> {
-        let scratch = crate::tidy::scratch::Scratch::new(name);
+        let scratch = Scratch::new(name);
         for file in ["lints/src/float_reduction.rs", "lints/src/recursion.rs"] {
             scratch.write(file, &real(file));
         }

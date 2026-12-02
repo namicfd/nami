@@ -3,16 +3,20 @@
 //! Each rule lives in exactly one tool, so tidy only checks what clippy and rustfmt do not. Every
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
-//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests,
-//!   ADRs, the style guide and the GitHub workflows;
-//! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion
-//!   density of each crate, and the documents generated from the registry.
+//! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
+//!   the style guide and the GitHub workflows;
+//! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
+//!   of each crate, and the documents generated from the registry.
 //!
 //! Most new guardrails are a ban: one row in [`registry::PATH_BANS`] or
 //! [`registry::MACRO_BANS`] plus two fixtures.
 //!
 //! Every violation reads `path:line: error[rule]: what; fix (reference)`, so the message tells
 //! the reader how to fix it.
+
+use crate::adr;
+use crate::adr::id::AdrId;
+use crate::task::plan;
 
 mod assertions;
 pub mod cli;
@@ -31,10 +35,8 @@ mod text;
 mod tokens;
 mod workspace;
 
-use std::fmt;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fmt, fs, io};
 
 pub use assertions::AssertionStats;
 
@@ -52,9 +54,11 @@ const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 /// the nested-checkout rule alone does not catch them there.
 const ROOT_AGENT_DIRECTORY: &str = ".claude";
 
-/// The directories of the ADRs, each with its own index: the policy ADRs, which the code owner
-/// approves, and the technical ADRs, which merge like any change (ADR-0000, ADR-20261129-0742).
-/// File kinds are core: they decide which files the rules check (ADR-0022).
+/// The directories of the ADRs, each with its own index.
+///
+/// They hold the policy ADRs, which the code owner approves, and the technical ADRs, which merge
+/// like any change (ADR-0000, ADR-20261129-0742). File kinds are core: they decide which files
+/// the rules check (ADR-0022).
 pub const ADR_DIRECTORIES: [&str; 2] = ["docs/design", "docs/decisions"];
 
 /// True if `directory`, relative to the root, is one of [`ADR_DIRECTORIES`].
@@ -118,6 +122,7 @@ pub struct Violation {
 }
 
 impl Violation {
+    /// A violation of the registered `rule` at `line` of `path`; line 0 means the whole file.
     pub(crate) fn new(
         path: &Path,
         line: u32,
@@ -125,9 +130,9 @@ impl Violation {
         message: impl Into<String>,
     ) -> Self {
         assert!(registry::is_registered(rule), "tidy rule `{rule}` is not in the registry");
-        let message = message.into();
-        assert!(!message.is_empty(), "a violation says what is wrong and how to fix it");
-        Self { path: path.to_path_buf(), line, rule, message }
+        let text = message.into();
+        assert!(!text.is_empty(), "a violation says what is wrong and how to fix it");
+        Self { path: path.to_path_buf(), line, rule, message: text }
     }
 }
 
@@ -138,25 +143,29 @@ impl fmt::Display for Violation {
     }
 }
 
-/// True for the name of an ADR file: `YYYYMMDD-HHMM-<title>.md`, or `NNNN-<title>.md` for the
-/// ADRs written before IDs were minutes (ADR-20261128-1856). Which names are allowed is the rule
-/// `adr-id`'s to say; this decides only which files the ADR rules check.
+/// True for the name of an ADR file.
+///
+/// That is `YYYYMMDD-HHMM-<title>.md`, or `NNNN-<title>.md` for the ADRs written before IDs
+/// were minutes (ADR-20261128-1856). Which names are allowed is the rule `adr-id`'s to say;
+/// this decides only which files the ADR rules check.
 #[must_use]
 pub fn is_adr_file_name(name: &str) -> bool {
-    let is_adr = crate::adr::id::AdrId::of_file_name(name).is_some();
+    let is_adr = AdrId::of_file_name(name).is_some();
     let is_markdown = Path::new(name).extension().is_some_and(|extension| extension == "md");
     assert!(!is_adr || is_markdown, "ADRs are Markdown");
     is_adr
 }
 
-/// Reads the virtual path from the first line of a tidy fixture: `// path: <path>`,
-/// `# path: <path>` or `<!-- path: <path> -->`. The path decides which rules apply to the
-/// fixture. The fixture tests and the ratchet (ADR-0022) both read it here.
+/// Reads the virtual path from the first line of a tidy fixture.
+///
+/// The line is `// path: <path>`, `# path: <path>` or `<!-- path: <path> -->`. The path
+/// decides which rules apply to the fixture. The fixture tests and the ratchet (ADR-0022) both
+/// read it here.
 #[must_use]
 pub fn fixture_virtual_path(first_line: &str) -> Option<PathBuf> {
     let line = first_line.trim();
-    let body = ["//", "<!--", "#"].iter().find_map(|prefix| line.strip_prefix(prefix))?;
-    let body = body.strip_suffix("-->").unwrap_or(body).trim();
+    let comment = ["//", "<!--", "#"].iter().find_map(|prefix| line.strip_prefix(prefix))?;
+    let body = comment.strip_suffix("-->").unwrap_or(comment).trim();
     let path = body.strip_prefix(FIXTURE_PATH_MARKER)?.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
@@ -218,6 +227,7 @@ enum FileKind {
 }
 
 impl FileKind {
+    /// Classifies a path relative to the workspace root.
     fn of(relative: &Path) -> Self {
         let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
         let directory = relative.parent().unwrap_or_else(|| Path::new(""));
@@ -248,8 +258,11 @@ impl FileKind {
 
 /// What the source rules found in one file, with the counts that the workspace rules add up.
 struct FileReport {
+    /// The source rules' violations in the file.
     violations: Vec<Violation>,
+    /// The file's assertion statistics, for the density rule.
     stats: AssertionStats,
+    /// The number of `#[expect]` attributes in the file, for the budget.
     expect_count: u32,
 }
 
@@ -262,16 +275,17 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     check_tree(root, None)
 }
 
-/// Checks the tree at `root` as a foreign gate: this binary judges another revision's tree. CI
-/// runs the base branch's tidy on a pull request's tree, so that a pull request cannot pass by
-/// weakening its own gate.
+/// Checks the tree at `root` as a foreign gate, which judges another revision's tree.
+///
+/// CI runs the base branch's tidy on a pull request's tree, so that a pull request cannot pass
+/// by weakening its own gate.
 ///
 /// Two things differ from [`check`]:
 ///
 /// - the `#[expect]` budget is read from `policy_root`, not from the tree;
-/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped. They compare the tree's
-///   documents with this binary's own registry, and a tree whose registry differs fails them by
-///   construction, which would make every guardrail change look like a loosening.
+/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped. They compare the tree's documents
+///   with this binary's own registry, and a tree whose registry differs fails them by construction,
+///   which would make every guardrail change look like a loosening.
 ///
 /// Every other rule runs as usual. On the style guide that is `doc-tool-name`, which reads only
 /// the guide's text, so a pull request cannot drop the rule and add tool prose in one change.
@@ -284,6 +298,8 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
     check_tree(root, Some(policy_root))
 }
 
+/// Checks the tree at `root`, as [`check`] does without `policy_root` and as
+/// [`check_with_policy`] does with it.
 fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     assert!(root.is_dir(), "tidy root must be a directory");
     let is_foreign = policy_root.is_some();
@@ -309,8 +325,8 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
     violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
-    violations.extend(crate::task::plan::check(root)?);
-    violations.extend(crate::adr::check(root)?);
+    violations.extend(plan::check(root)?);
+    violations.extend(adr::check(root)?);
     violations.extend(rules_doc::check(root)?);
     if !is_foreign {
         violations.extend(rules_doc::check_planned_tasks(root)?);
@@ -338,6 +354,8 @@ pub fn check_single_file(root: &Path, relative: &Path, text: &str) -> io::Result
     Ok(check_file(root, relative, text)?.violations)
 }
 
+/// Runs the source rules of the file's kind on one file, and counts what the workspace rules
+/// add up; [`check_single_file`] says which rules apply.
 fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
     let mut report =
@@ -394,7 +412,7 @@ fn document_files(root: &Path) -> io::Result<Vec<PathBuf>> {
 /// The entries directly inside `directory`, as paths relative to `root`, sorted.
 pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf>> {
     let mut paths: Vec<PathBuf> = fs::read_dir(root.join(directory))?
-        .map(|entry| entry.map(|entry| Path::new(directory).join(entry.file_name())))
+        .map(|entry| entry.map(|found| Path::new(directory).join(found.file_name())))
         .collect::<io::Result<_>>()?;
     paths.sort();
     assert!(
@@ -422,6 +440,8 @@ pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>>
                 found.push(relative.to_path_buf());
             } else if !is_skipped(root, relative) {
                 pending.push(path);
+            } else {
+                // A skipped directory: nothing below it is listed.
             }
         }
     }
@@ -438,9 +458,11 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
     is_document || !directories.any(|directory| is_skipped(root, directory))
 }
 
+/// True if the walk skips the directory at `relative` below `root`: a listed name, another
+/// checkout, or a directory skipped only at the root.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     let name = relative.file_name().map(|name| name.to_string_lossy());
-    let is_listed = name.is_some_and(|name| SKIPPED_DIRECTORIES.contains(&name.as_ref()));
+    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()));
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
     let is_checkout = root.join(relative).join(".git").exists();
     let is_root_only = [FIXTURE_DIRECTORY, ROOT_AGENT_DIRECTORY].map(Path::new).contains(&relative);
@@ -449,11 +471,14 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::scratch::Scratch;
-    use super::{FileKind, Scope, check, check_single_file, check_with_policy, registry};
-    use super::{rules_doc, style_guide};
     use std::collections::BTreeSet;
     use std::path::Path;
+
+    use super::scratch::Scratch;
+    use super::{
+        FileKind, Scope, check, check_single_file, check_with_policy, registry, rules_doc,
+        style_guide,
+    };
 
     // Goal: the repository itself is tidy. This is what makes tidy part of every test run.
     #[test]
@@ -470,8 +495,9 @@ mod tests {
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
-        // A technical ADR that passes the per-file rules but amends a policy ADR and has a
-        // status that no ADR on `main` has, and a committed technical index that lists it.
+        // A technical ADR that amends a policy ADR and has a status that no ADR on `main` has,
+        // which `adr-status` and `adr-in-force` report, and a committed technical index that
+        // lists it.
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
         let technical = format!(
@@ -553,9 +579,10 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
-                .chain(["adr-kind", "adr-in-force", "adr-index-doc", "adr-number"])
+                .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
+                .chain(["adr-number"])
                 .chain(["adr-section"; 6])
-                .chain(["adr-summary", "adr-in-force", "adr-id"])
+                .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
                 .chain(["adr-reference", "expect-budget"])
@@ -662,6 +689,7 @@ mod tests {
             "adr-index-doc",
             "adr-number",
             "adr-section",
+            "adr-status",
             "adr-summary",
             "doc-tool-name",
             "rules-doc",
@@ -683,7 +711,9 @@ mod tests {
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n").len(), 1);
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\ndemo = \"1\"\n").len(), 0);
         assert_eq!(rules("crates/demo/src/lib.rs", "fn a() { loop {} }"), ["unbounded-loop"]);
-        assert_eq!(rules("docs/design/0001-x.md", "- Status: Accepted\n").len(), 7);
+        let accepted = rules("docs/design/0001-x.md", "- Status: Accepted\n");
+        assert_eq!(accepted.len(), 8, "{accepted:?}");
+        assert!(accepted.contains(&"adr-status"), "an old status is malformed: {accepted:?}");
         assert_eq!(rules("crates/demo/src/a.snap.new", ""), ["snapshot-draft"]);
         assert_eq!(
             rules("Cargo.toml", "[workspace.dependencies.libm]\npackage = \"a\"\n").len(),

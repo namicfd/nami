@@ -217,7 +217,8 @@ fn reviewers_from(value: Option<&Value>) -> Result<Vec<String>, String> {
     Ok(run)
 }
 
-/// One blocking finding.
+/// Reads one of the answer's blocking findings: exactly the fields `reviewer`, `path`, `line`
+/// and `body`, each checked.
 fn finding_from(value: &Value) -> Result<Finding, String> {
     let fields = value.as_object().ok_or("has a finding that is not an object")?;
     if fields.len() != 4 {
@@ -231,8 +232,8 @@ fn finding_from(value: &Value) -> Result<Finding, String> {
     if !is_repository_path(path) {
         return Err("has a finding whose path is not a file in the repository".to_owned());
     }
-    let line = count(value.get("line")).filter(|line| *line > 0);
-    let line = line.ok_or("has a finding without a line from 1 on")?;
+    let positive = count(value.get("line")).filter(|line| *line > 0);
+    let line = positive.ok_or("has a finding without a line from 1 on")?;
     let body = text_at(value, "body", TEXT_CHARS_MAX)?;
     if body.trim().is_empty() {
         return Err("has a finding with no text".to_owned());
@@ -287,11 +288,12 @@ fn count(value: Option<&Value>) -> Option<u32> {
     }
 }
 
-/// `text` with every `@` followed by a zero-width space, so that the posted review notifies
-/// nobody: GitHub links `@name` and `@org/team` only when the name follows the `@` directly.
-/// Code spans are no exception. Telling a code span from an unmatched backtick needs
-/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention (#98's
-/// review). A zero-width space in code shown in a review costs little.
+/// `text` with every `@` followed by a zero-width space, so that the review notifies nobody.
+///
+/// GitHub links `@name` and `@org/team` only when the name follows the `@` directly. Code
+/// spans are no exception. Telling a code span from an unmatched backtick needs
+/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention. A zero-width
+/// space in code shown in a review costs little.
 #[must_use]
 pub fn unmention(text: &str) -> String {
     let broken = text.replace('@', "@\u{200B}");
@@ -330,12 +332,12 @@ mod tests {
     // Goal: a blocking finding is read with its place and reviewer, and its mentions broken.
     #[test]
     fn a_blocking_finding_is_read() {
-        let answer = CLEAN.replace(
+        let blocking = CLEAN.replace(
             r#""blocking": []"#,
             r#""blocking": [{"reviewer": "numerics-verifier", "path": "crates/kernels/src/a.rs",
                 "line": 42, "body": "**Blocking**: ask @someone"}]"#,
         );
-        let answer = answer.replace(
+        let answer = blocking.replace(
             r#"["tigerstyle-reviewer"]"#,
             r#"["numerics-verifier",
             "tigerstyle-reviewer"]"#,

@@ -12,11 +12,13 @@
 //! The body is untrusted text, so nothing here asserts on it: whatever it holds, the answer is
 //! `false`, never a panic.
 
+use std::collections::BTreeSet;
+
 use super::failure::{Codes, FailedJob, Failure, Vocabulary, entry_of_title, finding};
 use super::forge::{Job, repository_from_text};
+use crate::issue;
 use crate::issue::Draft;
 use crate::issue::trust::BOT_LOGIN;
-use std::collections::BTreeSet;
 
 /// What the body says before the repository.
 const FOUND_IN: &str = "- Found in: merge-queue run https://github.com/";
@@ -31,16 +33,17 @@ const EARLIER: (&str, &str) = (
 /// What the body says before the other PRs of the merge group, and after them.
 const GROUP: (&str, &str) = (" The same merge group also held ", ", so the failure");
 
-/// True if `body` is the body that `cargo xtask queue failed` writes for the issue titled
-/// `title` in `repository`, with every quoted name in `vocabulary`. Repository names are
+/// True if `body` is the body that `cargo xtask queue failed` writes for the issue `title`.
+///
+/// The body must name `repository` and quote only names in `vocabulary`. Repository names are
 /// compared without ASCII case, as GitHub compares them.
 #[must_use]
 pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: &str) -> bool {
     let Some((pull, run)) = entry_of_title(title) else {
         return false;
     };
-    let body = body.replace("\r\n", "\n");
-    let Some(failure) = failure_of_body(pull, run, &body, vocabulary) else {
+    let unix_body = body.replace("\r\n", "\n");
+    let Some(failure) = failure_of_body(pull, run, &unix_body, vocabulary) else {
         return false;
     };
     if !failure.repository.eq_ignore_ascii_case(repository) {
@@ -49,17 +52,18 @@ pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: 
     let ascii_end = |text: &str| text.trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
     // Only the proposed fix depends on the PR's author, and only on whether it is the bot.
     [BOT_LOGIN, ""].iter().any(|author| {
-        let failure = Failure { author: (*author).to_owned(), ..failure.clone() };
-        let rendered = Draft::parse(&finding(&failure, vocabulary));
+        let authored = Failure { author: (*author).to_owned(), ..failure.clone() };
+        let rendered = Draft::parse(&finding(&authored, vocabulary));
         rendered.is_ok_and(|draft| {
-            let (draft, body) = (draft.body.as_str(), body.as_str());
-            draft.get(..ascii_end(draft)) == body.get(..ascii_end(body))
+            let (drafted, filed) = (draft.body.as_str(), unix_body.as_str());
+            drafted.get(..ascii_end(drafted)) == filed.get(..ascii_end(filed))
         })
     })
 }
 
-/// The issues that the queue-failure body `body` names as its PR's failures in other merge
-/// groups; none if it names none, or if the list is not in the form that [`finding`] writes.
+/// The issues that the queue-failure body `body` names as its PR's failures in other groups.
+///
+/// An empty set if it names none, or if the list is not in the form that [`finding`] writes.
 /// `cargo xtask task` lets a session work an issue beside those it names (ADR-0021, point 6).
 #[must_use]
 pub fn other_failures_named(body: &str) -> BTreeSet<u32> {
@@ -69,8 +73,8 @@ pub fn other_failures_named(body: &str) -> BTreeSet<u32> {
 /// The failure whose finding `body` would be, read from the body; `None` if a part of it is
 /// not in the form that [`finding`] writes. The author is left empty.
 fn failure_of_body(pull: u32, run: u64, body: &str, vocabulary: &Vocabulary) -> Option<Failure> {
-    let (repository, _) = body.strip_prefix(FOUND_IN)?.split_once("/actions/runs/")?;
-    let repository = repository_from_text(repository).ok().filter(|name| name == repository)?;
+    let (written, _) = body.strip_prefix(FOUND_IN)?.split_once("/actions/runs/")?;
+    let repository = repository_from_text(written).ok().filter(|name| name == written)?;
     let jobs = body
         .lines()
         .filter(|line| line.starts_with("- ") && line.contains(" ([log](https://github.com/"))
@@ -94,27 +98,27 @@ fn numbers_between(body: &str, (start, end): (&str, &str)) -> Option<BTreeSet<u3
         return Some(BTreeSet::new());
     };
     let (list, _) = rest.split_once(end)?;
-    list.split(", ").map(|item| crate::issue::canonical_number(item.strip_prefix('#')?)).collect()
+    list.split(", ").map(|item| issue::canonical_number(item.strip_prefix('#')?)).collect()
 }
 
 /// The failed job that a job line of the finding reports; `None` if the line is not in the
 /// form that the finding writes, or reports a code outside `vocabulary`. A name that the line
 /// does not quote is left empty, which the finding writes as "Another job" or "another step".
 fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
-    let rest = line.strip_prefix("- ")?;
-    let (name, rest) = match rest.strip_prefix("Job `") {
+    let item = line.strip_prefix("- ")?;
+    let (name, after_name) = match item.strip_prefix("Job `") {
         Some(quoted) => quoted.split_once("` failed")?,
-        None => ("", rest.strip_prefix("Another job failed")?),
+        None => ("", item.strip_prefix("Another job failed")?),
     };
-    let (at, rest) = rest.split_once(" ([log](")?;
+    let (at, rest) = after_name.split_once(" ([log](")?;
     let failed_steps = match at.strip_prefix(" at ") {
         Some(list) => steps_of_list(list)?,
         None if at.is_empty() => Vec::new(),
         None => return None,
     };
-    let (url, codes) = rest.split_once(")). ")?;
+    let (url, codes_text) = rest.split_once(")). ")?;
     let id = url.rsplit_once("/job/")?.1.parse::<u64>().ok()?;
-    let codes = match codes {
+    let codes = match codes_text {
         "Its log could not be read." => None,
         "Read the log for the error." => Some(Codes::default()),
         reported => Some(codes_of_text(reported, vocabulary)?),
@@ -177,13 +181,16 @@ fn quoted_list(list: &str) -> Option<BTreeSet<String>> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeSet;
+    use std::fs;
+
     use super::is_finding;
     use crate::issue::Draft;
+    use crate::queue::failure;
     use crate::queue::failure::{
         Codes, FailedJob, Failure, QUEUE_WORKFLOWS, Vocabulary, finding, title,
     };
     use crate::queue::forge::Job;
-    use std::collections::BTreeSet;
 
     fn set(names: &[&str]) -> BTreeSet<String> {
         names.iter().map(|name| (*name).to_owned()).collect()
@@ -305,7 +312,7 @@ pub(crate) mod tests {
             let here = failure.repository.as_str();
             assert!(is_finding(&title, &body, &vocabulary(), here), "{body}");
             assert!(is_finding(&title, &body.replace('\n', "\r\n"), &vocabulary(), here), "CRLF");
-            let other = crate::queue::failure::title(failure.pull, failure.run + 1);
+            let other = failure::title(failure.pull, failure.run + 1);
             assert!(!is_finding(&other, &body, &vocabulary(), here), "another run's title");
             let elsewhere = "attacker/evil";
             assert!(!is_finding(&title, &body, &vocabulary(), elsewhere), "links elsewhere");
@@ -341,7 +348,7 @@ pub(crate) mod tests {
         let root = crate::workspace_root();
         let texts: Vec<String> = QUEUE_WORKFLOWS
             .iter()
-            .map(|path| std::fs::read_to_string(root.join(path)).expect("a queue workflow"))
+            .map(|path| fs::read_to_string(root.join(path)).expect("a queue workflow"))
             .collect();
         let both = Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
         let steps = [
@@ -446,7 +453,7 @@ pub(crate) mod tests {
         let line = format!("- Job `gate` failed {url}. Read the log for the error.");
         let read = super::job_of_line(&line, &vocabulary).expect("a job line");
         assert_eq!((read.job.id, read.job.name.as_str()), (7, "gate"));
-        assert_eq!(read.codes, Some(super::Codes::default()));
+        assert_eq!(read.codes, Some(Codes::default()));
         let stray = format!("- Job `gate` failed!{url}. Read the log for the error.");
         assert!(super::job_of_line(&stray, &vocabulary).is_none(), "no blank before the link");
         assert!(

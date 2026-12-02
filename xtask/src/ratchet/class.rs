@@ -5,52 +5,47 @@
 //! behaviour; the independent review caught each one. So the ratchet sorts each diff into one
 //! of two classes, and the class decides what stands behind a pass:
 //!
-//! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on
-//!   the ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data
-//!   checks. The review gate needs no review by the reviewer app, only that none of its
-//!   requests for changes or threads is open ([`super::review`]).
-//! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the
-//!   review gate also needs an approval of the head commit by the reviewer app; until the app
-//!   exists (#59), a code owner's approval.
+//! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
+//!   ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data checks.
+//!   The review gate needs no review by the reviewer app, only that none of its requests for
+//!   changes or threads is open ([`super::review`]).
+//! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the review
+//!   gate also needs an approval of the head commit by the reviewer app; until the app exists
+//!   (#59), a code owner's approval.
 //!
 //! A diff is additive when each change in the rule paths is one of these:
 //!
-//! - (a) a new top-level item of a Rust file, new or existing: a function, a struct, enum,
-//!   union or trait, a lint declared at `Deny` or `Forbid` with `declare_lint!` or
-//!   `declare_tool_lint!` (one below `Deny` fails no gate, so it is an edit), a lint pass
-//!   declared with `declare_lint_pass!`, a test module, and in a new file an import without a
-//!   glob, in an existing file a file module `mod name;`. Its attributes, and those of
-//!   everything in it, are only those of [`ATTRIBUTES`]; it, a test or test module among it,
-//!   names none of
-//!   [`SENSITIVE`] and uses none of [`INPUT_MACROS`]; it holds no `unsafe` code, `extern`
-//!   block, associated constant (a constant is an edit at any depth, since no mutant tests its
-//!   value), or `impl`, trait, module or `macro_rules!` nested inside; and in an existing file
-//!   its name is no
-//!   identifier of the base's file, so that it shadows nothing the existing code names (a
-//!   prelude item such as `drop`, an import, a glob). A new `impl` is additive only for a type
-//!   new in the same file, named by one plain segment, with no type or const parameters and no
-//!   `where` clause, and with lifetime parameters only where they appear in the trait path and
-//!   the method signatures alone (`impl<'tcx> LateLintPass<'tcx> for NewPass`). Its trait may be
-//!   any trait: an `impl` for a plain new type cannot change which method a call on an existing
-//!   type resolves to. Any other `impl` (of an existing type, in another file, generic or
-//!   blanket) can override a trait method or change which method an existing call resolves to,
-//!   so it is an edit;
+//! - (a) a new top-level item of a Rust file, new or existing: a function, a struct, enum, union or
+//!   trait, a lint declared at `Deny` or `Forbid` with `declare_lint!` or `declare_tool_lint!` (one
+//!   below `Deny` fails no gate, so it is an edit), a lint pass declared with `declare_lint_pass!`,
+//!   a test module, and in a new file an import without a glob, in an existing file a file module
+//!   `mod name;`. Its attributes, and those of everything in it, are only those of [`ATTRIBUTES`];
+//!   it, a test or test module among it, names none of [`SENSITIVE`] and uses none of
+//!   [`INPUT_MACROS`]; it holds no `unsafe` code, `extern` block, associated constant (a constant
+//!   is an edit at any depth, since no mutant tests its value), or `impl`, trait, module or
+//!   `macro_rules!` nested inside; and in an existing file its name is no identifier of the base's
+//!   file, so that it shadows nothing the existing code names (a prelude item such as `drop`, an
+//!   import, a glob). A new `impl` is additive only for a type new in the same file, named by one
+//!   plain segment, with no type or const parameters and no `where` clause, and with lifetime
+//!   parameters only where they appear in the trait path and the method signatures alone
+//!   (`impl<'tcx> LateLintPass<'tcx> for NewPass`). Its trait may be any trait: an `impl` for a
+//!   plain new type cannot change which method a call on an existing type resolves to. Any other
+//!   `impl` (of an existing type, in another file, generic or blanket) can override a trait method
+//!   or change which method an existing call resolves to, so it is an edit;
 //! - (b) a dispatch call ([`dispatch`]): a statement inserted at the top level of an existing
-//!   function's body that calls a new function with shared references and literals only, hands
-//!   the result of a new function returning `Vec<Violation>` to `extend` on a report list of
-//!   that function ([`sinks`]), or registers a new lint or lint pass; each new item is
-//!   dispatched once;
-//! - (c) new registry rows, and changed rows that the data checks prove only tighten: no
-//!   changed field outside those the rule-set check compares or that only document
+//!   function's body that calls a new function with shared references and literals only, hands the
+//!   result of a new function returning `Vec<Violation>` to `extend` on a report list of that
+//!   function ([`sinks`]), or registers a new lint or lint pass; each new item is dispatched once;
+//! - (c) new registry rows, and changed rows that the data checks prove only tighten: no changed
+//!   field outside those the rule-set check compares or that only document
 //!   ([`super::dialect::registry::unproven_rows`]);
 //! - (d) new fixtures, UI cases and other new files in the rule paths, but no manifest or build
-//!   file ([`BUILD_FILES`]); and the items of a new test module, and new items inside an
-//!   existing test module whose existing items stay as they are, if they name none of
-//!   [`SENSITIVE`], use none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the
-//!   attribute, nesting and `unsafe` checks of (a) at every depth, no constant, static,
-//!   `extern` block, module or macro, and an `impl` only of a type the test module declares
-//!   (review of #55, thread 1); and a null-mutant run shows that no test depends on the source
-//!   text of a mutated file ([`super::mutants`]);
+//!   file ([`BUILD_FILES`]); and the items of a new test module, and new items inside an existing
+//!   test module whose existing items stay as they are, if they name none of [`SENSITIVE`], use
+//!   none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the attribute, nesting and `unsafe`
+//!   checks of (a) at every depth, no constant, static, `extern` block, module or macro, and an
+//!   `impl` only of a type the test module declares (review of #55, thread 1); and a null-mutant
+//!   run shows that no test depends on the source text of a mutated file ([`super::mutants`]);
 //! - (e) a changed documentation field of a registry row, and a changed doc comment anywhere;
 //! - (f) the regenerated `docs/RULES.md`.
 //!
@@ -59,21 +54,32 @@
 //! static, macro or inline module; a changed or deleted fixture, UI case or other file. Items
 //! are compared token for token, with doc comments left out.
 
+use std::ffi::OsStr;
+
+use syn::visit;
+use syn::visit::Visit;
+
+use crate::tidy::lints;
+
 pub mod dispatch;
 pub mod sinks;
 
-use super::dialect;
-use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+
+use proc_macro2::{Delimiter, Span, TokenStream, TokenTree};
 use syn::spanned::Spanned;
 
-/// Names that reach the environment, the clock, processes, threads, the network or files:
-/// `std::env`, `env!`, `option_env!`, `std::time`, `std::process`, `std::thread`, `std::net`,
-/// `std::fs`, `std::io`, the methods of `Path` that ask the file system, and the workspace root
-/// that xtask's helpers read the tree from. `File` and `OpenOptions` are reached through `fs`,
-/// so `syn::File` is no such name. New code that names one, a test among it, can pin the file
-/// it tests or behave differently in CI than where the ratchet observes it, so it is an edit.
+use super::dialect;
+
+/// Names that reach the environment, the clock, processes, threads, the network or files.
+///
+/// They are `std::env`, `env!`, `option_env!`, `std::time`, `std::process`, `std::thread`,
+/// `std::net`, `std::fs`, `std::io`, the methods of `Path` that ask the file system, and the
+/// workspace root that xtask's helpers read the tree from. `File` and `OpenOptions` are reached
+/// through `fs`, so `syn::File` is no such name. New code that names one, a test among it, can
+/// pin the file it tests or behave differently in CI than where the ratchet observes it, so it
+/// is an edit.
 pub const SENSITIVE: [&str; 23] = [
     "time",
     "SystemTime",
@@ -173,6 +179,9 @@ pub fn classify(base: &Path, head: &Path, rule_paths: &[String]) -> Result<Class
         } else if path != RULES_DOC && before.is_some() {
             let what = if after.is_some() { "changed" } else { "deleted" };
             class.edits.push(format!("{path}: an existing file of the rule paths is {what}"));
+        } else {
+            // A new file that is neither code nor a build file, or the generated rule list, which
+            // is additive whatever changed in it: no edit.
         }
     }
     let new = new_names(&code)?;
@@ -210,7 +219,7 @@ const BUILD_FILES: [&str; 6] = [
 
 /// True for a manifest or build file, by its name, or anything below a `.cargo` directory.
 fn is_build_file(path: &str) -> bool {
-    let name = Path::new(path).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or_default();
+    let name = Path::new(path).file_name().and_then(OsStr::to_str).unwrap_or_default();
     BUILD_FILES.contains(&name) || path.split('/').any(|part| part == ".cargo")
 }
 
@@ -243,18 +252,24 @@ fn line_of(position: usize) -> u32 {
 
 /// One side of a changed Rust file: its text, which the spans point into, and its syntax.
 struct Side {
+    /// The file's text, which the spans of `file` point into.
     text: String,
+    /// The file's syntax, parsed from `text`.
     file: syn::File,
 }
 
 /// One changed Rust file of the rule paths: its two sides, parsed.
 struct Code {
+    /// The file's path, relative to the workspace root.
     path: String,
+    /// The base's side; none for a new file.
     base: Option<Side>,
+    /// The head's side; none for a deleted file.
     head: Option<Side>,
 }
 
 impl Code {
+    /// Parses the file's `base` and `head` text, either of which may be absent but not both.
     fn read(path: &str, base: Option<String>, head: Option<String>) -> Result<Self, String> {
         let parse = |side: Option<String>| -> Result<Option<Side>, String> {
             let Some(text) = side else {
@@ -309,6 +324,9 @@ impl Code {
             } else if is_declaration(item) {
                 let lines = (line_of(item.span().start().line), line_of(item.span().end().line));
                 class.declarations.entry(self.path.clone()).or_default().push(lines);
+            } else {
+                // A new item with code a mutant could change, such as a function or an `impl`:
+                // mutation testing covers it, so its lines are not recorded as a declaration.
             }
         }
         let Some(base) = &self.base else {
@@ -319,9 +337,10 @@ impl Code {
     }
 }
 
-/// The new items of the diff that a dispatch call or an `impl` may name, by the file that
-/// defines them: a name alone would let a new type in one file vouch for an `impl` of an
-/// existing type of the same name in another (review of #57, round 5).
+/// The new items of the diff that a dispatch call or an `impl` may name.
+///
+/// They are keyed by the file that defines them: a name alone would let a new type in one file
+/// vouch for an `impl` of an existing type of the same name in another.
 #[derive(Debug, Default)]
 pub struct NewNames {
     /// `(file, function)`: new top-level functions.
@@ -367,6 +386,11 @@ impl NewNames {
             let _new = if is_pass { self.types.insert(at(name)) } else { self.lints.insert(name) };
         } else if let Some(name) = type_name(item) {
             let _new = self.types.insert(at(name));
+        } else {
+            // Any other item, such as an `impl`, a type alias or a `use`, records no new name.
+            // A `use` or an alias still binds one, but an `impl` or a dispatch call that names
+            // it is then not additive: `impl_problem` and the checks in `dispatch` accept only
+            // the names recorded here.
         }
         let after = self.functions.len() + self.types.len() + self.lints.len();
         assert!(after <= before + 1, "an item defines at most one name");
@@ -377,10 +401,10 @@ impl NewNames {
 /// `impl` of an alias is an `impl` of the type it names.
 fn type_name(item: &syn::Item) -> Option<String> {
     let ident = match item {
-        syn::Item::Struct(item) => &item.ident,
-        syn::Item::Enum(item) => &item.ident,
-        syn::Item::Union(item) => &item.ident,
-        syn::Item::Trait(item) => &item.ident,
+        syn::Item::Struct(structure) => &structure.ident,
+        syn::Item::Enum(enumeration) => &enumeration.ident,
+        syn::Item::Union(union_type) => &union_type.ident,
+        syn::Item::Trait(trait_definition) => &trait_definition.ident,
         syn::Item::Const(_)
         | syn::Item::ExternCrate(_)
         | syn::Item::Fn(_)
@@ -422,12 +446,14 @@ fn lint_macro_name(mac: &syn::Macro) -> Option<String> {
 
 /// A new top-level item of a changed file, as the class judges it.
 struct NewItem<'a> {
-    /// The file that holds it.
+    /// The path of the file that holds it, relative to the root: new code under `lints/src/`
+    /// may not name the compiler's shared state.
     path: &'a str,
+    /// The parsed item, whose kind and attributes decide what it may be.
     item: &'a syn::Item,
     /// Its identifiers, macro bodies included.
     named: &'a BTreeSet<String>,
-    /// Its tokens.
+    /// Its tokens, lexed from the file's text, in which the input macros are looked for.
     tokens: TokenStream,
 }
 
@@ -494,13 +520,14 @@ fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String
     ))
 }
 
-/// The names that reach the compiler's shared state from lint code: the diagnostic context
-/// and the session, and the calls that reset, steal or flush what other lints reported. A name
-/// is refused if it equals one of them or starts with one followed by `_` (`steal_*`,
-/// `emit_stashed_*`); `sessions` or `dcxs` pass, as names that reach nothing. A new lint pass
-/// shares the `LateContext` with the existing ones, so `cx.tcx.dcx().reset_err_count()` in its
-/// `check_crate_post` would make the reports of `nami_recursion` exit 0 (review of #57,
-/// round 7). `lint::exits_agree` turns such a run into no verdict; this refuses it earlier.
+/// The names that reach the compiler's shared state from lint code.
+///
+/// They are the diagnostic context and the session, and the calls that reset, steal or flush what
+/// other lints reported. A name is refused if it equals one of them or starts with one followed by
+/// `_` (`steal_*`, `emit_stashed_*`); `sessions` or `dcxs` pass, as names that reach nothing. A new
+/// lint pass shares the `LateContext` with the existing ones, so `cx.tcx.dcx().reset_err_count()`
+/// in its `check_crate_post` would make the reports of `nami_recursion` exit 0. `lint::exits_agree`
+/// turns such a run into no verdict; this refuses it earlier.
 pub const COMPILER_STATE: [&str; 7] =
     ["dcx", "sess", "session", "reset_err_count", "steal", "abort_if_errors", "emit_stashed"];
 
@@ -522,9 +549,10 @@ fn compiler_state(path: &str, named: &BTreeSet<String>) -> Option<String> {
     ))
 }
 
-/// The macros that read the source tree or the environment as code compiles. A new item,
-/// a test among them, may not use them: a test that pins `include_str!(file!())` kills every
-/// mutant of the file without testing a rule (review of #57, round 5).
+/// The macros that read the source tree or the environment as code compiles.
+///
+/// A new item, a test among them, may not use them: a test that pins `include_str!(file!())` kills
+/// every mutant of the file without testing a rule.
 pub const INPUT_MACROS: [&str; 6] =
     ["include", "include_str", "include_bytes", "file", "env", "option_env"];
 
@@ -618,7 +646,7 @@ fn test_impl_problem(block: &syn::ItemImpl, module: &syn::ItemMod) -> Option<Str
 /// impl` or an `extern` block (review of #57, round 6).
 fn nested_item(item: &syn::Item) -> Option<String> {
     let mut finder = Nested { depth: 0, found: None };
-    syn::visit::Visit::visit_item(&mut finder, item);
+    Visit::visit_item(&mut finder, item);
     assert_eq!(finder.depth, 0, "every item that was entered was left");
     finder.found
 }
@@ -627,10 +655,12 @@ fn nested_item(item: &syn::Item) -> Option<String> {
 struct Nested {
     /// How many items deep the walk is; the new item itself is at 0.
     depth: u32,
+    /// The first problem found, as the reason the new item is an edit.
     found: Option<String>,
 }
 
 impl Nested {
+    /// Records `problem`, unless an earlier one was found.
     fn flag(&mut self, problem: String) {
         if self.found.is_none() {
             self.found = Some(problem);
@@ -660,7 +690,7 @@ fn nested_kind(node: &syn::Item) -> Option<&'static str> {
     None
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Nested {
+impl<'ast> Visit<'ast> for Nested {
     fn visit_item(&mut self, node: &'ast syn::Item) {
         if self.depth > 0
             && let Some(kind) = nested_kind(node)
@@ -674,7 +704,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
             self.flag("holds an `extern` block, which is `unsafe` to call".to_owned());
         }
         self.depth += 1;
-        syn::visit::visit_item(self, node);
+        visit::visit_item(self, node);
         self.depth -= 1;
     }
 
@@ -685,33 +715,33 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
                 "carries the attribute `{name}` inside it, which can change what it does"
             ));
         }
-        syn::visit::visit_attribute(self, node);
+        visit::visit_attribute(self, node);
     }
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         if node.unsafety.is_some() {
             self.flag("is or holds an `unsafe impl`".to_owned());
         }
-        syn::visit::visit_item_impl(self, node);
+        visit::visit_item_impl(self, node);
     }
 
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         if node.unsafety.is_some() {
             self.flag("is or holds an `unsafe trait`".to_owned());
         }
-        syn::visit::visit_item_trait(self, node);
+        visit::visit_item_trait(self, node);
     }
 
     fn visit_signature(&mut self, node: &'ast syn::Signature) {
         if matches!(node.safety, syn::Safety::Unsafe(_)) {
             self.flag("is or holds an `unsafe fn`".to_owned());
         }
-        syn::visit::visit_signature(self, node);
+        visit::visit_signature(self, node);
     }
 
     fn visit_expr_unsafe(&mut self, node: &'ast syn::ExprUnsafe) {
         self.flag("holds an `unsafe` block".to_owned());
-        syn::visit::visit_expr_unsafe(self, node);
+        visit::visit_expr_unsafe(self, node);
     }
 
     fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
@@ -720,7 +750,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
              mutant for its value"
                 .to_owned(),
         );
-        syn::visit::visit_impl_item_const(self, node);
+        visit::visit_impl_item_const(self, node);
     }
 
     fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
@@ -729,7 +759,7 @@ impl<'ast> syn::visit::Visit<'ast> for Nested {
              mutant for its value"
                 .to_owned(),
         );
-        syn::visit::visit_trait_item_const(self, node);
+        visit::visit_trait_item_const(self, node);
     }
 }
 
@@ -768,9 +798,9 @@ fn impl_problem(block: &syn::ItemImpl, path: &str, new: &NewNames) -> Option<Str
     let mut finder = Lifetimes { names: &lifetimes, found: None };
     for member in &block.items {
         if let syn::ImplItem::Fn(method) = member {
-            syn::visit::Visit::visit_block(&mut finder, &method.block);
+            Visit::visit_block(&mut finder, &method.block);
         } else {
-            syn::visit::Visit::visit_impl_item(&mut finder, member);
+            Visit::visit_impl_item(&mut finder, member);
         }
     }
     finder.found.map(|lifetime| {
@@ -791,11 +821,13 @@ fn quoted_lifetime(sequence: &[TokenTree], names: &[String]) -> Option<String> {
 
 /// Finds a use of one of `names` as a lifetime, macro bodies included.
 struct Lifetimes<'n> {
+    /// The lifetime names to look for, without the quote.
     names: &'n [String],
+    /// The first of `names` found used as a lifetime.
     found: Option<String>,
 }
 
-impl<'ast> syn::visit::Visit<'ast> for Lifetimes<'_> {
+impl<'ast> Visit<'ast> for Lifetimes<'_> {
     fn visit_lifetime(&mut self, node: &'ast syn::Lifetime) {
         let name = node.ident.to_string();
         if self.found.is_none() && self.names.contains(&name) {
@@ -828,7 +860,7 @@ fn lint_level_problem(mac: &syn::Macro) -> Option<String> {
     if mac.path.segments.last().is_some_and(|last| last.ident == PASS_MACRO) {
         return None;
     }
-    let declared = crate::tidy::lints::declarations_in(&mac.tokens.to_string());
+    let declared = lints::declarations_in(&mac.tokens.to_string());
     match declared.as_slice() {
         [lint] if lint.is_enforced() => None,
         [lint] => Some(format!(
@@ -857,8 +889,8 @@ fn kind_problem(
         | syn::Item::Union(_)
         | syn::Item::Trait(_) => None,
         syn::Item::Impl(block) => impl_problem(block, path, new),
-        syn::Item::Macro(item) if lint_macro_name(&item.mac).is_some() => {
-            lint_level_problem(&item.mac)
+        syn::Item::Macro(invocation) if lint_macro_name(&invocation.mac).is_some() => {
+            lint_level_problem(&invocation.mac)
         }
         syn::Item::Use(import) if !existing_file && !is_glob(&import.tree) => None,
         syn::Item::Mod(module) if existing_file && module.content.is_none() => None,
@@ -933,26 +965,27 @@ fn is_allowed(attribute: &syn::Attribute) -> bool {
 /// The outer attributes of an item; none for a form syn does not know.
 fn item_attributes(item: &syn::Item) -> &[syn::Attribute] {
     match item {
-        syn::Item::Const(item) => &item.attrs,
-        syn::Item::Enum(item) => &item.attrs,
-        syn::Item::ExternCrate(item) => &item.attrs,
-        syn::Item::Fn(item) => &item.attrs,
-        syn::Item::ForeignMod(item) => &item.attrs,
-        syn::Item::Impl(item) => &item.attrs,
-        syn::Item::Macro(item) => &item.attrs,
-        syn::Item::Mod(item) => &item.attrs,
-        syn::Item::Static(item) => &item.attrs,
-        syn::Item::Struct(item) => &item.attrs,
-        syn::Item::Trait(item) => &item.attrs,
-        syn::Item::TraitAlias(item) => &item.attrs,
-        syn::Item::Type(item) => &item.attrs,
-        syn::Item::Union(item) => &item.attrs,
-        syn::Item::Use(item) => &item.attrs,
+        syn::Item::Const(constant) => &constant.attrs,
+        syn::Item::Enum(enumeration) => &enumeration.attrs,
+        syn::Item::ExternCrate(extern_crate) => &extern_crate.attrs,
+        syn::Item::Fn(function) => &function.attrs,
+        syn::Item::ForeignMod(foreign) => &foreign.attrs,
+        syn::Item::Impl(block) => &block.attrs,
+        syn::Item::Macro(invocation) => &invocation.attrs,
+        syn::Item::Mod(module) => &module.attrs,
+        syn::Item::Static(global) => &global.attrs,
+        syn::Item::Struct(structure) => &structure.attrs,
+        syn::Item::Trait(trait_definition) => &trait_definition.attrs,
+        syn::Item::TraitAlias(alias) => &alias.attrs,
+        syn::Item::Type(type_alias) => &type_alias.attrs,
+        syn::Item::Union(union_type) => &union_type.attrs,
+        syn::Item::Use(import) => &import.attrs,
         syn::Item::Verbatim(_) | _ => &[],
     }
 }
 
-/// The tokens of `text` at `span`.
+/// The tokens of `span`, lexed from the file's text `text`; an error, naming `path`, if the span
+/// lies outside the file or its text does not lex.
 fn tokens_at(path: &str, text: &str, span: Span) -> Result<TokenStream, String> {
     let source = text
         .get(span.byte_range())
@@ -981,7 +1014,9 @@ fn normal_at(path: &str, text: &str, span: Span) -> Result<String, String> {
 
 /// One step of [`normal`]'s walk: a token tree, or the end of a group.
 enum Piece {
+    /// A token tree still to walk.
     Tree(TokenTree),
+    /// The closing delimiter of a group whose contents were walked.
     Close(&'static str),
 }
 
@@ -1070,18 +1105,18 @@ fn keyed<'s>(path: &str, side: &'s Side) -> Result<Vec<(String, &'s syn::Item)>,
     Ok(found)
 }
 
-/// The key of one item; see [`keyed`].
+/// The key of one item, by which [`keyed`] matches it across the two sides.
 fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> {
     let named = |kind: &str, ident: &syn::Ident| Ok(format!("{kind} {ident}"));
     match item {
-        syn::Item::Fn(item) => named("fn", &item.sig.ident),
-        syn::Item::Struct(item) => named("struct", &item.ident),
-        syn::Item::Enum(item) => named("enum", &item.ident),
-        syn::Item::Union(item) => named("union", &item.ident),
-        syn::Item::Type(item) => named("type", &item.ident),
-        syn::Item::Trait(item) => named("trait", &item.ident),
-        syn::Item::Const(item) => named("const", &item.ident),
-        syn::Item::Static(item) => named("static", &item.ident),
+        syn::Item::Fn(function) => named("fn", &function.sig.ident),
+        syn::Item::Struct(structure) => named("struct", &structure.ident),
+        syn::Item::Enum(enumeration) => named("enum", &enumeration.ident),
+        syn::Item::Union(union_type) => named("union", &union_type.ident),
+        syn::Item::Type(type_alias) => named("type", &type_alias.ident),
+        syn::Item::Trait(trait_definition) => named("trait", &trait_definition.ident),
+        syn::Item::Const(constant) => named("const", &constant.ident),
+        syn::Item::Static(global) => named("static", &global.ident),
         syn::Item::Mod(module) if dialect::is_test_module(module) => {
             Ok("the test module".to_owned())
         }
@@ -1138,30 +1173,42 @@ fn module_items(module: &syn::ItemMod) -> &[syn::Item] {
 /// A function with a body, as the comparison sees it: its whole span and its block.
 #[derive(Clone, Copy)]
 struct Function<'a> {
+    /// The span of the whole function, attributes and signature included.
     span: Span,
+    /// Its signature, from which the report lists and shared parameters are read.
     signature: &'a syn::Signature,
+    /// Its body, whose statements the comparison matches one by one.
     block: &'a syn::Block,
 }
 
 /// The comparison of an existing file's two sides.
 struct Existing<'a> {
+    /// The changed file, whose path begins each edit recorded.
     code: &'a Code,
+    /// The file's base side.
     base: &'a Side,
+    /// The file's head side.
     head: &'a Side,
+    /// The new items of the whole diff, which a dispatch call or an `impl` may name.
     new: &'a NewNames,
+    /// The class being built, which collects the file's edits and dispatch calls.
     class: &'a mut Class,
+    /// The new items dispatched so far, in every file: each may be dispatched once.
     dispatched: &'a mut BTreeSet<String>,
 }
 
 impl Existing<'_> {
+    /// Records `what` as an edit of the file, which makes the whole diff an edit.
     fn edit(&mut self, what: &str) {
         self.class.edits.push(format!("{}: {what}", self.code.path));
     }
 
+    /// The base's tokens at `span` as flat text without doc comments.
     fn normal_base(&self, span: Span) -> Result<String, String> {
         normal_at(&self.code.path, &self.base.text, span)
     }
 
+    /// The head's tokens at `span` as flat text without doc comments.
     fn normal_head(&self, span: Span) -> Result<String, String> {
         normal_at(&self.code.path, &self.head.text, span)
     }
@@ -1170,12 +1217,12 @@ impl Existing<'_> {
     /// same key.
     fn compare(&mut self) -> Result<(), String> {
         let attributes = |side: &Side| -> Result<Vec<String>, String> {
-            let texts = side
+            let normalised = side
                 .file
                 .attrs
                 .iter()
                 .map(|attribute| normal_at(&self.code.path, &side.text, attribute.span()));
-            let texts: Vec<String> = texts.collect::<Result<_, _>>()?;
+            let texts: Vec<String> = normalised.collect::<Result<_, _>>()?;
             Ok(texts.into_iter().filter(|text| !text.is_empty()).collect())
         };
         if attributes(self.base)? != attributes(self.head)? {
@@ -1193,6 +1240,8 @@ impl Existing<'_> {
         Ok(())
     }
 
+    /// Compares the base's item `key` with the head's: a function, an `impl` or a test module
+    /// member by member, any other changed item as an edit.
     fn compare_item(
         &mut self,
         key: &str,
@@ -1389,6 +1438,8 @@ impl Existing<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Class, classify};
+    use crate::ratchet;
+    use crate::tidy::scratch::Scratch;
 
     const RULES: &str = "xtask/src/tidy/rust_source.rs";
 
@@ -1397,7 +1448,7 @@ mod tests {
     /// dispatch call at the tail of `text::check`, cannot break the anchors they edit (review
     /// of #57, round 8).
     fn real(relative: &str) -> String {
-        crate::ratchet::frozen(relative)
+        ratchet::frozen(relative)
     }
 
     /// `text` with the one occurrence of `from` replaced by `to`.
@@ -1409,7 +1460,7 @@ mod tests {
     /// The class of a diff that turns each `(path, base, head)` from `base` into `head`; `None`
     /// for a file missing on that side.
     fn class_of(name: &str, files: &[(&str, Option<&str>, Option<&str>)]) -> Class {
-        let scratch = crate::tidy::scratch::Scratch::new(name);
+        let scratch = Scratch::new(name);
         for (path, base, head) in files {
             if let Some(text) = base {
                 scratch.write(&format!("base/{path}"), text);
@@ -1964,9 +2015,10 @@ mod tests {
                     \"x\");\n    Vec::new()\n}\n";
         let test = "    const NONE: [&str; 0] = [];\n";
         let new_test = "    const NONE: [&str; 0] = [];\n\n    #[test]\n    fn extra() {}\n";
-        let head = replaced(&base, visit, &format!("{visit}{dispatch}"));
-        let head = replaced(&head, "/// Parses `text` and runs", "/// Parses `text`, and runs");
-        let head = format!("{}{rule}", replaced(&head, test, new_test));
+        let dispatched = replaced(&base, visit, &format!("{visit}{dispatch}"));
+        let documented =
+            replaced(&dispatched, "/// Parses `text` and runs", "/// Parses `text`, and runs");
+        let head = format!("{}{rule}", replaced(&documented, test, new_test));
         let class = edited("class-additive", RULES, &head);
         assert_eq!(class.edits, Vec::<String>::new());
         assert_eq!(class.name(), "additive");
@@ -2092,8 +2144,8 @@ mod tests {
             ),
             (renamed.clone(), replaced(&renamed, end, call)),
         ];
-        for (index, (base, head)) in bases.iter().enumerate() {
-            let head = format!("{head}{rule}");
+        for (index, (base, called)) in bases.iter().enumerate() {
+            let head = format!("{called}{rule}");
             let class =
                 class_of(&format!("class-only-adds-{index}"), &[(text, Some(base), Some(&head))]);
             assert!(
@@ -2253,15 +2305,16 @@ mod tests {
         let pass_impl = "\nimpl<'tcx> LateLintPass<'tcx> for NamiExtra {\n    fn check_expr(&mut \
                          self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {\n        \
                          extra::check_expr(cx, NAMI_EXTRA, expression);\n    }\n}\n";
-        let head = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
-        let head = replaced(
-            &head,
+        let with_module = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
+        let documented = replaced(
+            &with_module,
             "//! - `nami_recursion`",
             "//! - `nami_extra`: new.\n//! - `nami_recursion`",
         );
         let appended = lints.replace("NAMI_FLOAT_REDUCTION]", "NAMI_FLOAT_REDUCTION, NAMI_EXTRA]");
-        let head = replaced(&head, &format!("    {lints}\n"), &format!("    {appended}\n{pass}"));
-        let head = format!("{head}{declared}{pass_impl}");
+        let registered =
+            replaced(&documented, &format!("    {lints}\n"), &format!("    {appended}\n{pass}"));
+        let head = format!("{registered}{declared}{pass_impl}");
         let extra = "lints/src/extra.rs";
         let module = "use rustc_hir::Expr;\n\npub fn check_expr(_: &LateContext<'_>, _: &Lint, _: \
                       &Expr<'_>) {}\n";
@@ -2314,12 +2367,13 @@ mod tests {
         let lib = "lints/src/lib.rs";
         let base = real(lib);
         let lints = "NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);";
-        let head = replaced(&base, lints, "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EXTRA]);");
-        let head = replaced(&head, "mod recursion;", "mod extra;\nmod recursion;");
+        let registered =
+            replaced(&base, lints, "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EXTRA]);");
+        let with_module = replaced(&registered, "mod recursion;", "mod extra;\nmod recursion;");
         let declared = "dylint_linting::declare_lint! {\n    /// A new lint.\n    pub NAMI_EXTRA,\
                         \n    Deny,\n    \"a new lint\"\n}\n\n\
                         dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
-        let head = format!("{head}\n{declared}");
+        let head = format!("{with_module}\n{declared}");
         let module = class_of("class-module", &[(lib, Some(&base), Some(&head))]);
         let line_in = |source: &str, wanted: &str| {
             let lines: Vec<&str> = source.lines().collect();
@@ -2398,8 +2452,8 @@ mod tests {
             ),
         ];
         for other in &bases {
-            let files = [(text, Some(other.as_str()), Some(head(other, "path, &lines")))];
-            let files: Vec<(&str, Option<&str>, Option<&str>)> = files
+            let owned = [(text, Some(other.as_str()), Some(head(other, "path, &lines")))];
+            let files: Vec<(&str, Option<&str>, Option<&str>)> = owned
                 .iter()
                 .map(|(path, before, after)| (*path, *before, after.as_deref()))
                 .collect();

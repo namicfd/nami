@@ -19,7 +19,8 @@ pub struct Commentable {
 /// Where a finding's thread goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placed {
-    /// The file the thread is on.
+    /// The file the thread is on: the finding's own if the diff has lines of it, else the
+    /// first changed file that has any.
     pub path: String,
     /// The head-side line the thread is on.
     pub line: u32,
@@ -30,10 +31,11 @@ pub struct Placed {
 /// Most lines of one patch read: far above what GitHub sends for one file.
 const PATCH_LINES_MAX: usize = 1_000_000;
 
-/// The head-side lines that GitHub's `patch` of one file covers: from each hunk header's
-/// `+start`, every line that begins with `+` or a space, counted up; `-` lines and `\ No
-/// newline` markers do not move the head-side count. A header that does not parse ends the
-/// reading: the lines read before it stay.
+/// The head-side lines that GitHub's `patch` of one file covers.
+///
+/// From each hunk header's `+start`, every line that begins with `+` or a space, counted up;
+/// `-` lines and `\ No newline` markers do not move the head-side count. A header that does
+/// not parse ends the reading: the lines read before it stay.
 #[must_use]
 pub fn head_lines(patch: &str) -> Vec<u32> {
     let mut lines = Vec::new();
@@ -64,8 +66,8 @@ fn hunk_start(header: &str) -> Option<u32> {
     let rest = header.strip_prefix("@@ -")?;
     let (_, after) = rest.split_once(" +")?;
     let (range, _) = after.split_once(" @@")?;
-    let start = range.split_once(',').map_or(range, |(start, _)| start);
-    let start: u32 = start.parse().ok()?;
+    let digits = range.split_once(',').map_or(range, |(start, _)| start);
+    let start: u32 = digits.parse().ok()?;
     Some(start.max(1))
 }
 

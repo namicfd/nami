@@ -3,14 +3,15 @@
 //! Tidy does not run them; `just dylint` does. Tidy reads their declarations, so that the style
 //! guide can only name a lint that exists (`doc-tag`) and `cargo xtask rules` can list them.
 
-use super::tokens;
-use proc_macro2::{TokenStream, TokenTree};
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
+
+use proc_macro2::{TokenStream, TokenTree};
+
+use super::tokens;
 
 /// Where the dylint library's sources live, relative to the root.
-pub const LINT_SOURCES: &str = "lints/src";
+pub(crate) const LINT_SOURCES: &str = "lints/src";
 
 /// The lint levels that rustc knows, as they are written in a declaration.
 const LEVELS: [&str; 4] = ["Allow", "Warn", "Deny", "Forbid"];
@@ -43,7 +44,7 @@ const WHAT_IT_DOES: &str = "### What it does";
 
 /// Every lint declared below `lints/src/`, sorted by name. A tree without that directory has
 /// no lints.
-pub fn declared(root: &Path) -> io::Result<Vec<DylintLint>> {
+pub(crate) fn declared(root: &Path) -> io::Result<Vec<DylintLint>> {
     let mut lints: Vec<DylintLint> =
         sources(root)?.iter().flat_map(|text| declarations_in(text)).collect();
     lints.sort();
@@ -52,7 +53,7 @@ pub fn declared(root: &Path) -> io::Result<Vec<DylintLint>> {
 
 /// The `### What it does` section of each lint's doc comment, as one paragraph, by lower-case
 /// lint name and sorted by it. A lint without that section has none here.
-pub fn documented(root: &Path) -> io::Result<Vec<(String, String)>> {
+pub(crate) fn documented(root: &Path) -> io::Result<Vec<(String, String)>> {
     let mut found: Vec<(String, String)> =
         sources(root)?.iter().flat_map(|text| documentation_in(text)).collect();
     found.sort();
@@ -142,7 +143,7 @@ fn what_it_does(lines: &[String]) -> Option<String> {
 /// `impl_late_lint!` and rustc's `declare_lint!` all take. The ratchet reads a new lint's
 /// level with it.
 #[must_use]
-pub fn declarations_in(text: &str) -> Vec<DylintLint> {
+pub(crate) fn declarations_in(text: &str) -> Vec<DylintLint> {
     let Ok(stream) = text.parse::<TokenStream>() else {
         return Vec::new();
     };

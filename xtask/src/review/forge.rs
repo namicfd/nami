@@ -1,6 +1,8 @@
-//! What `cargo xtask review` needs from GitHub: a pull request's facts, its changed files with
-//! their patches, the reviewer app's open threads and the issues its description lists; and,
-//! as the reviewer app, resolving a thread and posting a review.
+//! What `cargo xtask review` reads from GitHub, and writes there as the reviewer app.
+//!
+//! It reads a pull request's facts, its changed files with their patches, the reviewer app's
+//! open threads, its earlier reviews and the issues its description lists; as the reviewer app, it
+//! resolves a thread and posts a review.
 //!
 //! [`Forge`] reads and [`Poster`] writes; [`Gh`] implements both with `gh api`, as whoever its
 //! token names. The commands read through one client and write through another, so that no
@@ -8,6 +10,7 @@
 //! Parsing is kept apart from the process calls, so that it is tested on JSON in the shape
 //! that GitHub returns.
 
+use super::scope::{EarlierReview, review_from_json};
 use crate::issue::github::{Comment, Gh, GitHub, Issue, LabelEvent, optional_string, string_at};
 use crate::json::{self, Value};
 
@@ -19,9 +22,9 @@ pub struct PullFacts {
     pub author: String,
     /// True when the author is a GitHub App (`user.type` `Bot`).
     pub author_is_app: bool,
-    /// True while it is open.
+    /// False once it is closed, and the review then skips it.
     pub is_open: bool,
-    /// True while it is a draft.
+    /// True while it is a draft, which the review skips until it is marked ready.
     pub is_draft: bool,
     /// The commit its branch points to.
     pub head_sha: String,
@@ -31,13 +34,13 @@ pub struct PullFacts {
     pub head_repository: Option<String>,
     /// The `owner/name` of the repository it merges into.
     pub base_repository: String,
-    /// The branch it merges into.
+    /// The name of the branch it merges into; the review runs only on pull requests into `main`.
     pub base_ref: String,
     /// The commit of the base branch that GitHub compares it with.
     pub base_sha: String,
-    /// Its title.
+    /// Its title, which the model reads among the pull request's facts.
     pub title: String,
-    /// Its description.
+    /// Its description: the model reads it as the author's text, with the issues that it lists.
     pub body: String,
 }
 
@@ -51,16 +54,17 @@ pub struct ChangedFile {
     pub patch: Option<String>,
 }
 
-/// A review thread that the reviewer app opened and has not resolved itself. A thread that
-/// someone else resolved is among them, a code owner's included: the commands drop the
-/// code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the reviewer
-/// and the code owners resolve its threads (ADR-20261129-2029), so the author cannot clear
-/// a finding by resolving it.
+/// A review thread that the reviewer app opened and has not resolved itself.
+///
+/// A thread that someone else resolved is among them, a code owner's included: the commands
+/// drop the code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the
+/// reviewer and the code owners resolve its threads (ADR-20261129-2029), so the author cannot
+/// clear a finding by resolving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
     pub id: String,
-    /// The file it is on.
+    /// The file it is on, relative to the repository root; the model sees it with the finding.
     pub path: String,
     /// The line it is on in the current diff, if GitHub still places it.
     pub line: Option<u32>,
@@ -87,29 +91,34 @@ pub struct OpenThread {
     pub resolver: Option<String>,
 }
 
-/// A reply on a review thread.
+/// A later comment on one of the reviewer's threads, such as the author's answer to the
+/// finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     /// Its author's login, with `[bot]` for an app, so that an app and a user whose login
     /// looks the same are never confused.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only if its author is trusted and it is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, as [`Reply::author`] names an account, if anyone did. GitHub lets
     /// anyone with write access edit another's comment without changing its author.
     pub editor: Option<String>,
 }
 
-/// A comment on the pull request outside the reviewer's open threads: a comment on its
-/// conversation, the body of a review, or a reply on a thread that the reviewer resolved. The
-/// review keeps only the code owners' before the model sees any (ADR-20261129-1954).
+/// A comment on the pull request outside the reviewer's open threads.
+///
+/// It is a comment on its conversation, the body of a review, or a reply on a thread that the
+/// reviewer resolved. The review keeps only the code owners' before the model sees any
+/// (ADR-20261129-1954).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullComment {
     /// Its author's login, with `[bot]` for an app, as GitHub's API names it.
     pub author: String,
     /// Where it is, in the review's words: never the author's.
     pub place: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only for a code owner's comment that is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, if anyone did ([`Reply::editor`]).
     pub editor: Option<String>,
@@ -165,6 +174,14 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked, or answers in another shape.
     fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String>;
+
+    /// Every review on pull request `number`, oldest first, as REST lists them: what
+    /// [`super::scope`] finds the reviewer app's verdicts in.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or answers in another shape.
+    fn reviews(&self, number: u32) -> Result<Vec<EarlierReview>, String>;
 }
 
 /// What the review commands do as the reviewer app.
@@ -228,7 +245,8 @@ fn conversation_query() -> String {
     )
 }
 
-/// Resolves one thread.
+/// The GraphQL mutation that resolves the thread whose node ID is `$id`; a review runs it for each
+/// of its earlier threads that the new head fixes.
 const RESOLVE_MUTATION: &str =
     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
 
@@ -249,9 +267,18 @@ impl Forge for Gh {
 
     fn open_threads(&self, number: u32, reviewer: &str) -> Result<Vec<OpenThread>, String> {
         let query = format!("query={}", threads_query());
-        let number = format!("number={number}");
-        let arguments =
-            ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
+        let number_field = format!("number={number}");
+        let arguments = [
+            "graphql",
+            "-f",
+            &query,
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number_field,
+        ];
         threads_from_json(&self.one(&arguments, None)?, reviewer)
     }
 
@@ -264,25 +291,30 @@ impl Forge for Gh {
     }
 
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
-        let number = format!("number={number}");
+        let number_field = format!("number={number}");
         let ask = |query: String| {
-            let query = format!("query={query}");
+            let query_field = format!("query={query}");
             let arguments = [
                 "graphql",
                 "-f",
-                &query,
+                &query_field,
                 "-F",
                 "owner={owner}",
                 "-F",
                 "name={repo}",
                 "-F",
-                &number,
+                &number_field,
             ];
             self.one(&arguments, None)
         };
         let mut found = conversation_from_json(&ask(conversation_query())?)?;
         found.extend(settled_replies_from_json(&ask(threads_query())?, reviewer)?);
         Ok(found)
+    }
+
+    fn reviews(&self, number: u32) -> Result<Vec<EarlierReview>, String> {
+        let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page=100");
+        self.list(&path)?.iter().map(review_from_json).collect()
     }
 }
 
@@ -374,11 +406,13 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
     Ok(ChangedFile { path, patch })
 }
 
-/// Reads the answer to [`THREADS_QUERY`]: the threads whose first comment's author is the app
-/// `reviewer`, and which that app has not resolved ([`OpenThread`]). GraphQL names an author
-/// app as `__typename` `Bot` with its login without `[bot]`, so a user whose login looks the
-/// same is never taken for the app; it names `resolvedBy` as a `User` whose login already ends
-/// in `[bot]` (as `xtask/src/ratchet/review.rs` reads it too).
+/// Reads the answer to [`THREADS_QUERY`]: the open threads that the app `reviewer` started.
+///
+/// Those are the threads whose first comment's author is that app, and which it has not
+/// resolved ([`OpenThread`]). GraphQL names an author app as `__typename` `Bot` with its login
+/// without `[bot]`, so a user whose login looks the same is never taken for the app; it names
+/// `resolvedBy` as a `User` whose login already ends in `[bot]` (as
+/// `xtask/src/ratchet/review.rs` reads it too).
 ///
 /// # Errors
 ///
@@ -387,8 +421,8 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
 pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThread>, String> {
     let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
     let path = ["data", "repository", "pullRequest", "reviewThreads"];
-    let threads = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let threads = threads.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let threads = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
     let more = threads.get("pageInfo").and_then(|info| info.get("hasNextPage"));
     if more.and_then(Value::as_bool) != Some(false) {
         return Err(format!("the pull request has more than {THREADS_MAX} review threads"));
@@ -416,13 +450,13 @@ pub fn settled_replies_from_json(
 ) -> Result<Vec<PullComment>, String> {
     let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
     let path = ["data", "repository", "pullRequest", "reviewThreads", "nodes"];
-    let nodes = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let nodes = nodes.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let nodes = reached.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
     let mut replies = Vec::new();
     for node in nodes {
         let Some(thread) = reviewer_thread(node, bare, reviewer, true)? else { continue };
-        let comments = node.get("comments").and_then(|listing| listing.get("nodes"));
-        let comments = comments.and_then(Value::as_array).unwrap_or_default();
+        let listed = node.get("comments").and_then(|listing| listing.get("nodes"));
+        let comments = listed.and_then(Value::as_array).unwrap_or_default();
         for comment in comments.iter().skip(1) {
             let place = format!("a reply on the reviewer's resolved thread on `{}`", thread.path);
             replies.push(comment_of(comment, place)?);
@@ -440,8 +474,8 @@ pub fn settled_replies_from_json(
 /// When the answer has another shape.
 pub fn conversation_from_json(answer: &Value) -> Result<Vec<PullComment>, String> {
     let path = ["data", "repository", "pullRequest"];
-    let pull = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let pull = pull.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let pull = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
     let nodes = |key: &str| {
         let found = pull.get(key).and_then(|listing| listing.get("nodes"));
         found.and_then(Value::as_array).ok_or_else(|| format!("GitHub sent no `{key}`"))
@@ -503,8 +537,8 @@ fn reviewer_thread(
     reviewer: &str,
     resolved_by_reviewer: bool,
 ) -> Result<Option<OpenThread>, String> {
-    let comments = node.get("comments").and_then(|comments| comments.get("nodes"));
-    let comments = comments.and_then(Value::as_array).unwrap_or_default();
+    let listed = node.get("comments").and_then(|comments| comments.get("nodes"));
+    let comments = listed.and_then(Value::as_array).unwrap_or_default();
     let Some((first, later)) = comments.split_first() else { return Ok(None) };
     let author = |comment: &Value, key: &str| {
         let found = comment.get("author").and_then(|author| author.get(key));
@@ -513,8 +547,8 @@ fn reviewer_thread(
     if author(first, "__typename") != "Bot" || author(first, "login") != bare {
         return Ok(None);
     }
-    let resolved = node.get("isResolved").and_then(Value::as_bool);
-    let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
+    let flag = node.get("isResolved").and_then(Value::as_bool);
+    let resolved = flag.ok_or("GitHub sent a thread without `isResolved`")?;
     let resolved_by = node.get("resolvedBy").filter(|by| **by != Value::Null);
     // GraphQL names an app here as a `User` whose login ends in `[bot]`; one named as a `Bot`
     // gets the `[bot]` too, so that no app is ever taken for a code owner.
@@ -577,7 +611,7 @@ pub fn review_request(
 ) -> String {
     assert!(matches!(event, "APPROVE" | "COMMENT"), "the reviewer approves or comments, only");
     assert!(!commit.is_empty(), "a review names the commit it reviewed");
-    let comments: Vec<String> = comments
+    let rendered: Vec<String> = comments
         .iter()
         .map(|(path, line, text)| {
             format!(
@@ -592,7 +626,7 @@ pub fn review_request(
         json::quote(commit),
         json::quote(event),
         json::quote(body),
-        comments.join(", ")
+        rendered.join(", ")
     )
 }
 
@@ -692,8 +726,8 @@ mod tests {
         assert!(super::threads_query().contains("comments(first:30)"));
         assert!(threads_from_json(&answer(true, &nodes), "nami-reviewer[bot]").is_err());
         assert!(threads_from_json(&answer(false, &nodes), "nami-reviewer").is_err());
-        let settled = settled_replies_from_json(&answer(false, &nodes), "nami-reviewer[bot]");
-        let settled = settled.unwrap();
+        let read = settled_replies_from_json(&answer(false, &nodes), "nami-reviewer[bot]");
+        let settled = read.unwrap();
         assert_eq!(settled.len(), 1, "only T2, the thread the reviewer resolved: {settled:?}");
         assert_eq!(settled[0].author, "nami-agent[bot]");
         assert_eq!(settled[0].editor.as_deref(), Some("owner"));

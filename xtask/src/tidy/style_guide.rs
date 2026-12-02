@@ -14,13 +14,12 @@
 //! only the rule paths, not the code-owned style guide (issue #53). The rule `doc-tool-name`
 //! holds that line: rule prose that names a checking tool is describing the tool.
 
-use super::{Violation, lints, manifest, registry};
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
 
 // Which file is the style guide decides what `doc-tag` checks, so it is core (ADR-0022).
-pub use super::STYLE_GUIDE;
+pub(crate) use super::STYLE_GUIDE;
+use super::{Violation, lints, manifest, registry};
 
 /// The tag of a rule that no tool checks.
 const REVIEW: &str = "review";
@@ -64,7 +63,7 @@ const TOOL_NAMES: [&str; 13] = [
 
 /// One mechanism tag in the style guide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Tag<'a> {
+pub(crate) struct Tag<'a> {
     /// One-based line number.
     pub line: u32,
     /// The text between `[` and `]`, such as `tidy:usize`.
@@ -73,7 +72,7 @@ pub struct Tag<'a> {
 
 /// What exists in the tree for a tag to name.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mechanisms {
+pub(crate) struct Mechanisms {
     /// Lints switched on under `[workspace.lints.clippy]`.
     pub clippy: Vec<String>,
     /// Lints switched on under `[workspace.lints.rust]`.
@@ -84,7 +83,7 @@ pub struct Mechanisms {
 
 impl Mechanisms {
     /// Reads the lint tables of the root manifest and the lint declarations in `lints/src/`.
-    pub fn load(root: &Path) -> io::Result<Self> {
+    pub(crate) fn load(root: &Path) -> io::Result<Self> {
         let manifest = fs::read_to_string(root.join("Cargo.toml"))?;
         let declared = lints::declared(root)?;
         let enforced = declared.into_iter().filter(lints::DylintLint::is_enforced);
@@ -98,7 +97,7 @@ impl Mechanisms {
 
 /// The mechanism tags in the rules of the style guide: every `[tag]` in backticks from the
 /// first `## ` heading on, outside fenced code blocks.
-pub fn tags(text: &str) -> Vec<Tag<'_>> {
+pub(crate) fn tags(text: &str) -> Vec<Tag<'_>> {
     let mut found = Vec::new();
     for (line_number, line) in rule_lines(text) {
         let spans = line.split("`[").skip(1).filter_map(|piece| piece.split_once("]`"));
@@ -136,13 +135,13 @@ fn rule_lines(text: &str) -> Vec<(u32, &str)> {
 }
 
 /// The number of `[review]` tags: rules that no tool checks.
-pub fn review_count(text: &str) -> usize {
+pub(crate) fn review_count(text: &str) -> usize {
     tags(text).iter().filter(|tag| tag.content == REVIEW).count()
 }
 
 /// The rules of the style guide: `doc-tag`, every tag has a known form and names something
 /// that exists, and `doc-tool-name` ([`check_tool_names`]).
-pub fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violation> {
+pub(crate) fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violation> {
     let mut violations = check_tool_names(relative, text);
     for tag in tags(text) {
         if let Some(problem) = problem(tag.content, mechanisms) {
@@ -156,7 +155,7 @@ pub fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violat
 /// The rule `doc-tool-name`: the prose of a rule names no checking tool, and no code span in it
 /// is a command of one. Other code spans, tags among them, are not prose. A line with an odd
 /// number of backticks is reported, because a code span across lines would swap code and prose.
-pub fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_number, line) in rule_lines(text) {
         let lower = line.to_lowercase();
@@ -232,10 +231,10 @@ fn runner_and_tool<'a>(words: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
     let is_option = |word: &&str| word.starts_with('-') || word.starts_with('+');
     let (runner, rest) =
         words.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word))?;
-    let tool: Vec<&str> = rest.iter().copied().skip_while(is_option).collect();
-    let xtask = tool.split_first().filter(|(word, _)| *runner == "cargo" && **word == "xtask");
+    let command: Vec<&str> = rest.iter().copied().skip_while(is_option).collect();
+    let xtask = command.split_first().filter(|(word, _)| *runner == "cargo" && **word == "xtask");
     let tool = xtask
-        .map_or(tool.clone(), |(_, tail)| tail.iter().copied().skip_while(is_option).collect());
+        .map_or(command.clone(), |(_, tail)| tail.iter().copied().skip_while(is_option).collect());
     Some((runner, tool))
 }
 
@@ -285,13 +284,13 @@ fn problem(content: &str, mechanisms: &Mechanisms) -> Option<String> {
              `[deny]` and `[review]`. If this is code, write it so that it does not read as a tag"
         ));
     }
-    let Some(name) = name else {
+    let Some(named) = name else {
         return Some(format!(
             "tag `[{mechanism}]` does not say which one; write `[{mechanism}:<name>]`, so that \
              tidy can check that it exists"
         ));
     };
-    named_problem(mechanism, name, mechanisms)
+    named_problem(mechanism, named, mechanisms)
 }
 
 /// Checks a `[mechanism:name]` tag against what exists.
@@ -319,16 +318,20 @@ fn named_problem(mechanism: &str, name: &str, mechanisms: &Mechanisms) -> Option
     (!exists).then(|| format!("tag `[{mechanism}:{name}]`: `{name}` {missing}. {advice}"))
 }
 
+/// What is missing when a tag names a lint that `[workspace.lints.<table>]` does not enforce.
 fn lint_table_advice(table: &str) -> String {
     format!("is not set to `warn` or `deny` under `[workspace.lints.{table}]` in Cargo.toml")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Mechanisms, Tag, check, check_tool_names, contains_word};
-    use super::{is_command_of, is_tag, review_count, split_code_spans, tags};
-    use crate::tidy::registry;
     use std::path::Path;
+
+    use super::{
+        Mechanisms, Tag, check, check_tool_names, contains_word, is_command_of, is_tag,
+        review_count, split_code_spans, tags,
+    };
+    use crate::tidy::registry;
 
     /// A planned mechanism to name in tags. The tests do not depend on which one it is, so
     /// they survive the day it is built and leaves the table.

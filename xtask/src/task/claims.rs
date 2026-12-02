@@ -14,11 +14,11 @@
 //! every claim commit carries a nonce, which makes "the remote holds our commit" mean "our push
 //! landed".
 
-use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::{fmt, io, process};
 
 /// The prefix of a claim branch: `task/<id>`.
 pub const PREFIX: &str = "task/";
@@ -111,8 +111,9 @@ fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
         if reference == "refs/heads/main" {
             main = Some(tip.to_owned());
         }
-        let task = reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
-        if let Some(task) = task.filter(|task| !task.is_empty() && !task.contains('/')) {
+        let named =
+            reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
+        if let Some(task) = named.filter(|id| !id.is_empty() && !id.contains('/')) {
             tips.push((task.to_owned(), tip.to_owned()));
         }
     }
@@ -163,10 +164,10 @@ pub fn list(root: &Path, remote: &str) -> Result<Claims, ClaimError> {
 /// none.
 fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<Claim, ClaimError> {
     let depth = format!("--max-count={SEARCH_DEPTH}");
-    let mut arguments = vec!["log".to_owned(), depth, "--format=%x1e%cI%x1f%cr%x1f%B".to_owned()];
-    arguments.push(tip.to_owned());
-    arguments.extend(main.map(|main| format!("^{main}")));
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut owned = vec!["log".to_owned(), depth, "--format=%x1e%cI%x1f%cr%x1f%B".to_owned()];
+    owned.push(tip.to_owned());
+    owned.extend(main.map(|main_tip| format!("^{main_tip}")));
+    let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
     let log = git(root, &arguments, &[], None)?;
     let wanted = subject(task);
     let found = log.split('\x1e').filter(|record| !record.is_empty()).rev().find_map(|record| {
@@ -178,11 +179,11 @@ fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<
             (time.to_owned(), age.to_owned(), holder)
         })
     });
-    let (claimed_at, age, holder) = if let Some(found) = found {
-        found
+    let (claimed_at, age, holder) = if let Some(record) = found {
+        record
     } else {
-        let time = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
-        let (time, age) = time.trim().split_once('\x1f').unwrap_or((time.trim(), ""));
+        let line = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
+        let (time, age) = line.trim().split_once('\x1f').unwrap_or((line.trim(), ""));
         let note = "unknown: the branch has no claim commit".to_owned();
         (time.to_owned(), age.to_owned(), note)
     };
@@ -220,8 +221,8 @@ pub fn claim(
     let lease = format!("--force-with-lease={reference}:");
     let refspec = format!("{commit}:{reference}");
     let stderr = push(root, &["push", "--porcelain", &lease, remote, &refspec])?;
-    let tip = read_back(root, remote, &reference, &stderr)?;
-    let Some(tip) = tip else {
+    let read = read_back(root, remote, &reference, &stderr)?;
+    let Some(tip) = read else {
         return Err(ClaimError::Git(format!(
             "git push {remote} {refspec} did not create the branch: {stderr}"
         )));
@@ -233,8 +234,10 @@ pub fn claim(
     Err(ClaimError::AlreadyClaimed(read_claim(root, task, &tip, None)?.holder))
 }
 
-/// Releases the claim on `task`: deletes the branch `task/<task>` on the remote, if it is still
-/// at the tip read just before. The local branch of that name goes too when it is at that same
+/// Releases the claim on `task`: deletes its branch on the remote, and maybe the local one.
+///
+/// The branch `task/<task>` goes on the remote if it is still at the tip read just before. The
+/// local branch of that name goes too when it is at that same
 /// tip, the tip is the claim commit itself, and no worktree has it checked out: it holds no
 /// work. Any other local branch is kept. Returns whether the local branch went too.
 ///
@@ -258,7 +261,7 @@ pub fn release(root: &Path, remote: &str, task: &str) -> Result<bool, ClaimError
     let local = git(root, &["rev-parse", "--verify", "--quiet", &reference], &[], None);
     let tip_subject = git(root, &["log", "-1", "--format=%s", tip], &[], None);
     let untouched = tip_subject.is_ok_and(|text| text.trim() == subject(task));
-    if !(untouched && local.is_ok_and(|local| local.trim() == tip)) {
+    if !(untouched && local.is_ok_and(|local_tip| local_tip.trim() == tip)) {
         return Ok(false);
     }
     // `branch -D` refuses a branch that a worktree has checked out; then it stays.
@@ -292,7 +295,7 @@ fn read_back(
         ))
     })?;
     let tip = exact_tip(&heads, reference).map(str::to_owned);
-    assert!(tip.as_deref().is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
+    assert!(tip.as_deref().is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     Ok(tip)
 }
 
@@ -333,10 +336,10 @@ pub fn is_ancestor_here(root: &Path, ancestor: &str, commit: &str) -> Result<boo
 fn exact_tip<'heads>(heads: &'heads str, reference: &str) -> Option<&'heads str> {
     assert!(reference.starts_with("refs/heads/"), "a full branch reference: {reference}");
     let tip = heads.lines().find_map(|line| {
-        let (tip, name) = line.split_once('\t')?;
-        (name == reference).then_some(tip)
+        let (commit, name) = line.split_once('\t')?;
+        (name == reference).then_some(commit)
     });
-    assert!(tip.is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
+    assert!(tip.is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     tip
 }
 
@@ -356,7 +359,7 @@ fn unique_token() -> String {
     assert!(count < u32::MAX, "a process makes fewer than 2^32 tokens");
     // A fresh `RandomState` has keys from the operating system's random source.
     let random = RandomState::new().hash_one(count);
-    let token = format!("{}-{count}-{random:016x}", std::process::id());
+    let token = format!("{}-{count}-{random:016x}", process::id());
     let is_plain =
         token.chars().all(|character| character.is_ascii_alphanumeric() || character == '-');
     assert!(is_plain, "a token is safe in a commit message: {token}");
@@ -395,28 +398,31 @@ pub(crate) fn git(
     Err(ClaimError::Git(format!("git {}: {}", arguments.join(" "), stderr.trim())))
 }
 
-fn run(mut command: Command, stdin: Option<&str>) -> std::io::Result<Output> {
+/// Runs `command` with its output captured, writing `stdin` to it first if given.
+fn run(mut command: Command, stdin: Option<&str>) -> io::Result<Output> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     if let Some(text) = stdin {
         let mut pipe = child.stdin.take().expect("stdin is piped");
-        std::io::Write::write_all(&mut pipe, text.as_bytes())?;
+        io::Write::write_all(&mut pipe, text.as_bytes())?;
     }
     child.wait_with_output()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use super::{ClaimError, branch, git, nonce};
 
     // Goal: two claim commits of one task on one parent by one identity in one second differ,
     // so neither push can read as the other's (#32). Method: build two in a fresh repository.
     #[test]
     fn claim_commits_are_unique() {
-        let root = std::env::temp_dir().join(format!("nami-claim-unique-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-claim-unique-{}", process::id()));
         if root.exists() {
-            std::fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
+            fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
         }
-        std::fs::create_dir_all(&root).expect("temporary directory is writable");
+        fs::create_dir_all(&root).expect("temporary directory is writable");
         let _ = git(&root, &["init", "--quiet"], &[], None).expect("git init works");
         let bot = [
             ("GIT_AUTHOR_NAME", "nami-agent[bot]"),
@@ -433,7 +439,7 @@ mod tests {
             git(&root, &arguments, &bot, None).expect("the commit builds")
         };
         assert_ne!(build(), build(), "two claims on one parent differ");
-        std::fs::remove_dir_all(&root).expect("cleanup");
+        fs::remove_dir_all(&root).expect("cleanup");
     }
 
     // Goal: claim errors read as the CLI prints them, and a task's branch is `task/<id>`.

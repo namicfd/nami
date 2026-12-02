@@ -12,10 +12,12 @@
 //! pinned nightly. A name that matches no test, or only ignored tests, fails: zero tests run is
 //! never a pass.
 
-use crate::json::{self, Value};
-use crate::task::plan::Task;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::json::{self, Value};
+use crate::task::plan::Task;
 
 /// The workspaces that hold tests, relative to the root, in the order they are listed.
 pub const WORKSPACES: [&str; 2] = [".", "lints"];
@@ -33,7 +35,8 @@ pub struct Listed {
     pub binary_id: String,
     /// Its name inside the binary, such as `tidy::fixtures::fires`.
     pub test: String,
-    /// The acceptance name that names it.
+    /// The name that a task's `acceptance` list gives it: `<package>::<test>` in a library or
+    /// binary target, else `<package>::<binary>::<test>`.
     pub name: String,
 }
 
@@ -45,8 +48,8 @@ pub struct Listed {
 /// Names the field that is missing or has the wrong type.
 pub fn listed_from_json(workspace: &str, value: &Value) -> Result<Vec<Listed>, String> {
     assert!(WORKSPACES.contains(&workspace), "tests are listed in a known workspace: {workspace}");
-    let suites = value.get("rust-suites").and_then(Value::as_object);
-    let suites = suites.ok_or("nextest sent no `rust-suites` object")?;
+    let sent = value.get("rust-suites").and_then(Value::as_object);
+    let suites = sent.ok_or("nextest sent no `rust-suites` object")?;
     let mut listed = Vec::new();
     for (binary_id, suite) in suites {
         let field = |key: &str| {
@@ -59,12 +62,11 @@ pub fn listed_from_json(workspace: &str, value: &Value) -> Result<Vec<Listed>, S
             "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" | "bin" => package,
             _ => format!("{package}::{}", field("binary-name")?),
         };
-        let cases = suite.get("testcases").and_then(Value::as_object);
-        let cases = cases.ok_or_else(|| format!("nextest sent no tests for `{binary_id}`"))?;
+        let testcases = suite.get("testcases").and_then(Value::as_object);
+        let cases = testcases.ok_or_else(|| format!("nextest sent no tests for `{binary_id}`"))?;
         for (test, case) in cases {
-            let ignored = case.get("ignored").and_then(Value::as_bool);
-            let ignored =
-                ignored.ok_or_else(|| format!("nextest sent no `ignored` for `{test}`"))?;
+            let flag = case.get("ignored").and_then(Value::as_bool);
+            let ignored = flag.ok_or_else(|| format!("nextest sent no `ignored` for `{test}`"))?;
             if !ignored {
                 listed.push(Listed {
                     workspace: workspace.to_owned(),
@@ -143,6 +145,7 @@ pub trait Acceptance {
 /// [`Acceptance`] through `cargo nextest` in the checkout at `root`.
 #[derive(Debug, Clone)]
 pub struct Nextest {
+    /// The checkout whose workspaces nextest runs in.
     root: PathBuf,
 }
 
@@ -153,6 +156,7 @@ impl Nextest {
         Self { root: root.to_path_buf() }
     }
 
+    /// A `cargo` command in `workspace`, without the toolchain variables this process inherited.
     fn cargo(&self, workspace: &str) -> Command {
         let mut command = Command::new("cargo");
         let _ = command.current_dir(self.root.join(workspace));
@@ -220,7 +224,7 @@ impl Nextest {
             let mut command = self.cargo(workspace);
             let arguments = ["nextest", "run", "--workspace", "--locked", "--no-tests=fail", "-E"];
             let _ = command.args(arguments).arg(filterset(&here));
-            let _ = command.stdout(Stdio::from(std::io::stderr())).stderr(Stdio::inherit());
+            let _ = command.stdout(Stdio::from(io::stderr())).stderr(Stdio::inherit());
             let status = command
                 .status()
                 .map_err(|error| format!("cannot run cargo nextest: {error}; install it"))?;
@@ -250,6 +254,8 @@ impl Acceptance for Nextest {
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::{Listed, filterset, listed_from_json, resolve};
     use crate::json;
 
@@ -305,7 +311,7 @@ mod tests {
         }
         let odd =
             Listed { test: "a | all()".to_owned(), name: "x::a".to_owned(), ..listed[1].clone() };
-        let error = resolve("x::a", std::slice::from_ref(&odd)).expect_err("operators are refused");
+        let error = resolve("x::a", slice::from_ref(&odd)).expect_err("operators are refused");
         assert!(error.contains("misread"), "{error}");
     }
 

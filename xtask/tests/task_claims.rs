@@ -1,12 +1,15 @@
 //! Claims as branches `task/<id>`, against real git repositories (ADR-20261129-1827).
 
+use std::fs::Permissions;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{env, fs, process, thread};
+
 use xtask::task::claims::{self, ClaimError};
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git").args(arguments).current_dir(directory).output();
-    let output = output.expect("git runs");
+    let ran = Command::new("git").args(arguments).current_dir(directory).output();
+    let output = ran.expect("git runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {arguments:?} failed: {stderr}");
     String::from_utf8(output.stdout).expect("git prints UTF-8").trim().to_owned()
@@ -26,11 +29,11 @@ const BOT: &[(&str, &str)] = &[
 /// A bare remote with one commit on `main`, and `clones` clones of it, in a fresh temporary
 /// directory. Returns the directory, the clones and `main`'s commit.
 fn setup(name: &str, clones: u32) -> (PathBuf, Vec<PathBuf>, String) {
-    let root = std::env::temp_dir().join(format!("nami-claims-{name}-{}", std::process::id()));
+    let root = env::temp_dir().join(format!("nami-claims-{name}-{}", process::id()));
     if root.exists() {
-        std::fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
+        fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
     }
-    std::fs::create_dir_all(&root).expect("temporary directory is writable");
+    fs::create_dir_all(&root).expect("temporary directory is writable");
     let _ = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
     let mut directories = Vec::new();
     for index in 0..clones {
@@ -87,7 +90,7 @@ fn claims_are_exclusive_and_releasable() {
     assert_eq!(claimed(first), Vec::<String>::new(), "no branch is left");
     let _ = claim(second, "t1", "agent: two", &main).expect("a released task can be reclaimed");
     assert_eq!(claimed(first), ["t1=agent: two"]);
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: work pushed on top of the claim commit keeps the claim and its holder, and a branch
@@ -104,7 +107,7 @@ fn a_branch_is_a_claim_with_or_without_its_claim_commit() {
     let _ = git(clone, &["push", "--quiet", "origin", &format!("{main}:refs/heads/task/a/b")]);
     let note = "t2=unknown: the branch has no claim commit";
     assert_eq!(claimed(clone), ["t1=agent: one\nsession: s", note], "no nested branch");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: when clones race for one task, exactly one wins; when they race for different tasks,
@@ -114,7 +117,7 @@ fn a_branch_is_a_claim_with_or_without_its_claim_commit() {
 #[test]
 fn racing_claims_have_one_winner() {
     let (root, clones, main) = setup("race", 4);
-    let same: Vec<Result<String, ClaimError>> = std::thread::scope(|scope| {
+    let same: Vec<Result<String, ClaimError>> = thread::scope(|scope| {
         let handles: Vec<_> = clones
             .iter()
             .map(|clone| scope.spawn(|| claim(clone, "shared", "agent", &main)))
@@ -127,30 +130,30 @@ fn racing_claims_have_one_winner() {
         same.iter().filter(|result| matches!(result, Err(ClaimError::AlreadyClaimed(_)))).count();
     assert_eq!(losers_saw_claim, 3, "the others find the task taken: {same:?}");
 
-    let distinct: Vec<Result<String, ClaimError>> = std::thread::scope(|scope| {
+    let distinct: Vec<Result<String, ClaimError>> = thread::scope(|scope| {
         let handles: Vec<_> = clones
             .iter()
             .enumerate()
             .map(|(index, clone)| {
                 let task = format!("own-{index}");
-                let main = &main;
-                scope.spawn(move || claim(clone, &task, "a", main))
+                let borrowed_main = &main;
+                scope.spawn(move || claim(clone, &task, "a", borrowed_main))
             })
             .collect();
         handles.into_iter().map(|handle| handle.join().expect("thread finishes")).collect()
     });
     assert!(distinct.iter().all(Result::is_ok), "different tasks all succeed: {distinct:?}");
     assert_eq!(claimed(&clones[0]).len(), 5, "shared plus four own claims");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 /// Installs `script` as the remote's hook `name`.
 fn install_hook(root: &Path, name: &str, script: &str) {
     use std::os::unix::fs::PermissionsExt;
     let path = root.join("remote.git/hooks").join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("the hook is written");
-    let executable = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(&path, executable).expect("the hook is executable");
+    fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("the hook is written");
+    let executable = Permissions::from_mode(0o755);
+    fs::set_permissions(&path, executable).expect("the hook is executable");
     assert!(path.is_file(), "the hook exists");
 }
 
@@ -163,13 +166,13 @@ fn a_landed_claim_holds_when_the_push_dies() {
     let (root, clones, main) = setup("dies", 1);
     install_hook(&root, "post-receive", "kill -9 $PPID");
     let _ = claim(&clones[0], "t1", "agent: bot", &main).expect("the claim landed");
-    std::fs::remove_file(root.join("remote.git/hooks/post-receive")).expect("removed");
+    fs::remove_file(root.join("remote.git/hooks/post-receive")).expect("removed");
     let silent = r#"if [ "$1" = committed ]; then kill -9 $PPID; fi"#;
     install_hook(&root, "reference-transaction", silent);
     let _ = claim(&clones[0], "t2", "agent: bot", &main).expect("the claim landed");
-    std::fs::remove_file(root.join("remote.git/hooks/reference-transaction")).expect("removed");
+    fs::remove_file(root.join("remote.git/hooks/reference-transaction")).expect("removed");
     assert_eq!(claimed(&clones[0]), ["t1=agent: bot", "t2=agent: bot"], "the remote holds both");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: a push the remote refuses is an error that quotes git, and claims nothing; a claim
@@ -184,7 +187,7 @@ fn a_refused_claim_is_an_error_and_a_stacked_one_holds() {
         other => panic!("a refused claim is a git error: {other:?}"),
     };
     assert!(message.contains("did not create the branch") && message.contains("nope"), "{message}");
-    std::fs::remove_file(root.join("remote.git/hooks/pre-receive")).expect("removed");
+    fs::remove_file(root.join("remote.git/hooks/pre-receive")).expect("removed");
     let script = r#"read old new ref
 [ -e stacked ] && exit 0
 touch stacked
@@ -194,7 +197,7 @@ git update-ref "$ref" "$other""#;
     let _ = claim(&clones[0], "t1", "agent: bot", &main).expect("our claim is held");
     assert!(root.join("remote.git/stacked").exists(), "another commit landed on ours");
     assert_eq!(claimed(&clones[0]), ["t1=agent: bot"], "the remote holds our claim");
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }
 
 // Goal: when the push may have landed but the branch cannot be read back, the error says the
@@ -212,5 +215,5 @@ fn a_claim_that_cannot_be_read_back_says_it_may_be_held() {
     for part in ["may be held", "cargo xtask task status", "landed"] {
         assert!(message.contains(part), "the error names `{part}`: {message}");
     }
-    std::fs::remove_dir_all(&root).expect("cleanup");
+    fs::remove_dir_all(&root).expect("cleanup");
 }

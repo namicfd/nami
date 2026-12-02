@@ -1,5 +1,6 @@
 //! What `cargo xtask queue` needs from GitHub beyond issues: pull requests, their files and
-//! comments, and the runs and jobs of a workflow.
+//! comments, the runs and jobs of a workflow, and putting a pull request back in the merge
+//! queue.
 //!
 //! [`Forge`] is what the commands use; [`Gh`] implements it with `gh api`, as whoever
 //! `GH_TOKEN` names. Parsing is kept apart from the process calls, so that it is tested on JSON
@@ -7,17 +8,20 @@
 
 use crate::issue::github::{Gh, is_queued_from_json, optional_string, parse_lines, string_at};
 use crate::json::{self, Value};
+use crate::tidy::ADR_DIRECTORIES;
 
 /// An open pull request: only its number and author are read, never its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pull {
-    /// Its number.
+    /// Its number: the clash check reads its files by it, and the lower of two numbers keeps an
+    /// ADR ID that both pull requests add.
     pub number: u32,
     /// The login of whoever opened it.
     pub author: String,
 }
 
-/// A file that a pull request changes.
+/// One of the files that a pull request changes, from which the clash check learns the ADRs
+/// that it adds and removes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullFile {
     /// Its path after the change, relative to the repository root.
@@ -35,11 +39,13 @@ pub struct PullComment {
     pub id: u64,
     /// The login of whoever wrote it.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text; the queue's own clash comment is the one by one of the queue's
+    /// comment authors that starts with [`MARKER`](super::clashes::MARKER).
     pub body: String,
 }
 
-/// A workflow run.
+/// A run of a workflow: `queue failed` reads the failed merge-queue run, and the newer runs
+/// that may have tested the same pull request again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// The run's ID.
@@ -52,7 +58,7 @@ pub struct Run {
     pub conclusion: Option<String>,
     /// The branch it ran on; for the merge queue, `gh-readonly-queue/<base>/pr-<n>-<sha>`.
     pub head_branch: String,
-    /// The commit it tested.
+    /// The commit it tested; for the merge queue, the group's base plus its pull requests.
     pub head_sha: String,
     /// The workflow file it ran, such as `.github/workflows/ci.yml`.
     pub path: String,
@@ -70,21 +76,29 @@ pub struct Job {
     pub name: String,
     /// `success`, `failure`, `cancelled`, ...; `None` while it runs.
     pub conclusion: Option<String>,
-    /// The names of its steps that failed, in order.
+    /// The names of its steps that failed, in the order they ran; an issue quotes only those
+    /// that `main`'s workflows define.
     pub failed_steps: Vec<String>,
 }
 
-/// Where a pull request stands.
+/// Where a pull request whose queue run failed stands.
+///
+/// Merged, closed or queued again decides whether it is still in play, and its author whether
+/// agents may push to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullState {
     /// The login of whoever opened it.
     pub author: String,
-    /// True while it is open.
+    /// False once it is closed, whether or not it merged.
     pub is_open: bool,
     /// True once it has merged.
     pub is_merged: bool,
     /// True while it has an entry in the merge queue.
     pub is_queued: bool,
+    /// The commit its branch points to; empty when GitHub sent none.
+    pub head_sha: String,
+    /// Its GraphQL node ID, which the merge queue takes; empty when GitHub sent none.
+    pub node_id: String,
 }
 
 /// What the queue commands need from GitHub. Every error says what failed.
@@ -179,7 +193,27 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked.
     fn repository(&self) -> Result<String, String>;
+
+    /// Puts the pull request whose node ID is `node_id` in the merge queue, only while its head
+    /// is still `head` (ADR-20261202-0658).
+    ///
+    /// # Errors
+    ///
+    /// When GitHub refuses it: another head, a conflict, a missing approval or permission.
+    fn enqueue(&self, node_id: &str, head: &str) -> Result<(), String>;
+
+    /// True when git merges `base` with `head` into exactly the tree of `tested`, in this
+    /// checkout ([`super::requeue::merges_to`]).
+    ///
+    /// # Errors
+    ///
+    /// When git fails otherwise than with a merge that conflicts.
+    fn merges_to(&self, base: &str, head: &str, tested: &str) -> Result<bool, String>;
 }
+
+/// Puts a pull request in the merge queue, pinned to its head.
+const ENQUEUE_MUTATION: &str = "mutation($id:ID!,$head:GitObjectID!){enqueuePullRequest(input:\
+     {pullRequestId:$id,expectedHeadOid:$head}){mergeQueueEntry{id}}}";
 
 /// Reads a pull request from GitHub's pulls API.
 ///
@@ -187,8 +221,8 @@ pub trait Forge {
 ///
 /// Names the field that is missing or has the wrong type.
 pub fn pull_from_json(value: &Value) -> Result<Pull, String> {
-    let number = value.get("number").and_then(as_id).and_then(|id| u32::try_from(id).ok());
-    let number = number.ok_or("a pull request has no `number`")?;
+    let found = value.get("number").and_then(as_id).and_then(|id| u32::try_from(id).ok());
+    let number = found.ok_or("a pull request has no `number`")?;
     Ok(Pull { number, author: string_at(value, &["user", "login"])? })
 }
 
@@ -295,6 +329,10 @@ pub fn pull_state_from_json(rest: &Value, graphql: &Value) -> Result<PullState, 
         is_open,
         is_merged,
         is_queued: is_queued_from_json(graphql)?,
+        head_sha: rest
+            .get("head")
+            .map_or(Ok(String::new()), |head| optional_string(head, "sha"))?,
+        node_id: optional_string(rest, "node_id")?,
     })
 }
 
@@ -349,7 +387,7 @@ fn as_id(value: &Value) -> Option<u64> {
     digits.parse().ok().filter(|id| *id > 0)
 }
 
-/// The text of a request body `{"body": <text>}`.
+/// The JSON that posts or edits a comment whose text is `body`: `{"body": <text>}`.
 fn body_request(body: &str) -> String {
     format!("{{\"body\": {}}}", json::quote(body))
 }
@@ -363,7 +401,7 @@ impl Forge for Gh {
         let present: Vec<String> =
             listed.iter().map(|entry| string_at(entry, &["path"])).collect::<Result<_, _>>()?;
         let mut names = Vec::new();
-        for directory in crate::tidy::ADR_DIRECTORIES {
+        for directory in ADR_DIRECTORIES {
             if !present.iter().any(|path| path == directory) {
                 continue;
             }
@@ -447,6 +485,22 @@ impl Forge for Gh {
         let path = format!("repos/{{owner}}/{{repo}}/compare/{base}...{head}?per_page=100");
         strings_from_json(&self.one(&[&path, "--jq", "[.commits[].commit.message]"], None)?)
     }
+
+    fn enqueue(&self, node_id: &str, head: &str) -> Result<(), String> {
+        let query = format!("query={ENQUEUE_MUTATION}");
+        let (id, expected) = (format!("id={node_id}"), format!("head={head}"));
+        let answer = self.one(&["graphql", "-f", &query, "-f", &id, "-f", &expected], None)?;
+        let path = ["data", "enqueuePullRequest", "mergeQueueEntry", "id"];
+        let entry = path.iter().try_fold(&answer, |inner, key| inner.get(key));
+        if entry.and_then(Value::as_str).is_some_and(|queued| !queued.is_empty()) {
+            return Ok(());
+        }
+        Err(format!("GitHub put no queue entry for {node_id} at {head}"))
+    }
+
+    fn merges_to(&self, base: &str, head: &str, tested: &str) -> Result<bool, String> {
+        super::requeue::merges_to(self.root(), base, head, tested)
+    }
 }
 
 #[cfg(test)]
@@ -456,7 +510,7 @@ mod tests {
         pull_file_from_json, pull_from_json, pull_state_from_json, repository_from_text,
         run_from_json, strings_from_json,
     };
-    use crate::json::parse;
+    use crate::json::{Value, parse};
 
     /// A job as GitHub's run-jobs API returns it, trimmed to the fields that matter.
     const JOB: &str = r#"{"id": 5123456789, "name": "gate", "conclusion": "failure",
@@ -469,8 +523,8 @@ mod tests {
     // clash check needs; a missing previous name is `None`, and broken entries are errors.
     #[test]
     fn pulls_files_and_comments_are_read() {
-        let pull = parse(r#"{"number": 45, "user": {"login": "nami-agent[bot]"}, "title": "x"}"#);
-        let pull = pull_from_json(&pull.unwrap()).expect("a pull request");
+        let parsed = parse(r#"{"number": 45, "user": {"login": "nami-agent[bot]"}, "title": "x"}"#);
+        let pull = pull_from_json(&parsed.unwrap()).expect("a pull request");
         assert_eq!((pull.number, pull.author.as_str()), (45, "nami-agent[bot]"));
         assert!(
             pull_from_json(&parse(r#"{"number": 0, "user": {"login": "a"}}"#).unwrap())
@@ -482,9 +536,9 @@ mod tests {
                 .is_err()
         );
 
-        let renamed = r#"{"filename": "docs/design/0023-x.md", "status": "renamed",
+        let renamed_text = r#"{"filename": "docs/design/0023-x.md", "status": "renamed",
             "previous_filename": "docs/design/0022-x.md"}"#;
-        let renamed = pull_file_from_json(&parse(renamed).unwrap()).expect("a renamed file");
+        let renamed = pull_file_from_json(&parse(renamed_text).unwrap()).expect("a renamed file");
         assert_eq!(
             renamed,
             PullFile {
@@ -497,9 +551,9 @@ mod tests {
         assert_eq!(pull_file_from_json(&added).unwrap().previous, None);
         assert!(pull_file_from_json(&parse(r#"{"status": "added"}"#).unwrap()).is_err());
 
-        let comment =
+        let comment_text =
             r#"{"id": 9876543210, "user": {"login": "github-actions[bot]"}, "body": "b"}"#;
-        let comment = pull_comment_from_json(&parse(comment).unwrap()).expect("a comment");
+        let comment = pull_comment_from_json(&parse(comment_text).unwrap()).expect("a comment");
         assert_eq!((comment.id, comment.author.as_str()), (9_876_543_210, "github-actions[bot]"));
         let no_id = parse(r#"{"user": {"login": "a"}, "body": "b"}"#).unwrap();
         assert!(pull_comment_from_json(&no_id).expect_err("no id").contains("`id`"));
@@ -558,7 +612,7 @@ mod tests {
         };
         let queued = answer(r#"{"state": "QUEUED"}"#);
         let free = answer("null");
-        let state = |pull: &crate::json::Value, graphql| pull_state_from_json(pull, graphql);
+        let state = |pull: &Value, graphql| pull_state_from_json(pull, graphql);
         assert_eq!(
             state(&rest, &queued),
             Ok(PullState {
@@ -566,11 +620,21 @@ mod tests {
                 is_open: true,
                 is_merged: false,
                 is_queued: true,
+                head_sha: String::new(),
+                node_id: String::new(),
             })
         );
         assert!(!state(&rest, &free).unwrap().is_queued);
-        let merged = parse(r#"{"state": "closed", "merged": true, "user": {"login": "a"}}"#);
-        let merged = state(&merged.unwrap(), &free).unwrap();
+        let with_head = parse(
+            r#"{"state": "open", "merged": false, "user": {"login": "a"}, "node_id": "PR_x",
+            "head": {"sha": "0123456789abcdef0123456789abcdef01234567"}}"#,
+        )
+        .unwrap();
+        let read = state(&with_head, &free).unwrap();
+        let pinned = (read.head_sha.as_str(), read.node_id.as_str());
+        assert_eq!(pinned, ("0123456789abcdef0123456789abcdef01234567", "PR_x"));
+        let merged_pull = parse(r#"{"state": "closed", "merged": true, "user": {"login": "a"}}"#);
+        let merged = state(&merged_pull.unwrap(), &free).unwrap();
         assert!(!merged.is_open && merged.is_merged, "{merged:?}");
         let empty = parse(r#"{"data": {"repository": {"pullRequest": {}}}}"#).unwrap();
         assert!(state(&rest, &empty).expect_err("no entry").contains("mergeQueueEntry"));
@@ -618,7 +682,7 @@ mod tests {
     #[test]
     fn comment_requests_carry_the_text() {
         let request = parse(&super::body_request("say \"hi\"\nthen go")).expect("valid JSON");
-        let body = request.get("body").and_then(crate::json::Value::as_str);
+        let body = request.get("body").and_then(Value::as_str);
         assert_eq!(body, Some("say \"hi\"\nthen go"));
         assert_eq!(request.as_object().map(<[_]>::len), Some(1), "only the body");
     }

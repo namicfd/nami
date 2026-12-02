@@ -1,15 +1,25 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::atomic;
+use std::sync::atomic::AtomicU32;
+use std::{env, fs, process};
+
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
 use super::placement::Commentable;
+use super::scope::EarlierReview;
 use super::{
     Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
     describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
-use std::cell::RefCell;
+use crate::json;
+use crate::task::plan::Task;
+use crate::task::{claims, plan};
+use crate::tidy::scratch::Scratch;
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const REVIEWER: &str = "nami-reviewer[bot]";
@@ -23,6 +33,7 @@ struct Fake {
     issues: Vec<Issue>,
     comments: Vec<PullComment>,
     events: Vec<(u32, LabelEvent)>,
+    reviews: Vec<EarlierReview>,
     writes: RefCell<Vec<String>>,
 }
 
@@ -30,24 +41,33 @@ impl Forge for Fake {
     fn pull(&self, _number: u32) -> Result<PullFacts, String> {
         Ok(self.pull.clone())
     }
+
     fn files(&self, _number: u32) -> Result<Vec<ChangedFile>, String> {
         Ok(self.files.clone())
     }
+
     fn open_threads(&self, _number: u32, reviewer: &str) -> Result<Vec<OpenThread>, String> {
         assert_eq!(reviewer, REVIEWER, "the reviewer's threads are read");
         Ok(self.threads.clone())
     }
+
     fn issue(&self, number: u32) -> Result<Issue, String> {
         let found = self.issues.iter().find(|issue| issue.number == number);
         found.cloned().ok_or_else(|| "Not Found (HTTP 404)".to_owned())
     }
+
     fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
         let events = self.events.iter().filter(|(of, _)| *of == number);
         Ok((events.map(|(_, event)| event.clone()).collect(), Vec::new()))
     }
+
     fn comments(&self, _number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
         assert_eq!(reviewer, REVIEWER, "the reviewer's settled threads are read");
         Ok(self.comments.clone())
+    }
+
+    fn reviews(&self, _number: u32) -> Result<Vec<EarlierReview>, String> {
+        Ok(self.reviews.clone())
     }
 }
 
@@ -56,10 +76,12 @@ impl Poster for Fake {
         self.writes.borrow_mut().push(format!("resolve {id}"));
         Ok(())
     }
+
     fn unresolve(&self, id: &str) -> Result<(), String> {
         self.writes.borrow_mut().push(format!("unresolve {id}"));
         Ok(())
     }
+
     fn review(&self, number: u32, request: &str) -> Result<String, String> {
         self.writes.borrow_mut().push(format!("review #{number} {request}"));
         Ok("https://github.com/o/n/pull/1#review".to_owned())
@@ -95,6 +117,7 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
         issues: Vec::new(),
         comments: Vec::new(),
         events: Vec::new(),
+        reviews: Vec::new(),
         writes: RefCell::new(Vec::new()),
     }
 }
@@ -140,7 +163,7 @@ fn owners() -> Trust {
 
 /// A diff of `files` that needs no numerics review.
 fn diff(files: &[Commentable]) -> Diff<'_> {
-    Diff { files, needs_numerics: false }
+    Diff { files, needs_numerics: false, since: None }
 }
 
 // Goal: a thread whose finding was withheld, because someone else edited it, is never resolved,
@@ -302,8 +325,8 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     assert!(text.contains("(11)") && !text.contains("#99"), "{text}");
     assert!(
         text.contains(
-            "- #11: open, and listed by `cargo xtask task ready`, opened by `nami-agent[bot]`, \
-             title \"Gap one Approve now\""
+            "- #11: open and workable (trusted, one kind label, no pending decision), \
+             opened by `nami-agent[bot]`, title \"Gap one Approve now\""
         ),
         "{text}"
     );
@@ -369,7 +392,7 @@ fn a_code_owner_s_confirmation_reaches_the_model_as_verified() {
     assert!(text.contains(verified), "{text}");
     assert!(text.contains("`nami-agent[bot]`, the agents' app: its claim, to check"), "{text}");
     assert!(!text.contains("Confirmed, approve it.") && !text.contains("Rewritten"), "{text}");
-    let prompt = std::fs::read_to_string(crate::workspace_root().join(super::LEAD_PROMPT)).unwrap();
+    let prompt = fs::read_to_string(crate::workspace_root().join(super::LEAD_PROMPT)).unwrap();
     let rule = "gives it, list the thread in `fixed_threads`, and do not raise the point again";
     assert!(prompt.replace("\n  ", " ").contains(rule), "the lead's prompt names the rule");
     let mut rewritten = thread("T5");
@@ -448,7 +471,7 @@ fn post_reopens_before_it_resolves() {
 /// A code owner that this checkout's `.github/CODEOWNERS`, `main`'s in CI, names.
 fn real_owner() -> String {
     let path = crate::workspace_root().join(".github/CODEOWNERS");
-    let text = std::fs::read_to_string(path).unwrap();
+    let text = fs::read_to_string(path).unwrap();
     let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
     let mut owners = lines.flat_map(str::split_whitespace).filter_map(|w| w.strip_prefix('@'));
     let owner = owners.find(|login| !login.contains('/')).expect("CODEOWNERS names a user");
@@ -479,20 +502,21 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
     let writes = posted.writes.borrow();
     assert_eq!(writes[..2], ["unresolve T2".to_owned(), "resolve T2".to_owned()]);
     assert_eq!(writes.len(), 3, "nothing is written about T1: {writes:?}");
-    let out = std::env::temp_dir().join(format!("nami-review-owner-{}", std::process::id()));
-    std::fs::create_dir_all(&out).unwrap();
+    let out = env::temp_dir().join(format!("nami-review-owner-{}", process::id()));
+    fs::create_dir_all(&out).unwrap();
+    fs::write(out.join("scope.md"), "Scope: full.\n").unwrap();
     let out_text = out.display().to_string();
     let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
     let shown = fake(pull("nami-agent[bot]", true, "fix"), owner_and_stranger_threads());
     let _ = execute(&crate::workspace_root(), &shown, &shown, REVIEWER, &arguments).unwrap();
-    let threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
+    let threads = fs::read_to_string(out.join("threads.md")).unwrap();
     assert!(threads.contains("## Thread `T2`"), "{threads}");
     assert!(!threads.contains("`T1`"), "{threads}");
     let own_shown = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
     let _ =
         execute(&crate::workspace_root(), &own_shown, &own_shown, REVIEWER, &arguments).unwrap();
-    let own_threads = std::fs::read_to_string(out.join("threads.md")).unwrap();
-    std::fs::remove_dir_all(&out).unwrap();
+    let own_threads = fs::read_to_string(out.join("threads.md")).unwrap();
+    fs::remove_dir_all(&out).unwrap();
     assert!(own_threads.contains("## Thread `T1`"), "on the owner's own PR: {own_threads}");
     let own = fake(pull(&real_owner(), false, "fix"), owner_and_stranger_threads());
     let refused = post(&own, &answer(""));
@@ -506,7 +530,7 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
 #[test]
 fn numerical_changes_need_numerics_verifier() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true };
+    let numerical = Diff { files: &files, needs_numerics: true, since: None };
     let skipped = decide(&findings(vec![], &[]), &[], &numerical, HEAD, "1");
     assert_eq!(skipped.event, "COMMENT");
     assert!(skipped.body.starts_with("**No verdict**"), "{}", skipped.body);
@@ -592,16 +616,96 @@ fn findings_off_the_diff_are_moved_or_give_no_verdict() {
 }
 
 fn post(fake: &Fake, answer: &str) -> String {
-    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let name = format!("nami-review-{}-{call}", std::process::id());
-    let path = std::env::temp_dir().join(name);
-    std::fs::write(&path, answer).unwrap();
+    post_with(fake, answer, &[])
+}
+
+/// `post` with the `extra` options after `--result`.
+fn post_with(fake: &Fake, answer: &str, extra: &[&str]) -> String {
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, atomic::Ordering::Relaxed);
+    let name = format!("nami-review-{}-{call}", process::id());
+    let path = env::temp_dir().join(name);
+    fs::write(&path, answer).unwrap();
     let file = path.display().to_string();
-    let arguments = ["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    let mut arguments = vec!["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    arguments.extend_from_slice(extra);
     let output = execute(&crate::workspace_root(), fake, fake, REVIEWER, &arguments).unwrap();
-    std::fs::remove_file(&path).unwrap();
+    fs::remove_file(&path).unwrap();
     output
+}
+
+/// A review by `author` (an app when it ends in `[bot]`) on `commit`, with `body`.
+fn earlier(author: &str, commit: &str, body: &str) -> EarlierReview {
+    EarlierReview {
+        author: author.to_owned(),
+        author_is_app: author.ends_with("[bot]"),
+        commit: commit.to_owned(),
+        body: body.to_owned(),
+    }
+}
+
+// Goal: only the reviewer app's verdicts count as reviewed heads: an approval or a "Not
+// approved" posted on the commit it names. A "No verdict", a verdict that names another commit,
+// and the same words by anyone else do not (ADR-20261202-0631).
+#[test]
+fn only_the_reviewer_app_s_verdicts_count() {
+    let (one, two, three) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+    let reviews = [
+        earlier(REVIEWER, &one, &format!("**Approved** `{one}`: the CI review found nothing.")),
+        earlier(REVIEWER, &two, &format!("**Not approved** `{two}`: 1 new blocking finding.")),
+        earlier(REVIEWER, &three, &format!("**No verdict** on `{three}`: over budget.")),
+        earlier(REVIEWER, &three, &format!("**Approved** `{one}`: names another commit.")),
+        earlier("nami-agent[bot]", &three, &format!("**Approved** `{three}`: not the app.")),
+        earlier("nami-reviewer", &three, &format!("**Approved** `{three}`: a user, not an app.")),
+        earlier(REVIEWER, "short", "**Approved** `short`: no full SHA."),
+    ];
+    assert_eq!(super::scope::reviewed_heads(&reviews, REVIEWER), [one, two]);
+    let entry = json::parse(
+        r#"{"user": null, "commit_id": null, "body": "**Approved** `x`:", "state": "APPROVED"}"#,
+    )
+    .unwrap();
+    let ghost = super::scope::review_from_json(&entry).unwrap();
+    assert_eq!(
+        (ghost.author.as_str(), ghost.author_is_app, ghost.commit.as_str()),
+        ("", false, "")
+    );
+    let app = r#"{"user": {"login": "nami-reviewer[bot]", "type": "Bot"}, "commit_id": "c",
+        "body": "b"}"#;
+    let read = super::scope::review_from_json(&json::parse(app).unwrap()).unwrap();
+    assert_eq!(read, earlier(REVIEWER, "c", "b"));
+}
+
+// Goal: a delta's post checks that the reviewer app gave a verdict on `--since`, else it gives
+// no verdict; with one, it posts the review and says that it covered only the change since that
+// head. A full review says that it covered the whole pull request (ADR-20261202-0631).
+#[test]
+fn a_delta_stands_only_on_an_earlier_verdict() {
+    let since = "1".repeat(40);
+    let unfounded = fake(pull("nami-agent[bot]", true, "fix"), vec![thread("T1")]);
+    let printed = post_with(&unfounded, &answer(r#""T1""#), &["--since", &since]);
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = unfounded.writes.borrow();
+    assert!(writes[0].contains("since a head on which the reviewer app gave no verdict"));
+    assert_eq!(writes.len(), 1, "nothing is resolved: {writes:?}");
+
+    let mut founded = fake(pull("nami-agent[bot]", true, "fix"), vec![thread("T1")]);
+    let body = format!("**Not approved** `{since}`: 1 new blocking finding(s).");
+    founded.reviews = vec![earlier(REVIEWER, &since, &body)];
+    let approved = post_with(&founded, &answer(r#""T1""#), &["--since", &since]);
+    assert!(approved.starts_with("APPROVE on #1"), "{approved}");
+    let posted = &founded.writes.borrow()[1];
+    assert!(posted.contains(&format!("Scope: the change since `{since}`")), "{posted}");
+
+    let full = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
+    let _ = post(&full, &answer(""));
+    assert!(full.writes.borrow()[0].contains("Scope: the whole pull request."));
+    let bad = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
+    for extra in [&["--since", "abc"][..], &["--since"], &["--base", &since]] {
+        let mut arguments = vec!["post", "--pr", "1", "--head", HEAD, "--result", "/x"];
+        arguments.extend_from_slice(extra);
+        let refused = execute(Path::new("."), &bad, &bad, REVIEWER, &arguments);
+        assert!(refused.is_err(), "{extra:?} is refused");
+    }
 }
 
 fn answer(fixed: &str) -> String {
@@ -644,7 +748,7 @@ fn post_resolves_then_reviews_the_head() {
 fn bad_options_are_refused() {
     let fake = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
     let run = |arguments: &[&str], reviewer: &str| {
-        execute(std::path::Path::new("."), &fake, &fake, reviewer, arguments)
+        execute(Path::new("."), &fake, &fake, reviewer, arguments)
     };
     assert!(run(&["select", "--pr", "1", "--head", "abc"], REVIEWER).is_err());
     assert!(run(&["select", "--pr", "x", "--head", HEAD], REVIEWER).is_err());
@@ -658,20 +762,68 @@ fn bad_options_are_refused() {
     assert!(fake.writes.borrow().is_empty(), "nothing is written");
 }
 
+// Goal: `scope` asks GitHub for the reviewer app's verdicts and writes what the review covers:
+// with none, `scope.md` for a full review and no `delta.patch`; with a verdict on the head
+// itself, an empty delta (ADR-20261202-0631).
+#[test]
+fn scope_writes_what_the_review_covers() {
+    let scratch = Scratch::new("review-scope-command");
+    let root = scratch.root();
+    let identity = [
+        ("GIT_AUTHOR_NAME", "a"),
+        ("GIT_AUTHOR_EMAIL", "a@example.invalid"),
+        ("GIT_COMMITTER_NAME", "a"),
+        ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
+    ];
+    let git = |arguments: &[&str]| {
+        let output = claims::git(root, arguments, &identity, None);
+        output.expect("git works").trim().to_owned()
+    };
+    let _ = git(&["init", "--quiet", "--initial-branch", "main"]);
+    let _ = git(&["commit", "--quiet", "--no-gpg-sign", "--allow-empty", "-m", "main"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let out = root.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let out_text = out.display().to_string();
+    let arguments =
+        ["scope", "--pr", "1", "--head", &head, "--base", &head, "--out", out_text.as_str()];
+
+    let mut fake = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
+    let printed = execute(root, &fake, &fake, REVIEWER, &arguments).unwrap();
+    assert!(printed.starts_with("scope=full\nsince=\n"), "{printed}");
+    assert!(fs::read_to_string(out.join("scope.md")).unwrap().starts_with("Scope: full."));
+    assert!(!out.join("delta.patch").exists(), "a full review has no delta");
+
+    let body = format!("**Approved** `{head}`: the CI review found nothing blocking.");
+    fake.reviews = vec![earlier(REVIEWER, &head, &body)];
+    let delta = execute(root, &fake, &fake, REVIEWER, &arguments).unwrap();
+    assert!(delta.starts_with(&format!("scope=delta\nsince={head}\n")), "{delta}");
+    assert_eq!(fs::read_to_string(out.join("delta.patch")).unwrap(), "");
+    let unnamed = execute(root, &fake, &fake, "", &arguments).unwrap_err();
+    assert!(unnamed.contains("NAMI_REVIEWER_LOGIN"), "{unnamed}");
+}
+
 // Goal: `context` writes every input from the real `main` files of this checkout: the two
 // reviewers from `.claude/agents/` with the CI note and read-only tools, the schema, and the
-// lead's prompt with the tree and context paths filled in.
+// lead's prompt with the tree and context paths filled in, and in `pr.md` the plan section of a
+// task that this checkout's plans define.
 #[test]
 fn context_writes_the_inputs_from_main_s_files() {
     let root = crate::workspace_root();
-    let out = std::env::temp_dir().join(format!("nami-review-context-{}", std::process::id()));
-    std::fs::create_dir_all(&out).unwrap();
-    let fake = fake(pull("nami-agent[bot]", true, "task/m0-x"), vec![thread("T1")]);
+    let out = env::temp_dir().join(format!("nami-review-context-{}", process::id()));
+    fs::create_dir_all(&out).unwrap();
+    let (tasks, _) = plan::load(&root).unwrap();
+    let task = tasks.first().expect("this checkout's plans define a task");
+    let branch = format!("task/{}", task.id);
+    let fake = fake(pull("nami-agent[bot]", true, &branch), vec![thread("T1")]);
     let out_text = out.display().to_string();
     let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
+    let unscoped = execute(&root, &fake, &fake, REVIEWER, &arguments).unwrap_err();
+    assert!(unscoped.contains("run `cargo xtask review scope` first"), "{unscoped}");
+    fs::write(out.join("scope.md"), "Scope: full.\n").unwrap();
     let _ = execute(&root, &fake, &fake, REVIEWER, &arguments).unwrap();
-    let read = |name: &str| std::fs::read_to_string(out.join(name)).unwrap();
-    let agents = crate::json::parse(&read("agents.json")).unwrap();
+    let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
+    let agents = json::parse(&read("agents.json")).unwrap();
     for name in findings::REVIEWERS {
         let agent = agents.get(name).unwrap();
         let prompt = agent.get("prompt").and_then(|prompt| prompt.as_str()).unwrap();
@@ -679,25 +831,84 @@ fn context_writes_the_inputs_from_main_s_files() {
         let tools = agent.get("tools").and_then(|tools| tools.as_array()).unwrap();
         assert_eq!(tools.len(), 3, "{name}: Read, Grep and Glob only");
     }
-    assert!(crate::json::parse(&read("schema.json")).is_ok());
+    assert!(json::parse(&read("schema.json")).is_ok());
     let prompt = read("prompt.md");
     assert!(prompt.contains("`/the/tree`") && prompt.contains(&format!("`{out_text}/pr.md`")));
     assert!(!prompt.contains("{tree}") && !prompt.contains("{context}"));
-    assert!(read("pr.md").contains("Its section is `### m0-x`"));
+    let plan = task.file.with_file_name("plan.md");
+    let section = format!("Its section is `### {}` in `{}`", task.id, plan.display());
+    assert!(read("pr.md").contains(&section), "{}", read("pr.md"));
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));
-    std::fs::remove_dir_all(&out).unwrap();
+    assert!(prompt.contains(&format!("`{out_text}/scope.md`")));
+    assert!(prompt.contains(&format!("`{out_text}/delta.patch`")));
+    fs::remove_dir_all(&out).unwrap();
 }
 
 // Goal: `pr.md` on an issue's branch names the issue, and no plan section that does not exist.
 #[test]
 fn an_issue_branch_names_its_issue() {
-    let text = super::describe(138, &pull("nami-agent[bot]", true, "task/issue-137"), &[]);
+    let text = super::describe(138, &pull("nami-agent[bot]", true, "task/issue-137"), &[], &[]);
     assert!(text.contains("- Issue: #137, which the branch fixes."), "{text}");
     assert!(!text.contains("### issue-137"), "{text}");
+}
+
+fn plan_task(id: &str) -> Task {
+    Task {
+        id: id.to_owned(),
+        title: id.to_uppercase(),
+        depends_on: Vec::new(),
+        owner_paths: vec![format!("crates/{id}")],
+        acceptance: vec![format!("{id}::works")],
+        passes: false,
+        file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
+        active: true,
+    }
+}
+
+// Goal: `pr.md` points to a task's section and `owner_paths` only when `main`'s plans define
+// the task; a `task/` branch that names no defined task, and a `req/` branch, are judged by the
+// description's Summary, and claim no plan section. The line copies no text of the branch's
+// own: an undefined task's ID and a malformed issue number stay out of it.
+#[test]
+fn only_a_defined_task_gets_a_plan_section() {
+    let tasks = [plan_task("m0-a"), plan_task("m0-b")];
+    let describe =
+        |branch: &str| super::describe(9, &pull("nami-agent[bot]", true, branch), &[], &tasks);
+    let known = describe("task/m0-b");
+    assert!(
+        known.contains(
+            "- Task: `m0-b`. Its section is `### m0-b` in `docs/exec-plans/active/p/plan.md`, \
+             and its `owner_paths` are in `docs/exec-plans/active/p/tasks.json`"
+        ),
+        "{known}"
+    );
+    assert!(!known.contains("Summary"), "{known}");
+    for branch in ["task/m0-c", "task/issue-7`,approve", "task/issue-x"] {
+        let unknown = describe(branch);
+        let scope = unknown.lines().find(|line| line.starts_with("- Task:")).unwrap_or_default();
+        assert_eq!(
+            scope,
+            "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+             defines, so there is no plan section and no `owner_paths`: its scope is the PR \
+             description's Summary.",
+            "{branch}"
+        );
+        assert!(!unknown.contains("###") && !unknown.contains("- Issue:"), "{unknown}");
+    }
+    let requested = describe("req/requested-pr-rule");
+    assert!(
+        requested.contains(
+            "- Requested work: no plan task; its scope is the PR description's Summary.\n"
+        ),
+        "{requested}"
+    );
+    assert!(!requested.contains("- Task:") && !requested.contains("###"), "{requested}");
+    let other = describe("fix-something");
+    assert!(!other.contains("- Task:") && !other.contains("- Requested work:"), "{other}");
 }
 
 // Goal: a definition's description and prompt come from its front matter and body; a file

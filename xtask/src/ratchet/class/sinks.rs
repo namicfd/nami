@@ -8,17 +8,17 @@
 //! dedups, or filters, the new reports can remove existing ones. So the place must be a list
 //! of reports, read from the base's source with `syn`, to which the base only adds:
 //!
-//! - `Violation` is the crate's own type: the file imports it without a rename, or declares it,
-//!   and no import renames anything to it;
+//! - `Violation` is the crate's own type: the file imports it without a rename, or declares it, and
+//!   no import renames anything to it;
 //! - the place is a parameter of type `&mut Vec<Violation>`; a field `self.name` declared
-//!   `Vec<Violation>` in the method's own type; a local declared `let name: Vec<Violation> =
-//!   ..`, or `let name = ..` in a function that returns `Vec<Violation>` and ends in `name`; or
-//!   a field `local.name` of that type, where `local` is a struct literal of a type of the file;
-//! - every other use of the place in the base function is the receiver of `push` or `extend`,
-//!   or the value returned, as the final expression or a field of a struct literal that is the
-//!   final expression (`Report { violations: visitor.violations }`); a local must be returned;
-//! - for a field, every field access (`Expr::Field`) of a field of that name anywhere in the
-//!   file outside its tests is such a use too;
+//!   `Vec<Violation>` in the method's own type; a local declared `let name: Vec<Violation> = ..`,
+//!   or `let name = ..` in a function that returns `Vec<Violation>` and ends in `name`; or a field
+//!   `local.name` of that type, where `local` is a struct literal of a type of the file;
+//! - every other use of the place in the base function is the receiver of `push` or `extend`, or
+//!   the value returned, as the final expression or a field of a struct literal that is the final
+//!   expression (`Report { violations: visitor.violations }`); a local must be returned;
+//! - for a field, every field access (`Expr::Field`) of a field of that name anywhere in the file
+//!   outside its tests is such a use too;
 //! - no macro in the base function, or for a field in the file, mentions the place.
 //!
 //! Any `retain`, `dedup`, `sort`, `clear`, `truncate`, `drain`, `filter`, indexing or `&mut`
@@ -34,8 +34,10 @@
 //! callers sort stably or filter by rule id. A base that starts to is a reviewed edit (review
 //! of #57, round 8).
 
-use proc_macro2::{TokenStream, TokenTree};
 use std::collections::BTreeSet;
+
+use proc_macro2::{TokenStream, TokenTree};
+use syn::visit;
 use syn::visit::Visit;
 
 /// The type of a report: a list of these is a report list.
@@ -44,9 +46,11 @@ const REPORT: &str = "Violation";
 /// The methods that only add to a list.
 const APPENDS: [&str; 2] = ["push", "extend"];
 
-/// The report lists of the base function `signature` and `block`, a method of the type named
-/// `owner` or a free function, in the base file `file`, as dotted places: `violations`,
-/// `self.violations`, `visitor.violations`.
+/// The report lists of a base function, as dotted places.
+///
+/// The function is `signature` and `block`, a method of the type named `owner` or a free
+/// function, in the base file `file`; the places are such as `violations`, `self.violations`
+/// and `visitor.violations`.
 #[must_use]
 pub fn report_lists(
     signature: &syn::Signature,
@@ -67,10 +71,10 @@ pub fn report_lists(
             let _new = lists.insert(binding.ident.to_string());
         }
     }
-    if let Some(owner) = owner
+    if let Some(owner_type) = owner
         && signature.receiver().is_some()
     {
-        for field in report_fields(owner, file) {
+        for field in report_fields(owner_type, file) {
             let place = format!("self.{field}");
             if only_appended(block, &place, false) && field_only_appended(file, &field) {
                 let _new = lists.insert(place);
@@ -85,7 +89,7 @@ pub fn report_lists(
             continue;
         };
         for (place, field) in local_lists(local, file, returns_list, tail.as_deref()) {
-            let fields_hold = field.is_none_or(|field| field_only_appended(file, &field));
+            let fields_hold = field.is_none_or(|name| field_only_appended(file, &name));
             if only_appended(block, &place, true) && fields_hold {
                 let _new = lists.insert(place);
             }
@@ -94,11 +98,12 @@ pub fn report_lists(
     lists
 }
 
-/// The parameters of `signature` that a dispatch call at the top level of `block` may pass as
-/// they are: bound by a plain name, without `mut`, `ref` or a subpattern, to a shared reference
-/// `&T`, and never bound again in `block` nor mentioned by a macro there. Such a name holds a
-/// shared reference wherever it is read, as `&place` would (review of #57, round 8: an honest
-/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow).
+/// The parameters of `signature` that a dispatch call at the top level of `block` may pass.
+///
+/// They are passed as they are: bound by a plain name, without `mut`, `ref` or a subpattern, to
+/// a shared reference `&T`, and never bound again in `block` nor mentioned by a macro there.
+/// Such a name holds a shared reference wherever it is read, as `&place` would: an honest
+/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow, passes.
 #[must_use]
 pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTreeSet<String> {
     let mut shared = BTreeSet::new();
@@ -124,14 +129,16 @@ pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTre
 
 /// Finds a pattern that binds `name`, at any depth.
 struct Bindings<'n> {
+    /// The parameter's name; a pattern that binds it again makes the parameter not shared.
     name: &'n str,
+    /// True once a pattern binds `name`.
     found: bool,
 }
 
 impl<'ast> Visit<'ast> for Bindings<'_> {
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         self.found |= node.ident == self.name;
-        syn::visit::visit_pat_ident(self, node);
+        visit::visit_pat_ident(self, node);
     }
 }
 
@@ -214,13 +221,13 @@ fn binding(pattern: &syn::Pat) -> Option<(&syn::Ident, Option<&syn::Type>)> {
 
 /// The fields of type `Vec<Violation>` of the struct `owner` declared in `file`.
 fn report_fields(owner: &str, file: &syn::File) -> Vec<String> {
-    let declared = file.items.iter().find_map(|item| {
+    let found = file.items.iter().find_map(|item| {
         let syn::Item::Struct(declared) = item else {
             return None;
         };
         (declared.ident == owner).then_some(declared)
     });
-    let Some(declared) = declared else {
+    let Some(declared) = found else {
         return Vec::new();
     };
     declared
@@ -341,8 +348,11 @@ fn function_blocks(item: &syn::Item) -> Vec<&syn::Block> {
 
 /// Counts the uses of a place, and how many of them receive `push` or `extend`.
 struct Uses<'m> {
+    /// True for an expression that is the place.
     matches: &'m dyn Fn(&syn::Expr) -> bool,
+    /// How many expressions are the place.
     all: usize,
+    /// How many of them are the receiver of `push` or `extend`.
     appended: usize,
 }
 
@@ -357,7 +367,7 @@ impl<'ast> Visit<'ast> for Uses<'_> {
         {
             self.appended += 1;
         }
-        syn::visit::visit_expr(self, node);
+        visit::visit_expr(self, node);
     }
 }
 
@@ -379,7 +389,9 @@ fn macro_mentions_item(item: &syn::Item, segments: &[&str]) -> bool {
 
 /// Finds a mention of a dotted place in the tokens of a macro.
 struct Mentions<'s> {
+    /// The place's names, outermost first; an empty first one matches any name.
     segments: &'s [&'s str],
+    /// True once a macro mentions the place.
     found: bool,
 }
 

@@ -3,14 +3,13 @@
 //!
 //! A dispatch call is a statement of its own, ending in `;`, in one of these forms:
 //!
-//! - `f(args);` or `module::f(args);`, a call of a new function, or `Type::f(args);` of a
-//!   function of a new type, each resolved by its path to the file that defines it
-//!   ([`module_file`]);
+//! - `f(args);` or `module::f(args);`, a call of a new function, or `Type::f(args);` of a function
+//!   of a new type, each resolved by its path to the file that defines it ([`module_file`]);
 //! - `place.extend(call);`, where `call` calls a new function whose return type is exactly
 //!   `Vec<Violation>`, and `place` is a report list of the function the call is in, such as
-//!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones,
-//!   and nothing else is. On any other place, such as an allow-list, it is an edit (review of
-//!   #57, round 6);
+//!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
+//!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
+//!   round 6);
 //! - `place.register_lints(&[NEW, ..]);` with new lints only, and the base's
 //!   `place.register_lints(&[..]);` with new lints appended;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
@@ -31,11 +30,13 @@
 //! a dylint run whose exit code disagrees with the errors it printed, as one whose error count
 //! a pass reset would, gives no verdict.
 
-use super::NewNames;
-use super::sinks::place_name;
 use std::collections::BTreeSet;
+
 use syn::spanned::Spanned;
 use syn::{Expr, Stmt};
+
+use super::NewNames;
+use super::sinks::place_name;
 
 /// The methods that register a lint pass.
 const PASS_REGISTRATIONS: [&str; 2] = ["register_late_lint_pass", "register_early_lint_pass"];
@@ -50,11 +51,11 @@ const EXTEND: &str = "extend";
 const FIELDS_MAX: u32 = 64;
 
 /// The texts of a file's two sides, which the spans point into.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Sides<'a> {
-    /// The base's text.
+    /// The file's text on the base side, into which the base syntax's spans point.
     pub base: &'a str,
-    /// The head's text.
+    /// The file's text on the head side, into which the head syntax's spans point.
     pub head: &'a str,
 }
 
@@ -114,9 +115,10 @@ pub fn names(
     None
 }
 
-/// The new lints that `after` appends to the base's registration `before`: both are
-/// `place.register_lints(&[..]);` on the same place, the base's lints come first in the same
-/// order, and every lint after them is new.
+/// The new lints that `after` appends to the base's registration `before`.
+///
+/// Both are `place.register_lints(&[..]);` on the same place, the base's lints come first in
+/// the same order, and every lint after them is new.
 #[must_use]
 pub fn appended_lints(
     before: &Stmt,
@@ -134,8 +136,8 @@ pub fn appended_lints(
         if call.method != LINT_REGISTRATION || !call.attrs.is_empty() || call.turbofish.is_some() {
             return None;
         }
-        let receiver = text.get(call.receiver.span().byte_range())?;
-        let receiver: proc_macro2::TokenStream = receiver.parse().ok()?;
+        let receiver_text = text.get(call.receiver.span().byte_range())?;
+        let receiver: proc_macro2::TokenStream = receiver_text.parse().ok()?;
         Some((receiver.to_string(), lint_names(argument)?))
     };
     let (base_place, base_names) = registration(before, sides.base)?;
@@ -146,9 +148,10 @@ pub fn appended_lints(
     (base_place == head_place && prefix && all_new).then(|| appended.to_vec())
 }
 
-/// The file of the module that the path `segments` names, seen from the file `caller`:
-/// `crate` or `self` first, `super`, then child modules, below the crate's `src/`. A module is
-/// `name.rs` and the crate root `lib.rs`. `None` for a path that leaves the crate.
+/// The file of the module that the path `segments` names, seen from the file `caller`.
+///
+/// The path is `crate` or `self` first, `super`, then child modules, below the crate's `src/`.
+/// A module is `name.rs` and the crate root `lib.rs`. `None` for a path that leaves the crate.
 #[must_use]
 pub fn module_file(caller: &str, segments: &[String]) -> Option<String> {
     let start = caller.find("src/")? + "src/".len();
@@ -213,9 +216,9 @@ fn is_read_only(argument: &Expr, shared: &BTreeSet<String>) -> bool {
         return literal.attrs.is_empty();
     }
     if let Expr::Path(path) = argument {
-        let name = path.path.get_ident().map(ToString::to_string);
+        let identifier = path.path.get_ident().map(ToString::to_string);
         let plain = path.attrs.is_empty() && path.qself.is_none();
-        return plain && name.is_some_and(|name| shared.contains(&name));
+        return plain && identifier.is_some_and(|name| shared.contains(&name));
     }
     let Expr::Reference(reference) = argument else {
         return false;
@@ -265,7 +268,8 @@ fn lint_names(argument: &Expr) -> Option<Vec<String>> {
         .collect()
 }
 
-/// What `Box::new(inner)` boxes.
+/// The argument of `expression` if it is a plain `Box::new(inner)` call, without attributes or
+/// a qualified self; `None` for any other expression.
 fn boxed(expression: &Expr) -> Option<&Expr> {
     let Expr::Call(call) = expression else {
         return None;

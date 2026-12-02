@@ -1,7 +1,8 @@
 //! Line-based rules.
 
-use super::Violation;
 use std::path::Path;
+
+use super::Violation;
 
 /// Maximum line length in Rust sources (`TIGER_STYLE.md`, Style by the numbers).
 const LINE_COLUMNS_MAX: usize = 100;
@@ -13,7 +14,7 @@ const DEBT_MARKERS: [&str; 3] = [concat!("TO", "DO"), concat!("FIX", "ME"), conc
 const TEST_ATTRIBUTE: &str = "#[test]";
 
 /// Runs every line-based rule on one file.
-pub fn check(path: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let mut violations = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
@@ -43,6 +44,7 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
     non_attributes.next().is_some_and(|line| line.trim_start().starts_with("//"))
 }
 
+/// The 1-based line number of the 0-based `line_index`.
 fn to_line_number(line_index: usize) -> u32 {
     u32::try_from(line_index + 1).expect("source files have fewer than 2^32 lines")
 }
@@ -105,7 +107,7 @@ type Trigger<'text> = (usize, Result<&'text str, &'static str>);
 /// workflows use, and reports any other shape instead of guessing: one event, a one-line
 /// `[a, b]` list, or a block of `event:` keys or `- event` items at the indentation of the
 /// first.
-pub fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let keys: Vec<(usize, &str)> = lines
         .iter()
@@ -190,11 +192,11 @@ fn inline_triggers<'text>(
         } else {
             vec![(index, event_name(value))]
         };
-    let below = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
+    let next_content = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
         let content = line.trim_start();
         !content.is_empty() && !content.starts_with('#')
     });
-    if let Some((below, line)) = below
+    if let Some((below, line)) = next_content
         && line.starts_with(char::is_whitespace)
     {
         triggers.push((below, Err("an indented line below a one-line `on:`")));
@@ -232,6 +234,9 @@ fn block_triggers<'text>(lines: &[&'text str], on_index: usize) -> Vec<Trigger<'
         } else if items {
             // A `- event` item is a plain scalar, so YAML folds a deeper line into its name.
             triggers.push((index, Err("a line indented below a `- event` item")));
+        } else {
+            // In a block of `event:` keys, a deeper line, or a `- ` line at the keys'
+            // indentation, is the value of the key above it.
         }
     }
     let mut pairs = triggers.array_windows::<2>();
@@ -269,8 +274,9 @@ fn without_comment(value: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::check;
     use std::path::Path;
+
+    use super::check;
 
     fn rules(text: &str) -> Vec<&'static str> {
         check(Path::new("fixture.rs"), text).iter().map(|violation| violation.rule).collect()

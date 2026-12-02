@@ -7,10 +7,11 @@
 //! visitor, so that the source rules in `rust_source.rs` cannot change which functions it
 //! counts. A test in `tidy.rs` keeps the two walks' test-code exemptions in step.
 
-use super::Scope;
 use proc_macro2::Span;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block};
+
+use super::Scope;
 
 /// Functions up to this many lines are trivial and excluded from the density average.
 const FUNCTION_LINES_TRIVIAL_MAX: u32 = 5;
@@ -24,12 +25,13 @@ const ASSERTION_MACROS: [&str; 6] =
 pub struct AssertionStats {
     /// Number of non-trivial functions.
     pub functions: u32,
-    /// Number of assertions in those functions.
+    /// Uses of the assertion macros, `debug_` forms included, in those functions.
     pub assertions: u32,
 }
 
 impl AssertionStats {
-    /// No functions, no assertions.
+    /// The counts of nothing: where a sum starts, and what a file outside the nami crates, or
+    /// one that does not parse, counts as.
     #[must_use]
     pub const fn zero() -> Self {
         Self { functions: 0, assertions: 0 }
@@ -50,7 +52,7 @@ impl AssertionStats {
 
 /// The number of assertion macros in a function body, at any depth.
 #[must_use]
-pub fn count_in(block: &Block) -> u32 {
+pub(crate) fn count_in(block: &Block) -> u32 {
     let mut counter = Counter { count: 0 };
     counter.visit_block(block);
     counter.count
@@ -60,7 +62,7 @@ pub fn count_in(block: &Block) -> u32 {
 /// than [`FUNCTION_LINES_TRIVIAL_MAX`] lines, outside `#[cfg(test)]` modules and `#[test]`
 /// functions. A file that does not parse counts as nothing; the `parse` rule reports it.
 #[must_use]
-pub fn stats(text: &str, scope: Scope) -> AssertionStats {
+pub(crate) fn stats(text: &str, scope: Scope) -> AssertionStats {
     if !scope.is_nami() {
         return AssertionStats::zero();
     }
@@ -75,13 +77,14 @@ pub fn stats(text: &str, scope: Scope) -> AssertionStats {
 
 /// Counts assertion macros inside one function body.
 struct Counter {
+    /// The assertion macros seen so far.
     count: u32,
 }
 
 impl<'ast> Visit<'ast> for Counter {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let name = node.path.segments.last().map(|segment| segment.ident.to_string());
-        if name.is_some_and(|name| ASSERTION_MACROS.contains(&name.as_str())) {
+        if name.is_some_and(|called| ASSERTION_MACROS.contains(&called.as_str())) {
             self.count += 1;
         }
         visit::visit_macro(self, node);
@@ -92,10 +95,12 @@ impl<'ast> Visit<'ast> for Counter {
 struct Density {
     /// Depth of `#[cfg(test)]` modules around the current item.
     test_depth: u32,
+    /// The counts so far.
     stats: AssertionStats,
 }
 
 impl Density {
+    /// Counts one function with a body, unless it is test code or trivially short.
     fn function(&mut self, attributes: &[Attribute], fn_token: Span, block: &Block) {
         let is_test = attributes.iter().any(|attribute| attribute.path().is_ident("test"));
         if self.test_depth > 0 || is_test {
@@ -136,6 +141,7 @@ impl<'ast> Visit<'ast> for Density {
     }
 }
 
+/// True if `attributes` hold a `#[cfg(..)]` that names `test`.
 fn is_cfg_test(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
@@ -147,6 +153,7 @@ fn is_cfg_test(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// A 1-based line number from `proc_macro2`, as `u32`.
 fn line(line: usize) -> u32 {
     u32::try_from(line).expect("source files have fewer than 2^32 lines")
 }

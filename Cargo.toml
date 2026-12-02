@@ -28,6 +28,13 @@ debug-assertions = false
 inherits = "release"
 debug-assertions = true
 
+# Dependencies, not workspace crates, are optimised in dev and test builds: the xtask tests spend
+# most of their time in `syn` and run about twice as fast. `release` and `release-checked` do not
+# inherit it. It changes no result: rustc keeps IEEE float semantics at every opt-level, with no
+# fast-math and no contraction (ADR-0005), and debug assertions and overflow checks stay on.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Lint table (ADR-0006, amended by ADR-0013). Every crate opts in with `[lints] workspace = true`.
 # Warnings are denied in `just` and CI through `-D warnings`, never in source.
 [workspace.lints.rust]
@@ -37,6 +44,15 @@ unsafe_code = "deny"
 missing_docs = "warn"
 unused_results = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(kani)"] }
+# One form for each choice (ADR-0033, point 2): no type without `Debug`, no lifetime that says
+# nothing, no path qualified twice, no `pub` that only looks public, no `-` whose binding is
+# ambiguous.
+missing_debug_implementations = "warn"
+redundant_lifetimes = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+unreachable_pub = "warn"
+ambiguous_negative_literals = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -79,7 +95,36 @@ too_many_lines = "deny"
 excessive_nesting = "warn"
 infinite_loop = "warn"
 wildcard_enum_match_arm = "warn"
+# No name is shadowed, not even to refine the same quantity (ADR-0033, point 2).
 shadow_unrelated = "warn"
+shadow_same = "warn"
+shadow_reuse = "warn"
+
+# Paths (ADR-0033, point 2): import a name, or its module, instead of writing its path inline.
+absolute_paths = "warn"
+
+# Docs (ADR-0033, point 2): every item, private ones too, has a doc comment, and a public item's
+# first paragraph stays within clippy's 200 characters.
+missing_docs_in_private_items = "warn"
+too_long_first_doc_paragraph = "warn"
+
+# One form for each choice, the other banned (ADR-0033, point 2): `1_u32`, not `1u32`; `a.rs`
+# beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; in public functions, generic
+# parameters, not `impl Trait` arguments; doc paragraphs end in punctuation.
+unseparated_literal_suffix = "warn"
+mod_module_files = "warn"
+else_if_without_else = "warn"
+impl_trait_in_params = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+
+# Lints considered and kept off (ADR-0033, point 4), so that they are not proposed again:
+# - `suboptimal_flops`, `imprecise_flops`: their suggestions rewrite arithmetic into `mul_add`
+#   and friends, which changes output bits (ADR-0005).
+# - `float_arithmetic`, `implicit_return`, `question_mark_used`, `single_call_fn`,
+#   `missing_trait_methods`, `pattern_type_mismatch` and the `exhaustive_*` lints: they ban the
+#   ordinary way of writing the code, not a second way.
+# - `arithmetic_side_effects`: overflow checks are on in every profile (ADR-0013).
+# - `tests_outside_test_module`: it reports every integration test.
 
 # Bans configured in clippy.toml. Their reason strings tell you what to use instead.
 disallowed_methods = "deny"

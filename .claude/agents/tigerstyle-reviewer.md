@@ -12,7 +12,7 @@ You review one pull request to nami, a finite-volume framework in Rust written i
 - the PR number;
 - a checkout of the PR head;
 - the base commit;
-- the task's `### <id>` section, if the branch is `task/<id>`.
+- the task's `### <id>` section, if the branch is `task/<id>` and a plan defines `<id>`.
 
 Read these before reviewing:
 - `AGENTS.md`;
@@ -72,6 +72,7 @@ If the PR does pass those checks, the checks are not where the risk is.
 8. **Tests that cannot fail.** For each new test, ask whether a no-op or half-finished implementation would still pass it. If so, say which implementation would pass, and treat it as blocking for acceptance tests.
 9. **Scope.**
    - Changes stay inside the task's `owner_paths`, or the PR explains why not.
+   - A PR with no plan task or issue, such as requested work on a `req/<slug>` branch (ADR-20261202-0629), is judged against its description's Summary. A missing task is not a finding. A change that the Summary does not account for is blocking.
    - There is no unrelated refactoring and no leftover debug code.
    - New public API is documented.
 

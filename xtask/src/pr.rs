@@ -5,16 +5,20 @@
 //! These commands check both, so that the rule does not depend on anyone remembering it.
 //!
 //! - `protected` prints the changed paths that `.github/CODEOWNERS` protects, one per line.
-//! - `pr-body` checks the description in the environment variable `PR_BODY`. On the branch of
-//!   a claimed issue, `task/issue-<number>` (from `PR_BRANCH`, or git), the description must
-//!   close that issue. Every problem reads `error[pr-body]: what; fix`, like a tidy violation.
+//! - `pr-body` checks the description in the environment variable `PR_BODY`. On the branch of a
+//!   claimed issue, `task/issue-<number>` (from `PR_BRANCH`, or git), the description must close
+//!   that issue. Every problem reads `error[pr-body]: what; fix`, like a tidy violation.
 
-use crate::issue::github::{Gh, GitHub};
-use crate::issue::trust::{self, Trust};
 use std::cell::OnceCell;
-use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
+use std::{env, fs};
+
+use crate::issue;
+use crate::issue::github::{Gh, GitHub};
+use crate::issue::trust::Trust;
+use crate::ratchet::scope;
+use crate::task::claims;
 
 /// The file that lists the protected paths, relative to the workspace root.
 const CODEOWNERS_FILE: &str = ".github/CODEOWNERS";
@@ -78,7 +82,7 @@ impl Pattern {
 /// One line of a CODEOWNERS file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
-    /// The paths it covers.
+    /// The paths it covers; where several lines cover a path, the last of them decides.
     pub pattern: Pattern,
     /// False for a line without an owner, which takes the protection off what it covers.
     pub is_owned: bool,
@@ -93,7 +97,7 @@ pub struct Line {
 /// error, not skipped, and only the rule paths may be unowned (ADR-0022), so that no path loses
 /// its protection silently.
 pub fn parse_codeowners(text: &str) -> Result<Vec<Line>, String> {
-    let rule_paths = crate::ratchet::scope::rule_patterns();
+    let rule_paths = scope::rule_patterns();
     let mut lines = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let mut words = line.split_whitespace().take_while(|word| !word.starts_with('#'));
@@ -145,6 +149,7 @@ fn is_plain_path(path: &str) -> bool {
 }
 
 /// The paths of `changed` that the CODEOWNERS `lines` protect, sorted and without duplicates.
+///
 /// As on GitHub, the last line that matches a path decides: a line without an owner after a
 /// broader owned one takes the protection off.
 #[must_use]
@@ -214,12 +219,12 @@ fn without_comments(text: &str) -> String {
 /// `issue_problem` says why an issue that the description lists is not a follow-up issue, or
 /// `None` if it is one; it is asked about each number under `## Follow-up issues`.
 #[must_use]
-pub fn check_body(
+pub fn check_body<IssueProblem: Fn(u32) -> Option<String>>(
     body: &str,
     protected: &[String],
     branch: &str,
     repository: Option<&str>,
-    issue_problem: impl Fn(u32) -> Option<String>,
+    issue_problem: IssueProblem,
 ) -> Vec<String> {
     let follow_ups = section(body, HEADING_FOLLOW_UPS);
     let mut problems = follow_up_problems(follow_ups.as_deref(), issue_problem);
@@ -229,6 +234,9 @@ pub fn check_body(
     problems.iter().map(|problem| format!("error[pr-body]: {problem}")).collect()
 }
 
+/// The problems with the follow-up issues section, whose lines are `section` if it is present.
+///
+/// It must say only `None`, or name issues for which `issue_problem` finds nothing wrong.
 fn follow_up_problems(
     section: Option<&[String]>,
     issue_problem: impl Fn(u32) -> Option<String>,
@@ -289,7 +297,7 @@ fn issue_numbers(text: &str) -> Vec<u32> {
         .skip(1)
         .filter_map(|after| {
             let digits: String = after.chars().take_while(char::is_ascii_digit).collect();
-            crate::issue::canonical_number(&digits)
+            issue::canonical_number(&digits)
         })
         .collect();
     numbers.sort_unstable();
@@ -301,7 +309,7 @@ fn issue_numbers(text: &str) -> Vec<u32> {
 /// that the merge marks the issue as done (ADR-0021).
 fn closing_problem(body: &str, branch: &str, repository: Option<&str>) -> Option<String> {
     let id = branch.strip_prefix(TASK_BRANCH_PREFIX)?;
-    let number = crate::issue::number_of_id(id).ok().flatten()?;
+    let number = issue::number_of_id(id).ok().flatten()?;
     (!closes(body, number, repository)).then(|| {
         format!(
             "the branch `{branch}` works on issue #{number}, but the description does not close \
@@ -328,8 +336,8 @@ pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
     let slug = repository.map(str::to_ascii_lowercase);
     let references: Vec<String> = [
         Some(format!("#{number}")),
-        slug.as_ref().map(|slug| format!("{slug}#{number}")),
-        slug.as_ref().map(|slug| format!("https://github.com/{slug}/issues/{number}")),
+        slug.as_ref().map(|name| format!("{name}#{number}")),
+        slug.as_ref().map(|name| format!("https://github.com/{name}/issues/{number}")),
     ]
     .into_iter()
     .flatten()
@@ -338,13 +346,12 @@ pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
     let words: Vec<&str> = visible.split_whitespace().collect();
     words.array_windows().any(|&[word, next]| {
         let across = paired_across(word, next.trim_end_matches(TRAILING));
-        [Some((word, next)), across].into_iter().flatten().any(|(word, next)| {
-            let keyword = unwrapped(word.trim_end_matches(':')).trim_end_matches(':');
-            let reference = unwrapped(next.trim_end_matches(['.', ',', ';']));
-            let parenthesised =
-                reference.strip_prefix('(').and_then(|inner| inner.strip_suffix(')'));
-            let reference = parenthesised.unwrap_or(reference);
-            let reference = reference.trim_end_matches(TRAILING).to_ascii_lowercase();
+        [Some((word, next)), across].into_iter().flatten().any(|(first, second)| {
+            let keyword = unwrapped(first.trim_end_matches(':')).trim_end_matches(':');
+            let written = unwrapped(second.trim_end_matches(['.', ',', ';']));
+            let parenthesised = written.strip_prefix('(').and_then(|inner| inner.strip_suffix(')'));
+            let bare = parenthesised.unwrap_or(written);
+            let reference = bare.trim_end_matches(TRAILING).to_ascii_lowercase();
             CLOSING_WORDS.contains(&keyword.to_ascii_lowercase().as_str())
                 && references.contains(&reference)
         })
@@ -364,8 +371,8 @@ fn unwrapped(word: &str) -> &str {
     if marker.is_empty() {
         return word;
     }
-    let inner = word.strip_prefix(marker).and_then(|rest| rest.strip_suffix(marker));
-    let inner = inner.filter(|inner| !inner.is_empty() && !inner.ends_with(EMPHASIS));
+    let stripped = word.strip_prefix(marker).and_then(|rest| rest.strip_suffix(marker));
+    let inner = stripped.filter(|text| !text.is_empty() && !text.ends_with(EMPHASIS));
     inner.unwrap_or(word)
 }
 
@@ -386,8 +393,8 @@ fn without_fences(text: &str) -> String {
     let mut open: Option<&str> = None;
     let mut kept = Vec::new();
     for line in text.lines() {
-        let fence = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
-        match (open, fence) {
+        let found = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
+        match (open, found) {
             (None, Some(fence)) => open = Some(fence),
             (Some(opened), Some(fence)) if opened == fence => open = None,
             (None, None) => kept.push(line),
@@ -402,11 +409,15 @@ fn without_fences(text: &str) -> String {
 #[must_use]
 pub fn listed_issue_problem(github: &dyn GitHub, trust: &Trust, number: u32) -> Option<String> {
     match github.issue(number) {
-        Ok(found) => trust::refused(&found, trust),
+        Ok(found) => issue::trust::refused(&found, trust),
         Err(error) => Some(format!("cannot look it up: {error}")),
     }
 }
 
+/// One problem per path of `protected` that the protected-files section does not list.
+///
+/// `section` holds the section's lines, if it is present; a missing section is one problem. A
+/// listed directory that ends in `/` lists every path below it.
 fn protected_file_problems(section: Option<&[String]>, protected: &[String]) -> Vec<String> {
     if protected.is_empty() {
         return Vec::new();
@@ -462,10 +473,10 @@ pub fn run_protected(options: &[&str]) -> ExitCode {
 /// The branch is `PR_BRANCH`, or else git's current branch.
 pub fn run_body(options: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let body = std::env::var("PR_BODY").ok();
-    let branch = std::env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
-    let branch = branch.unwrap_or_else(|| {
-        let current = crate::task::claims::git(&root, &["branch", "--show-current"], &[], None);
+    let body = env::var("PR_BODY").ok();
+    let given_branch = env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
+    let branch = given_branch.unwrap_or_else(|| {
+        let current = claims::git(&root, &["branch", "--show-current"], &[], None);
         current.map_or_else(|_| String::new(), |name| name.trim().to_owned())
     });
     let problems = body_problems(&root, options, body.as_deref(), &branch, &Gh::new(&root));
@@ -488,7 +499,7 @@ pub fn body_problems(
     branch: &str,
     github: &dyn GitHub,
 ) -> Vec<String> {
-    let Some(body) = body else {
+    let Some(text) = body else {
         return vec![
             "error[pr-body]: the environment variable PR_BODY is not set; set it to the PR \
              description, for example `PR_BODY=\"$(gh pr view --json body --jq .body)\" cargo \
@@ -502,10 +513,10 @@ pub fn body_problems(
     };
     let base = base_of(options).expect("changed_protected accepted the options");
     // Loaded only when the description lists an issue: `None` needs neither git nor GitHub.
-    let trust = OnceCell::new();
-    let repository = crate::issue::github::repository_of(root, "origin");
-    check_body(body, &protected, branch, repository.as_deref(), |number| {
-        match trust.get_or_init(|| trust::load(root, base)) {
+    let cached = OnceCell::new();
+    let repository = issue::github::repository_of(root, "origin");
+    check_body(text, &protected, branch, repository.as_deref(), |number| {
+        match cached.get_or_init(|| issue::trust::load(root, base)) {
             Ok(trust) => listed_issue_problem(github, trust, number),
             Err(error) => Some(error.clone()),
         }
@@ -564,12 +575,15 @@ pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, S
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{
         Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
         protected_paths, section,
     };
     use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
+    use crate::ratchet::scope;
 
     /// A description that passes when `xtask/src/hook.rs` and `justfile` are the protected
     /// changes and #12 is a follow-up issue.
@@ -615,30 +629,39 @@ mod tests {
                 body: String::new(),
             })
         }
+
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             Err("not used".to_owned())
         }
+
         fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
             Err("not used".to_owned())
         }
+
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
             Err("not used".to_owned())
         }
+
         fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
             Err("not used".to_owned())
         }
+
         fn comment(&self, _number: u32, _body: &str) -> Result<Comment, String> {
             Err("not used".to_owned())
         }
+
         fn remove_label(&self, _number: u32, _label: &str) -> Result<(), String> {
             Err("not used".to_owned())
         }
+
         fn repository_labels(&self) -> Result<Vec<String>, String> {
             Err("not used".to_owned())
         }
+
         fn is_queued(&self, _number: u32) -> Result<bool, String> {
             Err("not used".to_owned())
         }
+
         fn head_is_here(&self, _number: u32) -> Result<bool, String> {
             Err("not used".to_owned())
         }
@@ -649,7 +672,7 @@ mod tests {
     }
 
     fn real_codeowners() -> Vec<Line> {
-        let text = std::fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
+        let text = fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
             .expect("CODEOWNERS is readable");
         parse_codeowners(&text).expect("CODEOWNERS uses only supported forms")
     }
@@ -704,7 +727,7 @@ mod tests {
         let lines = real_codeowners();
         let unowned: Vec<&Pattern> =
             lines.iter().filter(|line| !line.is_owned).map(|line| &line.pattern).collect();
-        let rule_paths = crate::ratchet::scope::rule_patterns();
+        let rule_paths = scope::rule_patterns();
         assert_eq!(unowned, rule_paths.iter().collect::<Vec<_>>(), "unowned lines, in order");
         let examples = paths(&[
             "docs/RULES.md",
@@ -727,7 +750,7 @@ mod tests {
     // give the same lines, so that verdict is the one this file gives.
     #[test]
     fn the_real_codeowners_is_the_ratchets_flip() {
-        let text = std::fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
+        let text = fs::read_to_string(crate::workspace_root().join(super::CODEOWNERS_FILE))
             .expect("CODEOWNERS is readable");
         let owned_lines: Vec<&str> = text
             .lines()
@@ -737,7 +760,7 @@ mod tests {
             })
             .collect();
         let owned = owned_lines.join("\n");
-        let flipped = crate::ratchet::scope::flipped_codeowners(&owned);
+        let flipped = scope::flipped_codeowners(&owned);
         let expected = parse_codeowners(&flipped).expect("the flip of the owned lines parses");
         let real = parse_codeowners(&text).expect("the real CODEOWNERS parses");
         assert_eq!(real, expected);
@@ -1077,7 +1100,7 @@ mod tests {
         {
             assert!(!closes(text, "task/issue-12"), "`{text}` does not close #12");
         }
-        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012"] {
+        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012", "req/a"] {
             assert!(closes("", branch), "`{branch}` is not a claimed issue's branch");
         }
         let body = body_with_follow_ups("None");

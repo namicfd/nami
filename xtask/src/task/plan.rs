@@ -4,12 +4,13 @@
 //! a `### <task-id>` section in its `plan.md` with the details a worker needs; the JSON holds
 //! only the fields that tools read, so that agents have little reason to edit it.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use crate::issue::ID_PREFIX;
 use crate::json::{self, Value};
 use crate::tidy::Violation;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// Where plans live, relative to the workspace root.
 pub const PLANS_DIRECTORY: &str = "docs/exec-plans";
@@ -20,12 +21,14 @@ const TASK_FIELDS: [&str; 6] = ["id", "title", "depends_on", "owner_paths", "acc
 /// Upper bound on tasks across all plans, so the graph checks stay bounded.
 const TASKS_MAX: usize = 10_000;
 
-/// One task of a plan.
+/// One entry of a plan's `tasks.json`: work that one session claims and whose own PR sets
+/// `passes`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// Unique identifier: lowercase letters, digits and dashes.
     pub id: String,
-    /// One-line summary.
+    /// A one-line summary, never blank, which `task ready` and `task status` print beside the
+    /// ID.
     pub title: String,
     /// Tasks that must pass first.
     pub depends_on: Vec<String>,
@@ -56,7 +59,7 @@ pub fn load(root: &Path) -> io::Result<(Vec<Task>, Vec<Violation>)> {
             continue;
         }
         let mut plans: Vec<PathBuf> = fs::read_dir(&stage_directory)?
-            .map(|entry| entry.map(|entry| entry.path()))
+            .map(|entry| entry.map(|found| found.path()))
             .collect::<io::Result<_>>()?;
         plans.sort();
         for plan in plans.iter().filter(|path| path.is_dir()) {
@@ -79,6 +82,9 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     load(root).map(|(_, violations)| violations)
 }
 
+/// Loads the plan directory `relative` under `root`: its tasks, and the violations found.
+///
+/// `active` says whether it lies under `active/`; a completed plan must have no open task.
 fn load_plan(
     root: &Path,
     relative: &Path,
@@ -136,6 +142,11 @@ pub fn parse_tasks(relative: &Path, text: &str, active: bool) -> (Vec<Task>, Vec
     (tasks, violations)
 }
 
+/// Parses one entry of the `tasks` array, or says what is wrong with it.
+///
+/// The entry needs exactly the fields of a task, a valid ID that does not name an issue, a
+/// title that is not blank, at least one owner path and one acceptance test, and only clean
+/// relative owner paths.
 fn task_from_json(entry: &Value) -> Result<Task, String> {
     let members = entry.as_object().ok_or_else(|| format!("is {}, not an object", entry.kind()))?;
     let names: Vec<&str> = members.iter().map(|(name, _)| name.as_str()).collect();
@@ -146,10 +157,10 @@ fn task_from_json(entry: &Value) -> Result<Task, String> {
     if !is_valid_id(&id) {
         return Err(format!("id `{id}` must be lowercase letters, digits and dashes"));
     }
-    if id.starts_with(crate::issue::ID_PREFIX) {
+    if id.starts_with(ID_PREFIX) {
         return Err(format!(
-            "id `{id}` starts with `{}`, which names GitHub issues (ADR-0021); rename the task",
-            crate::issue::ID_PREFIX
+            "id `{id}` starts with `{ID_PREFIX}`, which names GitHub issues (ADR-0021); rename the \
+             task"
         ));
     }
     let task = Task {
@@ -185,14 +196,16 @@ pub fn is_valid_id(id: &str) -> bool {
     !id.is_empty() && allowed && !id.starts_with('-')
 }
 
+/// The field `name` of a task entry, which must be a string; the field list is checked first.
 fn string_field(entry: &Value, name: &str) -> Result<String, String> {
     let value = entry.get(name).expect("the field list was checked");
     value.as_str().map(str::to_owned).ok_or_else(|| format!("`{name}` must be a string"))
 }
 
+/// The field `name` of a task entry, which must be an array of non-empty strings.
 fn string_list(entry: &Value, name: &str) -> Result<Vec<String>, String> {
-    let items = entry.get(name).and_then(Value::as_array);
-    let items = items.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
+    let array = entry.get(name).and_then(Value::as_array);
+    let items = array.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
     let strings: Option<Vec<String>> = items
         .iter()
         .map(|item| item.as_str().filter(|text| !text.is_empty()).map(str::to_owned))
@@ -237,7 +250,7 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
     }
     for task in tasks {
         for dependency in &task.depends_on {
-            let problem = match index.get(dependency.as_str()) {
+            let found = match index.get(dependency.as_str()) {
                 None => Some(format!("depends on `{dependency}`, which does not exist")),
                 Some(_) if *dependency == task.id => Some("depends on itself".to_owned()),
                 Some(&other) if task.passes && !tasks.get(other).is_some_and(|t| t.passes) => {
@@ -245,7 +258,7 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
                 }
                 Some(_) => None,
             };
-            if let Some(problem) = problem {
+            if let Some(problem) = found {
                 let message = format!("task `{}` {problem} (ADR-0011)", task.id);
                 violations.push(Violation::new(&task.file, 0, "task-graph", message));
             }
@@ -299,6 +312,7 @@ fn reachable(edges: &[Vec<usize>], start: usize) -> BTreeSet<usize> {
     seen
 }
 
+/// One violation per task that is among its own `ancestors`: it depends on itself.
 fn check_cycles(tasks: &[Task], ancestors: &[BTreeSet<usize>]) -> Vec<Violation> {
     let cyclic = tasks
         .iter()
@@ -355,8 +369,11 @@ pub fn overlaps(first: &str, second: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
     use std::path::{Path, PathBuf};
+    use std::{env, fs, process};
+
+    use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
+    use crate::tidy::Violation;
 
     fn task(id: &str, depends_on: &[&str], owner_paths: &[&str], passes: bool) -> Task {
         Task {
@@ -371,7 +388,7 @@ mod tests {
         }
     }
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<&'static str> {
+    fn rules(violations: &[Violation]) -> Vec<&'static str> {
         violations.iter().map(|violation| violation.rule).collect()
     }
 
@@ -501,11 +518,11 @@ mod tests {
     // plans are reported. Method: a fixture tree with one good plan and two broken ones.
     #[test]
     fn plans_load_from_disk() {
-        let root = std::env::temp_dir().join(format!("nami-plans-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-plans-{}", process::id()));
         let plans = root.join(super::PLANS_DIRECTORY);
         let good = r#"{"tasks": [{"id": "a", "title": "A", "depends_on": [],
             "owner_paths": ["x"], "acceptance": ["t"], "passes": false}]}"#;
-        for (directory, tasks, plan) in [
+        for (name, tasks_json, plan_md) in [
             ("active/good", Some(good), Some("### a\n")),
             ("active/no-tasks", None, Some("# Plan\n")),
             (
@@ -514,17 +531,17 @@ mod tests {
                 Some("### b\n"),
             ),
         ] {
-            let directory = plans.join(directory);
-            std::fs::create_dir_all(&directory).unwrap();
-            if let Some(tasks) = tasks {
-                std::fs::write(directory.join("tasks.json"), tasks).unwrap();
+            let directory = plans.join(name);
+            fs::create_dir_all(&directory).unwrap();
+            if let Some(tasks) = tasks_json {
+                fs::write(directory.join("tasks.json"), tasks).unwrap();
             }
-            if let Some(plan) = plan {
-                std::fs::write(directory.join("plan.md"), plan).unwrap();
+            if let Some(plan) = plan_md {
+                fs::write(directory.join("plan.md"), plan).unwrap();
             }
         }
         let (tasks, violations) = super::load(&root).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
         let ids: Vec<(&str, bool)> =
             tasks.iter().map(|task| (task.id.as_str(), task.active)).collect();
         assert_eq!(ids, [("a", true), ("b", false)]);

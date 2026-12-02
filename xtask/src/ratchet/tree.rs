@@ -15,10 +15,12 @@
 //!   printable ASCII, in the base as in the head;
 //! - a key that two names map to.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
+use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::path::{Component, Path, PathBuf};
+use std::{fs, io};
+
+use crate::dylint;
+use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that are never compared or copied: version control, build output and
 /// cargo-mutants' output. All of them are ignored by git at the root.
@@ -41,7 +43,7 @@ pub enum Entry {
     /// that no lossy text stands for it (review of #57, round 15). It is never read, copied or
     /// compared as a changed path; the judge refuses the head that holds it ([`refused`]).
     Refused {
-        /// Why the path is refused.
+        /// Why the path is refused, which [`refused`] reports with the path.
         why: String,
         /// The file's bytes; empty for a directory or a link, which is not entered. For a key
         /// that two names map to, the bytes of both, the smaller first, so that the
@@ -50,10 +52,11 @@ pub enum Entry {
     },
 }
 
-/// Every file and link below `root`, by path relative to `root`, with `/` as separator. A name
-/// in a refused form (module docs) is refused, keyed by its escaped bytes if it is not valid
-/// UTF-8, and so is a key that two names map to, whatever order the directory lists them in.
-/// A refused directory is not entered.
+/// Every file and link below `root`, by path relative to `root`, with `/` as separator.
+///
+/// A name in a refused form (module docs) is refused, keyed by its escaped bytes if it is not valid
+/// UTF-8, and so is a key that two names map to, whatever order the directory lists them in. A
+/// refused directory is not entered.
 ///
 /// # Errors
 ///
@@ -93,8 +96,9 @@ fn visit(
         return Ok(());
     }
     let (key, named) = key_of(&relative);
-    let why = if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
-    if let Some(why) = why {
+    let refusal =
+        if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
+    if let Some(why) = refusal {
         let content = if kind.is_file() { fs::read(entry.path())? } else { Vec::new() };
         insert(found, key, Entry::Refused { why, content });
     } else if kind.is_symlink() {
@@ -103,6 +107,8 @@ fn visit(
         pending.push(relative);
     } else if !kind.is_dir() {
         insert(found, key, Entry::File(fs::read(entry.path())?));
+    } else {
+        // A skipped directory, such as build output: nothing below it is read.
     }
     Ok(())
 }
@@ -130,10 +136,10 @@ fn refused_rule_name(key: &str) -> Option<String> {
 /// and one that is not, since the escape is one to one and a valid name is its own key.
 fn insert(found: &mut BTreeMap<String, Entry>, key: String, entry: Entry) {
     match found.entry(key) {
-        std::collections::btree_map::Entry::Vacant(vacant) => {
+        btree_map::Entry::Vacant(vacant) => {
             let _inserted = vacant.insert(entry);
         }
-        std::collections::btree_map::Entry::Occupied(mut taken) => {
+        btree_map::Entry::Occupied(mut taken) => {
             let why = format!("is the key of two names, `{}`", taken.key());
             let mut both = [bytes_of(taken.get()), bytes_of(&entry)];
             both.sort();
@@ -171,10 +177,11 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
     Ok(found)
 }
 
-/// The paths whose entry differs between the two trees: changed, added or removed. Sorted.
-/// Refused paths are never among them: no reader can open them by their key. A key that either
-/// tree refuses is dropped from both, so that a file the other tree holds under it is not
-/// compared against nothing (review of #57, round 16); the judge refuses the head instead.
+/// The paths whose entry differs between the two trees: changed, added or removed.
+///
+/// They are sorted. Refused paths are never among them: no reader can open them by their key. A key
+/// that either tree refuses is dropped from both, so that a file the other tree holds under it is
+/// not compared against nothing; the judge refuses the head instead.
 ///
 /// # Errors
 ///
@@ -201,35 +208,39 @@ pub fn changed_paths(base: &Path, head: &Path) -> io::Result<Vec<String>> {
     Ok(changed)
 }
 
-/// A fingerprint of the tree below `root` (FNV-1a over every path and its content, in order),
-/// and its symbolic links, sorted. The observer records the fingerprint of the head it ran on,
-/// and the judge compares it with that of the head it reads, so that both saw the same files.
+/// A fingerprint of the tree below `root`, and its symbolic links, sorted.
+///
+/// The fingerprint is FNV-1a over each entry in order: its path, a kind byte (0 for a file, 1 for
+/// a link, 2 for a refused entry), what it stands for (the content, the link's target, or the
+/// reason and the content), and a `0xFF` terminator. The observer records the fingerprint of the
+/// head it ran on, and the judge compares it with that of the head it reads, so that both saw
+/// the same files.
 ///
 /// # Errors
 ///
 /// Returns an error if the tree cannot be read.
 pub fn fingerprint(root: &Path) -> io::Result<(String, Vec<String>)> {
-    let mut hash = crate::dylint::FNV_OFFSET;
+    let mut hash = FNV_OFFSET;
     let mut links = Vec::new();
     for (path, entry) in entries(root)? {
-        hash = crate::dylint::fnv1a(hash, path.as_bytes());
+        hash = dylint::fnv1a(hash, path.as_bytes());
         match entry {
             Entry::File(bytes) => {
-                hash = crate::dylint::fnv1a(hash, &[0]);
-                hash = crate::dylint::fnv1a(hash, &bytes);
+                hash = dylint::fnv1a(hash, &[0]);
+                hash = dylint::fnv1a(hash, &bytes);
             }
             Entry::Link(target) => {
-                hash = crate::dylint::fnv1a(hash, &[1]);
-                hash = crate::dylint::fnv1a(hash, target.as_os_str().as_encoded_bytes());
+                hash = dylint::fnv1a(hash, &[1]);
+                hash = dylint::fnv1a(hash, target.as_os_str().as_encoded_bytes());
                 links.push(path);
             }
             Entry::Refused { why, content } => {
-                hash = crate::dylint::fnv1a(hash, &[2]);
-                hash = crate::dylint::fnv1a(hash, why.as_bytes());
-                hash = crate::dylint::fnv1a(hash, &content);
+                hash = dylint::fnv1a(hash, &[2]);
+                hash = dylint::fnv1a(hash, why.as_bytes());
+                hash = dylint::fnv1a(hash, &content);
             }
         }
-        hash = crate::dylint::fnv1a(hash, &[0xff]);
+        hash = dylint::fnv1a(hash, &[0xFF]);
     }
     Ok((format!("{hash:016x}"), links))
 }
@@ -271,6 +282,7 @@ pub fn is_plain_relative(path: &Path) -> bool {
 /// build output, so that nothing the ratchet does to it reaches the original (PR #37).
 #[derive(Debug)]
 pub struct Scratch {
+    /// The absolute path of the copy, which is never the source tree.
     root: PathBuf,
 }
 
@@ -304,7 +316,7 @@ impl Scratch {
         Ok(Self { root: destination.to_path_buf() })
     }
 
-    /// The root of the scratch tree.
+    /// The absolute path of the copy, which the observer plants cases into and runs head code in.
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
@@ -341,7 +353,9 @@ impl Scratch {
 #[derive(Debug)]
 #[must_use = "a planted file stays in the tree until it is removed"]
 pub struct Planted {
+    /// Where the file was planted.
     path: PathBuf,
+    /// The content of the file it replaced; `None` if there was none.
     original: Option<Vec<u8>>,
     /// The directories that planting created, innermost first.
     created: Vec<PathBuf>,
@@ -370,10 +384,16 @@ impl Planted {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::ffi::OsStr;
+    use std::fs;
+    use std::fs::Permissions;
+    use std::os::unix;
+    use std::path::Path;
+    use std::process::Command;
+
     use super::{Entry, Scratch, changed_paths, entries, is_plain_relative};
     use crate::tidy::scratch::Scratch as Temporary;
-    use std::collections::BTreeMap;
-    use std::path::Path;
 
     // Goal: the walk lists files and links by slashed relative path, and skips version control,
     // build output at the root and nested checkouts, but not a `target` directory elsewhere.
@@ -387,7 +407,7 @@ mod tests {
         tree.write("crates/a/target/kept.rs", "kept");
         tree.write("nested/.git", "gitdir: elsewhere");
         tree.write("nested/inside.rs", "hidden");
-        std::os::unix::fs::symlink("xtask/src/a.rs", tree.root().join("link")).unwrap();
+        unix::fs::symlink("xtask/src/a.rs", tree.root().join("link")).unwrap();
         let found = entries(tree.root()).unwrap();
         let paths: Vec<&str> = found.keys().map(String::as_str).collect();
         assert_eq!(paths, ["crates/a/target/kept.rs", "link", "xtask/src/a.rs"]);
@@ -405,9 +425,9 @@ mod tests {
     fn write_odd(path: &Path, text: &str) -> bool {
         let name = path.file_name().expect("the path names a file");
         assert!(name.to_str().is_none(), "the name is not valid UTF-8: {}", path.display());
-        match std::fs::write(path, text) {
+        match fs::write(path, text) {
             Ok(()) => {
-                assert_eq!(std::fs::read(path).unwrap(), text.as_bytes(), "the file holds it");
+                assert_eq!(fs::read(path).unwrap(), text.as_bytes(), "the file holds it");
                 true
             }
             Err(error)
@@ -432,7 +452,7 @@ mod tests {
         for tree in [&base, &head] {
             tree.write("lints/src/lib.rs", "kept");
         }
-        let odd = head.root().join("lints/src").join(std::ffi::OsStr::from_bytes(b"\xff.rs"));
+        let odd = head.root().join("lints/src").join(OsStr::from_bytes(b"\xff.rs"));
         let held = write_odd(&odd, "hidden");
         let refused = super::refused(head.root()).unwrap();
         let odd_refused = ("lints/src/\\xff.rs".to_owned(), "is not valid UTF-8".to_owned());
@@ -441,7 +461,7 @@ mod tests {
         assert_eq!(changed_paths(base.root(), head.root()).unwrap(), Vec::<String>::new());
         if held {
             let before = super::fingerprint(head.root()).unwrap().0;
-            std::fs::write(&odd, "changed").unwrap();
+            fs::write(&odd, "changed").unwrap();
             assert_ne!(super::fingerprint(head.root()).unwrap().0, before, "its bytes count");
         }
         head.write("lints/src/\\xff.rs", "spelled like the escape");
@@ -469,16 +489,16 @@ mod tests {
         use std::os::unix::ffi::OsStrExt;
         let base = Temporary::new("ratchet-clash-base");
         let head = Temporary::new("ratchet-clash-head");
-        let odd = std::ffi::OsStr::from_bytes(b"\xff.rs");
+        let odd = OsStr::from_bytes(b"\xff.rs");
         for tree in [&base, &head] {
             tree.write("lints/src/lib.rs", "kept");
             tree.write("lints/src/\\xff.rs", "spelled like the escape");
             tree.write("crates/a/\\xff.rs", "spelled like the escape");
         }
-        let held = ["lints/src", "crates/a"]
+        let held_per_directory = ["lints/src", "crates/a"]
             .map(|directory| write_odd(&head.root().join(directory).join(odd), "hidden"));
-        assert_eq!(held[0], held[1], "one file system holds both names or neither");
-        let held = held[0];
+        let [held, held_in_crates] = held_per_directory;
+        assert_eq!(held, held_in_crates, "one file system holds both names or neither");
         let found = entries(base.root()).unwrap();
         let outside = found.get("crates/a/\\xff.rs");
         assert_eq!(outside, Some(&Entry::File(b"spelled like the escape".to_vec())), "outside");
@@ -570,7 +590,7 @@ mod tests {
         head.write("added.rs", "new");
         base.write("linked.rs", "file");
         base.write(".git", "gitdir: a worktree's link to its repository");
-        std::os::unix::fs::symlink("same.rs", head.root().join("linked.rs")).unwrap();
+        unix::fs::symlink("same.rs", head.root().join("linked.rs")).unwrap();
         let changed = changed_paths(base.root(), head.root()).unwrap();
         assert_eq!(changed, ["added.rs", "edited.rs", "linked.rs", "removed.rs"]);
         assert_eq!(changed_paths(base.root(), base.root()).unwrap(), Vec::<String>::new());
@@ -586,20 +606,20 @@ mod tests {
         source.write("tools/run.sh", "#!/bin/sh\necho ran\n");
         source.write("tools/plain.txt", "plain\n");
         let script = source.root().join("tools/run.sh");
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&script, Permissions::from_mode(0o755)).unwrap();
         let plain = source.root().join("tools/plain.txt");
-        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o444)).unwrap();
+        fs::set_permissions(&plain, Permissions::from_mode(0o444)).unwrap();
         let target = Temporary::new("ratchet-tree-modes-copy");
         let copy = Scratch::copy_of(source.root(), &target.root().join("copy")).unwrap();
-        let output = std::process::Command::new(copy.root().join("tools/run.sh")).output().unwrap();
+        let output = Command::new(copy.root().join("tools/run.sh")).output().unwrap();
         assert!(output.status.success(), "{output:?}");
         assert_eq!(String::from_utf8_lossy(&output.stdout), "ran\n");
-        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&copy.root().join("tools/run.sh")), 0o755);
         assert_eq!(mode(&copy.root().join("tools/plain.txt")), 0o444);
-        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&plain, Permissions::from_mode(0o644)).unwrap();
         let copied = copy.root().join("tools/plain.txt");
-        std::fs::set_permissions(&copied, std::fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&copied, Permissions::from_mode(0o644)).unwrap();
     }
 
     // Goal: the copy holds the regular files only, and planting a file over an existing one or
@@ -609,7 +629,7 @@ mod tests {
         let source = Temporary::new("ratchet-scratch-source");
         source.write("Cargo.toml", "[workspace]\n");
         source.write(".git/HEAD", "ref");
-        std::os::unix::fs::symlink("Cargo.toml", source.root().join("link")).unwrap();
+        unix::fs::symlink("Cargo.toml", source.root().join("link")).unwrap();
         let place = Temporary::new("ratchet-scratch-copy");
         let scratch = Scratch::copy_of(source.root(), &place.root().join("tree")).unwrap();
         let copied: Vec<String> = entries(scratch.root()).unwrap().into_keys().collect();
@@ -617,7 +637,7 @@ mod tests {
         let before = entries(scratch.root()).unwrap();
         let over = scratch.plant(Path::new("Cargo.toml"), "planted").unwrap();
         let fresh = scratch.plant(Path::new("crates/new/src/lib.rs"), "planted").unwrap();
-        let text = std::fs::read_to_string(scratch.root().join("Cargo.toml")).unwrap();
+        let text = fs::read_to_string(scratch.root().join("Cargo.toml")).unwrap();
         assert_eq!(text, "planted");
         fresh.remove().unwrap();
         over.remove().unwrap();

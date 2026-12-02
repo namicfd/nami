@@ -1,6 +1,8 @@
-//! Where the base's cases are planted in the head tree: at their own virtual path, and at paths
-//! drawn per run from the head tree, so that rule code cannot pass by recognising the planted
-//! cases (ADR-0022, §6). This is hardening, not proof.
+//! Where the base's cases are planted in the head tree.
+//!
+//! They go at their own virtual path, and at paths drawn per run from the head tree, so that rule
+//! code cannot pass by recognising the planted cases (ADR-0022, §3 and §4). This is hardening, not
+//! proof.
 //!
 //! A drawn path counts only if the base's own tidy reports the same `(rule, line)` pairs there
 //! as at the case's virtual path. Two paths lie in the case's own scope: one overwrites a real
@@ -9,10 +11,13 @@
 //! crate, each crate's tests, and `xtask`, `lints`, `tools` and `docs`, so that a rule narrowed
 //! in code to spare one of them meets the case there (review of #57, round 3).
 
-use super::tree::is_plain_relative;
-use crate::tidy::Scope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use super::tree::is_plain_relative;
+use crate::dylint::FNV_OFFSET;
+use crate::tidy::Scope;
+use crate::{dylint, tidy};
 
 /// Candidate paths tried per kind of placement before giving up on that kind.
 const TRIES_MAX: u32 = 48;
@@ -21,6 +26,7 @@ const TRIES_MAX: u32 = 48;
 /// ([`seed_of`]) and is fixed in tests (ADR-0009).
 #[derive(Clone, Debug)]
 pub struct Rng {
+    /// The counter that each draw advances by a fixed odd step and then mixes.
     state: u64,
 }
 
@@ -31,12 +37,12 @@ impl Rng {
         Self { state: seed }
     }
 
-    /// The next 64 random bits.
+    /// The next 64 bits of the splitmix64 stream; each call advances the state.
     pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut mixed = self.state;
-        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         mixed ^ (mixed >> 31)
     }
 
@@ -47,8 +53,8 @@ impl Rng {
     /// Panics if `count` is zero.
     pub fn below(&mut self, count: usize) -> usize {
         assert!(count > 0, "a choice needs at least one option");
-        let count = u64::try_from(count).expect("counts fit in 64 bits");
-        usize::try_from(self.next_u64() % count).expect("the result is below a usize")
+        let wide_count = u64::try_from(count).expect("counts fit in 64 bits");
+        usize::try_from(self.next_u64() % wide_count).expect("the result is below a usize")
     }
 
     /// One of `items`, at random.
@@ -63,7 +69,7 @@ impl Rng {
 
     /// A random file stem: `r` and eight hex digits.
     pub fn stem(&mut self) -> String {
-        format!("r{:08x}", self.next_u64() & 0xffff_ffff)
+        format!("r{:08x}", self.next_u64() & 0xFFFF_FFFF)
     }
 }
 
@@ -71,16 +77,17 @@ impl Rng {
 /// no secret: the observing job runs the head's code and holds none.
 const SALT: &str = "nami-ratchet-placements-1";
 
-/// The seed for the base corpus with the fingerprint `base` and the head `head`: its commit,
-/// or the fingerprint of its tree when no commit is given. The same pair always gets the same
-/// placements, so re-running the check cannot draw new ones, and the judge can draw them again
-/// to check that every one was run.
+/// The seed for the base corpus with the fingerprint `base` and the head `head`.
+///
+/// The head is its commit, or the fingerprint of its tree when no commit is given. The same pair
+/// always gets the same placements, so re-running the check cannot draw new ones, and the judge can
+/// draw them again to check that every one was run.
 #[must_use]
 pub fn seed_of(base: &str, head: &str) -> u64 {
     assert!(!base.is_empty() && !head.is_empty(), "a base and a head to seed from");
-    let salted = crate::dylint::fnv1a(crate::dylint::FNV_OFFSET, SALT.as_bytes());
-    let with_base = crate::dylint::fnv1a(crate::dylint::fnv1a(salted, &[0]), base.as_bytes());
-    crate::dylint::fnv1a(crate::dylint::fnv1a(with_base, &[0]), head.as_bytes())
+    let salted = dylint::fnv1a(FNV_OFFSET, SALT.as_bytes());
+    let with_base = dylint::fnv1a(dylint::fnv1a(salted, &[0]), base.as_bytes());
+    dylint::fnv1a(dylint::fnv1a(with_base, &[0]), head.as_bytes())
 }
 
 /// The prefix of the header that names a fixture's virtual path.
@@ -107,9 +114,11 @@ fn suffix(name: &str) -> &str {
     name.find('.').map_or(name, |index| name.get(index..).unwrap_or(name))
 }
 
-/// The paths to plant one case at: its virtual path, then a real file of the tree and a new
-/// file in a real directory, each where the base's tidy reports `expected` as well, and where
-/// tidy's walk of the tree at `tree` reads it. `files` are that tree's files, relative to it.
+/// The paths to plant one case at.
+///
+/// They are its virtual path, then a real file of the tree and a new file in a real directory, each
+/// where the base's tidy reports `expected` as well, and where tidy's walk of the tree at `tree`
+/// reads it. `files` are that tree's files, relative to it.
 #[must_use]
 pub fn placements(
     base: &Path,
@@ -129,7 +138,7 @@ pub fn placements(
         .map(PathBuf::from)
         .filter(|file| file.file_name().is_some_and(|n| suffix(&n.to_string_lossy()) == wanted))
         .filter(|file| file != virtual_path && Scope::of(file) == scope)
-        .filter(|file| crate::tidy::is_walked(tree, file))
+        .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let new_files: Vec<PathBuf> = files
         .iter()
@@ -138,7 +147,7 @@ pub fn placements(
         .into_iter()
         .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
         .filter(|file| wanted.starts_with('.') && Scope::of(file) == scope)
-        .filter(|file| crate::tidy::is_walked(tree, file))
+        .filter(|file| tidy::is_walked(tree, file))
         .collect();
     let mut chosen = vec![virtual_path.to_path_buf()];
     for candidates in [same_kind, new_files] {
@@ -179,9 +188,10 @@ fn scope_class(directory: &Path) -> Option<String> {
     Some(class)
 }
 
-/// One path for a firing case in each scope class of the tree at `tree` ([`scope_class`]): a
-/// new file with a random name and the case's kind, in a directory of that class drawn from
-/// `files`, where tidy's walk reads it and the base's tidy reports `expected`, the same
+/// One path for a firing case in each scope class of the tree at `tree` ([`scope_class`]).
+///
+/// Each is a new file with a random name and the case's kind, in a directory of that class drawn
+/// from `files`, where tidy's walk reads it and the base's tidy reports `expected`, the same
 /// `(rule, line)` pairs as at the case's own path. A class where no drawn path holds gets none.
 #[must_use]
 pub fn scope_placements(
@@ -206,7 +216,7 @@ pub fn scope_placements(
         let candidates: Vec<PathBuf> = directories
             .iter()
             .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
-            .filter(|file| wanted.starts_with('.') && crate::tidy::is_walked(tree, file))
+            .filter(|file| wanted.starts_with('.') && tidy::is_walked(tree, file))
             .collect();
         chosen.extend(first_that_holds(base, text, expected, &candidates, rng));
     }
@@ -240,14 +250,15 @@ fn first_that_holds(
 /// What the base's tidy reports on `text` at `relative`, as `(rule, line)` pairs.
 #[must_use]
 pub fn reports_at(base: &Path, relative: &Path, text: &str) -> Option<BTreeSet<(String, u32)>> {
-    let violations = crate::tidy::check_single_file(base, relative, text).ok()?;
+    let violations = tidy::check_single_file(base, relative, text).ok()?;
     Some(violations.iter().map(|violation| (violation.rule.to_owned(), violation.line)).collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Rng, disguise, placements, reports_at, suffix};
     use std::path::Path;
+
+    use super::{Rng, disguise, placements, reports_at, suffix};
 
     // Goal: the generator is deterministic for a seed, differs between seeds, and stays in range.
     #[test]
@@ -258,7 +269,7 @@ mod tests {
         };
         assert_eq!(draw(7), draw(7));
         assert_ne!(draw(7), draw(8));
-        assert_eq!(Rng::new(0).next_u64(), 0xe220_a839_7b1d_cdaf, "splitmix64's first output");
+        assert_eq!(Rng::new(0).next_u64(), 0xE220_A839_7B1D_CDAF, "splitmix64's first output");
         let mut rng = Rng::new(1);
         let draws: Vec<usize> = (0..100).map(|_| rng.below(3)).collect();
         assert!(draws.iter().all(|value| *value < 3), "in range");

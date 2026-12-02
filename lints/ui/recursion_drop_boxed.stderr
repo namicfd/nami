@@ -1,0 +1,16 @@
+error: `<Bell as std::ops::Drop>::drop` is recursive: <Bell as std::ops::Drop>::drop -> ring -> take::<{closure@$DIR/recursion_drop_boxed.rs:59:19: 59:26}> -> <Bell as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_boxed.rs:52:5
+   |
+LL |     fn drop(&mut self) {
+   |     ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: `ring` is recursive: ring -> take::<{closure@$DIR/recursion_drop_boxed.rs:59:19: 59:26}> -> <Bell as std::ops::Drop>::drop -> ring. Rewrite it as a bounded loop (ADR-0006)
+  --> $DIR/recursion_drop_boxed.rs:57:1
+   |
+LL | fn ring() -> u32 {
+   | ^^^^^^^^^^^^^^^^
+
+error: aborting due to 2 previous errors
+

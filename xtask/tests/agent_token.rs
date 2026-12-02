@@ -3,9 +3,13 @@
 //! in CI and for the CI apps, never acts as the agents' app in CI, and never signs with another
 //! app's key.
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::atomic;
+use std::sync::atomic::AtomicU32;
+use std::{env, fs, io, process};
 
 fn run(command: &mut Command) -> String {
     let output = command.output().expect("command starts");
@@ -53,10 +57,10 @@ esac
 /// A new temporary directory, unique per call: `cargo test` runs the tests as threads of one
 /// process.
 fn scratch(name: &str) -> PathBuf {
-    static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let directory = std::env::temp_dir().join(format!("nami-{name}-{}-{call}", std::process::id()));
-    std::fs::create_dir_all(&directory).expect("temporary directory is writable");
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+    let call = CALLS.fetch_add(1, atomic::Ordering::Relaxed);
+    let directory = env::temp_dir().join(format!("nami-{name}-{}-{call}", process::id()));
+    fs::create_dir_all(&directory).expect("temporary directory is writable");
     directory
 }
 
@@ -92,11 +96,11 @@ fn run_script_with_input(
     let _command = command
         .args(arguments)
         .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("PATH", env::var_os("PATH").unwrap_or_default())
         .env("HOME", &home)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     for (name, value) in environment {
         let _set = command.env(name, value);
     }
@@ -104,35 +108,35 @@ fn run_script_with_input(
     let mut stdin = child.stdin.take().expect("stdin is piped");
     // A script that refuses may exit before it reads its input; the pipe then has no reader.
     // That is a valid outcome, and the callers assert on the status and the output.
-    match std::io::Write::write_all(&mut stdin, input.as_bytes()) {
+    match io::Write::write_all(&mut stdin, input.as_bytes()) {
         Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => {}
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
         Err(error) => panic!("the input is written: {error}"),
     }
     drop(stdin);
     let output = child.wait_with_output().expect("the script ends");
-    std::fs::remove_dir_all(&home).expect("temporary home is removable");
+    fs::remove_dir_all(&home).expect("temporary home is removable");
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).expect("output is UTF-8");
     (output.status.success(), text(output.stdout), text(output.stderr))
 }
 
 /// Installs the fake curl in `directory/bin`, and returns a `PATH` that finds it first. The
 /// fake records into `directory`, which `NAMI_FAKE_DIR` must name.
-fn fake_github(directory: &Path) -> std::ffi::OsString {
+fn fake_github(directory: &Path) -> OsString {
     let fakes = directory.join("bin");
-    std::fs::create_dir_all(&fakes).expect("fake directory is writable");
-    std::fs::write(fakes.join("curl"), FAKE_CURL).expect("the fake curl is written");
-    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    std::fs::set_permissions(fakes.join("curl"), executable).expect("the fake is executable");
+    fs::create_dir_all(&fakes).expect("fake directory is writable");
+    fs::write(fakes.join("curl"), FAKE_CURL).expect("the fake curl is written");
+    let executable = PermissionsExt::from_mode(0o755);
+    fs::set_permissions(fakes.join("curl"), executable).expect("the fake is executable");
     let mut path = fakes.into_os_string();
     path.push(":");
-    path.push(std::env::var_os("PATH").unwrap_or_default());
+    path.push(env::var_os("PATH").unwrap_or_default());
     path
 }
 
 /// The requests that the fake curl recorded in `directory`, one per line, or none.
 fn recorded_requests(directory: &Path) -> String {
-    std::fs::read_to_string(directory.join("requests")).unwrap_or_default()
+    fs::read_to_string(directory.join("requests")).unwrap_or_default()
 }
 
 // Goal: `agent-token.sh jwt` prints a JWT whose header and payload are what GitHub expects
@@ -148,7 +152,7 @@ fn jwt_is_well_formed_and_verifies() {
     let (ok, jwt, error) = run_script(&["jwt"], &environment);
     assert!(ok, "the agents' app signs outside CI: {error}");
     let lines = verified(&directory, &jwt);
-    std::fs::remove_dir_all(&directory).expect("temporary directory is removable");
+    fs::remove_dir_all(&directory).expect("temporary directory is removable");
 
     assert_eq!(lines[0], r#"{"alg":"RS256","typ":"JWT"}"#);
     assert_eq!(lines[2], "Verified OK", "the signature must verify against the key");
@@ -246,7 +250,7 @@ fn the_agents_app_never_acts_in_ci() {
         for app in [None, Some("agent")] {
             for command in ["token", "env", "git-credential", "jwt", "request"] {
                 let mut environment = vec![repository, (marker, OsStr::new("true"))];
-                environment.extend(app.map(|app| ("NAMI_AGENT_APP", OsStr::new(app))));
+                environment.extend(app.map(|name| ("NAMI_AGENT_APP", OsStr::new(name))));
                 let (ok, body, error) = run_script(&[command], &environment);
                 assert!(!ok && body.is_empty(), "{marker}, {app:?}, {command}: {body}");
                 assert!(error.contains("the agents' app never acts in CI"), "{error}");
@@ -272,7 +276,7 @@ fn a_ci_app_must_narrow_the_token(app: CiApp) {
     for marker in [None, Some("CI"), Some("GITHUB_ACTIONS")] {
         let mut base = ci_app(app);
         base.push(repository);
-        base.extend(marker.map(|marker| (marker, OsStr::new("true"))));
+        base.extend(marker.map(|variable| (variable, OsStr::new("true"))));
         for (permissions, expected) in [
             (None, "must narrow the token"),
             (Some(""), "must narrow the token"),
@@ -306,7 +310,7 @@ fn jwt_is_refused_in_ci_and_for_the_ci_apps() {
     for app in CI_APPS {
         for marker in [None, Some("CI"), Some("GITHUB_ACTIONS")] {
             let mut environment = ci_app(app);
-            environment.extend(marker.map(|marker| (marker, OsStr::new("true"))));
+            environment.extend(marker.map(|variable| (variable, OsStr::new("true"))));
             let (ok, body, error) = run_script(&["jwt"], &environment);
             assert!(!ok && body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
             assert!(error.contains("'jwt' is refused in CI and for the CI apps"), "{error}");
@@ -353,8 +357,8 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
     let (ok, token, error) = run_script(&["token"], &environment);
     assert!(ok && error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
     assert_eq!(token, "ghs_fake\n", "{app:?}");
-    let bearers = std::fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
-    let bearers: Vec<&str> = bearers.lines().collect();
+    let recorded = fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
+    let bearers: Vec<&str> = recorded.lines().collect();
     let [first, second] = bearers.as_slice() else {
         panic!("{app:?}: one JWT for each call: {bearers:?}")
     };
@@ -363,12 +367,12 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
     let [_, payload, verdict] = lines.as_slice() else { panic!("{app:?}: {lines:?}") };
     assert!(payload.ends_with(r#""iss":"Iv-this"}"#), "{app:?}: its client ID: {payload}");
     assert_eq!(verdict, "Verified OK", "{app:?}: signed with its own key");
-    let requests = std::fs::read_to_string(directory.join("requests")).expect("requests");
+    let requests = fs::read_to_string(directory.join("requests")).expect("requests");
     let expected = "https://api.github.com/repos/owner/name/installation \n\
                     https://api.github.com/app/installations/7/access_tokens \
                     {\"repositories\":[\"name\"],\"permissions\":{\"issues\":\"write\"}}\n";
     assert_eq!(requests, expected, "{app:?}");
-    std::fs::remove_dir_all(&directory).expect("temporary directory is removable");
+    fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
 
 // Goal: each CI app refuses `env` and `git-credential`, and fails without its own key or
@@ -420,7 +424,7 @@ fn a_ci_app_never_falls_back(app: CiApp, other: CiApp) {
         assert!(!ok && body.is_empty(), "{app:?}, {expected}: refused: {body}");
         assert!(error.contains(expected), "{app:?}, {expected}: {error}");
     }
-    std::fs::remove_dir_all(&directory).expect("temporary directory is removable");
+    fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
 
 /// What git sends a credential helper before it talks to GitHub over HTTPS.
@@ -470,7 +474,7 @@ fn git_credential_and_env_never_skip_a_refusal() {
     let (exported, exports, failure) = run_script(&["env"], &environment);
     assert!(exported && exports.starts_with("export GH_TOKEN='ghs_fake'\n"), "{failure}");
     assert_eq!(recorded_requests(&directory).matches("access_tokens").count(), 2, "two mints");
-    std::fs::remove_dir_all(&directory).expect("temporary directory is removable");
+    fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
 
 /// Asserts that `git-credential get` and `env`, with `common` and `setup` in the environment
