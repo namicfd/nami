@@ -255,18 +255,8 @@ fn file_failure(
     run: u64,
 ) -> Result<String, String> {
     let details = forge.run(run)?;
-    if details.id != run {
-        return Err(format!("GitHub answered with run {} when asked for run {run}", details.id));
-    }
-    if !failure::QUEUE_WORKFLOWS.contains(&details.path.as_str()) {
-        return Ok(format!(
-            "run {run} is a run of `{}`, not of {}; nothing to file\n",
-            details.path,
-            failure::QUEUE_WORKFLOWS.join(" or ")
-        ));
-    }
-    if details.event != "merge_group" || details.conclusion.as_deref() != Some("failure") {
-        return Ok(format!("run {run} is not a failed merge-queue run; nothing to file\n"));
+    if let Some(reason) = not_a_queue_failure(&details, run)? {
+        return Ok(reason);
     }
     let entry = failure::queue_entry(&details.head_branch).ok_or_else(|| {
         format!("run {run} ran on `{}`, which is not a merge-queue branch", details.head_branch)
@@ -314,6 +304,34 @@ fn file_failure(
     let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
     let number = issue::file_number(&draft, &options, &open, filer, trust)?;
     Ok(format!("filed #{number}: {title}\n"))
+}
+
+/// Why run `details`, read as run `run`, is not a failed merge-queue run of one of the
+/// [`failure::QUEUE_WORKFLOWS`], or `None` if it is one.
+///
+/// # Errors
+///
+/// When GitHub answered with another run than `run`.
+fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String> {
+    if details.id != run {
+        return Err(format!("GitHub answered with run {} when asked for run {run}", details.id));
+    }
+    if !failure::QUEUE_WORKFLOWS.contains(&details.path.as_str()) {
+        return Ok(Some(format!(
+            "run {run} is a run of `{}`, not of {}; nothing to file\n",
+            details.path,
+            failure::QUEUE_WORKFLOWS.join(" or ")
+        )));
+    }
+    // Only a run that concludes `failure` is filed. A cancelled run concludes `cancelled`,
+    // even when an `if: always()` job in it, such as `ci`'s `gate` or `guardrails`' `ratchet`,
+    // failed. A job that hits its `timeout-minutes` concludes `cancelled` too, and so does its
+    // run (`.github/workflows/mutants.yml` says the same), so a job's conclusion cannot tell a
+    // timeout from a cancellation, and neither run is filed here.
+    if details.event != "merge_group" || details.conclusion.as_deref() != Some("failure") {
+        return Ok(Some(format!("run {run} is not a failed merge-queue run; nothing to file\n")));
+    }
+    Ok(None)
 }
 
 /// What [`requeue_once`] did, if it re-queued the PR or found it re-queued. An error leaves
@@ -1287,6 +1305,22 @@ mod tests {
         let error = run(&fake, &["failed", "--run", "900"]).expect_err("another run");
         assert_eq!(error, "GitHub answered with run 801 when asked for run 800, which #6 records");
         assert!(fake.filed.borrow().is_empty(), "{error}");
+    }
+
+    // Goal: a merge-queue run that concludes `cancelled` files nothing, although its jobs, as
+    // in [`JOBS`], include a failed `gate` and a cancelled job: GitHub gives a cancelled run,
+    // or one whose job timed out, the conclusion `cancelled`, and only `failure` is filed. The
+    // same run concluding `failure` is filed.
+    #[test]
+    fn a_cancelled_merge_queue_run_files_nothing() {
+        let cancelled = Fake { run: RUN.replace("\"failure\"", "\"cancelled\""), ..dropped() };
+        let reason = run(&cancelled, &["failed", "--run", "900"]).unwrap();
+        assert_eq!(reason, "run 900 is not a failed merge-queue run; nothing to file\n");
+        assert!(cancelled.filed.borrow().is_empty(), "a cancelled run files no issue");
+        assert_eq!(cancelled.issue_reads.get(), 0, "the open issues are not read");
+        let failed = dropped();
+        let filed = run(&failed, &["failed", "--run", "900"]).unwrap();
+        assert_eq!(filed, "filed #70: PR #51 failed in the merge queue (run 900)\n");
     }
 
     // Goal: a re-run finds the bot's open issue by its title and files nothing; runs that are

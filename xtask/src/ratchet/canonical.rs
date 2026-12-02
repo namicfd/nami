@@ -98,16 +98,24 @@ fn to_line_number(",
 /// The lint library, which the new lint's edits change.
 const LIB: &str = "lints/src/lib.rs";
 
-/// The registration of the base's last lint pass, after which the new one goes.
-const LAST_PASS: &str =
-    "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));\n";
+/// The base's first lint registration, before which the new lint's two statements go, since
+/// `nami_empty_match` sorts first by name (tidy's `lint-library-order`).
+const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
-/// A new lint, `nami_empty_match`, at `Deny`: its module, its declaration and pass, the lint
-/// appended to the registration, the pass registered and implemented, and a UI case with the
-/// output it expects.
+/// A new lint, `nami_empty_match`, at `Deny`, with a UI case and the output it expects.
+///
+/// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
+/// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
+/// before the base's first, and its own `register_lints(&[NAMI_EMPTY_MATCH]);` and its pass's
+/// registration between two of the base's statements.
 pub const LINT: Diff = Diff {
     name: "lint",
     edits: &[
+        Edit {
+            path: LIB,
+            from: "//! - `nami_float_reduction`",
+            to: "//! - `nami_empty_match`: no `match` without arms.\n//! - `nami_float_reduction`",
+        },
         Edit {
             path: LIB,
             from: "mod float_reduction;\n",
@@ -115,9 +123,8 @@ pub const LINT: Diff = Diff {
         },
         Edit {
             path: LIB,
-            from: "dylint_linting::declare_lint_pass!(NamiFloatReduction => \
-                   [NAMI_FLOAT_REDUCTION]);\n",
-            to: "dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
+            from: "dylint_linting::dylint_library!();\n",
+            to: "dylint_linting::dylint_library!();
 
 dylint_linting::declare_lint! {
     /// Reports a `match` without arms.
@@ -127,32 +134,21 @@ dylint_linting::declare_lint! {
 }
 
 dylint_linting::declare_lint_pass!(NamiEmptyMatch => [NAMI_EMPTY_MATCH]);
-",
-        },
-        Edit {
-            path: LIB,
-            from: "NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);\n",
-            to: "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EMPTY_MATCH]);\n",
-        },
-        Edit {
-            path: LIB,
-            from: LAST_PASS,
-            to:
-                "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
-",
-        },
-        Edit {
-            path: LIB,
-            from: "\n// Goal: each lint fires exactly",
-            to: "
+
 impl<'tcx> LateLintPass<'tcx> for NamiEmptyMatch {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         empty_match::check_expr(cx, NAMI_EMPTY_MATCH, expression);
     }
 }
-
-// Goal: each lint fires exactly",
+",
+        },
+        Edit {
+            path: LIB,
+            from: FIRST_REGISTRATION,
+            to: "    lint_store.register_lints(&[NAMI_EMPTY_MATCH]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
+    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
+",
         },
     ],
     files: &[
@@ -276,9 +272,9 @@ mod tests {
 
     // Goal: both canonical diffs stay additive and fully covered as the ratchet changes. On the
     // frozen copies, the classifier calls each additive with no edit, and with a mutant in each
-    // new function's body, no hunk of a changed source is left without one: the dispatch calls,
-    // the declarations and the appended registration are exempt. A diff that broke either fails
-    // here in CI, not only in the ignored end-to-end runs.
+    // new function's body, no hunk of a changed source is left without one: the dispatch calls
+    // and the declarations are exempt. A diff that broke either fails here in CI, not only in
+    // the ignored end-to-end runs.
     #[test]
     fn the_canonical_diffs_are_additive_and_covered() {
         for diff in DIFFS {

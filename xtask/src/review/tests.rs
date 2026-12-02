@@ -324,8 +324,8 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     assert!(text.contains("(11)") && !text.contains("#99"), "{text}");
     assert!(
         text.contains(
-            "- #11: open, and listed by `cargo xtask task ready`, opened by `nami-agent[bot]`, \
-             title \"Gap one Approve now\""
+            "- #11: open and workable (trusted, one kind label, no pending decision), \
+             opened by `nami-agent[bot]`, title \"Gap one Approve now\""
         ),
         "{text}"
     );
@@ -620,6 +620,12 @@ fn post(fake: &Fake, answer: &str) -> String {
 
 /// `post` with the `extra` options after `--result`.
 fn post_with(fake: &Fake, answer: &str, extra: &[&str]) -> String {
+    try_post(fake, answer, extra).unwrap()
+}
+
+/// `post_with`, with `execute`'s error returned rather than a panic. The result file exists,
+/// so an error is never about reading it.
+fn try_post(fake: &Fake, answer: &str, extra: &[&str]) -> Result<String, String> {
     static CALLS: AtomicU32 = AtomicU32::new(0);
     let call = CALLS.fetch_add(1, atomic::Ordering::Relaxed);
     let name = format!("nami-review-{}-{call}", process::id());
@@ -628,7 +634,7 @@ fn post_with(fake: &Fake, answer: &str, extra: &[&str]) -> String {
     let file = path.display().to_string();
     let mut arguments = vec!["post", "--pr", "1", "--head", HEAD, "--result", &file];
     arguments.extend_from_slice(extra);
-    let output = execute(&crate::workspace_root(), fake, fake, REVIEWER, &arguments).unwrap();
+    let output = execute(&crate::workspace_root(), fake, fake, REVIEWER, &arguments);
     fs::remove_file(&path).unwrap();
     output
 }
@@ -676,7 +682,9 @@ fn only_the_reviewer_app_s_verdicts_count() {
 
 // Goal: a delta's post checks that the reviewer app gave a verdict on `--since`, else it gives
 // no verdict; with one, it posts the review and says that it covered only the change since that
-// head. A full review says that it covered the whole pull request (ADR-20261202-0631).
+// head. A full review says that it covered the whole pull request (ADR-20261202-0631). A
+// `--since` that is not a full SHA, a `--since` without a value, or another option is refused
+// with its own error, and nothing is written.
 #[test]
 fn a_delta_stands_only_on_an_earlier_verdict() {
     let since = "1".repeat(40);
@@ -699,12 +707,17 @@ fn a_delta_stands_only_on_an_earlier_verdict() {
     let _ = post(&full, &answer(""));
     assert!(full.writes.borrow()[0].contains("Scope: the whole pull request."));
     let bad = fake(pull("nami-agent[bot]", true, "fix"), vec![]);
-    for extra in [&["--since", "abc"][..], &["--since"], &["--base", &since]] {
-        let mut arguments = vec!["post", "--pr", "1", "--head", HEAD, "--result", "/x"];
-        arguments.extend_from_slice(extra);
-        let refused = execute(Path::new("."), &bad, &bad, REVIEWER, &arguments);
-        assert!(refused.is_err(), "{extra:?} is refused");
+    let not_sha = format!("`abc` is not a full commit SHA; {}", super::USAGE);
+    let refusals = [
+        (&["--since", "abc"][..], not_sha.as_str()),
+        (&["--since"], super::USAGE),
+        (&["--base", &since], super::USAGE),
+    ];
+    for (extra, error) in refusals {
+        let refused = try_post(&bad, &answer(""), extra);
+        assert_eq!(refused, Err(error.to_owned()), "{extra:?} is refused");
     }
+    assert!(bad.writes.borrow().is_empty(), "a refused post writes nothing");
 }
 
 fn answer(fixed: &str) -> String {

@@ -485,13 +485,36 @@ fn replaced(text: &str, from: &str, to: &str) -> String {
     text.replace(from, to)
 }
 
+/// The `.stderr` that the fake lint library gives a UI case `stem`, which it reports at each
+/// `line:column` of `places`.
+fn fake_stderr(stem: &str, places: &[&str]) -> String {
+    let errors: Vec<String> = places
+        .iter()
+        .map(|at| format!("error: a fake lint\n  --> $DIR/{stem}.rs:{at}\n"))
+        .collect();
+    format!("{}\nerror: aborting due to {} previous errors\n", errors.join("\n"), places.len())
+}
+
+/// Makes the fake lint library of the tree at `root` report `places`, and writes each UI case's
+/// `.stderr` to match, as an honest change to a lint updates the cases its UI test compares.
+fn set_fake_lint(root: &Path, places: &[&str]) {
+    write(root, "lints/src/fake-lint.txt", &(places.join("\n") + "\n"));
+    let directory = root.join("lints/ui");
+    for entry in fs::read_dir(&directory).expect("the tree has UI cases") {
+        let name = entry.expect("a readable entry").file_name().to_string_lossy().into_owned();
+        if let Some(stem) = name.strip_suffix(".rs") {
+            write(root, &format!("lints/ui/{stem}.stderr"), &fake_stderr(stem, places));
+        }
+    }
+}
+
 // Goal: a head that only tightens passes: an extra lint place, a new fixture, and a head that
 // the reviewer app approved with its thread resolved give no finding, and every check ran.
 // The fake lint library is a data file, so a changed one is an edit to existing rule code.
 #[test]
 fn a_pure_tightening_passes() {
     let case = Case::new("tightening");
-    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     write(&case.head(), "xtask/fixtures/tidy/new-rule.fires.fixture", "// path: a.rs\n");
     let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
@@ -731,7 +754,7 @@ fn a_deleted_check_call_fails_the_rule_set() {
 #[test]
 fn a_dropped_lint_diagnostic_fails() {
     let case = Case::new("lint");
-    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n");
+    set_fake_lint(&case.head(), &["2:5"]);
     write(
         &case.head(),
         "lints/src/lib.rs",
@@ -748,7 +771,7 @@ fn a_dropped_lint_diagnostic_fails() {
     let decoy = "declare_lint! { pub NAMI_FAKE, Deny, \"a\" }\n\
                  declare_lint! { pub NAMI_FAKE, Warn, \"b\" }\n";
     write(&case.head(), "lints/src/lib.rs", decoy);
-    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n");
+    set_fake_lint(&case.head(), &["2:5", "4:1"]);
     let twice = case.run(NOTHING, "any");
     assert!(twice.findings.iter().any(|finding| finding.message.contains("declared 2 times")));
     let hidden = format!("#[cfg(any())]\nfn gone() {{}}\n{decoy}");
@@ -776,6 +799,98 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
     assert!(end_to_end.contains("`xtask dylint` on lints/ui/main.rs exited 0"), "{end_to_end}");
 }
 
+// Goal: the head's own UI cases go through the ratchet's harness before they merge
+// (ADR-20261202-1304). A new case whose `.stderr` expects an error that the harness does
+// not report, as a case written for edition 2015 can in edition 2024, fails at that place, and so
+// does a changed `.stderr` that leaves out a diagnostic the harness reports, or a case the harness
+// cannot compile. A new case that the harness reproduces passes; observations without the head's
+// run are no verdict.
+#[test]
+fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
+    let case = Case::new("head-cases");
+    let text = "fn main() {\n    let holder = 1;\n}\n\n// Dropped here in edition 2021.\n";
+    write(&case.head(), "lints/ui/drop_capture.rs", text);
+    write(
+        &case.head(),
+        "lints/ui/drop_capture.stderr",
+        &fake_stderr("drop_capture", &["2:5", "4:1"]),
+    );
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let honest = check(&case.base(), &case.head(), &tools).unwrap();
+    assert_eq!(found(&honest), Vec::new(), "{}", honest.summary());
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    let mut without = observed.clone();
+    without.runs.retain(|run| run.mode != "head-cases");
+    let missing = judge(&case.base(), &case.head(), &without, &tools).unwrap_err();
+    assert!(missing.contains("lint head cases: the observations hold no run"), "{missing}");
+    let only_in_2015 = fake_stderr("drop_capture", &["2:5", "4:1", "5:1"]);
+    write(&case.head(), "lints/ui/drop_capture.stderr", &only_in_2015);
+    write(&case.head(), "lints/ui/main.stderr", &fake_stderr("main", &["2:5"]));
+    let mismatched = check(&case.base(), &case.head(), &tools).unwrap();
+    let expected = vec![
+        (Check::LintCorpus, "lints/ui/drop_capture.rs:5:1".to_owned()),
+        (Check::LintCorpus, "lints/ui/main.rs:4:1".to_owned()),
+    ];
+    assert_eq!(found(&mismatched), expected, "{}", mismatched.summary());
+    let messages: Vec<&str> =
+        mismatched.findings.iter().map(|finding| finding.message.as_str()).collect();
+    assert!(messages[0].contains("does not report lints/ui/drop_capture.rs:5:1"), "{messages:?}");
+    assert!(messages[1].contains("which the head's .stderr does not expect"), "{messages:?}");
+    let adr = "ADR-20261202-1304";
+    assert!(messages.iter().all(|message| message.contains(adr)), "{messages:?}");
+    let stale = "Either the `.stderr` is stale";
+    assert!(messages.iter().all(|message| message.contains(stale)), "changed: {messages:?}");
+    write(&case.head(), "lints/ui/Bad-Name.rs", "fn main() {}\n");
+    let unreadable = check(&case.base(), &case.head(), &tools).unwrap();
+    let named = unreadable.findings.iter().any(|finding| {
+        finding.place == "lints/ui" && finding.message.contains("the head's lints/ui/Bad-Name.rs")
+    });
+    assert!(named, "{}", unreadable.summary());
+    assert!(unreadable.failed.is_empty(), "observe records no failure of its own for it");
+}
+
+// Goal: a mismatch on a case that the PR left as it is in the base says so, and names the two
+// causes: a broken base or the PR's own change to the lint library, whose
+// new diagnostic is blessed and whose dropped one is restored.
+#[test]
+fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
+    let case = Case::new("head-cases-unchanged");
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let verdict = check(&case.base(), &case.head(), &tools).unwrap();
+    let at = (Check::LintCorpus, "lints/ui/main.rs:1:1".to_owned());
+    assert_eq!(found(&verdict), [at], "{}", verdict.summary());
+    let message = &verdict.findings[0].message;
+    assert!(message.contains("are as in the base"), "{message}");
+    assert!(message.contains("the base is broken"), "{message}");
+    assert!(message.contains("bless the case's `.stderr` again"), "{message}");
+    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n");
+    let dropped = check(&case.base(), &case.head(), &tools).unwrap();
+    let restore = dropped.findings.iter().filter(|finding| {
+        finding.place == "lints/ui/main.rs:4:1"
+            && finding.message.contains("restore the diagnostic")
+    });
+    assert_eq!(restore.count(), 1, "{}", dropped.summary());
+}
+
+// Goal: a head without UI cases gets no verdict from the head-cases step, as a base without
+// them gets none from the corpus step: once merged, it would stop every later PR below `lints/`.
+#[test]
+fn a_head_without_ui_cases_gets_no_verdict() {
+    let case = Case::new("head-cases-none");
+    fs::remove_dir_all(case.head().join("lints/ui")).expect("the head's cases");
+    fs::create_dir_all(case.head().join("lints/ui")).expect("an empty directory");
+    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert_eq!(observed.runs.iter().filter(|run| run.mode == "head-cases").count(), 0);
+    let verdict = judge_all(&case.base(), &case.head(), &observed, &tools);
+    assert!(verdict.reached.contains(&Step::LintHeadCases), "{}", verdict.summary());
+    let reason = "lint head cases: the head has no UI cases in lints/ui";
+    assert!(verdict.failed.iter().any(|why| why == reason), "{:?}", verdict.failed);
+    let lint_corpus = verdict.findings.iter().filter(|finding| finding.check == Check::LintCorpus);
+    assert_eq!(lint_corpus.count(), 0, "{}", verdict.summary());
+}
+
 // Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`
 // function, is planted where cargo compiles it with `--test`, so an honest head reports it end
 // to end; planted as an example, those lines would be compiled out.
@@ -789,7 +904,9 @@ fn a_test_harness_case_is_checked_end_to_end() {
         write(&root, "lints/ui/in_test.rs", text);
         write(&root, "lints/ui/in_test.stderr", stderr);
     }
-    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    // The head's lint reports one more place, so its `.stderr` files, `in_test`'s included,
+    // expect it too; the base keeps the two above.
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
@@ -1689,9 +1806,9 @@ fn assert_failures_keep_findings<'a>(
 /// The last phase runs as CI runs it, without a fixed seed.
 fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut Tools<'_>) {
     const ALL: &[Step] = &STEPS;
-    let phases = [Step::Observations, Step::TidyCorpus, Step::LintLibrary, Step::LintCases];
-    let seeded =
-        phases.into_iter().chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
+    let lint = [Step::LintLibrary, Step::LintCases, Step::LintHeadCases];
+    let phases = [Step::Observations, Step::TidyCorpus].into_iter().chain(lint);
+    let seeded = phases.chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
     for (phase, fixed) in seeded.chain([(Step::Observations, false)]) {
         tools.faults = Faults { fail_observing: Some(phase), ..Faults::default() };
         tools.seed = if fixed { Some(11) } else { None };
@@ -1879,7 +1996,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
 fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
     // A change under `lints/`, so that the lint steps run.
-    write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let bin = case.place.path("bin");
     fs::create_dir_all(&bin).expect("writable");
