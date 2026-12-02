@@ -495,8 +495,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   included, and reports every identifier `miri` inside an attribute or a macro invocation,
   except the predicate of `#[cfg_attr(miri, ignore = "reason")]` with exactly that one
   attribute and a non-empty reason, directly on a test. Reading tokens means a macro
-  invocation, nested `cfg_attr` or unusual delimiter hides nothing. No label lifts these findings. The allowed attribute, when
-  the PR adds it to a test, is an added ignore and needs the label.
+  invocation, nested `cfg_attr` or unusual delimiter hides nothing. No label lifts these
+  findings. The allowed attribute, when the PR adds it to a test, is an added ignore and needs
+  the label.
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.

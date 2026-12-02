@@ -50,8 +50,8 @@ gaps.
 2. **Every other mention of `miri` is forbidden.** The identifier `miri` anywhere else in a Rust
    source file, inside any attribute or macro invocation (a `cfg`, a `cfg_attr`, a `cfg!`), in
    test code or not, whether the PR added it or not, is a finding that no label lifts. The
-   check reads tokens, so a macro it cannot parse does not hide it. If any code ever needs another form, that is a
-   change to this rule, through the code owner.
+   check reads tokens, so a macro it cannot parse does not hide it. If any code ever needs
+   another form, that is a change to this rule, through the code owner.
 3. **The `cfg_attr` form counts as the bare form for every other predicate.** An `ignore` or
    `should_panic` inside `#[cfg_attr(<predicate>, ...)]`, also nested or next to other
    attributes, is an `#[ignore]` or `#[should_panic]` for ADR-0033, point 7, and adding one
