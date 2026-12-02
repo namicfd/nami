@@ -65,9 +65,10 @@ solver as written.
   given its planted file, that no copy is left, and that the scratch tree is unchanged.
 - `ratchet::corpus::tests::a_tree_that_cannot_be_restored_is_a_failure` checks point 4: a
   head's tidy that writes into a directory its planting created makes that planting a failure
-  of the phase, with its runs kept, and the next planting still runs.
+  of the phase, with its runs kept, that the next planting still runs, and that no copy is left.
 - `ratchet::corpus::tests::a_planting_that_cannot_be_planted_fails_alone` checks that a
-  planting that cannot be planted is a failure at its own index.
+  planting that cannot be planted is a failure at its own index, with a reason that names its
+  fixture, and that no copy is left.
 - The ban on `std::thread::spawn` (ADR-0033, point 5) is unchanged.
 - Review: no check limits where scoped threads are started. A tidy rule that confined
   `spawn_scoped` and `thread::scope` to this file and to the solver would be the next rung.

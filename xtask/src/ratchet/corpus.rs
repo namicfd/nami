@@ -251,7 +251,7 @@ enum Outcome {
     /// Why the case could not be planted.
     NotPlanted(String),
     /// The runs, and why the tree could not be put back or removed afterwards: a failure of
-    /// the phase, as it was when every planting shared one tree.
+    /// the phase, whose runs are kept.
     NotRestored(Vec<Run>, String),
 }
 
@@ -274,7 +274,7 @@ fn run_plantings(
             .filter_map(|_| {
                 let thread = std::thread::Builder::new()
                     .spawn_scoped(scope, move || work_through(corpus, plantings, work, counter));
-                // Deliberately not recorded (ADR-20261202-0854, point 5): the calling thread
+                // Deliberately not recorded (ADR-20261202-0854, point 6): the calling thread
                 // always runs, and the threads that started take this one's plantings, with
                 // the same outcomes.
                 thread.ok()
@@ -320,10 +320,30 @@ fn work_through(
     done
 }
 
-/// Copies the pristine tree to `tree`, plants `planting` in it, runs the head's `tidy --file`
-/// on it, and for a firing fixture `tidy --root` on the tree, then takes the planting out again
-/// and removes `tree`.
+/// Runs `planting` in its own copy at `tree` ([`plant_and_run`]), then removes `tree` whatever
+/// the outcome. A copy that cannot be removed makes the outcome a failure, with its runs kept.
 fn run_planting(corpus: &Corpus<'_>, planting: &Planting, tree: &Path) -> Outcome {
+    let outcome = plant_and_run(corpus, planting, tree);
+    // A copy that was never made is not there to remove.
+    let removal = fs::remove_dir_all(tree)
+        .err()
+        .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+        .map(|error| format!("cannot remove the scratch copy: {error}"));
+    assert!(removal.is_some() || !tree.exists(), "a copy that was removed is gone");
+    let Some(left) = removal else {
+        return outcome;
+    };
+    match outcome {
+        Outcome::Ran(runs) => Outcome::NotRestored(runs, left),
+        Outcome::NotRestored(runs, why) => Outcome::NotRestored(runs, format!("{why}; {left}")),
+        Outcome::NotPlanted(why) => Outcome::NotPlanted(format!("{why}; {left}")),
+    }
+}
+
+/// Copies the pristine tree to `tree`, plants `planting` in it, runs the head's `tidy --file`
+/// on it, and for a firing fixture `tidy --root` on the tree, then takes the planting out
+/// again. `tree` is left for the caller to remove.
+fn plant_and_run(corpus: &Corpus<'_>, planting: &Planting, tree: &Path) -> Outcome {
     let fixture = corpus.fixtures.get(planting.fixture).expect("a planting names a fixture");
     let prepared = Scratch::copy_of(corpus.pristine, tree)
         .and_then(|copy| copy.plant(&planting.placement, &planting.text).map(|done| (copy, done)));
@@ -340,13 +360,11 @@ fn run_planting(corpus: &Corpus<'_>, planting: &Planting, tree: &Path) -> Outcom
         let root = copy.root().to_path_buf();
         runs.push(run_tidy(corpus.head_xtask, &root, fixture, at, "--root", &root));
     }
-    if let Err(error) = planted.remove() {
-        return Outcome::NotRestored(runs, format!("cannot restore the scratch tree: {error}"));
-    }
-    match fs::remove_dir_all(tree) {
+    assert_eq!(runs.len(), if fixture.fires { 2 } else { 1 }, "a firing fixture runs twice");
+    match planted.remove() {
         Ok(()) => Outcome::Ran(runs),
         Err(error) => {
-            Outcome::NotRestored(runs, format!("cannot remove the scratch copy: {error}"))
+            Outcome::NotRestored(runs, format!("cannot restore the scratch tree: {error}"))
         }
     }
 }
@@ -649,7 +667,7 @@ mod tests {
         Fixture {
             id: "a".to_owned(),
             fires,
-            file: format!("a.{fires}.fixture"),
+            file: (if fires { "a.fires.fixture" } else { "a.passes.fixture" }).to_owned(),
             virtual_path: "a.rs".into(),
             text: "fn a() {}\n".to_owned(),
         }
@@ -712,8 +730,8 @@ mod tests {
         assert_eq!(pristine.keys().collect::<Vec<_>>(), ["kept.rs"], "the pristine tree is kept");
     }
 
-    // Goal: a planting that cannot be planted is a failure at its own index, and the other
-    // plantings still run.
+    // Goal: a planting that cannot be planted is a failure at its own index, with a reason that
+    // names its fixture, and the other plantings still run. No copy is left.
     #[test]
     fn a_planting_that_cannot_be_planted_fails_alone() {
         let head = Scratch::new("ratchet-corpus-unplanted-head");
@@ -735,11 +753,17 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["ran", "not planted", "ran"]);
+        let Some(Outcome::NotPlanted(reason)) = outcomes.get(1) else {
+            panic!("the second planting is not planted: {outcomes:?}");
+        };
+        assert!(reason.starts_with("cannot plant a.passes.fixture"), "{reason}");
+        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        assert!(left.is_empty(), "every copy is removed: {left:?}");
     }
 
     // Goal: a planting whose tree cannot be put back, here because the head's tidy wrote into
     // a directory that planting created, is recorded with its runs and as a failure of the
-    // phase, as it was when every planting shared one tree; the next planting still runs.
+    // phase; the next planting still runs, and no copy is left.
     #[test]
     fn a_tree_that_cannot_be_restored_is_a_failure() {
         let head = Scratch::new("ratchet-corpus-unrestored-head");
@@ -758,6 +782,8 @@ mod tests {
         let failures: Vec<&str> = observed.failures_of(Step::TidyCorpus).collect();
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].starts_with("cannot restore the scratch tree"), "{failures:?}");
+        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        assert!(left.is_empty(), "every copy is removed: {left:?}");
     }
     // Goal: fixtures are read with their rule, outcome and virtual path; other files are
     // skipped, and a fixture whose path could leave the tree is an error.
