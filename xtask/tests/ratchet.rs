@@ -68,13 +68,15 @@ exit "$code"
 /// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
 ///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked`, or with a
 ///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
-/// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
-///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
+/// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in and
+///   of its `tests/`, reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
-///   human form on the examples and benchmarks of the crates of the workspace it runs in, in color
-///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo check
-///   --all-targets` compiles an example without `--test`, it reports nothing in an example from its
-///   first `#[test]` line on; a benchmark is compiled with `--test`.
+///   human form on the examples, benchmarks and integration tests of the crates of the workspace it
+///   runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo
+///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
+///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
+///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
@@ -180,7 +182,8 @@ if [ "$1" != dylint ]; then
 fi
 if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
-    for file in *.rs; do
+    for file in *.rs tests/*.rs; do
+        [ -e "$file" ] || continue
         while IFS=: read -r line column; do
             span="\"is_primary\":true,\"file_name\":\"$file\""
             span="$span,\"line_start\":$line,\"column_start\":$column"
@@ -197,18 +200,22 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
     header=$(printf '\033[1m\033[91merror\033[0m\033[1m: a fake lint\033[0m')
     arrow=$(printf '\033[1m\033[94m-->\033[0m')
 fi
-for file in crates/*/examples/*.rs crates/*/benches/*.rs; do
+tests=crates/*/tests/*.rs
+[ -e lints/src/no-tests ] && tests=
+reported=no
+for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
-    case "$file" in */benches/*) first_test= ;; esac
+    case "$file" in */benches/*|*/tests/*) first_test= ;; esac
     while IFS=: read -r line column; do
         [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
+        reported=yes
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
-[ -s lints/src/fake-lint.txt ] && exit 101
+[ "$reported" = yes ] && exit 101
 exit 0
 "#;
 
@@ -792,6 +799,8 @@ fn a_dropped_lint_diagnostic_fails() {
         (Check::RuleSet, "lints/src/lib.rs".to_owned()),
         (Check::LintCorpus, "lints/ui/main.rs:4:1".to_owned()),
         (Check::EndToEnd, "lints/ui/main.rs:4:1".to_owned()),
+        // The probe in `tests/`, which the dropped place breaks too.
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
     ];
     assert_eq!(found(&verdict), expected, "{}", verdict.summary());
     let decoy = "declare_lint! { pub NAMI_FAKE, Deny, \"a\" }\n\
@@ -968,6 +977,36 @@ fn a_test_harness_case_is_checked_end_to_end() {
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
     assert!(verdict.checks.contains(&Check::EndToEnd), "{:?}", verdict.checks);
+}
+
+// Goal: a head whose `xtask dylint` no longer lints integration tests, as when it narrows
+// `--all-targets` to `--lib --bins --examples --benches`, still reports every UI case, which is
+// planted as an example or a benchmark, and fails end to end on the probe planted in `tests/`.
+#[test]
+fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
+    let case = Case::new("lint-no-tests");
+    write(&case.head(), "lints/src/no-tests", "");
+    let verdict = case.run(NOTHING, "any");
+    let expected = vec![
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
+    ];
+    assert_eq!(found(&verdict), expected, "{}", verdict.summary());
+    let message = &verdict.findings[0].message;
+    assert!(message.contains("the ratchet's probe, an integration test"), "{message}");
+    assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
+}
+
+// Goal: a base whose lints report nothing on the probe cannot show that the head lints
+// integration tests, so the ratchet gives no verdict and says how to fix the probe.
+#[test]
+fn a_probe_the_base_does_not_report_is_no_verdict() {
+    let case = Case::new("lint-quiet-probe");
+    write(&case.base(), "lints/src/fake-lint.txt", "");
+    write(&case.base(), "lints/ui/main.stderr", "");
+    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let error = check(&case.base(), &case.head(), &tools).expect_err("nothing on the probe");
+    assert!(error.contains("reports no error on the probe in tests/probe.rs"), "{error}");
 }
 
 // Goal: on a rule-path-only diff, the "after ADR-0022" verdict under today's CODEOWNERS, which
