@@ -16,9 +16,10 @@ per task, and the graph already has about 50 tasks in three plans. A static pict
 graph does not scale. nami will also need data-visualisation tools later, and the maintainer
 expects to write those with gpui, Zed's GPU-rendered UI framework.
 
-ADR-0001 allows no such dependency: its tooling list is `syn`, `quote` and `proc-macro2`.
-`deny.toml` allows only MIT licences, five crates, crates.io as the only source, and one version
-of each crate. gpui brings over 600 crates, Apache-2.0 and other permissive licences, git
+ADR-0001 allows no such dependency: its tooling crates are `syn`, `quote`, `proc-macro2`, plus
+whatever the dylint library needs (ADR-0006). `deny.toml` allows the MIT licence, and Unicode-3.0
+for `unicode-ident` alone; five crates; crates.io as the only source; and one version of each
+crate. gpui brings over 600 crates, Apache-2.0 and other permissive licences, git
 sources and duplicate versions. Its crates.io release (0.2.2, October 2025) predates its
 headless renderer, so every project that renders gpui headlessly pins a Zed git revision.
 
@@ -48,17 +49,25 @@ drive headlessly would be built blind.
 
 ## Enforcement
 
+`taskui-scaffold`, the first task of the plan `tracking-view`, builds the checks below that are
+not in the tree yet: the `members` entry, the second `cargo deny` run, `apps/deny.toml`, its
+CODEOWNERS line and the CI jobs.
+
 - Point 1: `apps/*` is in the workspace's `members`, so `just check` and `just dylint` cover
   it; tidy's `runtime-dependency` already rejects any runtime dependency of a nami crate that
   is not `libm` or a crate under `crates/`.
 - Points 2 and 3: `just deny` runs `cargo deny --workspace --exclude <each app> check` with
   `deny.toml` and `cargo deny --manifest-path apps/<name>/Cargo.toml --config apps/deny.toml
-  check` for each app. Tidy's `dependency-override` keeps rejecting `[patch]`.
+  check` for each app. A new direct dependency of an app changes its `Cargo.toml`, which the code
+  owner reviews (CODEOWNERS: `**/Cargo.toml`); that review is the only gate for it. Cargo applies
+  `[patch]` only from the workspace root manifest, which tidy's `dependency-override` checks; a
+  `[patch]` in an app's manifest has no effect.
 - Point 4: CODEOWNERS on every `Cargo.toml`, `Cargo.lock` and `deny.toml`, and a new line for
-  `/apps/deny.toml`, which the root-anchored `/deny.toml` does not cover. The apps' source has
-  no code owner, like the rest of the tooling outside `xtask/`.
+  `/apps/deny.toml`, which the root-anchored `/deny.toml` does not cover. No CODEOWNERS line
+  covers the rest of `apps/`.
 - Point 5: a CI job builds each app on `ubuntu-latest` and `macos-latest` and runs its headless
-  tests; reviewers check that a new app has a headless mode. No tidy rule checks that yet.
+  tests. A new app adds a `Cargo.toml`, so the code owner reviews it, and with it whether it has
+  a headless mode; no tidy rule checks that.
 
 ## Consequences
 
