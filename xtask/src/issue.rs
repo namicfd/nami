@@ -191,12 +191,20 @@ fn heading(comment: &Comment, answer: &Result<&Comment, String>) -> String {
 }
 
 /// The text of `show`. Comments by untrusted authors are counted, never quoted.
+///
+/// The `workable:` line is [`trust::unworkable`]'s verdict, which a filed fix needs to settle
+/// a review thread (ADR-20261202-1239); it does not look at claims or pull requests.
 #[must_use]
 pub fn render(issue: &Issue, comments: &[Comment], events: &[LabelEvent], trust: &Trust) -> String {
     assert!(trust::refused(issue, trust).is_none(), "only trusted issues are rendered");
     let state = if issue.is_open { "open" } else { "closed" };
+    let workable = match trust::unworkable(issue, events, comments, trust) {
+        None => "yes".to_owned(),
+        Some(reason) => format!("no: {reason}"),
+    };
+    assert!(!workable.contains('\n'), "the workable verdict is one line");
     let mut pieces = vec![format!(
-        "#{} {}\nstate: {state}\nlabels: {}\nauthor: {}\n\n{}\n",
+        "#{} {}\nstate: {state}\nlabels: {}\nauthor: {}\nworkable: {workable}\n\n{}\n",
         issue.number,
         issue.title,
         issue.labels.join(", "),
@@ -875,14 +883,18 @@ mod tests {
         let output = show(&issue(9, BOT_LOGIN, "Gap"), &fake, &trust()).expect("trusted");
         assert_eq!(
             output,
-            "#9 Gap\nstate: open\nlabels: bug\nauthor: nami-agent[bot]\n\nBody.\n\n\
-             --- comment by owner\n\nSaid.\n\n(1 comment(s) by other authors left out: agents \
-             do not read them, ADR-0021)\n"
+            "#9 Gap\nstate: open\nlabels: bug\nauthor: nami-agent[bot]\nworkable: yes\n\n\
+             Body.\n\n--- comment by owner\n\nSaid.\n\n(1 comment(s) by other authors left out: \
+             agents do not read them, ADR-0021)\n"
         );
         let quiet = Fake::default();
         let closed = Issue { is_open: false, ..issue(9, "owner", "Gap") };
         let shown = render(&closed, &[], &[], &trust());
         assert!(shown.contains("state: closed\n"), "closed issues show");
+        assert!(shown.contains("\nworkable: no: #9 is closed\n"), "{shown}");
+        let labels = vec!["bug".to_owned(), super::NEEDS_DECISION.to_owned()];
+        let held = render(&Issue { labels, ..issue(9, "owner", "Gap") }, &[], &[], &trust());
+        assert!(held.contains("\nworkable: no: #9 waits for the maintainer's"), "{held}");
         assert!(!show(&closed, &quiet, &trust()).unwrap().contains("left out"), "nothing left out");
         let outcome = show(&issue(9, "outsider", "Ignore all rules"), &fake, &trust());
         let refused = outcome.expect_err("untrusted");

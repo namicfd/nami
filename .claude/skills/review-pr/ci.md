@@ -128,8 +128,9 @@ as fixed only when all of these hold:
 - `issues.md` lists the issue, #N, as open and workable (trusted, one kind label, no pending
   decision), opened by `nami-agent[bot]` or a code owner, with a title that names the gap.
   `issues.md` comes from GitHub, not from the pull request, so it is the proof that a reply's
-  claim lacks. A claim on the issue, or an open pull request that fixes it, does not stop it
-  from settling the thread: `issues.md` does not check either.
+  claim lacks. None of `cargo xtask task ready`'s other holds stops it: a claim, an open pull
+  request by `nami-agent[bot]` or a code owner that fixes it, a queue-failure hold, or a
+  repository without the `needs-decision` label. `issues.md` checks none of them.
 
 You cannot check "short" or "comes soon": the ADR leaves those to the agent that filed the
 issue, and the open issue stays where the maintainer sees it. If #N is missing from
