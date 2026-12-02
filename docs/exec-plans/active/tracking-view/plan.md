@@ -35,30 +35,27 @@ ports their source. Later on 2026-12-02 the maintainer decided on #288 (option (
 `lints-signatures-division`. I accept that strict-rust, guardrails and M0 slip by these two
 tasks. The same fallback applies: if either stalls, take it out of the line again."
 
-- **The line.** `lints-signatures-division` ── `lints-nightly-port` ── `taskui-scaffold` ──
-  `naming-rules`. Every later task of strict-rust, M0's `m0-scaffold` (through `rustdoc-gate`
-  and `miri`), and the guardrails tasks from `usize-alias` on (through `review-tag-ratchet`),
-  `determinism-hash` included, wait for both, and so for the code owner's approval of each.
-  They start two tasks later than before; nothing else moves.
-- **The port** owns `lints/src`, as do six open tasks: strict-rust's `comment-history`,
-  `naming-rules`, `same-type-params` and `test-cheat-lints`, and guardrails' `usize-alias` and
+The port stalled on 2026-12-03 (#309): on `nightly-2026-10-01` the lints build, but 5 of the 15
+UI cases change, 2 of them from the compiler's output alone, so its condition that every UI case
+passes unchanged cannot hold. By that fallback both tasks left the line again. Nothing of
+strict-rust, M0 or guardrails waits for this plan, and the line no longer slips by these two
+tasks. The port's scope, a wider port or the old nightly kept, waits on the maintainer's decision
+on #309.
+
+- `lints-nightly-port` owns `lints/src`, as do five open tasks: strict-rust's `naming-rules`,
+  `same-type-params` and `test-cheat-lints`, and guardrails' `usize-alias` and
   `recursion-cross-crate`. Tidy requires tasks that may run at the same time to own disjoint
-  paths. `comment-history` comes before the port, through `lints-signatures-division`; the other
-  five come after it, through `naming-rules`.
-- **The scaffold** waits only for the port. `lints-signatures-division`, which shares the root
-  `Cargo.toml` with it, comes before it. Every other open task that shares a path with it comes
-  after it, through `naming-rules`: the strict-rust tasks that own the root `Cargo.toml`, the
-  `justfile`, `ci.yml` or `xtask/tests/workflows.rs` (`naming-rules`, `test-integrity`, `miri`,
-  `bans-and-file-rules`, `rustdoc-gate` and `determinism-matrix`), M0's `m0-scaffold`
-  (`Cargo.lock`), and guardrails' `determinism-hash` (`ci.yml`, `xtask/tests/workflows.rs`).
-- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`.
-  The strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
-  `test-integrity` and `miri`, own those paths too, to fix their rules' firings there, so
-  `taskui-model` waits for the last of them, `rustdoc-gate`; the taskui tasks then run beside
-  the rest of strict-rust and M0.
-- **If either task stalls,** it is taken out of the line again by a plan change, as on
-  2026-12-02, so that strict-rust, guardrails and M0 continue. The scaffold and the taskui tasks
-  after it then wait outside the line.
+  paths, and none of them may wait for this plan, so the port waits for the last of them,
+  `recursion-cross-crate`, which follows the others.
+- `taskui-scaffold` waits for the port and for `determinism-matrix`. The scaffold shares
+  `Cargo.lock` with M0's `m0-scaffold`, `ci.yml` with `determinism-hash` and
+  `xtask/tests/workflows.rs` with `determinism-matrix`, which comes after `determinism-hash`;
+  `determinism-hash` comes after `m0-scaffold` and after `rustdoc-gate`.
+- The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`. The
+  strict-rust tasks whose rules check code own those paths too, up to `rustdoc-gate`, which the
+  scaffold follows, so the later taskui tasks need no edge of their own beyond the scaffold.
+- This order only takes the two tasks out of the line. Whether they move forward again is for
+  the maintainer to decide, with #309.
 
 **Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain,
 manifests and source. `taskui-scaffold` waits for the code owner: it changes manifests,
@@ -115,7 +112,8 @@ on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden 
   rustfmt changing no file, release the task and file an issue that names the nightly and what
   it breaks. By the maintainer's fallback, a plan change then takes the port and the scaffold
   out of the line, so that strict-rust, guardrails and M0 continue, and the scaffold and the
-  taskui tasks after it wait outside it.
+  taskui tasks after it wait outside it. That happened on 2026-12-03: #309 records what
+  `nightly-2026-10-01` breaks, and this task's scope waits on the maintainer's decision there.
 
 Acceptance: the lints build and `nami_lints::ui` passes with every UI case unchanged;
 `the_nightly_has_str_trim_prefix` calls `str::trim_prefix`, which `gpui_macros` uses, so it
@@ -162,9 +160,9 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
 - **The acceptance tests read the workflows the scaffold changes,** in
-  `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. The scaffold comes before
-  every other open owner of that file in the line, so it creates the file, and strict-rust's
-  `test-integrity` adds its own tests to it.
+  `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. Strict-rust's
+  `test-integrity` creates that file, and the last of its other open owners is
+  `determinism-matrix`, so the scaffold waits for it and adds its tests to the file.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing
