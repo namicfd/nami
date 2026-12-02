@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 pub mod adr;
 pub mod doctor;
 pub mod dylint;
+pub mod fmt;
 pub mod hook;
 pub mod issue;
 pub mod json;

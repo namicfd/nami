@@ -21,8 +21,8 @@
 //! - `core::iter::Zip` is endless only if both of its sides are;
 //! - `core::iter::Scan` is endless if the iterator it scans is, whatever its state;
 //! - every other adaptor of `core::iter` (`Map`, `StepBy`, `Enumerate`, `Chain`, `TakeWhile`,
-//!   `Flatten`, `FlatMap`, ...) is endless if any of its type arguments that is an iterator is.
-//!   A predicate that may stop (`take_while`, `map_while`, `scan`) is no fixed bound;
+//!   `Flatten`, `FlatMap`, ...) is endless if any of its type arguments that is an iterator is. A
+//!   predicate that may stop (`take_while`, `map_while`, `scan`) is no fixed bound;
 //! - `&mut I` and `Box<I>` are endless if `I` is;
 //! - any other type is bounded: a slice or collection iterator, `repeat_n`, `once`, `empty`.
 //!
@@ -33,11 +33,11 @@
 //!
 //! - A generic iterator (`fn f<I: Iterator>(values: I)`) and a `dyn Iterator` are not seen: the
 //!   type that the caller passes is not known in the loop's body.
-//! - The walk looks inside no type outside `core::iter` other than `RangeFrom`, `&mut` and
-//!   `Box`: a custom iterator that never ends, and any struct that wraps an endless iterator (a
-//!   local one, `core::pin::Pin`, ...), are not seen.
-//! - An endless iterator that is an item rather than the source: `once(repeat(1)).flatten()`
-//!   and `repeat(repeat(1)).take(1).flatten()` are not seen.
+//! - The walk looks inside no type outside `core::iter` other than `RangeFrom`, `&mut` and `Box`: a
+//!   custom iterator that never ends, and any struct that wraps an endless iterator (a local one,
+//!   `core::pin::Pin`, ...), are not seen.
+//! - An endless iterator that is an item rather than the source: `once(repeat(1)).flatten()` and
+//!   `repeat(repeat(1)).take(1).flatten()` are not seen.
 //! - Only `for` loops are checked: `values.for_each(..)`, `values.count()` and other consuming
 //!   methods on an endless iterator are not.
 

@@ -19,9 +19,11 @@
 //! ([`super::class`]), the reviewer app's approval stands in for a hunk without a mutant, and
 //! the per-hunk rule is what an additive diff's new code has to meet.
 
-use super::dialect;
 use std::path::Path;
+
 use syn::spanned::Spanned;
+
+use super::dialect;
 
 /// One hunk of a zero-context diff: the head lines it adds and the base lines it removes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +68,11 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
                 hunk.added.push(added.to_owned());
             } else if let Some(removed) = line.strip_prefix('-') {
                 hunk.removed.push(removed.to_owned());
+            } else {
+                // A zero-context hunk holds no other line but a `\ No newline` note.
             }
+        } else {
+            // The diff's file header, before its first hunk.
         }
     }
     hunks

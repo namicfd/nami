@@ -256,8 +256,9 @@ impl Diff {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIFFS, Diff};
     use std::collections::BTreeMap;
+
+    use super::{DIFFS, Diff};
 
     /// The first line of every new function's body in `text`, where cargo-mutants puts the
     /// mutant that replaces the function: the end-to-end runs found one in each.
@@ -322,7 +323,7 @@ mod tests {
     // fix, rather than applied somewhere else.
     #[test]
     fn a_drifted_anchor_is_named() {
-        let diff = super::Diff {
+        let diff = Diff {
             name: "drifted",
             edits: &[super::Edit { path: "xtask/src/tidy/text.rs", from: "no such text", to: "" }],
             files: &[],

@@ -261,7 +261,7 @@ impl Parser<'_> {
                     let mut buffer = [0; 4];
                     decoded.extend_from_slice(character.encode_utf8(&mut buffer).as_bytes());
                 }
-                0x00..=0x1f => return Err("control character in a string".to_owned()),
+                0x00..=0x1F => return Err("control character in a string".to_owned()),
                 _ => decoded.push(byte),
             }
         }
@@ -317,6 +317,8 @@ impl Parser<'_> {
             // A leading zero stands alone.
         } else if self.digits() == 0 {
             return Err("invalid number".to_owned());
+        } else {
+            // The integer part was one or more digits, not starting with zero.
         }
         if self.eat(b'.') && self.digits() == 0 {
             return Err("invalid number: no digits after `.`".to_owned());

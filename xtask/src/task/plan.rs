@@ -4,12 +4,12 @@
 //! a `### <task-id>` section in its `plan.md` with the details a worker needs; the JSON holds
 //! only the fields that tools read, so that agents have little reason to edit it.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
 use crate::json::{self, Value};
 use crate::tidy::Violation;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// Where plans live, relative to the workspace root.
 pub const PLANS_DIRECTORY: &str = "docs/exec-plans";
@@ -355,8 +355,9 @@ pub fn overlaps(first: &str, second: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
     use std::path::{Path, PathBuf};
+
+    use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
 
     fn task(id: &str, depends_on: &[&str], owner_paths: &[&str], passes: bool) -> Task {
         Task {

@@ -10,11 +10,12 @@
 //! `cargo xtask queue failed` files from CI, with exactly the title and body it writes
 //! (ADR-0023).
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use super::decision::Record;
 use super::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::queue::failure::Vocabulary;
-use std::collections::BTreeSet;
-use std::path::Path;
 
 /// The GitHub App that agents act as. A user name cannot contain `[`, so no user can take it.
 pub const BOT_LOGIN: &str = "nami-agent[bot]";
@@ -318,8 +319,7 @@ fn open_decision(
 /// - The bot removed the label last, and [`bot_owns_label`] holds.
 /// - The record is the bot's latest comment posted no later than the removal. It was posted
 ///   strictly after the label's latest addition, and not edited after the removal.
-/// - It is in the record's form, its decider is a code owner, and its date is not
-///   [`misdated`].
+/// - It is in the record's form, its decider is a code owner, and its date is not [`misdated`].
 ///
 /// GitHub's times have whole seconds. A record from the same second as the removal counts,
 /// because `issue decide` posts and then removes; one from the same second as the addition
@@ -575,7 +575,7 @@ mod tests {
             let reason = unworkable(&bug, &events, &records, &trust).expect("a code owner's call");
             assert!(reason.contains(expected), "{expected}: {reason}");
             assert!(reason.contains("once, so only a code owner lifts it"), "{reason}");
-            assert!(!super::needs_record(&bug, &events), "its comments are not fetched");
+            assert!(!needs_record(&bug, &events), "its comments are not fetched");
         }
         for events in
             [history(&[(bot, 5), (bot, 10)]), history(&[(bot, 1), (bot, 2), (bot, 5), (bot, 10)])]
@@ -588,7 +588,7 @@ mod tests {
             reason.contains("`owner` opened the issue, so only a code owner lifts"),
             "{reason}"
         );
-        assert!(!super::needs_record(&owners, &round()), "its comments are not fetched");
+        assert!(!needs_record(&owners, &round()), "its comments are not fetched");
         let lifted = history(&[("owner", 2), ("owner", 10)]);
         assert_eq!(unworkable(&owners, &lifted, &[], &trust), None, "the owner lifts it");
     }
@@ -754,7 +754,7 @@ mod tests {
         let vocabulary = crate::queue::shape::tests::vocabulary;
         let trust = trust().with_ci(vocabulary(), "namicfd/nami");
         let unchecked = trust.clone().without_ci("the vocabulary could not be loaded: x".into());
-        let elsewhere = super::Trust::from_codeowners("").with_ci(vocabulary(), "fork/nami");
+        let elsewhere = Trust::from_codeowners("").with_ci(vocabulary(), "fork/nami");
         for (pull, run) in [(1, 1), (51, 9), (u32::MAX, u64::MAX)] {
             let filed = ci_issue(pull, run);
             assert_eq!(refused(&filed, &trust), None, "{}", filed.title);

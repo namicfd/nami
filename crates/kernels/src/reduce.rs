@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn sum_fixed_order_is_stable() {
         let values: Vec<f64> = (1_u32..=100).map(|i| 1.0 / f64::from(i)).collect();
-        assert_eq!(sum_fixed(&values).to_bits(), 0x4014_bfdf_e459_1243, "harmonic sum H_100");
+        assert_eq!(sum_fixed(&values).to_bits(), 0x4014_BFDF_E459_1243, "harmonic sum H_100");
     }
 
     // Goal: compensation recovers the small terms that a plain sum loses.

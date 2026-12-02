@@ -4,14 +4,14 @@
 //! (`adr-reference`), no technical ADR amends or supersedes a policy ADR (`adr-kind`), and no
 //! ADR has a status but `Superseded by` (`adr-in-force`, ADR-20261129-1613).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
 use super::{Kind, README_NAME};
 use crate::tidy::Violation;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
 /// are other checkouts.
@@ -63,8 +63,8 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
 /// merges without the code owner, so one that changed a policy ADR would change policy
-/// without them (ADR-20261129-0742). It amends one when its `- Amends` line names it outside
-/// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+/// without them (ADR-20261129-0742). It amends one when its `- Amends` line, in any case, names it
+/// outside parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
@@ -263,13 +263,14 @@ fn is_reference_source(file: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
     use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
     use crate::adr::id::AdrId;
     use crate::adr::index::entry_of;
     use crate::tidy::scratch::Scratch;
-    use std::collections::BTreeSet;
-    use std::path::Path;
 
     fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
@@ -290,9 +291,10 @@ mod tests {
         assert_eq!(named, ["docs/decisions/notes.md"]);
     }
 
-    // Goal: a technical ADR that amends a policy ADR outside parentheses, or that a policy ADR
-    // names as its successor, is reported; one that amends a technical ADR, or cites a policy
-    // ADR as context, passes, and so does a policy ADR that amends either kind.
+    // Goal: a technical ADR that amends a policy ADR outside parentheses, with the `Amends` key
+    // in any case (#136), or that a policy ADR names as its successor, is reported; one that
+    // amends a technical ADR, or cites a policy ADR as context, passes, and so does a policy
+    // ADR that amends either kind.
     #[test]
     fn technical_adrs_never_change_policy() {
         let adr = |number: u32, kind: Kind, header: &str| {
@@ -305,6 +307,7 @@ mod tests {
             adr(3, Kind::Policy, "- Date: 2026-11-29"),
             adr(35, Kind::Technical, "- Amends: ADR-0036 (see ADR-0001)"),
             adr(36, Kind::Technical, "- Status: Superseded by ADR-0035"),
+            adr(37, Kind::Technical, "- Context: ADR-0001"),
         ];
         assert_eq!(check_kinds(&clean), Vec::new());
         let misfiled = [
@@ -312,18 +315,22 @@ mod tests {
             adr(2, Kind::Policy, "- Date: 2026-11-29"),
             adr(36, Kind::Technical, "- Amends, once accepted: ADR-0002 (a)"),
             adr(37, Kind::Technical, "- Date: 2026-11-29"),
+            adr(38, Kind::Technical, "- amends: ADR-0002"),
+            adr(39, Kind::Technical, "- AMENDS, once accepted: ADR-0002"),
         ];
         let violations = check_kinds(&misfiled);
         let found: Vec<(String, &str)> =
             violations.iter().map(|v| (v.path.display().to_string(), v.rule)).collect();
-        let expected =
-            [("docs/decisions/0036-x.md", "adr-kind"), ("docs/decisions/0037-x.md", "adr-kind")];
-        assert_eq!(found, expected.map(|(path, rule)| (path.to_owned(), rule)));
-        assert!(violations[0].message.contains("amends the policy ADR-0002"), "{}", violations[0]);
+        let expected = ["0036-x.md", "0038-x.md", "0039-x.md", "0037-x.md"]
+            .map(|file| (format!("docs/decisions/{file}"), "adr-kind"));
+        assert_eq!(found, expected);
+        for amending in &violations[..3] {
+            assert!(amending.message.contains("amends the policy ADR-0002"), "{amending}");
+        }
         assert!(
-            violations[1].message.contains("supersedes the policy ADR-0001"),
+            violations[3].message.contains("supersedes the policy ADR-0001"),
             "{}",
-            violations[1]
+            violations[3]
         );
     }
 
@@ -484,7 +491,7 @@ mod tests {
         for file in skipped.iter().chain(&["pr.diff", "a.patch", "mutants.out/log/a.md"]) {
             scratch.write(file, &missing);
         }
-        std::fs::write(scratch.root().join("docs/binary.md"), [0xff, 0xfe]).unwrap();
+        std::fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
         let violations = check_references(scratch.root(), &BTreeSet::new()).unwrap();
         let files: BTreeSet<String> =
             violations.iter().map(|v| v.path.display().to_string()).collect();

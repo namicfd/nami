@@ -26,13 +26,14 @@
 //! observed; a merge group's judge reads its mutation evidence when the rule-path diffs are
 //! identical, and gives no verdict otherwise ([`super::carry`]).
 
-use super::observations::Observations;
-use super::review::GhReviews;
-use super::{ReviewSource, Tools, Verdict};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use super::observations::Observations;
+use super::review::GhReviews;
+use super::{ReviewSource, Tools, Verdict};
 
 /// The exit code for "no verdict".
 const EXIT_NO_VERDICT: u8 = 2;

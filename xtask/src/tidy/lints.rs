@@ -3,11 +3,12 @@
 //! Tidy does not run them; `just dylint` does. Tidy reads their declarations, so that the style
 //! guide can only name a lint that exists (`doc-tag`) and `cargo xtask rules` can list them.
 
-use super::tokens;
-use proc_macro2::{TokenStream, TokenTree};
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
+
+use proc_macro2::{TokenStream, TokenTree};
+
+use super::tokens;
 
 /// Where the dylint library's sources live, relative to the root.
 pub const LINT_SOURCES: &str = "lints/src";

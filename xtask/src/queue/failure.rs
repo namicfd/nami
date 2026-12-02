@@ -13,11 +13,12 @@
 //! dylint lints' names. Everything else it builds from numbers. The fixer reads the log
 //! through the link.
 
+use std::collections::BTreeSet;
+use std::path::Path;
+
 use super::forge::Job;
 use crate::issue::canonical_number;
 use crate::issue::trust::BOT_LOGIN;
-use std::collections::BTreeSet;
-use std::path::Path;
 
 /// The prefix of the branches that the merge queue tests.
 pub const QUEUE_PREFIX: &str = "gh-readonly-queue/";
@@ -363,13 +364,14 @@ fn proposed_fix(pull: u32, by_bot: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         Codes, FailedJob, Failure, QueueEntry, Vocabulary, codes_in_log, finding, pull_of_message,
         queue_entry, title, workflow_names,
     };
     use crate::issue::Draft;
     use crate::queue::forge::Job;
-    use std::collections::BTreeSet;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
