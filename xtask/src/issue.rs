@@ -895,6 +895,13 @@ mod tests {
         let labels = vec!["bug".to_owned(), super::NEEDS_DECISION.to_owned()];
         let held = render(&Issue { labels, ..issue(9, "owner", "Gap") }, &[], &[], &trust());
         assert!(held.contains("\nworkable: no: #9 waits for the maintainer's"), "{held}");
+        // No label now, but the bot removed a code owner's `needs-decision` without a record:
+        // only the label history shows that the decision is still pending.
+        let removed =
+            history(&[("owner", "2026-11-26T07:00:00Z"), (BOT_LOGIN, "2026-11-26T08:00:00Z")]);
+        let pending = render(&issue(9, "owner", "Gap"), &[], &removed, &trust());
+        assert!(pending.contains("\nworkable: no: #9 "), "{pending}");
+        assert!(render(&issue(9, "owner", "Gap"), &[], &[], &trust()).contains("workable: yes"));
         assert!(!show(&closed, &quiet, &trust()).unwrap().contains("left out"), "nothing left out");
         let outcome = show(&issue(9, "outsider", "Ignore all rules"), &fake, &trust());
         let refused = outcome.expect_err("untrusted");

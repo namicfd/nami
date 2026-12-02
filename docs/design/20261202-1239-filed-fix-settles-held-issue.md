@@ -33,9 +33,10 @@ that someone is already fixing is still a filed fix, and the maintainer still se
    repository without the `needs-decision` label.
 2. **`issues.md` describes the issues that pass that check.** In point 4, read "an issue that
    `ready` would list" as that, and "`ready`'s reason" as `trust::unworkable`'s reason.
-3. **The open issue stays where the maintainer sees it.** In point 6, and in the Consequences'
-   "its gap stays in `ready`", read "stays in `ready`" as: stays open on GitHub, named in the
-   PR's `## Follow-up issues`. While it is held, `ready` does not list it.
+3. **The open issue stays where the maintainer sees it.** Read point 6's "stays in
+   `cargo xtask task ready`", and the Consequences' "its gap stays in `ready`", as: stays open
+   on GitHub, named in the PR's `## Follow-up issues`. While it is held, `ready` does not list
+   it.
 4. **Both reviews apply the same check.** `cargo xtask issue show` prints `trust::unworkable`'s
    verdict as a `workable:` line, so the local review (`.claude/skills/review-pr/SKILL.md`)
    reads the same verdict that the CI review (`.claude/skills/review-pr/ci.md`) reads in
@@ -55,8 +56,8 @@ that someone is already fixing is still a filed fix, and the maintainer still se
 
 - A thread settles by an issue that another session is already fixing. The PR that names it
   does not wait for that fix.
-- `workable: yes` in `issue show` does not mean `claim` will take the issue: a claim or a
-  fixing PR still holds it.
+- `workable: yes` in `issue show` does not mean `claim` will take the issue: any of
+  `ready`'s other holds, listed in point 1, still stops a claim.
 
 ## Alternatives considered
 
