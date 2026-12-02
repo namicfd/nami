@@ -4,7 +4,8 @@
 //! the files: the base is a `git worktree` in CI, the head a checkout, and the tests use plain
 //! directories. The walk skips only what git ignores at the root (build output, mutation-testing
 //! output) and nested checkouts, so a file committed anywhere else is seen. Git is asked only
-//! about a symbolic link at a skipped name: one it tracks was committed, and is listed.
+//! about a symbolic link at a skipped name: one that the tree's own repository tracks
+//! (committed or staged), or that git cannot show to be untracked, is listed.
 //!
 //! **Refused names.** Every path is keyed by text, and a name that is not valid UTF-8 by its
 //! bytes, escaped (`\xff`), so it has no lossy text two names could share. An escaped key is
@@ -17,7 +18,6 @@
 //! - a key that two names map to.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
-use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::{fs, io};
 
@@ -100,7 +100,6 @@ fn visit(
     // refused with the head; an untracked one, such as a local `target` that points at a shared
     // build directory, is skipped like the directory it stands for.
     if SKIPPED_AT_ROOT.iter().any(|skipped| relative == Path::new(skipped)) {
-        assert!(named, "a skipped name is plain ASCII: {key}");
         if kind.is_symlink() && is_tracked(root, &relative) {
             insert(found, key, Entry::Link(fs::read_link(entry.path())?));
         }
@@ -277,26 +276,41 @@ fn key_of(relative: &Path) -> (String, bool) {
 /// Variables that would point git at another repository, work tree or index than `root`'s.
 const GIT_LOCATION_VARIABLES: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
-/// True if git, run in `root`, tracks `relative`, or cannot say: a path that cannot be shown
-/// to be untracked is read, never skipped unseen. Run only for a symbolic link at a name of
-/// [`SKIPPED_AT_ROOT`], so a walk with none runs no git. Every tree the ratchet judges in CI
-/// is a git checkout, where only a committed link can sit at such a name.
+/// True if the repository at `root` tracks `relative` (committed or staged), or git cannot
+/// say: a path that cannot be shown to be untracked is read, never skipped unseen. Git never
+/// looks above `root`, so a plain tree inside another repository is one git cannot answer for.
+/// Run only for a symbolic link at a name of [`SKIPPED_AT_ROOT`], so a walk with none runs no
+/// git. Every tree the ratchet judges in CI is a git checkout, where only a committed link can
+/// sit at such a name.
 fn is_tracked(root: &Path, relative: &Path) -> bool {
     assert!(is_plain_relative(relative), "git is asked about a path inside the tree");
+    let Some(ceiling) =
+        fs::canonicalize(root).ok().and_then(|real| real.parent().map(Path::to_path_buf))
+    else {
+        return true;
+    };
     let mut command = super::command("git", root);
     for variable in GIT_LOCATION_VARIABLES {
         let _withheld = command.env_remove(variable);
     }
-    let _command = command.args(["ls-files", "-z", "--"]).arg(relative);
-    let tracked = match command.output() {
-        Ok(output) if output.status.success() => !output.stdout.is_empty(),
+    let _command = command
+        .env("GIT_CEILING_DIRECTORIES", &ceiling)
+        .args(["ls-files", "-z", "--"])
+        .arg(relative);
+    match command.output() {
+        Ok(output) if output.status.success() => {
+            let listed = output.stdout.split(|byte| *byte == 0).next().unwrap_or_default();
+            assert!(
+                output.stdout.is_empty()
+                    || (output.stdout.ends_with(&[0])
+                        && listed.starts_with(relative.as_os_str().as_encoded_bytes())),
+                "git lists only the path it is asked about: {}",
+                relative.display()
+            );
+            !output.stdout.is_empty()
+        }
         Ok(_) | Err(_) => true,
-    };
-    assert!(
-        command.get_envs().any(|set| set == (OsStr::new("GIT_DIR"), None)),
-        "git reads the repository of the tree, never one the environment names"
-    );
-    tracked
+    }
 }
 
 /// True for a directory the walk does not enter besides [`SKIPPED_AT_ROOT`]: another checkout
@@ -474,13 +488,29 @@ mod tests {
         let untracked = entries(tree.root()).unwrap();
         let skipped: Vec<&str> = untracked.keys().map(String::as_str).collect();
         assert_eq!(skipped, ["lints/kept.rs", "xtask/src/a.rs"], "untracked links are skipped");
-        git(tree.root(), &["add", "--force", "--", "target"]);
+        git(tree.root(), &["add", "--force", "--", "target", "lints/target"]);
         let tracked = entries(tree.root()).unwrap();
         let listed: Vec<&str> = tracked.keys().map(String::as_str).collect();
-        assert_eq!(listed, ["lints/kept.rs", "target", "xtask/src/a.rs"]);
+        assert_eq!(listed, ["lints/kept.rs", "lints/target", "target", "xtask/src/a.rs"]);
         assert_eq!(tracked.get("target"), Some(&Entry::Link("xtask".into())));
         let (_, links) = super::fingerprint(tree.root()).unwrap();
-        assert_eq!(links, ["target"], "the head that holds it is refused");
+        assert_eq!(links, ["lints/target", "target"], "the head that holds them is refused");
+    }
+
+    // Goal: a plain tree inside another repository is one git cannot answer for, so a link at a
+    // skipped name in it is listed, not judged by the outer repository's index, which does not
+    // track it.
+    #[test]
+    fn a_link_git_cannot_answer_for_is_listed() {
+        let outer = Temporary::new("ratchet-skipped-links-outer");
+        git(outer.root(), &["init", "--quiet"]);
+        outer.write("plain/xtask/src/a.rs", "a");
+        let plain = outer.root().join("plain");
+        unix::fs::symlink("/elsewhere", plain.join("target")).unwrap();
+        let found = entries(&plain).unwrap();
+        let paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        assert_eq!(paths, ["target", "xtask/src/a.rs"]);
+        assert_eq!(found.get("target"), Some(&Entry::Link("/elsewhere".into())));
     }
 
     /// Darwin's `EILSEQ` (`errno.h`): APFS keeps names in UTF-8 and refuses any other name.
