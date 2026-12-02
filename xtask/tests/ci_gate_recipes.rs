@@ -277,7 +277,7 @@ struct Entry<'line> {
 
 /// Reads `line`, a line of job `job` outside a script, after checking that it is plain block
 /// YAML: spaces, an optional `- `, a key of letters, digits, `_` and `-`, a colon, and either
-/// nothing or a space and a value that starts no flow collection, tag, anchor or alias.
+/// nothing or a space and a value that starts no quote, flow collection, tag, anchor or alias.
 /// Anything else fails, so that no key can hide from [`check_needed_job`]: a tab, a second
 /// space after the dash, a quoted or escaped key, an explicit key, a merge key or an alias.
 fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
@@ -291,8 +291,8 @@ fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
     assert!(is_plain_key, "{plain}, keys of letters, digits, `_` and `-`: {line}");
     let value = rest.strip_prefix(' ').unwrap_or(rest);
     assert!(rest.is_empty() || rest.starts_with(' '), "{plain}, a space after the colon: {line}");
-    let opens = value.starts_with(['{', '[', '!', '&', '*', ' ', '\t']);
-    assert!(!opens, "{plain}, no flow collection, tag, anchor or alias: {line}");
+    let opens = value.starts_with(['{', '[', '!', '&', '*', '"', '\'', ' ', '\t']);
+    assert!(!opens, "{plain}, no quote, flow collection, tag, anchor or alias: {line}");
     let column = " ".repeat(line.len() - item.len());
     Entry { key, value, column }
 }
@@ -573,7 +573,7 @@ fn edits_that_disable_gate_fail() {
     let only_name_run = "has only `name:` and `run:`";
     let step_if = STEP.replace("        run:", "        if: false\n        run:");
     fails(workflow_with(&step_if, ""), only_name_run);
-    let shell = format!("{STEP}        shell: \"true {{0}}\"\n");
+    let shell = format!("{STEP}        shell: true {{0}}\n");
     fails(workflow_with(&shell, ""), only_name_run);
     let dry_run = format!("{STEP}        env:\n          JUST_DRY_RUN: true\n");
     fails(workflow_with(&dry_run, ""), only_name_run);
@@ -594,12 +594,12 @@ fn edits_that_disable_gate_fail() {
     fails(good() + "  a:\n    steps: []\n", "each job key once");
 }
 
-// Goal: no key of a needed job hides from the check, however the YAML spells it. Method: a
-// quoted key, a flow mapping, an explicit key, an alias as a step or as a value, a merge key,
-// an escaped double-quoted key, a tag, a second space or a tab after a step's dash (one of
-// them bringing in another job's step that has `continue-on-error:`), and a job-level key
-// written twice each fail. A needed job with a script, an `env:` and a `with:` reads, and its
-// script's lines may start with any text.
+// Goal: no key or `run:` of a needed job hides from the check, however the YAML spells it.
+// Method: a quoted key, a quoted `run:` value that decodes to `just b`, a flow mapping, an
+// explicit key, an alias as a step or as a value, a merge key, an escaped double-quoted key, a
+// tag, a second space or a tab after a step's dash (one of them bringing in another job's
+// step that has `continue-on-error:`), and a job-level key written twice each fail. A needed job
+// with a script, an `env:` and a `with:` reads, and its script's lines may start with any text.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -608,11 +608,16 @@ fn needed_jobs_are_plain_yaml() {
     };
     let plain = "is plain block YAML";
     fails(&format!("    'if': false\n{STEP}"), "", plain);
+    fails(&format!("{STEP}      - name: x\n        run: \"\\x6Aust b\"\n"), "", "no quote");
     fails(&format!("{STEP}      - {{ name: x, run: true }}\n"), "", plain);
     fails(&format!("{STEP}      - name: x\n        ? if\n"), "", plain);
     fails(&format!("{STEP}      - *quiet\n"), "", plain);
     fails(&format!("    <<: *quiet\n{STEP}"), "", plain);
-    fails(&format!("{STEP}    env: *quiet\n"), "", "no flow collection, tag, anchor or alias");
+    fails(
+        &format!("{STEP}    env: *quiet\n"),
+        "",
+        "no quote, flow collection, tag, anchor or alias",
+    );
     let escaped = "\"continue\\x2don\\x2derror\": true\n";
     fails(&format!("{STEP}      - name: x\n        {escaped}"), "", plain);
     fails(&format!("    {escaped}{STEP}"), "", plain);
@@ -626,7 +631,7 @@ fn needed_jobs_are_plain_yaml() {
     let second_steps = format!("{STEP}    steps:\n      - name: x\n        run: echo\n");
     fails(&second_steps, "", "job `a` has each key once");
     let good_job = format!(
-        "    env:\n      X: \"*\"\n{STEP}      - uses: ./setup\n        with:\n          \
+        "    env:\n      X: a*\n{STEP}      - uses: ./setup\n        with:\n          \
          cache: x\n      - name: check\n        run: |\n          [[ -n x ]] && echo *\n          \
          - {{ ? & ! }}\n"
     );
