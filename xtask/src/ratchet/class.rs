@@ -2317,12 +2317,11 @@ mod tests {
         assert_edit(&sensitive, "names `env`");
     }
 
-    // Goal: round 8 of #57's review: the new items that hold no code a mutant could change, a
-    // struct, an enum, a union, a file module's declaration and a lint or pass declared by
-    // macro, are recorded with their lines, doc comments included; a function, a trait and an
-    // `impl` are not. A registration with a new lint appended records the base's statement:
-    // the classifier still takes that form, though tidy's `lint-library-order` refuses a
-    // `register_lints` call that names two lints.
+    // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
+    // a file module's declaration and a lint or pass declared by macro, are recorded with their
+    // lines, doc comments included; a function, a trait and an `impl` are not. A registration
+    // with a new lint appended is no edit and records the base's statement, though tidy's
+    // `lint-library-order` refuses a `register_lints` call that names two lints.
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";
@@ -2341,6 +2340,7 @@ mod tests {
                         dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
         let head = format!("{with_module}\n{declared}");
         let module = class_of("class-module", &[(lib, Some(&base), Some(&head))]);
+        assert_eq!(module.edits, Vec::<String>::new(), "the appended registration is no edit");
         let line_in = |source: &str, wanted: &str| {
             let lines: Vec<&str> = source.lines().collect();
             let index = lines.iter().rposition(|line| line.contains(wanted)).unwrap();
@@ -2515,8 +2515,9 @@ mod tests {
                        check_crate_post(&mut self, cx: &LateContext<'tcx>) {\n        \
                        cx.tcx.dcx().reset_err_count();\n    }\n}\n";
         let registration = format!("    lint_store.register_lints(&[NAMI_TIDY_UP]);\n{pass}");
-        let head =
-            format!("{}{tidy_up}", replaced(&base, previous, &format!("{previous}{registration}")));
+        let previous_block = "        recursion::check_crate(cx, NAMI_RECURSION);\n    }\n}\n";
+        let declared = replaced(&base, previous_block, &format!("{previous_block}{tidy_up}"));
+        let head = replaced(&declared, previous, &format!("{previous}{registration}"));
         assert_edit(&edited("class-tidy-up", lib, &head), "names `dcx`");
         for name in ["sess", "steal_mir", "abort_if_errors", "emit_stashed_diagnostics"] {
             let probe =

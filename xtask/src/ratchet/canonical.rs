@@ -268,11 +268,11 @@ mod tests {
         starts
     }
 
-    // Goal: round 9 of #57's review: both canonical diffs stay additive and fully covered as
-    // the ratchet changes. On the frozen copies, the classifier calls each additive with no
-    // edit, and with a mutant in each new function's body, no hunk of a changed source is left
-    // without one: the dispatch calls and the declarations are exempt. A diff that broke
-    // either fails here in CI, not only in the ignored end-to-end runs.
+    // Goal: both canonical diffs stay additive and fully covered as the ratchet changes. On the
+    // frozen copies, the classifier calls each additive with no edit, and with a mutant in each
+    // new function's body, no hunk of a changed source is left without one: the dispatch calls
+    // and the declarations are exempt. A diff that broke either fails here in CI, not only in
+    // the ignored end-to-end runs.
     #[test]
     fn the_canonical_diffs_are_additive_and_covered() {
         for diff in DIFFS {
