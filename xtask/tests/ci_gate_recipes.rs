@@ -760,9 +760,9 @@ const PREAMBLE: &str = "# A comment.\non:\n  # Another.\n  push:\n    branches: 
 // Goal: no key outside the test's lists can keep a needed job's recipes from running, at the
 // top of the workflow or in the job. Method: give the preamble an `env:` variable it does not
 // list (`JUST_DRY_RUN`), a `defaults:`, an `env:` as a flow mapping or an expression, a second
-// `env:`, a variable four spaces deep, or an indented first line; give a needed job an `env:`,
-// a `defaults:`, or keys five spaces deep. Each fails for the reason it names. A preamble of
-// `ci.yml`'s shape and a needed job with every listed key read.
+// `env:`, a variable four spaces deep or set twice, or an indented first line; give a needed
+// job an `env:`, a `defaults:`, keys five spaces deep, or no lines at all. Each fails for the
+// reason it names. A preamble of `ci.yml`'s shape and a needed job with every listed key read.
 #[test]
 fn unlisted_keys_fail() {
     let good = || workflow_with(STEP, "");
@@ -791,6 +791,7 @@ fn unlisted_keys_fail() {
     let deep = "     env:\n       JUST_DRY_RUN: true\n     steps:\n      - name: just a\n        \
                 run: just a\n";
     job_fails(deep, "keys are four spaces deep");
+    job_fails("", "has lines");
     let every_key = format!(
         "    name: a\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      \
          contents: read\n{STEP}"
