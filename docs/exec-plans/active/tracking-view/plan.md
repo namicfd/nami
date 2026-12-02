@@ -92,14 +92,15 @@ Three parts, each in commits of its own.
   `gpui_platform::current_headless_renderer()`. On Linux the text system is
   `gpui_wgpu::CosmicTextSystem`: the generic headless platform lays text out but draws no
   glyphs. Fonts come from the system for now.
-- The binary renders a fixed board of three lanes to the PNG path it is given.
+- The binary renders a fixed board of three lanes to the PNG path it is given. That board is
+  plain data, so a test checks it without rendering, on macOS too.
 
 #### CI
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
 - `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It runs `cargo
-  nextest run --locked --no-tests=pass -p taskui`, where the tests that render are compiled only off
+  nextest run --locked --no-tests=fail -p taskui`, where the tests that render are compiled only off
   macOS: on macOS, headless rendering panics off the main thread, and every test runs on a worker
   thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
@@ -108,17 +109,22 @@ Three parts, each in commits of its own.
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing
 glyphs. `a_shot_has_the_window_size` checks the image size against the window size and scale.
+Both render, so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders
+nothing and runs on macOS too, so the macOS job always runs a test.
 
 Out of scope: the real task data (`taskui-model`) and any interaction.
 
 ### taskui-model
 
 - `model.rs`: a `Board` of plans and tasks, built from `xtask::task::plan::load`,
-  `xtask::task::claims::list` and `xtask::task::states`, so its states never drift from
-  `task status`. Each task: ID, title, plan, dependencies, state (done, claimed with holder,
-  session and age, ready, blocked on which tasks, can stack on which branches), owner paths,
-  acceptance tests and its `### <id>` section from `plan.md`.
-- `taskui state` prints the board as JSON, with the same fields.
+  `xtask::task::claims::list` and `xtask::task::states`, so done, claimed, ready and blocked never
+  drift from `task status`. `states` does not say which branches a blocked task can stack on: `task
+  status` works that out in a private function, so the model computes it itself (every unfinished
+  dependency is claimed), and the fixture test pins it. Each task: ID, title, plan, dependencies,
+  state (done, claimed with holder, session and age, ready, blocked on which tasks, can stack on
+  which branches), owner paths, acceptance tests and its `### <id>` section from `plan.md`.
+- `taskui state` prints the board as JSON, with the same fields. The writer is written by hand
+  with `xtask::json::quote`, since the plan adds no serialisation crate.
 - `layout.rs`: a layered layout of the dependency graph. A task's layer is one more than its
   deepest dependency; tasks keep their plan as a lane; within a layer, an ordering pass reduces
   edge crossings with a fixed number of sweeps. Loops are bounded, with no recursion; the output
@@ -126,9 +132,8 @@ Out of scope: the real task data (`taskui-model`) and any interaction.
 
 Acceptance: `states_match_a_hand_written_fixture` builds a board from a fixture tree of plans and
 claim branches and compares it with states written out by hand: ready, claimed with its holder and
-session, blocked on named tasks, and can stack on a named branch. The model calls
-`xtask::task::states`, so it agrees with `task status` by construction; the fixture checks that the
-states are the right ones; `the_state_round_trips_through_json`;
+session, blocked on named tasks, and can stack on a named branch. It also pins the stacking state,
+which the model computes itself; `the_state_round_trips_through_json`;
 `every_dependency_sits_in_an_earlier_layer`; `the_layout_is_deterministic` lays out the same board
 twice, with tasks in a shuffled order, and gets the same positions.
 

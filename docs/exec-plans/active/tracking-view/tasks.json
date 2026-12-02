@@ -21,7 +21,8 @@
       ],
       "acceptance": [
         "taskui::headless::tests::a_shot_draws_every_label",
-        "taskui::headless::tests::a_shot_has_the_window_size"
+        "taskui::headless::tests::a_shot_has_the_window_size",
+        "taskui::headless::tests::the_fixed_board_has_three_lanes"
       ],
       "passes": false
     },
