@@ -206,7 +206,7 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
              cannot be shown as a delta"
         )));
     };
-    assert!(super::is_sha(since), "a delta builds on a verdict's head");
+    assert!(main_merged || from == since, "without a merge of main, the delta starts at `since`");
     Ok(Scope::Delta { since: since.to_owned(), patch, main_merged })
 }
 

@@ -120,8 +120,8 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
 }
 
 // Goal: a delta that is not UTF-8 text is a full review that says why, not an error that
-// leaves the PR with no verdict; a git that fails is an error that names git's failure, even
-// when the delta is not UTF-8.
+// leaves the PR with no verdict; reading git's exit code first still turns a git that fails
+// into an error that names that git command.
 #[test]
 fn a_delta_that_is_not_utf8_is_a_full_review() {
     let scratch = Scratch::new("review-scope-latin1");
