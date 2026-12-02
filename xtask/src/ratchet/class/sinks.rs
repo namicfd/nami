@@ -68,10 +68,10 @@ pub fn report_lists(
             let _new = lists.insert(binding.ident.to_string());
         }
     }
-    if let Some(owner) = owner
+    if let Some(owner_type) = owner
         && signature.receiver().is_some()
     {
-        for field in report_fields(owner, file) {
+        for field in report_fields(owner_type, file) {
             let place = format!("self.{field}");
             if only_appended(block, &place, false) && field_only_appended(file, &field) {
                 let _new = lists.insert(place);
@@ -86,7 +86,7 @@ pub fn report_lists(
             continue;
         };
         for (place, field) in local_lists(local, file, returns_list, tail.as_deref()) {
-            let fields_hold = field.is_none_or(|field| field_only_appended(file, &field));
+            let fields_hold = field.is_none_or(|name| field_only_appended(file, &name));
             if only_appended(block, &place, true) && fields_hold {
                 let _new = lists.insert(place);
             }
@@ -215,13 +215,13 @@ fn binding(pattern: &syn::Pat) -> Option<(&syn::Ident, Option<&syn::Type>)> {
 
 /// The fields of type `Vec<Violation>` of the struct `owner` declared in `file`.
 fn report_fields(owner: &str, file: &syn::File) -> Vec<String> {
-    let declared = file.items.iter().find_map(|item| {
+    let found = file.items.iter().find_map(|item| {
         let syn::Item::Struct(declared) = item else {
             return None;
         };
         (declared.ident == owner).then_some(declared)
     });
-    let Some(declared) = declared else {
+    let Some(declared) = found else {
         return Vec::new();
     };
     declared

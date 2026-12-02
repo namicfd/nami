@@ -264,8 +264,8 @@ fn excerpts_must_equal_their_source() {
     let root = xtask::workspace_root();
     let source = read(&root.join("crates/kernels/src/update.rs"));
     let lines: Vec<&str> = source.lines().collect();
-    let function = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
-    let function = function.expect("update.rs defines update_pencil");
+    let found = lines.iter().position(|line| line.starts_with("pub fn update_pencil"));
+    let function = found.expect("update.rs defines update_pencil");
     let copied =
         lines.iter().skip(function).take(3).fold(String::new(), |text, line| text + line + "\n");
     let mut block = block_with_info("rust excerpt=crates/kernels/src/update.rs");
@@ -293,7 +293,7 @@ fn excerpts_must_equal_their_source() {
         "README.md",
     ] {
         let problem = excerpt_problem(&root, &block, unchecked);
-        let says = problem.is_some_and(|problem| problem.contains("that the gate checks"));
+        let says = problem.is_some_and(|report| report.contains("that the gate checks"));
         assert!(says, "{unchecked} is not a file that the gate checks");
     }
 }
@@ -315,9 +315,8 @@ fn tidy_problems_name_the_style_guide_line() {
     ];
     block.text = counting.map(|line| format!("{line}\n")).concat();
     let problems = tidy_problems(&[&block]);
-    let usize_problem = problems.iter().find(|problem| problem.contains("error[usize]"));
-    let usize_problem =
-        usize_problem.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
+    let found = problems.iter().find(|problem| problem.contains("error[usize]"));
+    let usize_problem = found.unwrap_or_else(|| panic!("`usize` is reported: {problems:?}"));
     assert!(usize_problem.starts_with("docs/TIGER_STYLE.md:9: error[usize]: "), "{usize_problem}");
     let density = "docs/TIGER_STYLE.md:7: this example holds 0 assertions in 1 non-trivial";
     assert!(problems.iter().any(|problem| problem.starts_with(density)), "{problems:?}");
@@ -569,7 +568,7 @@ fn excerpt_files_must_be_compiled() {
         Block { text: "fn a() {}\nfn b() {}\nfn c() {}\n".to_owned(), ..block_with_info("rust") };
     let problem = excerpt_problem(&tree.0, &orphan, "crates/a/src/orphan.rs");
     let says = "docs/TIGER_STYLE.md:7: no `mod` from its crate's root reaches the excerpt's file";
-    assert!(problem.is_some_and(|problem| problem.starts_with(says)), "the orphan's report");
+    assert!(problem.is_some_and(|report| report.starts_with(says)), "the orphan's report");
 }
 
 // Goal: a diagnostic in an example names the style guide's line; one in a file that the
@@ -774,7 +773,7 @@ fn check_list_marker(trimmed: &str, indent: usize, lists: &Lists, code_advice: &
     let number =
         trimmed.get(..marker.saturating_sub(1)).and_then(|digits| digits.parse::<u32>().ok());
     let continues = lists.items.iter().any(|item| item.ordered && item.marker == indent);
-    let is_late_number = number.is_some_and(|number| number != 1) && !continues;
+    let is_late_number = number.is_some_and(|value| value != 1) && !continues;
     assert!(
         !is_late_number,
         "{code_advice}: straight after text, a numbered item other than 1 starts no list in \
@@ -935,8 +934,8 @@ fn doc_holds_code(literal: &str) -> bool {
     let text = literal.replace("\\n", "\n");
     let fenced = text.contains(FENCE) || text.contains(TILDE_FENCE);
     let indented = text.lines().any(|line| {
-        let line = line.trim_start_matches(['"', 'r', '#']);
-        line.starts_with("    ") && !line.trim().is_empty()
+        let unquoted = line.trim_start_matches(['"', 'r', '#']);
+        unquoted.starts_with("    ") && !unquoted.trim().is_empty()
     });
     fenced || indented
 }
@@ -1151,8 +1150,8 @@ fn compiler_problems(root: &Path, examples: &[&Block], label: &str) -> Vec<Strin
 /// Where the line `line` of the scratch crate's file `file` comes from: a line of the style
 /// guide for an example, or the file itself for what the harness wrote.
 fn place(examples: &[&Block], file: &str, line: u32) -> String {
-    let block = examples.iter().find(|block| file == format!("src/{}.rs", module_name(block.line)));
-    block.map_or_else(
+    let found = examples.iter().find(|block| file == format!("src/{}.rs", module_name(block.line)));
+    found.map_or_else(
         || format!("the scratch crate's {file}:{line}"),
         |block| format!("{STYLE_GUIDE}:{}", block.line + line),
     )
@@ -1173,8 +1172,8 @@ fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<St
     for chunk in stdout.split(prefix.as_str()).skip(1) {
         let (heading, hunk) = chunk.split_once('\n').unwrap_or((chunk, ""));
         let parsed = heading.strip_suffix(':').and_then(|rest| rest.rsplit_once(':'));
-        let (file, line) = parsed.unwrap_or_else(|| panic!("rustfmt's heading `{heading}`"));
-        let line = line.parse().unwrap_or_else(|_| panic!("rustfmt's line number `{line}`"));
+        let (file, digits) = parsed.unwrap_or_else(|| panic!("rustfmt's heading `{heading}`"));
+        let line = digits.parse().unwrap_or_else(|_| panic!("rustfmt's line number `{digits}`"));
         if file == format!("src/{CANARY}.rs") {
             canary_fired = true;
         } else {

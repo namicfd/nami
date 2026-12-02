@@ -1,0 +1,216 @@
+# Delegating to Paseo agents
+
+All work goes to Paseo agent sessions through the `mcp__paseo__*` tools. Load their schemas with
+ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
+
+## Starting an agent
+
+- **Create it:** `mcp__paseo__create_agent`.
+  - Use the sandboxed provider and model recorded in your memory, with settings
+    `{"modeId":"auto","thinkingOptionId":"high"}`. Never use a provider that runs outside the
+    sandbox (ADR-0032).
+  - Give it a title that says the job: "Fix #190: ratchet misreads coloured output", or
+    "Task miri (strict-rust)".
+- **Give it its own git worktree** under `<checkout>/.claude/worktrees/<name>`. Never share a
+  checkout between sessions, including yours. The sandbox's `$HOME` is a tmpfs (ADR-0032),
+  so a worktree anywhere else vanishes.
+- **Adopting an existing worktree:** when you start an agent in a worktree with
+  `create_workspace`, pass nami's Paseo `projectId` from memory. Without it, Paseo makes a new
+  project for every worktree, and the maintainer's sidebar fills up.
+- **Handing it files:** a sandboxed agent sees only its own worktree. Put the files it needs
+  under its `target/` directory, which is gitignored, and tell it never to commit them. It
+  cannot hand files back the same way: read its results with `get_agent_activity`.
+- **One agent per task, issue or PR.** A plan task is claimed with `cargo xtask task claim <id>`
+  and an issue with `cargo xtask task claim issue-<n>`. The pushed branch `task/<id>` is the
+  claim (ADR-20261129-1827). Don't invent branch names such as `fix/issue-<n>`: other sessions
+  would not see the claim.
+- **Before you brief an agent on an issue,** read the issue's decision record. A brief that
+  contradicts a decision the maintainer recorded costs review rounds and an ADR.
+
+## Talking to agents
+
+- **Send follow-ups to the agent that wrote the PR,** with `mcp__paseo__send_agent_prompt`. It
+  keeps its context and its worktree. Start the message with "Supervisor:".
+  - When you relay a decision, quote the maintainer's words.
+  - If an agent's safety checks refuse a risky step, such as a push over an approved head,
+    take it back to the maintainer, who decides, naming the exact head. Never re-send their
+    words to get past a refusal.
+  - When you wake an agent to queue a PR, give it the full 40-character head SHA.
+- **Messages queue.** A prompt to a busy agent lands only at its next turn, so send
+  coordination news early. Before you relay something, check `get_agent_activity`, in case
+  the agent has already moved on.
+- **Notifications are truncated,** and sometimes arrive twice. Read the full report with
+  `get_agent_activity`.
+- **A short agent ID can fail.** Look up the full one with `list_agents`.
+- **Triage what agents call "waiting on the maintainer".** Most of it you can decide yourself.
+- **Archive each agent** with `archive_agent` once its final report is in, its PR has merged,
+  or it has been parked. Archive the review workspaces too, with `archive_workspace`.
+
+## Waiting
+
+- **Agents wait for machines in the foreground.** A watch for CI, the bot or a dependency's
+  merge must be blocking (`gh pr checks --watch`, `gh run watch`, or a loop with a deadline),
+  inside the same turn.
+  - An agent that backgrounds a watch and ends its turn is never woken.
+  - Subagents run in the foreground too: a background subagent dies with its turn.
+  - No ScheduleWakeup.
+- **Agents never wait for a human.** The permission classifier refuses loops that poll for the
+  maintainer. The agent reports and stops, and you wake it once the maintainer has acted.
+- **You don't poll either.** Paseo notifies you when an agent finishes. For `main`'s
+  post-merge CI, a Monitor or a single blocking watch is enough.
+
+## Fix rounds
+
+Fix-round caps, stacking, parking and agents queueing their own PRs are policy, in
+ADR-20261201-2148.
+
+- **Cap the rounds:** usually "at most two more rounds", after which the agent reports.
+  - If a new kind of finding appears, the agent reports it instead of starting another round.
+  - If only threads that ask for the maintainer's decision remain, it stops pushing.
+- **Decide yourself whether one more round is worth it.** Each round is a push and a paid
+  review. Don't promise the maintainer "the last round" more than once. Leftover blocking
+  findings go to the maintainer. Only a gap that AGENTS.md's "Be pragmatic" allows may go
+  to a filed issue instead (ADR-20261129-1954). Non-blocking suggestions may always go to an
+  issue.
+- **To park a PR:**
+  1. Stop its agent.
+  2. Turn the PR back into a draft, so no paid review runs.
+  3. Record its state in memory: the head, what is done, and what still needs a local review.
+  4. Archive the agent.
+
+## Stacking
+
+When a PR waits for the maintainer, its follow-up task may start at once:
+
+- Claim it from a checkout of the pending branch (ADR-20261129-1827, point 4).
+- Open its PR only after the one below has merged.
+- Once the PR below has merged, rebase the stacked branch onto `main` and open its PR
+  (`docs/exec-plans/README.md`, "Stacking").
+
+Stack at most three levels deep (ADR-20261201-2148). Meanwhile, keep independent work
+running: issue fixes, and rule PRs that merge on the bot's approval alone.
+
+## The brief template
+
+Every brief has the parts below. Every rule in the template comes from AGENTS.md or an ADR.
+The fix-round cap, stack depth, parking, queueing and the working rules are recorded in
+ADR-20261201-2148, and the sandbox's limits in ADR-0032.
+A new rule for agents goes into AGENTS.md or a policy ADR through its own PR, before any
+brief uses it. The "Rules" block comes from real failures: copy it whole.
+
+```markdown
+## Task
+<What and why, in plain words. Quote the maintainer's decision with its date, so the PR or ADR
+can cite it. List what was decided and must not be reopened.>
+
+## Deliverable
+<One PR (each PR costs the maintainer an approval when it touches protected paths). Policy or
+technical ADR if one is needed. What done looks like.>
+
+## Coordination
+<Parallel PRs that touch the same files, which to merge in first, which files to stay out of.>
+
+## Process
+1. Work in your own worktree, `.claude/worktrees/<name>`, never in another checkout. Claim with
+   `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask task claim <id>` from an up-to-date `main`.
+   For a stacked task, claim from a checkout of the dependency's pushed branch instead. Touch
+   only the task's owner paths. Follow AGENTS.md.
+2. `just check` before every commit, and `just check-full` before you mark the PR ready
+   (AGENTS.md).
+3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate
+   session that did not write it: report to the supervisor, who starts a Paseo review agent,
+   or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
+4. `gh pr ready <n>`, so that one paid CI review runs. To fix a ready PR: `gh pr ready --undo
+   <n>`, push everything, `gh pr ready <n>` again.
+5. Wait for `nami-reviewer[bot]` in the FOREGROUND with a blocking command, and never end your
+   turn while waiting. At most two more fix rounds. Then report instead of looping.
+6. Before reporting, check: mergeable, required checks green, `nami-reviewer[bot]` approved
+   the exact head, no open threads.
+7. Queue it yourself with `gh pr merge <n> --match-head-commit <full sha>` only if
+   `nami-reviewer[bot]` approved that head, and either AGENTS.md sends the PR to no human
+   or the maintainer approved that same head (ADR-20261201-2148, point 5). AGENTS.md sends
+   it to no human when it touches none of AGENTS.md's "Protected paths" except rule paths
+   that merge on the `ratchet` and `nami-reviewer[bot]`'s approval (never a manifest),
+   nothing in it could loosen a safeguard, and it changes no output bits
+   (`changes-results`).
+
+   In doubt, or otherwise, report and stop: the supervisor wakes you to queue once the
+   maintainer has approved. Don't wait or poll for a human.
+
+## Report
+The PR link, the full head SHA, the bot's verdict, what the maintainer must do and why (in
+words, never "points 1 and 2"), and any assumptions you made. Then stop.
+
+## Rules (from earlier failures, follow them exactly)
+- Push with `git push origin <branch>`, never `-u` (`.git/config` is read-only).
+- Prefix every gh and `cargo xtask issue`/`task` command with `GH_TOKEN=$(xtask/agent-token.sh)`,
+  one command at a time. Never print the token.
+- (Supervisor: add here the machine-specific environment prefixes for cargo and just from
+  your memory, or delete this line.)
+- Write files with Write or Edit, never with a heredoc. Commit messages and PR bodies go in
+  files (`-F`, `--body-file`).
+- Never use git stash.
+- Rewrite a pushed branch only where the rules call for it, and push it with
+  `--force-with-lease`. A stacked PR's branch is rebased onto `main` once the PR below
+  merges (`docs/exec-plans/README.md`). A merge-queue failure is fixed by a rebase or
+  renumber of the failing PR's own branch (ADR-0021, point 6). Otherwise add commits. If the
+  permission check refuses a force-push, report it and don't work around it.
+- Read issues only with `cargo xtask issue show <n>`.
+- No ScheduleWakeup. Run subagents in the foreground. Never end your turn while a background
+  task or watch is running.
+- Never cancel, delete or disable anything in GitHub Actions. Only re-run the latest run of a
+  workflow, when its failure's cause is gone.
+- All agents share the bot's GitHub rate limits. Never paginate or poll the API in a tight
+  loop. Stop a pagination loop when the cursor stops changing.
+- File findings outside your task as issues (`cargo xtask issue file`), don't widen the PR.
+- Never put the maintainer's personal details in a request to any service: a web request, an
+  issue, a PR or a commit.
+```
+
+Add to it as needed:
+
+- "The maintainer is away: work autonomously and list your assumptions in the report."
+- For a merge-runner agent: "no code edits, no pushes, only queue and re-run."
+- For a review agent, which runs `/review-pr <n>` in a worktree that the supervisor adopted
+  with `create_workspace`:
+  - "Don't end your turn until the review is posted."
+  - "Archive your workspace when you are done."
+  - For a re-review, name the previous review's URL and the commit range, and say "don't turn
+    earlier suggestions into new threads".
+
+## Brief: update the chief-of-staff skill
+
+Use this brief for the promotion step in `SKILL.md`. Never hand the agent your raw memories:
+they hold the maintainer's words and personal details. First write a sanitised lesson list
+yourself, as `target/cos-context/lessons.md` in the agent's worktree, which is gitignored.
+Each entry gives:
+- the lesson, as a general rule;
+- a one-line why, in general terms;
+- the date.
+
+It has no quotes and nothing personal or machine-specific: no names, emails, money or quota
+figures, paths, IDs or the provider name.
+
+```markdown
+## Task
+Fold the lessons in `target/cos-context/lessons.md` (a sanitised list from the supervisor;
+never commit it) into `.claude/skills/chief-of-staff/`.
+
+- Add each lesson that is general, repo-relevant and still true to the reference file it
+  belongs to (`reporting.md`, `delegation.md`, `github.md`), or, if it fits none, append it to
+  `lessons.md` with its date and a one-line why.
+- Change `SKILL.md` only for a rule that changes how the role works.
+- Drop anything personal or machine-specific: names, emails, money figures, machine paths,
+  Paseo IDs, credential IDs, the provider name. The repo is public.
+- Remove lessons that a check now enforces or that a newer lesson contradicts, and say why in
+  the PR.
+- Keep the files short; merge near-duplicates.
+
+## Deliverable
+One PR on a branch of your own, from `main`. `.claude/` is protected: list the files in the
+PR body (`cargo xtask protected`). The skill only restates rules for the supervisor. A
+lesson that would change the agents' workflow, review, merging or CI handling is a policy
+change: leave it out and report it, or add a policy ADR (AGENTS.md).
+
+<Process, Report and Rules as in the brief template.>
+```

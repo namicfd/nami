@@ -189,8 +189,14 @@ struct Temporary {
 }
 
 impl Temporary {
+    /// Creates the directory below the canonical temporary directory. A shell started in it
+    /// sets `$PWD` to the physical path, and `FAKE_XTASK` strips `$PWD` from the paths it is
+    /// given, so they must be spelled the same way. On macOS the temporary directory is below
+    /// `/var`, a symbolic link to `/private/var`.
     fn new(name: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        let temporary = fs::canonicalize(std::env::temp_dir()).expect("the temporary directory");
+        let root = temporary.join(format!("nami-ratchet-{name}-{}", std::process::id()));
+        assert!(root.is_absolute(), "the temporary directory is absolute: {}", root.display());
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale directory can be removed");
         }
@@ -231,7 +237,7 @@ const EILSEQ_MACOS: i32 = 92;
 
 /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
 /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name there,
-/// and a test checks what it can without one (#189). Any other error, or a refusal on another
+/// and a test checks what it can without one. Any other error, or a refusal on another
 /// platform, fails the test. The unit tests of `ratchet::tree` hold the same helper.
 fn write_odd(path: &Path, text: &str) -> bool {
     let name = path.file_name().expect("the path names a file");
@@ -401,6 +407,22 @@ impl Case {
         self.place.path("head")
     }
 
+    /// Makes `relative` in the head a symbolic link to a file outside the head tree. The case
+    /// creates the target beside the head, so the link resolves on every host: a dangling link
+    /// would break the lint library's read before the ratchet judges the link.
+    fn link_outside(&self, relative: &str) {
+        let target = self.place.path("outside.txt");
+        fs::write(&target, "a file outside the head tree\n").expect("writable");
+        let link = self.head().join(relative);
+        std::os::unix::fs::symlink(&target, &link).expect("the head can hold a link");
+        assert!(fs::symlink_metadata(&link).expect("the link exists").is_symlink(), "a link");
+        let resolved = fs::canonicalize(&link).expect("the link resolves");
+        let head = fs::canonicalize(self.head()).expect("the head exists");
+        assert!(!resolved.starts_with(head), "the link leads outside the head tree");
+        let through = fs::read(&link).expect("the link resolves");
+        assert_eq!(through, fs::read(&target).expect("readable"), "the link reads the target");
+    }
+
     /// The tools: a head xtask that drops `drop` from the output of `only` and adds a report
     /// to files containing `add`, the fake cargo, and `reviews` as GitHub, with the reviewer
     /// app set up.
@@ -538,9 +560,9 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
     write(&case.head(), text, &replaced(&real(text), message, reworded));
     let line = real(text).lines().position(|line| line.contains(message)).unwrap() + 1;
-    let commented =
+    let checked =
         check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &REVIEWED));
-    let commented = commented.unwrap();
+    let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
     let edit = "edit to existing rule code needs the reviewer app's approval or a code owner's";
     assert!(commented.unproven[0].starts_with(edit), "{}", commented.summary());
@@ -556,9 +578,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(verdict.unproven.iter().any(|what| what.contains(&uncovered)), "{}", verdict.summary());
     let per_hunk = verdict.unproven.iter().all(|what| !what.contains("yields no mutant"));
     assert!(per_hunk, "a workspace with a mutant is judged per hunk: {}", verdict.summary());
-    let approved =
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
-    let approved = approved.unwrap();
+    let judged = check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
+    let approved = judged.unwrap();
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
@@ -655,12 +676,15 @@ fn a_rule_that_fires_on_correct_code_fails() {
     let tools = case.tools(NOTHING, "any", "STEPS_MAX", &REVIEWED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     let passing = "xtask/fixtures/tidy/unbounded-loop.passes.fixture:1";
+    let Some(first) = verdict.findings.first() else {
+        panic!("the added report is a finding: {}", verdict.summary());
+    };
     assert!(
         verdict.findings.iter().all(|finding| finding.place == passing),
         "{}",
         verdict.summary()
     );
-    assert!(verdict.findings[0].message.contains("fire on correct code"));
+    assert!(first.message.contains("fire on correct code"), "{}", verdict.summary());
 }
 
 // Goal: a head whose walk skips `crates/` passes the corpus, because `tidy --file` still sees
@@ -1194,7 +1218,7 @@ fn the_judge_reads_the_head_that_was_observed() {
     );
     let error = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
     assert!(error.contains("another head tree"), "{error}");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let linked = check(&case.base(), &case.head(), &tools).unwrap_err();
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
@@ -1206,7 +1230,7 @@ fn the_judge_reads_the_head_that_was_observed() {
 #[test]
 fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let settle = |reviews: &FakeReviews| {
         let tools = case.tools(NOTHING, "any", NOTHING, reviews);
         settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools))
@@ -1225,8 +1249,8 @@ fn a_code_owner_approval_settles_a_no_verdict() {
     assert!(settle(&earlier).is_err(), "an approval of an earlier commit");
     fs::remove_file(case.head().join("lints/src/linked.rs")).unwrap();
     let tools = case.tools("unbounded-loop", "any", NOTHING, &owner);
-    let failed = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let failed = failed.unwrap();
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let failed = outcome.unwrap();
     assert!(failed.line().starts_with("ratchet: fail"), "findings still fail: {}", failed.line());
 }
 
@@ -1344,8 +1368,8 @@ fn one_workspace_s_timeout_keeps_another_s_misses() {
     declare_module(&case.head(), "extra");
     write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
     let tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
-    let verdict = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let verdict = verdict.expect("the misses are a verdict");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let verdict = outcome.expect("the misses are a verdict");
     assert_eq!(found(&verdict), vec![(Check::Mutants, "xtask/src/tidy/text.rs:1:1".to_owned())]);
     assert!(verdict.failed.iter().any(|why| why.contains("timed out")), "{:?}", verdict.failed);
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.line());
@@ -1405,8 +1429,8 @@ fn findings_without_observations_still_fail() {
     write(&case.head(), "broken-build", "");
     let mut tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     tools.head_xtask = None;
-    let unbuilt = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let unbuilt = unbuilt.expect("a verdict with a finding");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let unbuilt = outcome.expect("a verdict with a finding");
     assert!(unbuilt.line().starts_with("ratchet: fail"), "{}", unbuilt.summary());
     assert!(unbuilt.findings.iter().any(|finding| finding.check == Check::RuleSet));
     assert!(
@@ -1498,7 +1522,7 @@ fn a_symlinked_head_keeps_its_findings() {
     let registry = real("xtask/src/tidy/registry.rs");
     let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
-    std::os::unix::fs::symlink("/etc/hostname", case.head().join("lints/src/linked.rs")).unwrap();
+    case.link_outside("lints/src/linked.rs");
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
     let tools = case.tools(NOTHING, "any", NOTHING, &changes);
@@ -1591,8 +1615,8 @@ fn a_clash_against_the_base_is_refused() {
         for tree in [case.base(), case.head()] {
             write(&tree, &spelled, "fn spelled() {}\n");
         }
-        let odd = [b"\xff.", extension.as_bytes()].concat();
-        let odd = std::ffi::OsStr::from_bytes(&odd);
+        let odd_bytes = [b"\xff.", extension.as_bytes()].concat();
+        let odd = std::ffi::OsStr::from_bytes(&odd_bytes);
         let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
         let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
@@ -2074,11 +2098,11 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
     println!("{}", pull_request.summary());
-    let carried = place.path("carried");
+    let carried_directory = place.path("carried");
     for (tree, from) in [("carried/base", &base), ("carried/head", &head)] {
         let _copy = Scratch::copy_of(from, &place.path(tree)).expect("the trees can be copied");
     }
-    fs::write(carried.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
+    fs::write(carried_directory.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
     let (queue_base, queue_head) = (copy("queue-base"), copy("queue-head"));
     for tree in [&queue_base, &queue_head] {
         write(tree, "docs/queued-meanwhile.md", "Another PR merged ahead in the queue.\n");
@@ -2089,7 +2113,7 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     println!("canonical {}: the merge group starts", diff.name);
     let queue_observe = real_tools(place.path("work-queue"), false, None);
     let queued = observed_cleanly(&queue_base, &queue_head, &queue_observe);
-    let carried = carry::Carried::read(&carried).expect("the carried evidence reads");
+    let carried = carry::Carried::read(&carried_directory).expect("the carried evidence reads");
     let queue_judge = real_tools(place.path("work-queue-judge"), true, Some(carried));
     let merge_group = judge(&queue_base, &queue_head, &queued, &queue_judge).expect("a verdict");
     println!("canonical {}: the merge group ends\n{}", diff.name, merge_group.summary());

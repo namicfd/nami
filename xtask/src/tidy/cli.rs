@@ -24,7 +24,7 @@ pub fn tidy(root: &str, policy: Option<&str>) -> ExitCode {
         }
     }
     let result = match policy {
-        Some(policy) => check_with_policy(Path::new(root), Path::new(policy)),
+        Some(directory) => check_with_policy(Path::new(root), Path::new(directory)),
         None => check(Path::new(root)),
     };
     report(result)
@@ -37,8 +37,8 @@ pub const EXIT_VIOLATIONS: u8 = 2;
 /// Checks one file, named by an absolute path, with every tidy rule that needs only that file,
 /// in the nami checkout around it. This is the check the post-edit hook runs in another
 /// worktree, so that the worktree's own rules apply.
-pub fn tidy_file(file: &str) -> ExitCode {
-    let file = Path::new(file);
+pub fn tidy_file(argument: &str) -> ExitCode {
+    let file = Path::new(argument);
     if !file.is_absolute() {
         eprintln!("tidy --file: `{}` is not an absolute path", file.display());
         return ExitCode::FAILURE;
@@ -145,8 +145,8 @@ mod tests {
     // cannot be read and a directory that does not exist are failures, not crashes.
     #[test]
     fn tidy_exit_code_follows_the_result() {
-        let root = crate::workspace_root();
-        let root = root.to_str().expect("the workspace path is UTF-8");
+        let workspace = crate::workspace_root();
+        let root = workspace.to_str().expect("the workspace path is UTF-8");
         assert!(is(tidy(root, None), ExitCode::SUCCESS), "this workspace is tidy");
         assert!(is(tidy(root, Some(root)), ExitCode::SUCCESS), "and tidy under its own policy");
         assert!(is(tidy("/no/such/directory", None), ExitCode::FAILURE), "a missing root");

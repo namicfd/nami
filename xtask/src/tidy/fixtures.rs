@@ -53,12 +53,12 @@ fn rules_fired(id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String
 fn problems(outcome: &str, expected: impl Fn(&'static str) -> BTreeSet<&'static str>) -> String {
     let mut problems = Vec::new();
     for id in registry::rule_ids_of(RuleKind::Source) {
-        let expected = expected(id);
+        let wanted = expected(id);
         match rules_fired(id, outcome) {
-            Ok(fired) if fired == expected => {}
+            Ok(fired) if fired == wanted => {}
             Ok(fired) => {
                 let name = format!("{id}.{outcome}.fixture");
-                problems.push(format!("{name}: expected {expected:?}, but {fired:?} fired"));
+                problems.push(format!("{name}: expected {wanted:?}, but {fired:?} fired"));
             }
             Err(problem) => problems.push(problem),
         }

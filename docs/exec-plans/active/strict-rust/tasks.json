@@ -47,7 +47,7 @@
         "xtask::clippy_fixtures::shadowing_lints_fire",
         "xtask::clippy_fixtures::visibility_lints_fire"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "lints-paths-docs",

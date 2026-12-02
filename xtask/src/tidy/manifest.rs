@@ -44,9 +44,9 @@ enum Section {
 
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
 /// directory (ADR-0015).
-pub fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<String> = fs::read_dir(root.join("crates"))?
-        .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
+        .map(|entry| entry.map(|directory| directory.file_name().to_string_lossy().into_owned()))
         .collect::<io::Result<_>>()?;
     names.sort();
     assert!(names.iter().all(|name| !name.is_empty()), "crate directories have names");
@@ -55,13 +55,17 @@ pub fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 
 /// Checks the normal and build dependencies of one crate manifest: each is `libm` or a
 /// workspace crate, and none is renamed.
-pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) -> Vec<Violation> {
+pub(crate) fn check_manifest(
+    relative: &Path,
+    text: &str,
+    workspace_crates: &[String],
+) -> Vec<Violation> {
     let is_allowed = |name: &str| name == "libm" || workspace_crates.iter().any(|ok| ok == name);
     let mut violations = Vec::new();
     let mut section = Section::Other;
-    for (line_index, line) in text.lines().enumerate() {
+    for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = line.trim();
+        let line = untrimmed.trim();
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
@@ -77,7 +81,7 @@ pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) 
         } else if section == Section::Table {
             report_table_line(line, &is_allowed, &mut report);
         } else if let Section::Entry(name) = &section
-            && key_of(line).is_some_and(|key| key.first().is_some_and(|key| key == RENAME_KEY))
+            && key_of(line).is_some_and(|key| key.first().is_some_and(|first| first == RENAME_KEY))
         {
             report(renamed(name));
         } else {
@@ -91,12 +95,12 @@ pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) 
 /// Checks the workspace manifest. Crates inherit `[workspace.dependencies]` with
 /// `name.workspace = true`, so a rename there would hide a crate from [`check_manifest`]. A
 /// `[patch]` or `[replace]` there would swap the source of `libm` under its own name.
-pub fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = check_overrides(relative, text);
     let mut section = Section::Other;
-    for (line_index, line) in text.lines().enumerate() {
+    for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = line.trim();
+        let line = untrimmed.trim();
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
@@ -110,7 +114,7 @@ pub fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
         } else if section == Section::Table {
             report_table_line(line, &|_name: &str| true, &mut report);
         } else if let Section::Entry(name) = &section
-            && key_of(line).is_some_and(|key| key.first().is_some_and(|key| key == RENAME_KEY))
+            && key_of(line).is_some_and(|key| key.first().is_some_and(|first| first == RENAME_KEY))
         {
             report(renamed(name));
         } else {
@@ -133,9 +137,9 @@ pub fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
 fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut in_root_table = true;
-    for (line_index, line) in text.lines().enumerate() {
+    for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = line.trim();
+        let line = untrimmed.trim();
         let key = if line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
@@ -144,12 +148,12 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
         } else {
             None
         };
-        let message = match key {
-            Some(key) if OVERRIDE_KEYS.contains(&key.as_str()) => Some(overridden(&key)),
-            Some(key) if key.contains('\\') => Some(escaped(&key)),
+        let problem = match key {
+            Some(name) if OVERRIDE_KEYS.contains(&name.as_str()) => Some(overridden(&name)),
+            Some(name) if name.contains('\\') => Some(escaped(&name)),
             Some(_) | None => None,
         };
-        if let Some(message) = message {
+        if let Some(message) = problem {
             violations.push(Violation::new(relative, line_number, OVERRIDE_RULE, message));
         }
     }
@@ -185,7 +189,7 @@ fn overridden(key: &str) -> String {
 
 /// The lints that the table `[<table>]` of a manifest switches on: those set to `warn`, `deny`
 /// or `forbid`, as a plain string or as `{ level = "..." }`. A lint set to `allow` is not listed.
-pub fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
+pub(crate) fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
     let mut lints = Vec::new();
     let mut in_table = false;
     for line in manifest.lines().map(str::trim) {
@@ -202,7 +206,7 @@ pub fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
                 Some(_) => None,
             };
             if let Some(name) = segments.first()
-                && level.is_some_and(|level| ENFORCED_LEVELS.contains(&level))
+                && level.is_some_and(|setting| ENFORCED_LEVELS.contains(&setting))
             {
                 lints.push(name.clone());
             }

@@ -253,8 +253,10 @@ multiply the bug-finding power of fuzzing and seeded simulation.
 ### Scope and size
 
 - **Declare variables in the smallest possible scope, and keep as few in scope as possible.**
-  Shadow a name only to refine the same quantity, for example a unit conversion. Never reuse a name
-  for a different quantity. `[clippy:shadow_unrelated]` `[review]`
+  `[review]`
+- **Never shadow a name, not even to refine the same quantity.** Name each stage of a value
+  instead: `line`, then `trimmed`; `text`, then `parsed`. (ADR-0033)
+  `[clippy:shadow_unrelated]` `[clippy:shadow_same]` `[clippy:shadow_reuse]`
 - **Functions are at most 70 lines.** There is a sharp discontinuity between a function that fits
   on a screen and one you have to scroll.
   `[tidy:function-length]` `[clippy:too_many_lines]`

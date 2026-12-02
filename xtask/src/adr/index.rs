@@ -5,10 +5,10 @@
 //!
 //! Each row comes from one ADR: its ID and file name, the title after `# ADR-<id>: `, the ADRs
 //! that its `- Status: Superseded by` line names, its `- Summary:` line, and, from every other
-//! ADR's `- Amends` line, the ADRs that amend it, of either kind. An ADR on `main` is in force,
-//! so no other status is shown (ADR-20261129-1613). The `README.md` of each ADR directory is
-//! written by hand, and the rule `adr-index-doc` fails when it holds a table, so that no copy
-//! of the index is committed to go stale or to conflict.
+//! ADR's `- Amends` line, its key in any case, the ADRs that amend it, of either kind. An ADR
+//! on `main` is in force, so no other status is shown (ADR-20261129-1613). The `README.md` of
+//! each ADR directory is written by hand, and the rule `adr-index-doc` fails when it holds a
+//! table, so that no copy of the index is committed to go stale or to conflict.
 
 use std::path::{Path, PathBuf};
 use std::{fs, io};
@@ -45,7 +45,7 @@ pub struct Entry {
     pub status_lines: Vec<(u32, String)>,
     /// The text of the `- Summary:` line, or `None`.
     pub summary: Option<String>,
-    /// The ADRs that the `- Amends` lines name.
+    /// The ADRs that the `- Amends` lines name, the key in any case.
     pub amends: Vec<AdrId>,
 }
 
@@ -63,8 +63,8 @@ impl Entry {
         if kind == self.kind {
             return self.file.clone();
         }
-        let directory = Path::new(self.kind.directory()).file_name().map(|name| name.display());
-        let directory = directory.expect("an ADR directory has a name").to_string();
+        let name = Path::new(self.kind.directory()).file_name().map(|name| name.display());
+        let directory = name.expect("an ADR directory has a name").to_string();
         assert!(!directory.is_empty(), "the link names the other directory");
         format!("../{directory}/{}", self.file)
     }
@@ -80,8 +80,8 @@ pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     for path in crate::tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
-        let kind = path.parent().and_then(Kind::of_directory);
-        let kind = kind.expect("the ADR directories are the kinds' directories");
+        let parent_kind = path.parent().and_then(Kind::of_directory);
+        let kind = parent_kind.expect("the ADR directories are the kinds' directories");
         if let Some(id) = AdrId::of_file_name(&name) {
             entries.push(entry_of(id, kind, &name, &fs::read_to_string(root.join(&path))?));
         }
@@ -101,7 +101,7 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         |key: &str| items.iter().find_map(|candidate| candidate.strip_prefix(key)).map(str::trim);
     let amends: Vec<AdrId> = items
         .iter()
-        .filter(|item| item.starts_with("Amends"))
+        .filter(|item| is_amends(item))
         .flat_map(|item| references(&outside_parentheses(item)))
         .filter_map(|reference| match reference {
             Reference::Id(amended) => Some(amended),
@@ -118,6 +118,13 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         summary: value_of("Summary:").map(str::to_owned),
         amends,
     }
+}
+
+/// Whether the header item `item` has the key `Amends` in any case: `- amends:` amends as
+/// surely as `- Amends:` does, so `adr-kind` and the index read both (#136).
+fn is_amends(item: &str) -> bool {
+    const KEY: &str = "amends";
+    item.get(..KEY.len()).is_some_and(|start| start.eq_ignore_ascii_case(KEY))
 }
 
 /// Every line of `text` that starts with `- status:` in any case, with its 1-based number.
@@ -228,8 +235,8 @@ fn header(kind: Kind) -> Vec<String> {
 }
 
 fn row(cells: &[&str]) -> String {
-    let cells: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
-    format!("| {} |", cells.join(" | "))
+    let escaped: Vec<String> = cells.iter().map(|cell| cell.replace('|', "\\|")).collect();
+    format!("| {} |", escaped.join(" | "))
 }
 
 /// The kinds whose directory exists below `root`, and so have an index. The policy directory
@@ -281,11 +288,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 /// True for a line of a Markdown table: one that starts with a pipe, indented or not, or a
 /// delimiter row, which a table without outer pipes has too, such as `--- | :---`.
 fn is_table_line(line: &str) -> bool {
-    let line = line.trim();
-    let is_delimiter = line.contains('|')
-        && line.contains('-')
-        && line.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
-    line.starts_with('|') || is_delimiter
+    let trimmed = line.trim();
+    let is_delimiter = trimmed.contains('|')
+        && trimmed.contains('-')
+        && trimmed.chars().all(|character| matches!(character, '-' | ':' | '|' | ' '));
+    trimmed.starts_with('|') || is_delimiter
 }
 
 /// The rule `adr-summary`: every ADR has a `- Summary:` line, which is its row's last column.
@@ -370,9 +377,9 @@ mod tests {
     fn references_are_found_in_text() {
         // Built at run time, so that this file cites no malformed ID itself.
         let found = references(&format!("ADR-0001, ADR-NNNN and ADR-{} (ADR-0002)", "123"));
-        let expected = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
+        let first = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
         let expected: Vec<Reference> =
-            expected.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
+            first.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
         assert_eq!(found, expected);
         assert_eq!(references("no reference"), Vec::new());
     }

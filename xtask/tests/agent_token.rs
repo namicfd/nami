@@ -246,7 +246,7 @@ fn the_agents_app_never_acts_in_ci() {
         for app in [None, Some("agent")] {
             for command in ["token", "env", "git-credential", "jwt", "request"] {
                 let mut environment = vec![repository, (marker, OsStr::new("true"))];
-                environment.extend(app.map(|app| ("NAMI_AGENT_APP", OsStr::new(app))));
+                environment.extend(app.map(|name| ("NAMI_AGENT_APP", OsStr::new(name))));
                 let (ok, body, error) = run_script(&[command], &environment);
                 assert!(!ok && body.is_empty(), "{marker}, {app:?}, {command}: {body}");
                 assert!(error.contains("the agents' app never acts in CI"), "{error}");
@@ -272,7 +272,7 @@ fn a_ci_app_must_narrow_the_token(app: CiApp) {
     for marker in [None, Some("CI"), Some("GITHUB_ACTIONS")] {
         let mut base = ci_app(app);
         base.push(repository);
-        base.extend(marker.map(|marker| (marker, OsStr::new("true"))));
+        base.extend(marker.map(|variable| (variable, OsStr::new("true"))));
         for (permissions, expected) in [
             (None, "must narrow the token"),
             (Some(""), "must narrow the token"),
@@ -306,7 +306,7 @@ fn jwt_is_refused_in_ci_and_for_the_ci_apps() {
     for app in CI_APPS {
         for marker in [None, Some("CI"), Some("GITHUB_ACTIONS")] {
             let mut environment = ci_app(app);
-            environment.extend(marker.map(|marker| (marker, OsStr::new("true"))));
+            environment.extend(marker.map(|variable| (variable, OsStr::new("true"))));
             let (ok, body, error) = run_script(&["jwt"], &environment);
             assert!(!ok && body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
             assert!(error.contains("'jwt' is refused in CI and for the CI apps"), "{error}");
@@ -353,8 +353,8 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
     let (ok, token, error) = run_script(&["token"], &environment);
     assert!(ok && error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
     assert_eq!(token, "ghs_fake\n", "{app:?}");
-    let bearers = std::fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
-    let bearers: Vec<&str> = bearers.lines().collect();
+    let recorded = std::fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
+    let bearers: Vec<&str> = recorded.lines().collect();
     let [first, second] = bearers.as_slice() else {
         panic!("{app:?}: one JWT for each call: {bearers:?}")
     };

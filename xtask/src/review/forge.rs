@@ -249,9 +249,18 @@ impl Forge for Gh {
 
     fn open_threads(&self, number: u32, reviewer: &str) -> Result<Vec<OpenThread>, String> {
         let query = format!("query={}", threads_query());
-        let number = format!("number={number}");
-        let arguments =
-            ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
+        let number_field = format!("number={number}");
+        let arguments = [
+            "graphql",
+            "-f",
+            &query,
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number_field,
+        ];
         threads_from_json(&self.one(&arguments, None)?, reviewer)
     }
 
@@ -264,19 +273,19 @@ impl Forge for Gh {
     }
 
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
-        let number = format!("number={number}");
+        let number_field = format!("number={number}");
         let ask = |query: String| {
-            let query = format!("query={query}");
+            let query_field = format!("query={query}");
             let arguments = [
                 "graphql",
                 "-f",
-                &query,
+                &query_field,
                 "-F",
                 "owner={owner}",
                 "-F",
                 "name={repo}",
                 "-F",
-                &number,
+                &number_field,
             ];
             self.one(&arguments, None)
         };
@@ -387,8 +396,8 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
 pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThread>, String> {
     let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
     let path = ["data", "repository", "pullRequest", "reviewThreads"];
-    let threads = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let threads = threads.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let threads = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
     let more = threads.get("pageInfo").and_then(|info| info.get("hasNextPage"));
     if more.and_then(Value::as_bool) != Some(false) {
         return Err(format!("the pull request has more than {THREADS_MAX} review threads"));
@@ -416,13 +425,13 @@ pub fn settled_replies_from_json(
 ) -> Result<Vec<PullComment>, String> {
     let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
     let path = ["data", "repository", "pullRequest", "reviewThreads", "nodes"];
-    let nodes = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let nodes = nodes.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let nodes = reached.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
     let mut replies = Vec::new();
     for node in nodes {
         let Some(thread) = reviewer_thread(node, bare, reviewer, true)? else { continue };
-        let comments = node.get("comments").and_then(|listing| listing.get("nodes"));
-        let comments = comments.and_then(Value::as_array).unwrap_or_default();
+        let listed = node.get("comments").and_then(|listing| listing.get("nodes"));
+        let comments = listed.and_then(Value::as_array).unwrap_or_default();
         for comment in comments.iter().skip(1) {
             let place = format!("a reply on the reviewer's resolved thread on `{}`", thread.path);
             replies.push(comment_of(comment, place)?);
@@ -440,8 +449,8 @@ pub fn settled_replies_from_json(
 /// When the answer has another shape.
 pub fn conversation_from_json(answer: &Value) -> Result<Vec<PullComment>, String> {
     let path = ["data", "repository", "pullRequest"];
-    let pull = path.iter().try_fold(answer, |inner, key| inner.get(key));
-    let pull = pull.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
+    let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
+    let pull = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
     let nodes = |key: &str| {
         let found = pull.get(key).and_then(|listing| listing.get("nodes"));
         found.and_then(Value::as_array).ok_or_else(|| format!("GitHub sent no `{key}`"))
@@ -503,8 +512,8 @@ fn reviewer_thread(
     reviewer: &str,
     resolved_by_reviewer: bool,
 ) -> Result<Option<OpenThread>, String> {
-    let comments = node.get("comments").and_then(|comments| comments.get("nodes"));
-    let comments = comments.and_then(Value::as_array).unwrap_or_default();
+    let listed = node.get("comments").and_then(|comments| comments.get("nodes"));
+    let comments = listed.and_then(Value::as_array).unwrap_or_default();
     let Some((first, later)) = comments.split_first() else { return Ok(None) };
     let author = |comment: &Value, key: &str| {
         let found = comment.get("author").and_then(|author| author.get(key));
@@ -513,8 +522,8 @@ fn reviewer_thread(
     if author(first, "__typename") != "Bot" || author(first, "login") != bare {
         return Ok(None);
     }
-    let resolved = node.get("isResolved").and_then(Value::as_bool);
-    let resolved = resolved.ok_or("GitHub sent a thread without `isResolved`")?;
+    let flag = node.get("isResolved").and_then(Value::as_bool);
+    let resolved = flag.ok_or("GitHub sent a thread without `isResolved`")?;
     let resolved_by = node.get("resolvedBy").filter(|by| **by != Value::Null);
     // GraphQL names an app here as a `User` whose login ends in `[bot]`; one named as a `Bot`
     // gets the `[bot]` too, so that no app is ever taken for a code owner.
@@ -577,7 +586,7 @@ pub fn review_request(
 ) -> String {
     assert!(matches!(event, "APPROVE" | "COMMENT"), "the reviewer approves or comments, only");
     assert!(!commit.is_empty(), "a review names the commit it reviewed");
-    let comments: Vec<String> = comments
+    let rendered: Vec<String> = comments
         .iter()
         .map(|(path, line, text)| {
             format!(
@@ -592,7 +601,7 @@ pub fn review_request(
         json::quote(commit),
         json::quote(event),
         json::quote(body),
-        comments.join(", ")
+        rendered.join(", ")
     )
 }
 
@@ -692,8 +701,8 @@ mod tests {
         assert!(super::threads_query().contains("comments(first:30)"));
         assert!(threads_from_json(&answer(true, &nodes), "nami-reviewer[bot]").is_err());
         assert!(threads_from_json(&answer(false, &nodes), "nami-reviewer").is_err());
-        let settled = settled_replies_from_json(&answer(false, &nodes), "nami-reviewer[bot]");
-        let settled = settled.unwrap();
+        let read = settled_replies_from_json(&answer(false, &nodes), "nami-reviewer[bot]");
+        let settled = read.unwrap();
         assert_eq!(settled.len(), 1, "only T2, the thread the reviewer resolved: {settled:?}");
         assert_eq!(settled[0].author, "nami-agent[bot]");
         assert_eq!(settled[0].editor.as_deref(), Some("owner"));
