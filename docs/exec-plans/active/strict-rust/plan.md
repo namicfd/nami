@@ -521,8 +521,6 @@ Two CI checks of `base`, `kernels` and `alloc-guard` beyond the stable host buil
 A post-merge job runs the tests of `base`, `kernels` and `alloc-guard` under Miri on the pinned
 nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` (ADR-0014). Tests
 that Miri cannot run (time limits, I/O) are skipped with `cfg_attr(miri, ignore)` and a reason.
-`test-integrity` counts each as an added ignore (ADR-0033, point 7), so if there are any, ask
-the code owner for the `changes-tests` label; the task waits for the owner anyway.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
