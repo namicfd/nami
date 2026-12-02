@@ -52,11 +52,11 @@ pub fn run(arguments: &[&str]) -> ExitCode {
         }
     };
     let root = crate::workspace_root();
-    let runs = pinned_nightly(&root).and_then(|nightly| {
+    let planned = pinned_nightly(&root).and_then(|nightly| {
         let ui_cases = ui_cases(&root)?;
         Ok(runs(&nightly, mode, &ui_cases))
     });
-    let runs = match runs {
+    let runs = match planned {
         Ok(runs) => runs,
         Err(error) => {
             eprintln!("error[fmt]: {error}");
@@ -68,8 +68,8 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let [toolchain, toolchain_source] = crate::hook::TOOLCHAIN_VARIABLES;
     let mut failed = false;
     for run in &runs {
-        let mut command = Command::new(run.program);
-        let command = command
+        let mut program = Command::new(run.program);
+        let command = program
             .args(&run.arguments)
             .current_dir(root.join(run.directory))
             .env_remove(toolchain)

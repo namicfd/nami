@@ -542,12 +542,12 @@ mod tests {
     fn a_look_alike_call_is_another_call_site() {
         let module = "xtask/src/tidy/rust_source.rs";
         let base = real(module);
-        let head = replaced(
+        let unqualified = replaced(
             &base,
             "        self.check_derives(&node.attrs);\n        visit::visit_item_struct",
             "        check_derives(&node.attrs);\n        visit::visit_item_struct",
         );
-        let head = format!("{head}\nfn check_derives(_: &[Attribute]) {{}}\n");
+        let head = format!("{unqualified}\nfn check_derives(_: &[Attribute]) {{}}\n");
         let before = rules::call_sites(module, &base).unwrap();
         let after = rules::call_sites(module, &head).unwrap();
         let site = ("Visitor::visit_item_struct".to_owned(), "self.check_derives".to_owned());

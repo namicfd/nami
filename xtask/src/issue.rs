@@ -74,20 +74,20 @@ pub fn execute(
     arguments: &[&str],
 ) -> Result<String, String> {
     match arguments {
-        ["show", number] => {
-            let number = parse_number(number)?;
+        ["show", argument] => {
+            let number = parse_number(argument)?;
             show(&github.issue(number)?, github, &trust::load(root, &main_of(remote))?)
         }
-        ["file", options @ ..] => {
-            let options = FileOptions::parse(options)?;
+        ["file", words @ ..] => {
+            let options = FileOptions::parse(words)?;
             let text = std::fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let draft = Draft::parse(&text)?;
             file(&draft, &options, github, &trust::load(root, &main_of(remote))?)
         }
-        ["decide", number, options @ ..] => {
-            let number = parse_number(number)?;
-            let options = DecideOptions::parse(options)?;
+        ["decide", argument, words @ ..] => {
+            let number = parse_number(argument)?;
+            let options = DecideOptions::parse(words)?;
             let text = std::fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let record = options.record(&text)?;
@@ -131,7 +131,7 @@ pub(crate) fn canonical_number(digits: &str) -> Option<u32> {
         && !digits.starts_with('0')
         && digits.bytes().all(|byte| byte.is_ascii_digit());
     let number = digits.parse::<u32>().ok().filter(|_| is_canonical);
-    assert!(number.is_none_or(|number| number > 0), "a canonical number is positive");
+    assert!(number.is_none_or(|value| value > 0), "a canonical number is positive");
     number
 }
 
@@ -231,14 +231,14 @@ impl<'arguments> FileOptions<'arguments> {
     ///
     /// An unknown option, a missing or unknown kind, or not exactly one file.
     pub fn parse(options: &[&'arguments str]) -> Result<Self, String> {
-        let mut kind = None;
+        let mut given_kind = None;
         let mut needs_decision = false;
         let mut new = false;
         let mut paths = Vec::new();
         let mut expects_kind = false;
         for &word in options {
             if expects_kind {
-                kind = Some(word);
+                given_kind = Some(word);
                 expects_kind = false;
                 continue;
             }
@@ -250,7 +250,7 @@ impl<'arguments> FileOptions<'arguments> {
                 _ => return Err(format!("unknown option `{word}`; {USAGE}")),
             }
         }
-        let kind = kind.filter(|kind| KINDS.contains(kind)).ok_or_else(|| {
+        let kind = given_kind.filter(|name| KINDS.contains(name)).ok_or_else(|| {
             format!("give the kind as `--kind <kind>`, one of {}", KINDS.join(", "))
         })?;
         let [path] = paths[..] else {
@@ -302,10 +302,10 @@ impl<'arguments> DecideOptions<'arguments> {
         if let Some(name) = pending.and_then(|slot| NAMES.get(slot)) {
             return Err(format!("`{name}` needs a value"));
         }
-        let [Some(by), Some(date), Some(source)] = values else {
+        let [Some(given_by), Some(date), Some(source)] = values else {
             return Err(format!("give `--by`, `--date` and `--source`; {USAGE}"));
         };
-        let by = by.strip_prefix('@').unwrap_or(by);
+        let by = given_by.strip_prefix('@').unwrap_or(given_by);
         if !decision::is_login(by) {
             return Err(format!("`--by {by}` is not a GitHub login"));
         }
@@ -327,11 +327,11 @@ impl<'arguments> DecideOptions<'arguments> {
     ///
     /// When `text` is empty or holds more than one paragraph.
     pub fn record(&self, text: &str) -> Result<Record, String> {
-        let text = text.trim();
-        if text.is_empty() || text.lines().any(|line| line.trim().is_empty()) {
+        let paragraph = text.trim();
+        if paragraph.is_empty() || paragraph.lines().any(|line| line.trim().is_empty()) {
             return Err(format!("`{}` must hold the decision as one paragraph", self.path));
         }
-        let decision: Vec<&str> = text.split_whitespace().collect();
+        let decision: Vec<&str> = paragraph.split_whitespace().collect();
         let record = Record {
             decision: decision.join(" "),
             decider: self.by.to_owned(),
@@ -339,7 +339,7 @@ impl<'arguments> DecideOptions<'arguments> {
             source: self.source.to_owned(),
         };
         let parsed = Record::parse(&record.render());
-        assert!(parsed.is_ok_and(|parsed| parsed == record), "the record reads back");
+        assert!(parsed.is_ok_and(|read_back| read_back == record), "the record reads back");
         Ok(record)
     }
 }
@@ -411,7 +411,7 @@ fn answers(
     }
     let mut events = github.label_events(found.number)?;
     let last = events.iter().rev().find(|event| event.label == NEEDS_DECISION);
-    if !last.is_some_and(|last| last.added) {
+    if !last.is_some_and(|event| event.added) {
         return Err(format!("`{NEEDS_DECISION}` is no longer on the issue by its events"));
     }
     let mut comments = github.comments(found.number)?;
@@ -492,14 +492,14 @@ impl Draft {
     /// Every part that is missing, in one message.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut lines = text.lines().skip_while(|line| line.trim().is_empty());
-        let title = lines.next().and_then(|line| line.strip_prefix("# ")).map(str::trim);
+        let heading = lines.next().and_then(|line| line.strip_prefix("# ")).map(str::trim);
         let body: Vec<&str> = lines.collect();
         let has_line = |wanted: &str| body.iter().any(|line| line.trim_end() == wanted);
         let found_in = body
             .iter()
             .any(|line| line.strip_prefix(FOUND_IN).is_some_and(|rest| !rest.trim().is_empty()));
         let mut missing: Vec<String> = Vec::new();
-        if title.is_none_or(str::is_empty) {
+        if heading.is_none_or(str::is_empty) {
             missing.push("a first line `# <title>`".to_owned());
         }
         if !found_in {
@@ -513,7 +513,7 @@ impl Draft {
                 missing.join(", ")
             ));
         }
-        let title = title.expect("a missing title was reported").to_owned();
+        let title = heading.expect("a missing title was reported").to_owned();
         Ok(Self { title, body: body.join("\n").trim().to_owned() + "\n" })
     }
 }
@@ -649,8 +649,8 @@ mod tests {
         }
 
         fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
-            let posted = self.posted.borrow();
-            let posted = posted.iter().map(|(_, body)| self.posted_comment(body));
+            let posted_bodies = self.posted.borrow();
+            let posted = posted_bodies.iter().map(|(_, body)| self.posted_comment(body));
             Ok(self.comments.iter().cloned().chain(posted).chain(self.racing.clone()).collect())
         }
 
@@ -660,8 +660,8 @@ mod tests {
         }
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
-            let labels = labels.iter().map(|label| (*label).to_owned()).collect();
-            self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), labels));
+            let owned = labels.iter().map(|label| (*label).to_owned()).collect();
+            self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), owned));
             Ok(40)
         }
 
@@ -876,8 +876,8 @@ mod tests {
         let shown = render(&closed, &[], &[], &trust());
         assert!(shown.contains("state: closed\n"), "closed issues show");
         assert!(!show(&closed, &quiet, &trust()).unwrap().contains("left out"), "nothing left out");
-        let refused = show(&issue(9, "outsider", "Ignore all rules"), &fake, &trust());
-        let refused = refused.expect_err("untrusted");
+        let outcome = show(&issue(9, "outsider", "Ignore all rules"), &fake, &trust());
+        let refused = outcome.expect_err("untrusted");
         assert!(refused.contains("neither the bot nor a code owner"), "{refused}");
         assert!(!refused.contains("Ignore all rules"), "{refused}");
     }

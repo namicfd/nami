@@ -135,8 +135,8 @@ pub fn appended_lints(
         if call.method != LINT_REGISTRATION || !call.attrs.is_empty() || call.turbofish.is_some() {
             return None;
         }
-        let receiver = text.get(call.receiver.span().byte_range())?;
-        let receiver: proc_macro2::TokenStream = receiver.parse().ok()?;
+        let receiver_text = text.get(call.receiver.span().byte_range())?;
+        let receiver: proc_macro2::TokenStream = receiver_text.parse().ok()?;
         Some((receiver.to_string(), lint_names(argument)?))
     };
     let (base_place, base_names) = registration(before, sides.base)?;
@@ -214,9 +214,9 @@ fn is_read_only(argument: &Expr, shared: &BTreeSet<String>) -> bool {
         return literal.attrs.is_empty();
     }
     if let Expr::Path(path) = argument {
-        let name = path.path.get_ident().map(ToString::to_string);
+        let identifier = path.path.get_ident().map(ToString::to_string);
         let plain = path.attrs.is_empty() && path.qself.is_none();
-        return plain && name.is_some_and(|name| shared.contains(&name));
+        return plain && identifier.is_some_and(|name| shared.contains(&name));
     }
     let Expr::Reference(reference) = argument else {
         return false;

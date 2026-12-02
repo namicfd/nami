@@ -15,7 +15,7 @@ const TOKEN_GROUPS_MAX: u32 = 4_000_000;
 /// Every token sequence in `stream`: the stream itself and the content of every group inside
 /// it, at any depth. Tokens that are neighbours in the source are neighbours in one sequence.
 #[must_use]
-pub fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
+pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
     let mut pending = vec![stream];
     let mut found = Vec::new();
     for _ in 0..TOKEN_GROUPS_MAX {
@@ -35,7 +35,7 @@ pub fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
 }
 
 /// What the ban and literal rules look for in the tokens of a macro invocation.
-pub struct Findings<'a> {
+pub(crate) struct Findings<'a> {
     /// Identifiers that start a path: `libm` in `libm::sqrt` or `::libm::sqrt`, but not in
     /// `kernels::libm::sqrt`.
     pub path_starts: Vec<&'a Ident>,
@@ -48,7 +48,7 @@ pub struct Findings<'a> {
 /// Collects the path starts, macro invocations and literals in one token sequence. Call it on
 /// each of [`sequences`] to cover a whole macro body.
 #[must_use]
-pub fn findings(sequence: &[TokenTree]) -> Findings<'_> {
+pub(crate) fn findings(sequence: &[TokenTree]) -> Findings<'_> {
     let mut found =
         Findings { path_starts: Vec::new(), macro_calls: Vec::new(), literals: Vec::new() };
     // Whether the previous tokens were a path segment followed by `::`, so that the next
@@ -90,7 +90,7 @@ fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
 }
 
 /// True if `tree` is the punctuation `character`.
-pub fn is_punct(tree: &TokenTree, character: char) -> bool {
+pub(crate) fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 

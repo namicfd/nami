@@ -181,12 +181,12 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     if digits == DATE_DIGITS {
         let (date, rest) = text.split_at(DATE_DIGITS);
-        let time = rest.strip_prefix('-')?;
-        let time_digits = time.bytes().take_while(u8::is_ascii_digit).count();
+        let time_text = rest.strip_prefix('-')?;
+        let time_digits = time_text.bytes().take_while(u8::is_ascii_digit).count();
         if time_digits != TIME_DIGITS {
             return None;
         }
-        let (time, after) = time.split_at(TIME_DIGITS);
+        let (time, after) = time_text.split_at(TIME_DIGITS);
         let field = |part: &str, from: usize, to: usize| part.get(from..to)?.parse::<u32>().ok();
         let stamp = Stamp::new(
             field(date, 0, 4)?,

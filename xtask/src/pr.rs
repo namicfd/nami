@@ -329,8 +329,8 @@ pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
     let slug = repository.map(str::to_ascii_lowercase);
     let references: Vec<String> = [
         Some(format!("#{number}")),
-        slug.as_ref().map(|slug| format!("{slug}#{number}")),
-        slug.as_ref().map(|slug| format!("https://github.com/{slug}/issues/{number}")),
+        slug.as_ref().map(|name| format!("{name}#{number}")),
+        slug.as_ref().map(|name| format!("https://github.com/{name}/issues/{number}")),
     ]
     .into_iter()
     .flatten()
@@ -339,13 +339,12 @@ pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
     let words: Vec<&str> = visible.split_whitespace().collect();
     words.array_windows().any(|&[word, next]| {
         let across = paired_across(word, next.trim_end_matches(TRAILING));
-        [Some((word, next)), across].into_iter().flatten().any(|(word, next)| {
-            let keyword = unwrapped(word.trim_end_matches(':')).trim_end_matches(':');
-            let reference = unwrapped(next.trim_end_matches(['.', ',', ';']));
-            let parenthesised =
-                reference.strip_prefix('(').and_then(|inner| inner.strip_suffix(')'));
-            let reference = parenthesised.unwrap_or(reference);
-            let reference = reference.trim_end_matches(TRAILING).to_ascii_lowercase();
+        [Some((word, next)), across].into_iter().flatten().any(|(first, second)| {
+            let keyword = unwrapped(first.trim_end_matches(':')).trim_end_matches(':');
+            let written = unwrapped(second.trim_end_matches(['.', ',', ';']));
+            let parenthesised = written.strip_prefix('(').and_then(|inner| inner.strip_suffix(')'));
+            let bare = parenthesised.unwrap_or(written);
+            let reference = bare.trim_end_matches(TRAILING).to_ascii_lowercase();
             CLOSING_WORDS.contains(&keyword.to_ascii_lowercase().as_str())
                 && references.contains(&reference)
         })
@@ -365,8 +364,8 @@ fn unwrapped(word: &str) -> &str {
     if marker.is_empty() {
         return word;
     }
-    let inner = word.strip_prefix(marker).and_then(|rest| rest.strip_suffix(marker));
-    let inner = inner.filter(|inner| !inner.is_empty() && !inner.ends_with(EMPHASIS));
+    let stripped = word.strip_prefix(marker).and_then(|rest| rest.strip_suffix(marker));
+    let inner = stripped.filter(|text| !text.is_empty() && !text.ends_with(EMPHASIS));
     inner.unwrap_or(word)
 }
 
@@ -387,8 +386,8 @@ fn without_fences(text: &str) -> String {
     let mut open: Option<&str> = None;
     let mut kept = Vec::new();
     for line in text.lines() {
-        let fence = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
-        match (open, fence) {
+        let found = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
+        match (open, found) {
             (None, Some(fence)) => open = Some(fence),
             (Some(opened), Some(fence)) if opened == fence => open = None,
             (None, None) => kept.push(line),
@@ -464,8 +463,8 @@ pub fn run_protected(options: &[&str]) -> ExitCode {
 pub fn run_body(options: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let body = std::env::var("PR_BODY").ok();
-    let branch = std::env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
-    let branch = branch.unwrap_or_else(|| {
+    let given_branch = std::env::var("PR_BRANCH").ok().filter(|branch| !branch.is_empty());
+    let branch = given_branch.unwrap_or_else(|| {
         let current = crate::task::claims::git(&root, &["branch", "--show-current"], &[], None);
         current.map_or_else(|_| String::new(), |name| name.trim().to_owned())
     });
@@ -489,7 +488,7 @@ pub fn body_problems(
     branch: &str,
     github: &dyn GitHub,
 ) -> Vec<String> {
-    let Some(body) = body else {
+    let Some(text) = body else {
         return vec![
             "error[pr-body]: the environment variable PR_BODY is not set; set it to the PR \
              description, for example `PR_BODY=\"$(gh pr view --json body --jq .body)\" cargo \
@@ -503,10 +502,10 @@ pub fn body_problems(
     };
     let base = base_of(options).expect("changed_protected accepted the options");
     // Loaded only when the description lists an issue: `None` needs neither git nor GitHub.
-    let trust = OnceCell::new();
+    let cached = OnceCell::new();
     let repository = crate::issue::github::repository_of(root, "origin");
-    check_body(body, &protected, branch, repository.as_deref(), |number| {
-        match trust.get_or_init(|| trust::load(root, base)) {
+    check_body(text, &protected, branch, repository.as_deref(), |number| {
+        match cached.get_or_init(|| trust::load(root, base)) {
             Ok(trust) => listed_issue_problem(github, trust, number),
             Err(error) => Some(error.clone()),
         }

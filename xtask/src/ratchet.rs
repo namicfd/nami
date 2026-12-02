@@ -479,11 +479,11 @@ impl Verdict {
 
     /// Records that `step` could not reach a result, for `reason`, of the kind `why`.
     pub fn fail_for<Message: fmt::Display>(&mut self, step: Step, why: Reason, reason: Message) {
-        let why = self.progress.injected_as.take().unwrap_or(why);
-        let reason = reason.to_string();
-        assert!(!reason.is_empty(), "a failure says why");
-        let line = format!("{}: {reason}", step.name());
-        if !why.settleable() {
+        let kind = self.progress.injected_as.take().unwrap_or(why);
+        let reason_text = reason.to_string();
+        assert!(!reason_text.is_empty(), "a failure says why");
+        let line = format!("{}: {reason_text}", step.name());
+        if !kind.settleable() {
             self.unsettled.push(line.clone());
         }
         self.failed.push(line);
@@ -921,17 +921,18 @@ pub fn judge_with(
     verdict
 }
 
-/// The step [`Step::Observations`]: that `observed` are the observations of these trees.
+/// The step [`Step::Observations`]: that `observations_read` holds the observations of these
+/// trees.
 fn observations_step(
     base: &Path,
-    observed: Result<&Observations, &str>,
+    observations_read: Result<&Observations, &str>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::Observations);
     verdict.reach(Step::Observations, tools);
-    let observed = match verdict.inject(Step::Observations, tools, observed) {
-        Ok(observed) => observed,
+    let observed = match verdict.inject(Step::Observations, tools, observations_read) {
+        Ok(observations) => observations,
         Err(reason) => return verdict.fail(Step::Observations, reason),
     };
     for reason in observed.failures_of(Step::Observations) {
@@ -1051,9 +1052,9 @@ fn rule_set_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
 /// Fails, for no verdict, if the observations name another commit than the one judged, or
 /// another pull request head.
 fn same_commits(observed: &Observations, tools: &Tools<'_>) -> Result<(), String> {
-    let judged =
+    let judged_commit =
         tools.commits.as_deref().and_then(|range| range.split_once("..")).map(|(_, head)| head);
-    if let Some(judged) = judged
+    if let Some(judged) = judged_commit
         && !observed.commit.is_empty()
         && observed.commit != judged
     {
@@ -1063,9 +1064,9 @@ fn same_commits(observed: &Observations, tools: &Tools<'_>) -> Result<(), String
             observed.commit
         ));
     }
-    let pr_head =
+    let judged_head =
         tools.review.as_ref().map(|source| source.head.as_str()).or(tools.pr_head.as_deref());
-    if let Some(pr_head) = pr_head
+    if let Some(pr_head) = judged_head
         && !observed.pr_head.is_empty()
         && observed.pr_head != pr_head
     {
@@ -1104,8 +1105,8 @@ fn judge_proof(
         Some(Ok(carried)) if !verdict.has_failed(Step::Carry) => Some(&carried.observations),
         Some(_) => None,
     };
-    let (rule_paths, class) = (verdict.rule_paths.clone(), verdict.class.clone());
-    let class = class.as_ref();
+    let (rule_paths, owned_class) = (verdict.rule_paths.clone(), verdict.class.clone());
+    let class = owned_class.as_ref();
     let inputs = mutants::Inputs { base, head, rule_paths: &rule_paths, evidence, tools, class };
     mutants::judge(&inputs, verdict);
     review_gate(base, tools, verdict);

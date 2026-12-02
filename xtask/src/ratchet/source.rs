@@ -575,7 +575,7 @@ mod tests {
         assert_eq!(messages(&base, &base), Vec::<String>::new());
         let path_ban = "PathBan {\n    id: \"direct-libm\",\n    segment: \"libm\",";
         let as_macro = "MacroBan {\n    id: \"direct-libm\",\n    names: &[\"libm\"],";
-        let moved = base.replacen(
+        let emptied = base.replacen(
             "pub const PATH_BANS: &[PathBan] = &[",
             "pub const PATH_BANS: &[PathBan] = &[];\nconst UNUSED: &[PathBan] = &[",
             1,
@@ -585,7 +585,7 @@ mod tests {
              scope: BanScope::Everywhere,\n    message: \"m\",\n}}, "
         );
         let table = "pub const MACRO_BANS: &[MacroBan] = &[";
-        let moved = moved.replace(table, &format!("{table}{row}"));
+        let moved = emptied.replace(table, &format!("{table}{row}"));
         assert!(base.contains(path_ban), "the fixture text of the probe");
         let found = messages(&base, &moved);
         assert!(

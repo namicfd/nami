@@ -59,9 +59,9 @@ pub struct Observations {
 impl Observations {
     /// Records that the phase of `observe` for `step` failed, for `reason`.
     pub fn fail<Message: std::fmt::Display>(&mut self, step: Step, reason: Message) {
-        let reason = reason.to_string();
-        assert!(!reason.is_empty(), "a failure says why");
-        self.failures.push((step, reason));
+        let text = reason.to_string();
+        assert!(!text.is_empty(), "a failure says why");
+        self.failures.push((step, text));
     }
 
     /// Why the phase of `observe` for `step` failed, each time it did.
@@ -119,9 +119,9 @@ impl Observations {
         let seed = text_of(&value, "seed")?
             .parse::<u64>()
             .map_err(|_| "the observations' seed is not a number")?;
-        let runs =
+        let members =
             value.get("runs").and_then(Value::as_array).ok_or("the observations have no `runs`")?;
-        let runs = runs.iter().map(run_from).collect::<Result<Vec<_>, _>>()?;
+        let runs = members.iter().map(run_from).collect::<Result<Vec<_>, _>>()?;
         let (corpus, head) = (text_of(&value, "corpus")?, text_of(&value, "head")?);
         let (commit, pr_head) = (text_of(&value, "commit")?, text_of(&value, "pr_head")?);
         let failures = value
@@ -200,8 +200,8 @@ fn run_from(value: &Value) -> Result<Run, String> {
     };
     let mut files = BTreeMap::new();
     let members = value.get("files").and_then(Value::as_object).ok_or("a run has no `files`")?;
-    for (name, content) in members {
-        let content = match content {
+    for (name, member) in members {
+        let content = match member {
             Value::Null => None,
             Value::String(text) => Some(text.clone()),
             Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
@@ -232,11 +232,11 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
     let mut files: u32 = 0;
     for directory in [super::corpus::FIXTURE_DIRECTORY, super::lint::UI_DIRECTORY] {
         let mut names: Vec<String> = Vec::new();
-        for entry in fs::read_dir(base.join(directory))
+        for listed in fs::read_dir(base.join(directory))
             .map_err(|error| format!("cannot read the base's {directory}: {error}"))?
         {
             let entry =
-                entry.map_err(|error| format!("cannot read the base's {directory}: {error}"))?;
+                listed.map_err(|error| format!("cannot read the base's {directory}: {error}"))?;
             names.push(entry.file_name().to_string_lossy().into_owned());
         }
         names.sort();

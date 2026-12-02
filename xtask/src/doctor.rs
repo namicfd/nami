@@ -67,10 +67,10 @@ fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<Strin
     let toolchain = toolchain_finding(channel, toolchains.as_deref());
     let mut findings = Vec::new();
     if toolchain.is_none()
-        && let Some(channel) = channel
+        && let Some(nightly) = channel
     {
-        let list = ["rustup", "component", "list", "--installed", "--toolchain", channel];
-        findings.extend(rustfmt_finding(channel, run(&list).as_deref()));
+        let list = ["rustup", "component", "list", "--installed", "--toolchain", nightly];
+        findings.extend(rustfmt_finding(nightly, run(&list).as_deref()));
     }
     findings.extend(toolchain);
     assert!(findings.len() <= 1, "the nightly is missing, or its rustfmt is, or neither");
@@ -78,15 +78,15 @@ fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<Strin
 }
 
 fn tool_findings(root: &Path) -> Vec<String> {
-    let pins = fs::read_to_string(root.join(ACTION_FILE))
+    let parsed = fs::read_to_string(root.join(ACTION_FILE))
         .map_err(|error| error.to_string())
         .and_then(|action| pinned_tools(&action));
-    match pins {
+    match parsed {
         Ok(pins) => pins
             .iter()
             .filter_map(|pin| {
                 let output = command_output(root, &version_command(&pin.name));
-                let installed = output.and_then(|output| reported_version(&output, &pin.name));
+                let installed = output.and_then(|stdout| reported_version(&stdout, &pin.name));
                 tool_finding(pin, installed.as_deref())
             })
             .collect(),
@@ -179,8 +179,8 @@ fn version_command(tool: &str) -> Vec<&str> {
 pub fn reported_version(output: &str, tool: &str) -> Option<String> {
     output.lines().find_map(|line| {
         let mut words = line.split_whitespace();
-        let version = words.next().filter(|name| *name == tool).and_then(|_| words.next())?;
-        let version = version.strip_prefix('v').unwrap_or(version);
+        let word = words.next().filter(|name| *name == tool).and_then(|_| words.next())?;
+        let version = word.strip_prefix('v').unwrap_or(word);
         Some(version.strip_suffix(':').unwrap_or(version).to_owned())
     })
 }
@@ -190,8 +190,8 @@ pub fn reported_version(output: &str, tool: &str) -> Option<String> {
 pub fn tool_finding(pin: &Pin, installed: Option<&str>) -> Option<String> {
     let Pin { name, version } = pin;
     let state = match installed {
-        Some(installed) if installed == version => return None,
-        Some(installed) => format!("{name} {installed} is installed"),
+        Some(found) if found == version => return None,
+        Some(found) => format!("{name} {found} is installed"),
         None => format!("{name} is not installed"),
     };
     Some(format!(
@@ -212,18 +212,18 @@ pub fn toolchain_channel(toolchain_file: &str) -> Option<String> {
 
 /// The finding for the dylint library's nightly, or `None` if it is installed.
 ///
-/// `channel` is the pinned toolchain, if the file names one. `toolchains` is the output of
+/// `pinned` is the pinned toolchain, if the file names one. `listed` is the output of
 /// `rustup toolchain list`, if rustup runs.
 #[must_use]
-pub fn toolchain_finding(channel: Option<&str>, toolchains: Option<&str>) -> Option<String> {
+pub fn toolchain_finding(pinned: Option<&str>, listed: Option<&str>) -> Option<String> {
     let install = "run `(cd lints && rustup toolchain install)`";
-    let Some(channel) = channel else {
+    let Some(channel) = pinned else {
         return Some(format!(
             "error[doctor]: {LINTS_TOOLCHAIN_FILE} names no toolchain; restore its `channel = \
              \"nightly-...\"` line"
         ));
     };
-    let Some(toolchains) = toolchains else {
+    let Some(toolchains) = listed else {
         return Some(format!(
             "error[doctor]: cannot run `rustup toolchain list`, so toolchain {channel} is \
              unchecked; install rustup, then {install}"
@@ -241,13 +241,13 @@ pub fn toolchain_finding(channel: Option<&str>, toolchains: Option<&str>) -> Opt
 /// The finding for the rustfmt of the nightly `channel`, which formats the tree (ADR-0033), or
 /// `None` if it is installed.
 ///
-/// `components` is the output of `rustup component list --installed --toolchain <channel>`, if
+/// `listed` is the output of `rustup component list --installed --toolchain <channel>`, if
 /// it runs: one component per line, such as `rustfmt-x86_64-unknown-linux-gnu`.
 #[must_use]
-pub fn rustfmt_finding(channel: &str, components: Option<&str>) -> Option<String> {
+pub fn rustfmt_finding(channel: &str, listed: Option<&str>) -> Option<String> {
     assert!(!channel.is_empty(), "the nightly has a name");
     let install = format!("run `rustup component add rustfmt --toolchain {channel}`");
-    let Some(components) = components else {
+    let Some(components) = listed else {
         return Some(format!(
             "error[doctor]: cannot run `rustup component list`, so the rustfmt of {channel} is \
              unchecked; {install}"
@@ -366,7 +366,7 @@ mod tests {
     fn command_output_needs_success() {
         let root = crate::workspace_root();
         let version = super::command_output(&root, &["git", "--version"]);
-        assert!(version.is_some_and(|version| version.starts_with("git version ")), "git runs");
+        assert!(version.is_some_and(|output| output.starts_with("git version ")), "git runs");
         assert_eq!(super::command_output(&root, &["git", "no-such-subcommand"]), None);
         assert_eq!(super::command_output(&root, &["nami-no-such-program"]), None);
         assert_eq!(super::command_output(&root, &[]), None);

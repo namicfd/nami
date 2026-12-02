@@ -100,8 +100,8 @@ impl Actor {
     /// Reads a GraphQL actor: `__typename` `Bot` with the bare login, or a `User` whose login
     /// ends in `[bot]`, which is how GitHub names an app in `resolvedBy`. `None` for a deleted
     /// account.
-    fn from_graphql(actor: Option<&Value>) -> Option<Self> {
-        let actor = actor.filter(|actor| **actor != Value::Null)?;
+    fn from_graphql(field: Option<&Value>) -> Option<Self> {
+        let actor = field.filter(|value| **value != Value::Null)?;
         let login = actor.get("login").and_then(Value::as_str)?;
         let kind = actor.get("__typename").and_then(Value::as_str).unwrap_or_default();
         Some(if kind == "Bot" {
@@ -594,10 +594,10 @@ pub fn threads_from(value: &Value) -> Result<ThreadPage, String> {
         .try_fold(value, |inner, key| inner.get(key))
         .ok_or("GitHub sent no review threads; check the pull request number")?;
     let info = threads.get("pageInfo");
-    let next = match info.and_then(|info| info.get("hasNextPage")) {
+    let next = match info.and_then(|page| page.get("hasNextPage")) {
         Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(
-            info.and_then(|info| info.get("endCursor"))
+            info.and_then(|page| page.get("endCursor"))
                 .and_then(Value::as_str)
                 .filter(|cursor| !cursor.is_empty())
                 .ok_or("GitHub says there are more review threads, and gives no cursor")?
@@ -714,11 +714,11 @@ impl Reviews for GhReviews {
     fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
         let query = format!("query={THREADS_QUERY}");
         let number = format!("n={pull}");
-        let cursor = after.map(|after| format!("c={after}"));
+        let cursor = after.map(|previous| format!("c={previous}"));
         let mut arguments =
             vec!["graphql", "-f", &query, "-F", "o={owner}", "-F", "r={repo}", "-F", &number];
-        if let Some(cursor) = &cursor {
-            arguments.extend(["-f", cursor]);
+        if let Some(argument) = &cursor {
+            arguments.extend(["-f", argument]);
         }
         let text = self.api(&arguments)?;
         let value = json::parse(&text)

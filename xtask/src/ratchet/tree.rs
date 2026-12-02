@@ -92,8 +92,9 @@ fn visit(
         return Ok(());
     }
     let (key, named) = key_of(&relative);
-    let why = if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
-    if let Some(why) = why {
+    let refusal =
+        if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
+    if let Some(why) = refusal {
         let content = if kind.is_file() { fs::read(entry.path())? } else { Vec::new() };
         insert(found, key, Entry::Refused { why, content });
     } else if kind.is_symlink() {
@@ -477,10 +478,10 @@ mod tests {
             tree.write("lints/src/\\xff.rs", "spelled like the escape");
             tree.write("crates/a/\\xff.rs", "spelled like the escape");
         }
-        let held = ["lints/src", "crates/a"]
+        let held_per_directory = ["lints/src", "crates/a"]
             .map(|directory| write_odd(&head.root().join(directory).join(odd), "hidden"));
-        assert_eq!(held[0], held[1], "one file system holds both names or neither");
-        let held = held[0];
+        let [held, held_in_crates] = held_per_directory;
+        assert_eq!(held, held_in_crates, "one file system holds both names or neither");
         let found = entries(base.root()).unwrap();
         let outside = found.get("crates/a/\\xff.rs");
         assert_eq!(outside, Some(&Entry::File(b"spelled like the escape".to_vec())), "outside");
