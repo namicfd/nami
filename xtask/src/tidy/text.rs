@@ -168,8 +168,9 @@ fn line_comment(body: &str, line: u32, trailing: bool) -> LineComment<'_> {
     LineComment { line, marker, content, trailing }
 }
 
-/// The lexer's state after the code byte at `index` of `text`, and the index it resumes at: a
-/// literal or a block comment may start there, and a character literal is skipped whole.
+/// The lexer's state after the code byte at `index` of `text`, and the index it resumes at (one
+/// at or before `index` reads on from the next byte): a literal or a block comment may start
+/// there, and a character literal is skipped whole.
 fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     assert!(text.is_char_boundary(index) && index < text.len(), "a step starts at a character");
     let rest = &text[index..];
@@ -179,7 +180,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
         return (Lexer::Block(1), index + 2);
     }
     if rest.starts_with('"') {
-        return (Lexer::Quoted(false), index + 1);
+        return (Lexer::Quoted(false), index);
     }
     let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
         !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
@@ -207,7 +208,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
             return (Lexer::Code, index + 1 + close + 1);
         }
     }
-    (Lexer::Code, index + 1)
+    (Lexer::Code, index)
 }
 
 /// The lexer's state after the byte at `index` inside a block comment at `depth`, whose text
@@ -222,7 +223,7 @@ fn block_step(rest: &str, index: usize, depth: u32) -> (Lexer, usize) {
         let deeper = depth.checked_add(1).expect("a source file is shorter than 2^32 bytes");
         (Lexer::Block(deeper), index + 2)
     } else {
-        (Lexer::Block(depth), index + 1)
+        (Lexer::Block(depth), index)
     }
 }
 
@@ -835,6 +836,35 @@ mod tests {
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
+    }
+
+    // Goal: the lexer skips exactly each literal and block comment, no byte more or less, so a
+    // comment right after one is found and none is found inside one. Each case tells the lexer
+    // from one that resumes a byte or more early or late; some are token sequences that no
+    // compiler accepts, which the lexer reads all the same. An indented comment line joins the
+    // block above it, and `round` must be followed by white space.
+    #[test]
+    fn comment_history_lexer_resumes_exactly() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("    // In round\n    // 14.\n"), [1]);
+        assert_eq!(history_lines("fn a() {} /* x */ // #1\n"), [1]);
+        assert_eq!(history_lines("const A: &str = r##\"##// #1\"##;\n"), none);
+        assert_eq!(history_lines("const B: char = '\"'; // #1\n"), [1]);
+        assert_eq!(history_lines("'a'\"'// #1\n"), none);
+        assert_eq!(history_lines("/* a */*/ // #1\n"), [1]);
+        assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
+        assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
+        assert_eq!(history_lines("// round14 and rounds2.\n"), none);
+    }
+
+    // Goal: a fence closes once, and its closer opens no new fence; a code span closes once,
+    // and its closing run opens no new span. So the text between two fenced blocks, or between
+    // two spans, is prose.
+    #[test]
+    fn comment_history_closers_open_nothing() {
+        let fences = "/// ```\n/// a\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(fences), [4]);
+        assert_eq!(history_lines("/// `a` #1 `b`.\nfn a() {}\n"), [1]);
     }
 
     // Goal: a fence that nothing closes is plain text and hides no line after it, in a doc
