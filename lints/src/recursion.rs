@@ -354,9 +354,10 @@ pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
             (Err(DropUnknown::Unnormalized), _) => format!(
                 "`{name}` cannot be shown not to hold itself: a type that its fields hold does \
                  not normalize, so the lint could not finish walking what they hold, and it \
-                 reports the type to fail closed. Most likely that type grows with generic \
-                 arguments, or nests deeper than the compiler's recursion limit: hold a type \
-                 that does neither (ADR-0006, ADR-20261202-0649)"
+                 reports the type. A type that grows with its generic arguments, or nests \
+                 deeper than the compiler's recursion limit, does not normalize. If the held \
+                 type does neither, file it with `cargo xtask issue file --kind bug <file.md>` \
+                 (ADR-0006)"
             ),
         };
         span_lint(cx, lint, tcx.def_span(item), message);
