@@ -5,8 +5,9 @@
 - Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
 - Summary: `#[cfg_attr(<predicate>, ignore)]` and `#[cfg_attr(<predicate>, should_panic)]` count
   as the bare attribute for the test-integrity check, whatever the predicate, Miri's included,
-  and so do a `#[cfg]` added over a test and a `cfg!` added in its body: adding one needs the
-  `changes-tests` label from a code owner. The `cfg_attr` form of `ignore` needs a reason.
+  and so do a `#[cfg]` gate other than `test` that a test gains and a `cfg!` added in its body:
+  adding one needs the `changes-tests` label from a code owner, removing one never does. The
+  `cfg_attr` form of `ignore` needs a reason.
 
 ## Context
 
@@ -47,11 +48,14 @@ quieter ones free.
    so turning `cfg_attr(miri, ignore)` into `cfg_attr(any(miri, test), ignore)`, or into a bare
    `#[ignore]`, needs the label. A changed reason, the string of `ignore = "..."`, alone does
    not. Removing an attribute never fails the check.
-3. **A test gated by a `cfg` predicate counts as ignored under it.** A test whose `#[cfg(...)]`
-   predicates, on the test itself, on any module that encloses it, or at the top of its file,
-   differ from the base's counts as having an added ignore, and so does a test that gains a
-   `cfg!` macro in its body. Both need the label, as point 1 does. A test that is new in the PR
-   is judged as point 1 judges it.
+3. **A `cfg` gate that a test gains counts as an added ignore.** A test's gates are the
+   predicates of the `#[cfg(...)]` attributes on the test itself, on every module that encloses
+   it, and at the top of its file, except `test`, which every unit test's module has. A test
+   gains a gate when one of its gates in the head is not among its gates in the base. For a test
+   that is new in the PR, its gates in the base are those its enclosing modules had there, so a
+   new test in an unchanged `#[cfg(test)] mod tests` gains nothing. A test also gains a gate
+   when its body gains a `cfg!` macro. A gained gate needs the label, as point 1 does, in the
+   same tests in which point 1 judges an attribute. Removing a gate never fails the check.
 4. **The `cfg_attr` form of `ignore` needs a reason.** Tidy's `ignore-reason` reports an
    `ignore` without a reason inside a `cfg_attr`, at any depth, as it reports a bare one: the
    form to write is `#[cfg_attr(miri, ignore = "why Miri cannot run it")]`.
@@ -69,7 +73,9 @@ counts; that is #249.
   - `changed_ignore_predicate_needs_the_label`: `cfg_attr(miri, ignore)` becoming
     `cfg_attr(any(miri, test), ignore)`;
   - `added_cfg_gate_on_a_test_needs_the_label`: an added `#[cfg(not(miri))]` on a test and on its
-    module, and an added `if cfg!(miri) { return; }` in its body.
+    module, and an added `if cfg!(miri) { return; }` in its body; and, passing without the
+    label, a new test in an unchanged `#[cfg(test)] mod tests` and a removed
+    `#[cfg(not(miri))]`.
 - Point 4: tidy rule `ignore-reason`, extended by the task `bans-and-file-rules`, with the
   acceptance test `ignore_reason_rule_fires_in_cfg_attr`, which covers a nested `cfg_attr`. That
   task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,

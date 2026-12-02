@@ -473,15 +473,18 @@ or next to other attributes in the same one, and Miri's predicate is not exempt.
 compares each test's `ignore` and `should_panic` attributes with their predicates, the bare form
 having none: one whose predicate is not on the same test in the base is added, so
 `cfg_attr(miri, ignore)` becoming `cfg_attr(any(miri, test), ignore)` or `#[ignore]` fails. A
-changed reason, the string of `ignore = "..."`, alone does not. A test whose `#[cfg(...)]`
-predicates (on the test, on an enclosing module, or at the top of its file) differ from the
-base's, or that gains a `cfg!` in its body, counts as having an added ignore too. Three
+changed reason, the string of `ignore = "..."`, alone does not. A test that gains a `cfg` gate
+other than `test` (a `#[cfg(...)]` predicate on the test, on an enclosing module, or at the top
+of its file, that it did not have in the base; for a new test, that its enclosing modules did
+not have there), or whose body gains a `cfg!`, counts as having an added ignore too. Removing a
+gate never fails. Three
 acceptance tests check each case in both directions, failing without the label and passing
 with a code owner's: `added_cfg_attr_ignore_needs_the_label` (an added
 `#[cfg_attr(miri, ignore = "...")]`, and `should_panic` in a nested `cfg_attr`),
 `changed_ignore_predicate_needs_the_label` (`miri` becoming `any(miri, test)`) and
 `added_cfg_gate_on_a_test_needs_the_label` (`#[cfg(not(miri))]` on a test and on its module,
-and `if cfg!(miri) { return; }` in its body).
+and `if cfg!(miri) { return; }` in its body; passing without the label, a new test in an
+unchanged `#[cfg(test)] mod tests` and a removed `#[cfg(not(miri))]`).
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
