@@ -59,7 +59,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
 | `crates/reference` | Numerical references: exact solutions, manufactured solutions, convergence harness. **Protected.** |
 | `xtask/` | Project tooling: `cargo xtask tidy`, the Claude Code hooks, and `agent-token.sh`, which makes git and gh act as the `nami-agent[bot]` GitHub App. |
 | `lints/` | dylint library on a pinned nightly: compiler-level lints such as `nami_recursion`. |
-| `.claude/` | Claude Code configuration: hooks, the reviewer agents and the `review-pr` skill (ADR-0008). |
+| `.claude/` | Claude Code configuration: hooks, the reviewer agents, the `review-pr` skill (ADR-0008), and the `chief-of-staff` skill, which the maintainer starts for a supervisor session. |
 | `docs/design/` | Policy ADRs: every rule, its reason and how it is enforced. |
 | `docs/decisions/` | Technical ADRs: numerics, data layout, architecture and interfaces, decided within the rules. |
 | `docs/operations/` | Runbooks: how GitHub and the `nami-agent` bot are set up, and how to set them up again. |
