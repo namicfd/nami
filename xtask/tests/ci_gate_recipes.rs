@@ -415,20 +415,21 @@ fn check_gate(gate: &Job, needs: &[String]) {
 
 /// The recipes that the jobs `gate` needs run on their `run: just ...` lines, sorted, after
 /// checking `gate` ([`check_gate`]) and each job it needs ([`check_needed_job`]). Any other
-/// job that runs a recipe fails: `gate` would pass without it. A workflow that breaks a line
-/// other than with `\n` or `\r\n` fails first: a lone `\r` breaks a line in YAML, and U+0085,
-/// U+2028 and U+2029 do in YAML 1.1, but none of them does in [`str::lines`], so a parser could
-/// find a key that this reader does not see. A `\r\n` is read as `\n`, as YAML and [`str::lines`]
-/// both read it as one line break.
+/// job that runs a recipe fails: `gate` would pass without it. A workflow with any `\r`,
+/// U+0085, U+2028 or U+2029 fails first. A lone `\r` breaks a line in YAML, and the other three
+/// do in YAML 1.1, but none of them does in [`str::lines`], so a parser could find a key that
+/// this reader does not see. A `\r\n` would be safe, but it is rejected too, for simplicity: the
+/// repository's workflows are committed with `\n`. So a checkout that turns them into `\r\n`
+/// fails this test, a known limit, as nami's CI and agents run on Linux.
 fn workflow_recipes(workflow: &str) -> Vec<String> {
-    let lf_only = workflow.replace("\r\n", "\n");
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
     assert!(
-        !lf_only.contains(breaks),
-        "the workflow breaks lines only with \\n or \\r\\n: a lone \\r breaks a line in YAML, \
-         and U+0085, U+2028 or U+2029 in YAML 1.1, where this reader would not"
+        !workflow.contains(breaks),
+        "the workflow breaks lines only with \\n: a lone \\r breaks a line in YAML, and U+0085, \
+         U+2028 or U+2029 in YAML 1.1, where this reader would not; \\r\\n is rejected too, for \
+         simplicity, as the workflows are committed with \\n"
     );
-    let (preamble, all) = jobs(&lf_only);
+    let (preamble, all) = jobs(workflow);
     assert!(run_recipes(&preamble).is_empty(), "recipes run only in jobs");
     let gate = all.iter().find(|job| job.key == "gate").expect("a job `gate`");
     let needs = gate_needs(gate);
@@ -619,10 +620,9 @@ fn edits_that_disable_gate_fail() {
 // tag, a second space or a tab after a step's dash (one of them bringing in another job's
 // step that has `continue-on-error:`), a job-level key written twice, two spaces after a
 // colon, a lone carriage return that YAML reads as a line break, in a step's line or in a
-// script's, in a workflow whose other lines end in `\r\n` and right before a `\r\n`, and U+0085,
-// U+2028 and U+2029, which YAML 1.1 reads as line breaks, each fail. A needed job with a script, an
-// `env:` and a `with:` reads, and its script's lines may start with any text; so does a workflow
-// whose lines end in `\r\n`.
+// script's, U+0085, U+2028 and U+2029, which YAML 1.1 reads as line breaks, and `\r\n` line
+// ends, rejected for simplicity, each fail. A needed job with a script, an `env:` and a `with:`
+// reads, and its script's lines may start with any text.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -656,16 +656,16 @@ fn needed_jobs_are_plain_yaml() {
     let two_spaces = format!("{STEP}      - name: x\n        run:  true\n");
     fails(&two_spaces, "", "one space after the colon");
     let line_break = "breaks lines only with";
-    let lone_cr = STEP.replace("just a\n        run", "just a\r        if: false\n        run");
-    fails(&lone_cr, "", line_break);
+    fails(
+        &STEP.replace("just a\n        run", "just a\r        if: false\n        run"),
+        "",
+        line_break,
+    );
     fails(
         &format!("{STEP}      - name: x\n        run: |\n          true\r        if: false\n"),
         "",
         line_break,
     );
-    let crlf_message = workflow_panic(workflow_with(&lone_cr, "").replace('\n', "\r\n"));
-    assert!(crlf_message.contains(line_break), "a lone \\r among \\r\\n: {crlf_message}");
-    fails(&STEP.replace("run: just a\n", "run: just a\r\r\n"), "", line_break);
     for unicode_break in ['\u{85}', '\u{2028}', '\u{2029}'] {
         let hidden = format!("just a{unicode_break}        if: false\n        run");
         fails(&STEP.replace("just a\n        run", &hidden), "", line_break);
@@ -676,6 +676,6 @@ fn needed_jobs_are_plain_yaml() {
          - {{ ? & ! }}\n"
     );
     assert_eq!(workflow_recipes(&workflow_with(&good_job, "")), ["a"], "a plain needed job");
-    let crlf = workflow_with(&good_job, "").replace('\n', "\r\n");
-    assert_eq!(workflow_recipes(&crlf), ["a"], "a workflow whose lines end in \\r\\n");
+    let crlf_message = workflow_panic(workflow_with(&good_job, "").replace('\n', "\r\n"));
+    assert!(crlf_message.contains(line_break), "`\\r\\n` line ends: {crlf_message}");
 }
