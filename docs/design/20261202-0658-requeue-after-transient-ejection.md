@@ -29,7 +29,10 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
 
 1. **Transient means every failed job's log says so.** A failed merge-queue run of `ci` or
    `guardrails` is transient only when it has a failed job, and each failed job's log has a
-   line with all the parts of one of the markers in `xtask/src/queue/requeue.rs`. A marker is
+   line whose printed text, after GitHub's timestamp, starts with one of the markers in
+   `xtask/src/queue/requeue.rs`. A step's script, which GitHub's log shows before the step
+   runs, holds the marker too, but its lines start with the command or its indentation, so a
+   marker that is only written never counts, only one that is printed. A marker is
    a fixed line that `main`'s workflows print only when the infrastructure, not a check, made
    the job fail, never a raw error that a job may print and then recover from. Today there is
    one: `guardrails.yml`'s evidence step prints `ratchet: transient: the artifact egress limit
@@ -75,11 +78,11 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
   comment and no issue, wired with the two tokens as in production; filed as before: a real
   failure, one transient job beside a real one or one with an unreadable log, a run with no
   failed job, a pushed head, a PR without a head, and a second ejection of the head; the raw
-  503 line alone not transient; a stranger's marker ignored; a late job of the same merge group
-  that neither re-queues nor files; a refused enqueue that posts no comment and is filed, or
-  files nothing when the PR is in the queue after all; a refused comment that leaves the PR
-  re-queued; the marker checked against `guardrails.yml`'s text; git run without the filing
-  token; the tree check on real git histories
+  503 line alone not transient, nor the marker in a script line; a stranger's marker ignored;
+  a late job of the same merge group that neither re-queues nor files; a refused enqueue that
+  posts no comment and is filed, or files nothing when the PR is in the queue after all; a
+  refused comment that leaves the PR re-queued; the marker checked to start an `echo` in
+  `guardrails.yml`; git run without the filing token; the tree check on real git histories
   (the tested head, a head pushed since, a conflict).
 - `guardrails.yml`'s evidence step prints the marker line only when every download it tried
   was refused by the egress limit and none succeeded.
@@ -99,6 +102,11 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
   run later. When the real one is handled first, its issue stops the re-queue.
 - When both workflows' jobs of one merge group are transient and run at once, the second
   enqueue is refused, the PR is then in the queue, and nothing is filed or commented twice.
+- A human who takes a transiently ejected PR out of the queue before the job runs (the PR is
+  then not in the queue either way) does not stop the re-queue: the job cannot tell that
+  removal from the ejection without reading the PR's timeline. The PR still needs its
+  approvals and green checks to merge, and the human can remove it again, which the comment
+  then prevents from being undone.
 - If GitHub refuses the comment after a successful enqueue, the job logs it and the PR stays
   re-queued, unfiled. That head then has no record, so a later transient ejection of it could
   be re-queued a second time. Writing the record first would instead let a refused enqueue
