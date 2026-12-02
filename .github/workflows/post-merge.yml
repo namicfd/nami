@@ -40,9 +40,12 @@ jobs:
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo, dylint and cargo-mutants, as a pull request's run and then as the merge group's. They
   # are `#[ignore]` in the gate, being past nextest's limit; here they run nightly. A failure
-  # means that the ratchet no longer passes them as additive, which is a regression, or that a
-  # live file no longer holds one of their anchors exactly once: the test names the anchor, to
-  # fix in `xtask/src/ratchet/canonical.rs`.
+  # means one of three things. The ratchet no longer passes them as additive, which is a
+  # regression. A live file no longer holds one of their anchors exactly once: the test names
+  # the anchor, to fix in `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs
+  # and the anchor after them, such as a lint between `nami_empty_match` and
+  # `nami_float_reduction`, lands their insertion out of order: move that anchor in
+  # `canonical.rs` to the new neighbour.
   ratchet-canonical:
     name: ratchet (canonical diffs)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

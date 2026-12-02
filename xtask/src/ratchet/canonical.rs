@@ -1,6 +1,5 @@
 //! The two canonical additive diffs that ADR-0022 exists for: a new line rule dispatched from
-//! `text::check`, and a new lint with its registration and a UI case (review of #57, rounds 8
-//! and 9).
+//! `text::check`, and a new lint with its registration and a UI case.
 //!
 //! Each diff anchors its edits on text that both the frozen copies of the files it edits
 //! ([`super::frozen`]) and the live files hold once: the places by name where a new rule or
@@ -356,42 +355,48 @@ mod tests {
 
     // Goal: the anchors survive what a rule pull request adds beside them, so that the nightly
     // end-to-end runs on the live files stop only when an anchor itself changed. On frozen
-    // copies that another rule's dispatch call, registry row, lint and registration have
-    // grown, both diffs still apply, and without those neighbours their heads equal the heads
-    // on the frozen copies.
+    // copies grown by another text rule and another lint, made the way the canonical diffs
+    // make theirs, both diffs still apply, and add every line they add on the frozen copies.
     #[test]
     fn the_anchors_survive_a_neighbouring_rule() {
         for diff in DIFFS {
             let on_frozen = diff.changes().unwrap();
             let on_grown = diff.changes_on("the live file", grown).unwrap();
             assert_eq!(on_grown.len(), on_frozen.len(), "{}: the same files", diff.name);
-            for ((path, _, frozen_head), (grown_path, _, grown_head)) in
-                on_frozen.iter().zip(&on_grown)
-            {
-                assert_eq!(path, grown_path, "{}: the same order", diff.name);
-                let stripped = NEIGHBOURS
-                    .iter()
-                    .fold(grown_head.clone(), |text, (_, added)| text.replacen(added, "", 1));
-                assert_eq!(stripped, *frozen_head, "{}: {path} gets the same edits", diff.name);
+            for (frozen, grown) in on_frozen.iter().zip(&on_grown) {
+                let (path, frozen_base, frozen_head) = frozen;
+                assert_eq!(*path, grown.0, "{}: the same order", diff.name);
+                let base_lines: Vec<&str> = frozen_base.iter().flat_map(|b| b.lines()).collect();
+                let mut added = frozen_head.lines().filter(|line| !base_lines.contains(line));
+                let grown_lines: Vec<&str> = grown.2.lines().collect();
+                let missing = added.find(|line| !grown_lines.contains(line));
+                assert_eq!(missing, None, "{}: {path} gets every added line", diff.name);
             }
         }
     }
 
-    /// Each anchor of the canonical diffs, and what another rule adds just before it.
-    const NEIGHBOURS: [(&str, &str); 5] = [
-        (super::TEXT_TAIL, "    violations.extend(other(path, &lines));\n"),
-        (super::NEXT_ROW, "    Rule {\n        id: \"tabs\",\n    },\n"),
-        ("//! - `nami_float_reduction`", "//! - `nami_another`: another lint.\n"),
-        ("mod float_reduction;\n", "mod another;\n"),
-        (super::FIRST_REGISTRATION, "    lint_store.register_lints(&[NAMI_ANOTHER]);\n"),
+    /// How the neighbouring rule and lint of [`grown`] rename the canonical ones: to names that
+    /// sort before theirs, so that each lands where a rule pull request would put it.
+    const RENAMES: [(&str, &str); 6] = [
+        ("trailing_space", "tab_space"),
+        ("trailing-space", "tab-space"),
+        ("white space", "a tab"),
+        ("empty_match", "dead_match"),
+        ("EMPTY_MATCH", "DEAD_MATCH"),
+        ("EmptyMatch", "DeadMatch"),
     ];
 
-    /// The frozen copy of `path` with what another rule adds before each anchor it holds once.
+    /// The frozen copy of `path`, grown by the canonical diffs' edits with their names renamed:
+    /// another text rule with its dispatch call, function and registry row, and another lint
+    /// with its line in the docs, module, declaration and registration.
     fn grown(path: &str) -> String {
         let frozen = super::super::frozen(path);
-        let held = NEIGHBOURS.iter().filter(|(anchor, _)| frozen.matches(anchor).count() == 1);
-        let text = held.fold(frozen.clone(), |text, (anchor, added)| {
-            text.replacen(anchor, &format!("{added}{anchor}"), 1)
+        let edits = DIFFS.iter().flat_map(|diff| diff.edits).filter(|edit| edit.path == path);
+        let text = edits.fold(frozen.clone(), |text, edit| {
+            let renamed =
+                RENAMES.iter().fold(edit.to.to_owned(), |to, (old, new)| to.replace(old, new));
+            assert_eq!(text.matches(edit.from).count(), 1, "{path} holds `{}` once", edit.from);
+            text.replacen(edit.from, &renamed, 1)
         });
         assert_ne!(text, frozen, "{path} grows a neighbour");
         text

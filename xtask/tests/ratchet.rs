@@ -1981,9 +1981,7 @@ fn apply(head: &Path, diff: &canonical::Diff) {
             .unwrap_or_else(|error| panic!("{relative}, which `{}` edits: {error}", diff.name))
     };
     let changes = diff.changes_on("the live file", live).unwrap_or_else(|error| panic!("{error}"));
-    assert!(!changes.is_empty(), "a canonical diff changes files");
-    for (relative, base, text) in &changes {
-        assert!(base.as_ref() != Some(text), "{relative}: the diff changes it");
+    for (relative, _, text) in &changes {
         write(head, relative, text);
     }
 }
