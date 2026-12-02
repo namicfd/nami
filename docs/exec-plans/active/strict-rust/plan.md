@@ -164,7 +164,7 @@ if it does not, making it fit is a task of its own size.
 ### rustfmt-nightly
 
 Two parts: the nightly formatter with the reformat, then the one-form lints that fire at most a
-few times. The reformat commit holds nothing else.
+few times.
 
 #### Nightly rustfmt
 
@@ -181,8 +181,8 @@ reformat the tree in the same PR.
   `cargo +<pinned nightly> fmt`. Read the pin from `lints/rust-toolchain.toml`; never write it
   twice.
 - `cargo xtask doctor` reports a missing nightly rustfmt with the command that installs it.
-- The reformat is one commit of its own with no other change, so that `git blame` can skip it:
-  list it in a new `.git-blame-ignore-revs`.
+- No blame ignore list, so the reformat needs no commit of its own for blame
+  (ADR-20261202-0710).
 
 Acceptance: the hook test shows that the edit hook formats with the pinned nightly, and the
 doctor test that a missing one is reported.
@@ -471,7 +471,7 @@ wait for the owner.
 Rules ported from TigerBeetle's `tidy.zig`, which read file modes, sizes and contents:
 
 - `file-kind`: every tracked file has an extension on an allow-list, or a name on a list
-  (`justfile`, `LICENSE`, `CODEOWNERS`);
+  (`justfile`, `LICENSE`, `CODEOWNERS`; never `.git-blame-ignore-revs`, ADR-20261202-0710);
 - `executable`: only files on a list have the executable bit;
 - `text-bytes`: no tab, no carriage return and no trailing whitespace in a text file, and a
   final newline;
