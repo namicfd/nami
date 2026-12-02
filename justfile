@@ -44,9 +44,9 @@ test-checked:
 dylint:
     cargo xtask dylint
 
-# Licenses, advisories, bans and sources (ADR-0001). Only the advisory-database download needs
-# the network: retry it, then check offline. If every attempt fails, fail: never check against a
-# stale database.
+# Licenses, advisories, bans and sources (ADR-0001). Download the advisory database, retrying,
+# then check offline; the offline check needs the workspace's crates downloaded already, as a
+# build does. If every download fails, fail: never check against a stale database.
 deny:
     #!/usr/bin/env bash
     set -euo pipefail
