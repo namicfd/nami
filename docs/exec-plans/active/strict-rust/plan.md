@@ -590,10 +590,10 @@ label and passes with a code owner's, and each passing case passes without it:
   `[dev-dependencies] helper = { path = "target/helper" }`, the same in the long
   `[dev-dependencies.helper]` form and in `[workspace.dependencies]`, a `[patch]` entry and a
   `[workspace] members` entry under `target/`, a dependency `path` of `../../../outside`, an
-  absolute dependency `path`, a symbolic link in the tree, and one named `target` at the root,
-  one at `lints/target` and one at `.git`;
-  passes for the allowed attribute on a test, for a file under the root's `target/` that no
-  Cargo `path` reaches, and for a dependency `path` inside the walked tree.
+  absolute dependency `path`, a symbolic link in the tree, a symbolic link named `target` at
+  the root, a symbolic link at `lints/target`, and a symbolic link at `.git`; passes for the
+  allowed attribute on a test, for a file under the root's `target/` that no Cargo `path`
+  reaches, and for a dependency `path` inside the walked tree.
 
 #### Way-out messages
 

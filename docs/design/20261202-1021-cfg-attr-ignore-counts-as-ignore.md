@@ -92,14 +92,16 @@ review.
    with `..` normalized, and refused if it is absolute, leaves the walked tree or lies under one
    of the walk's excluded directories: the root's `target/`, `lints/target/` and `.git/`. A
    member glob is not expanded; that is point 8. The maintainer's decision is to "ban symlinks
-   in the tree": a symbolic link anywhere in the walked tree is refused, and so is one at any
-   of the three excluded names, because the planned walk tests each of the three names for a
-   link before it skips it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a
-   link named `target`, `lints/target` or `.git` is refused, not skipped. That the ban reaches
-   the excluded names is this ADR's reading of his decision, in line with his comment on #248
-   accepting the source-tree reading. No label lifts these. Points 2 and 6 read every `.rs`
-   file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config` below the repository root, in
-   any directory, `docs` included, except under those three excluded directories.
+   in the tree": a symbolic link anywhere in the walked tree is refused, and so is one named
+   `target`, `lints/target` or `.git`. Those names are skipped because they hold build output
+   and git's own data, not source; a link there would point a path that tooling trusts to be
+   inside the tree (`xtask/src/ratchet.rs` runs `target/debug/xtask` of the head tree, for
+   example) at a place outside it, which neither the walk nor review reads. That the ban
+   reaches the excluded names is this ADR's own reading of the maintainer's "ban symlinks in
+   the tree", which he can accept or narrow by approving or commenting. No label lifts these.
+   Points 2 and 6 read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and
+   `.cargo/config` below the repository root, in any directory, `docs` included, except under
+   those three excluded directories.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
@@ -121,8 +123,9 @@ Cargo routes are the maintainer's decisions on #248, in his comments on that PR.
 in `crates/`, points 3 to 5, the rest of point 6 (the ban's reach to the excluded names
 included), the walk and point 8's build-script sentence are this ADR's own, written to make
 those decisions hold. The forms that point 4 matches are listed in the `test-integrity` section
-of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them down with fixtures. A form is added there without a new ADR; narrowing points
-1, 2 or 4, or the forms the plan lists, needs a policy ADR, whatever file lists them.
+of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them down with fixtures. A
+form is added there without a new ADR; narrowing points 1, 2 or 4, or the forms the plan lists,
+needs a policy ADR, whatever file lists them.
 
 This ADR does not decide whether removing or changing `should_panic`'s `expected = "..."`
 counts; that is #249.
