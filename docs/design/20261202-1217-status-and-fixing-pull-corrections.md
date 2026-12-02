@@ -59,16 +59,21 @@ This ADR decides nothing new. Each point says which text is now wrong and what h
    column, and the Enforcement item for `ready` and `claim`.** Add: "and no open pull request
    by the bot or a code owner closes it". `claim` refuses such an issue with the same reason.
    A description closes an issue as `crate::pr::closes` reads it; a pull request by anyone
-   else is never read.
+   else is never read. This hold is the one that ADR-20261202-0629's Enforcement of point 5
+   already expected ("until #220 makes `ready` hold it"), and #230 built it. ADR-0021's
+   Enforcement item for queue-failure issues stays true as written.
 6. **ADR-20261202-0629, Context, Enforcement of point 5, and Consequences.** While the
    request's pull request is open, `ready` no longer lists an issue that the request includes,
    and `claim` refuses it: that pull request is the bot's and says `Fixes #<n>`, so
    `fixing_pull_hold` holds the issue. Read "which `ready` still lists" (Context) and
    "`cargo xtask task ready` keeps offering it while the PR is open" (Consequences) as "which
-   `ready` lists until the request's pull request is open". Before that pull request is
-   opened, nothing holds the issue, so the supervisor's practice that Enforcement and
-   Consequences describe, briefing no other agent on such an issue, still holds; "until #220
-   makes `ready` hold it" ends it only from the moment the pull request is open.
+   `ready` lists until the request's pull request is open". Read "`ready` holds an issue that
+   an open PR closes only for queue-failure issues" (Consequences) as "`ready` and `claim`
+   hold every issue that an open pull request by the bot or a code owner closes". Before the
+   request's pull request is opened, nothing holds the issue, so the supervisor's practice
+   that Enforcement and Consequences describe, briefing no other agent on such an issue,
+   still holds; "until #220 makes `ready` hold it" (Enforcement) and "Until it does so for
+   every issue (#220)" (Consequences) end it only from the moment the pull request is open.
 
 ## Enforcement
 
