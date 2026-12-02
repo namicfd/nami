@@ -463,9 +463,7 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]` (an `ignore` inside `cfg_attr(miri, ...)`, which `miri`
-  adds for tests that Miri cannot run, is not an added ignore: the test still runs everywhere
-  else);
+- adds `#[ignore]` or `#[should_panic]`;
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -508,10 +506,11 @@ the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutant
 in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
 it there, out of `ci.yml`. A required check that fails in the merge queue needs an issue, so
 `cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and the
-vocabulary of job and step names that an issue may quote (ADR-0023; `Vocabulary::load` reads it
-from `QUEUE_WORKFLOWS` in `xtask/src/queue/failure.rs`) must include its names. ADR-0023's text
-stays as it is. If it does not fit, sharding it is a task of its own, before `miri`, as the
-note after the table says.
+vocabulary of job and step names that an issue may quote must include its names. ADR-0023
+defines that vocabulary as the names in `ci.yml` and `guardrails.yml`, so first write a policy
+ADR (`cargo xtask adr new --policy`) that amends ADR-0023 to add `mutants.yml`, then add it to
+`QUEUE_WORKFLOWS` in `xtask/src/queue/failure.rs`. If it does not fit, sharding it is a task of
+its own, before `miri`, as the note after the table says.
 
 #### Miri and the bare-metal build
 
@@ -522,6 +521,8 @@ Two CI checks of `base`, `kernels` and `alloc-guard` beyond the stable host buil
 A post-merge job runs the tests of `base`, `kernels` and `alloc-guard` under Miri on the pinned
 nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` (ADR-0014). Tests
 that Miri cannot run (time limits, I/O) are skipped with `cfg_attr(miri, ignore)` and a reason.
+`test-integrity` counts each as an added ignore (ADR-0033, point 7), so if there are any, ask
+the code owner for the `changes-tests` label; the task waits for the owner anyway.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
