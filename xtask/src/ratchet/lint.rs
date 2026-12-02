@@ -1406,11 +1406,11 @@ mod tests {
         // The draws replayed: the name, a crate and a stem per case, then the probe's.
         let mut replay = super::rng(5);
         let _name = replay.stem();
-        let directories = crates().unwrap();
+        let crate_directories = crates().unwrap();
         for _case in &cases {
-            let _drawn = (replay.pick(&directories), replay.stem());
+            let _drawn = (replay.pick(&crate_directories), replay.stem());
         }
-        let probe = format!("{}/tests/{}.rs", replay.pick(&directories), replay.stem());
+        let probe = format!("{}/tests/{}.rs", replay.pick(&crate_directories), replay.stem());
         assert_eq!(placements.probe, probe, "the probe is drawn after the cases");
         assert_eq!(plan(&cases, crates(), &mut super::rng(5)).1, Ok(placements));
         assert!(plan(&cases, Err("none".to_owned()), &mut super::rng(5)).1.is_err());
