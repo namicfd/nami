@@ -10,12 +10,12 @@
 //! written by hand, and the rule `adr-index-doc` fails when it holds a table, so that no copy
 //! of the index is committed to go stale or to conflict.
 
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
 use super::Kind;
 use super::id::{AdrId, Reference};
 use crate::tidy::Violation;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// The command that prints the indexes.
 pub const PRINT_COMMAND: &str = "cargo xtask adr index";

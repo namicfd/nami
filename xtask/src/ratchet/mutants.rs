@@ -39,12 +39,13 @@
 //! output is kept in `null-<workspace>.stdout` and `.stderr` in the work directory (round 9).
 //! A run that was killed, or that left out a file with mutants, is no verdict.
 
-use super::observations::{Observations, Run};
-use super::{Check, Finding, Reason, Step, Tools, Verdict};
-use crate::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
+
+use super::observations::{Observations, Run};
+use super::{Check, Finding, Reason, Step, Tools, Verdict};
+use crate::json::{self, Value};
 
 /// One cargo workspace whose rule paths are mutated.
 struct Workspace {
@@ -523,6 +524,8 @@ fn mutation_run(
              about it (a changed constant or a deleted line makes none); {first}",
             workspace.name
         ));
+    } else {
+        // No mutant and no uncovered change: the workspace has nothing to prove.
     }
 }
 
@@ -854,10 +857,13 @@ pub fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LISTED, MISSED, OUTCOMES, TIMEOUT, missed_findings, read_run, with_headers};
-    use super::{NULL, NULL_COMMENT, NULL_FILES, WORKSPACES, judge_null, listed_files};
-    use crate::ratchet::observations::{Observations, Run};
     use std::collections::BTreeMap;
+
+    use super::{
+        LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES, judge_null,
+        listed_files, missed_findings, read_run, with_headers,
+    };
+    use crate::ratchet::observations::{Observations, Run};
 
     // Goal: the null mutant shifts every line by one and appends a comment, and keeps the text
     // in between; a head file that already holds the comment is no verdict. The files of a

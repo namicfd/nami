@@ -9,6 +9,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
 use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
 use xtask::pr::{body_problems, changed_protected};
@@ -60,19 +61,29 @@ exec "$NAMI_TEST_XTASK" "$@"
 
 /// A stand-in for `rustfmt`: it records where it runs, the toolchain overrides it inherits and
 /// its arguments, and "formats" stdin by putting a line in front that names the toolchain it ran
-/// with: the inherited override, or the one the checkout pins if there is none. While
-/// `rustfmt-fails` exists, it fails like rustup without the pinned toolchain, unless an
-/// override names another toolchain.
+/// with: a `+<toolchain>` first argument, as rustup ranks it first, else `RUSTUP_TOOLCHAIN`, else
+/// the placeholder text `the pinned toolchain`. The edit hook always passes `+<nightly>`, so the
+/// tests see only the first. If `rustfmt-fails` exists, it removes it and fails once, like a run
+/// that did not finish.
 const FAKE_RUSTFMT: &str = r#"#!/bin/sh
 mkdir -p target
 echo "$PWD|$RUSTUP_TOOLCHAIN|$RUSTUP_TOOLCHAIN_SOURCE|$*" >> target/rustfmt-calls
-if [ -e rustfmt-fails ] && [ -z "$RUSTUP_TOOLCHAIN" ]; then
-    echo "error: toolchain 'pinned' is not installed" >&2
+case "$1" in
+    +*) toolchain="${1#+}" ;;
+    *) toolchain="${RUSTUP_TOOLCHAIN:-the pinned toolchain}" ;;
+esac
+if [ -e rustfmt-fails ]; then
+    rm rustfmt-fails
+    echo "error: rustfmt with $toolchain did not finish" >&2
     exit 1
 fi
-echo "// formatted by ${RUSTUP_TOOLCHAIN:-the pinned toolchain}"
+echo "// formatted by $toolchain"
 cat
 "#;
+
+/// The nightly that every scratch checkout pins in `lints/rust-toolchain.toml`, and that the edit
+/// hook therefore formats with.
+const SCRATCH_NIGHTLY: &str = "nightly-2000-01-01";
 
 /// Runs git in `directory` with a fixed identity and without the user's hooks or signing.
 fn git_output(directory: &Path, arguments: &[&str]) -> String {
@@ -112,6 +123,8 @@ impl Scratch {
         let scratch = Self { directory };
         scratch.write(".gitignore", "/target/\n");
         scratch.write("rust-toolchain.toml", "[toolchain]\n");
+        let nightly = format!("[toolchain]\nchannel = \"{SCRATCH_NIGHTLY}\"\n");
+        scratch.write("lints/rust-toolchain.toml", &nightly);
         scratch.write("xtask/README", "tooling\n");
         scratch.git(&["init", "--quiet", "--initial-branch=main"]);
         scratch.commit("base");
@@ -422,6 +435,7 @@ fn stop_without_a_session_follows_stop_hook_active() {
 #[test]
 fn session_start_extends_path_and_reports_findings() {
     let scratch = Scratch::new("session-start");
+    fs::remove_file(scratch.root().join("lints/rust-toolchain.toml")).expect("it pins a nightly");
     let env_file = scratch.directory.join("env");
     let home = std::env::var("HOME").expect("HOME is set");
     let payload = format!(r#"{{"session_id":"s1","cwd":"{}"}}"#, scratch.root().display());
@@ -721,11 +735,11 @@ fn a_nami_looking_directory_inside_the_project_is_not_a_worktree() {
     assert_eq!(cargo_calls(&inner), Vec::<String>::new(), "none of its code ran");
 }
 
-// Goal: an edited Rust file in a worktree is formatted by the rustfmt of the toolchain that
-// worktree pins, with this process's toolchain override removed; if that rustfmt cannot run,
-// this process's own formats the file and says so. Method: a fake `rustfmt` that puts a line
-// in front naming the toolchain it ran with, and fails while `rustfmt-fails` exists unless an
-// override names another toolchain.
+// Goal: an edited Rust file in a worktree is formatted by the rustfmt of the nightly that
+// worktree pins in `lints/rust-toolchain.toml`, with this process's toolchain override removed;
+// if that bounded run cannot run, an unbounded one with this process's environment formats the
+// file and says so, with the same nightly. Method: a fake `rustfmt` that puts a line in front
+// naming the toolchain it ran with, and fails once when `rustfmt-fails` exists.
 #[test]
 fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let scratch = Scratch::new("edit-rustfmt");
@@ -742,8 +756,10 @@ fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let stderr = String::from_utf8_lossy(&edited.stderr);
     assert_eq!(edited.status.code(), Some(0), "the formatted file is clean: {stderr}");
     let formatted = fs::read_to_string(&source).unwrap();
-    assert_eq!(formatted, "// formatted by the pinned toolchain\nfn a() {}\n", "the worktree's");
-    let pinned = format!("{}|||--edition 2024 --emit stdout", worktree.display());
+    let by_nightly = format!("// formatted by {SCRATCH_NIGHTLY}\n");
+    assert_eq!(formatted, format!("{by_nightly}fn a() {{}}\n"), "with the pinned nightly");
+    let arguments = format!("+{SCRATCH_NIGHTLY} --edition 2024 --emit stdout");
+    let pinned = format!("{}|||{arguments}", worktree.display());
     let calls = lines_of(&worktree, "target/rustfmt-calls");
     assert_eq!(calls, std::slice::from_ref(&pinned), "with the overrides removed");
 
@@ -753,13 +769,12 @@ fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let fell_back_stderr = String::from_utf8_lossy(&fell_back.stderr);
     let code = fell_back.status.code();
     assert_eq!(code, Some(0), "the fallback formats it: {fell_back_stderr}");
-    let note = format!("note: the rustfmt that {} pins did not run (exit 1: ", worktree.display());
+    let note = format!("note: the bounded rustfmt in {} did not run (exit 1: ", worktree.display());
     assert!(fell_back_stderr.contains(&note), "and says so: {fell_back_stderr}");
     let reformatted = fs::read_to_string(&source).unwrap();
-    let expected = "// formatted by the-project-toolchain\nfn b() {}\n";
-    assert_eq!(reformatted, expected, "by this process's rustfmt");
-    let tail = "the-project-toolchain|env|--edition 2024 --emit stdout";
-    let fallback = format!("{}|{tail}", worktree.display());
+    let expected = format!("{by_nightly}fn b() {{}}\n");
+    assert_eq!(reformatted, expected, "by the fallback, with the same nightly");
+    let fallback = format!("{}|the-project-toolchain|env|{arguments}", worktree.display());
     let all_calls = lines_of(&worktree, "target/rustfmt-calls");
     assert_eq!(all_calls, [pinned.clone(), pinned, fallback], "the worktree's first, then its own");
 }
@@ -820,7 +835,8 @@ fn a_detached_worktree_gets_the_project_rules() {
     let formatted = scratch.hook("post-edit", &edit_payload(&project, &source), &toolchain);
     assert_eq!(formatted.status.code(), Some(0), "the Rust file is formatted and clean");
     let text = fs::read_to_string(&source).unwrap();
-    assert_eq!(text, "// formatted by the-project-toolchain\nfn a() {}\n", "by the project");
+    let expected = format!("// formatted by {SCRATCH_NIGHTLY}\nfn a() {{}}\n");
+    assert_eq!(text, expected, "by the project, with the pinned nightly");
     assert_eq!(cargo_calls(&detached), Vec::<String>::new(), "none of its code ran");
 }
 
@@ -846,9 +862,9 @@ fn an_edit_in_the_project_runs_no_worktree_check() {
     let formatted = scratch.hook("post-edit", &edit_payload(&project, &source), &toolchain);
     assert_eq!(formatted.status.code(), Some(0), "the Rust file is formatted and clean");
     let calls = lines_of(&project, "target/rustfmt-calls");
-    let own =
-        format!("{}|the-project-toolchain|env|--edition 2024 --emit stdout", project.display());
-    assert_eq!(calls, [own], "by this process's rustfmt, with its toolchain kept");
+    let arguments = format!("+{SCRATCH_NIGHTLY} --edition 2024 --emit stdout");
+    let own = format!("{}|the-project-toolchain|env|{arguments}", project.display());
+    assert_eq!(calls, [own], "by this process's rustfmt, with its environment kept");
     assert_eq!(cargo_calls(&project), Vec::<String>::new(), "and no `cargo xtask tidy --file`");
 }
 
@@ -968,30 +984,39 @@ impl GitHub for Issues {
             body: String::new(),
         })
     }
+
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
         Err("not used".to_owned())
     }
+
     fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
         Err("not used".to_owned())
     }
+
     fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
         Err("not used".to_owned())
     }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("not used".to_owned())
     }
+
     fn comment(&self, _number: u32, _body: &str) -> Result<Comment, String> {
         Err("not used".to_owned())
     }
+
     fn remove_label(&self, _number: u32, _label: &str) -> Result<(), String> {
         Err("not used".to_owned())
     }
+
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         Err("not used".to_owned())
     }
+
     fn is_queued(&self, _number: u32) -> Result<bool, String> {
         Err("not used".to_owned())
     }
+
     fn head_is_here(&self, _number: u32) -> Result<bool, String> {
         Err("not used".to_owned())
     }

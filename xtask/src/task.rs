@@ -3,17 +3,17 @@
 //! task's own PR sets its `passes`.
 //!
 //! - `status`: every active task with its state, then every claimed issue.
-//! - `ready`: what can start now and nobody holds, one `id<TAB>title` per line: the plan tasks
-//!   in plan order, then the issues that agents may work on, oldest first, as `issue-<number>`.
-//! - `claim <id>`: take a task or an issue by pushing its branch `task/<id>`, with a claim
-//!   commit on `HEAD`. A task whose unfinished dependencies are claimed may be claimed on top of
-//!   their branches (a stack); otherwise `HEAD` must be on `main`.
+//! - `ready`: what can start now and nobody holds, one `id<TAB>title` per line: the plan tasks in
+//!   plan order, then the issues that agents may work on, oldest first, as `issue-<number>`.
+//! - `claim <id>`: take a task or an issue by pushing its branch `task/<id>`, with a claim commit
+//!   on `HEAD`. A task whose unfinished dependencies are claimed may be claimed on top of their
+//!   branches (a stack); otherwise `HEAD` must be on `main`.
 //! - `release <id>`: give it back by deleting the branch on the remote.
 //! - `validate`: the plan checks that `cargo xtask tidy` also runs.
 //! - `test <id>`: run a task's acceptance tests as `check-pr` does.
 //! - `check-pr <base> [<branch> [<pull request>]]`: CI's check that a change sets only its own
-//!   task's `passes`, from false to true, with its tests passing, plus advisory lines on a
-//!   branch `task/<id>` ([`passes`]).
+//!   task's `passes`, from false to true, with its tests passing, and that a branch `task/<id>`
+//!   sets it, plus advisory lines on such a branch ([`passes`]).
 //!
 //! The remote is `origin`, or `$NAMI_TASK_REMOTE`. A claim records `$NAMI_AGENT_ID` (default:
 //! git's `user.name`) and `$NAMI_SESSION_ID`, which the session-start hook exports. Under
@@ -26,16 +26,18 @@ pub mod passes;
 pub mod plan;
 pub mod pulls;
 
-use crate::issue::github::{Gh, GitHub, Issue};
-use crate::issue::{self, trust};
-use crate::queue;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::process::ExitCode;
+
 use acceptance::Nextest;
 use claims::Claim;
 use passes::Services;
 use plan::Task;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::process::ExitCode;
+
+use crate::issue::github::{Gh, GitHub, Issue};
+use crate::issue::{self, trust};
+use crate::queue;
 
 const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | release <id> | \
                      validate | test <id> | check-pr <base> [<branch> [<pull request>]]";
@@ -495,20 +497,20 @@ fn queue_failure_pull(found: &Issue) -> Option<u32> {
 /// Why agents may not work on the queue-failure issue `found` now, or `None` if they may or it
 /// is no queue-failure issue (ADR-0021, point 6):
 ///
-/// - the bot did not open the PR: agents never push to a human's PR, so a human rebases it.
-///   This holds whatever the labels say, so lifting `needs-decision` never releases it;
-/// - the PR it names is open and its description closes the issue: the fix is in flight, and
-///   the PR's merge closes the issue;
-/// - the PR is closed or merged while the issue is open, or the number is no PR: nobody can
-///   push a fix there, and a human closes the issue;
-/// - the PR's branch is not in this repository, or cannot be looked up: agents check out and
-///   push only the bot's own branches here, whatever the issue's labels say (ADR-0023), and a
-///   human handles it;
-/// - another queue-failure issue of the PR, which `found` does not name as a failure of
-///   another merge group, is claimed, or the PR's description closes it: one session at a
-///   time works the PR's queue failures (see [`sibling_hold`]);
-/// - the PR is in the merge queue: a push would take it out again. If it fails there, the
-///   new run gets its own issue.
+/// - the bot did not open the PR: agents never push to a human's PR, so a human rebases it. This
+///   holds whatever the labels say, so lifting `needs-decision` never releases it;
+/// - the PR it names is open and its description closes the issue: the fix is in flight, and the
+///   PR's merge closes the issue;
+/// - the PR is closed or merged while the issue is open, or the number is no PR: nobody can push a
+///   fix there, and a human closes the issue;
+/// - the PR's branch is not in this repository, or cannot be looked up: agents check out and push
+///   only the bot's own branches here, whatever the issue's labels say (ADR-0023), and a human
+///   handles it;
+/// - another queue-failure issue of the PR, which `found` does not name as a failure of another
+///   merge group, is claimed, or the PR's description closes it: one session at a time works the
+///   PR's queue failures (see [`sibling_hold`]);
+/// - the PR is in the merge queue: a push would take it out again. If it fails there, the new run
+///   gets its own issue.
 ///
 /// `repository` is this repository's `owner/name`, for `Fixes <owner>/<name>#<n>`, and
 /// `siblings` the open queue-failure issues that agents trust. Only whether the description
@@ -835,11 +837,12 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{State, claim_session, claims, holder_of, outside_owner_paths, plan_stage, states};
     use crate::task::claims::Claim;
     use crate::task::plan::Task;
     use crate::tidy::scratch::Scratch;
-    use std::path::PathBuf;
 
     fn task(id: &str, depends_on: &[&str], passes: bool) -> Task {
         Task {

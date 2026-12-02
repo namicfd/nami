@@ -96,8 +96,9 @@ pub fn is_punct(tree: &TokenTree, character: char) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{findings, sequences};
     use proc_macro2::TokenStream;
+
+    use super::{findings, sequences};
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
         idents.iter().map(ToString::to_string).collect()

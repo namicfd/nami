@@ -5,8 +5,8 @@
 //! pairs. The head's tidy then runs as a separate program on the same text, planted at the
 //! fixture's virtual path in a scratch copy of the head tree:
 //!
-//! - **corpus:** `tidy --file` on the planted file must report every pair that the base reports
-//!   on a firing fixture, and nothing that the base does not report on a passing one;
+//! - **corpus:** `tidy --file` on the planted file must report every pair that the base reports on
+//!   a firing fixture, and nothing that the base does not report on a passing one;
 //! - **end to end:** `tidy --root` on the whole scratch tree must report every pair of a firing
 //!   fixture at the planted path. This catches a head whose walk no longer reaches the file.
 //!
@@ -16,13 +16,14 @@
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use super::observations::{Observations, Run};
 use super::plant::{self, Rng};
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
-use std::collections::BTreeSet;
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// Where the tidy fixtures live, relative to the root.
 pub const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
@@ -475,10 +476,11 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{Report, fixtures, parse_reports, reports_of};
     use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
-    use std::path::Path;
 
     // Goal: violations are read from tidy's output, whatever the path or message holds, and
     // other lines are skipped.

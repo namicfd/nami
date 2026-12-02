@@ -26,7 +26,7 @@
         "xtask::clippy_fixtures::every_configured_lint_fires",
         "xtask::clippy_fixtures::one_form_lints_fire"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "lints-shadowing-visibility",
@@ -73,10 +73,32 @@
       "passes": false
     },
     {
+      "id": "comment-history",
+      "title": "Tidy rule: comments hold no issue numbers or review provenance; remove today's, and fix the comments a survey found wrong (TIGER_STYLE.md)",
+      "depends_on": [
+        "lints-paths-docs"
+      ],
+      "owner_paths": [
+        "docs/RULES.md",
+        "xtask/fixtures/tidy",
+        "xtask/src",
+        "xtask/tests",
+        "lints/src",
+        "crates/solver/src/lib.rs",
+        "crates/reference/src/lib.rs"
+      ],
+      "acceptance": [
+        "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
+        "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
+        "xtask::tidy::text::tests::comment_history_rule_fires"
+      ],
+      "passes": false
+    },
+    {
       "id": "lints-signatures-division",
       "title": "No bool parameters, at most four parameters, typed let _, trait parameter names kept, and no / or % on integers (ADR-0033)",
       "depends_on": [
-        "lints-paths-docs"
+        "comment-history"
       ],
       "owner_paths": [
         "Cargo.toml",

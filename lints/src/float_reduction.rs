@@ -4,9 +4,9 @@
 //! form (`values.iter().sum::<f64>()`) and in path form (`Iterator::sum::<f64>(values.iter())`):
 //!
 //! - `sum` or `product` whose result is a float, or an `Option` or `Result` of a float;
-//! - `fold` or `rfold` whose result is a float, `try_fold` or `try_rfold` whose initial value
-//!   is a float, and `reduce` whose result is an `Option` of a float, when their function adds
-//!   to or subtracts from the accumulator.
+//! - `fold` or `rfold` whose result is a float, `try_fold` or `try_rfold` whose initial value is a
+//!   float, and `reduce` whose result is an `Option` of a float, when their function adds to or
+//!   subtracts from the accumulator.
 //!
 //! The function adds to or subtracts from the accumulator if it is a path to the method of
 //! `Add` or `Sub` (`f64::add`, `core::ops::Sub::sub`), or a closure that the operand rule
@@ -17,9 +17,9 @@
 //!
 //! - a `+` or `-` with the accumulator as an operand;
 //! - a `+=` or `-=` with the accumulator as the target or the value (`value += total`);
-//! - a call of `Add::add`, `Sub::sub`, `AddAssign::add_assign` or `SubAssign::sub_assign` with
-//!   the accumulator as one of the two operands, in any spelling (`total.add(value)`,
-//!   `f64::sub(total, value)`, `value.add_assign(total)`);
+//! - a call of `Add::add`, `Sub::sub`, `AddAssign::add_assign` or `SubAssign::sub_assign` with the
+//!   accumulator as one of the two operands, in any spelling (`total.add(value)`, `f64::sub(total,
+//!   value)`, `value.add_assign(total)`);
 //! - a `mul_add` with the accumulator as the addend (`a.mul_add(b, total)`).
 //!
 //! **Selection exemption, for differences only.** An argmin or argmax compares a difference
@@ -27,19 +27,19 @@
 //! operand rule reports is silent only if all of these hold (see `is_exempt_selection`):
 //!
 //! - every sum the operand rule found is a difference: `-`, `-=`, `sub` or `sub_assign`. An
-//!   addition (`+`, `+=`, `add`, `add_assign`, `mul_add`) is always reported, so everything
-//!   the base lint reported (only additions) is still reported;
-//! - every such difference is only compared: it is a direct operand of `==`, `!=`, `<`, `<=`,
-//!   `>` or `>=`, or it initialises a `let` with one binding that is read, and read only as
-//!   such an operand;
-//! - every value the closure can return is a path to a binding of one of its parameters, a
-//!   field of one, or a tuple, struct or enum variant (`Some(best)`) built only from those. The
-//!   values it can return are its body, every `return` and `break` value, and from each of
-//!   these the tail of a block and every branch of an `if` or `match`, up to 10 000 of them;
+//!   addition (`+`, `+=`, `add`, `add_assign`, `mul_add`) is always reported, so everything the
+//!   base lint reported (only additions) is still reported;
+//! - every such difference is only compared: it is a direct operand of `==`, `!=`, `<`, `<=`, `>`
+//!   or `>=`, or it initialises a `let` with one binding that is read, and read only as such an
+//!   operand;
+//! - every value the closure can return is a path to a binding of one of its parameters, a field of
+//!   one, or a tuple, struct or enum variant (`Some(best)`) built only from those. The values it
+//!   can return are its body, every `return` and `break` value, and from each of these the tail of
+//!   a block and every branch of an `if` or `match`, up to 10 000 of them;
 //! - the closure changes nothing except by `parameter = parameter` (`best = value`): its body
 //!   contains no nested closure, no compound assignment, no other assignment, no `&mut` borrow
-//!   (written, or added by autoref as in `value.sub_assign(total)`), and no call of a function
-//!   or method that takes a `&mut` argument or receiver.
+//!   (written, or added by autoref as in `value.sub_assign(total)`), and no call of a function or
+//!   method that takes a `&mut` argument or receiver.
 //!
 //! So `if value - best < 0.0 { value } else { best }` is silent, and
 //! `if total + value > limit { total } else { value }` or `{ total - value; value }` is
@@ -55,8 +55,8 @@
 //!
 //! # Known gaps
 //!
-//! - A sum written as a loop (`for value in values { total += value; }`) is not reported. That
-//!   is also how `kernels::reduce` itself is written.
+//! - A sum written as a loop (`for value in values { total += value; }`) is not reported. That is
+//!   also how `kernels::reduce` itself is written.
 //! - A fold is checked only with a float accumulator, and only when its function is a closure
 //!   written at the call or a path to `Add` or `Sub`. A float carried inside a tuple or struct
 //!   accumulator, a function or closure bound to a name first, an accumulator copied to another
@@ -65,13 +65,15 @@
 //! - The selection exemption, by design: a closure that only compares differences with the
 //!   accumulator and returns only its parameters, without changing them, passes. It takes the
 //!   difference only to choose a parameter, so it carries no sum into the accumulator.
-//! - An accumulator bound by `ref` and read through a dereference (`|ref total, &value|
-//!   *total + value`) is not seen: the operand is `*total`, not a path to the accumulator.
-//!   The base lint misses it too.
-//! - `Sum::sum` and `Product::product` called directly, and a `sum` whose result type is a
-//!   generic parameter, are not seen.
-//! - An integration test is recognised by its path, `tests/` below the package root. A test
-//!   target that the manifest places elsewhere is linted like library code.
+//! - An accumulator bound by `ref` and read through a dereference (`|ref total, &value| *total +
+//!   value`) is not seen: the operand is `*total`, not a path to the accumulator. The base lint
+//!   misses it too.
+//! - `Sum::sum` and `Product::product` called directly, and a `sum` whose result type is a generic
+//!   parameter, are not seen.
+//! - An integration test is recognised by its path, `tests/` below the package root. A test target
+//!   that the manifest places elsewhere is linted like library code.
+
+use std::path::Path;
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::{fn_def_id, is_in_test};
@@ -88,7 +90,6 @@ use rustc_middle::ty::adjustment::{
 };
 use rustc_middle::ty::{self, Ty, TyCtxt};
 use rustc_span::{Symbol, sym};
-use std::path::Path;
 
 /// The directory, below the package root, where Cargo looks for integration tests.
 const INTEGRATION_TEST_DIRECTORY: &str = "tests";
@@ -668,8 +669,9 @@ fn is_integration_test_path(package_root: &Path, crate_root: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_integration_test_path;
     use std::path::Path;
+
+    use super::is_integration_test_path;
 
     // Goal: only a crate root in `tests/` directly below the package root is an integration
     // test; sources, benches and a `tests` directory further down or further up are not.

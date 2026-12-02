@@ -56,7 +56,8 @@ marks the tasks that merge on the ratchet's proof:
 ```
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
-lints-shadowing-visibility ── lints-paths-docs ── lints-signatures-division ── naming-rules
+lints-shadowing-visibility ── lints-paths-docs ── comment-history ── lints-signatures-division
+lints-signatures-division ── naming-rules
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
                          └─ test-integrity ── mutants-required (beside them)
@@ -112,6 +113,14 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   missed. `claim-session-id` edits only `xtask/src/hook.rs` and
   `xtask/src/task.rs`, so it runs beside `clippy-fixtures`. `rustfmt-nightly` waits for it,
   because the reformat touches every file.
+- **`comment-history` added on 2026-12-01** (maintainer: "plan this out and add it as tasks"),
+  after a survey of every comment in the tree. It comes right after `lints-paths-docs`, because
+  `rustfmt-nightly` (which rewraps every comment), `lints-shadowing-visibility` and
+  `lints-paths-docs` were already in flight, and before the rest, so that the history tags are
+  gone, and the rule stops new ones, as early as the line allows. It stays a task of its own,
+  though the owner approves it anyway: folding it into a task in flight would change that
+  task's scope, and folding it into `lints-signatures-division` would bury a diff of comments in
+  one of code.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
@@ -127,24 +136,25 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 1 | `rustfmt-nightly` | `rustfmt-nightly`, `lints-zero-cost` | rustfmt, hook, lint table | owner |
 | 2 | `lints-shadowing-visibility` | `lints-shadowing`, `lints-visibility` | lint table | owner |
 | 3 | `lints-paths-docs` | `lints-paths`, `lints-docs` | lint table | owner |
-| 4 | `lints-signatures-division` | `lints-signatures`, `lints-integer-division` | lint table, `clippy.toml`, `base` helpers | owner |
-| 5 | `naming-rules` | `lints-ident-length`, `tidy-naming` | `clippy.toml`, tidy rules | owner (fixes in `xtask/` and `lints/`) |
-| 6 | `kernel-shape` | | tidy rule | ratchet |
-| 7 | `assertion-comment-shape` | `assertion-shape`, `comment-sentence` | tidy rules | owner (about 140 assertions and 2 comments in `xtask/`) |
-| 8 | `literal-and-cfg-forms` | | tidy rules | ratchet |
-| 9 | `same-type-params` | | dylint lint | ratchet |
-| 10 | `test-cheat-lints` | | dylint lints | ratchet |
-| 11 | `escape-and-float-bans` | `escape-hatch-bans`, `float-minmax-ban` | `clippy.toml`, tidy ban table, `kernels::math` | owner |
-| 12 | `file-tree-rules` | `repo-hygiene`, `orphan-modules` | workspace rules | owner |
-| 13 | `citations-exist` | `cross-ref`, `expect-cites-record` | tidy rules | owner (needs the tree as context) |
-| 14 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
-| 15 | `mutants-required` | | CI | owner |
-| 16 | `miri` | `miri`, `bare-metal-build` | CI | owner |
-| 17 | `rustdoc-gate` | `crate-header`, `rustdoc-gate` | tidy rule, CI, crate headers | owner (its headers touch `crates/reference`) |
-| 18 | `markdown-title` | | tidy rule | ratchet |
-| 19 | `retag-style-guide` | | style guide | owner |
-| 20 | `review-tag-ratchet` | | tidy rule | ratchet |
-| 21 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
+| 4 | `comment-history` | (2026-12-01) | tidy rule, comment fixes | owner (about 245 comments in `xtask/` and `lints/`, 2 crate docs) |
+| 5 | `lints-signatures-division` | `lints-signatures`, `lints-integer-division` | lint table, `clippy.toml`, `base` helpers | owner |
+| 6 | `naming-rules` | `lints-ident-length`, `tidy-naming` | `clippy.toml`, tidy rules | owner (fixes in `xtask/` and `lints/`) |
+| 7 | `kernel-shape` | | tidy rule | ratchet |
+| 8 | `assertion-comment-shape` | `assertion-shape`, `comment-sentence` | tidy rules | owner (about 140 assertions and 2 comments in `xtask/`) |
+| 9 | `literal-and-cfg-forms` | | tidy rules | ratchet |
+| 10 | `same-type-params` | | dylint lint | ratchet |
+| 11 | `test-cheat-lints` | | dylint lints | ratchet |
+| 12 | `escape-and-float-bans` | `escape-hatch-bans`, `float-minmax-ban` | `clippy.toml`, tidy ban table, `kernels::math` | owner |
+| 13 | `file-tree-rules` | `repo-hygiene`, `orphan-modules` | workspace rules | owner |
+| 14 | `citations-exist` | `cross-ref`, `expect-cites-record` | tidy rules | owner (needs the tree as context) |
+| 15 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
+| 16 | `mutants-required` | | CI | owner |
+| 17 | `miri` | `miri`, `bare-metal-build` | CI | owner |
+| 18 | `rustdoc-gate` | `crate-header`, `rustdoc-gate` | tidy rule, CI, crate headers | owner (its headers touch `crates/reference`) |
+| 19 | `markdown-title` | | tidy rule | ratchet |
+| 20 | `retag-style-guide` | | style guide | owner |
+| 21 | `review-tag-ratchet` | | tidy rule | ratchet |
+| 22 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
 
 `mutants-required` stays on its own: whether it fits the time budget is still to be measured, and
 if it does not, making it fit is a task of its own size.
@@ -217,8 +227,76 @@ the module where the item name alone is ambiguous (`fs::read`, `io::Error`).
 
 Switch on `missing_docs_in_private_items` and `too_long_first_doc_paragraph`, and fix their
 firings: 3 in the nami crates, 140 in `xtask/`. A doc comment says what the item is for, in one
-sentence first. Rewrite `TIGER_STYLE.md`'s "every public item has a doc comment" to "every
-item", tagged with both lints.
+sentence first, and says something that the item's name and type do not: "One claimed task." on
+`Claim` or "Its title." on `title` adds nothing (the survey of 2026-12-01 found about 150 such
+docs; rewrite the ones in files this task already edits). Rewrite `TIGER_STYLE.md`'s "every
+public item has a doc comment" to "every item, and it says what the name does not", tagged with
+both lints.
+
+While here, make true three docs that the survey found wrong: `xtask/fixtures/clippy/float_cmp.rs`
+("bitwise equal", but `==` compares values), `xtask/fixtures/clippy/excessive_nesting.rs` ("Counts
+down", which it does not), and the module doc of `crates/base/src/index.rs`, which says that no
+other module may use `usize`, although tidy allows it in private constants.
+
+### comment-history
+
+The tidy rule that keeps history out of comments, with the clean-up of the comments that hold
+it, and the comments that the survey of 2026-12-01 found wrong. The survey classified all 3,257
+comment blocks on `main`: no narration, about 245 lines of history, about 10 wrong comments.
+
+#### The rule
+
+Tidy rule `comment-history`, in `text.rs` beside `debt-marker`: a Rust comment (`//`, `///`,
+`//!`) holds no issue or pull request number (`#<digits>`) and no review provenance (`review of`,
+`'s review`, `round <n>`, `rounds <n>`), outside code spans (`TIGER_STYLE.md`, Comments, docs
+and commits). Exempt: `lints/ui/`, whose files are compiler test input, and the `// path:` line
+of fixtures. The message says how to fix it: drop the reference and keep the reason; history
+goes in the commit message, a reason that outlives the change cites an ADR, and open work is a
+task.
+
+The style guide states the rule since the maintainer's decision of 2026-12-01, so the rule needs
+no ADR. `retag-style-guide` tags it.
+
+#### The clean-up
+
+The rule fires today on about 245 comment lines, 68 of them test `Goal:` lines: about 110
+review tags such as "(review of #57, round 14)" or "(#98's review)", most in `xtask/src/ratchet/`,
+`xtask/src/review/` and `xtask/tests/ratchet.rs`, and the rest bare numbers such as
+"(issue #30)" or "(#129 was refused)". Fix each by deleting the reference. Rewrite a sentence
+only where it makes no sense without it, such as "the exploit of #57's review": say what the
+exploit was.
+
+History that names no number is not the rule's to find. Fix the sentences the survey found:
+`RULES_DOC` in `xtask/src/tidy/rules_doc.rs` ("was committed until"), `check_adr` in
+`xtask/src/tidy/docs.rs` ("is no longer checked"), `refuse_rules_write` in
+`xtask/src/tidy/cli.rs` ("wrote the document until") and the module doc of
+`xtask/src/task/passes.rs` ("as it was under ADR-0017").
+
+#### Wrong comments
+
+Make each of these true:
+
+- `flip_problems` in `xtask/src/task/passes.rs`: "Before the zip" names a `zip` that the
+  function no longer has.
+- The module doc of `xtask/src/ratchet/plant.rs`: cites ADR-0022, §6 (the review gate) for the
+  placements, which are §3 and §4.
+- The `GitHub` trait in `xtask/src/issue/github.rs`: "Every error says what failed and how to fix
+  it", which "GitHub sent no string at …" does not.
+- `Stamp::new` in `xtask/src/adr/id.rs`: leaves out the upper bound, year 9999.
+- "`TIGER_STYLE.md`, Limits" in `xtask/src/tidy.rs` and `xtask/src/ratchet/tree.rs`: the
+  section is "Put a limit on everything". `citations-exist` would report both later.
+- The crate doc of `crates/solver/src/lib.rs`: describes `Solver::init` and a time loop, which do
+  not exist yet. Describe what exists; what is planned lives in the M0 plan.
+- The crate doc of `crates/reference/src/lib.rs`: cites `tools/reference-gen/`, which does not
+  exist. Say that it is planned.
+
+Rewrite these two, which are right but too terse to read: "For the CI log only" in the failed-job
+loop of `xtask/src/queue.rs`, and "Without a class, no hunk can be told exempt" in
+`xtask/src/ratchet/mutants.rs`.
+
+Out of scope: the three wrong docs in the clippy fixtures and `crates/base/src/index.rs`, which
+`lints-paths-docs` fixes, and the about 150 doc comments that only restate their item's name,
+which the reviewer flags where a change touches them (`.claude/agents/tigerstyle-reviewer.md`).
 
 ### lints-signatures-division
 
@@ -552,7 +630,7 @@ With code blocks skipped, it fires nowhere today.
 One PR to the core: tag in `docs/TIGER_STYLE.md` every rule of this plan that a tidy rule or a
 dylint lint now checks and that its task did not tag (`crate-header`, `qualifier-last`,
 `abbreviation`, `callbacks-last`, `kernel-shape`, `assertion-shape`, `float-literal-form`,
-`target-cfg`, `comment-sentence`, `markdown-title`, `nami_same_type_params`,
+`target-cfg`, `comment-sentence`, `comment-history`, `markdown-title`, `nami_same_type_params`,
 `nami_cfg_test_in_body`, `nami_constant_eq`), replacing `[review]` where the check covers the
 whole rule. Add a style-guide test that names each of these rules and requires its tag. If #77
 has moved the tags into the registry by then, tag the rows there instead, and the PR may merge

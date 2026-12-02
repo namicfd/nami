@@ -4,14 +4,14 @@
 //! (`adr-reference`), no technical ADR amends or supersedes a policy ADR (`adr-kind`), and no
 //! ADR has a status but `Superseded by` (`adr-in-force`, ADR-20261129-1613).
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
 use super::{Kind, README_NAME};
 use crate::tidy::Violation;
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
 /// are other checkouts.
@@ -249,13 +249,14 @@ fn is_reference_source(file: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
     use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
     use crate::adr::id::AdrId;
     use crate::adr::index::entry_of;
     use crate::tidy::scratch::Scratch;
-    use std::collections::BTreeSet;
-    use std::path::Path;
 
     fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
@@ -430,7 +431,7 @@ mod tests {
         for file in skipped.iter().chain(&["pr.diff", "a.patch", "mutants.out/log/a.md"]) {
             scratch.write(file, &missing);
         }
-        std::fs::write(scratch.root().join("docs/binary.md"), [0xff, 0xfe]).unwrap();
+        std::fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
         let violations = check_references(scratch.root(), &BTreeSet::new()).unwrap();
         let files: BTreeSet<String> =
             violations.iter().map(|v| v.path.display().to_string()).collect();

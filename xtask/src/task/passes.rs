@@ -2,24 +2,28 @@
 //! mechanism): a pull request sets only its own task's `passes`, from `false` to `true`, and
 //! only when that task's acceptance tests pass in this run. No change sets it back to `false`.
 //!
-//! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository.
-//!   On `pull_request` events CI passes the PR's head from the event; in the merge queue the
-//!   branch names the PR, and GitHub is asked for its head only when the entry sets `passes`.
+//! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository. On
+//!   `pull_request` events CI passes the PR's head from the event; in the merge queue the branch
+//!   names the PR, and GitHub is asked for its head.
+//! - **It must.** A PR from `task/<id>` sets that task's `passes`, unless it passes already: the
+//!   merge deletes the branch, which is the claim, so a task left false would be ready again
+//!   although its PR merged (ADR-20261201-2013). An issue's branch sets none.
 //! - **Its tests.** The task's acceptance tests, by the names the base gives them, run on the
-//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own,
-//!   as it was under ADR-0017: review guards a weakened test, not this check.
-//! - **Never back.** A task that passes at the base passes after the change too (#129 was
-//!   refused). The maintainer reopens a task in a PR merged with the admin bypass.
+//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own, as
+//!   it was under ADR-0017: review guards a weakened test, not this check.
+//! - **Never back.** A task that passes at the base passes after the change too (#129 was refused).
+//!   The maintainer reopens a task in a PR merged with the admin bypass.
 //!
 //! In the merge queue each entry is judged on its own squashed commit ([`own_base`]), so a flip
 //! ahead of it in the group is not taken for its own.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::acceptance::Acceptance;
 use super::claims::{self, git};
 use super::plan::Task;
 use crate::queue::failure::{pull_of_message, queue_entry};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// The line that marks a task as not passing yet, as the plans write it.
 const NOT_PASSING: &str = "\"passes\": false";
@@ -70,6 +74,13 @@ pub struct Services<'services> {
     pub pulls: &'services dyn Pulls,
     /// The test runner.
     pub tests: &'services dyn Acceptance,
+}
+
+/// Both services are trait objects without `Debug`, so only the type is named.
+impl std::fmt::Debug for Services<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("Services").finish_non_exhaustive()
+    }
 }
 
 /// The change that `check-pr` checks.
@@ -301,8 +312,9 @@ fn head_branch(change: &Change<'_>, pulls: &dyn Pulls) -> Result<String, String>
 
 /// CI: fail if the change sets `passes` back to `false` anywhere, or sets it to `true` on any
 /// task but its own branch's, or on its own without that task's tests passing in this run.
-/// On a branch `task/<id>`, also list the files outside the task's `owner_paths`, and say so
-/// when it leaves its own `passes` unset (both advisory). The task's definition comes from
+/// Fail too if it comes from `task/<id>` and leaves that task's `passes` false
+/// ([`left_unset`]). On a branch `task/<id>`, also list the files outside the task's
+/// `owner_paths` (advisory). The task's definition comes from
 /// the base, so a branch cannot widen its own `owner_paths` or swap its own test names; the
 /// test code is the change's own (ADR-20261129-1827, known gaps).
 ///
@@ -331,28 +343,12 @@ pub fn check_pr(
         .collect();
     let mut output = super::owner_path_warnings(root, change.branch, &base, &base_tasks)?;
     output.push_str(&plan_warnings(&base_tasks, &head_tasks).concat());
-    if flipped.is_empty() {
-        let own = change.head.map_or(change.branch, |head| head.branch.as_str());
-        let unset = task_of_branch(own)
-            .and_then(|id| base_tasks.iter().find(|task| task.id == id))
-            .filter(|task| !task.passes);
-        if let Some(task) = unset.filter(|_| queue_entry(change.branch).is_none()) {
-            output = format!(
-                "{output}warning: this PR from `{own}` leaves `passes` of `{}` false; set it in \
-                 this PR, or the task is ready again once the branch is deleted on merge\n",
-                task.id
-            );
+    match head_branch(change, services.pulls) {
+        Ok(branch) if flipped.is_empty() => problems.extend(left_unset(&branch, &base_tasks)),
+        Ok(branch) => {
+            problems.extend(flip_problems(&branch, (&base_tasks, &head_tasks), &flipped, services));
         }
-    } else {
-        match head_branch(change, services.pulls) {
-            Ok(branch) => problems.extend(flip_problems(
-                &branch,
-                (&base_tasks, &head_tasks),
-                &flipped,
-                services,
-            )),
-            Err(error) => problems.push(error),
-        }
+        Err(error) => problems.push(error),
     }
     if problems.is_empty() {
         let passed: Vec<String> = flipped
@@ -367,8 +363,30 @@ pub fn check_pr(
     let errors: Vec<String> = problems.iter().map(|problem| format!("error: {problem}")).collect();
     Err(format!(
         "{output}{}\na PR may change only its own task's `passes`, from false to true, with its \
-         acceptance tests passing (ADR-20261129-1827)",
+         acceptance tests passing, and a PR from `task/<id>` must (ADR-20261129-1827, \
+         ADR-20261201-2013)",
         errors.join("\n")
+    ))
+}
+
+/// Why a change from `branch` that sets no `passes` may not merge: it comes from `task/<id>`,
+/// and `<id>` does not pass at the base, so the merge would end its claim with the task
+/// undone (ADR-20261201-2013). An issue's branch, any other branch, and a task that is not at
+/// the base or already passes there give `None`.
+#[must_use]
+pub fn left_unset(branch: &str, base_tasks: &[Task]) -> Option<String> {
+    let id = task_of_branch(branch)?;
+    assert_eq!(branch.strip_prefix(claims::PREFIX), Some(id), "a task's branch is task/<id>");
+    assert!(!id.starts_with(crate::issue::ID_PREFIX), "an issue's branch sets no passes");
+    let task = base_tasks.iter().find(|task| task.id == id)?;
+    if task.passes {
+        return None;
+    }
+    Some(format!(
+        "this PR from `{branch}` leaves `passes` of `{id}` false, and the merge deletes the \
+         branch, so `{id}` would be ready again although its PR merged; set it to true in this \
+         PR once `cargo xtask task test {id}` passes, or, to stop unfinished, run \
+         `cargo xtask task release {id}` and record why in a PR from a `plan/<name>` branch"
     ))
 }
 
@@ -435,9 +453,10 @@ pub fn flip_problems(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::{flips, only_passes_set, reopened, task_of_branch};
     use crate::task::plan::Task;
-    use std::path::PathBuf;
 
     fn task(id: &str, passes: bool) -> Task {
         Task {

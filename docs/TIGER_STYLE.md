@@ -29,7 +29,7 @@ then leaves this file alone. Tidy rejects rule prose that names a checking tool 
 | `[rustc:<lint>]` | a rustc lint set to `warn` or `deny` in the workspace lint table |
 | `[tidy:<rule-id>]` | a rule of `cargo xtask tidy` (ADR-0006) |
 | `[dylint:<lint>]` | a lint of the project dylint library (ADR-0006) |
-| `[fmt]` | `cargo fmt --check` |
+| `[fmt]` | `just fmt-check`, with the nightly that `lints/rust-toolchain.toml` pins (ADR-0033) |
 | `[deny]` | `cargo-deny` (ADR-0001) |
 | `[planned:<id>]` | a mechanism that is promised but not built yet; each has a task in `docs/exec-plans/` |
 | `[review]` | judgement: AI reviewer and human review (ADR-0008) |
@@ -129,7 +129,10 @@ instead of hanging.
   const PRESSURE_TOLERANCE_RELATIVE: f64 = 1.0e-12;
 
   /// Solves `f(p) = 0` for the star-region pressure by Newton iteration.
-  pub fn pressure_star(pressure_guess: f64, residual: impl Fn(f64) -> (f64, f64)) -> f64 {
+  pub fn pressure_star<Residual: Fn(f64) -> (f64, f64)>(
+      pressure_guess: f64,
+      residual: Residual,
+  ) -> f64 {
       assert!(pressure_guess > 0.0, "initial pressure guess must be positive");
 
       let mut pressure = pressure_guess;
@@ -484,6 +487,13 @@ finite-volume codes, and especially in agent-written ones.
   formulas in backticks (`doc_markdown`). `[rustc:missing_docs]` `[clippy:pedantic]`
 - **Comments are sentences,** with a capital letter and a full stop, or a colon if something follows.
   End-of-line comments can be phrases. `[review]`
+- **Comments describe the code as it is, not how it got there.** A review round, an issue or pull
+  request number, or an earlier version ("used to", "no longer") goes in the commit message, where
+  `git blame` finds it. A reason that outlives the change cites an ADR, and open work is a task.
+  Agents act on what comments say: a reference to a closed issue sends them after work that is
+  done. `[review]`
+- **A comment is part of the change.** Whoever changes code makes the comments and doc comments on
+  it true again. A wrong comment is a bug: it misleads more than a missing one. `[review]`
 - **Commit messages are descriptive and say why.** A PR description is not stored in git and does
   not show in `git blame`, so it is no substitute for a commit message. `[review]`
 
@@ -516,7 +526,7 @@ finite-volume codes, and especially in agent-written ones.
 
 ### Style by the numbers
 
-- **Run `cargo fmt`.** Indentation is 4 spaces, the default of `cargo fmt`. `[fmt]`
+- **Run `just fmt`.** Indentation is 4 spaces, the formatter's default. `[fmt]`
 - **Lines are at most 100 columns, without exception.** That is two copies of the code side by side
   on one screen. `[tidy:line-length]`
 - **Functions are at most 70 lines.** `[tidy:function-length]`

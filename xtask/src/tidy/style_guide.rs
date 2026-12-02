@@ -14,13 +14,12 @@
 //! only the rule paths, not the code-owned style guide (issue #53). The rule `doc-tool-name`
 //! holds that line: rule prose that names a checking tool is describing the tool.
 
-use super::{Violation, lints, manifest, registry};
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
 
 // Which file is the style guide decides what `doc-tag` checks, so it is core (ADR-0022).
 pub use super::STYLE_GUIDE;
+use super::{Violation, lints, manifest, registry};
 
 /// The tag of a rule that no tool checks.
 const REVIEW: &str = "review";
@@ -325,10 +324,13 @@ fn lint_table_advice(table: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Mechanisms, Tag, check, check_tool_names, contains_word};
-    use super::{is_command_of, is_tag, review_count, split_code_spans, tags};
-    use crate::tidy::registry;
     use std::path::Path;
+
+    use super::{
+        Mechanisms, Tag, check, check_tool_names, contains_word, is_command_of, is_tag,
+        review_count, split_code_spans, tags,
+    };
+    use crate::tidy::registry;
 
     /// A planned mechanism to name in tags. The tests do not depend on which one it is, so
     /// they survive the day it is built and leaves the table.

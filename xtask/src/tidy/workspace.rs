@@ -4,13 +4,14 @@
 //! token rules: workspace rules have no fixtures, so the ratchet could not prove that a change
 //! to them only tightens, and their code stays with the code owner (ADR-0022).
 
-use super::{AssertionStats, Violation};
-use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+
+use super::{AssertionStats, Violation};
 
 /// File holding the maximum number of `#[expect]` attributes. Only humans raise it (ADR-0006).
 pub const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
@@ -181,11 +182,13 @@ pub fn density_violations(stats_by_crate: &BTreeMap<PathBuf, AssertionStats>) ->
 
 #[cfg(test)]
 mod tests {
-    use super::is_snapshot_draft;
-    use super::{Tally, check_expect_budget, crate_root, density_violations, expect_count};
+    use std::path::Path;
+
+    use super::{
+        Tally, check_expect_budget, crate_root, density_violations, expect_count, is_snapshot_draft,
+    };
     use crate::tidy::AssertionStats;
     use crate::tidy::scratch::Scratch;
-    use std::path::Path;
 
     // Goal: suppressions are counted as tokens: plain, inner, inside `cfg_attr`, several in one
     // attribute, and inside a macro body.

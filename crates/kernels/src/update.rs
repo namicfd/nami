@@ -3,8 +3,8 @@
 //! Copy this shape when you write a kernel:
 //!
 //! 1. a free function over slices and primitives, without `self`;
-//! 2. lengths and arguments asserted before the loop, which also lets the compiler drop the
-//!    bounds checks;
+//! 2. lengths and arguments asserted before the loop, which also lets the compiler drop the bounds
+//!    checks;
 //! 3. a branch-free loop over `array_windows` or `chunks_exact`, with no raw indexing;
 //! 4. a per-pencil backstop after the loop: every value written is finite (ADR-0004).
 //!

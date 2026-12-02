@@ -4,29 +4,28 @@
 //! `.github/workflows/review.yml` runs these after `ci` passes on a pull request's head:
 //!
 //! - `select --pr <n> --head <sha>` prints `kind=<ai|none>` and a `reason=` line, for
-//!   `$GITHUB_OUTPUT`. `ai` is an open, non-draft PR whose head is still `<sha>`, whose branch
-//!   is in this repository and whose author is `nami-agent[bot]` or a code owner: the model
-//!   reviews it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci`
-//!   bot opens no pull requests (ADR-20261129-1827).
+//!   `$GITHUB_OUTPUT`. `ai` is an open, non-draft PR whose head is still `<sha>`, whose branch is
+//!   in this repository and whose author is `nami-agent[bot]` or a code owner: the model reviews
+//!   it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci` bot opens no
+//!   pull requests (ADR-20261129-1827).
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
-//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the
-//!   facts of the trusted issues that the description lists as follow-ups (never an issue's
-//!   body or comments; ADR-20261129-1954), the code owners' comments anywhere else on the PR,
-//!   with no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the
-//!   answer's schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`.
-//!   The PR's tree is at `<tree>`. A follow-up issue that
-//!   cannot be read is reported to the job's log and described as not found: the thread that
-//!   cites it stays open, so the review fails closed.
+//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the facts of
+//!   the trusted issues that the description lists as follow-ups (never an issue's body or
+//!   comments; ADR-20261129-1954), the code owners' comments anywhere else on the PR, with no one
+//!   else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema
+//!   and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at
+//!   `<tree>`. A follow-up issue that cannot be read is reported to the job's log and described as
+//!   not found: the thread that cites it stays open, so the review fails closed.
 //! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
 //!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
 //!   reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that the head
-//!   fixes, and posts one review
-//!   on `<sha>`: `APPROVE` when nothing blocks and no earlier thread stays open, otherwise
-//!   `COMMENT` with each blocking finding as an inline thread. It posts a `COMMENT` that says
-//!   there is no verdict, and approves nothing, when the review ran over its budget or stopped
-//!   early, could not reach the model (an API error or a failed sign-in), gave an answer that
-//!   cannot be read in the schema's shape, did not run `numerics-verifier` although files under
-//!   `crates/` or `tools/` changed, or has a blocking finding that no line of the diff can hold.
+//!   fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier thread
+//!   stays open, otherwise `COMMENT` with each blocking finding as an inline thread. It posts a
+//!   `COMMENT` that says there is no verdict, and approves nothing, when the review ran over its
+//!   budget or stopped early, could not reach the model (an API error or a failed sign-in), gave an
+//!   answer that cannot be read in the schema's shape, did not run `numerics-verifier` although
+//!   files under `crates/` or `tools/` changed, or has a blocking finding that no line of the diff
+//!   can hold.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -39,13 +38,15 @@ pub mod findings;
 pub mod forge;
 pub mod placement;
 
-use crate::issue::github::Gh;
-use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
+use std::path::Path;
+use std::process::ExitCode;
+
 use findings::{Findings, Outcome};
 use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
-use std::path::Path;
-use std::process::ExitCode;
+
+use crate::issue::github::Gh;
+use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 
 const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
                      --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file>";
@@ -292,6 +293,8 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
             "- Task: `{id}`. Its section is `### {id}` in `docs/exec-plans/active/*/plan.md`, \
              and its `owner_paths` are in that plan's `tasks.json`, in the tree.\n"
         ));
+    } else {
+        // Not a task branch: the description says what the change is for.
     }
     parts.push(format!("\n## Changed files ({})\n\n", files.len()));
     for file in files {

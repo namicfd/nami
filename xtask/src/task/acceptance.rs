@@ -12,10 +12,11 @@
 //! pinned nightly. A name that matches no test, or only ignored tests, fails: zero tests run is
 //! never a pass.
 
-use crate::json::{self, Value};
-use crate::task::plan::Task;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+use crate::json::{self, Value};
+use crate::task::plan::Task;
 
 /// The workspaces that hold tests, relative to the root, in the order they are listed.
 pub const WORKSPACES: [&str; 2] = [".", "lints"];

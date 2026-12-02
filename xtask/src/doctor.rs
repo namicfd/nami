@@ -3,7 +3,8 @@
 //! The versions are pinned in one place: the `cargo install --locked name@version` lines of
 //! `.github/actions/setup/action.yml`. The doctor reads them from there, so there is no second
 //! list to keep in step. It also checks that the nightly of the dylint library
-//! (`lints/rust-toolchain.toml`) is installed.
+//! (`lints/rust-toolchain.toml`) is installed, with the rustfmt that formats the tree
+//! ([`crate::fmt`]).
 //!
 //! Every finding reads `error[doctor]: what; fix`, like a tidy violation.
 
@@ -15,7 +16,7 @@ use std::process::{Command, ExitCode, Stdio};
 const ACTION_FILE: &str = ".github/actions/setup/action.yml";
 
 /// The file that names the dylint library's nightly, relative to the workspace root.
-const LINTS_TOOLCHAIN_FILE: &str = "lints/rust-toolchain.toml";
+const LINTS_TOOLCHAIN_FILE: &str = crate::fmt::NIGHTLY_FILE;
 
 /// How a line that installs pinned tools starts.
 const INSTALL_COMMAND: &str = "cargo install";
@@ -54,8 +55,25 @@ pub fn findings(root: &Path) -> Vec<String> {
     let channel = fs::read_to_string(root.join(LINTS_TOOLCHAIN_FILE))
         .ok()
         .and_then(|toolchain_file| toolchain_channel(&toolchain_file));
-    let toolchains = command_output(root, &["rustup", "toolchain", "list"]);
-    findings.extend(toolchain_finding(channel.as_deref(), toolchains.as_deref()));
+    findings.extend(nightly_findings(channel.as_deref(), &|command| command_output(root, command)));
+    findings
+}
+
+/// The findings for the pinned nightly `channel` and its rustfmt. `run` gives the stdout of a
+/// rustup command, or `None` if it cannot run or fails. A missing toolchain is one finding,
+/// whose command installs its rustfmt too.
+fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<String>) -> Vec<String> {
+    let toolchains = run(&["rustup", "toolchain", "list"]);
+    let toolchain = toolchain_finding(channel, toolchains.as_deref());
+    let mut findings = Vec::new();
+    if toolchain.is_none()
+        && let Some(channel) = channel
+    {
+        let list = ["rustup", "component", "list", "--installed", "--toolchain", channel];
+        findings.extend(rustfmt_finding(channel, run(&list).as_deref()));
+    }
+    findings.extend(toolchain);
+    assert!(findings.len() <= 1, "the nightly is missing, or its rustfmt is, or neither");
     findings
 }
 
@@ -220,6 +238,34 @@ pub fn toolchain_finding(channel: Option<&str>, toolchains: Option<&str>) -> Opt
     ))
 }
 
+/// The finding for the rustfmt of the nightly `channel`, which formats the tree (ADR-0033), or
+/// `None` if it is installed.
+///
+/// `components` is the output of `rustup component list --installed --toolchain <channel>`, if
+/// it runs: one component per line, such as `rustfmt-x86_64-unknown-linux-gnu`.
+#[must_use]
+pub fn rustfmt_finding(channel: &str, components: Option<&str>) -> Option<String> {
+    assert!(!channel.is_empty(), "the nightly has a name");
+    let install = format!("run `rustup component add rustfmt --toolchain {channel}`");
+    let Some(components) = components else {
+        return Some(format!(
+            "error[doctor]: cannot run `rustup component list`, so the rustfmt of {channel} is \
+             unchecked; {install}"
+        ));
+    };
+    let is_rustfmt = |line: &str| {
+        let name = line.split_whitespace().next().unwrap_or("");
+        name == "rustfmt" || name.starts_with("rustfmt-")
+    };
+    if components.lines().any(is_rustfmt) {
+        return None;
+    }
+    Some(format!(
+        "error[doctor]: the rustfmt of {channel} is not installed, and `just fmt`, `just \
+         fmt-check` and the edit hook format with it; {install}"
+    ))
+}
+
 /// True if a line of `rustup toolchain list` names the toolchain `channel`. rustup prints
 /// `nightly-2026-08-20-aarch64-apple-darwin (active)`: the channel, the host, then notes.
 fn names_toolchain(line: &str, channel: &str) -> bool {
@@ -229,8 +275,10 @@ fn names_toolchain(line: &str, channel: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pin, pinned_tools, reported_version, tool_finding, toolchain_channel};
-    use super::{toolchain_finding, version_command};
+    use super::{
+        Pin, pinned_tools, reported_version, tool_finding, toolchain_channel, toolchain_finding,
+        version_command,
+    };
 
     fn pin(name: &str, version: &str) -> Pin {
         Pin { name: name.to_owned(), version: version.to_owned() }
@@ -396,6 +444,56 @@ mod tests {
         assert!(no_rustup.contains("cannot run `rustup toolchain list`"), "{no_rustup}");
         let no_channel = toolchain_finding(None, Some(installed)).expect("no channel is a finding");
         assert!(no_channel.contains("names no toolchain"), "{no_channel}");
+    }
+
+    // Goal: a nightly installed without its rustfmt is reported with the command that installs
+    // it, since the tree is formatted with that rustfmt (ADR-0033); an installed one, as rustup
+    // names it with its host, gives no finding. Method: `rustup component list --installed`
+    // outputs with and without it.
+    #[test]
+    fn missing_nightly_rustfmt_is_reported() {
+        use super::rustfmt_finding;
+        let channel = "nightly-2026-08-20";
+        let with = "cargo-x86_64-unknown-linux-gnu\nrustc-dev-x86_64-unknown-linux-gnu\n\
+                    rustfmt-x86_64-unknown-linux-gnu\n";
+        assert_eq!(rustfmt_finding(channel, Some(with)), None);
+        let without = "cargo-x86_64-unknown-linux-gnu\nrustc-dev-x86_64-unknown-linux-gnu\n\
+                       rust-std-x86_64-unknown-linux-gnu\n";
+        assert_eq!(
+            rustfmt_finding(channel, Some(without)).as_deref(),
+            Some(
+                "error[doctor]: the rustfmt of nightly-2026-08-20 is not installed, and `just \
+                 fmt`, `just fmt-check` and the edit hook format with it; run `rustup component \
+                 add rustfmt --toolchain nightly-2026-08-20`"
+            )
+        );
+        let lookalike = "rustfmt_preview-x86_64-unknown-linux-gnu\n";
+        assert!(rustfmt_finding(channel, Some(lookalike)).is_some(), "another component");
+        let unlisted = rustfmt_finding(channel, None).expect("an unchecked rustfmt is a finding");
+        assert!(unlisted.contains("cannot run `rustup component list`"), "{unlisted}");
+        assert!(unlisted.ends_with("--toolchain nightly-2026-08-20`"), "{unlisted}");
+
+        // The doctor asks rustup for the pinned nightly's components and reports what is
+        // missing: the rustfmt alone, or the whole toolchain, whose install brings rustfmt.
+        let rustup = |toolchains: &'static str, components: &'static str| {
+            move |command: &[&str]| match command {
+                ["rustup", "toolchain", "list"] => Some(toolchains.to_owned()),
+                ["rustup", "component", "list", "--installed", "--toolchain", asked] => {
+                    assert_eq!(*asked, channel, "the components of the pinned nightly");
+                    Some(components.to_owned())
+                }
+                _ => panic!("the doctor runs no other command: {command:?}"),
+            }
+        };
+        let installed = "nightly-2026-08-20-x86_64-unknown-linux-gnu\n";
+        let missing = super::nightly_findings(Some(channel), &rustup(installed, without));
+        assert_eq!(missing.len(), 1, "{missing:?}");
+        assert!(missing[0].contains("rustup component add rustfmt"), "{missing:?}");
+        let complete = super::nightly_findings(Some(channel), &rustup(installed, with));
+        assert_eq!(complete, Vec::<String>::new(), "nothing to report");
+        let absent = super::nightly_findings(Some(channel), &rustup("stable-x\n", without));
+        assert_eq!(absent.len(), 1, "one finding for a missing toolchain: {absent:?}");
+        assert!(absent[0].contains("is not installed, lints/rust-toolchain.toml"), "{absent:?}");
     }
 
     // Goal: the doctor runs end to end on this workspace without panicking, and whatever it
