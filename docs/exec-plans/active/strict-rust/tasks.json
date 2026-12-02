@@ -255,10 +255,11 @@
       "passes": false
     },
     {
-      "id": "escape-and-float-bans",
-      "title": "Ban exit, abort, forget, leak, thread spawn, f64 min, max, clamp and is_nan; Rc, Cell, Mutex and macro_rules in nami crates; kernels::math min and max (ADR-0033)",
+      "id": "bans-and-file-rules",
+      "title": "Ban exit, abort, forget, leak, thread spawn, f64 min, max, clamp and is_nan, and Rc, Cell, Mutex and macro_rules in nami crates; kernels::math min and max; tidy workspace rules for file kinds, executable bits, text bytes, file size and orphan modules (ADR-0033)",
       "depends_on": [
-        "test-cheat-lints"
+        "test-cheat-lints",
+        "miri"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -269,7 +270,9 @@
         "xtask/fixtures/clippy",
         "xtask/tests/clippy_fixtures.rs",
         "xtask/fixtures/tidy",
+        "xtask/src/tidy.rs",
         "xtask/src/tidy/rust_source.rs",
+        "xtask/src/tidy/workspace.rs",
         "xtask/src/tidy/registry.rs",
         "xtask/src/ratchet/dialect.rs"
       ],
@@ -280,54 +283,12 @@
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::shared_state_type_rule_fires",
-        "kernels::math::tests::max_of_equal_zeros_is_the_first_argument"
-      ],
-      "passes": false
-    },
-    {
-      "id": "file-tree-rules",
-      "title": "Tidy workspace rules: file kinds, executable bits, text bytes, file size, and every .rs file reached by a mod item or a crate root",
-      "depends_on": [
-        "escape-and-float-bans"
-      ],
-      "owner_paths": [
-        "xtask/src/tidy.rs",
-        "xtask/src/tidy/workspace.rs",
-        "xtask/fixtures/tidy",
-        "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
-      ],
-      "acceptance": [
+        "kernels::math::tests::max_of_equal_zeros_is_the_first_argument",
         "xtask::tidy::tests::file_kind_rule_fires",
         "xtask::tidy::tests::executable_rule_fires",
         "xtask::tidy::tests::text_bytes_rule_fires",
         "xtask::tidy::tests::file_size_rule_fires",
         "xtask::tidy::tests::orphan_module_rule_fires"
-      ],
-      "passes": false
-    },
-    {
-      "id": "citations-exist",
-      "title": "Tidy: every ADR, path, style-guide section, rule id and xtask command that a file cites exists, and every #[expect] reason cites a record (ADR-0033)",
-      "depends_on": [
-        "file-tree-rules",
-        "miri"
-      ],
-      "owner_paths": [
-        "xtask/src/tidy.rs",
-        "xtask/src/tidy/docs.rs",
-        "xtask/src/tidy/text.rs",
-        "xtask/src/tidy/workspace.rs",
-        "xtask/fixtures/tidy",
-        "xtask/src/tidy/registry.rs",
-        "docs/RULES.md",
-        "crates/alloc-guard/src/lib.rs"
-      ],
-      "acceptance": [
-        "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
-        "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
-        "xtask::tidy::docs::tests::cross_ref_rule_fires",
-        "xtask::tidy::tests::expect_cites_record_rule_fires"
       ],
       "passes": false
     },
@@ -362,38 +323,23 @@
       "passes": false
     },
     {
-      "id": "mutants-required",
-      "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises",
+      "id": "miri",
+      "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises; Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
       "depends_on": [
         "test-integrity"
       ],
       "owner_paths": [
         ".github/workflows/mutants.yml",
         ".github/workflows/queue.yml",
-        "xtask/src/queue",
-        "xtask/src/queue.rs",
-        "docs/design",
-        "xtask/tests/workflows.rs",
-        "docs/operations",
-        "docs/exec-plans/active/strict-rust/plan.md"
-      ],
-      "acceptance": [
-        "xtask::workflows::mutants_diff_is_not_advisory"
-      ],
-      "passes": false
-    },
-    {
-      "id": "miri",
-      "title": "Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
-      "depends_on": [
-        "mutants-required",
-        "escape-and-float-bans"
-      ],
-      "owner_paths": [
         ".github/workflows/post-merge.yml",
         ".github/workflows/ci.yml",
         ".github/actions",
+        "xtask/src/queue",
+        "xtask/src/queue.rs",
         "xtask/tests/workflows.rs",
+        "docs/design",
+        "docs/operations",
+        "docs/exec-plans/active/strict-rust/plan.md",
         "rust-toolchain.toml",
         "justfile",
         "crates/base",
@@ -401,6 +347,7 @@
         "crates/alloc-guard"
       ],
       "acceptance": [
+        "xtask::workflows::mutants_diff_is_not_advisory",
         "xtask::workflows::post_merge_runs_miri_with_several_seeds",
         "xtask::workflows::ci_gate_builds_the_no_std_crates_for_bare_metal"
       ],
@@ -408,15 +355,19 @@
     },
     {
       "id": "rustdoc-gate",
-      "title": "Every nami crate root starts with the fixed header for its kind, and just check runs rustdoc with warnings denied (ADR-0033)",
+      "title": "Every ADR, path, style-guide section, rule id and xtask command that a file cites exists, and every #[expect] reason cites a record; every nami crate root starts with the fixed header for its kind, and just check runs rustdoc with warnings denied (ADR-0033)",
       "depends_on": [
-        "citations-exist"
+        "bans-and-file-rules"
       ],
       "owner_paths": [
         "justfile",
         "Cargo.toml",
         ".github/workflows/ci.yml",
         "xtask/tests/workflows.rs",
+        "xtask/src/tidy.rs",
+        "xtask/src/tidy/docs.rs",
+        "xtask/src/tidy/text.rs",
+        "xtask/src/tidy/workspace.rs",
         "xtask/src/tidy/rust_source.rs",
         "crates",
         "xtask/fixtures/tidy",
@@ -426,6 +377,8 @@
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
+        "xtask::tidy::docs::tests::cross_ref_rule_fires",
+        "xtask::tidy::tests::expect_cites_record_rule_fires",
         "xtask::tidy::rust_source::tests::crate_header_rule_fires",
         "xtask::tidy::rust_source::tests::crate_header_requires_the_doctest_attribute",
         "xtask::workflows::ci_gate_runs_rustdoc_with_warnings_denied"
