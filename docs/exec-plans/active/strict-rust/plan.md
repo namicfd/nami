@@ -42,8 +42,10 @@ the owner.
 - **The lint tasks touch the core anyway** (`Cargo.toml`, `clippy.toml`), so they retag the style
   guide in the same PR.
 - **A CI task's acceptance test reads the workflow** it changes, in `xtask/tests/workflows.rs`,
-  which the first such task creates. CI sets `passes` only from tests that exist and run, so a
-  job name is never an acceptance name.
+  which the first such task creates. A task of another plan that changes a workflow and cannot
+  own that file keeps its workflow test in a path it owns, and its PR declares that under Rule
+  changes. CI sets `passes` only from tests that exist and run, so a job name is never an
+  acceptance name.
 - **A rule is stricter than the style guide's current wording only where ADR-0033 says so.**
   Anything else that a task finds it needs goes through a new ADR.
 

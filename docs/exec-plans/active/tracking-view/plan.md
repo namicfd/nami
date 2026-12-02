@@ -95,7 +95,8 @@ on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden 
   changes no file.
 - The nightly must build gpui, which the acceptance tests below do not check, since the app
   comes only with the scaffold. Before the PR, run `cargo check -p taskui` on the branch
-  `spike/taskui` with the nightly, as #288 did, and quote its last lines of output in the PR.
+  `spike/taskui` with the nightly, as #288 did, and quote its last lines of output in the PR,
+  which must show it finished without error.
 - If no nightly that builds gpui lets the lints build with every UI case unchanged and leaves
   rustfmt changing no file, release the task and file an issue that names the nightly and what
   it breaks. The scaffold and the taskui tasks after it then stay blocked until a plan change.
