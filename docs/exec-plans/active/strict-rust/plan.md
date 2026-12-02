@@ -189,7 +189,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 11 | `test-cheat-lints` | | dylint lints | ratchet |
 | 12 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
 | 13 | `miri` | `mutants-required`; `miri`, `bare-metal-build` | CI | owner |
-| 14 | `bans-and-file-rules` | `escape-and-float-bans` (`escape-hatch-bans`, `float-minmax-ban`); `file-tree-rules` (`repo-hygiene`, `orphan-modules`) | `clippy.toml`, tidy ban table, `kernels::math`, workspace rules | owner |
+| 14 | `bans-and-file-rules` | `escape-and-float-bans` (`escape-hatch-bans`, `float-minmax-ban`); `file-tree-rules` (`repo-hygiene`, `orphan-modules`); `ignore-reason` in `cfg_attr` | `clippy.toml`, tidy ban table, `kernels::math`, workspace rules, tidy rule | owner |
 | 15 | `rustdoc-gate` | `citations-exist` (`cross-ref`, `expect-cites-record`); `crate-header`, `rustdoc-gate` | tidy rules, CI, crate headers | owner (citations need the tree as context; the headers touch `crates/reference`) |
 | 16 | `markdown-title` | | tidy rule | ratchet |
 | 17 | `retag-style-guide` | | style guide | owner |
@@ -488,7 +488,15 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]`;
+- adds `#[cfg_attr(miri, ignore = "reason")]` to a test, the one allowed Miri skip
+  (ADR-20261202-1021, point 1);
+- names `miri` in a predicate anywhere else in the tree, or in any token of `crates/`, as the
+  "Miri" bullet below says, or has an `include!`, a `path` attribute, or a Cargo target `path`
+  or `build` that is not a `.rs` file the check reads, whether or not the PR added it; no label
+  lifts this (ADR-20261202-1021, points 2 and 6);
+- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with another predicate, or
+  changes the predicate of one (ADR-20261202-1021, point 3);
+- gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -504,6 +512,114 @@ This task adds to `xtask/tests/workflows.rs`, or creates it if tracking-view's `
 has left the line: tests that read `.github/workflows/` and check that a job runs a command, so
 that CI tasks have acceptance tests that CI can run. Its test checks that the CI gate runs
 `cargo xtask test-integrity`.
+
+##### Skips under a `cfg` predicate
+
+ADR-20261202-1021 decides this, and that when in doubt a change counts. This list is how the
+check applies it; the task pins each entry with a fixture, and may add entries. Dropping an
+entry or making one count less needs a policy ADR (ADR-20261202-1021).
+
+- **Which files.** Every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config`
+  below the repository root, in any directory, except under the root's `target/`,
+  `lints/target/` and `.git/`, anchored there as the ratchet's tree walk does
+  (`xtask/src/ratchet/tree.rs`). It is a walk of its own: tidy's skips every directory named
+  `target` or `docs` at any depth, and Cargo compiles `tests/docs/main.rs` and
+  `tests/target/main.rs`. The task's own fixtures that hold forbidden forms are not `.rs`
+  files, or hold the forms in string literals; TOML fixtures carry the `.fixture` suffix, as
+  `xtask/fixtures/tidy/` does, or are written into a temporary directory by the test.
+- **Miri.** The check reads the tokens of each `.rs` file, test code included, and reports
+  every identifier `miri`, raw (`r#miri`) or not, inside an attribute or a macro invocation,
+  except the predicate of `#[cfg_attr(miri, ignore = "reason")]` with exactly that one
+  attribute and a non-empty reason, directly on a test. Reading tokens means a macro
+  invocation, nested `cfg_attr` or unusual delimiter hides nothing. In `crates/`, it also
+  reports every other token that contains `miri` in any case, string literals and doc comments
+  included, so that the plain way to read Miri's environment at run time fails; only the
+  allowed attribute's reason is exempt, and plain comments, which are not tokens, are not read.
+  Detecting Miri at run time without such a token is a known limit, left to review
+  (ADR-20261202-1021, point 7). In each Cargo file the walk reads, it reports any `cfg(...)`
+  key or value that names `miri`, and any `miri` in a `rustflags` entry (`--cfg miri`,
+  `--cfg=miri`). No label lifts these findings. The allowed attribute, when the PR adds it to a
+  test, is an added ignore and needs the label.
+- **`include!` and `path`** are reported in each `.rs` file the same way, raw or not, as a bare
+  `#[path]` or inside a `cfg_attr` at any depth, and so is a target `path` in a `Cargo.toml`
+  (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) or a `[package] build` that
+  does not end in `.rs`. Every Cargo `path` (targets, `build`, `[dependencies]`,
+  `[dev-dependencies]`, `[build-dependencies]`, inline or in the long `[dependencies.<name>]`
+  form, the same tables under `[target.*]`, `[workspace.dependencies]`, `[workspace] members`
+  as written, `[patch]` and `[replace]` entries, `[package] workspace`, and the dylint
+  `[workspace.metadata.dylint] libraries` paths) is resolved against its manifest's directory,
+  with `..` normalized, and reported if it is absolute, leaves the walked tree or lies under
+  one of the walk's excluded directories (the root's `target/`, `lints/target/` and `.git/`).
+  A member glob is not expanded; that is the known limit below. No label lifts these.
+- **Symbolic links** are reported anywhere in the walked tree, and at the three excluded names
+  too: the walk tests each of `target`, `lints/target` and `.git` for a link before it skips
+  it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a link at any of those
+  names is reported, not skipped. No label lifts these, so no path the check
+  resolves passes through one.
+- **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
+  replacement, a `paths` override) are not checked; the code owner's review of every
+  `Cargo.toml` and `.cargo/` change covers them. A build script (`build.rs`) that writes Rust
+  source at build time, or emits `cargo:rustc-cfg=...`, is not checked either; under
+  `crates/`, outside `crates/reference/`, only ordinary review guards it (ADR-20261202-1021,
+  point 8).
+- **Tests and test code.** A test is a function with `test` among its attributes, bare or
+  inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
+  every item in a module whose predicate names `test`, and every file under `tests/`.
+- **Other predicates.** The condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]`, a `cfg` or
+  `cfg_attr` nested in one, or a `cfg!`, in test code. The bare predicate `test` does not
+  count. Each predicate is keyed by the place it gates. An item's place is the item,
+  identified as tests are, plus its own predicates. Inside a function, a statement's or
+  expression's place is its function, its position there (the statement's index, then the
+  path of child indices down to the expression) and the tokens of the node it gates. A
+  predicate is gained when its place has it in the head and the same place has no such
+  predicate in the base. So a gate moved to another test, statement or assertion, added to the
+  second of two identical assertions, or kept at its index over a replaced statement, is
+  gained; a gate whose position shifts because of an edit above it counts too (when in doubt,
+  it counts). A test new in the PR also gains the predicates of the modules that enclose it.
+- **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
+  read, it reports a gained skip.
+- **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
+  the string of `ignore = "..."`.
+
+Five acceptance tests pin this list. In the first four, each failing case fails without the
+label and passes with a code owner's, and each passing case passes without it:
+
+- `added_cfg_attr_ignore_needs_the_label`: fails for an added
+  `#[cfg_attr(miri, ignore = "...")]` and a `should_panic` in a nested `cfg_attr`; passes for a
+  changed reason and a removed Miri skip;
+- `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(feature = "slow", ignore)`
+  becoming `cfg_attr(any(feature = "slow", test), ignore)`, and becoming a bare `#[ignore]`;
+- `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(feature = "slow"))]` on a test
+  and on its module, `if cfg!(feature = "slow") { return; }` in a test, and a new test in a
+  module gated by `not(feature = "slow")`, the same gate moved from one test to another, from
+  one assertion to another in one test, and kept at its index over a replaced assertion, and a
+  gate added to the second of two identical assertions; passes for a new test in an unchanged
+  `#[cfg(test)] mod tests`, an unchanged gate on a statement and a removed gate;
+- `undecidable_change_counts_as_gained`: fails for a non-Miri predicate inside a macro
+  invocation whose tokens the check cannot split into a predicate, and for a gate whose
+  position shifted because a statement was inserted above it;
+- `miri_outside_the_allowed_attribute_fails`: fails, with and without the label, whether added
+  by the PR or already in the base, for `#[cfg(not(miri))]` on a test and on its module,
+  `#[cfg(miri)] return;`, `if cfg!(miri) { return; }`, `cfg![miri]` and `cfg!{miri}` in an
+  assertion, `#[cfg_attr(not(miri), test)]`, `#[cfg_attr(miri, cfg(any()))]`,
+  `#[cfg_attr(any(miri, test), ignore)]`, `#[cfg_attr(miri, ignore)]` without a reason,
+  `fn under_miri() -> bool { cfg!(miri) }` inside `mod tests`, in a module that encloses a
+  test, in an `any(test, miri)` module and outside test code, `miri` inside a macro the check
+  cannot parse, `#[cfg(r#miri)]`, `std::env::var("MIRI_SYSROOT")` in a test of `crates/`, a
+  `[target.'cfg(miri)'.dependencies]` table in a `Cargo.toml`, a `cfg(miri)` in a
+  `.cargo/config.toml`, a `#[cfg(miri)]` gate in a file at `crates/<crate>/tests/docs/main.rs`
+  and at `crates/<crate>/tests/target/main.rs`, an `include!`, a `#[path]`, an `r#path`, a
+  `#[cfg_attr(test, path = "x.txt")]`, a `[[test]] path = "tests/probe.txt"`, a
+  `[package] build = "build.txt"`, a `[[bin]] path = "target/x.rs"`, a `cfg(miri)` in a legacy
+  `.cargo/config`, a `rustflags = ["--cfg", "miri"]` and a `rustflags = ["--cfg=miri"]` in
+  `.cargo/config.toml`, a `///` line naming Miri in `crates/`, a
+  `[dev-dependencies] helper = { path = "target/helper" }`, the same in the long
+  `[dev-dependencies.helper]` form and in `[workspace.dependencies]`, a `[patch]` entry and a
+  `[workspace] members` entry under `target/`, a dependency `path` of `../../../outside`, an
+  absolute dependency `path`, a symbolic link in the tree, a symbolic link named `target` at
+  the root, a symbolic link at `lints/target`, and a symbolic link at `.git`; passes for the
+  allowed attribute on a test, for a file under the root's `target/` that no Cargo `path`
+  reaches, and for a dependency `path` inside the walked tree.
 
 #### Way-out messages
 
@@ -546,7 +662,16 @@ Two CI checks of `base`, `kernels` and `alloc-guard` beyond the stable host buil
 
 A post-merge job runs the tests of `base`, `kernels` and `alloc-guard` under Miri on the pinned
 nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` (ADR-0014). Tests
-that Miri cannot run (time limits, I/O) are skipped with `cfg_attr(miri, ignore)` and a reason.
+that Miri cannot run (time limits, I/O) are skipped with
+`#[cfg_attr(miri, ignore = "why Miri cannot run it")]`. Each such skip counts as an added ignore
+(ADR-20261202-1021), so the PR asks the code owner for the `changes-tests` label and lists the
+skipped tests with their reasons. It is the only allowed Miri skip: `cfg!(miri)`, a
+`#[cfg(miri)]` gate or any other mention of `miri` in a predicate fails `test-integrity`, and
+no label lifts it, so a test cannot be made smaller under Miri, only skipped. The job runs the
+three crates' whole test suites, with no test filter and no `--skip` (ADR-20261202-1021,
+point 1). `post_merge_runs_miri_with_several_seeds` asserts that the post-merge workflow runs
+`cargo miri test` for `base`, `kernels` and `alloc-guard` under several seeds, and that its
+command line holds no test-name filter and no `--skip`.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
@@ -560,13 +685,16 @@ build.
 
 ### bans-and-file-rules
 
-Two parts, the tasks `escape-and-float-bans` and `file-tree-rules` before 2026-12-02: bans with
-planted violations, then workspace rules. Both fire a few times at most, and both wait for the
-owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whitespace in two
-files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which the list allows),
-no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`, `.json`, `.lock`,
-`.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`, `justfile`,
-`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`.
+Three parts. The first two, bans with planted violations and then workspace rules, were the
+tasks `escape-and-float-bans` and `file-tree-rules` before 2026-12-02. Both fire a few times at
+most, and both wait for the owner. The third part,
+[Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr), is a small extension of tidy's
+`ignore-reason`. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing
+whitespace in two files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which
+the list allows), no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`,
+`.json`, `.lock`, `.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`,
+`justfile`, `LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns
+`crates/kernels`.
 
 #### Escape and float bans
 
@@ -621,6 +749,15 @@ Tidy rule `orphan-module`: every `.rs` file under `crates/`, `xtask/` and `lints
 from a crate root through `mod` items, or is itself a root that Cargo finds (`src/main.rs`,
 `src/bin/`, `tests/`, `benches/`, `examples/`, `build.rs`), or is a fixture. Rust silently
 ignores any other file, so its tests never run and its code is never checked.
+
+#### Ignore reasons in `cfg_attr`
+
+Tidy's `ignore-reason` reports an `ignore` without a reason inside a `cfg_attr`, at any depth,
+as it reports a bare `#[ignore]` (ADR-20261202-1021, point 5). Its acceptance test
+`ignore_reason_rule_fires_in_cfg_attr` covers a nested `cfg_attr`. Today it matches only a bare
+`ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
+the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
+Fix any firing in the skips that `miri` added.
 
 ### rustdoc-gate
 
