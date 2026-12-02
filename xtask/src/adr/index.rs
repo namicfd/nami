@@ -432,8 +432,8 @@ mod tests {
             assert_eq!(super::status_value(form), Some("Accepted"), "{form}");
         }
         let others = ["Status: Accepted", "-Status: Accepted", "- Statuses: A", "- Status A", ""];
-        let others = others.into_iter().chain(["- * * *", "- - - - - Status: too deep"]);
-        for other in others {
+        let lists = ["- * * *", "- - - - - Status: too deep"];
+        for other in others.into_iter().chain(lists) {
             assert_eq!(super::status_value(other), None, "{other}");
         }
         assert_eq!(super::status_value("- Status:"), Some(""), "an empty status is one too");
