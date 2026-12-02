@@ -64,7 +64,8 @@ exit "$code"
 ///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and the
 ///   run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
 /// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
-///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked` it is unexpected.
+///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked`, or with a
+///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
@@ -151,6 +152,10 @@ if [ "$1" = nextest ] || [ "$1" = test ]; then
     exit 0
 fi
 if [ "$1 $2" = "metadata --locked" ]; then
+    if [ "$5 $6" != "--manifest-path $PWD/Cargo.toml" ]; then
+        echo "fake cargo: metadata of another manifest than $PWD/Cargo.toml: $*" >&2
+        exit 101
+    fi
     if [ -e stale-lock ]; then
         echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed" >&2
         exit 101
@@ -818,7 +823,7 @@ fn a_stale_lint_lock_is_no_verdict() {
     let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
     write(&case.head(), "lints/stale-lock", "");
     let head = check(&case.base(), &case.head(), &tools).expect_err("the head's lock is stale");
-    assert!(head.contains("the head's `lints/Cargo.lock` is stale"), "{head}");
+    assert!(head.contains("failed in the head's `lints/`"), "{head}");
     assert!(head.contains("because --locked was passed"), "{head}");
     let observed = observe(&case.base(), &case.head(), &tools);
     assert_eq!(observed.failures_of(Step::LintLibrary).count(), 1, "{:?}", observed.failures);
@@ -828,7 +833,7 @@ fn a_stale_lint_lock_is_no_verdict() {
     let _fresh = observed_cleanly(&case.base(), &case.head(), &tools);
     write(&case.base(), "lints/stale-lock", "");
     let base = check(&case.base(), &case.head(), &tools).expect_err("the base's lock is stale");
-    assert!(base.contains("the base's `lints/Cargo.lock` is stale"), "{base}");
+    assert!(base.contains("failed in the base's `lints/`"), "{base}");
 }
 
 // Goal: the head's own UI cases go through the ratchet's harness before they merge

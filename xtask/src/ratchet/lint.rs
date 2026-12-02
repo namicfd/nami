@@ -915,9 +915,11 @@ fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> 
         return Ok(());
     }
     Err(format!(
-        "the {side}'s `lints/Cargo.lock` is stale or unreadable: `cargo metadata --locked` failed \
-         in `lints/`, so `cargo dylint` would build the library from another lock; run `cargo \
-         metadata --format-version 1` in `lints/` and commit the lock it writes (ADR-0001): {}",
+        "`cargo metadata --locked` failed in the {side}'s `lints/`, so its library is not built \
+         (ADR-0001). If cargo's error below says the lock needs to be updated, the {side}'s \
+         `lints/Cargo.lock` is stale: run `cargo metadata --format-version 1` in `lints/` and \
+         commit the lock it writes; otherwise it could not fetch a dependency or find the \
+         toolchain: {}",
         super::tail(&String::from_utf8_lossy(&output.stderr), QUOTED_LINES)
     ))
 }
