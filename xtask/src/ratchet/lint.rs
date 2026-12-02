@@ -1085,10 +1085,16 @@ mod tests {
     use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
-    /// A diagnostic in `file` at `(line, column)`.
-    fn diagnostic(file: &str, (line, column): (u32, u32), lint: &str, level: &str) -> Diagnostic {
+    /// A diagnostic of `lint` at `level`, at `place`, written `file:line:column`.
+    fn diagnostic(place: &str, lint: &str, level: &str) -> Diagnostic {
+        let parts: Vec<&str> = place.split(':').collect();
+        let [file, line_text, column_text] = parts.as_slice() else {
+            panic!("`{place}` is not `file:line:column`");
+        };
+        let line = line_text.parse().expect("a line number");
+        let column = column_text.parse().expect("a column number");
         Diagnostic {
-            file: file.to_owned(),
+            file: (*file).to_owned(),
             line,
             column,
             lint: lint.to_owned(),
@@ -1137,7 +1143,7 @@ mod tests {
             "   Compiling nami".to_owned(),
         ]
         .join("\n");
-        assert_eq!(parse_json(&text), [diagnostic("main.rs", (4, 9), "nami_recursion", "error")]);
+        assert_eq!(parse_json(&text), [diagnostic("main.rs:4:9", "nami_recursion", "error")]);
     }
 
     // Goal: colored human output, as rustc 1.100 prints it with `--color always`, gives the
@@ -1273,14 +1279,13 @@ mod tests {
                      warning: other\n  --> $DIR/main.rs:9:1\n"
                 .to_owned(),
         };
-        let lint = diagnostic("main.rs", (4, 1), "nami_recursion", "error");
-        let all =
-            [lint.clone(), diagnostic("main.rs", (9, 1), "unconditional_recursion", "warning")];
+        let lint = diagnostic("main.rs:4:1", "nami_recursion", "error");
+        let all = [lint.clone(), diagnostic("main.rs:9:1", "unconditional_recursion", "warning")];
         let one = slice::from_ref(&case);
         assert_eq!(reproduces_expectations(one, &all, slice::from_ref(&lint)), Ok(()));
         let error = reproduces_expectations(one, &[], &[]).expect_err("nothing compiled");
         assert!(error.contains("does not report lints/ui/main.rs:4:1"), "{error}");
-        let extra = diagnostic("main.rs", (7, 1), "nami_recursion", "error");
+        let extra = diagnostic("main.rs:7:1", "nami_recursion", "error");
         let unwritten = reproduces_expectations(one, &all, &[lint, extra]).expect_err("unwritten");
         assert!(unwritten.contains("reports `nami_recursion` at lints/ui/main.rs:7:1"), "{error}");
     }
@@ -1300,9 +1305,8 @@ mod tests {
             case("drop", "error: `holder` is recursive\n  --> $DIR/drop.rs:20:5\n"),
             case("loops", "error: a loop\n  --> $DIR/loops.rs:3:1\n"),
         ];
-        let unwritten = diagnostic("loops.rs", (8, 2), "nami_unbounded_for", "error");
-        let all =
-            [diagnostic("loops.rs", (3, 1), "nami_unbounded_for", "error"), unwritten.clone()];
+        let unwritten = diagnostic("loops.rs:8:2", "nami_unbounded_for", "error");
+        let all = [diagnostic("loops.rs:3:1", "nami_unbounded_for", "error"), unwritten.clone()];
         let found = super::mismatches(&cases, &all, &all, "head");
         let places: Vec<&str> = found.iter().map(|mismatch| mismatch.place.as_str()).collect();
         assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
@@ -1319,13 +1323,13 @@ mod tests {
     // gets one more finding that quotes its output, and nothing expected means no finding.
     #[test]
     fn missing_diagnostics_are_findings() {
-        let expected = [diagnostic("main.rs", (4, 1), "nami_recursion", "error")];
+        let expected = [diagnostic("main.rs:4:1", "nami_recursion", "error")];
         let places = |actual: &[Diagnostic]| -> Vec<String> {
             let findings = missing_diagnostics(&expected, actual, "error: cannot build");
             findings.into_iter().map(|finding| finding.place).collect()
         };
         assert_eq!(places(&[]), ["lints/ui/main.rs:4:1", "lints/ui"]);
-        let other = diagnostic("main.rs", (9, 1), "nami_recursion", "error");
+        let other = diagnostic("main.rs:9:1", "nami_recursion", "error");
         assert_eq!(places(slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
         assert_eq!(places(&expected), Vec::<String>::new());
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
@@ -1348,7 +1352,7 @@ mod tests {
             stderr: stderr.to_owned(),
             files: BTreeMap::new(),
         };
-        let expected = diagnostic("main.rs", (4, 1), "nami_recursion", "error");
+        let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
         let at = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";
         assert_eq!(judge_dylint(&run(at, Some(101), printed), &[&expected]), Ok(Vec::new()));

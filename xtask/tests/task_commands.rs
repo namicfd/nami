@@ -664,17 +664,23 @@ fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
 /// The CI app's issue #`number` with the title and body that `queue failed` writes for run
 /// `run` of PR 45 in `repository`.
 fn ci_failure(vocabulary: &Vocabulary, number: u32, run: u64, repository: &str) -> Issue {
-    ci_failure_naming(vocabulary, (number, run), repository, &[])
+    ci_failure_naming(vocabulary, &CiIssue { number, run, repository }, &[])
 }
 
-/// Like [`ci_failure`], for an issue that names the open issues `earlier` about PR 45's
-/// failures in other merge groups, as `queue failed` writes it when it sees them.
-fn ci_failure_naming(
-    vocabulary: &Vocabulary,
-    (number, run): (u32, u64),
-    repository: &str,
-    earlier: &[u32],
-) -> Issue {
+/// The CI app's queue-failure issue #`number`, for run `run` of PR 45 in `repository`.
+struct CiIssue<'a> {
+    /// The issue's number.
+    number: u32,
+    /// The failed merge-queue run.
+    run: u64,
+    /// The repository's `owner/name`.
+    repository: &'a str,
+}
+
+/// Like [`ci_failure`], for the issue `issue` that names the open issues `earlier` about PR
+/// 45's failures in other merge groups, as `queue failed` writes it when it sees them.
+fn ci_failure_naming(vocabulary: &Vocabulary, issue: &CiIssue<'_>, earlier: &[u32]) -> Issue {
+    let CiIssue { number, run, repository } = *issue;
     let report = Failure {
         pull: 45,
         author: "nami-agent[bot]".to_owned(),
@@ -830,7 +836,11 @@ fn hostile_ci_bodies_never_panic() {
 #[test]
 fn a_second_queue_failure_is_ready_while_the_first_waits() {
     let (root, clone, vocabulary) = ci_setup("queue-failures-chained");
-    let named = ci_failure_naming(&vocabulary, (4, 950), "namicfd/nami", &[3]);
+    let named = ci_failure_naming(
+        &vocabulary,
+        &CiIssue { number: 4, run: 950, repository: "namicfd/nami" },
+        &[3],
+    );
     let first = queue_failure(3, 900);
     let second = Issue { author: "nami-agent[bot]".to_owned(), ..named };
     let second_line = format!("a\tTask a\nissue-4\t{}\n", second.title);

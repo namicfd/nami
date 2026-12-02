@@ -121,8 +121,8 @@ fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
     Ok((tips, main))
 }
 
-/// Fetches the remote's claim branches, and its `main` into [`MAIN_REF`] when `with_main`, so
-/// that their commits can be read here.
+/// Fetches the remote's claim branches, and its `main` into [`MAIN_REF`] when `refs` is
+/// [`Refs::ClaimsAndMain`], so that their commits can be read here.
 ///
 /// # Errors
 ///
@@ -224,7 +224,6 @@ pub struct ClaimCommit<'a> {
 pub fn claim(root: &Path, remote: &str, planned: &ClaimCommit<'_>) -> Result<String, ClaimError> {
     let ClaimCommit { task, holder, parent, environment: commit_environment } = *planned;
     assert!(!holder.trim().is_empty(), "a claim names its holder");
-
     assert!(!holder.contains("\n\n"), "the holder is one paragraph of the message");
     let reference = branch(task);
     let message = format!("{}\n\n{holder}\n\n{}\n", subject(task), nonce());

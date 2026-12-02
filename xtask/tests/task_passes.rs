@@ -102,7 +102,6 @@ fn setup(name: &str, a_status: Status) -> (PathBuf, PathBuf, String) {
     let plan = "docs/exec-plans/active/p/plan.md";
     fs::write(clone.join(plan), "# Plan\n### a\n### b\n").expect("plan.md is written");
     fs::write(clone.join(TASKS), tasks_json(a_status, Status::Open)).expect("written");
-
     let base = commit(&clone, "plan");
     (root, clone, base)
 }

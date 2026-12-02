@@ -473,7 +473,6 @@ mod tests {
         ];
         for (text, expected) in cases {
             let (tasks, violations) = parse_tasks(Path::new("tasks.json"), &text, Stage::Active);
-
             assert!(tasks.is_empty(), "{text}: the task is left out");
             assert_eq!(violations.len(), 1, "{text}");
             assert!(violations[0].message.contains(expected), "{text}: {}", violations[0].message);

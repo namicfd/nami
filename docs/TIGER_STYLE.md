@@ -491,8 +491,10 @@ finite-volume codes, and especially in agent-written ones.
     that travel together become a struct whose fields name them at the call site. (ADR-0033)
     `[clippy:too_many_arguments]`
   - A trait method's implementation keeps the trait's parameter names, so that a name means the
-    same at every implementation. The one exception is syn's visitor, whose parameters are all
-    named `i`. (ADR-0033) `[clippy:renamed_function_params]`
+    same at every implementation, even where the trait abbreviates (`f` in `fmt`, `ptr` in
+    `GlobalAlloc`). The exceptions are `From`, `TryFrom` and `FromStr`, and syn's visitor,
+    whose parameters are all named `i`, which Naming does not allow.
+    (ADR-0033) `[clippy:renamed_function_params]`
 
 ### Comments, docs and commits
 

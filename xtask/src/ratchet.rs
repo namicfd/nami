@@ -1139,7 +1139,6 @@ fn same_commits(observed: &Observations, tools: &Tools<'_>) -> Result<(), String
 /// that unknown: the review gate needs no rule path to find a request for changes.
 fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict: &mut Verdict) {
     let Compared { base, head, tools } = *compared;
-
     if verdict.progress.scoped && verdict.rule_paths.is_empty() {
         let skipped = "Mutation testing and the review check skipped: no rule path changed.";
         for step in [Step::Classify, Step::Carry, Step::Mutants, Step::NullRun, Step::ReviewGate] {

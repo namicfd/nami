@@ -911,9 +911,9 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
 
 /// The stage of the plan file `file`: `None` if it is not a plan's `tasks.json`.
 ///
-/// For `docs/exec-plans/active/<plan>/tasks.json` it is `Some(true)`; for
-/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`. These are the files that
-/// [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base can never make a flip
+/// For `docs/exec-plans/active/<plan>/tasks.json` it is `Some(Stage::Active)`; for
+/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(Stage::Completed)`. These are the files
+/// that [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base can never make a flip
 /// look as if it already passed.
 #[must_use]
 pub fn plan_stage(file: &str) -> Option<Stage> {
@@ -1120,7 +1120,6 @@ mod tests {
     fn only_plan_files_have_a_stage() {
         assert_eq!(plan_stage("docs/exec-plans/active/p/tasks.json"), Some(Stage::Active));
         assert_eq!(plan_stage("docs/exec-plans/completed/p/tasks.json"), Some(Stage::Completed));
-
         for stray in [
             "docs/exec-plans/tasks.json",
             "docs/exec-plans/stray/tasks.json",

@@ -102,7 +102,6 @@ fn pull(author: &str, account: Account, head_ref: &str) -> PullFacts {
     PullFacts {
         author: author.to_owned(),
         author_is_app: account == Account::App,
-
         is_open: true,
         is_draft: false,
         head_sha: HEAD.to_owned(),

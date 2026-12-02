@@ -95,10 +95,15 @@ impl CellCount {
     /// Splits the cells into `parts` parts and returns the size of the largest: the count
     /// divided by `parts`, rounded up.
     #[must_use]
-    pub const fn div_ceil(self, parts: u32) -> Self {
+    pub fn div_ceil(self, parts: u32) -> Self {
         assert!(parts > 0, "cells are split into at least one part");
         let part = self.0.div_ceil(parts);
-        assert!(part <= self.0, "a part holds at most every cell");
+        let (wide_part, wide_parts, cells) = (u64::from(part), u64::from(parts), u64::from(self.0));
+        assert!(wide_part * wide_parts >= cells, "the parts hold every cell");
+        assert!(
+            part == 0 || (wide_part - 1) * wide_parts < cells,
+            "no smaller part holds every cell"
+        );
         Self(part)
     }
 }

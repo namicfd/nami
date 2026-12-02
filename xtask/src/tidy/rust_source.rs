@@ -1278,7 +1278,6 @@ fn sort_key(name: &str) -> String {
 /// which lies at `location`.
 fn lint_library(file: &syn::File, location: &Path) -> LintLibrary {
     let is_root = location.file_name().is_some_and(|name| name == LINT_LIBRARY_ROOT);
-
     let list = |holds| LintLibraryList { holds, entries: Vec::new() };
     let [mut documented, mut lints, mut passes, mut impls, mut registered, mut pass_registered] = [
         list("documented lints"),

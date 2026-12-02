@@ -317,7 +317,8 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
              failed; not filed\n"
         ));
     }
-    if let Some(done) = requeued(forge, filer, (&details, &entry, &state)) {
+    let failed = Failed { details: &details, entry: &entry, state: &state };
+    if let Some(done) = requeued(forge, filer, &failed) {
         return Ok(done);
     }
     let vocabulary = load_vocabulary()?;
@@ -366,14 +367,21 @@ fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String
     Ok(None)
 }
 
+/// A failed merge-queue run, and the PR it tested, as [`file_failure`] read them.
+struct Failed<'a> {
+    /// The run.
+    details: &'a Run,
+    /// The merge-queue entry that the run tested: the PR and its merge group.
+    entry: &'a QueueEntry,
+    /// The PR as it is now.
+    state: &'a PullState,
+}
+
 /// What [`requeue_once`] did, if it re-queued the PR or found it re-queued. An error leaves
 /// the failure to the issue, as if there were no re-queue: the error goes to the job's log.
-fn requeued(
-    forge: &dyn Forge,
-    writer: &dyn Writer,
-    (details, entry, state): (&Run, &QueueEntry, &PullState),
-) -> Option<String> {
-    let done = requeue_once(forge, writer, (details, entry, state));
+fn requeued(forge: &dyn Forge, writer: &dyn Writer, failed: &Failed<'_>) -> Option<String> {
+    let entry = failed.entry;
+    let done = requeue_once(forge, writer, failed);
     done.unwrap_or_else(|error| {
         eprintln!("queue: #{} is not re-queued: {error}", entry.pull);
         None
@@ -392,8 +400,9 @@ fn requeued(
 fn requeue_once(
     forge: &dyn Forge,
     writer: &dyn Writer,
-    (details, entry, state): (&Run, &QueueEntry, &PullState),
+    failed: &Failed<'_>,
 ) -> Result<Option<String>, String> {
+    let Failed { details, entry, state } = *failed;
     let (pull, head, group) = (entry.pull, state.head_sha.as_str(), details.head_sha.as_str());
     if !requeue::is_sha(head) || !requeue::is_sha(group) || state.node_id.is_empty() {
         return Ok(None);
@@ -674,16 +683,24 @@ mod tests {
 
     /// One line of `gh api --jq '.[]' repos/o/r/issues?state=open`.
     fn issue_line(number: u32, title: &str, author: &str, state: &str) -> String {
-        issue_line_with_body(number, title, (author, state), "")
+        issue_line_with_body(&Listed { number, title, author, state }, "")
     }
 
-    /// Like [`issue_line`], with the description `body`, quoted as JSON.
-    fn issue_line_with_body(
+    /// An issue as `gh api` lists it, but for its description.
+    struct Listed<'a> {
+        /// The issue's number.
         number: u32,
-        title: &str,
-        (author, state): (&str, &str),
-        body: &str,
-    ) -> String {
+        /// Its title.
+        title: &'a str,
+        /// Its author's login.
+        author: &'a str,
+        /// `open` or `closed`.
+        state: &'a str,
+    }
+
+    /// Like [`issue_line`], for the issue `listed` with the description `body`, quoted as JSON.
+    fn issue_line_with_body(listed: &Listed<'_>, body: &str) -> String {
+        let Listed { number, title, author, state } = *listed;
         format!(
             "{{\"number\": {number}, \"title\": \"{title}\", \"user\": {{\"login\": \
              \"{author}\"}}, \"state\": \"{state}\", \"labels\": [{{\"name\": \"bug\"}}], \
@@ -695,7 +712,8 @@ mod tests {
     /// The CI app's open issue #`number` for run `run` of PR 51, as `queue failed` writes it.
     fn ci_issue_line(number: u32, run: u64) -> String {
         let (title, body) = super::shape::tests::queue_failure(51, run, &[]);
-        issue_line_with_body(number, &title, (CI_LOGIN, "open"), &body)
+        let listed = Listed { number, title: &title, author: CI_LOGIN, state: "open" };
+        issue_line_with_body(&listed, &body)
     }
 
     /// The open issues: an outsider's issue with the title of PR 51's failure, and the bot's
@@ -1484,7 +1502,8 @@ mod tests {
             .zip(80..)
             .map(|(body, number)| {
                 let title = super::failure::title(51, 9);
-                issue_line_with_body(number, &title, (CI_LOGIN, "open"), body)
+                let listed = Listed { number, title: &title, author: CI_LOGIN, state: "open" };
+                issue_line_with_body(&listed, body)
             })
             .collect();
         let fake = Fake { issues: issues() + &hostile, ..dropped() };
@@ -1525,7 +1544,6 @@ mod tests {
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
         let (shared_reads, shared_writes) = super::clients(root, super::Filing::Shared);
-
         assert!(environment(&shared_reads).is_empty() && environment(&shared_writes).is_empty());
     }
 

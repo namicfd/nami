@@ -92,7 +92,6 @@ struct Walk {
 /// Returns an error if the entry cannot be read.
 fn visit(root: &Path, directory: &Path, entry: &fs::DirEntry, walk: &mut Walk) -> io::Result<()> {
     let Walk { found, pending } = walk;
-
     let relative = directory.join(entry.file_name());
     let kind = entry.file_type()?;
     // A worktree's `.git` is a file, and is skipped like the directory.

@@ -570,7 +570,6 @@ pub(crate) fn file_number(
     filer: &dyn GitHub,
 ) -> Result<u32, String> {
     let duplicates = possible_duplicates(&draft.title, open.issues, open.trust);
-
     if !duplicates.is_empty() && !options.new {
         let list: Vec<String> =
             duplicates.iter().map(|issue| format!("  #{} {}", issue.number, issue.title)).collect();

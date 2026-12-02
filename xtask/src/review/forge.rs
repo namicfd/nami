@@ -481,7 +481,6 @@ pub fn settled_replies_from_json(
     for node in nodes {
         let found = reviewer_thread(node, reviewer, ResolvedBy::Reviewer)?;
         let Some(thread) = found else { continue };
-
         let listed = node.get("comments").and_then(|listing| listing.get("nodes"));
         let comments = listed.and_then(Value::as_array).unwrap_or_default();
         for comment in comments.iter().skip(1) {

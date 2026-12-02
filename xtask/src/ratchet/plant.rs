@@ -248,7 +248,6 @@ fn first_that_holds(
     rng: &mut Rng,
 ) -> Option<PathBuf> {
     let Case { text, expected, .. } = *case;
-
     if candidates.is_empty() {
         return None;
     }

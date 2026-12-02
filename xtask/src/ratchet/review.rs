@@ -486,7 +486,6 @@ fn thread_findings(
     verdict: &mut Verdict,
 ) {
     let Gate { reviews, pull, .. } = *gate;
-
     let place = format!("pull request #{pull}");
     let mut after: Option<String> = None;
     for _page in 0..THREAD_PAGES_MAX {

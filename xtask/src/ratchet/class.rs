@@ -1183,6 +1183,15 @@ struct Function<'a> {
     block: &'a syn::Block,
 }
 
+/// The base's and the head's version of one function.
+#[derive(Clone, Copy)]
+struct Versions<'a> {
+    /// The base's.
+    before: Function<'a>,
+    /// The head's.
+    after: Function<'a>,
+}
+
 /// The comparison of an existing file's two sides.
 struct Existing<'a> {
     /// The changed file, whose path begins each edit recorded.
@@ -1257,10 +1266,14 @@ impl Existing<'_> {
             (syn::Item::Fn(base), syn::Item::Fn(head)) => self.compare_function(
                 &base.sig.ident.to_string(),
                 None,
-                (
-                    Function { span: base.span(), signature: &base.sig, block: &base.block },
-                    Function { span: head.span(), signature: &head.sig, block: &head.block },
-                ),
+                Versions {
+                    before: Function {
+                        span: base.span(),
+                        signature: &base.sig,
+                        block: &base.block,
+                    },
+                    after: Function { span: head.span(), signature: &head.sig, block: &head.block },
+                },
             ),
             (syn::Item::Impl(base), syn::Item::Impl(head)) => self.compare_impl(base, head),
             (syn::Item::Mod(base), syn::Item::Mod(head)) if dialect::is_test_module(base) => {
@@ -1298,14 +1311,18 @@ impl Existing<'_> {
                 self.compare_function(
                     &format!("{name}::{}", old.sig.ident),
                     owner.as_deref(),
-                    (
-                        Function { span: old.span(), signature: &old.sig, block: &old.block },
-                        Function {
+                    Versions {
+                        before: Function {
+                            span: old.span(),
+                            signature: &old.sig,
+                            block: &old.block,
+                        },
+                        after: Function {
                             span: changed.span(),
                             signature: &changed.sig,
                             block: &changed.block,
                         },
-                    ),
+                    },
                 )?;
             } else {
                 self.edit(&format!("`{key}` of `{name}` changed"));
@@ -1360,15 +1377,16 @@ impl Existing<'_> {
         Ok(())
     }
 
-    /// The head's body, `after`, must be the base's, `before`, with dispatch calls inserted at
-    /// its top level. `owner` is the type of a method, whose report fields its dispatch calls
-    /// may extend.
+    /// The head's body, `versions.after`, must be the base's, `versions.before`, with dispatch
+    /// calls inserted at its top level. `owner` is the type of a method, whose report fields its
+    /// dispatch calls may extend.
     fn compare_function(
         &mut self,
         name: &str,
         owner: Option<&str>,
-        (before, after): (Function<'_>, Function<'_>),
+        versions: Versions<'_>,
     ) -> Result<(), String> {
+        let Versions { before, after } = versions;
         let places = dispatch::Places {
             lists: sinks::report_lists(before.signature, before.block, owner, &self.base.file),
             shared: sinks::shared_parameters(before.signature, before.block),
