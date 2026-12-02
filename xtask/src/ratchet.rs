@@ -1554,7 +1554,7 @@ mod tests {
     }
 
     // Goal: the hand-written `Debug` shows the pull request, the head and the reviewer, and
-    // marks the source of the reviews, which has no `Debug`, as left out (issue #196).
+    // marks the source of the reviews, which has no `Debug`, as left out.
     #[test]
     fn review_sources_show_what_they_judge() {
         let reviews = GhReviews::new(Path::new("checkout"));

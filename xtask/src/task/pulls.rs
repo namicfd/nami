@@ -239,7 +239,7 @@ mod tests {
     }
 
     // Goal: the hand-written `Debug` names the type and marks the API, which has no `Debug`, as
-    // left out, without asking GitHub anything (issue #196).
+    // left out, without asking GitHub anything.
     #[test]
     fn pulls_debug_names_the_type() {
         let gh = Fake { answer: String::new(), calls: RefCell::new(Vec::new()) };

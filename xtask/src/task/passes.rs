@@ -511,7 +511,7 @@ mod tests {
     }
 
     // Goal: the hand-written `Debug` names the type and marks both services, which have no
-    // `Debug`, as left out (issue #196).
+    // `Debug`, as left out.
     #[test]
     fn services_debug_names_the_type() {
         let root = Path::new("checkout");
