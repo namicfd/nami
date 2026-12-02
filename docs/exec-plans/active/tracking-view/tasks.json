@@ -4,7 +4,7 @@
       "id": "taskui-scaffold",
       "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split, and a dylint nightly that builds gpui (ADR-20261201-2115)",
       "depends_on": [
-        "m0-scaffold"
+        "determinism-hash"
       ],
       "owner_paths": [
         "apps",
@@ -36,7 +36,7 @@
         "apps/taskui/tests"
       ],
       "acceptance": [
-        "taskui::model::tests::states_agree_with_task_status",
+        "taskui::model::tests::states_match_a_hand_written_fixture",
         "taskui::model::tests::the_state_round_trips_through_json",
         "taskui::layout::tests::every_dependency_sits_in_an_earlier_layer",
         "taskui::layout::tests::the_layout_is_deterministic"
@@ -57,7 +57,7 @@
         "taskui::script::tests::a_script_runs_its_actions_in_order",
         "taskui::script::tests::an_unknown_action_names_the_known_ones",
         "taskui::snapshot::tests::the_text_snapshot_names_every_visible_card",
-        "taskui::headless::tests::the_board_matches_its_golden_image"
+        "taskui::golden::the_board_matches_its_golden_image"
       ],
       "passes": false
     },

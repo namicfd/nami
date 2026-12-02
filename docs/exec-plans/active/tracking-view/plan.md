@@ -20,13 +20,12 @@ The spike `spike/taskui` holds the working headless render this plan starts from
 manifest lines, the `HeadlessAppContext` setup, and the Linux text system.
 
 **Order.** `taskui-scaffold` changes the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
-`ci.yml`, which strict-rust tasks up to `rustdoc-gate` and M0's `m0-scaffold` own too, and tidy
-requires that tasks which may run at the same time own disjoint paths. Strict-rust is built in
-order before M0 (maintainer, 2026-11-28), so the scaffold waits for `m0-scaffold`, and through it
-for `rustdoc-gate`; no strict-rust or M0 task waits for it. Only the guardrails task
-`determinism-hash`, which also changes `ci.yml` and comes after M0's `m0-cli`, waits for the
-scaffold. The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, which
-nothing else owns, so they run beside M0.
+`ci.yml`. Strict-rust tasks up to `rustdoc-gate`, M0's `m0-scaffold` and the guardrails task
+`determinism-hash` own those too, and tidy requires that tasks which may run at the same time own
+disjoint paths. Strict-rust is built in order before M0 (maintainer, 2026-11-28), and nothing of
+it or of M0 waits for this plan, so the scaffold waits for `determinism-hash`, which comes after
+M0's `m0-cli`, and through it for `m0-scaffold` and `rustdoc-gate`. The tasks after the scaffold
+own only `apps/taskui/src` and `apps/taskui/tests`, which nothing else owns.
 
 **Who approves.** `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml`,
 `lints/` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on
@@ -82,9 +81,10 @@ Three parts, each in commits of its own.
   Xcode's Metal compiler to build, and the Command Line Tools lack it), `gpui_wgpu` on Linux
   (feature `test-support`), all
   from `https://github.com/zed-industries/zed` at one `rev`; `image` with only `png`; `anyhow`,
-  which gpui's API returns; and `xtask` by path, for the plans and claims. That is every
-  dependency the plan needs.
-- The root manifest's `members` gains `apps/*`. No `[patch]`.
+  which gpui's API returns; and `xtask` by path, for the plans and claims. These are the direct
+  dependencies that ADR-20261201-2115 point 2 names, and every one the plan needs.
+- The root manifest's `members` gains `apps/*`. No `[patch]`. The app's manifest also declares the
+  integration test `golden` at `tests/golden/main.rs`, which `taskui-agent-driver` fills.
 - `apps/deny.toml`, per ADR-20261201-2115 point 3, with the licences and git repositories that
   `cargo deny` reports for the pinned revision named one by one. `just deny` runs both checks.
 - `.github/CODEOWNERS` gains `/apps/deny.toml`, and `/apps/taskui/tests/golden/` for the golden
@@ -99,7 +99,10 @@ Three parts, each in commits of its own.
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
-- `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It builds the app and runs the binary, which renders on
+- `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It runs
+  `cargo nextest run --locked -p taskui`, where the tests that render are compiled only off macOS:
+  on macOS, headless rendering panics off the main thread, and every test runs on a worker thread
+  (zed#67713). Then it builds the app and runs the binary, which renders on
   the main thread (zed#67713), and checks that the PNG exists and is not one colour. The
   maintainer's MacBook rendered the spike's board this way, labels included.
 
@@ -122,10 +125,12 @@ Out of scope: the real task data (`taskui-model`) and any interaction.
   edge crossings with a fixed number of sweeps. Loops are bounded, with no recursion; the output
   is a pure function of the board.
 
-Acceptance: `states_agree_with_task_status` builds a board from a fixture tree and compares its
-states with `xtask::task::states` on the same input; `the_state_round_trips_through_json`;
-`every_dependency_sits_in_an_earlier_layer`; `the_layout_is_deterministic` lays out the same
-board twice, with tasks in a shuffled order, and gets the same positions.
+Acceptance: `states_match_a_hand_written_fixture` builds a board from a fixture tree of plans and
+claim branches and compares it with states written out by hand: ready, claimed with its holder and
+session, blocked on named tasks, and can stack on a named branch;
+`the_state_round_trips_through_json`; `every_dependency_sits_in_an_earlier_layer`;
+`the_layout_is_deterministic` lays out the same board twice, with tasks in a shuffled order, and
+gets the same positions.
 
 Out of scope: drawing.
 
@@ -144,10 +149,13 @@ Out of scope: drawing.
   difference of a pixel that counts as equal) and `GOLDEN_MAX_DIFFERING_PIXELS`, both in
   `apps/taskui/tests/golden/tolerance.rs`. A failure writes the expected, actual and difference
   images. macOS keeps no golden images.
-- The golden images and the two constants are test expectations. `apps/taskui/tests/golden/` has
-  a code owner (CODEOWNERS, from `taskui-scaffold`), so a PR that rewrites an image or loosens a
-  constant waits for the owner, as ADR-0033 point 7 asks for tests. `UPDATE_GOLDEN=1` rewrites the
-  images locally; the PR says why the picture changed and shows both images.
+- The golden test is the integration test `golden` (`apps/taskui/tests/golden/main.rs`, declared
+  in the scaffold's manifest), with its comparison and the two constants beside it.
+- The golden images, the comparison and the two constants are test expectations.
+  `apps/taskui/tests/golden/` has a code owner (CODEOWNERS, from `taskui-scaffold`), so a PR that
+  rewrites an image or loosens the comparison waits for the owner, as ADR-0033 point 7 asks for
+  tests. `UPDATE_GOLDEN=1` rewrites the images locally; the PR says why the picture changed and
+  shows both images.
 
 Acceptance: `a_script_runs_its_actions_in_order`, `an_unknown_action_names_the_known_ones`,
 `the_text_snapshot_names_every_visible_card`, `the_board_matches_its_golden_image`.
