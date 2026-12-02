@@ -1,6 +1,6 @@
 // UI test for `nami_recursion`: a type that the walk of what it holds cannot finish, because a
-// type that its fields hold does not normalize. Such a type is reported, whatever its doc says:
-// the depth-cap exemption (ADR-20261202-0649, point 2) applies only where the walk finishes.
+// type that its fields hold does not normalize. The lint reports it whatever its doc says, as
+// ADR-20261202-0649 point 2 requires for a type that holds itself.
 
 trait Step {
     type Output;
@@ -35,8 +35,8 @@ struct Shallow {
 }
 
 // Reported: the crate compiles, but normalizing the field of `Wrap` with 130 `Grow`s overflows
-// the default recursion limit of 128, so the walk cannot finish and the depth-cap line does not
-// exempt it. `Deep` does not hold itself: the case records what the lint does, not a policy.
+// the default recursion limit of 128, so the walk cannot finish. `Deep` does not hold itself;
+// the case pins the lint's current report of it, and whether to report it is not decided.
 /// Nesting depth capped by `LEVELS_MAX`.
 struct Deep {
     wrap: Wrap<Grow64<Grow64<Grow<Grow<u8>>>>>,
