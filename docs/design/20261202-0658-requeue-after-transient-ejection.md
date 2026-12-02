@@ -32,9 +32,12 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
    line whose printed text, after GitHub's timestamp, starts with one of the markers in
    `xtask/src/queue/requeue.rs`. A step's script, which GitHub's log shows before the step
    runs, holds the marker too, but its lines start with the command or its indentation, so a
-   marker that is only written never counts, only one that is printed. A marker is
-   a fixed line that `main`'s workflows print only when the infrastructure, not a check, made
-   the job fail, never a raw error that a job may print and then recover from. Today there is
+   marker that is only written never counts, only one that is printed. A marker is a fixed
+   line that the workflows print only when the infrastructure, not a check, made the job fail,
+   never a raw error that a job may print and then recover from. A merge-queue run runs the
+   tested commit's workflow files, which carry the PR's own changes (ADR-0023), so a PR can
+   print a marker in its own failing job; that buys it one more run at the same head and no
+   more (Consequences). Today there is
    one: `guardrails.yml`'s evidence step prints `ratchet: transient: the artifact egress limit
    refused every download ...` when GitHub's egress limit refused every download it tried, so
    the ratchet had no evidence to judge. The raw `HTTP 503 ... Egress is over the account
