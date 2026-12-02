@@ -1,19 +1,19 @@
 //! `cargo xtask queue`: the merge queue's two blind spots (issue #51).
 //!
-//! - `clashes --pr <n> [--comment]` lists the ADR IDs that PR `<n>` adds while `main` or
-//!   another open PR by a trusted author also uses them. With `--comment` it posts one comment
-//!   on the PR, or updates the one it posted before, saying who holds each ID and who moves.
-//!   It fails when PR `<n>` must move its ADR: the clash is with `main`, or with an older open
-//!   PR (ADR-20261128-1856).
+//! - `clashes --pr <n> [--comment]` lists the ADR IDs that PR `<n>` adds while `main` or another
+//!   open PR by a trusted author also uses them. With `--comment` it posts one comment on the PR,
+//!   or updates the one it posted before, saying who holds each ID and who moves. It fails when PR
+//!   `<n>` must move its ADR: the clash is with `main`, or with an older open PR
+//!   (ADR-20261128-1856).
 //! - `failed --run <id>` files an issue of kind `bug` for the PR whose merge-queue run `<id>`
-//!   failed, through the path of `cargo xtask issue file`, so that `cargo xtask task ready`
-//!   lists it and the next session rebases the PR or moves its ADR on its own branch (ADR-0021,
-//!   point 6). It files nothing unless the PR really left the queue: it is open, not merged,
-//!   not queued, and no newer merge-queue run tested it. There is one issue per failed merge
-//!   group: its title names the run, so a re-run of the run files nothing, and a failed run of
-//!   the other queue workflow for the same merge group files nothing either, while a later
-//!   merge group of the same PR gets its own issue, which names the earlier ones. A PR that
-//!   the bot did not open gets `needs-decision`, because agents do not push to it.
+//!   failed, through the path of `cargo xtask issue file`, so that `cargo xtask task ready` lists
+//!   it and the next session rebases the PR or moves its ADR on its own branch (ADR-0021, point 6).
+//!   It files nothing unless the PR really left the queue: it is open, not merged, not queued, and
+//!   no newer merge-queue run tested it. There is one issue per failed merge group: its title names
+//!   the run, so a re-run of the run files nothing, and a failed run of the other queue workflow
+//!   for the same merge group files nothing either, while a later merge group of the same PR gets
+//!   its own issue, which names the earlier ones. A PR that the bot did not open gets
+//!   `needs-decision`, because agents do not push to it.
 //!
 //! Both act on the checkout's GitHub repository as whoever `GH_TOKEN` names, and read the code
 //! owners from `.github/CODEOWNERS` on `<remote>/main` (`$NAMI_TASK_REMOTE`, or `origin`). The
@@ -30,15 +30,17 @@ pub mod failure;
 pub mod forge;
 pub mod shape;
 
+use std::collections::BTreeSet;
+use std::process::ExitCode;
+
+use clashes::{Clash, MARKER};
+use failure::{FailedJob, Failure, QueueEntry, Vocabulary};
+use forge::{Forge, PullState, Run};
+
 use crate::adr::id::AdrId;
 use crate::issue::github::{Gh, GitHub};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
 use crate::issue::{self, Draft, FileOptions};
-use clashes::{Clash, MARKER};
-use failure::{FailedJob, Failure, QueueEntry, Vocabulary};
-use forge::{Forge, PullState, Run};
-use std::collections::BTreeSet;
-use std::process::ExitCode;
 
 const USAGE: &str =
     "usage: cargo xtask queue clashes --pr <number> [--comment] | failed --run <id>";
@@ -407,6 +409,9 @@ mod tests {
     //! The commands against a fake GitHub that answers with `gh api` output in GitHub's own
     //! shape, parsed by the same functions as the real one.
 
+    use std::cell::{Cell, RefCell};
+    use std::collections::BTreeMap;
+
     use super::execute;
     use super::failure::Vocabulary;
     use super::forge::{
@@ -419,8 +424,6 @@ mod tests {
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
     use crate::json::{Value, parse};
-    use std::cell::{Cell, RefCell};
-    use std::collections::BTreeMap;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -609,57 +612,69 @@ mod tests {
             assert_eq!(branch, "main");
             Ok(lines(self.main, name_of))
         }
+
         fn open_pulls(&self) -> Result<Vec<Pull>, String> {
             self.serve(Serves::WorkflowToken);
             Ok(lines(self.pulls, pull_from_json))
         }
+
         fn pull_files(&self, number: u32) -> Result<Vec<PullFile>, String> {
             self.serve(Serves::WorkflowToken);
             Ok(lines(self.files.get(&number).map_or("", String::as_str), pull_file_from_json))
         }
+
         fn pull_comments(&self, _number: u32) -> Result<Vec<PullComment>, String> {
             self.serve(Serves::WorkflowToken);
             Ok(lines(&self.comments, pull_comment_from_json))
         }
+
         fn post_comment(&self, number: u32, body: &str) -> Result<(), String> {
             self.serve(Serves::WorkflowToken);
             self.posted.borrow_mut().push((number, body.to_owned()));
             Ok(())
         }
+
         fn edit_comment(&self, id: u64, body: &str) -> Result<(), String> {
             self.serve(Serves::WorkflowToken);
             self.edited.borrow_mut().push((id, body.to_owned()));
             Ok(())
         }
+
         fn run(&self, id: u64) -> Result<Run, String> {
             self.serve(Serves::WorkflowToken);
             self.run_reads.borrow_mut().push(id);
             let text = self.runs.get(&id).unwrap_or(&self.run);
             run_from_json(&parse(text).unwrap())
         }
+
         fn jobs(&self, _id: u64) -> Result<Vec<Job>, String> {
             self.serve(Serves::WorkflowToken);
             jobs_from_json(&parse(JOBS).unwrap())
         }
+
         fn job_log(&self, id: u64) -> Result<String, String> {
             self.serve(Serves::WorkflowToken);
             if id == 11 { Ok(LOG.to_owned()) } else { Err(format!("no log for {id}")) }
         }
+
         fn commit_messages(&self, base: &str, head: &str) -> Result<Vec<String>, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!((base, head), (BASE_SHA, SHA), "the group is read from its base");
             strings_from_json(&parse(self.messages).unwrap())
         }
+
         fn pull_state(&self, number: u32) -> Result<PullState, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!(number, 51);
             pull_state_from_json(&parse(&self.state.0).unwrap(), &parse(&self.state.1).unwrap())
         }
+
         fn queue_runs_since(&self, created_at: &str) -> Result<Vec<Run>, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!(created_at, "2026-11-26T08:24:28Z");
             Ok(lines(&self.queue_runs, run_from_json))
         }
+
         fn repository(&self) -> Result<String, String> {
             self.serve(Serves::WorkflowToken);
             repository_from_text("namicfd/nami\n")
@@ -671,38 +686,47 @@ mod tests {
             self.serve(Serves::WorkflowToken);
             Err(format!("not asked for #{number}"))
         }
+
         fn open_issues(&self) -> Result<Vec<Issue>, String> {
             self.serve(Serves::WorkflowToken);
             self.issue_reads.set(self.issue_reads.get() + 1);
             Ok(lines(&self.issues, issue_from_json))
         }
+
         fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
             self.serve(Serves::WorkflowToken);
             Err(format!("not asked for #{number}"))
         }
+
         fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String> {
             self.serve(Serves::WorkflowToken);
             Err(format!("not asked for #{number}"))
         }
+
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
             self.serve(Serves::Filing);
             let labels = labels.iter().map(|label| (*label).to_owned()).collect();
             self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), labels));
             Ok(70)
         }
+
         fn comment(&self, number: u32, _body: &str) -> Result<Comment, String> {
             Err(format!("the queue commands comment on #{number} through `Forge`"))
         }
+
         fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
             Err(format!("the queue commands never remove `{label}` from #{number}"))
         }
+
         fn repository_labels(&self) -> Result<Vec<String>, String> {
             Err("the queue commands never list the labels".to_owned())
         }
+
         fn is_queued(&self, number: u32) -> Result<bool, String> {
             self.serve(Serves::WorkflowToken);
             Err(format!("not asked for #{number}: the queue commands use `pull_state`"))
         }
+
         fn head_is_here(&self, number: u32) -> Result<bool, String> {
             self.serve(Serves::WorkflowToken);
             Err(format!("not asked for #{number}: the queue commands check out no PR"))

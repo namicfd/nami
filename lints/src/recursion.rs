@@ -10,10 +10,9 @@
 //!
 //! - a free function, an inherent method, or a trait method whose impl is now known: the search
 //!   continues in that function, with the resolved arguments;
-//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the
-//!   search continues in the trait's own declaration. A default body there is taken to be the
-//!   one that runs, so a default method that calls itself is found; a method without a body
-//!   ends the path;
+//! - a trait method that is still too generic to name an impl, or a call through `dyn`: the search
+//!   continues in the trait's own declaration. A default body there is taken to be the one that
+//!   runs, so a default method that calls itself is found; a method without a body ends the path;
 //! - a function of another crate: the path ends.
 //!
 //! So `fn through<P: Probe>(p: &P) { p.value() }` has no cycle on its own, but
@@ -26,36 +25,36 @@
 //!
 //! A call is any of these in a function body:
 //!
-//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the
-//!   `f` in `apply(f, x)` or `.map(T::f)`;
+//! - a path to a function, whether it is called or used as a value: `f(x)`, `T::f(x)`, and the `f`
+//!   in `apply(f, x)` or `.map(T::f)`;
 //! - a method call `x.f()`;
 //! - an operator that type checking resolved to a trait method: `a + b`, `a == b`, `-a`, `!a`,
-//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place
-//!   is mutated);
+//!   `*a`, `a += b` and `a[i]` (`Index::index`; type checking names `index_mut` where the place is
+//!   mutated);
 //! - a deref that the compiler inserts through `Deref` or `DerefMut`: autoderef of a method
 //!   receiver or a field access, and deref coercion;
 //! - a drop of a value: a `Drop` terminator in the function's MIR, which is where the compiler
-//!   drops a local, a temporary or the old value of an assigned place. A value that is moved
-//!   away, returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of
-//!   every type of this crate that the value holds. Those are its own type and the types it holds
-//!   in turn: the fields of a struct or enum, the elements of tuples, arrays and slices, and the
-//!   captures of closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>`
-//!   holds a `T`: that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values
-//!   behind a pointer, and what the compiler's drop check reads. It also stands for the `T`s
-//!   that the impl's body may drop, which the lint does not walk. `Weak<T>` has no such field
-//!   and holds no `T`. A type of this crate would need `unsafe` to own a value behind a pointer,
-//!   which nami bans, and its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it
-//!   does elsewhere. Neither do `ManuallyDrop<T>` and `&T`;
+//!   drops a local, a temporary or the old value of an assigned place. A value that is moved away,
+//!   returned or passed on is not dropped there. Dropping a value calls `Drop::drop` of every type
+//!   of this crate that the value holds. Those are its own type and the types it holds in turn: the
+//!   fields of a struct or enum, the elements of tuples, arrays and slices, and the captures of
+//!   closures. Below a type of another crate with a `Drop` impl, a `PhantomData<T>` holds a `T`:
+//!   that is how `Box<T>`, `Vec<T>`, `Rc<T>` and the maps say that they own values behind a
+//!   pointer, and what the compiler's drop check reads. It also stands for the `T`s that the impl's
+//!   body may drop, which the lint does not walk. `Weak<T>` has no such field and holds no `T`. A
+//!   type of this crate would need `unsafe` to own a value behind a pointer, which nami bans, and
+//!   its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it does elsewhere.
+//!   Neither do `ManuallyDrop<T>` and `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
-//!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim
-//!   that the compiler generates, which drops the closure's captures after the call. So the
-//!   call counts as a drop of the value, unless the value is a closure of this crate of kind
-//!   `FnOnce`, whose own body drops its captures or moves them out, and is searched as part of
-//!   the function that defines it. A closure of another crate has no body here, so calling it
-//!   counts as dropping its captures, whatever its kind. A `Box<F>` is called by moving the `F` out
-//!   and calling it, so a boxed closure counts as the closure it holds. `Box` is the only owning
-//!   pointer that implements `FnOnce`. A box with an allocator other than the global one counts
-//!   as dropped, because the call drops the allocator with the box.
+//!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
+//!   the compiler generates, which drops the closure's captures after the call. So the call counts
+//!   as a drop of the value, unless the value is a closure of this crate of kind `FnOnce`, whose
+//!   own body drops its captures or moves them out, and is searched as part of the function that
+//!   defines it. A closure of another crate has no body here, so calling it counts as dropping its
+//!   captures, whatever its kind. A `Box<F>` is called by moving the `F` out and calling it, so a
+//!   boxed closure counts as the closure it holds. `Box` is the only owning pointer that implements
+//!   `FnOnce`. A box with an allocator other than the global one counts as dropped, because the
+//!   call drops the allocator with the box.
 //!
 //! A function used as a value is taken to be called by the function that names it. That
 //! over-approximates: the function may be stored and never called, and it may be called later
@@ -79,49 +78,47 @@
 //! # Known gaps
 //!
 //! - A cycle that crosses crates through a generic callback is not seen. If a function of this
-//!   crate calls a generic function of another crate, which calls back through a trait impl or
-//!   a closure of this crate, the path ends at the foreign function: its body is not available
-//!   under `cargo check`. Closures still count for the function that defines them.
+//!   crate calls a generic function of another crate, which calls back through a trait impl or a
+//!   closure of this crate, the path ends at the foreign function: its body is not available under
+//!   `cargo check`. Closures still count for the function that defines them.
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
-//!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a
-//!   `dyn Trait` drops nothing that the lint sees.
-//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is
-//!   seen only where it is named, so a pointer that is stored (in a struct, a static or a
-//!   table) and called from a function that did not name it closes no cycle. Kernels ban `dyn`
-//!   and function pointers (ADR-0003), but not `impl Fn` parameters.
-//! - The drop glue of a type that holds itself, such as `struct Node(Option<Box<Node>>)`,
-//!   recurses as deep as the value is, but it is generated by the compiler and is not reported.
-//!   Only a `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list
-//!   in a loop, inside `impl Drop for Node`, is reported, because each round drops a `Node`.
-//!   Put the `Drop` impl on a type that owns the head instead, such as `struct List(Option<..>)`,
-//!   and `take()` each node's `next` in a loop before the node drops. (#160)
-//! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the
-//!   elements of a `Vec` inside `Vec::clear`, whose body is not in this crate, so
-//!   `impl Drop for Guard { fn drop(&mut self) { self.held.clear() } }` with
-//!   `held: Vec<Guard>` is not reported. The same holds for `truncate`, `retain` and the like,
-//!   and for `drop(value)`: `std::mem::drop` is a function of another crate too. (#157)
+//!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
+//!   drops nothing that the lint sees.
+//! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
+//!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
+//!   called from a function that did not name it closes no cycle. Kernels ban `dyn` and function
+//!   pointers (ADR-0003), but not `impl Fn` parameters.
+//! - The drop glue of a type that holds itself, such as `struct Node(Option<Box<Node>>)`, recurses
+//!   as deep as the value is, but it is generated by the compiler and is not reported. Only a
+//!   `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list in a loop,
+//!   inside `impl Drop for Node`, is reported, because each round drops a `Node`. Put the `Drop`
+//!   impl on a type that owns the head instead, such as `struct List(Option<..>)`, and `take()`
+//!   each node's `next` in a loop before the node drops. (#160)
+//! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the elements
+//!   of a `Vec` inside `Vec::clear`, whose body is not in this crate, so `impl Drop for Guard { fn
+//!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
+//!   holds for `truncate`, `retain` and the like, and for `drop(value)`: `std::mem::drop` is a
+//!   function of another crate too. (#157)
 //! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
-//!   `PhantomData` of them among its fields, is not followed into those values, and neither is
-//!   one that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`.
-//!   `[Guard; 1].into_iter()` is an example: `core::array::IntoIter` holds
-//!   `[MaybeUninit<T>; N]`. (#158)
-//! - Dropping an `async` block, an async closure's future or another coroutine does not drop
-//!   what it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that
-//!   ban misses async closures. (#163)
+//!   `PhantomData` of them among its fields, is not followed into those values, and neither is one
+//!   that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`. `[Guard; 1].into_iter()` is
+//!   an example: `core::array::IntoIter` holds `[MaybeUninit<T>; N]`. (#158)
+//! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
+//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
+//!   async closures. (#163)
 //! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
-//!   read as dropping its captures: only a `Box` around it is peeled off. That is a false
-//!   positive, not a missed cycle.
+//!   read as dropping its captures: only a `Box` around it is peeled off. That is a false positive,
+//!   not a missed cycle.
 //! - A `Drop` type of another nami crate, such as a handle that only tags a type with
-//!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That
-//!   is a false positive, kept on purpose: the body of a `Drop` impl of another crate is not
-//!   walked, and it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what
-//!   stands for it. Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
-//!   (#164)
+//!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That is a
+//!   false positive, kept on purpose: the body of a `Drop` impl of another crate is not walked, and
+//!   it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what stands for it.
+//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning. (#164)
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
-//! - A generic function is searched with its own parameters, so it is reported only if its
-//!   cycle does not depend on them. If only some instantiation is recursive, the report is at
-//!   the function whose call chooses that instantiation, when that function is in this crate.
+//! - A generic function is searched with its own parameters, so it is reported only if its cycle
+//!   does not depend on them. If only some instantiation is recursive, the report is at the
+//!   function whose call chooses that instantiation, when that function is in this crate.
 
 use clippy_utils::diagnostics::span_lint;
 use rustc_data_structures::Limit;

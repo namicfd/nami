@@ -4,8 +4,8 @@
 //! - `nami_float_reduction`: no naive float sums outside test code (ADR-0005).
 //! - `nami_underscore_must_use`: no `#[must_use]` value bound to an `_name` and dropped
 //!   (TIGER_STYLE.md, Errors).
-//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a
-//!   limit on everything).
+//! - `nami_unbounded_for`: no `for` over an iterator that never ends (TIGER_STYLE.md, Put a limit
+//!   on everything).
 //!
 //! This crate is tooling. It walks compiler data structures with the compiler's own (recursive)
 //! visitors; the no-recursion rule it enforces applies to nami's crates.

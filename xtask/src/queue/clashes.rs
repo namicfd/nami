@@ -11,10 +11,10 @@
 //! a PR stacked on another, is the same ADR and no clash. Only the ID of a file is ever quoted,
 //! never the rest of its name, because another PR's file names are not ours to repeat.
 
-use crate::adr::id::AdrId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::forge::PullFile;
+use crate::adr::id::AdrId;
 
 /// The first line of the comment that this check posts, so that it finds the comment again.
 pub const MARKER: &str = "<!-- nami:adr-clashes -->";
@@ -151,7 +151,7 @@ pub fn clashes(
 
 /// The IDs of the ADR file names in `names`.
 #[must_use]
-pub fn ids_of<'names>(names: impl IntoIterator<Item = &'names String>) -> BTreeSet<AdrId> {
+pub fn ids_of<'names, Names: IntoIterator<Item = &'names String>>(names: Names) -> BTreeSet<AdrId> {
     names.into_iter().filter_map(|name| adr_id(name)).collect()
 }
 
@@ -254,11 +254,14 @@ pub fn resolved() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Clash, Holder, MARKER, added_adrs, adr_id, clashes, destinations, free_after};
-    use super::{ids_of, removed_adrs, render, resolved};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use super::{
+        Clash, Holder, MARKER, added_adrs, adr_id, clashes, destinations, free_after, ids_of,
+        removed_adrs, render, resolved,
+    };
     use crate::adr::id::{AdrId, Stamp};
     use crate::queue::forge::PullFile;
-    use std::collections::{BTreeMap, BTreeSet};
 
     fn file(path: &str, status: &str, previous: Option<&str>) -> PullFile {
         PullFile {

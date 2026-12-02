@@ -7,25 +7,26 @@
 //! which the base's own UI test compares exactly; otherwise the harness is not trusted and the
 //! ratchet stops. Then:
 //!
-//! - **corpus:** every `(lint, line, column)` that the base's library reports, the head's
-//!   library reports too, at the same level. More diagnostics are a tightening.
-//! - **end to end:** each case is planted with a random name in a crate drawn from the head
-//!   tree, and the head's own `cargo xtask dylint` must report every one of those locations.
-//!   This catches a head whose wrapper or workspace no longer lints a crate. A case is planted
-//!   where cargo compiles it as the UI test does: as an example, or as a benchmark if it is a
-//!   test harness (#167).
+//! - **corpus:** every `(lint, line, column)` that the base's library reports, the head's library
+//!   reports too, at the same level. More diagnostics are a tightening.
+//! - **end to end:** each case is planted with a random name in a crate drawn from the head tree,
+//!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
+//!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
+//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness
+//!   (#167).
 //!
 //! The head's library and xtask run in one job ([`observe`], under a random package name); the
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::observations::{Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, Step, Tools, Verdict};
 use crate::json::{self, Value};
-use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::{Path, PathBuf};
 
 /// Where the UI cases live, relative to the root.
 pub const UI_DIRECTORY: &str = "lints/ui";
@@ -53,7 +54,7 @@ const UI_EDITION: &str = "2024";
 const QUOTED_LINES: usize = 12;
 
 /// What the lint corpus's stream of placements mixes into the seed: "lint" in ASCII.
-const LINT_STREAM: u64 = 0x6c69_6e74;
+const LINT_STREAM: u64 = 0x6C69_6E74;
 
 /// One UI case of the base.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +213,9 @@ pub fn parse_located(text: &str) -> Vec<Located> {
             && let Some((path, line_number, column)) = split_location(location)
         {
             found.push(Located { level: current.to_owned(), path, line: line_number, column });
+        } else {
+            // Any other line of a diagnostic, a location with no diagnostic before it, or a
+            // location that does not parse.
         }
     }
     found
@@ -237,8 +241,7 @@ enum Escape {
 
 /// `text` without its ANSI escape sequences:
 ///
-/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's
-///   `error`;
+/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's `error`;
 /// - an operating system command `ESC ] ...`, ended by `BEL` or `ESC \`, such as a hyperlink;
 /// - otherwise `ESC`, any intermediate bytes (`0x20` to `0x2f`), and the character after them.
 fn without_escapes(text: &str) -> String {

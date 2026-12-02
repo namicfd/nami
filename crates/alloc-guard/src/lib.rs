@@ -82,7 +82,7 @@ pub fn allocations_on_this_thread() -> u64 {
 ///
 /// Use it around everything that runs after initialisation: a time step, a boundary fill, a
 /// diagnostic reduction.
-pub fn assert_no_allocations<R>(operation: impl FnOnce() -> R) -> R {
+pub fn assert_no_allocations<R, Operation: FnOnce() -> R>(operation: Operation) -> R {
     let before = allocations_on_this_thread();
     let result = operation();
     let after = allocations_on_this_thread();

@@ -37,6 +37,13 @@ unsafe_code = "deny"
 missing_docs = "warn"
 unused_results = "warn"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)", "cfg(kani)"] }
+# One form for each choice (ADR-0033, point 2): no type without `Debug`, no lifetime that says
+# nothing, no path qualified twice, no `-` whose binding is ambiguous.
+missing_debug_implementations = "warn"
+redundant_lifetimes = "warn"
+unused_lifetimes = "warn"
+unused_qualifications = "warn"
+ambiguous_negative_literals = "warn"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
@@ -80,6 +87,25 @@ excessive_nesting = "warn"
 infinite_loop = "warn"
 wildcard_enum_match_arm = "warn"
 shadow_unrelated = "warn"
+shadow_same = "warn"
+
+# One form for each choice, the other banned (ADR-0033, point 2): `1_u32`, not `1u32`; `a.rs`
+# beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; in public functions, generic
+# parameters, not `impl Trait` arguments; doc paragraphs end in punctuation.
+unseparated_literal_suffix = "warn"
+mod_module_files = "warn"
+else_if_without_else = "warn"
+impl_trait_in_params = "warn"
+doc_paragraphs_missing_punctuation = "warn"
+
+# Lints considered and kept off (ADR-0033, point 4), so that they are not proposed again:
+# - `suboptimal_flops`, `imprecise_flops`: their suggestions rewrite arithmetic into `mul_add`
+#   and friends, which changes output bits (ADR-0005).
+# - `float_arithmetic`, `implicit_return`, `question_mark_used`, `single_call_fn`,
+#   `missing_trait_methods`, `pattern_type_mismatch` and the `exhaustive_*` lints: they ban the
+#   ordinary way of writing the code, not a second way.
+# - `arithmetic_side_effects`: overflow checks are on in every profile (ADR-0013).
+# - `tests_outside_test_module`: it reports every integration test.
 
 # Bans configured in clippy.toml. Their reason strings tell you what to use instead.
 disallowed_methods = "deny"

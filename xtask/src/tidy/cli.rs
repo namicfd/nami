@@ -7,11 +7,11 @@
 //! This is process glue: it validates the arguments, calls the library and maps the result to
 //! an exit code. Everything it calls is tested on its own.
 
-use super::{Violation, check, check_with_policy, rules_doc};
-use std::fs;
-use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::{fs, io};
+
+use super::{Violation, check, check_with_policy, rules_doc};
 
 /// Checks the tree at `root` with this binary's rules and prints the violations.
 ///
@@ -111,10 +111,11 @@ fn report(result: io::Result<Vec<Violation>>) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use std::process::ExitCode;
+
     use super::{rules, tidy};
     use crate::tidy::rules_doc;
     use crate::tidy::scratch::Scratch;
-    use std::process::ExitCode;
 
     /// `ExitCode` has no equality, so compare what it prints.
     fn is(code: ExitCode, expected: ExitCode) -> bool {

@@ -1,5 +1,7 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
+use std::cell::RefCell;
+
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
 use super::placement::Commentable;
@@ -9,7 +11,6 @@ use super::{
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
-use std::cell::RefCell;
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const REVIEWER: &str = "nami-reviewer[bot]";
@@ -30,21 +31,26 @@ impl Forge for Fake {
     fn pull(&self, _number: u32) -> Result<PullFacts, String> {
         Ok(self.pull.clone())
     }
+
     fn files(&self, _number: u32) -> Result<Vec<ChangedFile>, String> {
         Ok(self.files.clone())
     }
+
     fn open_threads(&self, _number: u32, reviewer: &str) -> Result<Vec<OpenThread>, String> {
         assert_eq!(reviewer, REVIEWER, "the reviewer's threads are read");
         Ok(self.threads.clone())
     }
+
     fn issue(&self, number: u32) -> Result<Issue, String> {
         let found = self.issues.iter().find(|issue| issue.number == number);
         found.cloned().ok_or_else(|| "Not Found (HTTP 404)".to_owned())
     }
+
     fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
         let events = self.events.iter().filter(|(of, _)| *of == number);
         Ok((events.map(|(_, event)| event.clone()).collect(), Vec::new()))
     }
+
     fn comments(&self, _number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
         assert_eq!(reviewer, REVIEWER, "the reviewer's settled threads are read");
         Ok(self.comments.clone())
@@ -56,10 +62,12 @@ impl Poster for Fake {
         self.writes.borrow_mut().push(format!("resolve {id}"));
         Ok(())
     }
+
     fn unresolve(&self, id: &str) -> Result<(), String> {
         self.writes.borrow_mut().push(format!("unresolve {id}"));
         Ok(())
     }
+
     fn review(&self, number: u32, request: &str) -> Result<String, String> {
         self.writes.borrow_mut().push(format!("review #{number} {request}"));
         Ok("https://github.com/o/n/pull/1#review".to_owned())
