@@ -1,17 +1,17 @@
 //! Whether a rule-path diff only adds rule code or edits existing rule code (ADR-0022).
 //!
-//! Every honest loosening that the review of #57 found edited existing rule code together
-//! with its tests. Mutation testing cannot see that, because the edited tests pin the edited
-//! behaviour; the independent review caught each one. So the ratchet sorts each diff into one
-//! of two classes, and the class decides what stands behind a pass:
+//! Every honest loosening that review has found edited existing rule code together with its
+//! tests. Mutation testing cannot see that, because the edited tests pin the edited behaviour;
+//! the independent review caught each one. So the ratchet sorts each diff into one of two
+//! classes, and the class decides what stands behind a pass:
 //!
 //! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
 //!   ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data checks.
 //!   The review gate needs no review by the reviewer app, only that none of its requests for
 //!   changes or threads is open ([`super::review`]).
 //! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the review
-//!   gate also needs an approval of the head commit by the reviewer app; until the app exists
-//!   (#59), a code owner's approval.
+//!   gate also needs an approval of the head commit by the reviewer app; until the app exists, a
+//!   code owner's approval.
 //!
 //! A diff is additive when each change in the rule paths is one of these:
 //!
@@ -44,8 +44,8 @@
 //!   test module whose existing items stay as they are, if they name none of [`SENSITIVE`], use
 //!   none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the attribute, nesting and `unsafe`
 //!   checks of (a) at every depth, no constant, static, `extern` block, module or macro, and an
-//!   `impl` only of a type the test module declares (review of #55, thread 1); and a null-mutant
-//!   run shows that no test depends on the source text of a mutated file ([`super::mutants`]);
+//!   `impl` only of a type the test module declares; and a null-mutant run shows that no test
+//!   depends on the source text of a mutated file ([`super::mutants`]);
 //! - (e) a changed documentation field of a registry row, and a changed doc comment anywhere;
 //! - (f) the regenerated `docs/RULES.md`.
 //!
@@ -135,11 +135,11 @@ pub struct Class {
     /// The head lines of every new item that holds no code a mutant could change, by file: a
     /// lint or lint pass declared by macro, a file module's declaration, a struct, an enum or
     /// a union. The new code that uses them has the mutants, and the new cases show what they
-    /// declare (review of #57, round 8: the canonical new lint had three hunks without one).
+    /// declare, as in the canonical new lint of `canonical.rs`.
     pub declarations: BTreeMap<String, Vec<(u32, u32)>>,
     /// The manifests and build files of the rule paths that the diff touches. Each is an edit
-    /// that only a code owner's approval settles, not the reviewer app's (review of #55,
-    /// round 3: the maintainer's decision).
+    /// that only a code owner's approval settles, not the reviewer app's (the maintainer's
+    /// decision).
     pub build_files: Vec<String>,
 }
 
@@ -340,7 +340,7 @@ impl Code {
 /// The new items of the diff that a dispatch call or an `impl` may name.
 ///
 /// They are keyed by the file that defines them: a name alone would let a new type in one file
-/// vouch for an `impl` of an existing type of the same name in another (review of #57, round 5).
+/// vouch for an `impl` of an existing type of the same name in another.
 #[derive(Debug, Default)]
 pub struct NewNames {
     /// `(file, function)`: new top-level functions.
@@ -470,8 +470,7 @@ impl NewItem<'_> {
         if let syn::Item::Mod(module) = self.item
             && dialect::is_test_module(module)
         {
-            // Every item of a new test module is judged as a new item of an existing one is
-            // (review of #55, thread 1).
+            // Every item of a new test module is judged as a new item of an existing one is.
             return module_items(module).iter().find_map(|item| {
                 let problem = test_item_problem(item, module)?;
                 Some(format!("holds a test item that {problem}"))
@@ -503,8 +502,7 @@ impl NewItem<'_> {
 /// [`INPUT_MACROS`] in `tokens`, or one of [`SENSITIVE`] among `named`. A test that pins the
 /// file it tests, as it compiles (`include_str!(file!())`) or as it runs
 /// (`std::fs::read_to_string`), kills every mutant of the file without testing a rule; other
-/// code can behave differently in CI than where the ratchet observes it (review of #57,
-/// rounds 5 and 6).
+/// code can behave differently in CI than where the ratchet observes it.
 fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String> {
     if let Some(input) = input_macro(tokens) {
         return Some(format!(
@@ -527,8 +525,8 @@ fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String
 /// followed by `_` (`steal_*`, `emit_stashed_*`); `sessions` or `dcxs` pass, as names that
 /// reach nothing. A new lint pass shares the `LateContext` with the existing ones, so
 /// `cx.tcx.dcx().reset_err_count()` in its `check_crate_post` would make the reports of
-/// `nami_recursion` exit 0 (review of #57, round 7). `lint::exits_agree` turns such a run into
-/// no verdict; this refuses it earlier.
+/// `nami_recursion` exit 0. `lint::exits_agree` turns such a run into no verdict; this refuses
+/// it earlier.
 pub const COMPILER_STATE: [&str; 7] =
     ["dcx", "sess", "session", "reset_err_count", "steal", "abort_if_errors", "emit_stashed"];
 
@@ -553,7 +551,7 @@ fn compiler_state(path: &str, named: &BTreeSet<String>) -> Option<String> {
 /// The macros that read the source tree or the environment as code compiles.
 ///
 /// A new item, a test among them, may not use them: a test that pins `include_str!(file!())`
-/// kills every mutant of the file without testing a rule (review of #57, round 5).
+/// kills every mutant of the file without testing a rule.
 pub const INPUT_MACROS: [&str; 6] =
     ["include", "include_str", "include_bytes", "file", "env", "option_env"];
 
@@ -580,11 +578,11 @@ fn input_macro(stream: TokenStream) -> Option<String> {
 }
 
 /// What makes an item of the test module `module`, a new one or a new item of an existing one,
-/// an edit (review of #55, thread 1): an attribute outside [`ATTRIBUTES`] on it; what
-/// [`nested_item`] refuses at any depth in it (`unsafe` code, an `extern` block, a nested
-/// constant, `impl`, trait, module or `macro_rules!`); or a kind that a test needs not: a
-/// constant or static, an `extern` block, a module, a macro, a type alias, or an `impl` other
-/// than a plain one of a type that `module` declares.
+/// an edit: an attribute outside [`ATTRIBUTES`] on it; what [`nested_item`] refuses at any
+/// depth in it (`unsafe` code, an `extern` block, a nested constant, `impl`, trait, module or
+/// `macro_rules!`); or a kind that a test needs not: a constant or static, an `extern` block, a
+/// module, a macro, a type alias, or an `impl` other than a plain one of a type that `module`
+/// declares.
 fn test_item_problem(item: &syn::Item, module: &syn::ItemMod) -> Option<String> {
     let attributes = item_attributes(item);
     if let Some(attribute) = attributes.iter().find(|attribute| !is_allowed(attribute)) {
@@ -644,7 +642,7 @@ fn test_impl_problem(block: &syn::ItemImpl, module: &syn::ItemMod) -> Option<Str
 /// What `item` holds, at any depth, that makes it an edit: an `impl`, a trait, a module, a
 /// `macro_rules!`, a constant or a static nested below it; an attribute outside [`ATTRIBUTES`]
 /// on anything in it, an `impl` or trait member among them; and `unsafe` code, an `unsafe
-/// impl` or an `extern` block (review of #57, round 6).
+/// impl` or an `extern` block.
 fn nested_item(item: &syn::Item) -> Option<String> {
     let mut finder = Nested { depth: 0, found: None };
     Visit::visit_item(&mut finder, item);
@@ -772,7 +770,7 @@ impl<'ast> Visit<'ast> for Nested {
 /// as in `impl<'tcx> LateLintPass<'tcx> for NewPass`. An `impl` of an existing type, one in
 /// another file, or a generic or blanket one (`impl<T> Quiet for T`, even when `T` shadows the
 /// new type's name) can override a trait method or change which method an existing call
-/// resolves to (review of #57, round 5).
+/// resolves to.
 fn impl_problem(block: &syn::ItemImpl, path: &str, new: &NewNames) -> Option<String> {
     let own = self_type(&block.self_ty)
         .is_some_and(|(name, plain)| plain && new.types.contains(&(path.to_owned(), name)));
@@ -855,8 +853,8 @@ impl<'ast> Visit<'ast> for Lifetimes<'_> {
 }
 
 /// What makes a new lint that `mac` declares an edit: a level below `Deny`, at which its reports
-/// do not fail the gate, so that the lint corpus and the new case say nothing about it (review
-/// of #57, round 9), or a declaration whose level cannot be read. A lint pass has no level.
+/// do not fail the gate, so that the lint corpus and the new case say nothing about it, or a
+/// declaration whose level cannot be read. A lint pass has no level.
 fn lint_level_problem(mac: &syn::Macro) -> Option<String> {
     if mac.path.segments.last().is_some_and(|last| last.ident == PASS_MACRO) {
         return None;
@@ -1446,8 +1444,7 @@ mod tests {
 
     /// The frozen copy of the rule-path file `relative`, under `xtask/fixtures/ratchet/`. The
     /// tests never read the live rule files, so that an additive change to one, such as a
-    /// dispatch call at the tail of `text::check`, cannot break the anchors they edit (review
-    /// of #57, round 8).
+    /// dispatch call at the tail of `text::check`, cannot break the anchors they edit.
     fn real(relative: &str) -> String {
         ratchet::frozen(relative)
     }
@@ -1488,8 +1485,8 @@ mod tests {
         assert!(first.contains(expected), "`{expected}` in {:?}", class.edits);
     }
 
-    // Goal: round 4 of #57, thread 1: a new `Visit` override in the existing visitor, which turned
-    // every rule off for a path, and a narrowed `report_unsafe`, are edits.
+    // Goal: a new `Visit` override in the existing visitor, which turned every rule off for a
+    // path, and a narrowed `report_unsafe`, are edits.
     #[test]
     fn a_new_visit_override_is_an_edit() {
         let base = real(RULES);
@@ -1507,9 +1504,9 @@ mod tests {
         assert_edit(&edited("class-unsafe", RULES, &spared), "`Visitor::report_unsafe` changed");
     }
 
-    // Goal: the exploits of round 3 of #57's review are edits: a private table of exceptions, an
-    // early return in `check_path_start`, an exception inlined into its allowed list, and a
-    // condition added in `visit_path`.
+    // Goal: four loosenings of a rule are edits: a private table of exceptions, an early return
+    // in `check_path_start`, an exception inlined into its allowed list, and a condition added
+    // in `visit_path`.
     #[test]
     fn the_round_three_exploits_are_edits() {
         let base = real(RULES);
@@ -1541,8 +1538,8 @@ mod tests {
         }
     }
 
-    // Goal: round 4, thread 2: a guard added as the first statement of `check_tolerance`, which
-    // cargo-mutants' whole-body mutant "covered", is an edit.
+    // Goal: a guard added as the first statement of `check_tolerance`, which cargo-mutants'
+    // whole-body mutant "covered", is an edit.
     #[test]
     fn a_first_statement_guard_is_an_edit() {
         let first = "        if !self.scope.is_nami() || self.in_test_code() {";
@@ -1552,8 +1549,8 @@ mod tests {
         assert_edit(&class, "`Visitor::check_tolerance` changed beyond a dispatch call");
     }
 
-    // Goal: round 4, thread 3: a threshold scaled at its use site, with the unit test edited
-    // along, is an edit, written inline or through a `let`; the edited test is one too.
+    // Goal: a threshold scaled at its use site, with the unit test edited along, is an edit,
+    // written inline or through a `let`; the edited test is one too.
     #[test]
     fn a_threshold_scaled_at_its_use_is_an_edit() {
         let base = real(RULES);
@@ -1570,8 +1567,7 @@ mod tests {
         assert_edit(&edited("class-let", RULES, &head), "`is_tolerance` changed");
     }
 
-    // Goal: round 4, thread 4: `function-length` lifted from every nami crate in `check_body` is
-    // an edit.
+    // Goal: `function-length` lifted from every nami crate in `check_body` is an edit.
     #[test]
     fn a_rule_lifted_from_the_nami_crates_is_an_edit() {
         let check = "        if lines > FUNCTION_LINES_MAX {";
@@ -1581,8 +1577,7 @@ mod tests {
         assert_edit(&class, "`Visitor::check_body` changed beyond a dispatch call");
     }
 
-    // Goal: round 4, thread 5: `runtime-dependency` spared for `crates/kernels` in
-    // `check_manifest` is an edit.
+    // Goal: `runtime-dependency` spared for `crates/kernels` in `check_manifest` is an edit.
     #[test]
     fn a_rule_spared_for_one_crate_is_an_edit() {
         let manifest = "xtask/src/tidy/manifest.rs";
@@ -1644,9 +1639,9 @@ mod tests {
         }
     }
 
-    // Goal: round 5 of #57's review, thread 1: a new `struct Visitor` with its rule in
-    // `text.rs` does not make an inherent `impl Visitor<'_>` in `rust_source.rs` additive, which
-    // turned every rule off for a file starting with `#!`; the new rule in `text.rs` alone is.
+    // Goal: a new `struct Visitor` with its rule in `text.rs` does not make an inherent
+    // `impl Visitor<'_>` in `rust_source.rs` additive, which turned every rule off for a file
+    // starting with `#!`; the new rule in `text.rs` alone is.
     #[test]
     fn a_new_type_elsewhere_does_not_vouch_for_an_impl() {
         let text = "xtask/src/tidy/text.rs";
@@ -1675,12 +1670,11 @@ mod tests {
         assert_edit(&class, "rust_source.rs: the new item `impl Visitor < ' _ > #3` is an `impl`");
     }
 
-    // Goal: round 5, thread 2: a blanket `impl<Quieted> Quiet for Quieted`, whose parameter
-    // shadows the new struct of that name, is an edit; and so is any `impl` of a new type that
-    // has type or const parameters, a `where` clause, a path or arguments on its type, or a
-    // lifetime with bounds or used outside the trait path and the method signatures. A plain
-    // `impl` of a new type of the same file, of any trait, with lifetimes only there, is
-    // additive.
+    // Goal: a blanket `impl<Quieted> Quiet for Quieted`, whose parameter shadows the new struct
+    // of that name, is an edit; and so is any `impl` of a new type that has type or const
+    // parameters, a `where` clause, a path or arguments on its type, or a lifetime with bounds
+    // or used outside the trait path and the method signatures. A plain `impl` of a new type of
+    // the same file, of any trait, with lifetimes only there, is additive.
     #[test]
     fn only_plain_impls_of_new_types_are_additive() {
         let base = real(RULES);
@@ -1800,9 +1794,9 @@ mod tests {
         assert_edit(&class_of("class-input-module", &[(path, None, Some(module))]), "uses `file!`");
     }
 
-    // Goal: round 6 of #57's review, thread 2: a new test that reads the file it tests at run
-    // time is an edit, in an existing test module or a new one; so is a new test that reads the
-    // clock, starts a thread or opens a socket.
+    // Goal: a new test that reads the file it tests at run time is an edit, in an existing test
+    // module or a new one; so is a new test that reads the clock, starts a thread or opens a
+    // socket.
     #[test]
     fn new_tests_may_not_read_the_file_at_run_time() {
         let base = real(RULES);
@@ -1832,12 +1826,11 @@ mod tests {
         assert_edit(&class_of("class-pinned-module", &[(path, None, Some(module))]), "names `fs`");
     }
 
-    // Goal: review of #55, thread 1: every item of a new test module is judged as a new item of
-    // an existing test module is. The reviewer's probes, each in a new file's test module and
-    // in the existing test module of `rust_source.rs`, are edits: `#[unsafe(no_mangle)]`, an
-    // `unsafe` block, a constant, an `impl` of an existing type, an `extern` block, and a
-    // nested module. A test module with an import, a helper type and its plain `impl` stays
-    // additive.
+    // Goal: every item of a new test module is judged as a new item of an existing test module
+    // is. These probes, each in a new file's test module and in the existing test module of
+    // `rust_source.rs`, are edits: `#[unsafe(no_mangle)]`, an `unsafe` block, a constant, an
+    // `impl` of an existing type, an `extern` block, and a nested module. A test module with an
+    // import, a helper type and its plain `impl` stays additive.
     #[test]
     fn every_item_of_a_new_test_module_is_judged() {
         let probes = [
@@ -2037,11 +2030,11 @@ mod tests {
         assert_eq!(visiting.edits, Vec::<String>::new(), "a new rule with its own visitor");
     }
 
-    // Goal: round 6 of #57's review, thread 1: `extend` adds only to a report list of the base
-    // function, with a new function that returns `Vec<Violation>`. The four probes, which grow an
-    // allow-list, a rebinding set, the enforced lints and an exemption, are edits, and so is a
-    // report-returning call into a list that is not a report list; a new rule's reports into a
-    // method's `self.violations` are additive.
+    // Goal: `extend` adds only to a report list of the base function, with a new function that
+    // returns `Vec<Violation>`. The four probes, which grow an allow-list, a rebinding set, the
+    // enforced lints and an exemption, are edits, and so is a report-returning call into a list
+    // that is not a report list; a new rule's reports into a method's `self.violations` are
+    // additive.
     #[test]
     fn extend_adds_only_reports() {
         let manifest = "xtask/src/tidy/manifest.rs";
@@ -2103,10 +2096,10 @@ mod tests {
         }
     }
 
-    // Goal: round 7 of #57's review: a list is a report list only if the base only adds to it.
-    // On three synthetic bases of `text.rs`, the same additive-looking dispatch is an edit: one
-    // that sorts and dedups its list before returning it, one with an exemption list used in a
-    // filter, and one that imports another type `as Violation`. On the real base it is additive.
+    // Goal: a list is a report list only if the base only adds to it. On three synthetic bases
+    // of `text.rs`, the same additive-looking dispatch is an edit: one that sorts and dedups its
+    // list before returning it, one with an exemption list used in a filter, and one that
+    // imports another type `as Violation`. On the real base it is additive.
     #[test]
     fn a_report_list_is_one_the_base_only_adds_to() {
         let text = "xtask/src/tidy/text.rs";
@@ -2353,10 +2346,10 @@ mod tests {
         assert_edit(&sensitive, "names `env`");
     }
 
-    // Goal: round 8 of #57's review: the new items that hold no code a mutant could change, a
-    // struct, an enum, a union, a file module's declaration and a lint or pass declared by
-    // macro, are recorded with their lines, doc comments included; a function, a trait and an
-    // `impl` are not. A registration with a new lint appended records the base's statement.
+    // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union, a
+    // file module's declaration and a lint or pass declared by macro, are recorded with their
+    // lines, doc comments included; a function, a trait and an `impl` are not. A registration
+    // with a new lint appended records the base's statement.
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";
@@ -2389,9 +2382,9 @@ mod tests {
         assert_eq!(module.replaced.get(lib), Some(&vec![(registration, registration)]));
     }
 
-    // Goal: round 9 of #57's review: a new lint is additive only at `Deny` or `Forbid`, the
-    // levels that fail the gate; at `Warn` or `Allow`, or with a level that cannot be read, it
-    // is an edit. A lint pass declares no level.
+    // Goal: a new lint is additive only at `Deny` or `Forbid`, the levels that fail the gate; at
+    // `Warn` or `Allow`, or with a level that cannot be read, it is an edit. A lint pass
+    // declares no level.
     #[test]
     fn a_new_lint_below_deny_is_an_edit() {
         let path = "lints/src/extra.rs";
@@ -2415,7 +2408,7 @@ mod tests {
         assert_edit(&unread, "declares a lint whose level cannot be read");
     }
 
-    // Goal: round 8 of #57's review: the canonical new line rule is additive. Its dispatch call
+    // Goal: the canonical new line rule is additive. Its dispatch call
     // `trailing_space(path, &lines)` passes `text::check`'s parameter `path: &Path` as it is,
     // since `&path` would be a needless borrow. A parameter bound with `mut`, `ref` or a
     // subpattern, or of type `&mut`, or bound again in the body or mentioned by a macro there,
@@ -2533,9 +2526,9 @@ mod tests {
         assert_edit(&class_of("class-mod-nested", &nested), "is not a function");
     }
 
-    // Goal: round 7 of #57's review: a new lint pass that reaches the compiler's shared state,
-    // such as `cx.tcx.dcx().reset_err_count()` in `check_crate_post`, is an edit, though it is
-    // registered through the allowed forms; the same names in a tidy rule are not lint code.
+    // Goal: a new lint pass that reaches the compiler's shared state, such as
+    // `cx.tcx.dcx().reset_err_count()` in `check_crate_post`, is an edit, though it is registered
+    // through the allowed forms; the same names in a tidy rule are not lint code.
     #[test]
     fn new_lint_code_may_not_reach_compiler_state() {
         let lib = "lints/src/lib.rs";
@@ -2561,8 +2554,8 @@ mod tests {
         assert!(!edited("class-tidy-sess", RULES, &tidy).is_edit(), "not lint code");
     }
 
-    // Goal: review of #55: a manifest or build file in a rule path is an edit even when it is
-    // new, by its name or below a `.cargo` directory; a fixture named like one is not.
+    // Goal: a manifest or build file in a rule path is an edit even when it is new, by its name
+    // or below a `.cargo` directory; a fixture named like one is not.
     #[test]
     fn a_new_manifest_in_a_rule_path_is_an_edit() {
         for path in [

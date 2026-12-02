@@ -9,7 +9,7 @@
 //! bytes, escaped (`\xff`), so it has no lossy text two names could share. An escaped key is
 //! printable ASCII with a `\`, so a valid name could still spell it. The ratchet refuses the
 //! forms that can take part in such a clash wherever it vouches for the content, so that one key
-//! always means one file in every tree it judges (review of #57, rounds 15 and 16):
+//! always means one file in every tree it judges:
 //! - a name that is not valid UTF-8, anywhere;
 //! - a rule path ([`super::scope::is_rule_path`]) whose name holds a `\` or a character outside
 //!   printable ASCII, in the base as in the head;
@@ -27,7 +27,8 @@ use crate::dylint::FNV_OFFSET;
 const SKIPPED_AT_ROOT: [&str; 5] =
     [".git", "target", "lints/target", "mutants.out", "mutants.out.old"];
 
-/// Upper bound on the directories one walk visits (`TIGER_STYLE.md`, Limits).
+/// Upper bound on the directories one walk visits (`TIGER_STYLE.md`, Put a limit on
+/// everything).
 const DIRECTORIES_MAX: u32 = 100_000;
 
 /// What sits at a path: a regular file with its bytes, a symbolic link with its target, or a
@@ -40,8 +41,8 @@ pub enum Entry {
     Link(PathBuf),
     /// A path in one of the refused forms of the module docs, with why and the bytes of the
     /// file if it is one. A name that is not valid UTF-8 is keyed by its bytes, escaped, so
-    /// that no lossy text stands for it (review of #57, round 15). It is never read, copied or
-    /// compared as a changed path; the judge refuses the head that holds it ([`refused`]).
+    /// that no lossy text stands for it. It is never read, copied or compared as a changed path;
+    /// the judge refuses the head that holds it ([`refused`]).
     Refused {
         /// Why the path is refused, which [`refused`] reports with the path.
         why: String,
@@ -115,9 +116,9 @@ fn visit(
 
 /// Why the rule path `key`, a valid UTF-8 name, is refused, if it is: a `\` or a character
 /// outside printable ASCII in it. An escaped key is printable ASCII with a `\`, so a valid name
-/// without one never spells it, and the blunter rule leaves no other text to doubt (review of
-/// #57, round 16). Names outside the rule paths are left as they are: no reader opens them by
-/// their key, and a clash there is refused in the head and dropped by [`changed_paths`].
+/// without one never spells it, and the blunter rule leaves no other text to doubt. Names outside
+/// the rule paths are left as they are: no reader opens them by their key, and a clash there is
+/// refused in the head and dropped by [`changed_paths`].
 fn refused_rule_name(key: &str) -> Option<String> {
     let plain = key.chars().all(|character| matches!(character, ' '..='~') && character != '\\');
     assert!(!plain || key.is_ascii(), "a plain name is ASCII");
@@ -181,7 +182,7 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
 ///
 /// They are sorted. Refused paths are never among them: no reader can open them by their key. A key
 /// that either tree refuses is dropped from both, so that a file the other tree holds under it is
-/// not compared against nothing (review of #57, round 16); the judge refuses the head instead.
+/// not compared against nothing; the judge refuses the head instead.
 ///
 /// # Errors
 ///
@@ -277,7 +278,7 @@ pub fn is_plain_relative(path: &Path) -> bool {
 }
 
 /// A scratch copy of a tree, made of regular files only: no symbolic links, no `.git` and no
-/// build output, so that nothing the ratchet does to it reaches the original (PR #37).
+/// build output, so that nothing the ratchet does to it reaches the original.
 #[derive(Debug)]
 pub struct Scratch {
     /// The absolute path of the copy, which is never the source tree.
@@ -287,8 +288,7 @@ pub struct Scratch {
 impl Scratch {
     /// Copies the regular files of `source` to `destination`, which is emptied first, with
     /// their permissions: a script that a test runs must stay executable in the copy, or the
-    /// null mutant's run of the tests fails for a reason that is no source text (review of
-    /// #57, round 8).
+    /// null mutant's run of the tests fails for a reason that is no source text.
     ///
     /// # Errors
     ///
@@ -418,8 +418,8 @@ mod tests {
 
     /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
     /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name
-    /// there, and a test checks what it can without one (#189). Any other error, or a refusal on
-    /// another platform, fails the test.
+    /// there, and a test checks what it can without one. Any other error, or a refusal on another
+    /// platform, fails the test.
     fn write_odd(path: &Path, text: &str) -> bool {
         let name = path.file_name().expect("the path names a file");
         assert!(name.to_str().is_none(), "the name is not valid UTF-8: {}", path.display());
@@ -437,11 +437,11 @@ mod tests {
         }
     }
 
-    // Goal: review of #57, round 15: a name that is not valid UTF-8 is keyed by its escaped
-    // bytes and refused, never turned into lossy text; a valid name that spells the same key is
-    // refused with it, whichever the directory lists first. Refused paths are no changed paths,
-    // no copied files, and still count in the fingerprint. Where the file system refuses the
-    // name (macOS), the valid name is refused alone, as a rule path that spells an escape.
+    // Goal: a name that is not valid UTF-8 is keyed by its escaped bytes and refused, never
+    // turned into lossy text; a valid name that spells the same key is refused with it, whichever
+    // the directory lists first. Refused paths are no changed paths, no copied files, and still
+    // count in the fingerprint. Where the file system refuses the name (macOS), the valid name is
+    // refused alone, as a rule path that spells an escape.
     #[test]
     fn names_that_are_not_utf8_are_refused() {
         use std::os::unix::ffi::OsStrExt;
@@ -476,12 +476,12 @@ mod tests {
         assert_eq!(copied, ["lints/src/lib.rs"], "refused paths are not copied");
     }
 
-    // Goal: review of #57, round 16: the base holds a valid name that spells an escape, and
-    // the head keeps it and adds the name that is not valid UTF-8 with the same key. In the
-    // rule paths the base refuses the valid name already; outside them the base holds it as a
-    // file. Either way the key is no changed path, since a key that either tree refuses is
-    // dropped from both, and the head refuses it as a clash. Where the file system refuses the
-    // name (macOS), the head is the base, and refuses only the rule path, as the base does.
+    // Goal: the base holds a valid name that spells an escape, and the head keeps it and adds the
+    // name that is not valid UTF-8 with the same key. In the rule paths the base refuses the valid
+    // name already; outside them the base holds it as a file. Either way the key is no changed
+    // path, since a key that either tree refuses is dropped from both, and the head refuses it as
+    // a clash. Where the file system refuses the name (macOS), the head is the base, and refuses
+    // only the rule path, as the base does.
     #[test]
     fn a_clash_against_the_base_is_no_changed_path() {
         use std::os::unix::ffi::OsStrExt;
@@ -517,9 +517,9 @@ mod tests {
         assert_eq!(changed_paths(head.root(), base.root()).unwrap(), Vec::<String>::new());
     }
 
-    // Goal: review of #57, round 16: a rule path whose name holds a `\` or a character outside
-    // printable ASCII is refused, a directory without being entered; the same names outside
-    // the rule paths, and a plain rule path with a space, are files as before.
+    // Goal: a rule path whose name holds a `\` or a character outside printable ASCII is refused,
+    // a directory without being entered; the same names outside the rule paths, and a plain rule
+    // path with a space, are files as before.
     #[test]
     fn rule_path_names_that_could_spell_an_escape_are_refused() {
         let tree = Temporary::new("ratchet-rule-names");
@@ -552,8 +552,8 @@ mod tests {
         }
     }
 
-    // Goal: review of #57, round 16: a key clash keeps the bytes of both entries, the same
-    // whichever the directory lists first, so the fingerprint counts every byte.
+    // Goal: a key clash keeps the bytes of both entries, the same whichever the directory lists
+    // first, so the fingerprint counts every byte.
     #[test]
     fn a_clash_keeps_both_entries_bytes_in_any_order() {
         let valid = Entry::File(b"valid".to_vec());

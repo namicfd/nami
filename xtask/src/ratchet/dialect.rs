@@ -1,4 +1,4 @@
-//! The dialect of Rust that the `syn` checks read soundly (ADR-0022, review of #57).
+//! The dialect of Rust that the `syn` checks read soundly (ADR-0022).
 //!
 //! The rule-set check reads the head's registry, the `check_*` call sites of its rule modules
 //! and the lint library's declarations as data, without running the head. That is sound only
@@ -346,10 +346,10 @@ mod tests {
         assert_eq!(check_head(&root), Ok(()));
     }
 
-    // Goal: every form that the review of #57 used to hide a loosening in the registry's tables,
-    // and its neighbours, gives no verdict: an attribute inside a table, a variant path that is
-    // not `Enum::Variant`, a computed value. A change outside the tables is in the dialect: it
-    // makes the diff an edit (`class`).
+    // Goal: each of these ways to hide a loosening in the registry's tables, and its neighbours,
+    // gives no verdict: an attribute inside a table, a variant path that is not `Enum::Variant`, a
+    // computed value. A change outside the tables is in the dialect: it makes the diff an edit
+    // (`class`).
     #[test]
     fn registry_forms_outside_the_dialect_give_no_verdict() {
         let base = real(super::super::source::REGISTRY);
@@ -486,9 +486,9 @@ mod tests {
         assert!(shared.contains("two rows of `RULES`"), "{shared}");
     }
 
-    // Goal: every form that the review of #57 used to hide a loosening in a rule module gives no
-    // verdict: `#[cfg(test)]` on a statement, a raw identifier, `#[path]` with a renamed
-    // registry, and calls of a `check_*` name in another form; and so do their neighbours.
+    // Goal: each of these ways to hide a loosening in a rule module gives no verdict:
+    // `#[cfg(test)]` on a statement, a raw identifier, `#[path]` with a renamed registry, and
+    // calls of a `check_*` name in another form; and so do their neighbours.
     #[test]
     fn rule_module_forms_outside_the_dialect_give_no_verdict() {
         let module = "xtask/src/tidy/rust_source.rs";
@@ -577,10 +577,10 @@ mod tests {
         lints::library(scratch.root())
     }
 
-    // Goal: the lint library is read with its levels and registrations, and every form that the
-    // review of #57 used to hide a lowered lint gives no verdict: a description that is not a
-    // literal, another visibility, an uncompiled file, `#[path]`, a shadowing static, a renamed
-    // declaring macro, a declaration inside a function, and a macro that may declare a lint.
+    // Goal: the lint library is read with its levels and registrations, and each of these
+    // ways to hide a lowered lint gives no verdict: a description that is not a literal, another
+    // visibility, an uncompiled file, `#[path]`, a shadowing static, a renamed declaring macro, a
+    // declaration inside a function, and a macro that may declare a lint.
     #[test]
     fn lint_library_forms_outside_the_dialect_give_no_verdict() {
         let real_library = library_with("ratchet-lints-real", str::to_owned, &[]).unwrap();

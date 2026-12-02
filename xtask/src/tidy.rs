@@ -40,7 +40,8 @@ use std::{fmt, fs, io};
 
 pub use assertions::AssertionStats;
 
-/// Upper bound on directories visited, so the walk is bounded (`TIGER_STYLE.md`, Limits).
+/// Upper bound on directories visited, so the walk is bounded (`TIGER_STYLE.md`, Put a limit on
+/// everything).
 const DIRECTORIES_MAX: u32 = 100_000;
 
 /// Directory names that the source walk never enters. Documents are listed separately.

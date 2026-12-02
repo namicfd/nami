@@ -177,8 +177,8 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
     assert!(offline.asked.borrow().is_empty(), "nothing asks GitHub outside the queue");
 }
 
-// Goal: a task that passes is never set back to false, from any branch, its own included
-// (#129 was refused); a new task that already passes is refused too.
+// Goal: a task that passes is never set back to false, from any branch, its own included; a
+// new task that already passes is refused too.
 #[test]
 fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
     let (root, clone, base) = setup("back", true);

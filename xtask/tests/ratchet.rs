@@ -67,9 +67,9 @@ exit "$code"
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
 ///   human form on the examples and benchmarks of the crates of the workspace it runs in, in color
-///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As `cargo check
+///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo check
 ///   --all-targets` compiles an example without `--test`, it reports nothing in an example from its
-///   first `#[test]` line on; a benchmark is compiled with `--test` (#167).
+///   first `#[test]` line on; a benchmark is compiled with `--test`.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
@@ -234,7 +234,7 @@ const EILSEQ_MACOS: i32 = 92;
 
 /// Writes `text` at `path`, whose name is not valid UTF-8, and says whether the file system
 /// holds the name. macOS refuses it with `EILSEQ`, so the ratchet never meets such a name there,
-/// and a test checks what it can without one (#189). Any other error, or a refusal on another
+/// and a test checks what it can without one. Any other error, or a refusal on another
 /// platform, fails the test. The unit tests of `ratchet::tree` hold the same helper.
 fn write_odd(path: &Path, text: &str) -> bool {
     let name = path.file_name().expect("the path names a file");
@@ -753,7 +753,7 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
 
 // Goal: a UI case compiled as a test harness, whose lint fires only inside a `#[test]`
 // function, is planted where cargo compiles it with `--test`, so an honest head reports it end
-// to end (#167); planted as an example, those lines would be compiled out.
+// to end; planted as an example, those lines would be compiled out.
 #[test]
 fn a_test_harness_case_is_checked_end_to_end() {
     let case = Case::new("lint-test-harness");
@@ -873,11 +873,11 @@ fn mutation_results_are_read_strictly() {
     assert!(owned.owner_reviews && owned.unproven.is_empty(), "{}", owned.summary());
 }
 
-// Goal: round 10 of #57's review: in a merge group, the judge of an observation without
-// mutants reads the PR's carried mutation evidence. The identical rule-path diff passes with a
-// note; carried evidence without a mutation run, of another head tree, or of another rule-path
-// diff gives no verdict, and refused evidence is not judged. Without mutation testing, the
-// carried evidence is not read at all.
+// Goal: in a merge group, the judge of an observation without mutants reads the PR's carried
+// mutation evidence. The identical rule-path diff passes with a note; carried evidence without
+// a mutation run, of another head tree, or of another rule-path diff gives no verdict, and
+// refused evidence is not judged. Without mutation testing, the carried evidence is not read at
+// all.
 #[test]
 fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     let case = Case::new("carried");
@@ -922,7 +922,7 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     keep(&other);
     assert!(judged().unwrap_err().contains("another rule-path diff"), "another diff");
     // Rule text that was not mutation-tested in this form never merges on an approval: the PR
-    // is rebased and pushed (maintainer's priority, review of #57, round 15).
+    // is rebased and pushed (the maintainer's priority).
     let mut approved = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     approved.carried = Some(carry::Carried::read(&carried));
     let unsettled = judge_all(&case.base(), &case.head(), &queued, &approved);
@@ -938,11 +938,10 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     assert!(skipped.failed.is_empty(), "no carried evidence is read without mutation testing");
 }
 
-// Goal: round 7 of #57's review: a new test that pins its file through an existing helper
-// (`read_optional`), which names nothing the class refuses, is additive, but the null mutant
-// shows that a test depends on the file's source text, so the mutant evidence proves nothing
-// and the diff gets no verdict, which no approval settles (round 14). Without the pin, the same
-// diff passes.
+// Goal: a new test that pins its file through an existing helper (`read_optional`), which names
+// nothing the class refuses, is additive, but the null mutant shows that a test depends on the
+// file's source text, so the mutant evidence proves nothing and the diff gets no verdict, which
+// no approval settles. Without the pin, the same diff passes.
 #[test]
 fn a_test_that_pins_its_file_gives_no_verdict() {
     let case = Case::new("null-mutant");
@@ -961,8 +960,8 @@ fn a_test_that_pins_its_file_gives_no_verdict() {
     let expected = "null mutant: the mutant evidence of xtask proves nothing: a test depends on \
                     the source text of xtask/src/tidy/text.rs";
     assert!(pinned.contains(expected), "{pinned}");
-    // Review of #55, thread 2, and of #57, round 14: neither the reviewer app's approval of an
-    // edit nor a code owner's stands in for a failed null run; the test is fixed instead.
+    // Neither the reviewer app's approval of an edit nor a code owner's stands in for a failed
+    // null run; the test is fixed instead.
     let fixture = "xtask/fixtures/tidy/line-length.fires.fixture";
     write(&case.head(), fixture, &format!("{}\n", real(fixture)));
     let approved =
@@ -1085,10 +1084,10 @@ fn the_judge_reads_the_head_that_was_observed() {
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
 
-// Goal: review of #55: a code owner's approval of the head commit settles a no verdict, here a
-// head with a symbolic link, into a pass that lists the reason; without it, or with an approval
-// of an earlier commit, the no verdict stands; and a verdict, findings included, is left as it
-// is, so findings still fail.
+// Goal: a code owner's approval of the head commit settles a no verdict, here a head with a
+// symbolic link, into a pass that lists the reason; without it, or with an approval of an
+// earlier commit, the no verdict stands; and a verdict, findings included, is left as it is, so
+// findings still fail.
 #[test]
 fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
@@ -1170,11 +1169,10 @@ fn assert_fails_with(verdict: &Verdict, late: &str) {
     assert!(verdict.summary().contains("**Not judged (no verdict):**"), "{}", verdict.summary());
 }
 
-// Goal: round 11 of #57's review: findings followed by a late no verdict fail, even with the
-// code owner's approval of the head, and show both the findings and what was not judged; for
-// each late step: a mutant that timed out, carried evidence of another tree or that cannot be
-// read (round 13), review threads that cannot be read, and a rule-path file that does not
-// parse.
+// Goal: findings followed by a late no verdict fail, even with the code owner's approval of the
+// head, and show both the findings and what was not judged; for each late step: a mutant that
+// timed out, carried evidence of another tree or that cannot be read, review threads that
+// cannot be read, and a rule-path file that does not parse.
 #[test]
 fn findings_survive_a_late_no_verdict() {
     let case = Case::new("late");
@@ -1201,8 +1199,8 @@ fn findings_survive_a_late_no_verdict() {
     assert_fails_with(&unparsed, "does not parse");
 }
 
-// Goal: review of #55, round 3: a manifest in a rule path is an edit that only a code owner's
-// approval settles; the reviewer app's approval of the head is not enough.
+// Goal: a manifest in a rule path is an edit that only a code owner's approval settles; the
+// reviewer app's approval of the head is not enough.
 #[test]
 fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     let case = Case::new("manifest");
@@ -1219,8 +1217,8 @@ fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     assert!(owner.line().starts_with("ratchet: pass (edit)"), "{}", owner.summary());
 }
 
-// Goal: round 11 of #57's review: missed mutants in one workspace stay findings when another
-// workspace's mutants time out.
+// Goal: missed mutants in one workspace stay findings when another workspace's mutants time
+// out.
 #[test]
 fn one_workspace_s_timeout_keeps_another_s_misses() {
     let case = Case::new("timeout-misses");
@@ -1246,10 +1244,10 @@ fn assert_fails_on(verdict: &Verdict, finding: (Check, &str), late: &str) {
     assert!(verdict.failed.iter().any(|why| why.contains(late)), "{late}: {:?}", verdict.failed);
 }
 
-// Goal: round 12 of #57's review, two of the reviewer's probes: with the code owner's approval,
-// each fails and shows what it found. A missed mutant and a timeout in one workspace (exit 3,
-// as cargo-mutants 27.1.0 gives it) keep the miss, and a miss counts though a rule-path file
-// does not parse, so the diff cannot be classified. The other probes are the next two tests.
+// Goal: two probes: with the code owner's approval, each fails and shows what it found. A
+// missed mutant and a timeout in one workspace (exit 3, as cargo-mutants 27.1.0 gives it) keep
+// the miss, and a miss counts though a rule-path file does not parse, so the diff cannot be
+// classified. The other probes are the next two tests.
 #[test]
 fn the_reviewer_s_round_12_probes_fail() {
     let case = Case::new("round-12-miss-timeout");
@@ -1278,10 +1276,9 @@ fn the_reviewer_s_round_12_probes_fail() {
     assert_fails_on(&unclassified, (Check::Mutants, "lints/src/extra.rs:1:1"), "does not parse");
 }
 
-// Goal: round 12 of #57's review: the steps that need no observations run when the
-// observations fail. A rule-set loosening fails a head whose xtask does not build, and the
-// reviewer app's request for changes fails observations of another head tree, both with the
-// code owner's approval.
+// Goal: the steps that need no observations run when the observations fail. A rule-set
+// loosening fails a head whose xtask does not build, and the reviewer app's request for changes
+// fails observations of another head tree, both with the code owner's approval.
 #[test]
 fn findings_without_observations_still_fail() {
     let case = Case::new("round-12-unobserved");
@@ -1335,8 +1332,7 @@ impl Reviews for BrokenReviews {
     }
 }
 
-// Goal: round 12 of #57's review: corpus findings fail when the code owner's approval itself
-// cannot be read.
+// Goal: corpus findings fail when the code owner's approval itself cannot be read.
 #[test]
 fn findings_fail_when_the_approval_cannot_be_read() {
     let case = Case::new("round-12-approval");
@@ -1375,9 +1371,9 @@ fn an_empty_base_corpus_fails_its_step() {
     assert!(unchanged.notes.iter().any(|note| note == skipped), "{}", unchanged.summary());
 }
 
-// Goal: round 13 of #57's review, the reviewer's probe: a head with a symbolic link, whose
-// scope cannot be read, still fails on a rule-set loosening and on the reviewer app's request
-// for changes, with the code owner's approval of the head.
+// Goal: a head with a symbolic link, whose scope cannot be read, still fails on a rule-set
+// loosening and on the reviewer app's request for changes, with the code owner's approval of
+// the head.
 #[test]
 fn a_symlinked_head_keeps_its_findings() {
     let case = Case::new("round-13-symlink");
@@ -1397,10 +1393,10 @@ fn a_symlinked_head_keeps_its_findings() {
     assert!(verdict.failed.iter().any(|why| why.starts_with("scope: the head holds 1 symbolic")));
 }
 
-// Goal: round 14 of #57's review, the reviewer's probes: a failure that the head chooses in a
-// late phase of `observe` drops nothing observed before it. With a tidy loosening and the code
-// owner's approval, a rule file that holds the null mutant's comment, and a deleted
-// `lints/Cargo.lock`, each still fail on the corpus's findings, with the failed phase listed.
+// Goal: a failure that the head chooses in a late phase of `observe` drops nothing observed
+// before it. With a tidy loosening and the code owner's approval, a rule file that holds the
+// null mutant's comment, and a deleted `lints/Cargo.lock`, each still fail on the corpus's
+// findings, with the failed phase listed.
 #[test]
 fn the_reviewer_s_round_14_probes_fail() {
     let probe = |name: &str, extra: &str, lock: bool| {
@@ -1430,10 +1426,10 @@ fn the_reviewer_s_round_14_probes_fail() {
     assert!(unlocked.has_failed(Step::LintLibrary), "{:?}", unlocked.failed);
 }
 
-// Goal: round 15 of #57's review, the reviewer's probe: a head file named `lints/src/\xff.rs`,
-// which is not valid UTF-8, no longer panics the judge or the carry check. It is a form the
-// ratchet refuses: beside a tidy loosening, with the code owner's approval, the verdict fails
-// on the corpus's findings; without one, the approval settles it into a pass that names it.
+// Goal: a head file named `lints/src/\xff.rs`, which is not valid UTF-8, no longer panics the
+// judge or the carry check. It is a form the ratchet refuses: beside a tidy loosening, with the
+// code owner's approval, the verdict fails on the corpus's findings; without one, the approval
+// settles it into a pass that names it.
 // Where the file system refuses the name (macOS), the head holds no such file to refuse.
 #[test]
 fn a_name_that_is_not_utf8_is_refused() {
@@ -1460,12 +1456,12 @@ fn a_name_that_is_not_utf8_is_refused() {
     assert_eq!(paths, ["docs/RULES.md"], "the refused name is not compared");
 }
 
-// Goal: round 16 of #57's review, the reviewer's probe: the base holds a valid file named
-// `lints/src/\xff.rs`, spelled like the escape, and the head keeps it and adds the name that is
-// not valid UTF-8 with the same key. Neither the carry check nor the judge panics: the key is
-// no changed path, and the head is refused for the clash, as for a new rule path whose name is
-// not ASCII. A Rust file that `lib.rs` does not declare is outside the dialect in the base, so
-// no approval settles that probe; with a text file, a code owner's approval settles both.
+// Goal: the base holds a valid file named `lints/src/\xff.rs`, spelled like the escape, and the
+// head keeps it and adds the name that is not valid UTF-8 with the same key. Neither the carry
+// check nor the judge panics: the key is no changed path, and the head is refused for the
+// clash, as for a new rule path whose name is not ASCII. A Rust file that `lib.rs` does not
+// declare is outside the dialect in the base, so no approval settles that probe; with a text
+// file, a code owner's approval settles both.
 // Where the file system refuses the name (macOS), the head refuses the valid name alone, as a
 // rule path that spells an escape, and everything else holds as before.
 #[test]
@@ -1567,14 +1563,14 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: Step, refused: boo
     }
 }
 
-// Goal: rounds 13 and 14 of #57's review: no failure drops a finding, and the owner's approval
-// never turns a dropped one into a pass. The faults act at the steps' real read and record
+// Goal: no failure drops a finding, and the owner's approval never turns a dropped one into a
+// pass. The faults act at the steps' real read and record
 // points. Every step reaches its body or says why, with observations, without them and with
 // carried evidence that cannot be read. For every pair of a step S that fails and a step T that
 // finds, S itself included (it finds, then fails), S's failure is listed, T's finding is kept
 // whenever T reached its body, and with the owner's approval the verdict fails or stays no
 // verdict. S fails once with missing evidence and once with a refused form, which settles into
-// a pass only when no finding is left (round 15). The same holds when a phase of `observe`
+// a pass only when no finding is left. The same holds when a phase of `observe`
 // fails instead, also without a fixed seed, as in CI. A step added to the judge is in `STEPS`,
 // or the first check fails; once there, the matrix covers it.
 #[test]
@@ -1615,7 +1611,7 @@ fn no_failed_step_drops_another_step_s_finding() {
         assert_never_passes(&tools, raw, find, fail_as.is_some(), &pair);
     }
     tools.carried = None;
-    // The last phase runs as CI runs it, without a fixed seed (review of #57, round 15).
+    // The last phase runs as CI runs it, without a fixed seed.
     let phases = [Step::Observations, Step::TidyCorpus, Step::LintLibrary, Step::LintCases];
     let seeded =
         phases.into_iter().chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
@@ -1762,8 +1758,8 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let loose_path = loose.display().to_string();
     let honest_args = ["--no-review", "--head-xtask", honest_path.as_str()];
     let loose_args = ["--no-review", "--head-xtask", loose_path.as_str()];
-    // Skipped checks are missing evidence, which no review by the owner stands in for (review
-    // of #57, round 14): a local run that skips them gives no verdict.
+    // Skipped checks are missing evidence, which no review by the owner stands in for: a local
+    // run that skips them gives no verdict.
     let (code, line) = run(&base, &honest_args);
     assert_eq!(code, Some(2), "{line}");
     assert!(line.starts_with("ratchet: no verdict (additive), 2 thing(s) unproven"), "{line}");
@@ -1794,7 +1790,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     assert!(passed_line.starts_with("ratchet: pass, outside the rule paths: 1"), "{passed_line}");
 }
 
-// Goal: CI's `CARGO_TERM_COLOR: always` changes no observation (#151). Run with it in its
+// Goal: CI's `CARGO_TERM_COLOR: always` changes no observation. Run with it in its
 // environment, beside a cargo that colors what it prints for people while it is set, the
 // ratchet's `observe` records plain output, the same as with color off, so the judge can read
 // the lint diagnostics of the end-to-end runs.
@@ -1944,9 +1940,8 @@ struct Canonical {
 /// and the head a copy with the canonical `diff` applied; no rules document is written, since
 /// none is committed (ADR-20261201-1517). The pull request's run observes with mutation
 /// testing and the null mutant and judges. The merge group's run then observes the queued
-/// merge without them, as
-/// `guardrails.yml` does, and judges with the pull request's observation carried over; its
-/// base has moved on outside the rule paths (review of #55, thread 7).
+/// merge without them, as `guardrails.yml` does, and judges with the pull request's
+/// observation carried over; its base has moved on outside the rule paths.
 fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let place = Temporary::new(&format!("canonical-{}", diff.name));
     let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask is a member");
@@ -1993,9 +1988,9 @@ fn assert_canonical(run: &Canonical) {
     assert!(carried, "the merge group reads the PR's evidence: {}", run.merge_group.summary());
 }
 
-// Goal: round 8 of #57's review: the ratchet is complete for a canonical new text rule. The
-// full ratchet, with real tools and mutants, on this checkout plus the rule, its dispatch call,
-// its registry row and its two fixtures, passes as additive with no review; and so does the
+// Goal: the ratchet is complete for a canonical new text rule. The full ratchet, with real
+// tools and mutants, on this checkout plus the rule, its dispatch call, its registry row and
+// its two fixtures, passes as additive with no review; and so does the
 // merge group's run, with the PR's mutation evidence carried over. The clock is no input of a
 // test (ADR-0005), so the queue's time is measured from the timestamps of the output lines.
 #[test]
@@ -2006,10 +2001,10 @@ fn canonical_new_text_rule_passes_as_additive() {
     assert_canonical(&run_canonical(&canonical::TEXT_RULE));
 }
 
-// Goal: round 8 of #57's review: the ratchet is complete for a canonical new lint. The full
-// ratchet, with real tools and mutants, on this checkout plus the lint, its registration and a
-// UI case, passes as additive with no review; and so does the merge group's run, with the PR's
-// mutation evidence carried over; the time is measured outside, as for the text rule.
+// Goal: the ratchet is complete for a canonical new lint. The full ratchet, with real tools and
+// mutants, on this checkout plus the lint, its registration and a UI case, passes as additive
+// with no review; and so does the merge group's run, with the PR's mutation evidence carried
+// over; the time is measured outside, as for the text rule.
 #[test]
 #[ignore = "runs the full ratchet with real cargo, dylint and cargo-mutants for many minutes, \
             past nextest's limit; run it with `cargo test --locked -p xtask --test ratchet -- \

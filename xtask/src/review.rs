@@ -1,5 +1,5 @@
-//! `cargo xtask review`: the CI-hosted AI review and the reviewer app's approval (#59;
-//! ADR-0008, ADR-0022, ADR-0023).
+//! `cargo xtask review`: the CI-hosted AI review and the reviewer app's approval (ADR-0008,
+//! ADR-0022, ADR-0023).
 //!
 //! `.github/workflows/review.yml` runs these after `ci` passes on a pull request's head:
 //!
@@ -317,8 +317,8 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
 
 /// The reviewer's open threads, for the lead to mark as fixed or not, with the replies of
 /// trusted authors only: `nami-agent[bot]` and the code owners. Anyone can reply on a public
-/// repository, and a stranger's reply must not steer a run that approves (#98's review; the
-/// same rule as `cargo xtask issue show`).
+/// repository, and a stranger's reply must not steer a run that approves (the same rule as
+/// `cargo xtask issue show`).
 fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
     if threads.is_empty() {
         return "The reviewer app has no open threads on this pull request.\n".to_owned();
@@ -460,12 +460,12 @@ const FOLLOW_UPS_MAX: usize = 20;
 const TITLE_MAX: usize = 120;
 
 /// The issues that the description lists under `## Follow-up issues`, as GitHub has them, so
-/// that the lead can close a thread whose fix is a filed issue (#137). An issue by
-/// `nami-agent[bot]` or a code owner gets its number, state, author and title, the title cut
-/// to one line of at most [`TITLE_MAX`] characters; any other gets only its number and why it
-/// is not described, in fixed words. The CI app's issues are not described either: they are
-/// queue failures, never follow-ups. No body, no comment and no untrusted login is ever
-/// written: the repository is public, and a stranger's text must not reach the model.
+/// that the lead can close a thread whose fix is a filed issue. An issue by `nami-agent[bot]`
+/// or a code owner gets its number, state, author and title, the title cut to one line of at
+/// most [`TITLE_MAX`] characters; any other gets only its number and why it is not described,
+/// in fixed words. The CI app's issues are not described either: they are queue failures,
+/// never follow-ups. No body, no comment and no untrusted login is ever written: the
+/// repository is public, and a stranger's text must not reach the model.
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     let numbers = pr::follow_up_numbers(body);
     if numbers.is_empty() {

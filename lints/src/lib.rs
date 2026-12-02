@@ -182,7 +182,7 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnboundedFor {
 // `ui/*.stderr`, and stays silent on the false-positive cases there. The cases are compiled in
 // edition 2024, nami's edition, which the ratchet compiles them in too. `ui_test` passes no
 // edition for a directory of cases, so without the flag they would be edition 2015 code, where a
-// closure captures whole variables, not the fields it uses (#185).
+// closure captures whole variables, not the fields it uses.
 #[test]
 fn ui() {
     dylint_testing::ui::Test::src_base(env!("CARGO_PKG_NAME"), "ui")

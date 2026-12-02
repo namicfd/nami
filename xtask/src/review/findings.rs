@@ -1,4 +1,4 @@
-//! What the CI review's model returns, read as untrusted data (#59; ADR-0023, rule 4).
+//! What the CI review's model returns, read as untrusted data (ADR-0023, rule 4).
 //!
 //! The review job runs Claude Code on the pull request with read-only tools, and writes its
 //! JSON result to a file. The model read the pull request, so everything it wrote is the pull
@@ -292,8 +292,8 @@ fn count(value: Option<&Value>) -> Option<u32> {
 ///
 /// GitHub links `@name` and `@org/team` only when the name follows the `@` directly. Code
 /// spans are no exception. Telling a code span from an unmatched backtick needs
-/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention (#98's
-/// review). A zero-width space in code shown in a review costs little.
+/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention. A
+/// zero-width space in code shown in a review costs little.
 #[must_use]
 pub fn unmention(text: &str) -> String {
     let broken = text.replace('@', "@\u{200B}");
@@ -413,7 +413,7 @@ mod tests {
     }
 
     // Goal: every mention is broken, also after an unmatched backtick, inside a
-    // double-backtick span and inside a code span (#98's review).
+    // double-backtick span and inside a code span.
     #[test]
     fn every_mention_is_broken() {
         let z = '\u{200B}';

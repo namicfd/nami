@@ -93,19 +93,19 @@
 //!   `Drop::drop` of this crate that reaches itself is. So the usual way to drop a list in a loop,
 //!   inside `impl Drop for Node`, is reported, because each round drops a `Node`. Put the `Drop`
 //!   impl on a type that owns the head instead, such as `struct List(Option<..>)`, and `take()`
-//!   each node's `next` in a loop before the node drops. (#160)
+//!   each node's `next` in a loop before the node drops.
 //! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the elements
 //!   of a `Vec` inside `Vec::clear`, whose body is not in this crate, so `impl Drop for Guard { fn
 //!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
 //!   holds for `truncate`, `retain` and the like, and for `drop(value)`: `std::mem::drop` is a
-//!   function of another crate too. (#157)
+//!   function of another crate too.
 //! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
 //!   `PhantomData` of them among its fields, is not followed into those values, and neither is one
 //!   that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`. `[Guard; 1].into_iter()` is
-//!   an example: `core::array::IntoIter` holds `[MaybeUninit<T>; N]`. (#158)
+//!   an example: `core::array::IntoIter` holds `[MaybeUninit<T>; N]`.
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
-//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
-//!   async closures. (#163)
+//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async` and `async-closure`),
+//!   but tidy does not see code inside a macro call.
 //! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
 //!   read as dropping its captures: only a `Box` around it is peeled off. That is a false positive,
 //!   not a missed cycle.
@@ -113,7 +113,7 @@
 //!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That is a
 //!   false positive, kept on purpose: the body of a `Drop` impl of another crate is not walked, and
 //!   it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what stands for it.
-//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning. (#164)
+//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its cycle

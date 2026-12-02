@@ -1,6 +1,5 @@
 //! The two canonical additive diffs that ADR-0022 exists for: a new line rule dispatched from
-//! `text::check`, and a new lint with its registration and a UI case (review of #57, rounds 8
-//! and 9).
+//! `text::check`, and a new lint with its registration and a UI case.
 //!
 //! Each diff is written against the frozen copies of the files it edits
 //! ([`super::frozen`]), so that its anchors never drift. The unit tests here run both diffs
@@ -275,12 +274,11 @@ mod tests {
         starts
     }
 
-    // Goal: round 9 of #57's review: both canonical diffs stay additive and fully covered as
-    // the ratchet changes. On the frozen copies, the classifier calls each additive with no
-    // edit, and with a mutant in each new function's body, no hunk of a changed source is left
-    // without one: the dispatch calls, the declarations and the appended registration are
-    // exempt. A diff that broke either fails here in CI, not only in the ignored end-to-end
-    // runs.
+    // Goal: both canonical diffs stay additive and fully covered as the ratchet changes. On the
+    // frozen copies, the classifier calls each additive with no edit, and with a mutant in each
+    // new function's body, no hunk of a changed source is left without one: the dispatch calls,
+    // the declarations and the appended registration are exempt. A diff that broke either fails
+    // here in CI, not only in the ignored end-to-end runs.
     #[test]
     fn the_canonical_diffs_are_additive_and_covered() {
         for diff in DIFFS {

@@ -21,8 +21,8 @@
 //! adds rules and leaves every existing item as it is; it merges on the ratchet's proof alone,
 //! with no review by the reviewer app needed, though none of the app's requests for changes or
 //! threads may be open. An edit changes existing rule code; every check still runs, and the
-//! review gate also needs the reviewer app's approval of the head commit, or until the app
-//! exists (#59) a code owner's. The reason: every honest loosening that the review of #57 found
+//! review gate also needs the reviewer app's approval of the head commit, or, until the app
+//! exists, a code owner's. The reason: every honest loosening that review has found
 //! edited existing rule code together with its tests, which mutation testing cannot see, and
 //! the independent review caught each one.
 //!
@@ -42,8 +42,8 @@
 //! risk the reviewer carries.
 //! Against head code written to deceive, the rest is defence in depth only; the reviewer app,
 //! sampled audits and the trusted core back it. The reviewer app is the bot that
-//! `NAMI_REVIEWER_LOGIN` names, and the review it posts runs in CI (pending #59), where no
-//! authoring session holds its key.
+//! `NAMI_REVIEWER_LOGIN` names, and the review it posts runs in CI (once the app exists), where
+//! no authoring session holds its key.
 //!
 //! **One tree.** The observer and the judge read the same head: the observer records the head's
 //! fingerprint, which the judge checks, and both leave symbolic links out of what they plant and
@@ -52,8 +52,7 @@
 //!
 //! **Settling.** A code owner's approval of the head settles a no verdict only when each reason
 //! is unprovable though the evidence is complete ([`Reason::settleable`]); missing or broken
-//! evidence is fixed by fixing the PR or re-running the job, never settled (review of #57,
-//! round 14).
+//! evidence is fixed by fixing the PR or re-running the job, never settled.
 //!
 //! **Output.** Each finding is one line on stderr, `place: error[ratchet-<check>]: what; fix`.
 //! A Markdown summary goes to stdout; its last line is the verdict.
@@ -110,7 +109,7 @@ const WITHHELD_VARIABLES: [&str; 5] =
 /// What the tools the ratchet runs are told about color: none. The ratchet parses what they
 /// print, so their output must not depend on the caller's environment: CI sets
 /// `CARGO_TERM_COLOR: always`, and cargo, the rustc it runs, the head's `xtask dylint` through
-/// it, and cargo-mutants (`--colors`) all read the variable (#151).
+/// it, and cargo-mutants (`--colors`) all read the variable.
 const PLAIN_OUTPUT: (&str, &str) = ("CARGO_TERM_COLOR", "never");
 
 /// The base's CODEOWNERS, which decides whether the owner reviews a pull request anyway.
@@ -127,10 +126,10 @@ const FROZEN: &str = "xtask/fixtures/ratchet";
 /// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
 /// live file. The tests edit their inputs by exact text, so on the live files an additive change,
 /// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
-/// never vouch for it (review of #57, round 8). Only the guard `the_rule_paths_are_in_the_dialect`
-/// reads the live rule files, and it anchors on no text. The canonical end-to-end tests copy the
-/// live tree on purpose, and are run by hand: they apply the diffs of [`canonical`] to the frozen
-/// copies, and stop with what to update if a live file they edit no longer equals its copy.
+/// never vouch for it. Only the guard `the_rule_paths_are_in_the_dialect` reads the live rule
+/// files, and it anchors on no text. The canonical end-to-end tests copy the live tree on purpose,
+/// and are run by hand: they apply the diffs of [`canonical`] to the frozen copies, and stop with
+/// what to update if a live file they edit no longer equals its copy.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
@@ -178,10 +177,10 @@ impl Check {
 ///
 /// Every step has the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records
 /// each finding into the verdict the moment it is known, and a failure as [`Verdict::fail`], so
-/// that no `?` can cross a step and drop what another step found (review of #57, round 13). Each
-/// phase of `observe` records its failure in the observations and the others go on, and the judge's
-/// step fails on it (round 14). The fault-injection test plants failures and findings at the steps'
-/// real read and record points ([`Faults`]).
+/// that no `?` can cross a step and drop what another step found. Each phase of `observe` records
+/// its failure in the observations and the others go on, and the judge's step fails on it. The
+/// fault-injection test plants failures and findings at the steps' real read and record points
+/// ([`Faults`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     /// The changed paths, CODEOWNERS and the head tree's fingerprint.
@@ -284,7 +283,7 @@ pub struct Faults {
 ///
 /// Each reason says whether a code owner's approval of the head settles it. Only what is unprovable
 /// though the evidence is complete is settled; evidence that is missing, unreadable or mismatched,
-/// or a tool that failed, never is: the PR is fixed or the job re-run (review of #57, round 14).
+/// or a tool that failed, never is: the PR is fixed or the job re-run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// Evidence that is missing, unreadable or mismatched, a check that was skipped, or a tool
@@ -302,7 +301,7 @@ pub enum Reason {
     /// A merge group whose rule-path diff differs from the one the carried evidence mutated.
     /// Never settled: no approval merges rule text that was not mutation-tested in that exact
     /// form; the PR is rebased and pushed, so that it is observed on its new base (maintainer's
-    /// priority, review of #57, round 15).
+    /// priority).
     CarriedDiff,
 }
 
@@ -443,9 +442,9 @@ pub struct Verdict {
     /// What the summary should say besides the findings: counts, skipped checks and why.
     pub notes: Vec<String>,
     /// Why a step could not reach a result: no verdict. A step that fails adds its reason here
-    /// and the judge goes on, so that no failure drops a finding of an earlier or later step
-    /// (review of #57, round 11). Only [`settled`] turns these into notes, and only when there
-    /// is no finding and each is settleable ([`Reason::settleable`]).
+    /// and the judge goes on, so that no failure drops a finding of an earlier or later step.
+    /// Only [`settled`] turns these into notes, and only when there is no finding and each is
+    /// settleable ([`Reason::settleable`]).
     pub failed: Vec<String>,
     /// Every step that the judge entered, in order.
     pub visited: Vec<Step>,
@@ -608,8 +607,8 @@ impl Verdict {
     fn line_with(&self, unproven: &[String]) -> String {
         let class =
             self.class.as_ref().map_or(String::new(), |class| format!(" ({})", class.name()));
-        // Missing or broken evidence is no question for the code owner (review of #57, round
-        // 15): only what is settleable is theirs to decide.
+        // Missing or broken evidence is no question for the code owner: only what is settleable
+        // is theirs to decide.
         let remedy =
             if self.is_settleable() { "the code owner decides" } else { "fix the PR or re-run" };
         if !self.findings.is_empty() {
@@ -739,7 +738,7 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
     }
     // A name that is not valid UTF-8 has no text that every reader agrees on, and a rule path
     // that spells an escape could share its key: each is refused before anything converts it,
-    // and no step reads it (review of #57, rounds 15 and 16).
+    // and no step reads it.
     match tree::refused(head) {
         Ok(refused) => {
             for (path, why) in refused {
@@ -780,9 +779,9 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
-/// what was already observed (review of #57, round 14): the fingerprints, the tidy corpus with end
-/// to end, the lint library, the lint cases, and the mutation and null-mutant runs of each
-/// workspace. The judge's step for a phase fails on its recorded failure.
+/// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
+/// the lint cases, and the mutation and null-mutant runs of each workspace. The judge's step for a
+/// phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -803,7 +802,7 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
         Err(reason) => {
             // Without the fingerprints no seed can be drawn, and the judge refuses observations
             // of trees it cannot check, so nothing more is observed; the failure is recorded,
-            // never asserted (review of #57, round 15).
+            // never asserted.
             observed.fail(Step::Observations, reason);
             return observed;
         }
@@ -896,10 +895,9 @@ pub fn judge_unobserved(base: &Path, head: &Path, tools: &Tools<'_>, reason: &st
 ///
 /// Every step of [`STEPS`] has the form `fn step(.., verdict: &mut Verdict)` and returns nothing:
 /// it records each finding the moment it is known, and a failure as [`Verdict::fail`], and the
-/// judge goes on to the next step whatever failed. So no failure drops a finding (review of #57,
-/// rounds 11 to 13), and the fault-injection test checks that for every pair of steps. A step whose
-/// inputs a failed step did not give, such as the corpus without observations of these trees, is
-/// entered and finds nothing.
+/// judge goes on to the next step whatever failed. So no failure drops a finding, and the
+/// fault-injection test checks that for every pair of steps. A step whose inputs a failed step did
+/// not give, such as the corpus without observations of these trees, is entered and finds nothing.
 #[must_use]
 pub fn judge_with(
     base: &Path,
@@ -1131,8 +1129,8 @@ fn judge_proof(
 
 /// The step [`Step::Classify`]: whether the rule-path diff is additive or an edit. A diff that
 /// cannot be classified is no verdict, but its missed mutants and the review gate's findings
-/// still count (review of #57, round 12): the class is only for the coverage of the hunks and
-/// for the edit gate. A diff the class cannot read is a form the ratchet refuses.
+/// still count: the class is only for the coverage of the hunks and for the edit gate. A diff the
+/// class cannot read is a form the ratchet refuses.
 fn classify_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::Classify);
     if verdict.rule_paths.is_empty() {
@@ -1152,7 +1150,7 @@ fn classify_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
 /// and is of this rule-path diff ([`carry::check`]). When it fails, mutation testing has no
 /// evidence, and every other step is judged on. Neither evidence that cannot be read nor
 /// another rule-path diff than the carried one ([`Reason::CarriedDiff`]) ever settles: the PR is
-/// rebased and pushed (review of #57, round 15).
+/// rebased and pushed.
 fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::Carry);
     if !tools.mutants {
@@ -1195,8 +1193,7 @@ fn conclude(verdict: &mut Verdict) {
         }
     }
     // A manifest or build file decides how the rule code builds, which nothing here reads: only
-    // a code owner's approval settles it, never the reviewer app's (maintainer's decision,
-    // review of #55, round 3).
+    // a code owner's approval settles it, never the reviewer app's (maintainer's decision).
     for path in &class.build_files {
         verdict.unprovable(
             Reason::BuildFile,
@@ -1293,9 +1290,9 @@ pub fn check_all(base: &Path, head: &Path, tools: &Tools<'_>) -> Verdict {
 /// such as a file outside the dialect, a symbolic link or a name the walk refuses ([`tree`]). Each
 /// becomes a note, and so does each unproven item, and the verdict passes. Evidence that is
 /// missing, unreadable or mismatched, a tool that failed, and a merge group whose rule-path diff is
-/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run
-/// (review of #57, rounds 14 and 15). A verdict with any finding is never settled: it fails, and
-/// its summary lists what was not judged as well (round 11).
+/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run.
+/// A verdict with any finding is never settled: it fails, and its summary lists what was not judged
+/// as well.
 ///
 /// # Errors
 ///
@@ -1496,10 +1493,10 @@ mod tests {
         assert!(!approved.is_settleable(), "missing evidence is never settled");
     }
 
-    // Goal: rounds 14 and 15 of #57's review: an approval settles only what is unprovable
-    // though the evidence is complete; missing or broken evidence, and a merge group's carried
-    // rule-path diff that differs, never. The verdict line asks the code owner only for what is
-    // theirs to settle, and otherwise for a fix or a re-run.
+    // Goal: an approval settles only what is unprovable though the evidence is complete; missing
+    // or broken evidence, and a merge group's carried rule-path diff that differs, never. The
+    // verdict line asks the code owner only for what is theirs to settle, and otherwise for a fix
+    // or a re-run.
     #[test]
     fn only_complete_evidence_settles() {
         let settleable =

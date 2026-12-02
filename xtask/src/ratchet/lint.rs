@@ -12,8 +12,7 @@
 //! - **end to end:** each case is planted with a random name in a crate drawn from the head tree,
 //!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
 //!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
-//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness
-//!   (#167).
+//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness.
 //!
 //! The head's library and xtask run in one job ([`observe`], under a random package name); the
 //! base's library runs in the judging job, on the base's own checkout ([`judge`]).
@@ -46,7 +45,7 @@ const EXAMPLES: &str = "examples";
 
 /// Where a test-harness case is planted in a crate: `cargo check --all-targets` compiles a
 /// benchmark with `--test`, as the UI test compiles the case, so its `#[test]` functions are
-/// linted. Not `tests/`, because the lints treat a whole integration test as test code (#167).
+/// linted. Not `tests/`, because the lints treat a whole integration test as test code.
 const BENCHES: &str = "benches";
 
 /// The edition the UI cases are compiled with: the lint library's, which `dylint_testing`
@@ -201,7 +200,7 @@ fn diagnostic_of(message: &Value) -> Option<Diagnostic> {
 
 /// The diagnostics with a location in compiler output written for people, such as a UI case's
 /// `.stderr` or what `cargo dylint` prints, in color or not: the ratchet runs its tools without
-/// color, but a head's xtask could still print some (#151).
+/// color, but a head's xtask could still print some.
 #[must_use]
 pub(crate) fn parse_located(text: &str) -> Vec<Located> {
     let plain = without_escapes(text);
@@ -290,7 +289,7 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// lint library on the base's UI cases, and the head's `cargo xtask dylint` on each case
 /// planted in a crate drawn from the head tree, into `observed`. Runs head code;
 /// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
-/// runs gathered, are kept (review of #57, round 14).
+/// runs gathered, are kept.
 pub(crate) fn observe(
     base: &Path,
     head: &Path,
@@ -444,9 +443,8 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// runs the base's library here on them, which gives what must be reported; then
 /// [`Step::LintLibrary`] judges the head's library on them, and [`Step::LintCases`] the head's
 /// `xtask dylint` on each placed case. Each records its findings as it finds them, and a broken
-/// library run leaves the placed cases to be judged (review of #57, round 13). `changed` is
-/// false when nothing below `lints/` changed, which skips them; without `observations` of
-/// these trees, they find nothing.
+/// library run leaves the placed cases to be judged. `changed` is false when nothing below
+/// `lints/` changed, which skips them; without `observations` of these trees, they find nothing.
 pub(crate) fn judge(
     base: &Path,
     head: &Path,
@@ -467,7 +465,7 @@ pub(crate) fn judge(
 
 /// The step [`Step::LintCorpus`]: the base's cases, their placements drawn again, and the
 /// base library's diagnostics, into `setup`. Placements that cannot be drawn leave the library
-/// to be judged; only the placed cases need them (review of #57, round 14).
+/// to be judged; only the placed cases need them.
 fn corpus_step(
     base: &Path,
     head: &Path,
@@ -536,7 +534,7 @@ fn library_step(
 
 /// The step [`Step::LintCases`]: the head's `xtask dylint` reports each placed case's
 /// diagnostics. Each finding is recorded as its run is judged; a run that is missing or cannot
-/// be read fails the step, and the others are judged on (review of #57, round 11).
+/// be read fails the step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -859,8 +857,8 @@ mod tests {
         assert_eq!(parse_json(&text), [diagnostic("main.rs", 4, 9, "nami_recursion", "error")]);
     }
 
-    // Goal: colored human output, as rustc 1.100 prints it with `--color always` (#151), gives
-    // the located diagnostics of the same output without color; other escapes are dropped too.
+    // Goal: colored human output, as rustc 1.100 prints it with `--color always`, gives the
+    // located diagnostics of the same output without color; other escapes are dropped too.
     #[test]
     fn colored_diagnostics_are_read() {
         let plain = "error[E0308]: mismatched types\n --> c.rs:1:26\n  |\n\
@@ -927,8 +925,8 @@ mod tests {
     }
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
-    // as the UI test does, so that a lint that fires only inside `#[test]` is checked (#167);
-    // any other case as an example. The same seed draws the same placements.
+    // as the UI test does, so that a lint that fires only inside `#[test]` is checked; any
+    // other case as an example. The same seed draws the same placements.
     #[test]
     fn test_harness_cases_are_planted_as_benchmarks() {
         let case = |stem: &str, is_test: bool| UiCase {

@@ -223,8 +223,8 @@ struct CiApp {
     client: &'static str,
 }
 
-/// The CI apps: `nami-ci`, and the CI-hosted reviewer `nami-reviewer` (#59). Each test of a CI
-/// app runs for both.
+/// The CI apps: `nami-ci`, and the CI-hosted reviewer `nami-reviewer`. Each test of a CI app
+/// runs for both.
 const CI_APPS: [CiApp; 2] = [
     CiApp { name: "ci", key: "NAMI_CI_KEY", client: "NAMI_CI_CLIENT_ID" },
     CiApp { name: "reviewer", key: "NAMI_REVIEWER_KEY", client: "NAMI_REVIEWER_CLIENT_ID" },
@@ -432,9 +432,9 @@ const CREDENTIAL_REQUEST: &str = "protocol=https\nhost=github.com\n\n";
 
 // Goal: `git-credential get` and `env` never hand out a token that a refusal stopped. They
 // mint inside a command substitution, where bash does not keep `set -e`, so a refusal there
-// must still end the script (review of #64). Each case exits non-zero, prints no credential or
-// token, and the fake GitHub records no token request. Method: a valid key and a fake curl
-// that would mint; a narrowed control run shows that it would.
+// must still end the script. Each case exits non-zero, prints no credential or token, and the
+// fake GitHub records no token request. Method: a valid key and a fake curl that would mint; a
+// narrowed control run shows that it would.
 #[test]
 fn git_credential_and_env_never_skip_a_refusal() {
     let directory = scratch("credential-refusals");

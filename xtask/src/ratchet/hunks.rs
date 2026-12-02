@@ -1,4 +1,4 @@
-//! Mutant coverage per changed hunk of a rule-path Rust file (review of #57, round 3).
+//! Mutant coverage per changed hunk of a rule-path Rust file.
 //!
 //! A count of mutants per workspace proves nothing about a hunk that has none: a changed
 //! literal, a deleted line or a moved statement makes no mutant, and another function's mutant
@@ -10,9 +10,9 @@
 //! new declarations that hold no code a mutant could change (`Class::declarations`: lint
 //! macros, file `mod` lines, structs, enums and unions); and in the base, the registrations
 //! that a dispatch call appended new lints to (`Class::replaced`). So a hunk of two new
-//! declarations with a blank line between them needs no mutant (review of #57, round 8). The
-//! registry's tables are read as data, so their hunks need no mutant. Any other hunk, a pure
-//! deletion among them, is unproven.
+//! declarations with a blank line between them needs no mutant. The registry's tables are read
+//! as data, so their hunks need no mutant. Any other hunk, a pure deletion among them, is
+//! unproven.
 //!
 //! A mutant on a line says only that the head's tests pin the head's behaviour there: a test
 //! edited together with the code it tests pins the edit. So for an edit to existing rule code
@@ -145,7 +145,7 @@ fn covered(first: u32, lines: &[String], ranges: &[(u32, u32)]) -> bool {
 ///
 /// Each of its lines, on both sides, is a comment or blank, or lies inside an exempt range of its
 /// side. Line by line, so that a hunk of two new declarations with a blank line between them is
-/// exempt (review of #57, round 8).
+/// exempt.
 #[must_use]
 pub fn is_exempt(hunk: &Hunk, head_ranges: &[(u32, u32)], base_ranges: &[(u32, u32)]) -> bool {
     covered(hunk.head_first, &hunk.added, head_ranges)

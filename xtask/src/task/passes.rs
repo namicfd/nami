@@ -1,8 +1,8 @@
 //! What `check-pr` asks of a change to `passes`.
 //!
-//! The rules are ADR-20261129-1827's, superseding ADR-0017's mechanism: a pull request sets
-//! only its own task's `passes`, from `false` to `true`, and only when that task's acceptance
-//! tests pass in this run. No change sets it back to `false`.
+//! The rules are ADR-20261129-1827's: a pull request sets only its own task's `passes`, from
+//! `false` to `true`, and only when that task's acceptance tests pass in this run. No change sets
+//! it back to `false`.
 //!
 //! - **Its own task.** The task is the one its branch names, `task/<id>`, in this repository. On
 //!   `pull_request` events CI passes the PR's head from the event; in the merge queue the branch
@@ -11,10 +11,10 @@
 //!   merge deletes the branch, which is the claim, so a task left false would be ready again
 //!   although its PR merged (ADR-20261201-2013). An issue's branch sets none.
 //! - **Its tests.** The task's acceptance tests, by the names the base gives them, run on the
-//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own, as
-//!   it was under ADR-0017: review guards a weakened test, not this check.
-//! - **Never back.** A task that passes at the base passes after the change too (#129 was refused).
-//!   The maintainer reopens a task in a PR merged with the admin bypass.
+//!   change, each by its exact name ([`super::acceptance`]). The test code is the change's own:
+//!   review guards a weakened test, not this check.
+//! - **Never back.** A task that passes at the base passes after the change too. The maintainer
+//!   reopens a task in a PR merged with the admin bypass.
 //!
 //! In the merge queue each entry is judged on its own squashed commit ([`own_base`]), so a flip
 //! ahead of it in the group is not taken for its own.
@@ -454,7 +454,7 @@ pub fn flip_problems(
     }
     match services.tests.check(&[task]) {
         Ok(verdicts) => {
-            // Before the zip: a short list would let the flip past its end through.
+            // One verdict per task asked about: with none, the flip would pass unchecked.
             assert_eq!(verdicts.len(), 1, "one verdict for the one flipped task");
             let failed = verdicts.into_iter().filter_map(Result::err);
             problems.extend(failed.map(|reason| format!("`{id}` does not pass: {reason}")));

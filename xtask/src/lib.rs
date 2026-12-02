@@ -22,7 +22,7 @@ pub mod tidy;
 /// The root is found at run time, never compiled in. A compile-time path such as
 /// `env!("CARGO_MANIFEST_DIR")` names the tree the binary was first built in, and a caching
 /// `rustc-wrapper` (sccache) hands that binary to every other worktree, which then checks the
-/// wrong tree (issue #30). `cargo xtask`, `cargo test` and nextest all run inside the checkout.
+/// wrong tree. `cargo xtask`, `cargo test` and nextest all run inside the checkout.
 ///
 /// # Panics
 ///

@@ -1116,8 +1116,8 @@ fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
 }
 
 /// Reports every `async` closure in `file`, test code included, at the path of the file that
-/// `visitor` checks (#163). `syn` does not parse macro arguments, so one written inside a
-/// macro call is not seen.
+/// `visitor` checks. `syn` does not parse macro arguments, so one written inside a macro call
+/// is not seen.
 fn async_closures(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
     let mut finder = AsyncClosureFinder { lines: Vec::new() };
@@ -1662,7 +1662,7 @@ mod tests {
     }
 
     // Goal: an `async` closure is rejected everywhere, test code included, however it captures
-    // and wherever it is nested; a plain closure and a `move` closure are not (#163).
+    // and wherever it is nested; a plain closure and a `move` closure are not.
     #[test]
     fn async_closures_are_reported() {
         let fires = [

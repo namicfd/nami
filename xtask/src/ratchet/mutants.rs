@@ -12,32 +12,30 @@
 //! no verdict. A changed hunk without a mutant of its own proves nothing either, because a
 //! changed constant or a deleted line makes none, unless each of its lines is a comment, test
 //! code, a dispatch call or a new declaration that holds no code a mutant could change
-//! ([`super::hunks`], review of #57, round 8). The registry's tables are
-//! the exception: the rule-set check reads them as data, so a change to them alone passes with
-//! no mutant; a changed field that the data checks do not prove makes the diff an edit
-//! ([`super::class`]).
+//! ([`super::hunks`]). The registry's tables are the exception: the rule-set check reads them as
+//! data, so a change to them alone passes with no mutant; a changed field that the data checks do
+//! not prove makes the diff an edit ([`super::class`]).
 //!
 //! **The null mutant.** A test that depends on the source text of a file it tests, by reading
 //! the file or by pinning line numbers in it, fails on every mutant of the file, so it makes
-//! every mutant look caught without testing the rule (review of #57, round 7). So the observer
-//! also runs the head's tests, as cargo-mutants runs them, on a copy of the head in which every
-//! file that has mutants carries a change that alters no behaviour ([`null_mutant`]): a blank
-//! line at the top and a comment at the end. If any test fails there, the mutant evidence of
-//! that workspace proves nothing, which is no verdict that no approval settles: the test is
-//! fixed (review of #57, round 14). This closes the tests that pin the file's layout or length,
-//! however they read it. A test written to pin its content instead, by hashing the code
-//! without its first lines, by an anchor inside the mutated code or by comparing tokens, passes
-//! the null mutant and still fails on every real one: that needs deliberate code, so it is a
-//! residual risk of the "code written to deceive" kind (ADR-0022), against which the class's
-//! refusal of `SENSITIVE` names and input macros in new tests is what stands.
+//! every mutant look caught without testing the rule. So the observer also runs the head's tests,
+//! as cargo-mutants runs them, on a copy of the head in which every file that has mutants carries
+//! a change that alters no behaviour ([`null_mutant`]): a blank line at the top and a comment at
+//! the end. If any test fails there, the mutant evidence of that workspace proves nothing, which
+//! is no verdict that no approval settles: the test is fixed. This closes the tests that pin the
+//! file's layout or length, however they read it. A test written to pin its content instead, by
+//! hashing the code without its first lines, by an anchor inside the mutated code or by comparing
+//! tokens, passes the null mutant and still fails on every real one: that needs deliberate code,
+//! so it is a residual risk of the "code written to deceive" kind (ADR-0022), against which the
+//! class's refusal of `SENSITIVE` names and input macros in new tests is what stands.
 //!
-//! The copy keeps every file's permissions, so that a script a test runs stays executable
-//! (round 8). A head file that already holds the null mutant's comment is no verdict, since a
-//! test could tell the null mutant from the head by it; the observer records that as the null
-//! run's failure and keeps the mutation run (round 14). The run is given [`NULL_SECONDS_MAX`]
-//! seconds in a process group of its own, which is killed whole when the time is up, and its
-//! output is kept in `null-<workspace>.stdout` and `.stderr` in the work directory (round 9).
-//! A run that was killed, or that left out a file with mutants, is no verdict.
+//! The copy keeps every file's permissions, so that a script a test runs stays executable. A head
+//! file that already holds the null mutant's comment is no verdict, since a test could tell the
+//! null mutant from the head by it; the observer records that as the null run's failure and keeps
+//! the mutation run. The run is given [`NULL_SECONDS_MAX`] seconds in a process group of its own,
+//! which is killed whole when the time is up, and its output is kept in `null-<workspace>.stdout`
+//! and `.stderr` in the work directory. A run that was killed, or that left out a file with
+//! mutants, is no verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -133,7 +131,7 @@ fn sources<'a>(head: &Path, rule_paths: &'a [String], workspace: &Workspace) -> 
 /// there are mutants, and records what they left into `observed`. Runs head code; judges
 /// nothing. What fails is recorded as its phase's failure, naming the workspace, and the runs
 /// gathered are kept: a null mutant that cannot be made keeps the mutation run and its missed
-/// mutants (review of #57, round 14).
+/// mutants.
 pub(crate) fn observe(
     base: &Path,
     head: &Path,
@@ -180,7 +178,7 @@ pub(crate) fn observe(
 /// # Errors
 ///
 /// No verdict: the head's file already holds the null mutant's comment, so a test could tell
-/// the null mutant from the head by it (review of #57, round 9).
+/// the null mutant from the head by it.
 pub(crate) fn null_mutant(file: &str, text: &str) -> Result<String, String> {
     // `listed_files` gives only plain relative paths; another name here is a caller's bug.
     assert!(
@@ -255,7 +253,7 @@ fn run_null(
 /// `log` with the extensions `stdout` and `stderr` so that no pipe fills, and returns its exit
 /// code, `None` if it was killed, and what it printed. A run that does not finish in time is
 /// killed with its whole process group, as the hooks kill theirs, so that no test or build it
-/// started outlives it, and says so on its stderr (review of #57, round 9).
+/// started outlives it, and says so on its stderr.
 ///
 /// # Errors
 ///
@@ -436,7 +434,7 @@ type Starts = BTreeMap<&'static str, BTreeMap<String, Vec<u32>>>;
 
 /// Judges the recorded runs in two steps, workspace by workspace: [`Step::Mutants`], the
 /// mutation runs, and [`Step::NullRun`], the null-mutant runs. A workspace that cannot be
-/// judged fails its step, and the other workspaces are judged on (review of #57, round 11).
+/// judged fails its step, and the other workspaces are judged on.
 pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
     let mut starts = Starts::new();
     mutation_step(inputs, &mut starts, verdict);
@@ -470,8 +468,7 @@ fn mutation_step(inputs: &Inputs<'_>, starts: &mut Starts, verdict: &mut Verdict
 
 /// Judges the mutation run of one workspace. Its missed mutants are recorded from `missed.txt`
 /// before anything that can fail, the exit code, the counts and the timeouts among them, so
-/// that no later failure drops them (review of #57, round 12). What cannot be judged fails
-/// [`Step::Mutants`].
+/// that no later failure drops them. What cannot be judged fails [`Step::Mutants`].
 fn mutation_run(
     inputs: &Inputs<'_>,
     evidence: &Observations,
@@ -509,7 +506,8 @@ fn mutation_run(
         Err(reason) => return verdict.fail(Step::Mutants, reason),
     };
     assert!(count > 0 || here.is_empty(), "no mutant places without mutants");
-    // Without a class, no hunk can be told exempt; the diff is no verdict already.
+    // Whether a hunk is exempt depends on the diff's class, which says what each line is. When
+    // the diff could not be classified, the verdict is already "no verdict", so no hunk is judged.
     let mut uncovered = Vec::new();
     if let Some(class) = inputs.class {
         for path in changed_sources(inputs.rule_paths, workspace) {
@@ -537,7 +535,7 @@ fn mutation_run(
 /// The step [`Step::NullRun`]: the null-mutant run of each workspace whose mutation run has
 /// mutants. A run whose tests fail shows that the workspace's mutant evidence proves nothing,
 /// and fails the step like a run that is missing or killed: no approval stands in for it, and
-/// the test that depends on the source text is fixed instead (review of #57, round 14).
+/// the test that depends on the source text is fixed instead.
 fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
     verdict.enter(Step::NullRun);
     if !inputs.tools.mutants {

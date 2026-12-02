@@ -278,7 +278,7 @@ pub(crate) mod tests {
         issue_of(&failure)
     }
 
-    /// Bodies, each with the title of run 9 of #51, that a misused token could file: a job
+    /// Bodies, each with the title of run 9 of PR 51, that a misused token could file: a job
     /// name or step with a stray backtick, a mention, an unclosed code span, a line that is
     /// almost a job line, and text that is no finding at all. None may make a reader panic.
     pub(crate) fn hostile_bodies() -> Vec<String> {

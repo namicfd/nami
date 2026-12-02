@@ -30,8 +30,8 @@ const ADR_STATUSES: [&str; 4] = [
 ];
 
 /// Checks one ADR: any status line it has is well formed, and it has every section (ADR-0000,
-/// ADR-20261129-1613). Whether it is indexed is no longer checked: the index is printed from
-/// the ADR files, so it lists every one (ADR-20261201-1517).
+/// ADR-20261129-1613). Whether it is indexed is not checked: the index is printed from the ADR
+/// files, so it lists every one (ADR-20261201-1517).
 pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");

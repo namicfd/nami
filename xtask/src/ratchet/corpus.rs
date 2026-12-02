@@ -310,8 +310,8 @@ pub(crate) fn rng(seed: u64) -> Rng {
 /// runs against the base's fixtures, read from the base's own checkout, at the placements
 /// drawn again from the observed seed. Each finding is recorded as its run is judged; a
 /// planting without its run, a run that cannot be read, or runs that the seed does not draw
-/// each fail the step, and none of them drops a finding of another planting (review of #57,
-/// round 11). Without `observations` of these trees, it finds nothing.
+/// each fail the step, and none of them drops a finding of another planting. Without
+/// `observations` of these trees, it finds nothing.
 pub(crate) fn judge(
     base: &Path,
     head: &Path,

@@ -177,7 +177,7 @@ fn a_withheld_finding_is_never_resolved() {
 
 // Goal: a thread that the author resolved still blocks the approval and is opened again; when
 // the head fixes it, it is opened again and resolved by the reviewer, and the review approves
-// (#98's review: only the reviewer and the code owners resolve its threads, ADR-20261129-2029).
+// (only the reviewer and the code owners resolve its threads, ADR-20261129-2029).
 #[test]
 fn a_thread_resolved_by_the_author_stays_open() {
     let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
@@ -230,8 +230,7 @@ fn a_thread_resolved_by_a_code_owner_is_settled() {
 
 // Goal: the model sees only replies by the agents' app and the code owners: never a
 // stranger's, nor a user's whose login looks like the agents' app; the left-out replies are
-// counted, unread later comments are named, and a thread that the author resolved is marked
-// (#98's review).
+// counted, unread later comments are named, and a thread that the author resolved is marked.
 #[test]
 fn only_trusted_replies_reach_the_model() {
     let reply = |author: &str, body: &str| Reply {
@@ -305,7 +304,7 @@ fn follow_up_fake() -> Fake {
 // Goal: the model sees each follow-up issue's number, state, author and title when the bot
 // or a code owner opened it, and never a body; a stranger's issue, the CI app's, a pull
 // request and a missing number show no title; a title is one line, cut to `TITLE_MAX`
-// characters (#137).
+// characters.
 #[test]
 fn only_trusted_follow_up_issues_reach_the_model() {
     let fake = follow_up_fake();
@@ -352,10 +351,10 @@ fn follow_up_issues_are_capped() {
     assert_eq!(none, "The description lists no follow-up issue.\n");
 }
 
-// Goal, modelled on #130: the reviewer's thread asks for the maintainer's confirmation, and the
-// code owner replies on it to confirm. The workflow marks that reply as a verified code owner's,
-// and the agents' app's reply as a claim to check; the lead's prompt says that a verified code
-// owner's confirmation settles the thread. A stranger's reply never shows.
+// Goal: the reviewer's thread asks for the maintainer's confirmation, and the code owner replies
+// on it to confirm. The workflow marks that reply as a verified code owner's, and the agents'
+// app's reply as a claim to check; the lead's prompt says that a verified code owner's
+// confirmation settles the thread. A stranger's reply never shows.
 #[test]
 fn a_code_owner_s_confirmation_reaches_the_model_as_verified() {
     let reply = |author: &str, body: &str| Reply {
@@ -515,7 +514,7 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
 
 // Goal: when numerical files changed and numerics-verifier did not run, there is no verdict;
 // when it ran, the review may approve, and the body names no skip; with no numerical files,
-// the skip is named (#98's review).
+// the skip is named.
 #[test]
 fn numerical_changes_need_numerics_verifier() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
