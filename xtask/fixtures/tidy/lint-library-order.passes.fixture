@@ -1,0 +1,33 @@
+// path: lints/src/lib.rs
+//! A lint library whose lints each sit at their place by name, in every list.
+
+mod float_reduction;
+mod recursion;
+
+dylint_linting::declare_lint! {
+    pub NAMI_FLOAT_REDUCTION,
+    Deny,
+    "naive float sum"
+}
+
+dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiFloatReduction {}
+
+dylint_linting::declare_lint! {
+    pub NAMI_RECURSION,
+    Deny,
+    "function that can call itself"
+}
+
+dylint_linting::declare_lint_pass!(NamiRecursion => [NAMI_RECURSION]);
+
+impl<'tcx> LateLintPass<'tcx> for NamiRecursion {}
+
+pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
+    dylint_linting::init_config(session);
+    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
+    lint_store.register_lints(&[NAMI_RECURSION]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));
+}

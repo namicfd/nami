@@ -76,6 +76,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
+    visitor.violations.extend(lint_library_order(&visitor, &file));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     Report { violations: visitor.violations }
@@ -1105,6 +1106,209 @@ impl<'ast> Visit<'ast> for AsyncClosureFinder {
     }
 }
 
+/// The directory of the lint library, whose lists [`lint_library_order`] keeps sorted.
+const LINT_LIBRARY: &str = "lints/src";
+
+/// The macros that declare a lint, by the last segment of their path.
+const LINT_DECLARING_MACROS: [&str; 2] = ["declare_lint", "declare_tool_lint"];
+
+/// The macro that declares a lint pass, by the last segment of its path.
+const LINT_PASS_MACRO: &str = "declare_lint_pass";
+
+/// The traits that a lint pass implements, by the last segment of their path.
+const LINT_PASS_TRAITS: [&str; 2] = ["EarlyLintPass", "LateLintPass"];
+
+/// The function that dylint calls, and the method of it that registers lints.
+const LINT_REGISTRATION: &str = "register_lints";
+
+/// The methods that register a lint pass.
+const LINT_PASS_REGISTRATIONS: [&str; 2] = ["register_early_lint_pass", "register_late_lint_pass"];
+
+/// One sorted list of the lint library: what it holds, and each entry's name and line.
+struct LintLibraryList {
+    holds: &'static str,
+    entries: Vec<(String, u32)>,
+}
+
+/// Reports, in a file of the lint library, each entry of a list whose name does not sort after
+/// the entry before it. The lists are the top-level `mod` items, the lint declarations, the
+/// `declare_lint_pass!` items, the lint pass `impl`s, and in the function `register_lints` the
+/// lints its `register_lints` calls name, in order across calls, and the passes it registers.
+/// Two pull requests that each add a lint then insert at different places, and git merges them.
+fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
+    let path = visitor.path;
+    let mut violations = Vec::new();
+    if !path.starts_with(LINT_LIBRARY) {
+        return violations;
+    }
+    let lists = lint_library_lists(file);
+    let pairs: usize = lists.iter().map(|list| list.entries.len().saturating_sub(1)).sum();
+    for list in &lists {
+        for pair in list.entries.windows(2) {
+            let [(before, _), (name, line)] = pair else {
+                panic!("`windows(2)` yields pairs");
+            };
+            if before < name {
+                continue;
+            }
+            let message = format!(
+                "`{name}` is out of order among the lint library's {}: it does not sort after \
+                 `{before}`; move it to its place by name, so that two pull requests that each \
+                 add a lint edit different lines (ADR-0022)",
+                list.holds
+            );
+            violations.push(Violation::new(path, *line, "lint-library-order", message));
+        }
+    }
+    assert!(violations.len() <= pairs, "at most one report per pair of neighbours");
+    violations
+}
+
+/// The lists of the lint library that [`lint_library_order`] keeps sorted, read from `file`.
+fn lint_library_lists(file: &syn::File) -> [LintLibraryList; 6] {
+    let list = |holds| LintLibraryList { holds, entries: Vec::new() };
+    let [mut modules, mut lints, mut passes, mut impls, mut registered, mut registered_passes] = [
+        list("modules"),
+        list("lint declarations"),
+        list("lint pass declarations"),
+        list("lint pass `impl`s"),
+        list("registered lints"),
+        list("registered lint passes"),
+    ];
+    for item in &file.items {
+        if let syn::Item::Mod(module) = item {
+            modules.entries.push(named(&module.ident));
+        } else if let syn::Item::Macro(invocation) = item {
+            let path = &invocation.mac.path;
+            let macro_name = path.segments.last().map(|last| last.ident.to_string());
+            let tokens: Vec<TokenTree> = invocation.mac.tokens.clone().into_iter().collect();
+            if macro_name.as_deref() == Some(LINT_PASS_MACRO) {
+                passes.entries.extend(tokens.iter().find_map(identifier).map(named));
+            } else if macro_name.is_some_and(|name| LINT_DECLARING_MACROS.contains(&&*name)) {
+                lints.entries.extend(declared_lint(&tokens));
+            } else {
+                // Any other macro declares nothing that these lists hold.
+            }
+        } else if let syn::Item::Impl(implementation) = item {
+            impls.entries.extend(lint_pass_impl(implementation));
+        } else if let syn::Item::Fn(function) = item
+            && function.sig.ident == LINT_REGISTRATION
+        {
+            read_registrations(function, &mut registered, &mut registered_passes);
+        } else {
+            // Any other item belongs to no list.
+        }
+    }
+    [modules, lints, passes, impls, registered, registered_passes]
+}
+
+/// Adds the lints and the passes that the statements of `function` register, in order, to
+/// `lints` and `passes`.
+fn read_registrations(
+    function: &syn::ItemFn,
+    lints: &mut LintLibraryList,
+    passes: &mut LintLibraryList,
+) {
+    assert_eq!(function.sig.ident, LINT_REGISTRATION, "only dylint's entry point registers");
+    for statement in &function.block.stmts {
+        let syn::Stmt::Expr(Expr::MethodCall(call), _) = statement else {
+            continue;
+        };
+        let [argument] = call.args.iter().collect::<Vec<_>>()[..] else {
+            continue;
+        };
+        if call.method == LINT_REGISTRATION {
+            lints.entries.extend(registered_lints(argument));
+        } else if LINT_PASS_REGISTRATIONS.iter().any(|method| call.method == method) {
+            passes.entries.extend(registered_pass(argument));
+        } else {
+            // Any other call registers nothing.
+        }
+    }
+}
+
+/// The name and line of `ident`.
+fn named(ident: &Ident) -> (String, u32) {
+    let line = line_of(ident.span());
+    assert!(line > 0, "an identifier of the file lies on one of its lines");
+    (ident.to_string(), line)
+}
+
+/// The lint that the arguments `tokens` of a declaring macro declare: the last identifier
+/// between the first top-level `pub` and the comma after it, so `NAME` in `pub NAME, ..` and in
+/// `pub tool::NAME, ..`.
+fn declared_lint(tokens: &[TokenTree]) -> Option<(String, u32)> {
+    let public = tokens.iter().position(|token| identifier(token).is_some_and(|i| i == "pub"))?;
+    let after = tokens.get(public + 1..)?;
+    let path = after.iter().take_while(|token| !tokens::is_punct(token, ','));
+    path.filter_map(identifier).last().map(named)
+}
+
+/// The identifier that `token` is, if it is one.
+fn identifier(token: &TokenTree) -> Option<&Ident> {
+    match token {
+        TokenTree::Ident(ident) => Some(ident),
+        TokenTree::Group(_) | TokenTree::Punct(_) | TokenTree::Literal(_) => None,
+    }
+}
+
+/// The type that `item` implements a lint pass trait for, if it does.
+fn lint_pass_impl(item: &syn::ItemImpl) -> Option<(String, u32)> {
+    let (trait_path, _) = item.trait_.as_ref()?;
+    let trait_name = &trait_path.segments.last()?.ident;
+    if !LINT_PASS_TRAITS.iter().any(|known| trait_name == known) {
+        return None;
+    }
+    let Type::Path(self_type) = &*item.self_ty else {
+        return None;
+    };
+    self_type.path.segments.last().map(|last| named(&last.ident))
+}
+
+/// The lints that `argument`, the argument `&[NAME, ..]` of a `register_lints` call, names.
+fn registered_lints(argument: &Expr) -> Vec<(String, u32)> {
+    let Expr::Reference(reference) = argument else {
+        return Vec::new();
+    };
+    let Expr::Array(array) = &*reference.expr else {
+        return Vec::new();
+    };
+    let names: Vec<(String, u32)> = array
+        .elems
+        .iter()
+        .filter_map(|element| {
+            let Expr::Path(path) = element else {
+                return None;
+            };
+            path.path.segments.last().map(|last| named(&last.ident))
+        })
+        .collect();
+    assert!(names.len() <= array.elems.len(), "each element names at most one lint");
+    names
+}
+
+/// The pass that `argument`, such as `Box::new(|_| Box::new(Pass))`, registers: the last path
+/// of one segment in it.
+fn registered_pass(argument: &Expr) -> Option<(String, u32)> {
+    let mut finder = SingleSegmentPaths { found: Vec::new() };
+    finder.visit_expr(argument);
+    finder.found.last().map(named)
+}
+
+/// Collects every path of one segment in an expression, such as the pass in a registration.
+struct SingleSegmentPaths {
+    found: Vec<Ident>,
+}
+
+impl<'ast> Visit<'ast> for SingleSegmentPaths {
+    fn visit_expr_path(&mut self, node: &'ast syn::ExprPath) {
+        if let [segment] = node.path.segments.iter().collect::<Vec<_>>()[..] {
+            self.found.push(segment.ident.clone());
+        }
+        visit::visit_expr_path(self, node);
+    }
+}
+
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
 }
@@ -1637,5 +1841,46 @@ mod tests {
             rules("fn a() { let _f = || {}; let _g = move |x: u32| x; }", Scope::Tooling),
             NONE
         );
+    }
+
+    // Goal: in the lint library, an entry that does not sort after the one before it is
+    // reported in each list, and only there; sorted lists and other directories pass.
+    #[test]
+    fn lint_library_lists_are_sorted() {
+        let library = "lints/src/lib.rs";
+        let fires = [
+            "mod b;\nmod a;",
+            "declare_lint! { pub B, Deny, \"b\" }\nd::declare_lint! { pub A, Deny, \"a\" }",
+            "declare_tool_lint! { pub a::B, Deny, \"b\" }\ndeclare_lint! { pub A, Deny, \"\" }",
+            "declare_lint_pass!(B => [B]);\ndeclare_lint_pass!(A => [A]);",
+            "impl<'t> LateLintPass<'t> for B {}\nimpl rustc_lint::EarlyLintPass for A {}",
+            "fn register_lints(s: &mut S) { s.register_lints(&[B, A]); }",
+            "fn register_lints(s: &mut S) { s.register_lints(&[B]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(f(B));\n    \
+             s.register_early_lint_pass(f(A));\n}",
+        ];
+        for text in fires {
+            assert_eq!(rules_at(library, text), ["lint-library-order"], "{text}");
+            assert_eq!(rules_at("lints/src/other.rs", text), ["lint-library-order"], "{text}");
+            assert_eq!(rules_at("xtask/src/example.rs", text), NONE, "{text}");
+        }
+        let passes = [
+            "mod a;\nmod b;\ndeclare_lint! { pub A, Deny, \"\" }\n\
+             declare_lint! { pub B, Deny, \"\" }",
+            "declare_tool_lint! { pub z::A, Deny, \"\" }\ndeclare_lint! { pub B, Deny, \"\" }",
+            "declare_lint_pass!(A => [A]);\nimpl<'t> LateLintPass<'t> for A {}\nstruct B;",
+            "impl Other for B {}\nimpl Other for A {}\nmacro_rules! b { () => {} }\nb!();",
+            "fn register_lints(s: &mut S) { s.register_lints(&[A]); s.register_lints(&[B, C]); }",
+            "fn other(s: &mut S) { s.register_lints(&[B]); s.register_lints(&[A]); }",
+            "fn register_lints(s: &mut S) {\n    s.register_late_lint_pass(Box::new(|_| f(A)));\n\
+             s.register_late_lint_pass(Box::new(|_| f(B)));\n}",
+        ];
+        for text in passes {
+            assert_eq!(rules_at(library, text), NONE, "{text}");
+        }
+        let two =
+            "mod c;\nmod a;\nmod b;\ndeclare_lint_pass!(B => []);\ndeclare_lint_pass!(A => []);";
+        assert_eq!(rules_at(library, two), ["lint-library-order", "lint-library-order"]);
     }
 }
