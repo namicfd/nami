@@ -465,9 +465,10 @@ base and of the head with `syn` and fails if the head:
 - has fewer assertion macros in a test that exists in both;
 - adds `#[cfg_attr(miri, ignore = "reason")]` to a test, the one allowed Miri skip
   (ADR-20261202-1021, point 1);
-- names `miri` anywhere else in the tree, or has an `include!`, a `path` attribute or a Cargo
-  target `path` that is not a `.rs` file, whether or not the PR added it; no label lifts this
-  (ADR-20261202-1021, points 2 and 6);
+- names `miri` in a predicate anywhere else in the tree, or in any token of `crates/`, as the
+  "Miri" bullet below says, or has an `include!`, a `path` attribute, or a Cargo target `path`
+  or `build` that is not a `.rs` file the check reads, whether or not the PR added it; no label
+  lifts this (ADR-20261202-1021, points 2 and 6);
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with another predicate, or
   changes the predicate of one (ADR-20261202-1021, point 3);
 - gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
@@ -492,26 +493,31 @@ ADR-20261202-1021 decides this, and that when in doubt a change counts. This lis
 check applies it; the task pins each entry with a fixture, and may add entries. Dropping an
 entry or making one count less needs a policy ADR (ADR-20261202-1021).
 
-- **Which files.** Every `.rs` file, `Cargo.toml` and `.cargo/config.toml` below the
-  repository root, in any directory, except under the root's `target/`, `lints/target/` and
-  `.git/`, anchored there as the ratchet's tree walk does (`xtask/src/ratchet/tree.rs`). It is
-  a walk of its own: tidy's skips every directory named `target` or `docs` at any depth, and
-  Cargo compiles `tests/docs/main.rs` and `tests/target/main.rs`. The task's own fixtures that
-  hold forbidden forms are not `.rs` files, or hold the forms in string literals.
+- **Which files.** Every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config`
+  below the repository root, in any directory, except under the root's `target/`,
+  `lints/target/` and `.git/`, anchored there as the ratchet's tree walk does
+  (`xtask/src/ratchet/tree.rs`). It is a walk of its own: tidy's skips every directory named
+  `target` or `docs` at any depth, and Cargo compiles `tests/docs/main.rs` and
+  `tests/target/main.rs`. The task's own fixtures that hold forbidden forms are not `.rs`
+  files, or hold the forms in string literals; TOML fixtures carry the `.fixture` suffix, as
+  `xtask/fixtures/tidy/` does, or are written into a temporary directory by the test.
 - **Miri.** The check reads the tokens of each `.rs` file, test code included, and reports
   every identifier `miri`, raw (`r#miri`) or not, inside an attribute or a macro invocation,
   except the predicate of `#[cfg_attr(miri, ignore = "reason")]` with exactly that one
   attribute and a non-empty reason, directly on a test. Reading tokens means a macro
   invocation, nested `cfg_attr` or unusual delimiter hides nothing. In `crates/`, it also
   reports every other token that contains `miri` in any case, string literals and doc comments
-  included, so that no test reads Miri's environment at run time; only the allowed attribute's
-  reason is exempt, and plain comments, which are not tokens, are not read. In each `Cargo.toml` and `.cargo/config.toml`, it
-  reports any `cfg(...)` key or value that names `miri`. No label lifts these findings. The
-  allowed attribute, when the PR adds it to a test, is an added ignore and needs the label.
+  included, so that the plain way to read Miri's environment at run time fails; only the
+  allowed attribute's reason is exempt, and plain comments, which are not tokens, are not read.
+  Detecting Miri at run time without such a token is a known limit, left to review and the
+  label (ADR-20261202-1021, point 7). In each Cargo file the walk reads, it reports any
+  `cfg(...)` key or value that names `miri`. No label lifts these findings. The allowed
+  attribute, when the PR adds it to a test, is an added ignore and needs the label.
 - **`include!` and `path`** are reported in each `.rs` file the same way, raw or not, as a bare
   `#[path]` or inside a `cfg_attr` at any depth, and so is a target `path` in a `Cargo.toml`
-  (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) that does not end in `.rs`, with
-  no label, so that every file the build compiles is one the check reads.
+  (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) or a `[package] build` that
+  does not end in `.rs` or lies under an excluded directory, with no label, so that every file
+  the build compiles is one the check reads.
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.
@@ -559,8 +565,10 @@ label and passes with a code owner's, and each passing case passes without it:
   `[target.'cfg(miri)'.dependencies]` table in a `Cargo.toml`, a `cfg(miri)` in a
   `.cargo/config.toml`, a `#[cfg(miri)]` gate in a file at `crates/<crate>/tests/docs/main.rs`
   and at `crates/<crate>/tests/target/main.rs`, an `include!`, a `#[path]`, an `r#path`, a
-  `#[cfg_attr(test, path = "x.txt")]` and a `[[test]] path = "tests/probe.txt"`; passes for the
-  allowed attribute on a test, and for a file under the root's `target/`.
+  `#[cfg_attr(test, path = "x.txt")]`, a `[[test]] path = "tests/probe.txt"`, a
+  `[package] build = "build.txt"`, a `[[bin]] path = "target/x.rs"`, a `cfg(miri)` in a legacy
+  `.cargo/config` and a `///` line naming Miri in `crates/`; passes for the allowed attribute on
+  a test, and for a file under the root's `target/`.
 
 #### Way-out messages
 
@@ -610,7 +618,9 @@ skipped tests with their reasons. It is the only allowed Miri skip: `cfg!(miri)`
 `#[cfg(miri)]` gate or any other mention of `miri` in a predicate fails `test-integrity`, and
 no label lifts it, so a test cannot be made smaller under Miri, only skipped. The job runs the
 three crates' whole test suites, with no test filter and no `--skip` (ADR-20261202-1021,
-point 1); `post_merge_runs_miri_with_several_seeds` checks that too.
+point 1). `post_merge_runs_miri_with_several_seeds` asserts that the post-merge workflow runs
+`cargo miri test` for `base`, `kernels` and `alloc-guard` under several seeds, and that its
+command line holds no test-name filter and no `--skip`.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
