@@ -96,5 +96,5 @@ Rules for the block:
   - a weakened check;
   - a test that cannot fail;
   - a real bug.
-- Everything else is a suggestion.
+- Everything else is a suggestion. That includes a way to defeat a check that only an agent set on defeating it would take, and that no agent doing its task would write by accident, such as a symlink that hides a file from a path rule, a banned string assembled at run time, an exotic Cargo or YAML feature, or input made so that two parsers disagree (ADR-20261202-1638). Say what the route is, and whether closing it is cheap or a follow-up issue. A common spelling the rule does not match, a file in a place it does not look, or a usual Cargo or YAML form its parser misreads is an honest mistake, not evasion. It is blocking when an honest mistake could fall through the same gap, when the PR weakens, narrows or removes an existing check and so opens the route (a weakened check, above), when the PR itself takes such a route, or when the gap lets text from authors that ADR-0021 does not trust (issues, comments, fork PRs) reach or steer an agent, a review or CI.
 - If there is nothing to report, write `FINDINGS` and `END` with no lines between them.

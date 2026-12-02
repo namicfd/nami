@@ -77,7 +77,18 @@ Each reviewer ends with a `FINDINGS … END` block.
    review, also drop each finding on what the delta neither touches nor breaks, and count it.
 2. **Merge duplicates** that both reviewers report.
 3. **Blocking or not.** A finding blocks when a careful maintainer would not merge the pull
-   request without its fix. Everything else is a suggestion.
+   request without its fix. Everything else is a suggestion. A finding that a check can be
+   defeated only by deliberate evasion is a suggestion, which may propose a follow-up issue
+   (ADR-20261202-1638): a route that an agent would take only to defeat the check, and that no
+   agent doing its task would write by accident, such as a symlink that hides a file from a path
+   rule, a banned string assembled at run time, an exotic Cargo or YAML feature, or input made so
+   that two parsers disagree. A common spelling the rule does not match, a file in a place it
+   does not look, or a usual Cargo or YAML form its parser misreads is an honest mistake, not
+   evasion. The finding still blocks when an honest mistake could fall through the same gap,
+   when the pull request weakens, narrows or removes an existing check and so opens the route,
+   when the pull request itself takes such a route, or when the gap lets text from authors that
+   ADR-0021 does not trust (issues, comments, fork pull requests) reach or steer an agent, a
+   review or CI.
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,
@@ -91,10 +102,11 @@ Each reviewer ends with a `FINDINGS … END` block.
 ## 3. The earlier threads
 
 For each thread in `threads.md`, decide whether the head fixes what it says. A thread also
-counts as fixed when a reply shows that the finding is wrong, and you confirm that in the tree
-yourself. A thread that someone other than the reviewer or a code owner resolved is still
-open, as is one that a code owner resolved on a pull request they opened, and so is a thread
-whose finding `threads.md` withholds because someone else edited it.
+counts as fixed when a reply shows that the finding is wrong and you confirm that in the tree
+yourself, or when you confirm in the tree that its finding needs deliberate evasion and does
+not block (step 2), with or without a reply. A thread that someone other than the reviewer or a
+code owner resolved is still open, as is one that a code owner resolved on a pull request they
+opened, and so is a thread whose finding `threads.md` withholds because someone else edited it.
 
 **Who wrote what is verified for you.** The workflow, not you, decides who wrote each comment:
 it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`, and it leaves out a
