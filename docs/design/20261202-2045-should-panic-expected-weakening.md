@@ -6,8 +6,8 @@
 - Summary: A `should_panic` that a test keeps must keep its `expected` string, or change it only
   to a longer string that contains the old one. Removing `expected`, or changing it to anything
   else, is a weakened test and needs the `changes-tests` label from a code owner, and so is
-  removing a `should_panic` from a test whose body then names `catch_unwind` or `spawn`; when in
-  doubt, it counts.
+  removing a `should_panic` from a test whose body then names `catch_unwind` or an identifier
+  beginning with `spawn`; when in doubt, it counts.
 
 ## Context
 
@@ -66,23 +66,29 @@ asking for changes.
    `should_panic` that the check cannot pair with exactly one of the base's.
 5. **A panic caught in the body counts too.** Removing a `should_panic` from a test that the
    base and the head both have counts as weakened when the test's body in the head names the
-   identifier `catch_unwind` or `spawn`, raw or not, at any path and inside a macro invocation
-   too, read as tokens. Both are the ways a test catches a panic in its own body:
-   `assert!(std::panic::catch_unwind(|| update(0.0)).is_err())`, or a spawned thread whose
-   `join` returns the panic as an error (`std::thread::spawn`, `Builder::spawn`, or
-   `Scope::spawn` inside `std::thread::scope`), and either passes on any panic, as a bare
-   `should_panic` does. Naming `spawn` for another reason costs a label only on the PR that
-   also removes the test's `should_panic`.
+   identifier `catch_unwind`, or any identifier beginning with `spawn` (`spawn`,
+   `spawn_scoped`, `spawn_unchecked` and any other), raw or not, at any path and inside a macro
+   invocation too, read as tokens. These are the standard library's ways for a test to catch a
+   panic in its own body: `assert!(std::panic::catch_unwind(|| update(0.0)).is_err())`, or a
+   spawned thread whose `join` returns the panic as an error (`std::thread::spawn`,
+   `Builder::spawn`, `Builder::spawn_scoped`, or `Scope::spawn` inside `std::thread::scope`),
+   and each passes on any panic, as a bare `should_panic` does. Naming such an identifier for
+   another reason costs a label only on the PR that also removes the test's `should_panic`.
+   Any other way to catch a panic without naming these in the body, for example a helper
+   defined outside the test or a macro, is a known limit, left to review and the
+   `changes-tests` label (point 6).
 6. **The rest is a known limit, left to review.** The rule reads the attribute and, for point
-   5, the tokens of the test's own body. It does not see:
+   5, the tokens of the test's own body. These guardrails stop honest mistakes, not a route
+   chosen to evade them. The rule does not see:
    - a change to the code under test, or to the test's body, that makes a different panic carry
      a message containing the same `expected` string;
    - a non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere,
      such as a reworded macro that `#[should_panic = msg!()]` names;
-   - a body that catches the panic without naming `catch_unwind` or `spawn`: through a helper
-     outside the test, or through a function imported under another name. The name that does
-     the catching is then in another item or in a `use` line, not in the body's tokens, and
-     following calls and imports is more than a token check does.
+   - a body that catches the panic without naming `catch_unwind` or an identifier beginning
+     with `spawn`: through a helper defined outside the test, a macro defined outside it, or a
+     function imported under another name by a `use` item outside the test. The name that does
+     the catching is then in another item, not in the body's tokens, and following calls,
+     macros and imports is more than a token check does.
 
    Removing an assertion from the body is still seen by point 7's assertion count.
 
@@ -124,8 +130,9 @@ lint enforces these points.
   only where its configuration builds the test.
 - **Leave a panic caught in the body to review.** Rejected: swapping `should_panic` for a
   `catch_unwind` or a joined thread that accepts any panic is the same weakening as dropping
-  `expected`, and when the body names the function, it is cheap to read from the body's tokens.
-  Point 6 keeps only the forms whose name is outside the body.
+  `expected`, and when the body names `catch_unwind` or an identifier beginning with `spawn`,
+  it is cheap to read from the body's tokens. Point 6 keeps the forms that name neither in the
+  body, such as a helper or a macro defined outside the test.
 - **Every change to `expected` counts, narrowing included.** Simpler to state, but it charges a
   label for making a test stricter, which point 7 never asks for. Rejected.
 - **Compare the panic, not the string.** Run the test on the base and the head and check that
