@@ -129,9 +129,6 @@ pub struct Class {
     /// The head lines of every dispatch call, by file: the new rule's case shows that it runs,
     /// so a hunk of them needs no mutant of its own.
     pub dispatch: BTreeMap<String, Vec<(u32, u32)>>,
-    /// The base lines of every statement that a dispatch call replaced, a registration with
-    /// new lints appended, by file: the other side of such a hunk.
-    pub replaced: BTreeMap<String, Vec<(u32, u32)>>,
     /// The head lines of every new item that holds no code a mutant could change, by file: a
     /// lint or lint pass declared by macro, a file module's declaration, a struct, an enum or
     /// a union. The new code that uses them has the mutants, and the new cases show what they
@@ -1387,21 +1384,7 @@ impl Existing<'_> {
                 index += 1;
                 continue;
             }
-            let sides = dispatch::Sides { base: &self.base.text, head: &self.head.text };
-            let appended = base_statement.and_then(|old| {
-                dispatch::appended_lints(old, statement, sides, self.new).map(|names| (old, names))
-            });
-            let found = match appended {
-                Some((old, names)) => {
-                    index += 1;
-                    let span = old.span();
-                    let lines = (line_of(span.start().line), line_of(span.end().line));
-                    self.class.replaced.entry(path.clone()).or_default().push(lines);
-                    Some(names)
-                }
-                None => dispatch::names(statement, &self.code.path, self.new, &places),
-            };
-            let Some(names) = found else {
+            let Some(names) = dispatch::names(statement, &self.code.path, self.new, &places) else {
                 self.edit(&format!(
                     "`{name}` changed beyond a dispatch call of a new rule: a statement of the \
                      head's at line {} is new or changed",
@@ -2329,7 +2312,6 @@ mod tests {
             class_of("class-lint", &[(lib, Some(&base), Some(&head)), (extra, None, Some(module))]);
         assert_eq!(class.edits, Vec::<String>::new());
         assert_eq!(class.dispatch.get(lib).map(Vec::len), Some(2), "{:?}", class.dispatch);
-        assert_eq!(class.replaced.get(lib), None, "no statement of the base's is replaced");
         let twice = replaced(&head, pass, &format!("{pass}{pass}"));
         let doubled = class_of(
             "class-lint-twice",
@@ -2362,9 +2344,10 @@ mod tests {
 
     // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
     // a file module's declaration and a lint or pass declared by macro, are recorded with their
-    // lines, doc comments included; a function, a trait and an `impl` are not. A registration
-    // with a new lint appended is no edit and records the base's statement, though tidy's
-    // `lint-library-order` refuses a `register_lints` call that names two lints.
+    // lines, doc comments included; a function, a trait and an `impl` are not. A new lint
+    // appended to the base's `register_lints` statement is an edit like any other changed
+    // statement: tidy's `lint-library-order` refuses a call that names two lints, and a new
+    // lint adds its own statement (`a_new_lint_is_additive`).
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";
@@ -2375,15 +2358,13 @@ mod tests {
         assert_eq!(class.declarations.get(path), Some(&vec![(1, 2), (4, 6), (8, 10)]));
         let lib = "lints/src/lib.rs";
         let base = real(lib);
-        let lints = "register_lints(&[NAMI_RECURSION]);";
-        let registered = replaced(&base, lints, "register_lints(&[NAMI_RECURSION, NAMI_EXTRA]);");
-        let with_module = replaced(&registered, "mod recursion;", "mod extra;\nmod recursion;");
+        let with_module = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
         let declared = "dylint_linting::declare_lint! {\n    /// A new lint.\n    pub NAMI_EXTRA,\
                         \n    Deny,\n    \"a new lint\"\n}\n\n\
                         dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
         let head = format!("{with_module}\n{declared}");
         let module = class_of("class-module", &[(lib, Some(&base), Some(&head))]);
-        assert_eq!(module.edits, Vec::<String>::new(), "the appended registration is no edit");
+        assert_eq!(module.edits, Vec::<String>::new(), "new declarations are no edit");
         let line_in = |source: &str, wanted: &str| {
             let lines: Vec<&str> = source.lines().collect();
             let index = lines.iter().rposition(|line| line.contains(wanted)).unwrap();
@@ -2393,8 +2374,11 @@ mod tests {
         let pass = line_in(&head, "declare_lint_pass!(NamiExtra");
         let expected = vec![(named, named), (lint, lint + 5), (pass, pass)];
         assert_eq!(module.declarations.get(lib), Some(&expected), "{:?}", module.edits);
-        let registration = line_in(&base, lints);
-        assert_eq!(module.replaced.get(lib), Some(&vec![(registration, registration)]));
+        let lints = "register_lints(&[NAMI_RECURSION]);";
+        let appended = replaced(&head, lints, "register_lints(&[NAMI_RECURSION, NAMI_EXTRA]);");
+        let shared = class_of("class-appended", &[(lib, Some(&base), Some(&appended))]);
+        assert_edit(&shared, "`register_lints` changed beyond a dispatch call of a new rule");
+        assert_eq!(shared.declarations.get(lib), Some(&expected), "the declarations stay");
     }
 
     // Goal: round 9 of #57's review: a new lint is additive only at `Deny` or `Forbid`, the
