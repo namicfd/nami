@@ -47,8 +47,8 @@ pub struct EarlierReview {
 ///
 /// When a field has another type than GitHub sends.
 pub fn review_from_json(value: &Value) -> Result<EarlierReview, String> {
-    let user = value.get("user").filter(|user| **user != Value::Null);
-    let (author, author_is_app) = match user {
+    let account = value.get("user").filter(|user| **user != Value::Null);
+    let (author, author_is_app) = match account {
         Some(user) => (string_at(user, &["login"])?, string_at(user, &["type"])? == "Bot"),
         None => (String::new(), false),
     };
@@ -177,14 +177,14 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
     }
     let main_merged = !ancestor(root, base, since)?;
     let from = if main_merged {
-        let (clean, tree) = run(root, &["merge-tree", "--write-tree", base, since])?;
+        let (clean, printed) = run(root, &["merge-tree", "--write-tree", base, since])?;
         if !clean {
             return Ok(Scope::Full(format!(
                 "`main` was merged in since `{since}`, and merging it into that head conflicts, \
                  so `main`'s changes cannot be told from the author's"
             )));
         }
-        let tree = tree.lines().next().unwrap_or_default().trim().to_owned();
+        let tree = printed.lines().next().unwrap_or_default().trim().to_owned();
         if !super::is_sha(&tree) {
             return Err(format!("git merge-tree printed no tree for {base} and {since}"));
         }

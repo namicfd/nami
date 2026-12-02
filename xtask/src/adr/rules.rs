@@ -43,7 +43,7 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
         let id = AdrId::of_file_name(&name);
         let problem = match id {
             None => "it is not `YYYYMMDD-HHMM-<slug>.md`, named after a UTC minute",
-            Some(id) if !id.is_assignable() => {
+            Some(parsed) if !parsed.is_assignable() => {
                 "its number is no ADR's: numbers ended at 0043, and new ADRs are named after \
                  the UTC minute they are written in"
             }

@@ -46,8 +46,8 @@ pub struct Listed {
 /// Names the field that is missing or has the wrong type.
 pub fn listed_from_json(workspace: &str, value: &Value) -> Result<Vec<Listed>, String> {
     assert!(WORKSPACES.contains(&workspace), "tests are listed in a known workspace: {workspace}");
-    let suites = value.get("rust-suites").and_then(Value::as_object);
-    let suites = suites.ok_or("nextest sent no `rust-suites` object")?;
+    let sent = value.get("rust-suites").and_then(Value::as_object);
+    let suites = sent.ok_or("nextest sent no `rust-suites` object")?;
     let mut listed = Vec::new();
     for (binary_id, suite) in suites {
         let field = |key: &str| {
@@ -60,12 +60,11 @@ pub fn listed_from_json(workspace: &str, value: &Value) -> Result<Vec<Listed>, S
             "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro" | "bin" => package,
             _ => format!("{package}::{}", field("binary-name")?),
         };
-        let cases = suite.get("testcases").and_then(Value::as_object);
-        let cases = cases.ok_or_else(|| format!("nextest sent no tests for `{binary_id}`"))?;
+        let testcases = suite.get("testcases").and_then(Value::as_object);
+        let cases = testcases.ok_or_else(|| format!("nextest sent no tests for `{binary_id}`"))?;
         for (test, case) in cases {
-            let ignored = case.get("ignored").and_then(Value::as_bool);
-            let ignored =
-                ignored.ok_or_else(|| format!("nextest sent no `ignored` for `{test}`"))?;
+            let flag = case.get("ignored").and_then(Value::as_bool);
+            let ignored = flag.ok_or_else(|| format!("nextest sent no `ignored` for `{test}`"))?;
             if !ignored {
                 listed.push(Listed {
                     workspace: workspace.to_owned(),

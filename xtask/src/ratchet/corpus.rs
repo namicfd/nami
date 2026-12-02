@@ -26,7 +26,7 @@ use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
 
 /// Where the tidy fixtures live, relative to the root.
-pub const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
+pub(crate) const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
 
 /// The name endings of a firing and a passing fixture.
 const FIRES_SUFFIX: &str = ".fires.fixture";
@@ -43,7 +43,7 @@ const QUOTED_LINES: usize = 8;
 
 /// One fixture of the base.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fixture {
+pub(crate) struct Fixture {
     /// The rule it belongs to.
     pub id: String,
     /// True for `<id>.fires.fixture`, false for `<id>.passes.fixture`.
@@ -58,7 +58,7 @@ pub struct Fixture {
 
 /// One violation that a tidy run printed, as `path:line: error[rule]: message`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Report {
+pub(crate) struct Report {
     /// The path, relative to the tree's root.
     pub path: String,
     /// The line, or 0 for the whole file.
@@ -73,13 +73,13 @@ pub struct Report {
 ///
 /// Returns what is wrong if the directory or a fixture cannot be read, or if a fixture's first
 /// line does not name a plain relative path.
-pub fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
+pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     let directory = base.join(FIXTURE_DIRECTORY);
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the base's {FIXTURE_DIRECTORY}: {error}"))?;
     let mut names: Vec<String> = Vec::new();
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
+    for listed in entries {
+        let entry = listed.map_err(|error| format!("cannot read {FIXTURE_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
     }
     names.sort();
@@ -107,7 +107,7 @@ pub fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
 
 /// Reads the violations a tidy run printed. Lines in another form are skipped.
 #[must_use]
-pub fn parse_reports(text: &str) -> Vec<Report> {
+pub(crate) fn parse_reports(text: &str) -> Vec<Report> {
     let mut reports = Vec::new();
     for line in text.lines() {
         let Some((location, rest)) = line.split_once(": error[") else {
@@ -116,10 +116,10 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
         let Some((rule, _message)) = rest.split_once("]: ") else {
             continue;
         };
-        let Some((path, number)) = location.rsplit_once(':') else {
+        let Some((path, digits)) = location.rsplit_once(':') else {
             continue;
         };
-        if let Ok(number) = number.parse::<u32>() {
+        if let Ok(number) = digits.parse::<u32>() {
             reports.push(Report { path: path.to_owned(), line: number, rule: rule.to_owned() });
         }
     }
@@ -129,7 +129,7 @@ pub fn parse_reports(text: &str) -> Vec<Report> {
 /// One case to plant: a base fixture, the path it goes to, and its text there, whose
 /// `// path:` header is disguised.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Planting {
+pub(crate) struct Planting {
     /// The fixture's index in [`fixtures`].
     pub fixture: usize,
     /// Where it goes, relative to the tree.
@@ -145,7 +145,7 @@ pub struct Planting {
 /// # Errors
 ///
 /// Returns what failed if a base fixture is broken.
-pub fn plan(
+pub(crate) fn plan(
     base: &Path,
     fixtures: &[Fixture],
     tree: &Path,
@@ -203,24 +203,24 @@ fn files_of(root: &Path) -> Result<Vec<String>, String> {
 /// copy of the head tree as [`plan`] says, and runs the head's `tidy --file` on it, and for a
 /// firing fixture `tidy --root` on the whole tree, into `observed`. Runs head code; judges
 /// nothing. What fails is recorded as the phase's failure, and the runs gathered are kept.
-pub fn observe(
+pub(crate) fn observe(
     base: &Path,
     copied: Result<&Scratch, String>,
     built: Result<&Path, String>,
     tools: &Tools<'_>,
     observed: &mut Observations,
 ) {
-    let ready = copied.and_then(|copy| built.map(|xtask| (copy, xtask)));
-    let (scratch, head_xtask) = match super::observing(tools, Step::TidyCorpus, ready) {
+    let inputs = copied.and_then(|copy| built.map(|xtask| (copy, xtask)));
+    let (scratch, head_xtask) = match super::observing(tools, Step::TidyCorpus, inputs) {
         Ok(ready) => ready,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    let drawn = fixtures(base).and_then(|fixtures| {
+    let drawing = fixtures(base).and_then(|fixtures| {
         let files = files_of(scratch.root())?;
         let plantings = plan(base, &fixtures, scratch.root(), &files, &mut rng(observed.seed))?;
         Ok((fixtures, plantings))
     });
-    let (fixtures, plantings) = match drawn {
+    let (fixtures, plantings) = match drawing {
         Ok(drawn) => drawn,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
@@ -264,7 +264,7 @@ fn run_tidy(
         subject: fixture.file.clone(),
         placement: placement.to_string_lossy().into_owned(),
         mode: mode.to_owned(),
-        exit: output.as_ref().ok().and_then(|output| output.status.code()),
+        exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |o| lossy(&o.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |o| lossy(&o.stderr)),
         files: std::collections::BTreeMap::new(),
@@ -298,7 +298,7 @@ fn base_reports(
 /// draws from a stream of its own ([`super::lint::rng`]), so that each is drawn whatever the
 /// other could not be.
 #[must_use]
-pub fn rng(seed: u64) -> Rng {
+pub(crate) fn rng(seed: u64) -> Rng {
     Rng::new(seed)
 }
 
@@ -308,7 +308,7 @@ pub fn rng(seed: u64) -> Rng {
 /// planting without its run, a run that cannot be read, or runs that the seed does not draw
 /// each fail the step, and none of them drops a finding of another planting (review of #57,
 /// round 11). Without `observations` of these trees, it finds nothing.
-pub fn judge(
+pub(crate) fn judge(
     base: &Path,
     head: &Path,
     observations: Option<&Observations>,
@@ -316,10 +316,10 @@ pub fn judge(
     verdict: &mut Verdict,
 ) {
     verdict.enter(Step::TidyCorpus);
-    let Some(observations) = observations else {
+    let Some(observed) = observations else {
         return verdict.skip(Step::TidyCorpus, NO_OBSERVATIONS);
     };
-    for reason in observations.failures_of(Step::TidyCorpus) {
+    for reason in observed.failures_of(Step::TidyCorpus) {
         verdict.fail(Step::TidyCorpus, format!("observing failed: {reason}"));
     }
     let fixtures = match verdict.inject(Step::TidyCorpus, tools, fixtures(base)) {
@@ -333,7 +333,7 @@ pub fn judge(
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
     };
     let drawn = files_of(head)
-        .and_then(|files| plan(base, &fixtures, head, &files, &mut rng(observations.seed)));
+        .and_then(|files| plan(base, &fixtures, head, &files, &mut rng(observed.seed)));
     let plantings = match drawn {
         Ok(plantings) => plantings,
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
@@ -347,8 +347,7 @@ pub fn judge(
         let at = planting.placement.to_string_lossy().into_owned();
         let modes: &[&str] = if fixture.fires { &["file", "tree"] } else { &["file"] };
         for mode in modes {
-            let Some(run) =
-                observations.runs_of(&fixture.file, mode).find(|run| run.placement == at)
+            let Some(run) = observed.runs_of(&fixture.file, mode).find(|run| run.placement == at)
             else {
                 let reason = format!(
                     "no `tidy` {mode} run of {} at {at}, which the seed draws",
@@ -365,7 +364,7 @@ pub fn judge(
             }
         }
     }
-    let recorded = observations.runs.iter().filter(|run| run.mode == "file" || run.mode == "tree");
+    let recorded = observed.runs.iter().filter(|run| run.mode == "file" || run.mode == "tree");
     let present = recorded.count();
     if present != found_runs {
         let reason = format!(
@@ -429,10 +428,10 @@ fn reports_of(run: &Run) -> Result<Vec<Report>, String> {
 
 /// The pairs of `reports` at `path`.
 fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
-    let path = path.to_string_lossy();
+    let wanted = path.to_string_lossy();
     reports
         .iter()
-        .filter(|report| report.path == path)
+        .filter(|report| report.path == wanted)
         .map(|report| (report.rule.clone(), report.line))
         .collect()
 }

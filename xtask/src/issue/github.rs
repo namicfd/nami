@@ -181,7 +181,7 @@ pub trait GitHub {
 pub fn head_is_here_from_json(pull: &Value) -> Result<bool, String> {
     let base = string_at(pull, &["base", "repo", "full_name"])?;
     let head = string_at(pull, &["head", "repo", "full_name"]).ok();
-    Ok(head.is_some_and(|head| head == base))
+    Ok(head.is_some_and(|name| name == base))
 }
 
 /// Reads an issue or pull request in the shape of GitHub's issues API.
@@ -197,9 +197,10 @@ pub fn issue_from_json(value: &Value) -> Result<Issue, String> {
         "closed" => false,
         other => return Err(format!("issue #{number} has the unknown state `{other}`")),
     };
-    let labels = value.get("labels").and_then(Value::as_array);
-    let labels = labels.ok_or_else(|| format!("issue #{number} has no `labels` array"))?;
-    let labels: Option<Vec<String>> = labels
+    let label_array = value.get("labels").and_then(Value::as_array);
+    let label_values =
+        label_array.ok_or_else(|| format!("issue #{number} has no `labels` array"))?;
+    let labels: Option<Vec<String>> = label_values
         .iter()
         .map(|label| label.get("name").and_then(Value::as_str).map(str::to_owned))
         .collect();
@@ -279,9 +280,9 @@ pub fn parse_lines(text: &str) -> Result<Vec<Value>, String> {
             })
         })
         .collect();
-    let values = values?;
-    assert_eq!(values.len(), lines.len(), "one value per line");
-    Ok(values)
+    let parsed = values?;
+    assert_eq!(parsed.len(), lines.len(), "one value per line");
+    Ok(parsed)
 }
 
 /// The text at `path` below `value`: `["user", "login"]` is `value.user.login`.
@@ -337,11 +338,11 @@ pub fn repository_of(root: &Path, remote: &str) -> Option<String> {
 /// `git@github.com:owner/name(.git)` or `ssh://git@github.com/owner/name(.git)`.
 #[must_use]
 pub fn repository_of_url(url: &str) -> Option<String> {
-    let path = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
+    let after_host = ["https://github.com/", "git@github.com:", "ssh://git@github.com/"]
         .iter()
         .find_map(|prefix| url.strip_prefix(prefix))?;
-    let path = path.trim_end_matches('/');
-    let path = path.strip_suffix(".git").unwrap_or(path);
+    let unslashed = after_host.trim_end_matches('/');
+    let path = unslashed.strip_suffix(".git").unwrap_or(unslashed);
     let is_part = |part: &str| {
         !part.is_empty()
             && part.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
@@ -396,8 +397,8 @@ impl Gh {
         let mut command = Command::new("gh");
         let _ = command.arg("api").args(arguments).current_dir(&self.root);
         if let Some(variable) = self.token_variable {
-            let token = lookup(variable).filter(|token| !token.trim().is_empty());
-            let token = token.ok_or_else(|| format!("`{variable}` holds no token for gh"))?;
+            let found = lookup(variable).filter(|token| !token.trim().is_empty());
+            let token = found.ok_or_else(|| format!("`{variable}` holds no token for gh"))?;
             let _ = command.env("GH_TOKEN", token).env_remove(variable);
         }
         if let Some(variable) = self.hidden {
@@ -467,12 +468,12 @@ impl GitHub for Gh {
     }
 
     fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
-        let labels: Vec<String> = labels.iter().map(|label| json::quote(label)).collect();
+        let quoted: Vec<String> = labels.iter().map(|label| json::quote(label)).collect();
         let request = format!(
             "{{\"title\": {}, \"body\": {}, \"labels\": [{}]}}",
             json::quote(title),
             json::quote(body),
-            labels.join(", ")
+            quoted.join(", ")
         );
         let arguments = ["--method", "POST", "repos/{owner}/{repo}/issues", "--input", "-"];
         Ok(issue_from_json(&self.one(&arguments, Some(&request))?)?.number)
@@ -515,10 +516,19 @@ impl Gh {
         let query = "query($owner: String!, $name: String!, $number: Int!) { \
                      repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
                      mergeQueueEntry { state } } } }";
-        let number = format!("number={number}");
-        let query = format!("query={query}");
-        let arguments =
-            ["graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}", "-F", &number];
+        let number_field = format!("number={number}");
+        let query_field = format!("query={query}");
+        let arguments = [
+            "graphql",
+            "-f",
+            &query_field,
+            "-F",
+            "owner={owner}",
+            "-F",
+            "name={repo}",
+            "-F",
+            &number_field,
+        ];
         self.one(&arguments, None)
     }
 }
@@ -533,7 +543,7 @@ pub fn is_queued_from_json(graphql: &Value) -> Result<bool, String> {
     let path = ["data", "repository", "pullRequest"];
     let pull = path.iter().try_fold(graphql, |inner, key| inner.get(key));
     let entry = pull
-        .and_then(|pull| pull.get("mergeQueueEntry"))
+        .and_then(|request| request.get("mergeQueueEntry"))
         .ok_or_else(|| format!("GitHub sent no `{}.mergeQueueEntry`", path.join(".")))?;
     Ok(*entry != Value::Null)
 }
@@ -586,8 +596,9 @@ mod tests {
             body: "Text.".to_owned(),
         };
         assert_eq!(issue, expected);
-        let pull = ISSUE.replace("\"body\": \"Text.\"", "\"body\": null, \"pull_request\": {}");
-        let pull = issue_from_json(&parse(&pull).unwrap()).expect("a pull request");
+        let pull_text =
+            ISSUE.replace("\"body\": \"Text.\"", "\"body\": null, \"pull_request\": {}");
+        let pull = issue_from_json(&parse(&pull_text).unwrap()).expect("a pull request");
         assert!(pull.is_pull_request && pull.body.is_empty(), "{pull:?}");
         let not_pull = ISSUE.replace("\"state\"", "\"pull_request\": null, \"state\"");
         assert!(!issue_from_json(&parse(&not_pull).unwrap()).unwrap().is_pull_request);

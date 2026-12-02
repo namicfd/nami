@@ -48,8 +48,8 @@ impl Rng {
     /// Panics if `count` is zero.
     pub fn below(&mut self, count: usize) -> usize {
         assert!(count > 0, "a choice needs at least one option");
-        let count = u64::try_from(count).expect("counts fit in 64 bits");
-        usize::try_from(self.next_u64() % count).expect("the result is below a usize")
+        let wide_count = u64::try_from(count).expect("counts fit in 64 bits");
+        usize::try_from(self.next_u64() % wide_count).expect("the result is below a usize")
     }
 
     /// One of `items`, at random.

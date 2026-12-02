@@ -231,8 +231,8 @@ fn finding_from(value: &Value) -> Result<Finding, String> {
     if !is_repository_path(path) {
         return Err("has a finding whose path is not a file in the repository".to_owned());
     }
-    let line = count(value.get("line")).filter(|line| *line > 0);
-    let line = line.ok_or("has a finding without a line from 1 on")?;
+    let positive = count(value.get("line")).filter(|line| *line > 0);
+    let line = positive.ok_or("has a finding without a line from 1 on")?;
     let body = text_at(value, "body", TEXT_CHARS_MAX)?;
     if body.trim().is_empty() {
         return Err("has a finding with no text".to_owned());
@@ -330,12 +330,12 @@ mod tests {
     // Goal: a blocking finding is read with its place and reviewer, and its mentions broken.
     #[test]
     fn a_blocking_finding_is_read() {
-        let answer = CLEAN.replace(
+        let blocking = CLEAN.replace(
             r#""blocking": []"#,
             r#""blocking": [{"reviewer": "numerics-verifier", "path": "crates/kernels/src/a.rs",
                 "line": 42, "body": "**Blocking**: ask @someone"}]"#,
         );
-        let answer = answer.replace(
+        let answer = blocking.replace(
             r#"["tigerstyle-reviewer"]"#,
             r#"["numerics-verifier",
             "tigerstyle-reviewer"]"#,

@@ -6,8 +6,8 @@ use std::process::Command;
 use xtask::task::claims::{self, ClaimError};
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git").args(arguments).current_dir(directory).output();
-    let output = output.expect("git runs");
+    let ran = Command::new("git").args(arguments).current_dir(directory).output();
+    let output = ran.expect("git runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {arguments:?} failed: {stderr}");
     String::from_utf8(output.stdout).expect("git prints UTF-8").trim().to_owned()

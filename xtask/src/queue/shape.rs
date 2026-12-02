@@ -40,8 +40,8 @@ pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: 
     let Some((pull, run)) = entry_of_title(title) else {
         return false;
     };
-    let body = body.replace("\r\n", "\n");
-    let Some(failure) = failure_of_body(pull, run, &body, vocabulary) else {
+    let unix_body = body.replace("\r\n", "\n");
+    let Some(failure) = failure_of_body(pull, run, &unix_body, vocabulary) else {
         return false;
     };
     if !failure.repository.eq_ignore_ascii_case(repository) {
@@ -50,11 +50,11 @@ pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: 
     let ascii_end = |text: &str| text.trim_end_matches(|c: char| c.is_ascii_whitespace()).len();
     // Only the proposed fix depends on the PR's author, and only on whether it is the bot.
     [BOT_LOGIN, ""].iter().any(|author| {
-        let failure = Failure { author: (*author).to_owned(), ..failure.clone() };
-        let rendered = Draft::parse(&finding(&failure, vocabulary));
+        let authored = Failure { author: (*author).to_owned(), ..failure.clone() };
+        let rendered = Draft::parse(&finding(&authored, vocabulary));
         rendered.is_ok_and(|draft| {
-            let (draft, body) = (draft.body.as_str(), body.as_str());
-            draft.get(..ascii_end(draft)) == body.get(..ascii_end(body))
+            let (drafted, filed) = (draft.body.as_str(), unix_body.as_str());
+            drafted.get(..ascii_end(drafted)) == filed.get(..ascii_end(filed))
         })
     })
 }
@@ -70,8 +70,8 @@ pub fn other_failures_named(body: &str) -> BTreeSet<u32> {
 /// The failure whose finding `body` would be, read from the body; `None` if a part of it is
 /// not in the form that [`finding`] writes. The author is left empty.
 fn failure_of_body(pull: u32, run: u64, body: &str, vocabulary: &Vocabulary) -> Option<Failure> {
-    let (repository, _) = body.strip_prefix(FOUND_IN)?.split_once("/actions/runs/")?;
-    let repository = repository_from_text(repository).ok().filter(|name| name == repository)?;
+    let (written, _) = body.strip_prefix(FOUND_IN)?.split_once("/actions/runs/")?;
+    let repository = repository_from_text(written).ok().filter(|name| name == written)?;
     let jobs = body
         .lines()
         .filter(|line| line.starts_with("- ") && line.contains(" ([log](https://github.com/"))
@@ -102,20 +102,20 @@ fn numbers_between(body: &str, (start, end): (&str, &str)) -> Option<BTreeSet<u3
 /// form that the finding writes, or reports a code outside `vocabulary`. A name that the line
 /// does not quote is left empty, which the finding writes as "Another job" or "another step".
 fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
-    let rest = line.strip_prefix("- ")?;
-    let (name, rest) = match rest.strip_prefix("Job `") {
+    let item = line.strip_prefix("- ")?;
+    let (name, after_name) = match item.strip_prefix("Job `") {
         Some(quoted) => quoted.split_once("` failed")?,
-        None => ("", rest.strip_prefix("Another job failed")?),
+        None => ("", item.strip_prefix("Another job failed")?),
     };
-    let (at, rest) = rest.split_once(" ([log](")?;
+    let (at, rest) = after_name.split_once(" ([log](")?;
     let failed_steps = match at.strip_prefix(" at ") {
         Some(list) => steps_of_list(list)?,
         None if at.is_empty() => Vec::new(),
         None => return None,
     };
-    let (url, codes) = rest.split_once(")). ")?;
+    let (url, codes_text) = rest.split_once(")). ")?;
     let id = url.rsplit_once("/job/")?.1.parse::<u64>().ok()?;
-    let codes = match codes {
+    let codes = match codes_text {
         "Its log could not be read." => None,
         "Read the log for the error." => Some(Codes::default()),
         reported => Some(codes_of_text(reported, vocabulary)?),

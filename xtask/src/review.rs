@@ -131,24 +131,24 @@ pub fn execute(
             Ok(select(forge, &trust, parse_pull(number)?, &sha(head)?)?.output())
         }
         ["scope", "--pr", number, "--head", head, "--base", base, "--out", out] => {
-            let reviewer = reviewer_login(reviewer)?;
+            let login = reviewer_login(reviewer)?;
             let commits = (sha(head)?, sha(base)?);
-            scope_command(root, forge, reviewer, parse_pull(number)?, &commits, Path::new(out))
+            scope_command(root, forge, login, parse_pull(number)?, &commits, Path::new(out))
         }
         ["context", "--pr", number, "--tree", tree, "--out", out] => {
-            let reviewer = reviewer_login(reviewer)?;
-            context(root, forge, reviewer, parse_pull(number)?, Path::new(tree), Path::new(out))
+            let login = reviewer_login(reviewer)?;
+            context(root, forge, login, parse_pull(number)?, Path::new(tree), Path::new(out))
         }
-        ["post", "--pr", number, "--head", head, "--result", file, since @ ..] => {
-            let since = match since {
+        ["post", "--pr", number_text, "--head", head_text, "--result", file, rest @ ..] => {
+            let since = match rest {
                 [] => None,
-                ["--since", since] => Some(sha(since)?),
+                ["--since", since_text] => Some(sha(since_text)?),
                 _ => return Err(USAGE.to_owned()),
             };
             let text = std::fs::read_to_string(file)
                 .map_err(|error| format!("cannot read the review's result {file}: {error}"))?;
-            let reviewer = reviewer_login(reviewer)?;
-            let (number, head) = (parse_pull(number)?, sha(head)?);
+            let login = reviewer_login(reviewer)?;
+            let (number, head) = (parse_pull(number_text)?, sha(head_text)?);
             // The post job judges the PR itself: it never takes another job's word for it.
             let trust = trust(root)?;
             let selection = select(forge, &trust, number, &head)?;
@@ -160,7 +160,7 @@ pub fn execute(
             }
             let answer = findings::read_result(&text);
             let commits = (head.as_str(), since.as_deref());
-            post(forge, poster, (reviewer, &trust), number, commits, &answer)
+            post(forge, poster, (login, &trust), number, commits, &answer)
         }
         _ => Err(USAGE.to_owned()),
     }
@@ -307,8 +307,8 @@ fn context(
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
     let trust = trust(root)?;
-    let threads = owner_edits(forge.open_threads(number, reviewer)?, &trust);
-    let threads = unsettled(threads, &trust, &pull.author);
+    let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, &trust);
+    let threads = unsettled(owner_edited, &trust, &pull.author);
     let lead = read(&root.join(LEAD_PROMPT))?;
     let prompt = lead
         .replace("{tree}", &tree.display().to_string())
@@ -427,9 +427,9 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
 /// rewrite another's comment without changing its author, so a code owner's comment edited
 /// by anyone else is not theirs.
 fn still_authors(author: &str, editor: Option<&str>, trust: &Trust) -> bool {
-    let Some(editor) = editor else { return true };
-    let kept = editor == author || trust.is_owner(editor);
-    assert!(!editor.is_empty(), "GitHub names whoever edited a comment");
+    let Some(login) = editor else { return true };
+    let kept = login == author || trust.is_owner(login);
+    assert!(!login.is_empty(), "GitHub names whoever edited a comment");
     kept
 }
 
@@ -463,9 +463,9 @@ const OWNER_COMMENT_MAX: usize = 4_000;
 fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
     let mut owned: Vec<&PullComment> =
         comments.iter().filter(|comment| trust.is_owner(&comment.author)).collect();
-    let edited = owned.len();
+    let by_owners = owned.len();
     owned.retain(|comment| still_authors(&comment.author, comment.editor.as_deref(), trust));
-    let edited = edited - owned.len();
+    let edited = by_owners - owned.len();
     owned.sort_by(|left, right| left.created_at.cmp(&right.created_at));
     let edited_note = if edited > 0 {
         format!(
@@ -648,8 +648,8 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
-    let threads = owner_edits(forge.open_threads(number, reviewer)?, trust);
-    let threads = unsettled(threads, trust, &pull.author);
+    let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, trust);
+    let threads = unsettled(owner_edited, trust, &pull.author);
     let files = forge.files(number)?;
     let commentable: Vec<Commentable> = files
         .iter()
@@ -663,9 +663,9 @@ fn post(
     // A delta stands on the verdict on `since`: the post job checks that there is one, and
     // takes no other job's word for it (ADR-20261202-0631).
     let unfounded = match since {
-        Some(since) => {
+        Some(base) => {
             let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
-            !heads.iter().any(|reviewed| reviewed == since)
+            !heads.iter().any(|reviewed| reviewed == base)
         }
         None => false,
     };
@@ -731,7 +731,7 @@ fn unsettled(threads: Vec<OpenThread>, trust: &Trust, author: &str) -> Vec<OpenT
 /// settles the pull request (ADR-20261129-1954).
 fn owner_edits(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
     let count = threads.len();
-    let threads: Vec<OpenThread> = threads
+    let marked: Vec<OpenThread> = threads
         .into_iter()
         .map(|thread| {
             let by_owner =
@@ -739,8 +739,8 @@ fn owner_edits(threads: Vec<OpenThread>, trust: &Trust) -> Vec<OpenThread> {
             OpenThread { body_edited_by_other: thread.body_edited_by_other && !by_owner, ..thread }
         })
         .collect();
-    assert_eq!(threads.len(), count, "no thread is dropped");
-    threads
+    assert_eq!(marked.len(), count, "no thread is dropped");
+    marked
 }
 
 /// The reviewer's threads that someone else resolved: the reviewer opens them again, because
@@ -861,9 +861,9 @@ fn review_body(
     };
     let scope = since.map_or_else(
         || "the whole pull request".to_owned(),
-        |since| {
+        |base| {
             format!(
-                "the change since `{since}`, the last head with a verdict; the reviews of the \
+                "the change since `{base}`, the last head with a verdict; the reviews of the \
                  earlier heads covered the rest, and their findings are threads until fixed \
                  (ADR-20261202-0631)"
             )
