@@ -1086,7 +1086,7 @@ mod tests {
         {
             assert!(!closes(text, "task/issue-12"), "`{text}` does not close #12");
         }
-        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012"] {
+        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012", "req/a"] {
             assert!(closes("", branch), "`{branch}` is not a claimed issue's branch");
         }
         let body = body_with_follow_ups("None");
