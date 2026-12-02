@@ -58,9 +58,12 @@ cannot pass, and only the repair route below leads out.
      `--no-review`. The pull request description gives the command and that summary. A repair
      that edits rule code is also mutation-tested in that exact form, as ADR-0022 point 3 asks
      of any rule text: CI's mutation run on the pull request's head (`mutants`, which diffs the
-     head against `main`) misses no mutant, and the code owner who records the decision reads
-     it. The local run cannot stand in for it: its diff holds only the probe case, not the
-     repair, so no mutant of the repair is drawn. #186's CI mutation run missed none.
+     head against `main`) has no missed, timed-out or otherwise unjudged mutant; a run that is
+     missing, failed to start or drew no mutant of the repair does not count. That run is
+     advisory (ADR-0009) and fails no check, so the code owner who records the decision reads
+     its missed and timed-out lists before approving. The local run cannot stand in for it: its
+     diff holds only the probe case, not the repair, so no mutant of the repair is drawn.
+     #186's CI mutation run passed, with none missed or timed out.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
@@ -76,11 +79,13 @@ cannot pass, and only the repair route below leads out.
    the base's cases is. It must reproduce the head's `.stderr` files as the base's run must
    reproduce the base's: each located error there is a diagnostic of the run, and each
    diagnostic of a declared lint is located there. Each place where it does not is a finding on
-   the pull request; warnings, notes and diagnostics without a lint code are left to the UI
-   test, and a head without UI cases gets no verdict. A pull request below `lints/` can no
-   longer bring a case that the ratchet's package run of the cases, the base's check for the
-   next pull request, does not reproduce. The head's cases are not also planted in a crate, as
-   the base's are for the end-to-end check.
+   the pull request. A declared lint's diagnostics are judged at every level; notes and
+   diagnostics without a lint code are left to the UI test, and a head without UI cases gets no
+   verdict. A pull request below `lints/` can no longer bring a top-level case of `lints/ui`
+   that the ratchet's package run of the cases, the base's check for the next pull request,
+   does not reproduce. The head's cases are not also planted in a crate, as the base's are for
+   the end-to-end check, and entries of `lints/ui` other than top-level `.rs` files are judged
+   by neither check (#208).
 
 ## Enforcement
 
