@@ -631,8 +631,10 @@ compared by the value of its `expected` string, read through escapes and raw str
 `#[should_panic = "..."]` the same as `#[should_panic(expected = "...")]`. The head's string
 must equal the base's or contain it; otherwise the test is weakened and needs the label. An
 `expected` the check cannot read as a string literal counts as weakened unless its tokens are
-unchanged, and so does a `should_panic` it cannot pair with exactly one of the base's. The task
-may add cases; dropping one or making one count less needs a policy ADR.
+unchanged, and so does a `should_panic` it cannot pair with exactly one of the base's. A
+non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere is a
+known limit (ADR-20261202-2045, point 5). The task may add cases; dropping one or making one
+count less needs a policy ADR.
 
 One acceptance test pins it. Each failing case fails without the label and passes with a code
 owner's, and each passing case passes without it:
@@ -643,11 +645,12 @@ owner's, and each passing case passes without it:
   `#[should_panic(expected = "time step must be finite")]`, for `#[should_panic = "x"]`
   becoming `#[should_panic]`, for
   `#[cfg_attr(feature = "slow", should_panic(expected = "x"))]` losing its `expected` under the
-  same predicate, and for an `expected` written as a macro invocation whose tokens changed;
-  passes for an unchanged attribute, for an `expected` added to a bare `should_panic`, for
-  `"must be positive"` becoming `"time step must be positive"`, for
-  `#[should_panic(expected = "x")]` becoming `#[should_panic = "x"]`, for `"x"` becoming `r"x"`
-  or `"\x78"`, and for a removed `should_panic`.
+  same predicate, for an `expected` written as a macro invocation whose tokens changed, and for
+  a test whose head has two `should_panic` under one predicate; passes for an unchanged
+  attribute, for an unchanged `expected` written as a macro invocation, for an `expected` added
+  to a bare `should_panic`, for `"must be positive"` becoming `"time step must be positive"`,
+  for `#[should_panic(expected = "x")]` becoming `#[should_panic = "x"]`, for `"x"` becoming
+  `r"x"` or `"\x78"`, and for a removed `should_panic`.
 
 #### Way-out messages
 

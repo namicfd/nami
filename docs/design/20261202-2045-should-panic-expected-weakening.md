@@ -64,15 +64,18 @@ asking for changes.
    `should_panic` that the check cannot pair with exactly one of the base's.
 5. **What the attribute cannot show is a known limit.** The rule compares the attribute only. A
    change to the code under test, or to the test's body, that makes a different panic carry a
-   message containing the same `expected` string is not seen by it. Removing an assertion from
-   the body is still seen by point 7's assertion count; the rest is left to review.
+   message containing the same `expected` string is not seen by it, and neither is a
+   non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere, such
+   as a reworded macro that `#[should_panic = msg!()]` names. Removing an assertion from the
+   body is still seen by point 7's assertion count; the rest is left to review.
 
 ## Enforcement
 
 - Points 1 to 4: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`,
   with the acceptance test `weakened_should_panic_expected_needs_the_label`. It fails without
-  the label and passes with a code owner's for each weakening of point 1, and passes without the
-  label for each case of points 2 and 3. The cases are listed in the `test-integrity` section of
+  the label and passes with a code owner's for each weakening of point 1 and each doubtful case
+  of point 4, and passes without the label for each case of points 2 and 3 and for an unchanged
+  non-literal `expected`. The cases are listed in the `test-integrity` section of
   `docs/exec-plans/active/strict-rust/plan.md`.
 - Clippy's `should_panic_without_expect` (`pedantic`, denied by `just check`) also rejects a
   bare `#[should_panic]` in the configuration it builds. It is a second net, not the mechanism:
