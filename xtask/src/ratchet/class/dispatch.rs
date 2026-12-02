@@ -53,9 +53,9 @@ const FIELDS_MAX: u32 = 64;
 /// The texts of a file's two sides, which the spans point into.
 #[derive(Clone, Copy, Debug)]
 pub struct Sides<'a> {
-    /// The base's text.
+    /// The file's text on the base side, into which the base syntax's spans point.
     pub base: &'a str,
-    /// The head's text.
+    /// The file's text on the head side, into which the head syntax's spans point.
     pub head: &'a str,
 }
 
@@ -115,9 +115,10 @@ pub fn names(
     None
 }
 
-/// The new lints that `after` appends to the base's registration `before`: both are
-/// `place.register_lints(&[..]);` on the same place, the base's lints come first in the same
-/// order, and every lint after them is new.
+/// The new lints that `after` appends to the base's registration `before`.
+///
+/// Both are `place.register_lints(&[..]);` on the same place, the base's lints come first in
+/// the same order, and every lint after them is new.
 #[must_use]
 pub fn appended_lints(
     before: &Stmt,
@@ -147,9 +148,10 @@ pub fn appended_lints(
     (base_place == head_place && prefix && all_new).then(|| appended.to_vec())
 }
 
-/// The file of the module that the path `segments` names, seen from the file `caller`:
-/// `crate` or `self` first, `super`, then child modules, below the crate's `src/`. A module is
-/// `name.rs` and the crate root `lib.rs`. `None` for a path that leaves the crate.
+/// The file of the module that the path `segments` names, seen from the file `caller`.
+///
+/// The path is `crate` or `self` first, `super`, then child modules, below the crate's `src/`.
+/// A module is `name.rs` and the crate root `lib.rs`. `None` for a path that leaves the crate.
 #[must_use]
 pub fn module_file(caller: &str, segments: &[String]) -> Option<String> {
     let start = caller.find("src/")? + "src/".len();
@@ -266,7 +268,8 @@ fn lint_names(argument: &Expr) -> Option<Vec<String>> {
         .collect()
 }
 
-/// What `Box::new(inner)` boxes.
+/// The argument of `expression` if it is a plain `Box::new(inner)` call, without attributes or
+/// a qualified self; `None` for any other expression.
 fn boxed(expression: &Expr) -> Option<&Expr> {
     let Expr::Call(call) = expression else {
         return None;

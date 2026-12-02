@@ -4,6 +4,8 @@
 //! (ADR-0006) covers xtask too. Objects keep their keys in order and reject duplicate keys.
 //! Numbers are kept as their source text; nothing here needs arithmetic on them.
 
+use std::str;
+
 /// Deepest nesting of arrays and objects accepted.
 const DEPTH_MAX: usize = 64;
 
@@ -29,25 +31,25 @@ pub enum Value {
 }
 
 impl Value {
-    /// The string, if this is one.
+    /// The text of a string, escapes decoded; `None` for any other kind of value.
     #[must_use]
     pub fn as_str(&self) -> Option<&str> {
         if let Self::String(text) = self { Some(text) } else { None }
     }
 
-    /// The boolean, if this is one.
+    /// The value of `true` or `false`; `None` for any other kind of value, `null` included.
     #[must_use]
     pub fn as_bool(&self) -> Option<bool> {
         if let Self::Bool(value) = self { Some(*value) } else { None }
     }
 
-    /// The elements, if this is an array.
+    /// The elements of an array, in source order; `None` for any other kind of value.
     #[must_use]
     pub fn as_array(&self) -> Option<&[Self]> {
         if let Self::Array(items) = self { Some(items) } else { None }
     }
 
-    /// The members, if this is an object.
+    /// The members of an object, keys in source order; `None` for any other kind of value.
     #[must_use]
     pub fn as_object(&self) -> Option<&[(String, Self)]> {
         if let Self::Object(members) = self { Some(members) } else { None }
@@ -79,7 +81,7 @@ impl Value {
 pub struct Error {
     /// One-based line number.
     pub line: u32,
-    /// What is wrong.
+    /// What is wrong, such as `expected a string key`, without the line.
     pub message: String,
 }
 
@@ -122,19 +124,26 @@ pub fn quote(text: &str) -> String {
 
 /// An array or object whose elements are still being read.
 enum Frame {
+    /// An array and the elements read so far.
     Array(Vec<Value>),
-    Object { members: Vec<(String, Value)>, key: Option<String> },
+    /// An object, its members read so far and the key whose value comes next.
+    Object {
+        /// The members read so far, in input order.
+        members: Vec<(String, Value)>,
+        /// The key whose value is being read, if any.
+        key: Option<String>,
+    },
 }
 
 /// What the parser expects next.
 enum State {
-    /// The start of any value.
+    /// A value of any kind: the document, an array's next element, or what follows a key.
     Value,
     /// Just after `[`: an element or `]`.
     ArrayStart,
     /// Just after `{`: a key or `}`.
     ObjectStart,
-    /// A key and its colon.
+    /// An object's next key and its colon, after `{` or `,`.
     Key,
     /// After a complete element: `,` or the closing bracket.
     AfterValue,
@@ -142,12 +151,16 @@ enum State {
     Complete(Value),
 }
 
+/// A JSON reader over the bytes of one document.
 struct Parser<'a> {
+    /// The whole document as UTF-8 bytes, which the parser reads in place.
     bytes: &'a [u8],
+    /// The offset in `bytes` of the next byte to read.
     position: usize,
 }
 
 impl Parser<'_> {
+    /// Parses the whole input as one JSON value, with a loop over an explicit stack.
     fn document(&mut self) -> Result<Value, String> {
         let mut stack: Vec<Frame> = Vec::new();
         let mut state = State::Value;
@@ -191,6 +204,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
+    /// The start of a value: opens a container, or reads a scalar whole.
     fn value_start(&mut self, stack: &mut Vec<Frame>) -> Result<State, String> {
         self.skip_whitespace();
         let byte = self.peek().ok_or("unexpected end of input; expected a value")?;
@@ -217,6 +231,7 @@ impl Parser<'_> {
         Ok(State::Complete(value))
     }
 
+    /// Reads an object key and its colon, and rejects a key the object already has.
     fn key(&mut self, stack: &mut [Frame]) -> Result<State, String> {
         self.skip_whitespace();
         if self.peek() != Some(b'"') {
@@ -238,6 +253,7 @@ impl Parser<'_> {
         Ok(State::Value)
     }
 
+    /// After an element: a `,` before the next one, or the bracket that closes the container.
     fn after_value(&mut self, stack: &mut Vec<Frame>) -> Result<State, String> {
         self.skip_whitespace();
         let in_array = matches!(stack.last(), Some(Frame::Array(_)));
@@ -251,6 +267,7 @@ impl Parser<'_> {
         Err(format!("expected `,` or `{}`", char::from(closing)))
     }
 
+    /// Reads a string literal from its opening quote and returns it with escapes decoded.
     fn string(&mut self) -> Result<String, String> {
         assert!(self.eat(b'"'), "strings start with a quote");
         let mut decoded = Vec::new();
@@ -272,6 +289,7 @@ impl Parser<'_> {
         Err("unterminated string".to_owned())
     }
 
+    /// Decodes the escape sequence after a backslash in a string.
     fn escape(&mut self) -> Result<char, String> {
         let byte = self.next().ok_or("unterminated escape")?;
         let character = match byte {
@@ -289,6 +307,7 @@ impl Parser<'_> {
         Ok(character)
     }
 
+    /// Decodes a `\u` escape after its `u`, joining a surrogate pair into one character.
     fn unicode_escape(&mut self) -> Result<char, String> {
         let high = self.hex4()?;
         if !(0xD800..0xDC00).contains(&high) {
@@ -306,14 +325,16 @@ impl Parser<'_> {
         char::from_u32(code).ok_or_else(|| "invalid \\u escape".to_owned())
     }
 
+    /// Reads the four hex digits of a `\u` escape as a number.
     fn hex4(&mut self) -> Result<u32, String> {
         let digits = self.bytes.get(self.position..self.position + 4).ok_or("short \\u escape")?;
-        let text = std::str::from_utf8(digits).map_err(|_| "invalid \\u escape".to_owned())?;
+        let text = str::from_utf8(digits).map_err(|_| "invalid \\u escape".to_owned())?;
         let value = u32::from_str_radix(text, 16).map_err(|_| "invalid \\u escape".to_owned())?;
         self.position += 4;
         Ok(value)
     }
 
+    /// Reads a number and returns its text unchanged, after checking it against the JSON grammar.
     fn number(&mut self) -> Result<String, String> {
         let start = self.position;
         let _negative = self.eat(b'-');
@@ -338,6 +359,7 @@ impl Parser<'_> {
         Ok(String::from_utf8_lossy(text).into_owned())
     }
 
+    /// Consumes a run of ASCII digits and returns how many there were.
     fn digits(&mut self) -> u32 {
         let mut count = 0;
         for _ in 0..=self.bytes.len() {
@@ -350,6 +372,7 @@ impl Parser<'_> {
         count
     }
 
+    /// Consumes the literal `word` (`true`, `false` or `null`) and returns `value` for it.
     fn literal(&mut self, word: &str, value: Value) -> Result<Value, String> {
         let end = self.position + word.len();
         if self.bytes.get(self.position..end) != Some(word.as_bytes()) {
@@ -359,6 +382,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
+    /// Consumes the JSON whitespace (space, tab, newline, carriage return) at the position.
     fn skip_whitespace(&mut self) {
         for _ in 0..=self.bytes.len() {
             if !self.peek().is_some_and(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) {
@@ -368,6 +392,7 @@ impl Parser<'_> {
         }
     }
 
+    /// Consumes the next byte if it is `expected`, and says whether it did.
     fn eat(&mut self, expected: u8) -> bool {
         let found = self.peek() == Some(expected);
         if found {
@@ -376,16 +401,19 @@ impl Parser<'_> {
         found
     }
 
+    /// The next byte without consuming it, or `None` at the end of the input.
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.position).copied()
     }
 
+    /// Consumes and returns the next byte, or `None` at the end of the input.
     fn next(&mut self) -> Option<u8> {
         let byte = self.peek()?;
         self.position += 1;
         Some(byte)
     }
 
+    /// The 1-based line of the current position, for error messages.
     fn line(&self) -> u32 {
         let consumed = self.bytes.get(..self.position).unwrap_or(self.bytes);
         let lines = consumed.split(|&byte| byte == b'\n').count();

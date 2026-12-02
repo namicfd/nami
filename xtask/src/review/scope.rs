@@ -17,9 +17,11 @@
 //! fixed or settled.
 
 use std::path::Path;
+use std::str;
 
 use crate::issue::github::{optional_string, string_at};
 use crate::json::Value;
+use crate::task::claims;
 
 /// How a verdict review's body starts when it approves, before the head in backticks.
 pub const APPROVED: &str = "**Approved**";
@@ -186,7 +188,7 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
         }
         // A clean merge prints only the tree's ID: strict UTF-8, and a SHA, or it is not one.
         let first = printed.split(|byte| *byte == b'\n').next().unwrap_or_default();
-        let tree = std::str::from_utf8(first).unwrap_or_default().trim().to_owned();
+        let tree = str::from_utf8(first).unwrap_or_default().trim().to_owned();
         if !super::is_sha(&tree) {
             return Err(format!("git merge-tree printed no tree for {base} and {since}"));
         }
@@ -227,7 +229,7 @@ fn ancestor(root: &Path, older: &str, newer: &str) -> Result<bool, String> {
 /// When git cannot start, or exits otherwise.
 fn run(root: &Path, arguments: &[&str]) -> Result<(bool, Vec<u8>), String> {
     assert!(!arguments.is_empty(), "git runs a subcommand");
-    let output = crate::task::claims::git_command(root, arguments, &[])
+    let output = claims::git_command(root, arguments, &[])
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     let code = output.status.code();

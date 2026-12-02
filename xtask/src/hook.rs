@@ -54,11 +54,18 @@
 //! fingerprint and runs the gate again; only a state that returns exactly to the recorded one
 //! is skipped. CI checks every pushed state regardless (ADR-0009).
 
-use std::fs;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
+use std::str::Chars;
 use std::time::Duration;
+use std::{env, fs, path, process, thread};
+
+use crate::fmt::{EDITION, pinned_nightly, toolchain_argument};
+use crate::tidy::cli::EXIT_VIOLATIONS;
+use crate::{doctor, tidy};
 
 /// Exit code that makes Claude Code show stderr to the agent.
 const EXIT_FEEDBACK: u8 = 2;
@@ -130,9 +137,9 @@ pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAI
 pub enum Event {
     /// `PostToolUse` for `Edit`, `Write` and `MultiEdit`.
     PostEdit,
-    /// `Stop` and `SubagentStop`.
+    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on `just check dylint`.
     Stop,
-    /// `SessionStart`.
+    /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
 }
 
@@ -173,7 +180,7 @@ pub fn run(event_name: &str) -> ExitCode {
         eprintln!("hook {}: cannot read stdin: {error}", event.name());
         return ExitCode::FAILURE;
     }
-    let project = std::env::var_os(PROJECT_VARIABLE).filter(|project| !project.is_empty());
+    let project = env::var_os(PROJECT_VARIABLE).filter(|project| !project.is_empty());
     let hook_checkout = hook_root(event, &payload, project.as_deref().map(Path::new));
     match event {
         Event::PostEdit => {
@@ -223,7 +230,7 @@ pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<
 /// request that `git worktree add --detach` checked out for review, which shares this common
 /// directory) and this process's own checkout are not.
 fn is_other_worktree(root: &Path) -> bool {
-    let around = std::env::current_dir().ok().and_then(|directory| checkout_around(&directory));
+    let around = env::current_dir().ok().and_then(|directory| checkout_around(&directory));
     let Some(current) = around else {
         return false;
     };
@@ -249,7 +256,9 @@ fn is_other_worktree(root: &Path) -> bool {
 /// What a check printed, stream by stream.
 #[derive(Debug, PartialEq, Eq)]
 struct Printed {
+    /// Everything the check wrote to stdout.
     stdout: String,
+    /// Everything the check wrote to stderr.
     stderr: String,
 }
 
@@ -332,11 +341,12 @@ fn polls_in(seconds: u32) -> u32 {
 /// below Claude Code's timeout: 40 seconds after an edit, 120 at stop.
 #[derive(Debug)]
 struct Budget {
+    /// Polls that the runs may still take; [`Budget::spend`] takes one per poll.
     polls_left: u32,
 }
 
 impl Budget {
-    /// A budget of `seconds`.
+    /// A budget of as many polls of [`POLL_INTERVAL_MILLISECONDS`] as fit in `seconds`.
     fn of_seconds(seconds: u32) -> Self {
         Self { polls_left: polls_in(seconds) }
     }
@@ -376,7 +386,7 @@ fn wait_within(
         budget.spend();
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
-            Ok(None) => std::thread::sleep(interval),
+            Ok(None) => thread::sleep(interval),
             Err(error) => {
                 // A child that cannot be waited for is not left running.
                 let killed = match kill_process_group(child) {
@@ -400,7 +410,7 @@ fn wait_within(
                 reaped = Ok(status);
                 break;
             }
-            Ok(None) => std::thread::sleep(interval),
+            Ok(None) => thread::sleep(interval),
             Err(error) => {
                 reaped = Err(format!("cannot be waited for: {error}"));
                 break;
@@ -420,7 +430,7 @@ fn wait_within(
 /// The ratchet's null-mutant run uses it as well.
 pub(crate) fn in_own_process_group(command: &mut Command) -> &mut Command {
     #[cfg(unix)]
-    let grouped = std::os::unix::process::CommandExt::process_group(command, 0);
+    let grouped = CommandExt::process_group(command, 0);
     #[cfg(not(unix))]
     let grouped = command;
     grouped
@@ -451,9 +461,12 @@ fn output_log(root: &Path, purpose: &str) -> PathBuf {
     if let Err(error) = fs::create_dir_all(&state) {
         eprintln!("hook: cannot create {}: {error}", state.display());
     }
-    state.join(format!("{purpose}-{}.log", std::process::id()))
+    state.join(format!("{purpose}-{}.log", process::id()))
 }
 
+/// Handles `PostToolUse` for an edit in the checkout at `root`.
+///
+/// In another worktree, its own code formats and checks the file first, within one budget.
 fn post_edit(root: &Path, payload: &str) -> ExitCode {
     // One budget for all of the worktree's own work, so that the fallback in `check_edit`
     // always has time before the hook's timeout.
@@ -468,8 +481,13 @@ fn post_edit(root: &Path, payload: &str) -> ExitCode {
 /// The work that a worktree's own code does after an edit in it: the programs it runs, found on
 /// `PATH`, and the one budget that they share.
 struct WorktreeWork<'a> {
+    /// The polls that all of the worktree's runs share.
     budget: Budget,
+    /// The rustfmt that formats the edited file with the worktree's pinned nightly: `rustfmt` on
+    /// `PATH`, or a stand-in in tests.
     rustfmt: &'a str,
+    /// The cargo that runs the worktree's `cargo xtask tidy --file`: `cargo` on `PATH`, or a
+    /// stand-in in tests.
     cargo: &'a str,
 }
 
@@ -483,7 +501,7 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
     let Ok(original) = fs::read_to_string(&named) else {
         return ExitCode::SUCCESS;
     };
-    let Ok(file) = std::path::absolute(&named) else {
+    let Ok(file) = path::absolute(&named) else {
         return ExitCode::SUCCESS;
     };
     let Ok(relative) = file.strip_prefix(root) else {
@@ -509,7 +527,7 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
             ),
         }
     }
-    let violations = match crate::tidy::check_single_file(root, relative, &text) {
+    let violations = match tidy::check_single_file(root, relative, &text) {
         Ok(violations) => violations,
         Err(error) => {
             eprintln!("hook post-edit: cannot check {}: {error}", file.display());
@@ -542,7 +560,7 @@ fn own_file_check(
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1]);
     let log = output_log(root, "edit-check");
-    let violations = i32::from(crate::tidy::cli::EXIT_VIOLATIONS);
+    let violations = i32::from(EXIT_VIOLATIONS);
     match run_bounded(command, None, &log, &mut work.budget) {
         Outcome::Exited(0, _) => Ok(ExitCode::SUCCESS),
         Outcome::Exited(code, printed) if code == violations => {
@@ -677,9 +695,12 @@ fn stop_failed(attempts: Option<&Path>, stop_hook_active: bool, output_tail: &st
     }
 }
 
+/// Handles `SessionStart`: exports the session ID and cargo's bin directory, then runs the doctor.
+///
+/// `root` is the checkout the session starts in, if any; the doctor's findings only inform.
 fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
     // Claude Code applies the env file to the session's later shell commands.
-    let configured = std::env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
+    let configured = env::var_os("CLAUDE_ENV_FILE").filter(|file| !file.is_empty());
     let env_file = configured.map(PathBuf::from);
     let exported = export_session_id(env_file.as_deref(), payload)
         .and_then(|note| export_cargo_bin(env_file.as_deref()).map(|()| note));
@@ -699,7 +720,7 @@ fn session_start(root: Option<&Path>, payload: &str) -> ExitCode {
     };
     if let Some(checkout) = root {
         // A finding informs; it never fails the hook.
-        for finding in crate::doctor::findings(checkout) {
+        for finding in doctor::findings(checkout) {
             println!("{finding}");
         }
     }
@@ -776,10 +797,10 @@ fn is_safe_session_character(character: char) -> bool {
 /// The session's `PATH` comes from `NAMI_SESSION_PATH`, which the hook command sets. This
 /// process's own `PATH` cannot tell: the hook command and the rustup proxy both extend it.
 fn export_cargo_bin(env_file: Option<&Path>) -> io::Result<()> {
-    let (Some(path), Ok(home)) = (env_file, std::env::var("HOME")) else {
+    let (Some(path), Ok(home)) = (env_file, env::var("HOME")) else {
         return Ok(());
     };
-    let session_path = std::env::var("NAMI_SESSION_PATH").ok();
+    let session_path = env::var("NAMI_SESSION_PATH").ok();
     if path_lists_cargo_bin(session_path.as_deref(), &home) {
         return Ok(());
     }
@@ -819,7 +840,7 @@ fn append(env_file: &Path, addition: &str) -> io::Result<()> {
 /// not: a second entry is harmless, a missing one makes `just check` fail.
 fn path_lists_cargo_bin(session_path: Option<&str>, home: &str) -> bool {
     let cargo_bin = Path::new(home).join(".cargo/bin");
-    session_path.is_some_and(|path| std::env::split_paths(path).any(|entry| entry == cargo_bin))
+    session_path.is_some_and(|path| env::split_paths(path).any(|entry| entry == cargo_bin))
 }
 
 /// The text that adds `line` to an env file that holds `existing`, or `None` if it is there.
@@ -862,8 +883,13 @@ pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Opti
 /// What the stop hook does when the gate fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
-    /// Block the stop and send the output to the agent. `attempt` counts from 1.
-    Block { attempt: u32 },
+    /// Block the stop and send the output to the agent.
+    Block {
+        /// Which failure in a row this is, counting from 1, or [`STOP_BLOCKS_MAX`] when no count
+        /// is kept for this stop (no session id, or a counter that cannot be written), so that
+        /// this block is the last.
+        attempt: u32,
+    },
     /// Let the agent stop, and tell the human that the work is not done.
     GiveUp,
 }
@@ -919,10 +945,10 @@ fn discard(file: Option<&Path>) {
 /// hooks in one checkout must not mix their states.
 #[must_use]
 pub fn tree_fingerprint(root: &Path) -> Option<String> {
-    let state = std::path::absolute(gate_state(root)).ok()?;
+    let state = path::absolute(gate_state(root)).ok()?;
     fs::create_dir_all(&state).ok()?;
-    let index = state.join(format!("index-{}", std::process::id()));
-    let lock = state.join(format!("index-{}.lock", std::process::id()));
+    let index = state.join(format!("index-{}", process::id()));
+    let lock = state.join(format!("index-{}.lock", process::id()));
     // A killed process with the same id may have left its lock behind.
     discard(Some(&lock));
     let steps: [&[&str]; 2] = [&["read-tree", "HEAD"], &["add", "--all"]];
@@ -975,10 +1001,10 @@ fn git(root: &Path, index: Option<&Path>, arguments: &[&str]) -> Option<String> 
 /// the rustfmt of the nightly that `root` pins ([`crate::fmt::pinned_nightly`]), picked by a
 /// `+<nightly>` argument, which outranks any toolchain override in this process's environment.
 fn format_source(root: &Path, source: &str) -> Result<String, String> {
-    let nightly = crate::fmt::pinned_nightly(root)?;
+    let nightly = pinned_nightly(root)?;
     let mut child = Command::new("rustfmt")
-        .arg(crate::fmt::toolchain_argument(&nightly))
-        .args(["--edition", crate::fmt::EDITION, "--emit", "stdout"])
+        .arg(toolchain_argument(&nightly))
+        .args(["--edition", EDITION, "--emit", "stdout"])
         .current_dir(root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -1005,14 +1031,14 @@ fn format_with_checkout_toolchain(
     source: &str,
     work: &mut WorktreeWork<'_>,
 ) -> Result<String, String> {
-    let nightly = crate::fmt::pinned_nightly(root)?;
+    let nightly = pinned_nightly(root)?;
     let input = output_log(root, "format-input");
     let written = fs::write(&input, source);
     written.map_err(|error| format!("cannot write {}: {error}", input.display()))?;
     let mut rustfmt = Command::new(work.rustfmt);
     let command = rustfmt
-        .arg(crate::fmt::toolchain_argument(&nightly))
-        .args(["--edition", crate::fmt::EDITION, "--emit", "stdout"])
+        .arg(toolchain_argument(&nightly))
+        .args(["--edition", EDITION, "--emit", "stdout"])
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1]);
@@ -1032,13 +1058,14 @@ pub fn gate_state(root: &Path) -> PathBuf {
     root.join(GATE_STATE_DIRECTORY)
 }
 
-/// The nami checkout or worktree that holds `path`: the nearest directory at or above it that
-/// holds `rust-toolchain.toml` and `xtask/`. `path` may be a file, or not exist yet. Needs no
-/// git, so a checkout is found even where git cannot run, and a git repository nested in a
-/// checkout belongs to the checkout around it.
+/// The nami checkout or worktree that holds `start`.
+///
+/// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
+/// `start` may be a file, or not exist yet. Needs no git, so a checkout is found even where git
+/// cannot run, and a git repository nested in a checkout belongs to the checkout around it.
 #[must_use]
-pub fn checkout_around(path: &Path) -> Option<PathBuf> {
-    let absolute = std::path::absolute(path).ok()?;
+pub fn checkout_around(start: &Path) -> Option<PathBuf> {
+    let absolute = path::absolute(start).ok()?;
     let mut candidate = Some(absolute.as_path());
     for _ in 0..ANCESTORS_MAX {
         let directory = candidate?;
@@ -1082,6 +1109,7 @@ pub fn json_bool_field(json: &str, key: &str) -> Option<bool> {
     }
 }
 
+/// The rest of `json` after the first `"key":`, from the start of its value.
 fn json_value_after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     let quoted = format!("\"{key}\"");
     let start = json.find(&quoted)? + quoted.len();
@@ -1089,7 +1117,10 @@ fn json_value_after_key<'a>(json: &'a str, key: &str) -> Option<&'a str> {
     Some(rest.trim_start())
 }
 
-fn json_escape(characters: &mut std::str::Chars<'_>) -> Option<char> {
+/// Decodes the escape after a backslash in a JSON string, consuming it from `characters`.
+///
+/// A `\u` escape's four hex digits must name a `char` on their own: a surrogate gives `None`.
+fn json_escape(characters: &mut Chars<'_>) -> Option<char> {
     let decoded = match characters.next()? {
         'n' => '\n',
         't' => '\t',
@@ -1107,12 +1138,18 @@ fn json_escape(characters: &mut std::str::Chars<'_>) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
-    use std::process::ExitCode;
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    use std::path::Path;
+    use std::process::{Child, Command, ExitCode, Stdio};
+    use std::{env, fs, process};
 
     use super::{
         EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, failure_decision, format_in_place,
         gate_decision, json_bool_field, json_string_field,
     };
+    use crate::json;
+    use crate::json::Value;
     use crate::tidy::scratch::Scratch;
 
     /// `ExitCode` has no equality, so compare what it prints.
@@ -1138,7 +1175,7 @@ mod tests {
         let file = scratch.root().join("lib.rs");
         let text = format_in_place(&crate::workspace_root(), &file, UNFORMATTED, None);
         assert_eq!(text.ok().as_deref(), Some(FORMATTED), "the formatted text is returned");
-        let on_disk = std::fs::read_to_string(&file).unwrap();
+        let on_disk = fs::read_to_string(&file).unwrap();
         assert_eq!(on_disk, FORMATTED, "the file is rewritten");
     }
 
@@ -1187,14 +1224,14 @@ mod tests {
         let workspace = crate::workspace_root();
         let scratch = Scratch::new("hook-pinned-nightly");
         for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
-            scratch.write(copied, &std::fs::read_to_string(workspace.join(copied)).unwrap());
+            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
         }
         scratch.write("xtask/README", "tooling\n");
         let root = scratch.root();
         let apart = "//! A file.\n\nuse std::fs::read;\nuse std::fs::write;\n";
         let merged = "//! A file.\n\nuse std::fs::{read, write};\n";
         scratch.write("stable.rs", apart);
-        let stable = std::process::Command::new("rustfmt")
+        let stable = Command::new("rustfmt")
             .args(["--edition", "2024", "--check", "stable.rs"])
             .current_dir(root)
             .output()
@@ -1206,7 +1243,7 @@ mod tests {
             let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
             let exit = super::check_edit(root, &payload, work);
             assert!(is(exit, ExitCode::SUCCESS), "{name}: formatted and clean, got {exit:?}");
-            let formatted = std::fs::read_to_string(&file).unwrap();
+            let formatted = fs::read_to_string(&file).unwrap();
             assert_eq!(formatted, merged, "{name}: the pinned nightly merged the imports");
         }
     }
@@ -1255,9 +1292,9 @@ mod tests {
         assert_eq!(checkout_around(&root.join("crates/base/src/new/new.rs")), Some(root.clone()));
         let nested = root.join("target/tmp/nested/src/lib.rs");
         assert_eq!(checkout_around(&nested), Some(root.clone()), "a nested repository");
-        assert_eq!(checkout_around(std::path::Path::new("/")), None);
+        assert_eq!(checkout_around(Path::new("/")), None);
 
-        let elsewhere = Some(std::path::Path::new("/"));
+        let elsewhere = Some(Path::new("/"));
         let cwd = format!(r#"{{"session_id":"s","cwd":"{}"}}"#, file.display());
         assert_eq!(hook_root(Event::Stop, &cwd, elsewhere), Some(root.clone()), "the cwd wins");
         assert_eq!(hook_root(Event::SessionStart, &cwd, None), Some(root.clone()));
@@ -1271,8 +1308,8 @@ mod tests {
     }
 
     /// `cat` reading a pipe that the test holds open: it cannot end until it is killed.
-    fn blocked_cat(command: &mut std::process::Command) -> std::process::Child {
-        command.stdin(std::process::Stdio::piped()).spawn().unwrap()
+    fn blocked_cat(command: &mut Command) -> Child {
+        command.stdin(Stdio::piped()).spawn().unwrap()
     }
 
     /// A budget whose deadline is `polls`, with one reap on top.
@@ -1286,10 +1323,10 @@ mod tests {
     #[test]
     fn checks_are_killed_with_their_group_at_the_deadline() {
         use super::{in_own_process_group, wait_until};
-        let mut leader = blocked_cat(in_own_process_group(&mut std::process::Command::new("cat")));
+        let mut leader = blocked_cat(in_own_process_group(&mut Command::new("cat")));
         let group = i32::try_from(leader.id()).unwrap();
-        let mut cat = std::process::Command::new("cat");
-        let member_command = std::os::unix::process::CommandExt::process_group(&mut cat, group);
+        let mut cat = Command::new("cat");
+        let member_command = CommandExt::process_group(&mut cat, group);
         let mut member = blocked_cat(member_command);
         let mut budget = budget_with_deadline(50);
         let error = wait_until(&mut leader, &mut budget).expect_err("only a kill ends the leader");
@@ -1297,9 +1334,9 @@ mod tests {
         assert!(error.ends_with("(signal: 9 (SIGKILL))"), "by SIGKILL, group and all: {error}");
         assert_eq!(budget.deadline(), 0, "the deadline is spent");
         let member_status = member.wait().unwrap();
-        let signal = std::os::unix::process::ExitStatusExt::signal(&member_status);
+        let signal = ExitStatusExt::signal(&member_status);
         assert_eq!(signal, Some(9), "the group kill reached the member: {member_status}");
-        let mut quick = std::process::Command::new("true").spawn().unwrap();
+        let mut quick = Command::new("true").spawn().unwrap();
         let mut ample = super::Budget::of_seconds(super::GATE_SECONDS_MAX);
         let status = wait_until(&mut quick, &mut ample).expect("`true` ends by itself");
         assert!(status.success(), "its status is kept: {status}");
@@ -1309,7 +1346,7 @@ mod tests {
     // group kill is reported, not passed over.
     #[test]
     fn a_failed_group_kill_is_reported_and_the_child_still_dies() {
-        let mut child = blocked_cat(&mut std::process::Command::new("cat"));
+        let mut child = blocked_cat(&mut Command::new("cat"));
         let error = super::kill_process_group(&mut child).expect_err("it leads no group");
         assert!(error.starts_with("cannot kill the process group -"), "{error}");
         let status = child.wait().unwrap();
@@ -1326,8 +1363,8 @@ mod tests {
         use super::{Budget, GATE_SECONDS_MAX, Outcome, Printed, run_bounded};
         let scratch = Scratch::new("hook-bounded");
         let log = scratch.root().join("run.log");
-        let shell = |script: &str, input: Option<&std::path::Path>, budget: &mut Budget| {
-            let mut shell_command = std::process::Command::new("sh");
+        let shell = |script: &str, input: Option<&Path>, budget: &mut Budget| {
+            let mut shell_command = Command::new("sh");
             let command = shell_command.args(["-c", script]).current_dir(scratch.root());
             run_bounded(command, input, &log, budget)
         };
@@ -1347,7 +1384,7 @@ mod tests {
             panic!("`cat` of nothing fails: {unpiped:?}")
         };
         assert_eq!(empty.stdout, "", "and without one, stdin is empty");
-        let mut nonexistent = std::process::Command::new("/nonexistent");
+        let mut nonexistent = Command::new("/nonexistent");
         let missing = run_bounded(&mut nonexistent, None, &log, &mut ample());
         let Outcome::CouldNotRun(unstarted) = missing else { panic!("it ran: {missing:?}") };
         assert!(unstarted.starts_with("cannot start: "), "{unstarted}");
@@ -1355,7 +1392,7 @@ mod tests {
         let Outcome::CouldNotRun(ended) = signalled else { panic!("it exited: {signalled:?}") };
         assert!(ended.starts_with("ended by signal: 15"), "{ended}");
         assert!(ended.ends_with("before\n"), "with its output: {ended}");
-        let mut fifo = std::process::Command::new("mkfifo");
+        let mut fifo = Command::new("mkfifo");
         let made = fifo.arg(scratch.root().join("f")).status().unwrap();
         assert!(made.success(), "the FIFO is made before the check starts");
         let blocked = shell("read x < f", None, &mut budget_with_deadline(5));
@@ -1374,7 +1411,7 @@ mod tests {
         let scratch = Scratch::new("hook-shared-budget");
         let workspace = crate::workspace_root();
         for copied in ["rust-toolchain.toml", "lints/rust-toolchain.toml"] {
-            scratch.write(copied, &std::fs::read_to_string(workspace.join(copied)).unwrap());
+            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
         }
         scratch.write("xtask/README", "tooling\n");
         // Unformatted, and with a debt marker that tidy reports. The marker is put together
@@ -1382,15 +1419,15 @@ mod tests {
         let debt = ["TO", "DO"].concat();
         scratch.write("src/lib.rs", &format!("fn a( ) {{}} // {debt} later\n"));
         let root = scratch.root();
-        let mut fifo = std::process::Command::new("mkfifo");
+        let mut fifo = Command::new("mkfifo");
         assert!(fifo.arg(root.join("f")).status().unwrap().success(), "the FIFO is made");
         let marker = root.join("cargo-ran");
         scratch
             .write("bin/rustfmt", &format!("#!/bin/sh\nread x < {}\n", root.join("f").display()));
         scratch.write("bin/cargo", &format!("#!/bin/sh\ntouch {}\n", marker.display()));
         for tool in ["bin/rustfmt", "bin/cargo"] {
-            let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-            std::fs::set_permissions(root.join(tool), executable).unwrap();
+            let executable = PermissionsExt::from_mode(0o755);
+            fs::set_permissions(root.join(tool), executable).unwrap();
         }
         let rustfmt = root.join("bin/rustfmt").display().to_string();
         let cargo = root.join("bin/cargo").display().to_string();
@@ -1402,7 +1439,7 @@ mod tests {
         let feedback = ExitCode::from(EXIT_FEEDBACK);
         assert!(is(exit, feedback), "this process checked the file and found the marker: {exit:?}");
         assert!(!marker.exists(), "the worktree's check was not started: the budget was spent");
-        let formatted = std::fs::read_to_string(&file).unwrap();
+        let formatted = fs::read_to_string(&file).unwrap();
         let expected = format!("fn a() {{}} // {debt} later\n");
         assert_eq!(formatted, expected, "and this process's rustfmt rewrote it");
     }
@@ -1415,13 +1452,13 @@ mod tests {
         use super::{Outcome, run_bounded};
         let scratch = Scratch::new("hook-budget");
         let log = scratch.root().join("run.log");
-        let mut fifo = std::process::Command::new("mkfifo");
+        let mut fifo = Command::new("mkfifo");
         let made = fifo.arg(scratch.root().join("f")).status().unwrap();
         assert!(made.success(), "the FIFO is made before the checks start");
         let mut budget = budget_with_deadline(5);
         let total = budget.polls_left;
         let mut run = |script: &str| {
-            let mut shell_command = std::process::Command::new("sh");
+            let mut shell_command = Command::new("sh");
             let command = shell_command.args(["-c", script]).current_dir(scratch.root());
             run_bounded(command, None, &log, &mut budget)
         };
@@ -1444,14 +1481,14 @@ mod tests {
     #[test]
     fn budgets_are_within_the_hook_timeouts() {
         use super::{EDIT_BUDGET_SECONDS_MAX, GATE_SECONDS_MAX, OWN_WORK_SECONDS_MIN};
-        let source = std::fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
+        let source = fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
             .expect("the settings are readable");
-        let settings = crate::json::parse(&source).expect("the settings are JSON");
+        let settings = json::parse(&source).expect("the settings are JSON");
         let timeout = |event: &str| -> u32 {
             let event_hooks = settings.get("hooks").and_then(|hooks| hooks.get(event));
             let hook = event_hooks.and_then(|entries| entries.as_array()?.first()?.get("hooks"));
             let timeout = hook.and_then(|hooks| hooks.as_array()?.first()?.get("timeout"));
-            let Some(crate::json::Value::Number(seconds)) = timeout else {
+            let Some(Value::Number(seconds)) = timeout else {
                 panic!("the {event} hook has no timeout: {timeout:?}");
             };
             seconds.parse().expect("the timeout is a whole number of seconds")
@@ -1534,19 +1571,19 @@ mod tests {
     // leaves no directory behind.
     #[test]
     fn stored_failures_are_read() {
-        let directory = std::env::temp_dir().join(format!("nami-attempts-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
+        let directory = env::temp_dir().join(format!("nami-attempts-{}", process::id()));
+        fs::create_dir_all(&directory).unwrap();
         let file = directory.join("attempts-s");
         let missing = super::failures_stored(&file);
-        std::fs::write(&file, "2\n").unwrap();
+        fs::write(&file, "2\n").unwrap();
         let stored = super::failures_stored(&file);
-        std::fs::write(&file, "many").unwrap();
+        fs::write(&file, "many").unwrap();
         let not_a_number = super::failures_stored(&file);
         super::discard(Some(&file));
         let is_discarded = !file.exists();
         super::discard(Some(&file));
         super::discard(None);
-        std::fs::remove_dir_all(&directory).unwrap();
+        fs::remove_dir_all(&directory).unwrap();
         assert_eq!((missing, stored, not_a_number), (0, 2, 0), "no file, a count, not a number");
         assert!(is_discarded, "discard removes the file");
     }
@@ -1628,7 +1665,7 @@ mod tests {
         let export = |payload: &str| {
             super::export_session_id(Some(&env_file), payload).expect("the env file is writable")
         };
-        let contents = || std::fs::read_to_string(&env_file).expect("the env file exists");
+        let contents = || fs::read_to_string(&env_file).expect("the env file exists");
 
         scratch.write("env", "export A=1");
         assert_eq!(export(r#"{"session_id":"s-1_A","cwd":"/"}"#), None, "exported");

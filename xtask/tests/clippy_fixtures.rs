@@ -12,9 +12,9 @@
 //! lint reports the file's name.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::{fs, process};
 
 use xtask::json::{self, Value};
 
@@ -61,6 +61,13 @@ const SHADOWING_LINTS: [&str; 3] = ["shadow_unrelated", "shadow_same", "shadow_r
 /// The lints that make a crate-private item say so (ADR-0033, point 2; strict-rust task
 /// `lints-shadowing-visibility`).
 const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
+
+/// The lints that make code import a name instead of writing its path inline (ADR-0033, point 2).
+const PATH_LINTS: [&str; 1] = ["absolute_paths"];
+
+/// The lints that make every item, private ones too, carry a doc comment, and keep a public
+/// item's first doc paragraph short (ADR-0033, point 2).
+const DOC_LINTS: [&str; 2] = ["missing_docs_in_private_items", "too_long_first_doc_paragraph"];
 
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
@@ -138,6 +145,22 @@ fn shadowing_lints_fire() {
 #[test]
 fn visibility_lints_fire() {
     assert_lints_fire(&VISIBILITY_LINTS, "visibility");
+}
+
+// Goal: code imports a name, or its module, and writes the short name, instead of a path from
+// its crate (ADR-0033, point 2): `absolute_paths` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn path_lints_fire() {
+    assert_lints_fire(&PATH_LINTS, "path");
+}
+
+// Goal: every item, private ones too, has a doc comment, and a public item's first paragraph
+// is short (ADR-0033, point 2): both doc lints stay switched on and keep firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn doc_lints_fire() {
+    assert_lints_fire(&DOC_LINTS, "doc");
 }
 
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
@@ -313,8 +336,7 @@ fn run_clippy(
     configuration: &str,
     fixtures: &[(String, String)],
 ) -> Vec<Diagnostic> {
-    let scratch =
-        Scratch(root.join("target").join(format!("clippy-fixtures-{}", std::process::id())));
+    let scratch = Scratch(root.join("target").join(format!("clippy-fixtures-{}", process::id())));
     write_crate(&scratch.0, manifest, configuration, fixtures);
     let output = Command::new("cargo")
         .args(["clippy", "--locked", "--offline", "--quiet", "--message-format=json"])

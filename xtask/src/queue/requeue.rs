@@ -1,6 +1,8 @@
 //! A pull request that the merge queue dropped for a transient infrastructure failure goes back
-//! in once, at the same head (ADR-0009's "infrastructure failures ... are retried,
-//! automatically and once"; ADR-20261202-0658).
+//! in once, at the same head.
+//!
+//! That is ADR-0009's "infrastructure failures ... are retried, automatically and once"
+//! (ADR-20261202-0658).
 //!
 //! The failure is transient only when every failed job's log has a line with one of the
 //! [`MARKERS`]: lines that the workflows print only when GitHub's infrastructure, not a check,
@@ -15,14 +17,17 @@
 //! cannot be shown leaves the failure to the issue that `queue failed` files, as before.
 
 use std::path::Path;
+use std::process::Command;
 
 use super::forge::PullComment;
 use crate::issue::trust::CI_LOGIN;
+use crate::task::claims;
 
-/// The transient failures: the text that a printed log line starts with, right after the
-/// timestamp that GitHub puts in front of every line. A log is text that the PR's run printed,
-/// so a PR could print a marker itself: that buys it one more run of the queue at the same
-/// head, and no more.
+/// The transient failures, as the text that a printed log line starts with.
+///
+/// The text comes right after the timestamp that GitHub puts in front of every line. A log is text
+/// that the PR's run printed, so a PR could print a marker itself: that buys it one more run of the
+/// queue at the same head, and no more.
 pub const MARKERS: [&str; 1] = [
     // `guardrails.yml`'s step "The pull request's mutation evidence (merge group)" prints this
     // when GitHub's artifact egress limit refused every download it tried (`HTTP 503: 503
@@ -35,10 +40,12 @@ pub const MARKERS: [&str; 1] = [
 /// The start of the CI app's re-queue comment, which records the head and the merge group.
 pub const COMMENT_MARKER: &str = "<!-- nami-requeue";
 
-/// True when a line of `log` prints one of the [`MARKERS`]: after GitHub's timestamp, if the
-/// line has one, its text starts with the marker. A line of a step's script, which GitHub's log
-/// shows before the step runs, starts with the command (`echo "...`), its indentation or a
-/// colour code instead, so a marker that is only written in a script never counts.
+/// True when a line of `log` prints one of the [`MARKERS`].
+///
+/// After GitHub's timestamp, if the line has one, its text starts with the marker. A line of a
+/// step's script, which GitHub's log shows before the step runs, starts with the command (`echo
+/// "...`), its indentation or a colour code instead, so a marker that is only written in a script
+/// never counts.
 #[must_use]
 pub fn is_transient(log: &str) -> bool {
     log.lines().any(|line| {
@@ -58,9 +65,11 @@ fn printed_text(line: &str) -> &str {
     if is_time { rest } else { line }
 }
 
-/// The CI app's comment on PR `pull` once it has re-queued `head`, after run `run` of the
-/// merge group whose tested commit is `group` failed: the record that stops every later
-/// re-queue of `head`. Only numbers and fixed words: nothing that the PR wrote.
+/// The CI app's comment on PR `pull` once it has re-queued `head`.
+///
+/// It follows the failed run `run` of the merge group whose tested commit is `group`, and is the
+/// record that stops every later re-queue of `head`. Only numbers and fixed words: nothing that
+/// the PR wrote.
 #[must_use]
 pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
     assert!(is_sha(head) && is_sha(group), "full SHAs only");
@@ -121,8 +130,8 @@ pub fn merges_to(root: &Path, base: &str, head: &str, tested: &str) -> Result<bo
 
 /// The command `git <arguments>` in `root`, without the filing token in its environment: every
 /// read leaves it out (ADR-0023, rule 2). git needs no token here; it fetches as nobody.
-fn git_command(root: &Path, arguments: &[&str]) -> std::process::Command {
-    let mut command = crate::task::claims::git_command(root, arguments, &[]);
+fn git_command(root: &Path, arguments: &[&str]) -> Command {
+    let mut command = claims::git_command(root, arguments, &[]);
     let _ = command.env_remove(super::FILING_TOKEN);
     let removed =
         command.get_envs().any(|(name, value)| name == super::FILING_TOKEN && value.is_none());

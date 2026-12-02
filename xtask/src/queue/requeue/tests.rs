@@ -1,9 +1,13 @@
 //! Tests of the re-queue's pieces: the markers, the comment and the tree check on real git
 //! histories (ADR-20261202-0658).
 
+use std::path::Path;
+
 use super::{comment, earlier, is_transient, merges_to};
 use crate::issue::trust::CI_LOGIN;
+use crate::queue::FILING_TOKEN;
 use crate::queue::forge::PullComment;
+use crate::task::claims;
 use crate::tidy::scratch::Scratch;
 
 const HEAD: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -57,16 +61,14 @@ fn only_the_ci_app_s_comment_records_a_re_queue() {
 // of `queue failed` does (ADR-0023, rule 2).
 #[test]
 fn git_runs_without_the_filing_token() {
-    let command = super::git_command(std::path::Path::new("."), &["status"]);
-    let removed = command
-        .get_envs()
-        .any(|(name, value)| name == crate::queue::FILING_TOKEN && value.is_none());
+    let command = super::git_command(Path::new("."), &["status"]);
+    let removed = command.get_envs().any(|(name, value)| name == FILING_TOKEN && value.is_none());
     assert!(removed, "NAMI_FILING_TOKEN is removed");
 }
 
 /// Runs git in `scratch`, which must succeed, and returns its trimmed output.
 fn git(scratch: &Scratch, arguments: &[&str]) -> String {
-    let output = crate::task::claims::git(scratch.root(), arguments, &IDENTITY, None);
+    let output = claims::git(scratch.root(), arguments, &IDENTITY, None);
     output.expect("git works").trim().to_owned()
 }
 

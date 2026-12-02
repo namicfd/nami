@@ -12,9 +12,11 @@
 //! never the rest of its name, because another PR's file names are not ours to repeat.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::forge::PullFile;
 use crate::adr::id::AdrId;
+use crate::tidy::ADR_DIRECTORIES;
 
 /// The first line of the comment that this check posts, so that it finds the comment again.
 pub const MARKER: &str = "<!-- nami:adr-clashes -->";
@@ -36,7 +38,7 @@ pub enum Holder {
 pub struct Clash {
     /// The ID, such as `20261128-1856`.
     pub id: AdrId,
-    /// Who else uses it.
+    /// Where else the ID is used, from which [`Clash::moves`] decides whose ADR moves.
     pub holder: Holder,
 }
 
@@ -59,7 +61,7 @@ impl Clash {
 #[must_use]
 pub fn adr_id(name: &str) -> Option<AdrId> {
     let id = AdrId::of_file_name(name);
-    let is_markdown = std::path::Path::new(name).extension().is_some_and(|ext| ext == "md");
+    let is_markdown = Path::new(name).extension().is_some_and(|ext| ext == "md");
     assert!(id.is_none() || is_markdown, "ADR files are Markdown");
     id
 }
@@ -67,7 +69,7 @@ pub fn adr_id(name: &str) -> Option<AdrId> {
 /// The file name of `path` if it is an ADR directly in one of tidy's ADR directories, policy
 /// or technical, which share one ID space (ADR-20261129-0742).
 fn adr_name(path: &str) -> Option<&str> {
-    let mut names = crate::tidy::ADR_DIRECTORIES
+    let mut names = ADR_DIRECTORIES
         .iter()
         .filter_map(|directory| path.strip_prefix(directory)?.strip_prefix('/'));
     let name = names.next().filter(|name| !name.contains('/'))?;
@@ -171,9 +173,11 @@ pub fn free_after(id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {
     panic!("{MINUTES_MAX} minutes after ADR-{id} are all taken");
 }
 
-/// Where pull request `pull` moves each of its ADRs that clashes, in words: the first free
-/// minute after it, given the IDs `taken` anywhere, and never a minute already handed to
-/// another of its ADRs. A legacy number gets a new ID from `cargo xtask adr new`.
+/// Where pull request `pull` moves each of its ADRs that clashes, in words.
+///
+/// That is the first free minute after it, given the IDs `taken` anywhere, and never a minute
+/// already handed to another of its ADRs. A legacy number gets a new ID from
+/// `cargo xtask adr new`.
 #[must_use]
 pub fn destinations(
     pull: u32,

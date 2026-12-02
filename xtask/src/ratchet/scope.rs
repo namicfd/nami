@@ -9,6 +9,7 @@
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
 //! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
 
+use crate::pr;
 use crate::pr::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
@@ -38,10 +39,12 @@ const LINT_DIRECTORY: &str = "lints/";
 /// The xtask module that runs dylint over the workspace.
 const DYLINT_WRAPPER: &str = "xtask/src/dylint.rs";
 
-/// The CODEOWNERS that the policy flip of ADR-0022 gives: `today`'s file with a line without an
-/// owner for each rule path appended, so that on GitHub, where the last matching line wins, the
-/// rule paths lose their owner and every other path keeps it. The "after ADR-0022" verdict is
-/// computed with it, and the flipped file in the policy PR must equal it.
+/// The CODEOWNERS that the policy flip of ADR-0022 gives.
+///
+/// It is `today`'s file with a line without an owner for each rule path appended, so that on
+/// GitHub, where the last matching line wins, the rule paths lose their owner and every other path
+/// keeps it. The "after ADR-0022" verdict is computed with it, and the flipped file in the policy
+/// PR must equal it.
 #[must_use]
 pub fn flipped_codeowners(today: &str) -> String {
     let mut flipped = today.trim_end().to_owned();
@@ -54,12 +57,13 @@ pub fn flipped_codeowners(today: &str) -> String {
     flipped
 }
 
-/// The rule paths as patterns.
+/// The rule paths parsed as CODEOWNERS patterns, each once, which changed paths and CODEOWNERS
+/// lines are matched against.
 #[must_use]
 pub fn rule_patterns() -> Vec<Pattern> {
     let patterns: Vec<Pattern> = RULE_PATHS
         .iter()
-        .map(|path| crate::pr::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
+        .map(|path| pr::parse_pattern(path).expect("rule paths are in CODEOWNERS form"))
         .collect();
     assert!(
         patterns

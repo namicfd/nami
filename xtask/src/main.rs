@@ -2,30 +2,33 @@
 //!
 //! Scripts are Rust, not shell, so they are portable and typed (`TIGER_STYLE.md`, Tooling).
 
+use std::env;
 use std::process::ExitCode;
 
+use xtask::{adr, doctor, dylint, fmt, hook, issue, pr, queue, ratchet, review, task, tidy};
+
 fn main() -> ExitCode {
-    let owned: Vec<String> = std::env::args().skip(1).collect();
+    let owned: Vec<String> = env::args().skip(1).collect();
     let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
     match arguments.as_slice() {
         ["tidy"] => run_tidy(),
-        ["tidy", "--file", file] => xtask::tidy::cli::tidy_file(file),
-        ["tidy", "--root", root] => xtask::tidy::cli::tidy(root, None),
-        ["tidy", "--root", root, "--policy", policy] => xtask::tidy::cli::tidy(root, Some(policy)),
-        ["rules"] => xtask::tidy::cli::rules(&xtask::workspace_root()),
-        ["rules", "--write"] => xtask::tidy::cli::refuse_rules_write(),
-        ["adr", rest @ ..] => xtask::adr::run(rest),
-        ["ratchet", options @ ..] => xtask::ratchet::cli::run(options),
-        ["doctor"] => xtask::doctor::run(),
-        ["fmt", options @ ..] => xtask::fmt::run(options),
-        ["dylint"] => xtask::dylint::run(&xtask::workspace_root()),
-        ["protected", options @ ..] => xtask::pr::run_protected(options),
-        ["pr-body", options @ ..] => xtask::pr::run_body(options),
-        ["hook", event] => xtask::hook::run(event),
-        ["task", rest @ ..] => xtask::task::run(rest),
-        ["issue", rest @ ..] => xtask::issue::run(rest),
-        ["queue", rest @ ..] => xtask::queue::run(rest),
-        ["review", rest @ ..] => xtask::review::run(rest),
+        ["tidy", "--file", file] => tidy::cli::tidy_file(file),
+        ["tidy", "--root", root] => tidy::cli::tidy(root, None),
+        ["tidy", "--root", root, "--policy", policy] => tidy::cli::tidy(root, Some(policy)),
+        ["rules"] => tidy::cli::rules(&xtask::workspace_root()),
+        ["rules", "--write"] => tidy::cli::refuse_rules_write(),
+        ["adr", rest @ ..] => adr::run(rest),
+        ["ratchet", options @ ..] => ratchet::cli::run(options),
+        ["doctor"] => doctor::run(),
+        ["fmt", options @ ..] => fmt::run(options),
+        ["dylint"] => dylint::run(&xtask::workspace_root()),
+        ["protected", options @ ..] => pr::run_protected(options),
+        ["pr-body", options @ ..] => pr::run_body(options),
+        ["hook", event] => hook::run(event),
+        ["task", rest @ ..] => task::run(rest),
+        ["issue", rest @ ..] => issue::run(rest),
+        ["queue", rest @ ..] => queue::run(rest),
+        ["review", rest @ ..] => review::run(rest),
         _ => {
             eprintln!("usage: cargo xtask tidy [--file <path> | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
@@ -42,9 +45,10 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs `cargo xtask tidy` on this workspace and prints every violation.
 fn run_tidy() -> ExitCode {
     let root = xtask::workspace_root();
-    match xtask::tidy::check(&root) {
+    match tidy::check(&root) {
         Ok(violations) if violations.is_empty() => ExitCode::SUCCESS,
         Ok(violations) => {
             for violation in &violations {

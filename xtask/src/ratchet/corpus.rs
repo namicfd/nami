@@ -16,20 +16,26 @@
 //!
 //! The head may change or delete its own copy of a fixture; the base's cases still hold.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic;
+use std::sync::atomic::AtomicUsize;
+use std::thread::Builder;
+use std::{fs, io, panic, thread};
 
 use super::observations::{Observations, Run};
 use super::plant::{self, Rng};
 use super::tree::{Scratch, is_plain_relative};
 use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
+use crate::tidy;
 
 /// Where the tidy fixtures live, relative to the root.
 pub(crate) const FIXTURE_DIRECTORY: &str = "xtask/fixtures/tidy";
 
-/// The name endings of a firing and a passing fixture.
+/// The name ending of a firing fixture.
 const FIRES_SUFFIX: &str = ".fires.fixture";
+/// The name ending of a passing fixture.
 const PASSES_SUFFIX: &str = ".passes.fixture";
 
 /// The exit code of `tidy --file` for a file that breaks a rule (`tidy::cli::EXIT_VIOLATIONS`).
@@ -41,10 +47,11 @@ const EXIT_TREE_VIOLATIONS: i32 = 1;
 /// Lines of a failing tool's output that a finding quotes.
 const QUOTED_LINES: usize = 8;
 
-/// One fixture of the base.
+/// A tidy fixture of the base, read from [`FIXTURE_DIRECTORY`], which must still hold through
+/// the head's tidy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fixture {
-    /// The rule it belongs to.
+    /// The id of the rule it tests, from its file name.
     pub id: String,
     /// True for `<id>.fires.fixture`, false for `<id>.passes.fixture`.
     pub fires: bool,
@@ -63,7 +70,7 @@ pub(crate) struct Report {
     pub path: String,
     /// The line, or 0 for the whole file.
     pub line: u32,
-    /// The rule id.
+    /// The id of the rule that fired, as printed in `error[rule]`.
     pub rule: String,
 }
 
@@ -96,7 +103,7 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
         let text = fs::read_to_string(base.join(&file))
             .map_err(|error| format!("cannot read the base's {file}: {error}"))?;
         let first_line = text.lines().next().unwrap_or_default();
-        let virtual_path = crate::tidy::fixture_virtual_path(first_line)
+        let virtual_path = tidy::fixture_virtual_path(first_line)
             .filter(|path| is_plain_relative(path))
             .ok_or_else(|| format!("the base's {file} names no plain relative path"))?;
         found.push(Fixture { id: id.to_owned(), fires, file, virtual_path, text });
@@ -134,7 +141,7 @@ pub(crate) struct Planting {
     pub fixture: usize,
     /// Where it goes, relative to the tree.
     pub placement: PathBuf,
-    /// Its text there.
+    /// The fixture's text with its `// path:` header disguised.
     pub text: String,
 }
 
@@ -226,7 +233,7 @@ pub(crate) fn observe(
         Ok(drawn) => drawn,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let available = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let workers = available.min(WORKERS_MAX);
     let corpus = Corpus { pristine: scratch.root(), head_xtask, fixtures: &fixtures };
     record(run_plantings(&corpus, &plantings, &tools.work, workers), observed);
@@ -238,8 +245,11 @@ const WORKERS_MAX: usize = 8;
 /// What every planting is run with: the scratch tree that each planting's tree is copied from,
 /// which no planting writes to, the head's xtask, and the base's fixtures.
 struct Corpus<'a> {
+    /// The scratch tree that each planting's tree is copied from, and that no planting writes to.
     pristine: &'a Path,
+    /// The head's xtask binary, which runs tidy on each planting.
     head_xtask: &'a Path,
+    /// The base's fixtures, which the plantings name by index.
     fixtures: &'a [Fixture],
 }
 
@@ -267,12 +277,12 @@ fn run_plantings(
     workers: usize,
 ) -> Vec<Outcome> {
     assert!((1..=WORKERS_MAX).contains(&workers), "the corpus runs on 1 to {WORKERS_MAX} threads");
-    let handed_out = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::thread::scope(|scope| {
+    let handed_out = AtomicUsize::new(0);
+    let done = thread::scope(|scope| {
         let counter = &handed_out;
         let threads: Vec<_> = (1..workers.min(plantings.len()))
             .filter_map(|_| {
-                let thread = std::thread::Builder::new()
+                let thread = Builder::new()
                     .spawn_scoped(scope, move || work_through(corpus, plantings, work, counter));
                 // Deliberately not recorded (ADR-20261202-0854, point 6): the calling thread
                 // always runs, and the threads that started take this one's plantings, with
@@ -282,7 +292,7 @@ fn run_plantings(
             .collect();
         let mut done = work_through(corpus, plantings, work, counter);
         for thread in threads {
-            done.extend(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+            done.extend(thread.join().unwrap_or_else(|panic| panic::resume_unwind(panic)));
         }
         done
     });
@@ -302,11 +312,11 @@ fn work_through(
     corpus: &Corpus<'_>,
     plantings: &[Planting],
     work: &Path,
-    counter: &std::sync::atomic::AtomicUsize,
+    counter: &AtomicUsize,
 ) -> Vec<(usize, Outcome)> {
     let mut done = Vec::new();
     for _ in 0..plantings.len() {
-        let index = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let index = counter.fetch_add(1, atomic::Ordering::Relaxed);
         let Some(planting) = plantings.get(index) else {
             break;
         };
@@ -327,7 +337,7 @@ fn run_planting(corpus: &Corpus<'_>, planting: &Planting, tree: &Path) -> Outcom
     // A copy that was never made is not there to remove.
     let removal = fs::remove_dir_all(tree)
         .err()
-        .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+        .filter(|error| error.kind() != io::ErrorKind::NotFound)
         .map(|error| format!("cannot remove the scratch copy: {error}"));
     assert!(removal.is_some() || !tree.exists(), "a copy that was removed is gone");
     let Some(left) = removal else {
@@ -402,10 +412,11 @@ fn run_tidy(
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |o| lossy(&o.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |o| lossy(&o.stderr)),
-        files: std::collections::BTreeMap::new(),
+        files: BTreeMap::new(),
     }
 }
 
+/// Captured output as text, with invalid UTF-8 replaced.
 fn lossy(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
@@ -520,7 +531,7 @@ fn judge_run(
     run: &Run,
 ) -> Result<Vec<Finding>, String> {
     let placement = Path::new(&run.placement);
-    let plain = is_plain_relative(placement) && crate::tidy::is_walked(head, placement);
+    let plain = is_plain_relative(placement) && tidy::is_walked(head, placement);
     // The judge drew the placement itself; a path in another scope class is drawn on purpose.
     if !plain {
         return Err(format!(
@@ -561,7 +572,7 @@ fn reports_of(run: &Run) -> Result<Vec<Report>, String> {
     }
 }
 
-/// The pairs of `reports` at `path`.
+/// The `(rule, line)` pairs of those `reports` that are about the file at `path`.
 fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
     let wanted = path.to_string_lossy();
     reports
@@ -571,6 +582,8 @@ fn pairs_at(reports: &[Report], path: &Path) -> BTreeSet<(String, u32)> {
         .collect()
 }
 
+/// The findings for one run of a fixture: the `expected` pairs it did not report, or, for a
+/// passing fixture outside the tree mode, the pairs it reported that the base does not.
 fn compare(
     fixture: &Fixture,
     run: &Run,
@@ -610,13 +623,17 @@ fn compare(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::collections::BTreeMap;
+    use std::fs;
+    use std::fs::Permissions;
+    use std::path::{Path, PathBuf};
 
     use super::{
         Corpus, Fixture, Outcome, Planting, Report, Step, fixtures, parse_reports, record,
         reports_of, run_plantings,
     };
     use crate::ratchet::observations::{Observations, Run};
+    use crate::ratchet::tree;
     use crate::tidy::scratch::Scratch;
 
     // Goal: violations are read from tidy's output, whatever the path or message holds, and
@@ -647,7 +664,7 @@ mod tests {
     /// how many stray files of earlier runs (`stray-*`) the tree it runs in holds, and the path
     /// it was given; then it leaves a stray file in the tree, as a head's tidy that writes into
     /// its tree would. `extra` is more shell to run before that.
-    fn stand_in(bin: &Scratch, extra: &str) -> std::path::PathBuf {
+    fn stand_in(bin: &Scratch, extra: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let script = format!(
             "#!/bin/sh\n\
@@ -659,7 +676,7 @@ mod tests {
         );
         bin.write("tidy", &script);
         let path = bin.root().join("tidy");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o755)).unwrap();
         path
     }
 
@@ -724,9 +741,9 @@ mod tests {
             let path = printed.get(2).expect("the stand-in prints its path");
             assert!(run.mode == "tree" || path.ends_with(&run.placement), "{run:?}");
         }
-        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        let left = tree::entries(work.root()).unwrap();
         assert!(left.is_empty(), "every copy is removed: {left:?}");
-        let pristine = crate::ratchet::tree::entries(head.root()).unwrap();
+        let pristine = tree::entries(head.root()).unwrap();
         assert_eq!(pristine.keys().collect::<Vec<_>>(), ["kept.rs"], "the pristine tree is kept");
     }
 
@@ -757,7 +774,7 @@ mod tests {
             panic!("the second planting is not planted: {outcomes:?}");
         };
         assert!(reason.starts_with("cannot plant a.passes.fixture"), "{reason}");
-        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        let left = tree::entries(work.root()).unwrap();
         assert!(left.is_empty(), "every copy is removed: {left:?}");
     }
 
@@ -782,7 +799,7 @@ mod tests {
         let failures: Vec<&str> = observed.failures_of(Step::TidyCorpus).collect();
         assert_eq!(failures.len(), 1, "{failures:?}");
         assert!(failures[0].starts_with("cannot restore the scratch tree"), "{failures:?}");
-        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        let left = tree::entries(work.root()).unwrap();
         assert!(left.is_empty(), "every copy is removed: {left:?}");
     }
     // Goal: fixtures are read with their rule, outcome and virtual path; other files are
@@ -828,7 +845,7 @@ mod tests {
             exit,
             stdout: String::new(),
             stderr: stderr.to_owned(),
-            files: std::collections::BTreeMap::new(),
+            files: BTreeMap::new(),
         };
         let violation = "a.rs:3: error[unbounded-loop]: a loop; bound it\n";
         assert_eq!(reports_of(&run("file", Some(0), "")), Ok(Vec::new()));

@@ -171,6 +171,7 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     violations
 }
 
+/// The message for the top-level key `key` of the workspace manifest, which holds an escape.
 fn escaped(key: &str) -> String {
     format!(
         "cannot read the top-level key `{key}` of the workspace manifest: it holds an escape, \
@@ -179,6 +180,8 @@ fn escaped(key: &str) -> String {
     )
 }
 
+/// The message for the top-level table `[key]` of the workspace manifest, which overrides a
+/// dependency's source.
 fn overridden(key: &str) -> String {
     format!(
         "`[{key}]` in the workspace manifest swaps a dependency's source under its own name, \
@@ -261,6 +264,7 @@ fn report_table_line(
     }
 }
 
+/// The message for the runtime dependency `name`, which is not allowed.
 fn disallowed(name: &str) -> String {
     format!(
         "runtime dependency `{name}`; the only runtime dependency allowed is `libm`. Adding a \
@@ -268,6 +272,7 @@ fn disallowed(name: &str) -> String {
     )
 }
 
+/// The message for the dependency `name` renamed with a [`RENAME_KEY`] key.
 fn renamed(name: &str) -> String {
     format!(
         "dependency `{name}` is renamed with `{RENAME_KEY} = \"...\"`; a rename hides the real \
@@ -349,7 +354,7 @@ mod tests {
         inline_table_keys, key_segments, section_of, workspace_crates,
     };
 
-    /// No line is reported.
+    /// What [`lines`] returns for a manifest that the rule passes.
     const NONE: [u32; 0] = [];
 
     /// The line numbers that the rule reports in a crate manifest. `base` and `kernels` are

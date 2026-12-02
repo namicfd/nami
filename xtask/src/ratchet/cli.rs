@@ -27,17 +27,21 @@
 //! identical, and gives no verdict otherwise ([`super::carry`]).
 
 use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::str::FromStr;
+use std::{env, fs, path};
 
 use super::observations::Observations;
 use super::review::GhReviews;
 use super::{ReviewSource, Tools, Verdict};
+use crate::dylint;
+use crate::dylint::FNV_OFFSET;
 
 /// The exit code for "no verdict".
 const EXIT_NO_VERDICT: u8 = 2;
 
+/// The usage line, appended to every error about the command line.
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
@@ -49,38 +53,56 @@ fn is_commit(text: &str) -> bool {
     text.len() == 40 && text.chars().all(|character| character.is_ascii_hexdigit())
 }
 
-/// What to do.
+/// Which halves of the ratchet a run does, as the subcommand chooses: observe, judge or both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Mode {
+    /// No subcommand: observe and judge in one run.
     Both,
+    /// `observe`: run the head's tools and write the observations to this file.
     Observe(PathBuf),
+    /// `judge`: judge the observations read from this file.
     Judge(PathBuf),
 }
 
 /// The parsed command line.
 #[derive(Debug)]
 struct Arguments {
+    /// What to do, from the subcommand.
     mode: Mode,
+    /// `--base`: the base tree, which must be this checkout.
     base: PathBuf,
+    /// `--head`: the directory of the tree being judged, whose tools the observer runs.
     head: PathBuf,
+    /// `--pr`: the pull request whose reviews are read; `None` with `--no-review`.
     pull: Option<u32>,
+    /// `--pr-head`: the pull request's head commit that is judged.
     pull_head: Option<String>,
+    /// `--reviewer`: the reviewer app's login, or `None` when the option is absent or empty, as
+    /// it is when the repository variable is unset.
     reviewer: Option<String>,
+    /// `--commits`: the commits judged, as `<base>..<head>`, for the summary.
     commits: Option<String>,
+    /// `--commit`: the commit whose tree `observe` copies.
     commit: Option<String>,
+    /// False with `--no-mutants`, which skips mutation testing.
     mutants: bool,
+    /// `--head-xtask`: the head's xtask binary; `None` builds it from the head.
     head_xtask: Option<PathBuf>,
+    /// `--seed`: the seed of the placements; `None` derives it.
     seed: Option<u64>,
+    /// `--work`: the directory for scratch trees and build output.
     work: Option<PathBuf>,
     /// A directory with a pull request's observation and the trees it observed, whose mutation
     /// evidence a merge group's judge reads ([`super::carry`]).
     carried: Option<PathBuf>,
 }
 
-fn number<T: std::str::FromStr>(option: &str, text: &str) -> Result<T, String> {
+/// The value `text` of the option `option`, parsed as a number.
+fn number<T: FromStr>(option: &str, text: &str) -> Result<T, String> {
     text.parse().map_err(|_| format!("`{option}` takes a number, not `{text}`; {USAGE}"))
 }
 
+/// Parses the command line after `ratchet`, and checks the options against each other.
 fn parse(command_line: &[&str]) -> Result<Arguments, String> {
     let (subcommand, options) = match command_line.first() {
         Some(&"observe") => ("observe", command_line.get(1..).unwrap_or_default()),
@@ -188,11 +210,11 @@ fn check_commits(
 /// to the base's runs.
 fn work_directory(work: Option<&Path>, head: &Path) -> Result<PathBuf, String> {
     let chosen = if let Some(given) = work {
-        std::path::absolute(given).map_err(|error| format!("`--work`: {error}"))?
+        path::absolute(given).map_err(|error| format!("`--work`: {error}"))?
     } else {
         let bytes = head.as_os_str().as_encoded_bytes();
-        let name = crate::dylint::fnv1a(crate::dylint::FNV_OFFSET, bytes);
-        std::env::temp_dir().join(format!("nami-ratchet-{name:016x}"))
+        let name = dylint::fnv1a(FNV_OFFSET, bytes);
+        env::temp_dir().join(format!("nami-ratchet-{name:016x}"))
     };
     if chosen.starts_with(head) {
         return Err(format!(
@@ -262,7 +284,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
     let tools = Tools {
         head_xtask: arguments.head_xtask.clone(),
         cargo: OsString::from("cargo"),
-        work: std::path::absolute(&work).map_err(|error| format!("`--work`: {error}"))?,
+        work: path::absolute(&work).map_err(|error| format!("`--work`: {error}"))?,
         mutants: arguments.mutants,
         review: arguments.pull.zip(arguments.pull_head.clone()).map(|(pull, pull_head)| {
             ReviewSource {
@@ -305,6 +327,9 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::path::Path;
+
     use super::{Mode, parse};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -386,11 +411,11 @@ mod tests {
     // Goal: the work directory is never inside the head, by default or by choice.
     #[test]
     fn the_work_directory_is_outside_the_head() {
-        let head = std::path::Path::new("/tmp/nami-head");
+        let head = Path::new("/tmp/nami-head");
         let default = super::work_directory(None, head).unwrap();
-        assert!(!default.starts_with(head) && default.starts_with(std::env::temp_dir()));
+        assert!(!default.starts_with(head) && default.starts_with(env::temp_dir()));
         assert!(super::work_directory(Some(&head.join("target")), head).is_err());
-        assert_eq!(super::work_directory(Some(std::path::Path::new("/w")), head), Ok("/w".into()));
+        assert_eq!(super::work_directory(Some(Path::new("/w")), head), Ok("/w".into()));
     }
 
     // Goal: a missing value, an unknown option, a bad number, a mode without its file, neither

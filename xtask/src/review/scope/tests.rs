@@ -1,8 +1,10 @@
 //! Tests of the review's scope against real git histories (ADR-20261202-0631).
 
+use std::fs;
 use std::path::Path;
 
 use super::{Scope, scope};
+use crate::task::claims;
 use crate::tidy::scratch::Scratch;
 
 /// CI's runners have no git identity: every commit here gets this one.
@@ -15,7 +17,7 @@ const IDENTITY: [(&str, &str); 4] = [
 
 /// Runs git in `root`, which must succeed, and returns its trimmed output.
 fn git(root: &Path, arguments: &[&str]) -> String {
-    let output = crate::task::claims::git(root, arguments, &IDENTITY, None);
+    let output = claims::git(root, arguments, &IDENTITY, None);
     output.expect("git works").trim().to_owned()
 }
 
@@ -33,7 +35,7 @@ fn commit(scratch: &Scratch, files: &[(&str, &str)], message: &str) -> String {
 /// conflicting file in `files` and commits the merge. Returns the merge commit.
 fn merge(scratch: &Scratch, other: &str, resolved: &[(&str, &str)]) -> String {
     let arguments = ["merge", "--quiet", "--no-gpg-sign", "--no-edit", other];
-    let status = crate::task::claims::git_command(scratch.root(), &arguments, &IDENTITY)
+    let status = claims::git_command(scratch.root(), &arguments, &IDENTITY)
         .output()
         .expect("git runs")
         .status;
@@ -131,7 +133,7 @@ fn a_delta_that_is_not_utf8_is_a_full_review() {
     let _ = git(root, &["checkout", "--quiet", "-b", "pr"]);
     let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
     // "café" in Latin-1: git diffs it as text, and its 0xE9 is no UTF-8.
-    std::fs::write(root.join("latin1.txt"), b"caf\xe9\n").expect("the scratch is writable");
+    fs::write(root.join("latin1.txt"), b"caf\xe9\n").expect("the scratch is writable");
     let head = commit(&scratch, &[], "a Latin-1 file");
 
     let found = scope(root, Some(&reviewed), &head, &base);

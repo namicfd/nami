@@ -28,6 +28,9 @@
 //! read-only token and `NAMI_FILING_TOKEN` the CI app's, narrowed to `issues: write` and
 //! `contents: write`, which the merge queue asks for (ADR-0023, rule 2; ADR-20261202-0658).
 
+use std::env;
+use std::path::Path;
+
 pub mod clashes;
 pub mod failure;
 pub mod forge;
@@ -46,6 +49,7 @@ use crate::issue::github::{Gh, GitHub};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
 use crate::issue::{self, Draft, FileOptions};
 
+/// The usage line that the argument errors of `cargo xtask queue` end with.
 const USAGE: &str =
     "usage: cargo xtask queue clashes --pr <number> [--comment] | failed --run <id>";
 
@@ -68,11 +72,11 @@ const MAIN: &str = "main";
 /// Runs one `cargo xtask queue` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     let main = format!("{remote}/{MAIN}");
     let vocabulary = || Vocabulary::load(&root, &main);
     let result = trust::load(&root, &main).and_then(|trust| {
-        let clients = clients(&root, std::env::var_os(FILING_TOKEN).is_some());
+        let clients = clients(&root, env::var_os(FILING_TOKEN).is_some());
         execute_wired(&clients, &trust, &vocabulary, arguments)
     });
     match result {
@@ -90,7 +94,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 /// The client for every read, and the one that writes as the CI app: it creates issues, and
 /// re-queues a PR with its comment. With `separate_filing`, the second acts as [`FILING_TOKEN`]
 /// and the first never sees it; otherwise both act as `GH_TOKEN`.
-fn clients(root: &std::path::Path, separate_filing: bool) -> (Gh, Gh) {
+fn clients(root: &Path, separate_filing: bool) -> (Gh, Gh) {
     if !separate_filing {
         return (Gh::new(root), Gh::new(root));
     }
@@ -109,10 +113,10 @@ fn execute_wired<Client: Forge + GitHub>(
     execute(workflow, workflow, filer, trust, vocabulary, arguments)
 }
 
-/// Runs one command against `forge`, reading issues from `issues` and creating them through
-/// `filer` only, which also re-queues a PR, trusting the authors in `trust`, and quoting only
-/// what `vocabulary` returns.
-/// Returns what the command prints, or the error to report.
+/// Runs one command against `forge`, and returns what it prints or the error to report.
+///
+/// It reads issues from `issues` and creates them through `filer` only, which also re-queues a
+/// PR, trusts the authors in `trust`, and quotes only what `vocabulary` returns.
 ///
 /// # Errors
 ///
@@ -137,11 +141,13 @@ pub fn execute(
     }
 }
 
+/// Parses a pull request number, with or without a leading `#`.
 fn parse_pull(text: &str) -> Result<u32, String> {
     let number = issue::canonical_number(text.strip_prefix('#').unwrap_or(text));
     number.ok_or_else(|| format!("`{text}` is not a pull request number; {USAGE}"))
 }
 
+/// Parses a positive workflow run ID, written without a sign or leading zeros.
 fn parse_run(text: &str) -> Result<u64, String> {
     let id = text.parse::<u64>().ok().filter(|id| *id > 0 && !text.starts_with(['0', '+']));
     id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
@@ -511,9 +517,11 @@ fn failed_jobs(
 mod tests {
     //! The commands against a fake GitHub that answers with `gh api` output in GitHub's own
     //! shape, parsed by the same functions as the real one.
-
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeMap;
+    use std::ffi::OsStr;
+    use std::path::Path;
+    use std::{fs, slice};
 
     use super::execute;
     use super::failure::Vocabulary;
@@ -523,9 +531,10 @@ mod tests {
         repository_from_text, run_from_json, strings_from_json,
     };
     use crate::issue::github::{
-        Comment, GitHub, Issue, LabelEvent, Timestamp, issue_from_json, parse_lines, string_at,
+        Comment, Gh, GitHub, Issue, LabelEvent, Timestamp, issue_from_json, parse_lines, string_at,
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
+    use crate::json;
     use crate::json::{Value, parse};
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -618,7 +627,7 @@ mod tests {
         issue_line_with_body(number, title, author, state, "")
     }
 
-    /// Like [`issue_line`], with the body `body`.
+    /// Like [`issue_line`], with the description `body`, quoted as JSON.
     fn issue_line_with_body(
         number: u32,
         title: &str,
@@ -630,7 +639,7 @@ mod tests {
             "{{\"number\": {number}, \"title\": \"{title}\", \"user\": {{\"login\": \
              \"{author}\"}}, \"state\": \"{state}\", \"labels\": [{{\"name\": \"bug\"}}], \
              \"body\": {}}}\n",
-            crate::json::quote(body)
+            json::quote(body)
         )
     }
 
@@ -947,7 +956,7 @@ mod tests {
     fn comment(id: u64, author: &str, body: &str) -> String {
         format!(
             "{{\"id\": {id}, \"user\": {{\"login\": \"{author}\"}}, \"body\": {}}}\n",
-            crate::json::quote(body)
+            json::quote(body)
         )
     }
 
@@ -1428,16 +1437,16 @@ mod tests {
     // acts as it; without it, both act as `GH_TOKEN`.
     #[test]
     fn the_filing_token_is_kept_apart() {
-        let root = std::path::Path::new(".");
-        let environment = |gh: &crate::issue::github::Gh| -> Vec<(String, Option<String>)> {
+        let root = Path::new(".");
+        let environment = |gh: &Gh| -> Vec<(String, Option<String>)> {
             let tokens = |name: &str| (name == super::FILING_TOKEN).then(|| "write".to_owned());
             let command = gh.command(&["x"], &tokens).expect("the token is set");
-            let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+            let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
             command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
         };
         let removed = (super::FILING_TOKEN.to_owned(), None);
         let (reads, writes) = super::clients(root, true);
-        assert_eq!(environment(&reads), std::slice::from_ref(&removed), "GH_TOKEN is inherited");
+        assert_eq!(environment(&reads), slice::from_ref(&removed), "GH_TOKEN is inherited");
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
         let (shared_reads, shared_writes) = super::clients(root, false);
@@ -1561,7 +1570,7 @@ mod tests {
     #[test]
     fn the_marker_is_what_guardrails_prints() {
         let path = crate::workspace_root().join(".github/workflows/guardrails.yml");
-        let workflow = std::fs::read_to_string(path).unwrap();
+        let workflow = fs::read_to_string(path).unwrap();
         for marker in super::requeue::MARKERS {
             let echoed = format!("echo \"{marker}");
             assert!(
