@@ -1142,7 +1142,7 @@ mod tests {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
     use std::process::{Child, Command, ExitCode, Stdio};
-    use std::{env, fs, process};
+    use std::{env, fs, io, process};
 
     use super::{
         EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, failure_decision, format_in_place,
@@ -1716,5 +1716,21 @@ mod tests {
         for unsafe_id in ["", "a b", "a\n", "a'", "a\"", "a$", "a/b", "ä"] {
             assert!(!super::is_safe_session_id(unsafe_id), "{unsafe_id:?}");
         }
+    }
+
+    // Goal: only an env file that does not exist yet reads as empty. One that cannot be read for
+    // another reason, such as a directory in its place, is an error of that kind. The session
+    // start test cannot tell: appending to a directory fails too, so an empty read passes there.
+    #[test]
+    fn only_a_missing_env_file_reads_as_empty() {
+        let scratch = Scratch::new("hook-read-env-file");
+        let missing = super::read_env_file(&scratch.root().join("missing"));
+        assert_eq!(missing.expect("a missing file reads as empty"), "");
+        scratch.write("env", "export A=1\n");
+        let existing = super::read_env_file(&scratch.root().join("env"));
+        assert_eq!(existing.expect("a file reads"), "export A=1\n");
+        let directory = super::read_env_file(scratch.root());
+        let error = directory.expect_err("a directory is no env file");
+        assert_ne!(error.kind(), io::ErrorKind::NotFound, "the error is not a missing file");
     }
 }
