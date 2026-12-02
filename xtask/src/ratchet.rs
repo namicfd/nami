@@ -82,6 +82,7 @@ pub mod class;
 pub mod cli;
 mod corpus;
 pub mod dialect;
+mod escapes;
 pub mod hunks;
 mod lint;
 mod mutants;

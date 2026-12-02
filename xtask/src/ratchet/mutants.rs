@@ -43,6 +43,7 @@ use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
 use std::{fs, thread};
 
+use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
 use super::{Check, Finding, Reason, Step, Tools, Verdict};
 use crate::hook;
@@ -319,16 +320,17 @@ fn polls_within(seconds: u64) -> u64 {
 }
 
 /// The files that a listing of cargo-mutants names, relative to the workspace: the `path` of
-/// each `path:line:column: what` line.
+/// each `path:line:column: what` line, in color or not.
 ///
 /// # Errors
 ///
 /// No verdict: a line that is not of that form, or whose path is not a plain relative one, so
 /// that no null mutant is written outside the copy or to a file nobody named.
 pub(crate) fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
+    let text = without_escapes(listing);
     let mut files = BTreeSet::new();
     let mut lines: u32 = 0;
-    for line in listing.lines().filter(|line| !line.trim().is_empty()) {
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let mut parts = line.splitn(4, ':');
         let (file_field, number, column) = (parts.next(), parts.next(), parts.next());
         let numbered = [number, column].iter().all(|part| part.is_some_and(is_number));
@@ -873,8 +875,8 @@ mod tests {
 
     // Goal: the null mutant shifts every line by one and appends a comment, and keeps the text
     // in between; a head file that already holds the comment is no verdict. The files of a
-    // listing are the paths of its `path:line:column: what` lines, once each, and any other
-    // line, or a path that is not plain and relative, is no verdict.
+    // listing are the paths of its `path:line:column: what` lines, once each, in color or not,
+    // and any other line, or a path that is not plain and relative, is no verdict.
     #[test]
     fn the_null_mutant_alters_only_layout() {
         let changed = super::null_mutant("src/a.rs", "fn a() {}\n").unwrap();
@@ -885,6 +887,14 @@ mod tests {
         let listing = "src/a.rs:1:1: replace a\n\nsrc/a.rs:3:1: delete !\nsrc/b.rs:2:5: x: y\n";
         let files = listed_files(listing).unwrap();
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
+        let colored =
+            "\u{1b}[2msrc/a.rs:1:1\u{1b}[0m: replace a\n\u{1b}[2msrc/b.rs\u{1b}[0m:2:5: x\n";
+        let colored_files = listed_files(colored).unwrap();
+        assert_eq!(
+            colored_files.into_iter().collect::<Vec<_>>(),
+            ["src/a.rs", "src/b.rs"],
+            "in color"
+        );
         assert_eq!(listed_files("\n"), Ok(BTreeSet::new()));
         let malformed = [":3:1: y", "src/a.rs:3: y", "src/a.rs:x:1: y", "src/a.rs:3:1", "a b"];
         let escaping = ["../a.rs:1:1: y", "/a.rs:1:1: y", "src/../a.rs:1:1: y", "src/a.rs::1: y"];
