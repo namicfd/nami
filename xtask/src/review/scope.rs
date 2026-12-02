@@ -71,7 +71,6 @@ fn is_verdict(review: &EarlierReview, reviewer: &str) -> bool {
     let judged = [APPROVED, NOT_APPROVED]
         .iter()
         .any(|start| review.body.starts_with(&format!("{start} `{}`:", review.commit)));
-    assert!(!judged || review.body.contains(&review.commit), "a verdict names its commit");
     judged
 }
 
