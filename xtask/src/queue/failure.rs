@@ -523,7 +523,10 @@ mod tests {
             .collect();
         let vocabulary =
             Vocabulary::from_workflow(&texts.join("\n"), &root).expect("lints are readable");
-        assert!(vocabulary.names.contains("gate") && vocabulary.names.contains("just check-full"));
+        assert!(
+            vocabulary.names.contains("gate") && vocabulary.names.contains("just test"),
+            "the required gate job and a step of ci.yml"
+        );
         assert!(vocabulary.names.contains("ratchet"), "the required ratchet job");
         assert!(vocabulary.rules.contains("adr-number"));
         assert!(vocabulary.lints.contains("nami_recursion"));
