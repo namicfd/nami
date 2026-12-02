@@ -582,7 +582,7 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
   the string of `ignore = "..."`, under these rules; a `should_panic` removed from a test whose
-  body then names `catch_unwind` is a finding under ADR-20261202-2045, point 5.
+  body then names `catch_unwind` or `spawn` is a finding under ADR-20261202-2045, point 5.
 
 Five acceptance tests pin this list. In the first four, each failing case fails without the
 label and passes with a code owner's, and each passing case passes without it:
@@ -633,12 +633,12 @@ compared by the value of its `expected` string, read through escapes and raw str
 must equal the base's or contain it; otherwise the test is weakened and needs the label. An
 `expected` the check cannot read as a string literal counts as weakened unless its tokens are
 unchanged, and so does a `should_panic` it cannot pair with exactly one of the base's. Removing
-a `should_panic` from such a test counts as weakened when the test's body in the head names the
-identifier `catch_unwind`, at any path and inside a macro invocation, read as tokens
-(ADR-20261202-2045, point 5). A non-literal `expected` whose tokens are unchanged but whose
-expansion changes elsewhere, and a body that catches the panic without naming `catch_unwind`,
-are known limits (point 6). The task may add cases; dropping one or making one count less needs
-a policy ADR.
+a `should_panic` from a test that the base and the head both have counts as weakened when the
+test's body in the head names the identifier `catch_unwind` or `spawn`, raw or not, at any path
+and inside a macro invocation, read as tokens (ADR-20261202-2045, point 5). A non-literal
+`expected` whose tokens are unchanged but whose expansion changes elsewhere, and a body that
+catches the panic without naming either, are known limits (point 6). The task may add cases;
+dropping one or making one count less needs a policy ADR.
 
 One acceptance test pins it. Each failing case fails without the label and passes with a code
 owner's, and each passing case passes without it:
@@ -651,12 +651,15 @@ owner's, and each passing case passes without it:
   `#[cfg_attr(feature = "slow", should_panic(expected = "x"))]` losing its `expected` under the
   same predicate, for an `expected` written as a macro invocation whose tokens changed, for a
   test whose head has two `should_panic` under one predicate, and for a `should_panic` removed
-  from a test whose head body is `assert!(std::panic::catch_unwind(|| f()).is_err())`, and the
-  same with `catch_unwind` imported and called bare; passes for an unchanged attribute, for an
+  from a test whose head body is `assert!(std::panic::catch_unwind(|| f()).is_err())`, the same
+  with `catch_unwind` imported and called bare or spelled `r#catch_unwind`, and
+  `assert!(std::thread::scope(|scope| scope.spawn(|| f()).join().is_err()))` and its
+  `std::thread::Builder::new().spawn(...)` form; passes for an unchanged attribute, for an
   unchanged `expected` written as a macro invocation, for an `expected` added to a bare
   `should_panic`, for `"must be positive"` becoming `"time step must be positive"`, for
   `#[should_panic(expected = "x")]` becoming `#[should_panic = "x"]`, for `"x"` becoming `r"x"`
-  or `"\x78"`, and for a removed `should_panic` whose body names no `catch_unwind`.
+  or `"\x78"`, and for a removed `should_panic` whose body names neither `catch_unwind` nor
+  `spawn`.
 
 #### Way-out messages
 
