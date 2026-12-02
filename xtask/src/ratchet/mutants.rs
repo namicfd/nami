@@ -71,14 +71,14 @@ const WORKSPACES: [Workspace; 2] = [
         sources: "xtask/src/",
         directory: "",
         arguments: &["--package", "xtask", "--test-tool", "nextest"],
-        tests: &["nextest", "run", "--package", "xtask", "--no-tests=pass"],
+        tests: &["nextest", "run", "--package", "xtask", "--locked", "--no-tests=pass"],
     },
     Workspace {
         name: "lints",
         sources: "lints/src/",
         directory: "lints",
         arguments: &[],
-        tests: &["test"],
+        tests: &["test", "--locked"],
     },
 ];
 
@@ -797,6 +797,7 @@ fn run_mutants(
             let _list = command.arg("--list");
         } else {
             let _run = command.arg("--output").arg(&output_directory).args([
+                "--cargo-arg=--locked",
                 "--no-shuffle",
                 "--timeout",
                 TEST_SECONDS_MAX,
