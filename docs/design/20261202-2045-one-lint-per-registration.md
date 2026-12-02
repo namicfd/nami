@@ -1,4 +1,4 @@
-# ADR-20261202-2148: A lint registration is a dispatch call only for one new lint
+# ADR-20261202-2045: A lint registration is a dispatch call only for one new lint
 
 - Date: 2026-12-02
 - Deciders: maintainer
@@ -52,7 +52,7 @@ argument is `&[NAME]`, one plain name, and that lint is new (`dispatch::lint_nam
 `a_registration_names_one_new_lint` asserts that two new lints, each in a statement of its own,
 are additive, and that one new statement is an edit when it names both, an existing lint or
 none, or the new lint by a qualified path (`&[crate::NAME]`, `&[<T>::NAME]`) or with an
-attribute.
+attribute, or passes the array as `&mut`.
 
 Apart from the class, tidy's `lint-library-order` refuses a call that names two or more lints
 in a top-level `register_lints` below `lints/src/`, and the ratchet's dialect refuses every other

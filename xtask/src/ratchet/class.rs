@@ -2344,10 +2344,11 @@ mod tests {
     }
 
     // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
-    // lint, a new one (ADR-20261202-2148). Tidy's `lint-library-order` refuses only two or more
+    // lint, a new one (ADR-20261202-2045). Tidy's `lint-library-order` refuses only two or more
     // names; the class also requires the one name to be new. Two new lints, each in a statement
     // of its own, are additive; one new statement that names both is an edit, and so is one
-    // that names an existing lint, none, or a new one by a qualified path or with an attribute.
+    // that names an existing lint, none, or a new one by a qualified path or with an attribute,
+    // or that passes the array as `&mut`.
     #[test]
     fn a_registration_names_one_new_lint() {
         let lib = "lints/src/lib.rs";
@@ -2380,6 +2381,7 @@ mod tests {
             "&[crate::NAMI_LOOSE_CAST]",
             "&[<NamiLooseCast>::NAMI_LOOSE_CAST]",
             "&[#[cfg(any())] NAMI_LOOSE_CAST]",
+            "&mut [NAMI_LOOSE_CAST]",
         ];
         for shape in shapes {
             let class = registered(&format!("    lint_store.register_lints({shape});\n"));
