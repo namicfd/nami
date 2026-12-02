@@ -12,7 +12,10 @@
 //! - **end to end:** each case is planted with a random name in a crate drawn from the head tree,
 //!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
 //!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
-//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness.
+//!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness. One
+//!   more run plants a probe, a recursive function, in a crate's `tests/`, and the head's `xtask
+//!   dylint` must report what the base's library reports on it there, so that a head that stops
+//!   linting integration tests fails too.
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
@@ -57,6 +60,41 @@ const EXAMPLES: &str = "examples";
 /// benchmark with `--test`, as the UI test compiles the case, so its `#[test]` functions are
 /// linted. Not `tests/`, because the lints treat a whole integration test as test code.
 const BENCHES: &str = "benches";
+
+/// Where the probe is planted in a crate: cargo compiles a file there as an integration test,
+/// which `--all-targets` selects and `--lib --bins --examples --benches` does not.
+const TESTS: &str = "tests";
+
+/// An integration test that the base's lints report whatever they do with test code: a
+/// recursive function outside any test, which `nami_recursion` reports (ADR-0006). The end to
+/// end check plants it in a crate's `tests/` beside the UI cases, which are planted only as
+/// examples and benchmarks, and the head's `cargo xtask dylint` must report what the base's
+/// library reports on it. Otherwise the head no longer lints integration tests, as when its
+/// wrapper narrows `--all-targets`.
+const PROBE: &str = r#"//! Planted by `cargo xtask ratchet` in an integration test.
+
+fn countdown(n: u32) -> u32 {
+    if n == 0 { 0 } else { countdown(n - 1) }
+}
+
+// Goal: calls `countdown`, so that it is not dead code.
+#[test]
+fn counts_down() {
+    assert_eq!(countdown(3), 0, "counts down to zero");
+}
+"#;
+
+/// The probe's file in the package that the base's library runs on: in `tests/` below the
+/// package root, so that the lints see an integration test, as they do in a crate.
+const PROBE_FILE: &str = "tests/probe.rs";
+
+/// The probe's target name in that package. A UI case's name has no `-` ([`cases`]), so no case
+/// takes it.
+const PROBE_TARGET: &str = "ratchet-probe";
+
+/// The subject of the probe's end-to-end run, and the place of its findings: the wrapper whose
+/// target selection decides whether dylint checks integration tests.
+const PROBE_SUBJECT: &str = "xtask/src/dylint.rs";
 
 /// The edition the UI cases are compiled with: nami's, which the lint library's UI test passes
 /// as `--edition=2024` in `lints/src/lib.rs`. `dylint_testing` passes no edition of its own for
@@ -352,8 +390,9 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
 /// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
 /// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
-/// the head tree, into `observed`. Runs head code; judges nothing. What fails is recorded as
-/// its phase's failure, and the other phases, and the runs gathered, are kept.
+/// the head tree, and on the probe planted in a crate's `tests/`, into `observed`. Runs head code;
+/// judges nothing. What fails is recorded as its phase's failure, and the other phases, and the
+/// runs gathered, are kept.
 pub(crate) fn observe(
     base: &Path,
     head: &Path,
@@ -399,8 +438,13 @@ pub(crate) fn observe(
         Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
     };
-    for (case, placement) in cases.iter().zip(&placements) {
-        match run_dylint(case, placement, scratch, head_xtask, tools) {
+    let planted = cases
+        .iter()
+        .map(|case| (format!("{UI_DIRECTORY}/{}.rs", case.stem), case.text.as_str()))
+        .chain([(PROBE_SUBJECT.to_owned(), PROBE)]);
+    let at = placements.cases.iter().chain([&placements.probe]);
+    for ((subject, text), placement) in planted.zip(at) {
+        match run_dylint(&subject, text, placement, scratch, head_xtask, tools) {
             Ok(run) => observed.runs.push(run),
             Err(reason) => observed.fail(Step::LintCases, reason),
         }
@@ -441,27 +485,36 @@ fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observation
 }
 
 /// The head package's random name, and where each case is planted: a crate of `crates` and a
-/// random file name, drawn from `rng`, in the directory of [`directory_of`], or why the crates
-/// are not known. The judge draws them again; the name is drawn first, so that the head's
-/// library runs under it whatever the crates.
+/// random file name, drawn from `rng`, in the directory of [`directory_of`], and the probe in
+/// [`TESTS`]; or why the crates are not known. The judge draws them again; the name is drawn first,
+/// so that the head's library runs under it whatever the crates.
 fn plan(
     cases: &[UiCase],
     crates: Result<Vec<String>, String>,
     rng: &mut Rng,
-) -> (String, Result<Vec<String>, String>) {
+) -> (String, Result<Placements, String>) {
     let name = rng.stem();
     let placements = crates.map(|directories| {
-        let placements: Vec<String> = cases
-            .iter()
-            .map(|case| {
-                let crate_directory = rng.pick(&directories);
-                format!("{crate_directory}/{}/{}.rs", directory_of(case), rng.stem())
-            })
-            .collect();
-        assert_eq!(placements.len(), cases.len(), "one placement per case");
-        placements
+        let mut place = |directory: &str| {
+            let crate_directory = rng.pick(&directories);
+            format!("{crate_directory}/{directory}/{}.rs", rng.stem())
+        };
+        let of_cases: Vec<String> = cases.iter().map(|case| place(directory_of(case))).collect();
+        assert_eq!(of_cases.len(), cases.len(), "one placement per case");
+        // Drawn last, so that the cases' placements are those drawn without the probe.
+        let probe = place(TESTS);
+        Placements { cases: of_cases, probe }
     });
     (name, placements)
+}
+
+/// Where the end-to-end check plants each case, and the probe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Placements {
+    /// One placement per case, in the order of the cases.
+    cases: Vec<String>,
+    /// The probe's placement, in a crate's [`TESTS`].
+    probe: String,
 }
 
 /// The directory of a crate that `case` is planted in: [`BENCHES`] for a test harness,
@@ -487,16 +540,19 @@ fn plant_crates(root: &Path) -> Result<Vec<String>, String> {
     Ok(crates)
 }
 
-/// Plants one case and runs the head's `cargo xtask dylint` on the scratch tree.
+/// Plants `text`, a case or the probe that `subject` names, and runs the head's
+/// `cargo xtask dylint` on the scratch tree.
 fn run_dylint(
-    case: &UiCase,
+    subject: &str,
+    text: &str,
     placement: &str,
     scratch: &Scratch,
     head_xtask: &Path,
     tools: &Tools<'_>,
 ) -> Result<Run, String> {
+    assert!(!subject.is_empty(), "a run names what it plants");
     let planted = scratch
-        .plant(&PathBuf::from(placement), &case.text)
+        .plant(&PathBuf::from(placement), text)
         .map_err(|error| format!("cannot plant {placement}: {error}"))?;
     let mut command = super::command(head_xtask, scratch.root());
     let _command = command
@@ -507,7 +563,7 @@ fn run_dylint(
     planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
     let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
     Ok(Run {
-        subject: format!("{UI_DIRECTORY}/{}.rs", case.stem),
+        subject: subject.to_owned(),
         placement: placement.to_owned(),
         mode: "dylint".to_owned(),
         exit: output.status.code(),
@@ -526,14 +582,17 @@ pub(crate) fn rng(seed: u64) -> Rng {
 }
 
 /// What the lint corpus's steps share: the base's cases, where each is planted or why that is
-/// not known, and what the base's library reports on them.
+/// not known, and what the base's library reports on them and on the probe.
 struct Setup {
     /// The base's UI cases.
     cases: Vec<UiCase>,
-    /// Where each case is planted, in the order of `cases`, or why the crates are not known.
-    placements: Result<Vec<String>, String>,
+    /// Where each case and the probe are planted, or why the crates are not known.
+    placements: Result<Placements, String>,
     /// What the base's library reports on the cases: what the head's must report too.
     expected: Vec<Diagnostic>,
+    /// What the base's library reports on the [`PROBE`] in [`PROBE_FILE`]: what the head's
+    /// `xtask dylint` must report on it in a crate's `tests/`.
+    probe: Vec<Diagnostic>,
 }
 
 /// Why the lint steps skip when the lint corpus could not be read.
@@ -542,9 +601,9 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// Judges the recorded lint runs in four steps: [`Step::LintCorpus`] reads the base's cases and
 /// runs the base's library here on them, which gives what must be reported; then
 /// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
-/// `xtask dylint` on each placed case, and [`Step::LintHeadCases`] the head's library on the
-/// head's own cases. Each records its findings as it finds them, and a broken library run
-/// leaves the placed cases to be judged. `changed` is false when
+/// `xtask dylint` on each placed case and on the probe, and [`Step::LintHeadCases`] the head's
+/// library on the head's own cases. Each records its findings as it finds them, and a broken
+/// library run leaves the placed cases to be judged. `changed` is false when
 /// nothing below `lints/` changed, which skips them; without `observations` of these trees,
 /// they find nothing.
 pub(crate) fn judge(
@@ -596,7 +655,7 @@ fn corpus_step(
     };
     let placements = plan(&cases, plant_crates(head), &mut rng(observations.seed)).1;
     match base_expectations(base, &cases, tools) {
-        Ok(expected) => *setup = Some(Setup { cases, placements, expected }),
+        Ok((expected, probe)) => *setup = Some(Setup { cases, placements, expected, probe }),
         Err(reason) => verdict.fail(Step::LintCorpus, reason),
     }
 }
@@ -636,8 +695,8 @@ fn library_step(
 }
 
 /// The step [`Step::LintCases`]: the head's `xtask dylint` reports each placed case's
-/// diagnostics. Each finding is recorded as its run is judged; a run that is missing or cannot
-/// be read fails the step, and the others are judged on.
+/// diagnostics, and the probe's in a crate's `tests/`. Each finding is recorded as its run is
+/// judged; a run that is missing or cannot be read fails the step, and the others are judged on.
 fn cases_step(
     observed: Option<&Observations>,
     prepared: Option<&Setup>,
@@ -656,13 +715,17 @@ fn cases_step(
         Ok(placements) => placements,
         Err(reason) => return verdict.fail(Step::LintCases, reason),
     };
-    assert_eq!(setup.cases.len(), placements.len(), "one placement per case");
+    assert_eq!(setup.cases.len(), placements.cases.len(), "one placement per case");
     verdict.ran(Check::EndToEnd);
-    for (case, placement) in setup.cases.iter().zip(placements) {
+    let of_cases = setup.cases.iter().zip(&placements.cases).map(|(case, placement)| {
         let file = format!("{}.rs", case.stem);
         let of_case: Vec<&Diagnostic> =
             setup.expected.iter().filter(|diagnostic| diagnostic.file == file).collect();
-        let subject = format!("{UI_DIRECTORY}/{file}");
+        (format!("{UI_DIRECTORY}/{file}"), directory_of(case), placement, of_case)
+    });
+    let of_probe =
+        (PROBE_SUBJECT.to_owned(), TESTS, &placements.probe, setup.probe.iter().collect());
+    for (subject, directory, placement, expected) in of_cases.chain([of_probe]) {
         let Some(run) =
             observations.runs_of(&subject, "dylint").find(|run| run.placement == *placement)
         else {
@@ -671,7 +734,7 @@ fn cases_step(
             verdict.fail(Step::LintCases, reason);
             continue;
         };
-        let judged = judge_dylint(run, directory_of(case), &of_case);
+        let judged = judge_dylint(run, directory, &expected);
         match verdict.inject(Step::LintCases, tools, judged) {
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
             Err(problem) => verdict.fail(Step::LintCases, problem),
@@ -790,26 +853,40 @@ fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
 }
 
 /// The lint diagnostics of the base's own library on its cases, after checking that they
-/// reproduce the base's `.stderr` files.
+/// reproduce the base's `.stderr` files, and on the [`PROBE`], which must hold an error: a
+/// probe that the base's lints do not report shows nothing end to end.
 fn base_expectations(
     base: &Path,
     cases: &[UiCase],
     tools: &Tools<'_>,
-) -> Result<Vec<Diagnostic>, String> {
+) -> Result<(Vec<Diagnostic>, Vec<Diagnostic>), String> {
     let package = tools.work.join("ui-base");
     write_package(&package, "nami-ratchet-ui", cases)
+        .and_then(|()| write_probe(&package))
         .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
     let (output, other) = run_library(tools, base, "base", &package)?;
     let all = parse_json(&String::from_utf8_lossy(&output.stdout));
     let declared = lints::declared(base)
         .map_err(|error| format!("cannot read the base's lint declarations: {error}"))?;
     let names: BTreeSet<String> = declared.into_iter().map(|lint| lint.name).collect();
-    let expected: Vec<Diagnostic> =
-        all.iter().filter(|diagnostic| names.contains(&diagnostic.lint)).cloned().collect();
+    let (probe, expected): (Vec<Diagnostic>, Vec<Diagnostic>) = all
+        .iter()
+        .filter(|diagnostic| names.contains(&diagnostic.lint))
+        .cloned()
+        .partition(|diagnostic| diagnostic.file == PROBE_FILE);
     reproduces_expectations(cases, &all, &expected).map_err(|problem| {
         format!("{problem}; the base's library output: {}", super::tail(&other, QUOTED_LINES))
     })?;
-    Ok(expected)
+    if !probe.iter().any(|diagnostic| diagnostic.level == "error") {
+        return Err(format!(
+            "the base's lint library reports no error on the probe in {PROBE_FILE}, so the end \
+             to end check cannot show that `xtask dylint` lints integration tests; make `PROBE` \
+             in xtask/src/ratchet/lint.rs code that the base's lints report. The base's library \
+             output: {}",
+            super::tail(&other, QUOTED_LINES)
+        ));
+    }
+    Ok((expected, probe))
 }
 
 /// Fails, for no verdict, unless the exit code of a dylint run agrees with the errors it
@@ -828,17 +905,18 @@ fn exits_agree(what: &str, exit: Option<i32>, errors: usize) -> Result<(), Strin
     }
 }
 
-/// Judges one end-to-end run against the base's diagnostics of its case, which is planted in
-/// `directory` of a crate.
+/// Judges one end-to-end run against the base's diagnostics of its case, or of the probe, which
+/// is planted in `directory` of a crate.
 fn judge_dylint(
     run: &Run,
     directory: &str,
     expected: &[&Diagnostic],
 ) -> Result<Vec<Finding>, String> {
-    assert!(directory == EXAMPLES || directory == BENCHES, "a case is planted in {directory}");
+    let directories = [EXAMPLES, BENCHES, TESTS];
+    assert!(directories.contains(&directory), "a case is planted in {directory}");
     let placement = &run.placement;
-    let in_a_crate =
-        placement.starts_with("crates/") && placement.contains(&format!("/{directory}/"));
+    let parts: Vec<&str> = placement.split('/').collect();
+    let in_a_crate = matches!(parts.as_slice(), ["crates", _, planted, _] if *planted == directory);
     if !in_a_crate || !is_plain_relative(Path::new(placement)) {
         return Err(format!("{} was planted at {placement}, not in {directory}/", run.subject));
     }
@@ -857,13 +935,21 @@ fn judge_dylint(
         if found.contains(&(diagnostic.level.clone(), diagnostic.line, diagnostic.column)) {
             continue;
         }
-        let place =
-            format!("{UI_DIRECTORY}/{}:{}:{}", diagnostic.file, diagnostic.line, diagnostic.column);
+        let (line, column) = (diagnostic.line, diagnostic.column);
+        let (place, what) = if directory == TESTS {
+            let what = format!(
+                "the ratchet's probe, an integration test, breaks `{}` at {line}:{column}",
+                diagnostic.lint
+            );
+            (PROBE_SUBJECT.to_owned(), what)
+        } else {
+            let what = format!("this case breaks `{}` here", diagnostic.lint);
+            (format!("{UI_DIRECTORY}/{}:{line}:{column}", diagnostic.file), what)
+        };
         let message = format!(
-            "planted at {placement} in the head tree, this case breaks `{}` here, and the \
-             head's `cargo xtask dylint` does not report it; the PR changes which code dylint \
-             checks (ADR-0022). Output: {}",
-            diagnostic.lint,
+            "planted at {placement} in the head tree, {what}, and the head's `cargo xtask \
+             dylint` does not report it; the PR changes which code dylint checks, such as the \
+             targets it selects (ADR-0022). Output: {}",
             super::tail(&printed, 4)
         );
         findings.push(Finding::new(&place, Check::EndToEnd, message));
@@ -894,6 +980,19 @@ fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<(
     }
     manifest.push("\n[workspace]\n".to_owned());
     fs::write(directory.join("Cargo.toml"), manifest.concat())
+}
+
+/// Adds the [`PROBE`] to the package that [`write_package`] wrote in `directory`: a test target
+/// in [`PROBE_FILE`], below the package root as an integration test is in a crate.
+fn write_probe(directory: &Path) -> io::Result<()> {
+    let manifest = directory.join("Cargo.toml");
+    let written = fs::read_to_string(&manifest)?;
+    assert!(!written.contains(PROBE_TARGET), "the package has no probe yet");
+    let text = format!("{written}\n[[test]]\nname = \"{PROBE_TARGET}\"\npath = \"{PROBE_FILE}\"\n");
+    let file = directory.join(PROBE_FILE);
+    fs::create_dir_all(file.parent().unwrap_or(directory))?;
+    fs::write(&file, PROBE)?;
+    fs::write(&manifest, text)
 }
 
 /// Compiles the package with the lint library of the tree at `root`, once [`check_lock`] has
@@ -1283,7 +1382,8 @@ mod tests {
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
     // as the UI test does, so that a lint that fires only inside `#[test]` is checked; any
-    // other case as an example. The same seed draws the same placements.
+    // other case as an example; and the probe, drawn after the cases, as an integration test
+    // in `tests/`. The same seed draws the same placements.
     #[test]
     fn test_harness_cases_are_planted_as_benchmarks() {
         let case = |stem: &str, is_test: bool| UiCase {
@@ -1297,12 +1397,46 @@ mod tests {
         let (_, drawn) = plan(&cases, crates(), &mut super::rng(5));
         let placements = drawn.unwrap();
         let directories: Vec<&str> = placements
+            .cases
             .iter()
+            .chain([&placements.probe])
             .map(|placement| placement.split('/').nth(2).unwrap_or_default())
             .collect();
-        assert_eq!(directories, ["examples", "benches"], "{placements:?}");
+        assert_eq!(directories, ["examples", "benches", "tests"], "{placements:?}");
+        // The draws replayed: the name, a crate and a stem per case, then the probe's.
+        let mut replay = super::rng(5);
+        let _name = replay.stem();
+        let crate_directories = crates().unwrap();
+        for _case in &cases {
+            let _drawn = (replay.pick(&crate_directories), replay.stem());
+        }
+        let probe = format!("{}/tests/{}.rs", replay.pick(&crate_directories), replay.stem());
+        assert_eq!(placements.probe, probe, "the probe is drawn after the cases");
         assert_eq!(plan(&cases, crates(), &mut super::rng(5)).1, Ok(placements));
         assert!(plan(&cases, Err("none".to_owned()), &mut super::rng(5)).1.is_err());
+    }
+
+    // Goal: the probe is an integration test that the base's package compiles as cargo compiles
+    // it in a crate: a test target in `tests/` below the package root, beside the cases.
+    #[test]
+    fn the_probe_is_an_integration_test_of_the_base_s_package() {
+        let scratch = Scratch::new("ratchet-probe-package");
+        let case = UiCase {
+            stem: "main".to_owned(),
+            is_test: false,
+            text: "fn main() {}\n".to_owned(),
+            stderr: String::new(),
+        };
+        let package = scratch.root().join("package");
+        super::write_package(&package, "ui", slice::from_ref(&case)).unwrap();
+        super::write_probe(&package).unwrap();
+        let manifest = fs::read_to_string(package.join("Cargo.toml")).unwrap();
+        let target = "[[test]]\nname = \"ratchet-probe\"\npath = \"tests/probe.rs\"\n";
+        assert!(manifest.ends_with(target), "{manifest}");
+        assert!(manifest.contains("autotests = false"), "only the targets written: {manifest}");
+        let probe = fs::read_to_string(package.join("tests/probe.rs")).unwrap();
+        assert_eq!(probe, super::PROBE, "the probe as planted in a crate");
+        assert!(probe.contains("countdown(n - 1)"), "the probe recurses: {probe}");
     }
 
     // Goal: the base's run is trusted only if it reproduces the base's `.stderr`: a located
@@ -1417,5 +1551,35 @@ mod tests {
         assert!(judge_dylint(&run(bench, Some(101), in_bench), &[]).is_err(), "not an example");
         let example = super::judge_dylint(&run(at, Some(101), printed), "benches", &[]);
         assert!(example.unwrap_err().contains("not in benches/"), "not a benchmark");
+    }
+
+    // Goal: the probe's run counts only directly in a crate's `tests/`, where cargo compiles it
+    // as an integration test, and each diagnostic the base's library reports on the probe that
+    // the head's `xtask dylint` does not is a finding at the wrapper, which names the probe.
+    #[test]
+    fn the_probe_is_judged_in_tests() {
+        let run = |placement: &str, exit: Option<i32>, stderr: &str| Run {
+            subject: "xtask/src/dylint.rs".to_owned(),
+            placement: placement.to_owned(),
+            mode: "dylint".to_owned(),
+            exit,
+            stdout: String::new(),
+            stderr: stderr.to_owned(),
+            files: BTreeMap::new(),
+        };
+        let expected = diagnostic("tests/probe.rs", 3, 1, "nami_recursion", "error");
+        let at = "crates/a/tests/r1.rs";
+        let printed = "error: recursive\n  --> crates/a/tests/r1.rs:3:1\n";
+        let judge = |probe: &Run| judge_dylint(probe, "tests", &[&expected]);
+        assert_eq!(judge(&run(at, Some(101), printed)), Ok(Vec::new()), "reported");
+        let missing = judge(&run(at, Some(0), "")).unwrap();
+        let places: Vec<&str> = missing.iter().map(|finding| finding.place.as_str()).collect();
+        assert_eq!(places, ["xtask/src/dylint.rs"], "{missing:?}");
+        assert!(missing[0].message.contains("the ratchet's probe, an integration test"));
+        assert!(missing[0].message.contains("`nami_recursion` at 3:1"), "{missing:?}");
+        let nested = "crates/a/tests/sub/r1.rs";
+        assert!(judge(&run(nested, Some(0), "")).unwrap_err().contains("not in tests/"));
+        let example = "crates/a/examples/r1.rs";
+        assert!(judge(&run(example, Some(0), "")).unwrap_err().contains("not in tests/"));
     }
 }
