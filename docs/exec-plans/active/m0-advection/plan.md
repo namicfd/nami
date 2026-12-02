@@ -256,7 +256,7 @@ plan records. By then every rule of that plan that checks code in `crates/`, and
 against weakened tests, have landed, so M0's code is written under them. Only three rules that
 check documents land beside M0, and no later task of that plan owns a path of M0's code.
 Since 2026-12-02, `m0-scaffold` also waits, through strict-rust's `naming-rules`, for the
-tracking-view plan's `taskui-scaffold`, which the maintainer moved into that plan's line on that
+tracking-view plan's `taskui-scaffold`, which the maintainer moved into strict-rust's line on that
 day, as both plans record.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
 also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.

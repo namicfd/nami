@@ -142,14 +142,20 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 - **`taskui-scaffold` moved forward on 2026-12-02** (maintainer: start it as soon as possible).
   The tracking-view plan's first task owns the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
   `ci.yml`, and nine of this plan's 19 tasks own at least one of those, so it joins the line
-  instead of waiting for `determinism-hash`. It comes after `lints-signatures-division`, which shares
-  `Cargo.toml` with it and was already built, and `naming-rules` waits for it. Every later task
-  of this line, M0's `m0-scaffold` and `determinism-hash` therefore wait for it, and M0 starts at
-  step 13 of the count above instead of 12. The scaffold also changes `ci.yml` before
-  `test-integrity` creates `xtask/tests/workflows.rs`. If the scaffold is released because no
-  nightly builds gpui, its dependants stay blocked until a plan change takes it out of the line
-  again. The taskui tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`,
-  so they run beside the line.
+  instead of waiting for `determinism-hash`. It comes after `lints-signatures-division`, which
+  shares `Cargo.toml` with it, and `naming-rules` waits for it. Every later task of this line
+  therefore waits for it, and so do M0's `m0-scaffold`, the guardrails tasks `usize-alias`,
+  `recursion-cross-crate` and `glossary` (through `review-tag-ratchet`), and the guardrails tasks
+  after them, `determinism-hash` included. M0 starts one task later than before.
+  - **A short gap, for the maintainer's review of the scaffold:** the scaffold changes `ci.yml`
+    before `test-integrity` creates `xtask/tests/workflows.rs`, so no workflow test covers that
+    change until `test-integrity`, the fourth task after the scaffold in this line, lands.
+  - If the scaffold is released because no nightly builds gpui, its dependants stay blocked until
+    a plan change takes it out of the line again.
+  - The taskui tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, so
+    they run beside the line. A task of this line that fixes its rule's firings in `apps/taskui`
+    may edit the same files as a taskui task at the same time. `task validate` cannot see that:
+    it shows up as a merge conflict, not as a broken check.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
