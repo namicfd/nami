@@ -3,10 +3,11 @@
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
-- Summary: The only `cfg`-based Miri skip allowed is `#[cfg_attr(miri, ignore = "reason")]` on
+- Summary: The only way to skip a test under Miri is `#[cfg_attr(miri, ignore = "reason")]` on
   the test itself, and adding it needs the `changes-tests` label from a code owner. Any other
-  mention of `miri` in an attribute or macro, in any Rust source file, test code included, is
-  forbidden, and so are `include!` and `#[path]`; no label lifts these. `ignore` or
+  predicate naming `miri`, anywhere in the tree, test code included, is forbidden, and so are
+  `include!`, `#[path]` and a Cargo target `path` that is not a `.rs` file; no label lifts
+  these. `ignore` or
   `should_panic` inside a `cfg_attr` with another predicate counts as the bare attribute, and
   so does any other skip under a `cfg` predicate that test code gains; when in doubt, it counts.
 
@@ -40,15 +41,21 @@ label, a macro the check cannot read, a file brought in by `include!` or `#[path
 
 ## Decision
 
-1. **One `cfg`-based way to skip a test under Miri.** The only place where `miri` may appear
-   in a predicate, in any Rust source file, is the attribute `#[cfg_attr(miri, ignore = "reason")]`,
+1. **The only way to skip a test under Miri.** The only place where `miri` may appear in a
+   predicate, anywhere in the tree, is the attribute `#[cfg_attr(miri, ignore = "reason")]`,
    directly on a test: its predicate is exactly `miri`, it holds exactly that one attribute, and
    the reason is not empty. Adding it to a test needs the `changes-tests` label from a code
-   owner, as `#[ignore]` does; changing only its reason or removing it does not.
-2. **Every other mention of `miri` is forbidden.** The identifier `miri` anywhere else in a Rust
-   source file, inside any attribute or macro invocation (a `cfg`, a `cfg_attr`, a `cfg!`), in
-   test code or not, whether the PR added it or not, is a finding that no label lifts. The
-   check reads tokens, so a macro it cannot parse does not hide it. If any code ever needs
+   owner, as `#[ignore]` does; changing only its reason or removing it does not. The Miri job
+   runs the whole test suites it names, with no test filter and no `--skip`.
+2. **Every other mention of `miri` is forbidden.** The identifier `miri`, raw (`r#miri`) or not,
+   anywhere else in the tree is a finding that no label lifts: inside any attribute or macro
+   invocation of a Rust source file (a `cfg`, a `cfg_attr`, a `cfg!`), in test code or not, and
+   in any `cfg` of a `Cargo.toml` or a `.cargo/config.toml`, whether the PR added it or not. In
+   the nami crates (`crates/`), any other token that contains `miri` in any case, a string
+   literal included, is forbidden too, so a test cannot detect Miri at run time from its
+   environment (`MIRI_SYSROOT`, for example); only the allowed attribute's `miri` and its reason
+   string are exempt. The check reads tokens, so a macro it cannot parse does not
+   hide it. If any code ever needs
    another form, that is a change to this rule, through the code owner.
 3. **The `cfg_attr` form counts as the bare form for every other predicate.** An `ignore` or
    `should_panic` inside `#[cfg_attr(<predicate>, ...)]`, also nested or next to other
@@ -67,10 +74,13 @@ label, a macro the check cannot read, a file brought in by `include!` or `#[path
    tidy's `ignore-reason` reports one without, at any depth, as it reports a bare `#[ignore]`.
    For a skip under point 4 in another form, the PR that asks for the label names it and its
    reason.
-6. **No Rust source hides outside the check's reach.** `include!` and `#[path]` are forbidden
-   in every Rust source file, and no label lifts that, so that no file the check does not read
-   becomes Rust source. Points 2 and 6 read every `.rs` file below the repository root except
-   under `target/` and `.git/`, whatever directory it is in, `docs` and fixtures included.
+6. **No Rust source hides outside the check's reach.** `include!` and `path`, raw or not, as a
+   bare `#[path]` or inside a `cfg_attr` at any depth, are forbidden in every Rust source file,
+   and so is a Cargo target `path` (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
+   `[[example]]`) that is not a `.rs` file. No label lifts these, so no file the check does not
+   read becomes Rust source. Points 2 and 6 read every `.rs` file, `Cargo.toml` and
+   `.cargo/config.toml` below the repository root, in any directory, `docs` and fixtures
+   included, except under the root's `target/`, `lints/target/` and `.git/`.
 
 This is the maintainer's decision on #248. The forms that point 4 matches are listed in the
 `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them
@@ -84,7 +94,8 @@ counts; that is #249.
 
 - Points 1 to 4 and 6: `cargo xtask test-integrity`, built by the strict-rust task
   `test-integrity`. Points 2 and 6 read the files that point 6 names, with a walk of their own
-  rather than tidy's, which skips every directory named `docs`. The acceptance tests are
+  rather than tidy's, which skips every directory named `target` or `docs` at any depth. The
+  `miri` task's workflow test checks point 1's last sentence. The acceptance tests are
   `added_cfg_attr_ignore_needs_the_label` (point 1, and point 3's nested `should_panic`),
   `changed_ignore_predicate_needs_the_label` (point 3), `gained_cfg_predicate_needs_the_label`
   and `undecidable_change_counts_as_gained` (point 4), each failing without the label and
@@ -95,6 +106,7 @@ counts; that is #249.
   task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
   because it runs beside `literal-and-cfg-forms`, which owns the same file. Point 2 already
   rejects a Miri skip without a reason. For point 4's other forms, review checks the reasons.
+
 One known gap, closed by a planned task: until `test-integrity` merges, nothing enforces these
 points; it comes before `miri`, the first task that adds a Miri skip.
 
@@ -105,15 +117,16 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   review anyway.
 - **Every later Miri skip waits for a human.** A new test that Miri cannot run, or a test that
   a later change makes too slow for Miri, needs the label.
-- **A test cannot be made smaller under Miri with a `cfg`,** since `cfg!(miri)` is forbidden.
-  It runs whole under Miri, or it is skipped with the attribute and the label.
-- **No `cfg`-based Miri helper can exist,** in the tests or outside them, so no test reaches a
-  `cfg`-based Miri skip through a call.
-- **`include!` and `#[path]` are gone from Rust source.** No file uses them today, outside
-  string literals and comments, which the check does not read as tokens.
+- **A test cannot be made smaller under Miri,** since `cfg!(miri)` is forbidden. It runs whole
+  under Miri, or it is skipped with the attribute and the label.
+- **No Miri helper can exist,** in the tests or outside them, so no test reaches a Miri skip
+  through a call.
+- **`include!` and `#[path]` are gone from Rust source,** and Cargo targets are `.rs` files. No
+  file uses either today, outside string literals and comments, which the check does not read
+  as tokens.
 - **What stays outside these rules,** seen only by review:
-  - a skip that uses no `cfg`, such as an early return on a runtime condition, or a filter on
-    the Miri job's command line, which is not Rust source;
+  - a skip on a runtime condition that does not name Miri, such as an early return when a
+    computation takes too long. It is not specific to Miri;
   - a helper that skips under a predicate not naming `miri`, such as `cfg!(debug_assertions)`.
     It is not specific to Miri: it skips the test in a normal build or configuration too,
     where it shows.
@@ -144,7 +157,9 @@ points; it comes before `miri`, the first task that adds a Miri skip.
 - `xtask/src/tidy/rust_source.rs`: `ignore-reason` matches only `node.path().is_ident("ignore")`
   on a bare path.
 - No Rust source file in the tree uses `miri` in a predicate, `include!` or `#[path]` today,
-  outside string literals and comments.
+  outside string literals and comments, and no `Cargo.toml` or `.cargo/config.toml` names
+  `miri`.
 - `xtask/src/tidy.rs`: tidy's source walk skips every directory named `target`, `.git` or
-  `docs` (`SKIPPED_DIRECTORIES`), while Cargo compiles `tests/<name>/main.rs` whatever the
-  name.
+  `docs` at any depth (`SKIPPED_DIRECTORIES`), while Cargo compiles `tests/<name>/main.rs`
+  whatever the name. The ratchet anchors its exclusions at the root
+  (`xtask/src/ratchet/tree.rs`).
