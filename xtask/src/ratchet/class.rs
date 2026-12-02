@@ -35,7 +35,8 @@
 //! - (b) a dispatch call ([`dispatch`]): a statement inserted at the top level of an existing
 //!   function's body that calls a new function with shared references and literals only, hands the
 //!   result of a new function returning `Vec<Violation>` to `extend` on a report list of that
-//!   function ([`sinks`]), or registers a new lint or lint pass; each new item is dispatched once;
+//!   function ([`sinks`]), or registers a new lint pass or exactly one new lint; each new item is
+//!   dispatched once;
 //! - (c) new registry rows, and changed rows that the data checks prove only tighten: no changed
 //!   field outside those the rule-set check compares or that only document
 //!   ([`super::dialect::registry::unproven_rows`]);
@@ -2343,7 +2344,8 @@ mod tests {
     }
 
     // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
-    // lint, a new one, the only form tidy's `lint-library-order` lets through
+    // lint, a new one, the only form that tidy's `lint-library-order` lets through in the
+    // top-level `register_lints`, where the ratchet's dialect allows such calls
     // (ADR-20261202-2045). Two new lints, each in a statement of its own, are additive; one new
     // statement that names both is an edit, and so is one that names an existing lint or none.
     #[test]

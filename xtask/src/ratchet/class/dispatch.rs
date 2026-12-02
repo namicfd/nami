@@ -10,8 +10,9 @@
 //!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
 //!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
 //!   round 6);
-//! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one: tidy's
-//!   `lint-library-order` refuses a call that names more;
+//! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one: in the top-level function
+//!   `register_lints`, tidy's `lint-library-order` refuses a call that names more, and the
+//!   ratchet's dialect gives no verdict on a `register_lints` call anywhere else;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
