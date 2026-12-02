@@ -2342,10 +2342,10 @@ mod tests {
         assert_edit(&sensitive, "names `env`");
     }
 
-    // Goal: #271: a `register_lints` statement is a dispatch call only when it names exactly
-    // one lint, a new one, the only form tidy's `lint-library-order` lets through. Two new
-    // lints, each in a statement of its own, are additive; one new statement that names both
-    // is an edit, and so is one that names an existing lint or none.
+    // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
+    // lint, a new one, the only form tidy's `lint-library-order` lets through
+    // (ADR-20261202-2045). Two new lints, each in a statement of its own, are additive; one new
+    // statement that names both is an edit, and so is one that names an existing lint or none.
     #[test]
     fn a_registration_names_one_new_lint() {
         let lib = "lints/src/lib.rs";

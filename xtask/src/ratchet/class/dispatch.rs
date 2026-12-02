@@ -11,7 +11,7 @@
 //!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
 //!   round 6);
 //! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one: tidy's
-//!   `lint-library-order` refuses a call that names more (#271);
+//!   `lint-library-order` refuses a call that names more;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
