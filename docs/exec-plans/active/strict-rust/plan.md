@@ -509,15 +509,19 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   reports every other token that contains `miri` in any case, string literals and doc comments
   included, so that the plain way to read Miri's environment at run time fails; only the
   allowed attribute's reason is exempt, and plain comments, which are not tokens, are not read.
-  Detecting Miri at run time without such a token is a known limit, left to review and the
-  label (ADR-20261202-1021, point 7). In each Cargo file the walk reads, it reports any
-  `cfg(...)` key or value that names `miri`. No label lifts these findings. The allowed
+  Detecting Miri at run time without such a token is a known limit, left to review
+  (ADR-20261202-1021, point 7). In each Cargo file the walk reads, it reports any `cfg(...)`
+  key or value that names `miri`, and any `--cfg miri` in a `rustflags` entry. No label lifts these findings. The allowed
   attribute, when the PR adds it to a test, is an added ignore and needs the label.
 - **`include!` and `path`** are reported in each `.rs` file the same way, raw or not, as a bare
   `#[path]` or inside a `cfg_attr` at any depth, and so is a target `path` in a `Cargo.toml`
   (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) or a `[package] build` that
-  does not end in `.rs` or lies under an excluded directory, with no label, so that every file
-  the build compiles is one the check reads.
+  does not end in `.rs`. Every Cargo `path` (targets, `build`, `[dependencies]`,
+  `[dev-dependencies]`, `[build-dependencies]` and the same tables under `[target.*]`,
+  `[workspace] members`, and `[patch]` entries) is resolved against its manifest's directory,
+  with `..` normalized, and reported if it leaves the walked tree or lies under an excluded
+  directory. No label lifts these, so that every file the build compiles is one the check
+  reads.
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.
@@ -567,8 +571,11 @@ label and passes with a code owner's, and each passing case passes without it:
   and at `crates/<crate>/tests/target/main.rs`, an `include!`, a `#[path]`, an `r#path`, a
   `#[cfg_attr(test, path = "x.txt")]`, a `[[test]] path = "tests/probe.txt"`, a
   `[package] build = "build.txt"`, a `[[bin]] path = "target/x.rs"`, a `cfg(miri)` in a legacy
-  `.cargo/config` and a `///` line naming Miri in `crates/`; passes for the allowed attribute on
-  a test, and for a file under the root's `target/`.
+  `.cargo/config`, a `rustflags = ["--cfg", "miri"]` in `.cargo/config.toml`, a `///` line
+  naming Miri in `crates/`, a `[dev-dependencies] helper = { path = "target/helper" }`, a
+  `[patch]` entry and a `[workspace] members` entry under `target/`, and a dependency `path`
+  of `../../../outside`; passes for the allowed attribute on a test, for a file under the root's
+  `target/` that no Cargo `path` reaches, and for a dependency `path` inside the walked tree.
 
 #### Way-out messages
 

@@ -39,6 +39,12 @@ listing forms or comparing predicates, leaves routes open: a gate moved between 
 statements, a helper inside `mod tests` approved once and then called by later tests with no
 label, a macro the check cannot read, a file brought in by `include!` or `#[path]`.
 
+The maintainer decided on #248, in his comments on that PR: the only way to skip a test under
+Miri is `#[cfg_attr(miri, ignore = "reason")]` on the test itself, with the `changes-tests`
+label; any other predicate naming `miri`, anywhere in the tree, test code included, is
+forbidden, and no label lifts it; and detecting Miri at run time is a known limit, left to
+review.
+
 ## Decision
 
 1. **The only way to skip a test under Miri.** The only place where `miri` may appear in a
@@ -50,8 +56,8 @@ label, a macro the check cannot read, a file brought in by `include!` or `#[path
 2. **Every other mention of `miri` is forbidden.** The identifier `miri`, raw (`r#miri`) or not,
    anywhere else in the tree is a finding that no label lifts: inside any attribute or macro
    invocation of a Rust source file (a `cfg`, a `cfg_attr`, a `cfg!`), in test code or not, and
-   in any `cfg` of a `Cargo.toml`, a `.cargo/config.toml` or a legacy `.cargo/config`, whether
-   the PR added it or not. In the nami crates (`crates/`), any other token that contains `miri`
+   in any `cfg` of a `Cargo.toml`, a `.cargo/config.toml` or a legacy `.cargo/config`, a
+   `--cfg miri` in any `rustflags` included, whether the PR added it or not. In the nami crates (`crates/`), any other token that contains `miri`
    in any case, a string literal or a doc comment included, is forbidden too, so that the plain
    way to read Miri's environment at run time (`MIRI_SYSROOT`, for example) fails; only the
    allowed attribute's `miri` and its reason string are exempt. A doc comment there that names
@@ -77,15 +83,18 @@ label, a macro the check cannot read, a file brought in by `include!` or `#[path
 6. **No Rust source hides outside the check's reach.** `include!` and `path`, raw or not, as a
    bare `#[path]` or inside a `cfg_attr` at any depth, are forbidden in every Rust source file,
    and so is a Cargo target `path` (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
-   `[[example]]`) or `[package] build` that is not a `.rs` file, or that lies under an excluded
-   directory. No label lifts these, so no file the check does not read becomes Rust source.
+   `[[example]]`) or `[package] build` that is not a `.rs` file. Every Cargo `path` (targets,
+   `build`, dependencies of every kind and every `[target.*]` table, `[workspace]` members and
+   `[patch]` entries) is resolved against its manifest's directory, with `..` normalized, and
+   refused if it leaves the walked tree or lies under an excluded directory. No label lifts
+   these, so no file the check does not read becomes Rust source.
    Points 2 and 6 read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config`
    below the repository root, in any directory, `docs` included, except under the root's
    `target/`, `lints/target/` and `.git/`.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
-   escape or a scan of `std::env::vars()`, is not caught by these rules. It is left to review
-   and to the `changes-tests` label, by the maintainer's decision on #248.
+   escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
+   the label on it. It is left to review, by the maintainer's decision on #248.
 
 Points 1 and 2's predicate rule, and point 7, are the maintainer's decisions on #248, in his
 comments on that PR. The token rule in `crates/`, points 3 to 6 and the walk are this ADR's
@@ -113,7 +122,7 @@ counts; that is #249.
   task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
   because it runs beside `literal-and-cfg-forms`, which owns the same file. Point 2 already
   rejects a Miri skip without a reason. For point 4's other forms, review checks the reasons.
-- Point 7: no mechanism, by the maintainer's decision; review and the `changes-tests` label.
+- Point 7: no mechanism, by the maintainer's decision; review only.
 
 One known gap, closed by a planned task: until `test-integrity` merges, nothing enforces these
 points; it comes before `miri`, the first task that adds a Miri skip.
@@ -127,14 +136,15 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   a later change makes too slow for Miri, needs the label.
 - **A test cannot be made smaller under Miri,** since `cfg!(miri)` is forbidden. It runs whole
   under Miri, or it is skipped with the attribute and the label.
-- **No Miri helper can exist,** in the tests or outside them, so no test reaches a Miri skip
-  through a call.
-- **`include!` and `#[path]` are gone from Rust source,** and Cargo targets are `.rs` files. No
+- **No `cfg`-based Miri helper can exist** (see point 7 for runtime detection), in the tests or
+  outside them, so no test reaches a `cfg`-based Miri skip through a call.
+- **`include!` and `#[path]` are gone from Rust source,** Cargo targets are `.rs` files, and no
+  Cargo `path` points outside the walked tree or into an excluded directory. No
   file uses either today, outside string literals and comments, which the check does not read
   as tokens.
 - **A doc comment in `crates/` cannot name Miri.** The reason for a Miri skip goes in the
   attribute's reason string, the one exempt place.
-- **What stays outside these rules,** seen only by review and the label:
+- **What stays outside these rules,** seen only by review:
   - runtime detection of Miri without the token, point 7;
   - a skip on a runtime condition that does not name Miri, such as an early return when a
     computation takes too long. It is not specific to Miri;
