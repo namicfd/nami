@@ -2344,10 +2344,10 @@ mod tests {
     }
 
     // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
-    // lint, a new one, the only form that tidy's `lint-library-order` lets through in the
-    // top-level `register_lints`, where the ratchet's dialect allows such calls
-    // (ADR-20261202-2045). Two new lints, each in a statement of its own, are additive; one new
-    // statement that names both is an edit, and so is one that names an existing lint or none.
+    // lint, a new one (ADR-20261202-2045). Tidy's `lint-library-order` refuses only two or more
+    // names; the class also requires the one name to be new. Two new lints, each in a statement
+    // of its own, are additive; one new statement that names both is an edit, and so is one
+    // that names an existing lint or none.
     #[test]
     fn a_registration_names_one_new_lint() {
         let lib = "lints/src/lib.rs";
