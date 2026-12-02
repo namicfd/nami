@@ -7,8 +7,8 @@
 //! the last verdict's head is an ancestor of it. Its delta is `git diff <that head> <head>`, or,
 //! when `main` was merged in since, the diff from that head merged with the new merge base, so
 //! that `main`'s own changes are left out. Anything else, no earlier verdict, a head that a
-//! force-push or rebase made no ancestor, or a merge with `main` that conflicts, is a full
-//! review, which is always safe: it is what every review was before.
+//! force-push or rebase made no ancestor, a merge with `main` that conflicts, or a delta that is
+//! not UTF-8 text, is a full review, which is always safe: it is what every review was before.
 //!
 //! The chain is what makes an approval cover the whole PR. The first verdict is a full review.
 //! Each later one covers the change since the verdict before it. Every blocking finding of any
@@ -17,6 +17,7 @@
 //! fixed or settled.
 
 use std::path::Path;
+use std::str;
 
 use crate::issue::github::{optional_string, string_at};
 use crate::json::Value;
@@ -185,7 +186,9 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
                  so `main`'s changes cannot be told from the author's"
             )));
         }
-        let tree = printed.lines().next().unwrap_or_default().trim().to_owned();
+        // A clean merge prints only the tree's ID: strict UTF-8, and a SHA, or it is not one.
+        let first = printed.split(|byte| *byte == b'\n').next().unwrap_or_default();
+        let tree = str::from_utf8(first).unwrap_or_default().trim().to_owned();
         if !super::is_sha(&tree) {
             return Err(format!("git merge-tree printed no tree for {base} and {since}"));
         }
@@ -193,10 +196,19 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
     } else {
         since.to_owned()
     };
-    let (diffed, patch) = run(root, &["diff", "--no-color", "--no-ext-diff", &from, head])?;
+    let (diffed, printed) = run(root, &["diff", "--no-color", "--no-ext-diff", &from, head])?;
     if !diffed {
         return Err(format!("git diff {from} {head} failed"));
     }
+    // The delta is text for the lead. A lossy decode would show it other bytes than the PR's,
+    // so a delta that is not UTF-8 is reviewed in full, where `diff.patch` keeps git's bytes.
+    let Ok(patch) = String::from_utf8(printed) else {
+        return Ok(Scope::Full(format!(
+            "the change since the last head with a verdict, `{since}`, is not UTF-8 text, so it \
+             cannot be shown as a delta"
+        )));
+    };
+    assert!(main_merged || from == since, "without a merge of main, the delta starts at `since`");
     Ok(Scope::Delta { since: since.to_owned(), patch, main_merged })
 }
 
@@ -209,23 +221,23 @@ fn ancestor(root: &Path, older: &str, newer: &str) -> Result<bool, String> {
 
 /// Runs `git <arguments>` in `root`: `(true, stdout)` when it exits 0, and `(false, stdout)`
 /// when it says "no": exit 1 (not an ancestor, a merge that conflicts), or 128 from `cat-file
-/// -e` (no such commit).
+/// -e` (no such commit). The stdout is git's bytes: each caller decodes what it reads, only
+/// once the exit code says what the run meant.
 ///
 /// # Errors
 ///
-/// When git cannot start, exits otherwise, or prints what is not UTF-8.
-fn run(root: &Path, arguments: &[&str]) -> Result<(bool, String), String> {
+/// When git cannot start, or exits otherwise.
+fn run(root: &Path, arguments: &[&str]) -> Result<(bool, Vec<u8>), String> {
+    assert!(!arguments.is_empty(), "git runs a subcommand");
     let output = claims::git_command(root, arguments, &[])
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
-    let stdout = String::from_utf8(output.stdout)
-        .map_err(|_| format!("git {} printed invalid UTF-8", arguments.join(" ")))?;
     let code = output.status.code();
     let missing = arguments.first() == Some(&"cat-file") && code == Some(128);
     match code {
-        Some(0) => Ok((true, stdout)),
-        Some(1) => Ok((false, stdout)),
-        _ if missing => Ok((false, stdout)),
+        Some(0) => Ok((true, output.stdout)),
+        Some(1) => Ok((false, output.stdout)),
+        _ if missing => Ok((false, output.stdout)),
         _ => Err(format!(
             "git {} failed: {}",
             arguments.join(" "),

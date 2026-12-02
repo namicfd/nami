@@ -1,7 +1,8 @@
 //! Where the base's cases are planted in the head tree.
 //!
 //! They go at their own virtual path, and at paths drawn per run from the head tree, so that rule
-//! code cannot pass by recognising the planted cases (ADR-0022, §6). This is hardening, not proof.
+//! code cannot pass by recognising the planted cases (ADR-0022, §3 and §4). This is hardening, not
+//! proof.
 //!
 //! A drawn path counts only if the base's own tidy reports the same `(rule, line)` pairs there
 //! as at the case's virtual path. Two paths lie in the case's own scope: one overwrites a real

@@ -495,8 +495,9 @@ mod tests {
         scratch.write("docs/design/README.md", "");
         scratch.write("docs/design/0001-x.md", "- Status: Accepted\n");
         scratch.write("docs/design/notes.md", "Not an ADR, and not the index.\n");
-        // A technical ADR that passes the per-file rules but amends a policy ADR and has a
-        // status that no ADR on `main` has, and a committed technical index that lists it.
+        // A technical ADR that amends a policy ADR and has a status that no ADR on `main` has,
+        // which `adr-status` and `adr-in-force` report, and a committed technical index that
+        // lists it.
         let sections = "## Context\n## Decision\n## Enforcement\n## Consequences\n\
                         ## Alternatives considered\n## Evidence\n";
         let technical = format!(
@@ -578,9 +579,10 @@ mod tests {
             ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
                 .into_iter()
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
-                .chain(["adr-kind", "adr-in-force", "adr-index-doc", "adr-number"])
+                .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
+                .chain(["adr-number"])
                 .chain(["adr-section"; 6])
-                .chain(["adr-summary", "adr-in-force", "adr-id"])
+                .chain(["adr-status", "adr-summary", "adr-in-force", "adr-id"])
                 .chain(planned_tasks)
                 .chain(["plan-files", "tasks-json", "plan-section", "task-graph", "plan-stage"])
                 .chain(["adr-reference", "expect-budget"])
@@ -687,6 +689,7 @@ mod tests {
             "adr-index-doc",
             "adr-number",
             "adr-section",
+            "adr-status",
             "adr-summary",
             "doc-tool-name",
             "rules-doc",
@@ -708,7 +711,9 @@ mod tests {
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n").len(), 1);
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\ndemo = \"1\"\n").len(), 0);
         assert_eq!(rules("crates/demo/src/lib.rs", "fn a() { loop {} }"), ["unbounded-loop"]);
-        assert_eq!(rules("docs/design/0001-x.md", "- Status: Accepted\n").len(), 7);
+        let accepted = rules("docs/design/0001-x.md", "- Status: Accepted\n");
+        assert_eq!(accepted.len(), 8, "{accepted:?}");
+        assert!(accepted.contains(&"adr-status"), "an old status is malformed: {accepted:?}");
         assert_eq!(rules("crates/demo/src/a.snap.new", ""), ["snapshot-draft"]);
         assert_eq!(
             rules("Cargo.toml", "[workspace.dependencies.libm]\npackage = \"a\"\n").len(),
