@@ -6,7 +6,8 @@ How `namicfd/nami` is configured on GitHub, and how to set up the same thing aga
 - ADR-0009: hosting and the merge gate;
 - ADR-0015: protected paths gated at review;
 - ADR-0022: rule paths that merge on the ratchet's proof;
-- ADR-0023: one GitHub App per role, and the rules for a CI job that holds an app's key.
+- ADR-0023: one GitHub App per role, and the rules for a CI job that holds an app's key;
+- ADR-20261202-2031: the nightly mutants shards on the maintainer's self-hosted runner, and its `nami-runners` app.
 
 Every command below was run against `namicfd/nami` on 2026-11-25.
 
@@ -20,7 +21,7 @@ Every command below was run against `namicfd/nami` on 2026-11-25.
 | `.claude/settings.json` (`env`): the bot's git identity (step 6) | The app's private key on each machine, at `$NAMI_AGENT_KEY` or `~/.config/nami/nami-agent.pem` |
 | `.github/workflows/queue.yml`: the job that acts as `nami-ci[bot]` in CI | The `nami-ci` app, its environment `nami-ci` with the secret `NAMI_CI_PRIVATE_KEY`, and the repository variable `NAMI_CI_CLIENT_ID` (step 8) |
 | `.github/workflows/review.yml`: the CI-hosted AI review, which posts and approves as `nami-reviewer[bot]` | The `nami-reviewer` app, its environment `nami-reviewer` with the secret `NAMI_REVIEWER_PRIVATE_KEY`, Anthropic's federation rule and its service account in the Claude Console, and the repository variables `NAMI_REVIEWER_CLIENT_ID` and `NAMI_REVIEWER_LOGIN` (step 11) |
-| `runs-on` of the `mutants-full` job in `.github/workflows/post-merge.yml` | The self-hosted `nami-home` runner, its `nami-runners` app and the repository variable `NAMI_NIGHTLY_RUNNER`, all the maintainer's: see [self-hosted-runners.md](self-hosted-runners.md) |
+| `runs-on` of the `mutants-full` job in `.github/workflows/post-merge.yml` | The self-hosted `nami-home` runner, its `nami-runners` app and the repository variable `NAMI_NIGHTLY_RUNNER`, all the maintainer's: step 12, and [self-hosted-runners.md](self-hosted-runners.md) |
 
 When you change a setting on GitHub, update this file.
 
@@ -436,3 +437,50 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 
 - **The app's key:** generate a new key in the app's settings, replace the secret, delete the file, then delete the old key there. If it leaks, delete it first; tokens already issued expire within an hour. Then check the reviews, approvals and pushes by `nami-reviewer[bot]`.
 - **The Anthropic access:** there is no key to rotate. To cut it off, disable the federation rule or the service account in the Console. The model job fails, and uploads nothing, if an answer contains any identity token written during the run, or GitHub's request token.
+
+## 12. The self-hosted runner, `nami-home`
+
+**Set up on 2026-12-02, by the maintainer.** What the runner is, which job uses it and what a job there cannot reach are in [self-hosted-runners.md](self-hosted-runners.md); the policy is ADR-20261202-2031. The host, its image, its pool and its gatekeeper are set up from the maintainer's local runbook, not from this file. This step covers the GitHub side.
+
+### Set it up
+
+1. **The GitHub App `nami-runners`.** Create it as in step 5: webhooks off, only on this account. **Organisation** permission: Self-hosted runners, read and write. **No repository permission.** Install it on the organisation, which an organisation permission needs. Give it no bypass in any ruleset. Generate a private key and give it to the pool on the maintainer's machine, outside every runner's virtual machine; it never goes into a GitHub secret, a runner or an agent's sandbox.
+2. **The runner group.** Settings of the organisation → Actions → Runner groups → **Default**: allow public repositories, and under repository access choose **Selected repositories** with only `nami`.
+3. **The switch.** The repository variable `NAMI_NIGHTLY_RUNNER`, set to `["self-hosted","nami-home"]`, once a runner of the pool is online. Delete it to send the shards back to GitHub's runners.
+
+With `gh`, as the maintainer, for points 2 and 3 (`<id>` is the Default group's ID, which the first command prints):
+
+```sh
+ORG=namicfd
+gh api "orgs/$ORG/actions/runner-groups" --jq '.runner_groups[] | {id, name}'
+gh api -X PATCH "orgs/$ORG/actions/runner-groups/<id>" \
+  -F allows_public_repositories=true -f visibility=selected
+gh api -X PUT "orgs/$ORG/actions/runner-groups/<id>/repositories" \
+  -F "selected_repository_ids[]=$(gh api "repos/$REPO" --jq .id)"
+gh variable set NAMI_NIGHTLY_RUNNER --repo "$REPO" --body '["self-hosted","nami-home"]'
+```
+
+### Check it
+
+```sh
+gh api apps/nami-runners --jq '.permissions'
+gh api "orgs/$ORG/actions/runner-groups" \
+  --jq '.runner_groups[] | select(.default) | {name, visibility, allows_public_repositories}'
+gh api "orgs/$ORG/actions/runner-groups/<id>/repositories" --jq '[.repositories[].full_name]'
+gh api "orgs/$ORG/actions/runners" --jq '[.runners[] | {name, status, labels: [.labels[].name]}]'
+gh variable list --repo "$REPO"
+```
+
+Expect:
+
+- the permission `organization_self_hosted_runners` `write`, and nothing else;
+- the group `Default` with `visibility` `selected` and `allows_public_repositories` `true`, and only `namicfd/nami` in its repositories;
+- while the pool runs, a runner named `nami-home-…` with the labels `self-hosted`, `linux`, `x64` and `nami-home`;
+- `NAMI_NIGHTLY_RUNNER` among the variables while the shards should run at home.
+
+Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-to-end test: the log of each `mutants (full)` job starts with `Runner name: nami-home-…`, and "Set up runner" shows the gatekeeper's verdict.
+
+### Rotate or revoke
+
+- **The app's key:** generate a new key in the app's settings, give it to the pool, then delete the old key there. If it leaks, delete it first: its holder can register runners in the Default group and so take the nightly shards' jobs, though not read the repository's secrets. Then check the organisation's runners and remove any that the pool did not start.
+- **The runner itself:** delete `NAMI_NIGHTLY_RUNNER`. No job asks for the runner any more, and nothing else changes.

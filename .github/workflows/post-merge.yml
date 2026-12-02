@@ -142,7 +142,8 @@ jobs:
 
   # The shards run on the maintainer's self-hosted `nami-home` runner while the repository
   # variable `NAMI_NIGHTLY_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
-  # GitHub's runners when it is unset (docs/operations/self-hosted-runners.md).
+  # GitHub's runners when it is unset (ADR-20261202-2031,
+  # docs/operations/self-hosted-runners.md).
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards

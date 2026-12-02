@@ -1,13 +1,24 @@
 # Self-hosted runners
 
-nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here.
+nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here. The policy is ADR-20261202-2031; this page says what contributors need, and how to set up and check the GitHub side is in [github-setup.md](github-setup.md), step 12.
 
 ## The `nami-home` runner
 
 - **Labels:** `self-hosted`, `linux`, `x64`, `nami-home`.
 - **One job per runner.** Each runner is a virtual machine registered as a one-time (just-in-time) runner, named `nami-home-<slot>-<UTC time>`. It takes one job, powers off, and is replaced. A runner that stays idle for 6 hours is replaced too. A pool on the maintainer's machine keeps one ready.
-- **The image** is Ubuntu 26.04, matching GitHub's `ubuntu-latest`, with the pinned toolchains and cargo tools installed and the crates and the RustSec advisory database fetched ahead. It holds no `target/`, so every job builds from scratch. The maintainer rebuilds it by hand when a pin changes (`rust-toolchain.toml`, `lints/rust-toolchain.toml`, the tool versions in `.github/actions/setup/action.yml`). Until then, a job there installs the new pins itself, which is slower but correct.
+- **The image** is Ubuntu 26.04, matching GitHub's `ubuntu-latest` and its tools, such as `jq`, with the pinned toolchains and cargo tools installed and the crates and the RustSec advisory database fetched ahead. It holds no `target/`, so every job builds from scratch, and the cold build counts against the shard step's 185 minutes. The maintainer rebuilds it by hand when a pin changes (`rust-toolchain.toml`, `lints/rust-toolchain.toml`, the tool versions in `.github/actions/setup/action.yml`). Until then, a job there installs the new pins itself, which is slower but correct.
 - **Network:** the runners reach only DNS and public TCP ports 80 and 443.
+
+## What a job there cannot reach
+
+A job on the home runner runs `main`'s code, build scripts and tests included, on the machine where the agents work. So the virtual machine is the boundary (ADR-20261202-2031, point 4):
+
+- it holds no app key: not `nami-agent`'s (`$NAMI_AGENT_KEY`, `~/.config/nami/nami-agent.pem` on the host), not `nami-runners'`, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
+- it shares no folder or mount with the host, so neither the maintainer's home directory nor the agents' checkouts are in it;
+- it reaches only DNS and public TCP ports 80 and 443, so not the host, the local network or a service on either;
+- it starts from the image and is thrown away after one job, so no job sees another's files.
+
+These hold by the maintainer's setup of the host, which nothing in this repository can check.
 
 ## Which jobs use it
 
@@ -36,7 +47,7 @@ So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run a
 
 ## Registration: the `nami-runners` app
 
-The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permissions.
+The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permissions, and it never acts on the repository. Its key is with the pool on the maintainer's machine, outside every runner's virtual machine.
 
 The runners join the organisation's **Default** runner group. That group allows public repositories, which `namicfd/nami` is, and has only `nami` selected, so no other repository can send it jobs.
 
