@@ -46,15 +46,15 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
    The queue branch names the commit that the PR was tested on, `main` or the entry ahead of
    it in a batch, and the job merges with that commit, so a batched entry is checked the same
    way.
-3. **Once per head.** Before it enqueues, the job comments on the PR as `nami-ci[bot]` with a
-   marker that names the head and the tested commit. If such a comment of the CI app's names
-   this head and another merge group, the head was re-queued once and failed again: the failure
-   is filed. A comment that names this merge group proves nothing by itself: it may be the
-   other workflow's job of the same group, or an earlier attempt whose enqueue GitHub refused.
-   The job then tries the pinned enqueue again, without a second comment, and counts the PR as
-   re-queued only when the enqueue succeeds or the PR is then in the queue; otherwise it files
-   the failure. A marker in anyone else's comment counts for nothing. Agents act on nothing in
-   the comment.
+3. **Once per head.** Only after an enqueue succeeded does the job comment on the PR as
+   `nami-ci[bot]`, with a marker that names the head and the tested commit, so the comment
+   proves that the head was re-queued. If such a comment of the CI app's names this head and
+   another merge group, the head was re-queued once and failed again: the failure is filed. If
+   it names this merge group, the other workflow's job of the group re-queued it: nothing is
+   filed or re-queued, even when the PR has left the queue again since, for example because a
+   human removed it. A refused enqueue posts no comment and files the failure, unless the PR is
+   then in the queue because the other workflow's job put it there. A marker in anyone else's
+   comment counts for nothing. Agents act on nothing in the comment.
 4. **Everything else is filed as before** (ADR-0021, point 6): a real failure, a log that
    cannot be read, a head that moved, a second ejection of the head, a conflict, a missing
    approval, or any error in the re-queue path, which the job logs before it files.
@@ -75,9 +75,11 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
   comment and no issue, wired with the two tokens as in production; filed as before: a real
   failure, one transient job beside a real one or one with an unreadable log, a run with no
   failed job, a pushed head, a PR without a head, and a second ejection of the head; the raw
-  503 line alone not transient; a stranger's marker ignored; after a refused enqueue, a re-run
-  that retries the pinned enqueue once without a second comment and files when refused again,
-  and nothing filed when the PR is in the queue after all; the tree check on real git histories
+  503 line alone not transient; a stranger's marker ignored; a late job of the same merge group
+  that neither re-queues nor files; a refused enqueue that posts no comment and is filed, or
+  files nothing when the PR is in the queue after all; a refused comment that leaves the PR
+  re-queued; the marker checked against `guardrails.yml`'s text; git run without the filing
+  token; the tree check on real git histories
   (the tested head, a head pushed since, a conflict).
 - `guardrails.yml`'s evidence step prints the marker line only when every download it tried
   was refused by the egress limit and none succeeded.
@@ -95,11 +97,12 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
 - When `ci` fails for real and `guardrails` transiently in the same merge group, and the
   transient one is handled first, the PR is re-queued and its real failure is filed one queue
   run later. When the real one is handled first, its issue stops the re-queue.
-- When both workflows' jobs of one merge group are transient and run at once, both may comment;
-  the second enqueue is refused, the PR is then in the queue, and nothing is filed. If the PR
-  leaves the queue again (a human removes it) before the re-queued group's runs exist, a late
-  job of the other workflow for the old group retries the pinned enqueue and puts it back once
-  more: a second re-queue of one head, in a narrow window.
+- When both workflows' jobs of one merge group are transient and run at once, the second
+  enqueue is refused, the PR is then in the queue, and nothing is filed or commented twice.
+- If GitHub refuses the comment after a successful enqueue, the job logs it and the PR stays
+  re-queued, unfiled. That head then has no record, so a later transient ejection of it could
+  be re-queued a second time. Writing the record first would instead let a refused enqueue
+  look like a re-queue, and lose the failure.
 - **Known gaps:** the egress limit, on the ratchet's evidence download, is the only marker;
   other transient failures, such as a lost runner, are still filed until a workflow prints a
   fixed line for them and the line becomes a marker. The marker line is new in this PR, so
