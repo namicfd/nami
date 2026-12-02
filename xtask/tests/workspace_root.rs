@@ -1,4 +1,4 @@
-//! `cargo xtask` checks the checkout it runs in, not the one it was compiled in (issue #30).
+//! `cargo xtask` checks the checkout it runs in, not the one it was compiled in.
 //!
 //! A caching `rustc-wrapper` such as sccache can hand one worktree the xtask binary built in
 //! another. A root compiled in with `env!("CARGO_MANIFEST_DIR")` then names the other tree.

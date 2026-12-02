@@ -1,0 +1,11 @@
+// path: crates/solver/src/example.rs
+//! Comments that describe the code as it is. Code spans and fenced code are not prose.
+
+/// Fills the ghost cells before the first step: the update reads one cell past each end, and
+/// the values must round-trip through `fill_ghosts`, rounded to the last bit. A positional
+/// argument is written `#1` in the format string `"{0} #1"`.
+///
+/// ```
+/// let round = 2; // #1 is code here.
+/// ```
+fn fill_ghosts() {}

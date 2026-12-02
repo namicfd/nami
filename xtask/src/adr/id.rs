@@ -65,7 +65,7 @@ pub enum Reference {
 
 impl Stamp {
     /// The stamp for this calendar minute, or `None` if no such minute exists or it lies
-    /// before [`YEAR_MIN`].
+    /// outside the years [`YEAR_MIN`] to 9999, the last that four digits can write.
     #[must_use]
     pub fn new(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Option<Self> {
         let is_valid = (YEAR_MIN..=9999).contains(&year)

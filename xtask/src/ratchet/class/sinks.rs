@@ -1,6 +1,5 @@
 //! The report lists that a dispatch call may extend: where an existing function of the base
-//! collects the reports it returns or records, and does nothing else with them (review of #57,
-//! rounds 6 and 7).
+//! collects the reports it returns or records, and does nothing else with them.
 //!
 //! `place.extend(call)` adds to whatever `place` is. On an allow-list or an exemption set it
 //! loosens the rule that reads it: `names.extend(vendored(&root))` in `workspace_crates` would
@@ -31,8 +30,7 @@
 //! returned list into the function that receives it. A base that post-processed a report list
 //! there would pass. Only post-processing that depends on the other reports can hide one
 //! (`dedup`, `truncate`, a branch on `len()`); no base in the rule paths does it today: its
-//! callers sort stably or filter by rule id. A base that starts to is a reviewed edit (review
-//! of #57, round 8).
+//! callers sort stably or filter by rule id. A base that starts to is a reviewed edit.
 
 use std::collections::BTreeSet;
 

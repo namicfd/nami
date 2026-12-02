@@ -1,15 +1,15 @@
 //! Where the base's cases are planted in the head tree.
 //!
 //! They go at their own virtual path, and at paths drawn per run from the head tree, so that rule
-//! code cannot pass by recognising the planted cases (ADR-0022, §3 and §4). This is hardening, not
-//! proof.
+//! code cannot pass by recognising the planted cases (ADR-0022, points 3 and 4). This is hardening,
+//! not proof.
 //!
 //! A drawn path counts only if the base's own tidy reports the same `(rule, line)` pairs there
 //! as at the case's virtual path. Two paths lie in the case's own scope: one overwrites a real
 //! file of the tree, the other is a new file with a random name in a real directory. A firing
 //! case also goes to a new file in each scope class of the tree ([`scope_placements`]): each
 //! crate, each crate's tests, and `xtask`, `lints`, `tools` and `docs`, so that a rule narrowed
-//! in code to spare one of them meets the case there (review of #57, round 3).
+//! in code to spare one of them meets the case there.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

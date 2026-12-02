@@ -112,8 +112,7 @@ fn a_branch_is_a_claim_with_or_without_its_claim_commit() {
 
 // Goal: when clones race for one task, exactly one wins; when they race for different tasks,
 // all win. Method: one thread per clone, all claiming at once as the same bot at the same
-// second on the same parent, so two claims would be the same commit if nothing set them apart
-// (#32).
+// second on the same parent, so two claims would be the same commit if nothing set them apart.
 #[test]
 fn racing_claims_have_one_winner() {
     let (root, clones, main) = setup("race", 4);

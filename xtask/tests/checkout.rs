@@ -189,7 +189,7 @@ impl Scratch {
     /// directory, with `payload` on stdin and the fake `just` and `cargo` first on `PATH`.
     fn hook(&self, event: &str, payload: &str, environment: &[(&str, &Path)]) -> Output {
         // Read at run time, not with `env!`: under sccache a compile-time path can name the
-        // binary of another worktree (#30).
+        // binary of another worktree.
         let xtask = env::var_os("CARGO_BIN_EXE_xtask")
             .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
         let mut child = Command::new(&xtask)
@@ -712,9 +712,9 @@ fn edits_in_a_worktree_use_its_own_check() {
     assert_eq!(cargo_calls(&project), Vec::<String>::new(), "the project never ran cargo");
 }
 
-// Goal: the worktree's own verdict decides for its own files, both ways (#27): a violation that
-// only the worktree's rules see blocks the edit, and a file that only the project's rules would
-// flag passes. Method: the fake `cargo` stands for a worktree whose rules disagree with the
+// Goal: the worktree's own verdict decides for its own files, both ways: a violation that only
+// the worktree's rules see blocks the edit, and a file that only the project's rules would flag
+// passes. Method: the fake `cargo` stands for a worktree whose rules disagree with the
 // project's, on a clean file and on an unreviewed snapshot that the project's rules flag.
 #[test]
 fn the_worktree_verdict_wins_for_its_own_files() {
@@ -992,7 +992,7 @@ fn protected_changes_are_found_since_the_merge_base() {
     assert!(unreadable.starts_with("cannot read .github/CODEOWNERS"), "{unreadable}");
 }
 
-/// GitHub with the issues #12 by the bot and #13 by an outsider.
+/// GitHub with the issues 12 by the bot and 13 by an outsider.
 struct Issues;
 
 impl GitHub for Issues {

@@ -56,7 +56,7 @@ pub struct Observations {
     /// Every run, in the order they ran.
     pub runs: Vec<Run>,
     /// Every phase of `observe` that failed, as the judge's step that reads it, with why. The
-    /// runs gathered before and after it are kept (review of #57, round 14).
+    /// runs gathered before and after it are kept.
     pub failures: Vec<(Step, String)>,
 }
 

@@ -11,8 +11,8 @@
 //! A rule in the style guide states the rule, its reason and its tag, with an example where one
 //! helps. What a mechanism sees and misses lives in the registry (a rule's `detail`) or in a
 //! lint's `### What it does` doc, and `cargo xtask rules` shows it. Then tightening a rule changes
-//! only the rule paths, not the code-owned style guide (issue #53). The rule `doc-tool-name`
-//! holds that line: rule prose that names a checking tool is describing the tool.
+//! only the rule paths, not the code-owned style guide. The rule `doc-tool-name` holds that
+//! line: rule prose that names a checking tool is describing the tool.
 
 use std::path::Path;
 use std::{fs, io};

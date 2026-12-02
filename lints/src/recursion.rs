@@ -125,7 +125,7 @@
 //!   of a `Vec` inside `Vec::clear`, whose body is not in this crate, so `impl Drop for Guard { fn
 //!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
 //!   holds for `truncate`, `retain` and the like, and for `drop(value)`: `std::mem::drop` is a
-//!   function of another crate too. (#157)
+//!   function of another crate too.
 //! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
 //!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
 //!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
@@ -147,8 +147,8 @@
 //!   drops what a `MaybeUninit` holds, so a cycle through it needs the foreign impl to reach into
 //!   the local type's storage.
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
-//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
-//!   async closures. (#163)
+//!   it captured, as far as the lint sees. nami bans `async` (tidy's `async` and `async-closure`),
+//!   but tidy does not see code inside a macro call.
 //! - A closure of kind `FnOnce` in a `std::panic::AssertUnwindSafe`, called through `FnOnce`, is
 //!   read as dropping its captures: only a `Box` around it is peeled off. That is a false positive,
 //!   not a missed cycle.
@@ -156,7 +156,7 @@
 //!   `PhantomData<T>`, reads as owning a `T`, though it cannot own one without `unsafe`. That is a
 //!   false positive, kept on purpose: the body of a `Drop` impl of another crate is not walked, and
 //!   it may drop a `T` that its bounds let it make, so the `PhantomData<T>` is what stands for it.
-//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning. (#164)
+//!   Tag with `PhantomData<fn() -> T>`, which the walk does not read as owning.
 //! - A cycle through a standard-library impl that forwards to a local one is not seen: `&a == &b`
 //!   calls `<&A as PartialEq<&B>>::eq`, whose body is in `core`.
 //! - A generic function is searched with its own parameters, so it is reported only if its cycle
