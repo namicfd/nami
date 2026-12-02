@@ -65,8 +65,8 @@ fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
     for block in comment_blocks(&comments) {
         let (prose, starts) = block_prose(block);
         for offset in history_offsets(&prose) {
-            let at = starts.partition_point(|&(start, _)| start <= offset);
-            let (_, line) = starts[at.checked_sub(1).expect("a match lies in a line of prose")];
+            let mut above = starts.iter().filter(|&&(start, _)| start <= offset);
+            let &(_, line) = above.next_back().expect("a match lies in a line of prose");
             lines.push(line);
         }
     }
@@ -116,7 +116,7 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
     let mut comments = Vec::new();
     let (mut state, mut line, mut line_has_code, mut resume) = (Lexer::Code, 1, false, 0);
     for (index, &byte) in bytes.iter().enumerate() {
-        if index > 0 && bytes[index - 1] == b'\n' {
+        if index.checked_sub(1).and_then(|previous| bytes.get(previous)) == Some(&b'\n') {
             (line, line_has_code) = (line + 1, false);
         }
         // No delimiter is inside a multi-byte character, so only character starts are read.
@@ -192,7 +192,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     }
     if let Some(after) = rest.strip_prefix('\'') {
         // A character literal, not a lifetime: `'x'`, or an escape such as `'\''` or `'\u{7f}'`.
-        let close = if after.starts_with('\\') {
+        let closing = if after.starts_with('\\') {
             after.get(2..).and_then(|tail| tail.find('\'')).map(|at| at + 2)
         } else {
             after
@@ -201,7 +201,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
                 .map(char::len_utf8)
                 .filter(|&width| after[width..].starts_with('\''))
         };
-        if let Some(close) = close {
+        if let Some(close) = closing {
             return (Lexer::Code, index + 1 + close + 1);
         }
     }
@@ -228,20 +228,13 @@ fn block_step(rest: &str, index: usize, depth: u32) -> (Lexer, usize) {
 fn comment_blocks<'list, 'text>(
     comments: &'list [LineComment<'text>],
 ) -> Vec<&'list [LineComment<'text>]> {
-    let mut blocks = Vec::new();
-    let mut start = 0;
-    for (index, pair) in comments.array_windows::<2>().enumerate() {
-        let [above, below] = pair;
-        let joins = below.marker == above.marker && below.line == above.line + 1 && !below.trailing;
-        if !joins {
-            blocks.push(&comments[start..=index]);
-            start = index + 1;
-        }
-    }
-    if start < comments.len() {
-        blocks.push(&comments[start..]);
-    }
-    assert_eq!(blocks.iter().map(|block| block.len()).sum::<usize>(), comments.len());
+    let blocks: Vec<_> = comments
+        .chunk_by(|above, below| {
+            below.marker == above.marker && below.line == above.line + 1 && !below.trailing
+        })
+        .collect();
+    let covered = blocks.iter().map(|block| block.len()).sum::<usize>();
+    assert_eq!(covered, comments.len(), "every comment is in exactly one block");
     blocks
 }
 
@@ -284,12 +277,13 @@ fn without_code_spans(prose: &str) -> String {
     let mut bytes = prose.as_bytes().to_vec();
     let mut next = 0;
     for (index, &(start, length)) in runs.iter().enumerate() {
-        let closer = runs[index + 1..].iter().position(|&(_, other)| other == length);
-        if let Some(close) = closer.map(|offset| index + 1 + offset)
+        let mut later = runs.iter().enumerate().skip(index + 1);
+        if let Some((close, &(close_start, close_length))) =
+            later.find(|&(_, &(_, other))| other == length)
             && index >= next
         {
-            let (close_start, close_length) = runs[close];
-            bytes[start..close_start + close_length].fill(b' ');
+            let span = bytes.get_mut(start..close_start + close_length);
+            span.expect("a code span lies in the prose").fill(b' ');
             next = close + 1;
         }
     }
