@@ -28,7 +28,7 @@ scheduled runs hours late.
    night tests `per_night` of them side by side: on night `d` (days since 03:17 UTC, the
    cron's time, on 1970-01-01, modulo 7), shards `d * per_night` to
    `d * per_night + per_night - 1`. Every mutant of an unchanged workspace is tested once in
-   seven nights.
+   seven nights, while no shard runs out of time.
 2. **A night holds at most four runners.** `per_night` is the fewest that keep each shard at
    250 mutants or fewer (about 60 to 85 minutes), and at most 4. A workspace too large for
    that gets fuller shards, which may run out of time; the fix is to raise the limits in
@@ -43,7 +43,8 @@ scheduled runs hours late.
 4. **A miss fails its shard,** as it failed the whole job before.
 5. **The maintainer can dispatch any night** (`workflow_dispatch` input `night`, 1 to 7), for
    example to repeat a night whose scheduled run GitHub dropped. Agents only re-run, as
-   AGENTS.md's rule on Actions write says; a re-run tests the night of the day it runs on.
+   AGENTS.md's rule on Actions write says. A re-run, or a dispatch without `night`, tests the
+   night of the last 03:17 UTC before it starts.
 
 ## Enforcement
 
@@ -65,6 +66,8 @@ shards untested until the same night of the next week, or a dispatch.
   holes.
 - A scheduled run that GitHub starts more than a day late, or a re-run on a later day, tests a
   later night, and the night it should have tested waits a week.
+- A shard that runs out of time leaves the tail of its slice untested, and the same tail every
+  week, until its limits are raised. Its job fails and its summary says so each time.
 - A night costs three runners for about an hour today, about 20 runner-hours a week. The
   repository is public, so the minutes are free.
 

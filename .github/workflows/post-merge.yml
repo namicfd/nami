@@ -37,9 +37,9 @@ jobs:
         run: just check-full
 
   # Full mutation testing, nightly only, in a rotation that covers every mutant once in
-  # `NIGHTS` nights (ADR-20261202-1025). The whole set needs about 20 to 26 runner-hours (about
-  # 4,700 mutants at 15 to 20 seconds each), far more than one job may take or one night should
-  # hold. So it is split into `NIGHTS * per_night` shards, and each night tests `per_night` of
+  # `NIGHTS` nights while no shard runs out of time (ADR-20261202-1025). The whole set needs
+  # about 20 to 26 runner-hours (about 4,700 mutants at 15 to 20 seconds each), far more than
+  # one job may take or one night should hold. So it is split into `NIGHTS * per_night` shards, and each night tests `per_night` of
   # them side by side: night `d` (days since the cron time of 1970-01-01, modulo `NIGHTS`)
   # tests shards `d * per_night` to `d * per_night + per_night - 1`. `per_night` is the fewest
   # that keep every shard at `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that
@@ -55,6 +55,9 @@ jobs:
     name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    # Setup takes about a minute with the tools cache, as on every pull request. A cache miss
+    # builds the tools from source and may run out of these 20 minutes; the night then tests
+    # nothing, and the job's timeout says so.
     timeout-minutes: 20
     outputs:
       shards: ${{ steps.count.outputs.shards }}
@@ -82,13 +85,19 @@ jobs:
           cargo mutants --list --colors never > mutants.list
           # grep exits 1 when it counts none; any other failure stops the step.
           count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
+          if [ "$count" -eq 0 ]; then
+            echo "::error::No line of 'cargo mutants --list' matches '<file>.rs:<line>:<col>: '." \
+              "The workspace has mutants, so the listing's format changed: fix the pattern."
+            exit 1
+          fi
           per_night=$(( (count + NIGHTS * PER_SHARD - 1) / (NIGHTS * PER_SHARD) ))
           per_night=$(( per_night < 1 ? 1 : per_night > PER_NIGHT_MAX ? PER_NIGHT_MAX : per_night ))
           shards=$(( NIGHTS * per_night ))
           if [ -z "$NIGHT_INPUT" ]; then
             # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
             # that a scheduled run that GitHub starts late, even after midnight, still tests
-            # its own day's night. A re-run tests the night of the day it runs on.
+            # its own day's night. A re-run, or a dispatch without `night`, tests the night of
+            # the last 03:17 UTC before it starts.
             night=$(( ($(date -u +%s) - 11820) / 86400 % NIGHTS ))
           elif [[ "$NIGHT_INPUT" =~ ^[1-9][0-9]*$ ]] && (( NIGHT_INPUT <= NIGHTS ))
           then
@@ -180,6 +189,13 @@ jobs:
               "${expected} mutants. Look first for missed or timed-out mutants above. If there" \
               "are none, the shards hold more mutants than fit: lower PER_SHARD, or raise" \
               "PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
+            exit 1
+          fi
+          # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
+          # tested its whole listing; anything else means `outcomes.json` was not read.
+          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
+            echo "::error::Shard ${LABEL} finished, but its outcomes.json says ${tested} of" \
+              "${expected} mutants were tested: the report could not read it."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
