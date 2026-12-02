@@ -31,8 +31,8 @@ fn commit(scratch: &Scratch, files: &[(&str, &str)], message: &str) -> String {
     git(scratch.root(), &["rev-parse", "HEAD"])
 }
 
-/// Merges `other` into the current branch; when it conflicts, takes `resolved` for every
-/// conflicting file in `files` and commits the merge. Returns the merge commit.
+/// Merges `other` into the current branch; when it conflicts, writes each path and text of
+/// `resolved` and commits the merge. Returns the merge commit.
 fn merge(scratch: &Scratch, other: &str, resolved: &[(&str, &str)]) -> String {
     let arguments = ["merge", "--quiet", "--no-gpg-sign", "--no-edit", other];
     let status = claims::git_command(scratch.root(), &arguments, &IDENTITY)
