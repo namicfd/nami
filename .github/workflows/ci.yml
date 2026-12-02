@@ -1,5 +1,8 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
-# `just check-full` runs exactly what developers and agents run locally.
+# The gate runs the recipes of `just check-full`, which developers and agents run locally, in
+# three parallel jobs: the static checks, the tests, and the release-checked tests. The job
+# `gate`, the required check, passes only when all three passed. `gate (checks)` fails when
+# `just check-full` gains or loses a recipe, until the jobs here run the new list.
 name: ci
 
 on:
@@ -22,8 +25,34 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  gate:
-    name: gate
+  checks:
+    name: gate (checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          cache: gate-checks
+      # The three jobs together run every recipe of `just check-full`, each once.
+      - name: The gate jobs run every recipe of just check-full
+        run: |
+          check="$(just --show check | tail -n 1)"
+          full="$(just --show check-full | tail -n 1)"
+          if [[ "$check" != "check: fmt-check tidy clippy test" \
+            || "$full" != "check-full: check deny dylint test-checked" ]]; then
+            echo "error: the recipes of \`just check\` or \`just check-full\` changed:" >&2
+            echo "  $check" >&2
+            echo "  $full" >&2
+            echo "Run each new recipe in a job of .github/workflows/ci.yml, then update the" >&2
+            echo "lists in this step." >&2
+            exit 1
+          fi
+      - name: just fmt-check tidy clippy deny dylint
+        run: just fmt-check tidy clippy deny dylint
+
+  tests:
+    name: gate (tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
@@ -38,8 +67,13 @@ jobs:
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: just check-full
-        run: just check-full
+        with:
+          nightly: 'false'
+          cache: gate-tests
+      - name: just test
+        run: just test
+      # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
+      # which the tests' build makes fast.
       # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
       # false to true, and only when that task's acceptance tests pass in this run; no change
       # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
@@ -80,6 +114,46 @@ jobs:
             echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
             exit 1
           fi
+
+  tests-checked:
+    name: gate (release-checked tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          nightly: 'false'
+          cache: gate-checked
+      - name: just test-checked
+        run: just test-checked
+
+  # The required check. It runs after the other three jobs whatever they concluded, so that it
+  # never counts as skipped, and passes only when all three passed: a failed, cancelled or
+  # skipped part fails it.
+  gate:
+    name: gate
+    needs: [checks, tests, tests-checked]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the gate passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          read -r -a results <<< "$RESULTS"
+          if [[ "${#results[@]}" -ne 3 ]]; then
+            echo "error: expected the results of 3 gate jobs, got: ${RESULTS}" >&2
+            exit 1
+          fi
+          for result in "${results[@]}"; do
+            if [[ "$result" != success ]]; then
+              echo "error: a gate job did not pass (results: ${RESULTS}); see its log" >&2
+              exit 1
+            fi
+          done
+          echo "All gate jobs passed: ${RESULTS}"
 
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:

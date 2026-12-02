@@ -1,6 +1,19 @@
 name: setup
 description: Install the pinned Rust toolchain and the pinned cargo tools, with caching.
 
+inputs:
+  nightly:
+    description: >-
+      Whether to install the dylint library's pinned nightly, which `just fmt-check`, `just
+      dylint` and the lints' UI tests need. A job that needs none of them saves about 16 s.
+    default: 'true'
+  cache:
+    description: >-
+      A name for the job's own build cache, for jobs that build different things in parallel.
+      Each such job keeps its own cache, so that the first to finish cannot save a target
+      directory without what the others build. Empty: the shared cache.
+    default: ''
+
 runs:
   using: composite
   steps:
@@ -9,6 +22,7 @@ runs:
       run: rustup toolchain install
 
     - name: Install the dylint library's pinned nightly (lints/rust-toolchain.toml)
+      if: inputs.nightly == 'true'
       shell: bash
       working-directory: lints
       run: rustup toolchain install
@@ -46,5 +60,9 @@ runs:
           ~/.dylint_drivers/
           target/
           lints/target/
-        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
-        restore-keys: build-${{ runner.os }}-${{ runner.arch }}-
+        # A named cache that does not exist yet starts from the most recent cache of the same
+        # lockfiles and toolchains, named or shared, and is saved under its own key.
+        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
+        restore-keys: |
+          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
+          build-${{ runner.os }}-${{ runner.arch }}-
