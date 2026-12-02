@@ -121,7 +121,7 @@
       "id": "naming-rules",
       "title": "Names: min_ident_chars and the forbidden abbreviations in clippy.toml, and tidy rules for qualifiers last, abbreviated segments and closures last (ADR-0033)",
       "depends_on": [
-        "lints-signatures-division"
+        "taskui-scaffold"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -135,7 +135,9 @@
         "xtask/fixtures/tidy",
         "xtask/src",
         "xtask/tests",
-        "lints/src"
+        "lints/src",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::clippy_fixtures::every_configured_lint_fires",
@@ -159,7 +161,9 @@
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md",
-        "crates/kernels/src"
+        "crates/kernels/src",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -178,7 +182,9 @@
         "docs/RULES.md",
         "xtask/fixtures/tidy",
         "xtask/src",
-        "xtask/tests"
+        "xtask/tests",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -199,7 +205,9 @@
         "xtask/src/tidy/tokens.rs",
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -222,7 +230,9 @@
         "lints/ui/same_type_params.stderr",
         "xtask/src/tidy/lints.rs",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -246,7 +256,9 @@
         "lints/ui/constant_eq.stderr",
         "xtask/src/tidy/lints.rs",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -275,7 +287,9 @@
         "xtask/src/tidy/rust_source.rs",
         "xtask/src/tidy/workspace.rs",
         "xtask/src/tidy/registry.rs",
-        "xtask/src/ratchet/dialect.rs"
+        "xtask/src/ratchet/dialect.rs",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::clippy_fixtures::every_configured_lint_fires",
@@ -373,7 +387,9 @@
         "crates",
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",

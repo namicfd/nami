@@ -4,7 +4,7 @@
       "id": "taskui-scaffold",
       "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split, and a dylint nightly that builds gpui (ADR-20261201-2115)",
       "depends_on": [
-        "determinism-hash"
+        "lints-signatures-division"
       ],
       "owner_paths": [
         "apps",
@@ -30,7 +30,8 @@
       "id": "taskui-model",
       "title": "taskui: the board model from plans and claims, its JSON state, and a deterministic layered layout of the dependency graph",
       "depends_on": [
-        "taskui-scaffold"
+        "taskui-scaffold",
+        "rustdoc-gate"
       ],
       "owner_paths": [
         "apps/taskui/src",

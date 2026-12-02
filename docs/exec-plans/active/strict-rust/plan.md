@@ -57,7 +57,7 @@ marks the tasks that merge on the ratchet's proof:
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
 lints-shadowing-visibility ── lints-paths-docs ── comment-history ── lints-signatures-division
-lints-signatures-division ── naming-rules
+lints-signatures-division ── taskui-scaffold (tracking-view) ── naming-rules
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
                          └─ test-integrity ── miri (beside them)
@@ -139,6 +139,24 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     and share files: after the three merges above, merging any two of them would no longer read
     in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
+- **`taskui-scaffold` moved forward on 2026-12-02** (maintainer: start it as soon as possible).
+  The tracking-view plan's first task owns the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
+  `ci.yml`, and nine of this plan's 19 tasks own at least one of those, so it joins the line
+  instead of waiting for `determinism-hash`. It comes after `lints-signatures-division`, which
+  shares `Cargo.toml` with it, and `naming-rules` waits for it. Every later task of this line
+  therefore waits for it, and so do M0's `m0-scaffold`, the guardrails tasks `usize-alias`,
+  `recursion-cross-crate` and `glossary` (through `review-tag-ratchet`), and the guardrails tasks
+  after them, `determinism-hash` included. M0 starts one task later than before.
+  - **A short gap, for the maintainer's review of the scaffold:** a CI task's acceptance test
+    reads the workflow it changes, in `xtask/tests/workflows.rs` (Rules for every task, above).
+    The scaffold changes `ci.yml` before `test-integrity`, the fourth task after it in this line,
+    creates that file, so the scaffold is an exception to that rule until `test-integrity` lands.
+  - If the scaffold is released because no nightly builds gpui, its dependants stay blocked until
+    a plan change takes it out of the line again.
+  - The tasks of this line whose rules check code, `naming-rules` to `rustdoc-gate` except
+    `test-integrity` and `miri`, also own `apps/taskui/src` and `apps/taskui/tests`, where they
+    fix their rules' firings, and tracking-view's `taskui-model` waits for `rustdoc-gate`, so
+    validation keeps the two plans' edits to those paths apart.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
