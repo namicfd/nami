@@ -68,10 +68,9 @@ fn is_verdict(review: &EarlierReview, reviewer: &str) -> bool {
     if !review.author_is_app || review.author != reviewer || !super::is_sha(&review.commit) {
         return false;
     }
-    let judged = [APPROVED, NOT_APPROVED]
+    [APPROVED, NOT_APPROVED]
         .iter()
-        .any(|start| review.body.starts_with(&format!("{start} `{}`:", review.commit)));
-    judged
+        .any(|start| review.body.starts_with(&format!("{start} `{}`:", review.commit)))
 }
 
 /// The heads on which the app `reviewer` gave a verdict, in the order of `reviews`, which
