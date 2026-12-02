@@ -7,8 +7,7 @@
 - Summary: A struct or enum that holds itself is reported by `nami_recursion`, unless a line of
   its doc reads ``Nesting depth capped by `NAME` `` and `NAME` is an integer `const` item of the
   type's module, and the lint's walk of what the type holds finishes; the code that builds the
-  values must check that constant. Any struct or enum whose walk does not finish is reported,
-  whatever its doc says.
+  values must check that constant.
 
 ## Context
 
@@ -44,10 +43,6 @@ later ADR can correct the Summary.
 ## Consequences
 
 - The ADR index, the style guide and the lint's doc state the same rule as point 2.
-- A type nested deep enough that a type its fields hold does not normalize within the
-  compiler's recursion limit is reported even when it does not hold itself. The lint's message
-  for that case already asks for a bug report when the type does not grow with its generic
-  arguments.
 
 ## Alternatives considered
 

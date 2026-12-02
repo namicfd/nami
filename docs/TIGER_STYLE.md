@@ -103,7 +103,7 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
 - **Use only simple, explicit control flow.** `[review]`
 - **Do not use recursion,** direct or mutual. This guarantees that everything that should be
   bounded is bounded. The one exception is the drop glue of a type whose doc names the constant
-  that caps how deep its values nest, and only where the check of what the type holds finishes
+  that caps how deep its values nest, and only where the walk of what the type holds finishes
   (ADR-20261202-0649, point 2; ADR-20261202-1348). `[dylint:nami_recursion]`
   `[planned:recursion-cross-crate]`
 - **No `dyn Trait` and no function pointers in `kernels`.** Static dispatch keeps the call
