@@ -33,19 +33,22 @@ drive headlessly would be built blind.
    `just check`. No nami crate depends on an app.
 2. **Apps may depend on gpui.** That is `gpui`, `gpui_platform` and, on Linux, `gpui_wgpu`,
    from `https://github.com/zed-industries/zed` at one revision pinned with `rev`, with their
-   transitive dependencies. Any other direct dependency of an app still needs an ADR. No
-   `[patch]` is added for gpui.
+   transitive dependencies. Besides gpui, an app may depend directly on `image`, `anyhow`, which
+   gpui's API returns, and `xtask`, by path. Any other direct dependency of an app still needs
+   an ADR. No `[patch]` is added for gpui.
 3. **`cargo deny` checks two graphs.** `deny.toml` checks the workspace without `apps/`,
    unchanged. `apps/deny.toml` checks the apps: the licences that gpui's tree uses at the
    pinned revision, listed by name; crates.io and the git repositories that tree needs, listed
    by URL; advisories denied; duplicate versions allowed. A licence or source that the list
    does not name fails the check.
 4. **Moving the Zed revision is a manifest change.** The code owner approves it (ADR-0008), and
-   its pull request reruns both `cargo deny` checks and the apps' headless tests on Linux and
-   macOS. The pinned stable toolchain and the dylint nightly must build that revision.
+   its pull request reruns both `cargo deny` checks and the apps' tests and headless renders on
+   Linux and macOS. The pinned stable toolchain and the dylint nightly must build that revision.
 5. **Every app runs headlessly.** It renders any of its states to a PNG without a display, runs
    a script of its actions, and writes its state as JSON and a text snapshot of what it shows
-   after each step. CI runs it on Linux, with software Vulkan, and on macOS.
+   after each step. CI runs its tests on Linux, with software Vulkan. On macOS, where headless
+   rendering works only on the main thread and tests run on worker threads, CI runs the tests
+   that do not render and renders through the app's binary.
 
 ## Enforcement
 
@@ -56,18 +59,21 @@ CODEOWNERS line and the CI jobs.
 - Point 1: `apps/*` is in the workspace's `members`, so `just check` and `just dylint` cover
   it; tidy's `runtime-dependency` already rejects any runtime dependency of a nami crate that
   is not `libm` or a crate under `crates/`.
-- Points 2 and 3: `just deny` runs `cargo deny --workspace --exclude <each app> check` with
-  `deny.toml` and `cargo deny --manifest-path apps/<name>/Cargo.toml --config apps/deny.toml
-  check` for each app. A new direct dependency of an app changes its `Cargo.toml`, which the code
-  owner reviews (CODEOWNERS: `**/Cargo.toml`); that review is the only gate for it. Cargo applies
-  `[patch]` only from the workspace root manifest, which tidy's `dependency-override` checks; a
-  `[patch]` in an app's manifest has no effect.
+- Points 2 and 3: `just deny` runs `cargo deny --locked --workspace --exclude <each app> check` with
+  `deny.toml` and `cargo deny --locked --manifest-path apps/<name>/Cargo.toml --config
+  apps/deny.toml check` for each app. A new direct dependency of an app changes its `Cargo.toml`,
+  which the code owner reviews (CODEOWNERS: `**/Cargo.toml`); that review is the only gate for it.
+  Cargo applies `[patch]` only from the workspace root manifest, which tidy's `dependency-override`
+  checks; a `[patch]` in an app's manifest has no effect.
 - Point 4: CODEOWNERS on every `Cargo.toml`, `Cargo.lock` and `deny.toml`, and a new line for
-  `/apps/deny.toml`, which the root-anchored `/deny.toml` does not cover. No CODEOWNERS line
-  covers the rest of `apps/`.
-- Point 5: a CI job builds each app on `ubuntu-latest` and `macos-latest` and runs its headless
-  tests. A new app adds a `Cargo.toml`, so the code owner reviews it, and with it whether it has
-  a headless mode; no tidy rule checks that.
+  `/apps/deny.toml`, which the root-anchored `/deny.toml` does not cover. A line for
+  `/apps/taskui/tests/golden/` puts that app's golden images and their comparison under the code
+  owner, as test expectations (ADR-0033, point 7). No CODEOWNERS line covers the rest of
+  `apps/`.
+- Point 5: on `ubuntu-latest`, `just check` runs each app's tests with Mesa's software Vulkan; on
+  `macos-latest`, a job runs the tests that do not render and the app's headless render through its
+  binary. A new app adds a `Cargo.toml`, so the code owner reviews it, and with it whether it has a
+  headless mode; no tidy rule checks that.
 
 ## Consequences
 
