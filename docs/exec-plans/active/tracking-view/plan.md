@@ -37,17 +37,17 @@ strict-rust, M0 or guardrails waits for this plan again, and the plan gains a fi
   `recursion-cross-crate`. Tidy requires tasks that may run at the same time to own disjoint
   paths, and none of them may wait for this plan, so the port waits for the last of them,
   `recursion-cross-crate`, which follows the others.
-- `taskui-scaffold` waits for the port, and for `determinism-hash` as before 2026-12-02: M0's
-  `m0-scaffold` shares `Cargo.lock` with it and `determinism-hash` shares `ci.yml`, and
-  `determinism-hash` follows both, and `rustdoc-gate` too.
+- `taskui-scaffold` waits for the port, and for `determinism-hash` as before 2026-12-02. The
+  scaffold shares `Cargo.lock` with M0's `m0-scaffold` and `ci.yml` with `determinism-hash`, and
+  `determinism-hash` comes after `m0-scaffold` and after `rustdoc-gate`.
 - The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`. The
   strict-rust tasks whose rules check code own those paths too, up to `rustdoc-gate`, which the
   scaffold follows, so the later taskui tasks need no edge of their own beyond the scaffold.
 - Where the port and the scaffold go in the order is #288's open question, which the maintainer
   decides. This order only takes them out of the line.
 
-**Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain
-and manifest. `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml` and
+**Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain,
+manifests and source. `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml` and
 CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on the
 AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directory
 `apps/taskui/tests/golden/` alone. The scaffold therefore adds every dependency the plan needs.
@@ -92,10 +92,16 @@ AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directo
   (`ty::Const::try_to_target_usize`). The lints written since may add more.
 - The task owns the lints' toolchain file, manifests and source, not their UI cases or the rest
   of the tree: every UI case passes unchanged, and the nightly's rustfmt (ADR-0033, point 6)
-  changes no file. If the target breaks either, release the task and say so on #288.
+  changes no file.
+- The nightly must build gpui, which the acceptance tests below do not check, since the app
+  comes only with the scaffold. Before the PR, run `cargo check -p taskui` on the branch
+  `spike/taskui` with the nightly, as #288 did, and say in the PR that it passed.
+- If no nightly that builds gpui lets the lints build with every UI case unchanged and leaves
+  rustfmt changing no file, release the task and file an issue that names the nightly and what
+  it breaks. The scaffold and the taskui tasks after it then stay blocked until a plan change.
 
 Acceptance: the lints build and `nami_lints::ui` passes with every UI case unchanged;
-`the_nightly_has_what_gpui_needs` calls `str::trim_prefix`, which `gpui_macros` uses, so it
+`the_nightly_has_str_trim_prefix` calls `str::trim_prefix`, which `gpui_macros` uses, so it
 compiles only on a nightly where that is stable, and fails on `nightly-2026-08-20`. `just dylint`
 is clean, and `cargo test --locked` in `lints/` passes, and `just fmt-check` changes no file, in
 the PR's `just check-full`.
@@ -138,6 +144,12 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
   thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
+- **An exception, for the maintainer's review of the scaffold:** strict-rust's rule that a CI
+  task's acceptance test reads the workflow it changes, in `xtask/tests/workflows.rs`, does not
+  bind the scaffold. Its acceptance tests read neither `ci.yml` nor `taskui.yml`.
+  `determinism-matrix`, which may run at the same time as the scaffold, owns that file. #283
+  stated the same exception while the scaffold sat in strict-rust's line, and this keeps it now
+  that the scaffold has left the line.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing

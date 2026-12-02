@@ -14,7 +14,7 @@
       ],
       "acceptance": [
         "nami_lints::ui",
-        "nami_lints::the_nightly_has_what_gpui_needs"
+        "nami_lints::the_nightly_has_str_trim_prefix"
       ],
       "passes": false
     },
