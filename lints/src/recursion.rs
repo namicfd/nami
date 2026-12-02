@@ -352,10 +352,12 @@ pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
                  ever larger versions of itself, and dropping one recurses (ADR-0006)"
             ),
             (Err(DropUnknown::Unnormalized), _) => format!(
-                "`{name}` cannot be shown not to hold itself: a type that its fields hold does \
-                 not normalize. If this is not a type that grows with its generic arguments, it \
-                 is a gap in the lint: file it with `cargo xtask issue file --kind bug \
-                 <file.md>` (ADR-0006)"
+                "`{name}` cannot be shown not to hold itself: a projection in a type that its \
+                 fields hold does not normalize, so the lint could not finish walking what they \
+                 hold, and it reports `{name}`. Most likely normalizing the projection grows \
+                 with generic arguments or nests deeper than the compiler's recursion limit. If \
+                 it does neither, file it with `cargo xtask issue file --kind bug <file.md>` \
+                 (ADR-0006)"
             ),
         };
         span_lint(cx, lint, tcx.def_span(item), message);
