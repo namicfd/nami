@@ -70,11 +70,17 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Workspace,
         summary: "An ADR on `main` is in force: its only status line, if any, is `- Status: \
                   Superseded by ADR-<id>`, once, in its header.",
-        detail: "Reads every line that starts with `- Status:`, in any case, in the header or \
-                 below it, and reports any other status, a second status line, one below the \
-                 header, and a successor without an ID. An indented status line, another \
-                 bullet (`*`, `+`) or emphasis (`- **Status:**`), and a status named in prose \
-                 are not read.",
+        detail: "Reads every status line, in the header or below it, in any case and any form \
+                 of list item: indented, nested up to four bullets deep (`- - Status:`), with \
+                 the bullet `-`, `*` or `+`, and with emphasis or spacing around the key \
+                 (`- **Status:**`, `- Status :`). It reports any other status, a second \
+                 status line, one below the header, a successor in another form, and a \
+                 successor without an ID. Lines in fenced code count too. \
+                 Not read: a status named in prose, a line without a bullet (`Status:`, \
+                 `**Status:**`), an ordered item (`1. Status:`), a `## Status` heading, a key \
+                 in backticks, a table row, a blockquoted item (`> - Status:`), a task-list item \
+                 (`- [ ] Status:`), doubled emphasis (`- ** **Status:**`), and an item nested \
+                 deeper than four bullets.",
         reference: "ADR-20261129-1613",
     },
     Rule {
@@ -130,8 +136,12 @@ pub const RULES: &[Rule] = &[
         id: "adr-status",
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
-        detail: "An ADR needs none. Which status the tree allows is the workspace rule \
-                 `adr-in-force`.",
+        detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
+                 `- Status: Proposed`, `- Status: Accepted`, `- Status: Deprecated` or \
+                 `- Status: Superseded by ADR-`; a status line in any other form (indented, \
+                 nested, the bullet `*` or `+`, emphasis, another case or spacing) or with \
+                 another status is malformed. Which status the tree allows is the workspace \
+                 rule `adr-in-force`.",
         reference: "ADR-0000",
     },
     Rule {
@@ -272,6 +282,30 @@ pub const RULES: &[Rule] = &[
         summary: "Lines in Rust sources are at most 100 columns.",
         detail: "rustfmt cannot wrap long string literals or comments, so tidy checks the limit.",
         reference: "TIGER_STYLE.md, Style by the numbers",
+    },
+    Rule {
+        id: "lint-library-order",
+        kind: RuleKind::Source,
+        summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
+                  that two pull requests that add lints whose names sort into different places \
+                  edit different lines.",
+        detail: "Applies to the Rust files below `lints/src/`. The lists are the lints that \
+                 `lib.rs`'s inner doc comment lists, as items that start with `- ` and the \
+                 lint's name in backticks, the lint declarations \
+                 (`declare_lint!`, `declare_tool_lint!`, by the name after `pub`), the \
+                 `declare_lint_pass!` items, the `impl`s of `LateLintPass` and `EarlyLintPass` \
+                 (by type), and, in a top-level function `register_lints`, the lints that its \
+                 `register_lints(&[..])` statements name, in order across statements, and the \
+                 passes that its `register_late_lint_pass` and `register_early_lint_pass` \
+                 statements register (the last path of one segment in the argument). Names \
+                 compare in lower case without underscores, so `NAMI_FLOAT_REDUCTION`, \
+                 `NamiFloatReduction` and `nami_float_reduction` sort alike; two names equal \
+                 that way are reported as a repeat. A `register_lints` call that names more than \
+                 one lint is reported too. The `mod` lines are left to rustfmt, which sorts \
+                 them. Not seen: items inside a module or behind a macro, registrations \
+                 nested in a block or a condition, and a pass registered through a path of \
+                 more than one segment, such as `Box::new(Pass::default())`.",
+        reference: "ADR-0022",
     },
     Rule {
         id: "magic-tolerance",

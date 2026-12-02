@@ -1,7 +1,0 @@
-# Commits that `git blame` skips: reformats that change layout and nothing else (ADR-0033).
-# GitHub's blame view reads this file; locally, run
-# `git config blame.ignoreRevsFile .git-blame-ignore-revs` once.
-#
-# Pull requests merge into `main` as one squashed commit, so a reformat's own commit on its branch
-# never reaches `main`. A reformat is listed here by the commit its pull request became on `main`,
-# added by a follow-up once that commit exists, with the pull request named in a comment above it.

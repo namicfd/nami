@@ -8,24 +8,33 @@
 //!   in this repository and whose author is `nami-agent[bot]` or a code owner: the model reviews
 //!   it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci` bot opens no
 //!   pull requests (ADR-20261129-1827).
+//! - `scope --pr <n> --head <sha> --base <sha> --out <dir>` decides what the review of `<sha>`,
+//!   whose merge base with `main` is `--base`, covers ([`scope`], ADR-20261202-0631): only the
+//!   change since the last head on which the reviewer app gave a verdict, when that head is an
+//!   ancestor, or else the whole PR. It writes `scope.md` into `<dir>`, and `delta.patch` for a
+//!   delta, and prints `scope=<full|delta>`, `since=<sha>` and `reason=` lines for
+//!   `$GITHUB_OUTPUT`. It runs git in this checkout, which must hold both heads.
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
-//!   `<dir>`: the PR's description and changed files, the reviewer app's open threads, the facts of
-//!   the trusted issues that the description lists as follow-ups (never an issue's body or
-//!   comments; ADR-20261129-1954), the code owners' comments anywhere else on the PR, with no one
-//!   else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema
-//!   and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at
-//!   `<tree>`. A follow-up issue that cannot be read is reported to the job's log and described as
-//!   not found: the thread that cites it stays open, so the review fails closed.
-//! - `post --pr <n> --head <sha> --result <file>` reads the model's answer as untrusted data
-//!   ([`findings`]), opens again the reviewer's threads that someone else resolved (only the
-//!   reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that the head
-//!   fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier thread
-//!   stays open, otherwise `COMMENT` with each blocking finding as an inline thread. It posts a
-//!   `COMMENT` that says there is no verdict, and approves nothing, when the review ran over its
-//!   budget or stopped early, could not reach the model (an API error or a failed sign-in), gave an
-//!   answer that cannot be read in the schema's shape, did not run `numerics-verifier` although
-//!   files under `crates/` or `tools/` changed, or has a blocking finding that no line of the diff
-//!   can hold.
+//!   `<dir>`, beside `scope`'s files: the PR's description and changed files, the reviewer app's
+//!   open threads, the facts of the trusted issues that the description lists as follow-ups (never
+//!   an issue's body or comments; ADR-20261129-1954), the code owners' comments anywhere else on
+//!   the PR, with no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`,
+//!   the answer's schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The
+//!   PR's tree is at `<tree>`. A follow-up issue that cannot be read is reported to the job's log
+//!   and described as not found: the thread that cites it stays open, so the review fails closed.
+//!   Without `scope.md` in `<dir>` it fails.
+//! - `post --pr <n> --head <sha> --result <file> [--since <sha>]` reads the model's answer as
+//!   untrusted data ([`findings`]), opens again the reviewer's threads that someone else resolved
+//!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
+//!   the head fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier
+//!   thread stays open, otherwise `COMMENT` with each blocking finding as an inline thread.
+//!   `--since` says that the review covered only the change since that head; the review's body says
+//!   which scope it had. It posts a `COMMENT` that says there is no verdict, and approves nothing,
+//!   when the review ran over its budget or stopped early, could not reach the model (an API error
+//!   or a failed sign-in), gave an answer that cannot be read in the schema's shape, did not run
+//!   `numerics-verifier` although files under `crates/` or `tools/` changed, has a blocking finding
+//!   that no line of the diff can hold, or names in `--since` a head on which the reviewer app gave
+//!   no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -37,6 +46,7 @@
 pub mod findings;
 pub mod forge;
 pub mod placement;
+pub mod scope;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -44,12 +54,18 @@ use std::process::ExitCode;
 use findings::{Findings, Outcome};
 use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
+use scope::Scope;
 
 use crate::issue::github::Gh;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
+use crate::task::plan::{self, Task};
 
-const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
-                     --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file>";
+const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | scope --pr <n> \
+                     --head <sha> --base <sha> --out <dir> | context --pr <n> --tree <dir> \
+                     --out <dir> | post --pr <n> --head <sha> --result <file> [--since <sha>]";
+
+/// The file in which `scope` tells the lead what the review covers; `context` needs it.
+const SCOPE_FILE: &str = "scope.md";
 
 /// The variable that holds the reviewer app's token, for the writes only.
 const REVIEW_TOKEN: &str = "NAMI_REVIEW_TOKEN";
@@ -115,11 +131,21 @@ pub fn execute(
             let trust = trust(root)?;
             Ok(select(forge, &trust, parse_pull(number)?, &sha(head)?)?.output())
         }
+        ["scope", "--pr", number, "--head", head, "--base", base, "--out", out] => {
+            let login = reviewer_login(reviewer)?;
+            let commits = (sha(head)?, sha(base)?);
+            scope_command(root, forge, login, parse_pull(number)?, &commits, Path::new(out))
+        }
         ["context", "--pr", number, "--tree", tree, "--out", out] => {
             let login = reviewer_login(reviewer)?;
             context(root, forge, login, parse_pull(number)?, Path::new(tree), Path::new(out))
         }
-        ["post", "--pr", number_text, "--head", head_text, "--result", file] => {
+        ["post", "--pr", number_text, "--head", head_text, "--result", file, rest @ ..] => {
+            let since = match rest {
+                [] => None,
+                ["--since", since_text] => Some(sha(since_text)?),
+                _ => return Err(USAGE.to_owned()),
+            };
             let text = std::fs::read_to_string(file)
                 .map_err(|error| format!("cannot read the review's result {file}: {error}"))?;
             let login = reviewer_login(reviewer)?;
@@ -134,7 +160,8 @@ pub fn execute(
                 ));
             }
             let answer = findings::read_result(&text);
-            post(forge, poster, (login, &trust), number, &head, &answer)
+            let commits = (head.as_str(), since.as_deref());
+            post(forge, poster, (login, &trust), number, commits, &answer)
         }
         _ => Err(USAGE.to_owned()),
     }
@@ -145,14 +172,18 @@ fn parse_pull(text: &str) -> Result<u32, String> {
     number.ok_or_else(|| format!("`{text}` is not a pull request number; {USAGE}"))
 }
 
-/// `text` if it is a full commit SHA: 40 lowercase hexadecimal digits.
+/// `text` if it is a full commit SHA ([`is_sha`]).
 fn sha(text: &str) -> Result<String, String> {
-    let is_sha =
-        text.len() == 40 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    if !is_sha {
+    if !is_sha(text) {
         return Err(format!("`{text}` is not a full commit SHA; {USAGE}"));
     }
     Ok(text.to_owned())
+}
+
+/// True when `text` is a full commit SHA: 40 lowercase hexadecimal digits. Never an option or
+/// a revision expression, so it is safe as an argument to git.
+fn is_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The reviewer app's login, which must be an app's (`[bot]`) and not the agents' app.
@@ -232,6 +263,32 @@ pub fn select(
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
 
+/// Writes what the review of `head` of pull request `number` covers into `out`: `scope.md`,
+/// and `delta.patch` for a delta. `base` is `head`'s merge base with `main`, and git runs in
+/// `root`. Returns the lines for `$GITHUB_OUTPUT` (ADR-20261202-0631).
+fn scope_command(
+    root: &Path,
+    forge: &dyn Forge,
+    reviewer: &str,
+    number: u32,
+    (head, base): &(String, String),
+    out: &Path,
+) -> Result<String, String> {
+    let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
+    let found = scope::scope(root, heads.last().map(String::as_str), head, base)?;
+    let mut written = vec![(SCOPE_FILE, found.describe())];
+    if let Scope::Delta { patch, .. } = &found {
+        written.push(("delta.patch", patch.clone()));
+    }
+    for (name, text) in &written {
+        let path = out.join(name);
+        std::fs::write(&path, text)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    assert!(out.join(SCOPE_FILE).is_file(), "`context` finds the scope it needs");
+    Ok(found.output())
+}
+
 /// Writes the review job's inputs into `out`, for the tree at `tree` (see the module's docs).
 fn context(
     root: &Path,
@@ -241,6 +298,13 @@ fn context(
     tree: &Path,
     out: &Path,
 ) -> Result<String, String> {
+    // The prompt points the lead at `scope.md`; a review without it would not know its scope.
+    if !out.join(SCOPE_FILE).is_file() {
+        return Err(format!(
+            "{} has no {SCOPE_FILE}: run `cargo xtask review scope` first",
+            out.display()
+        ));
+    }
     let pull = forge.pull(number)?;
     let files = forge.files(number)?;
     let trust = trust(root)?;
@@ -251,8 +315,11 @@ fn context(
         .replace("{tree}", &tree.display().to_string())
         .replace("{context}", &out.display().to_string());
     let agents = agents_json(root)?;
+    // The plans of `root`, `main`'s checkout: a branch names a task only if `main` defines it.
+    let (tasks, _) = plan::load(root)
+        .map_err(|error| format!("cannot read the plans in {}: {error}", root.display()))?;
     let written = [
-        ("pr.md", describe(number, &pull, &files)),
+        ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
@@ -275,27 +342,14 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 /// The pull request's description for the lead: its facts, its files, and its own text,
-/// marked as the author's.
-fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
+/// marked as the author's. `tasks` are the tasks that `main`'s plans define.
+fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile], tasks: &[Task]) -> String {
     let mut parts = vec![format!(
         "# Pull request #{number}\n\n- Title: {}\n- Author: {}\n- Branch: {}\n- Head: {}\n\
          - Base: {}\n",
         pull.title, pull.author, pull.head_ref, pull.head_sha, pull.base_sha
     )];
-    let task = pull.head_ref.strip_prefix("task/");
-    if let Some(issue) = task.and_then(|id| id.strip_prefix("issue-")) {
-        parts.push(format!(
-            "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
-             no `owner_paths` (docs/exec-plans/README.md).\n"
-        ));
-    } else if let Some(id) = task {
-        parts.push(format!(
-            "- Task: `{id}`. Its section is `### {id}` in `docs/exec-plans/active/*/plan.md`, \
-             and its `owner_paths` are in that plan's `tasks.json`, in the tree.\n"
-        ));
-    } else {
-        // Not a task branch: the description says what the change is for.
-    }
+    parts.extend(describe_scope(&pull.head_ref, tasks));
     parts.push(format!("\n## Changed files ({})\n\n", files.len()));
     for file in files {
         let note = if file.patch.is_some() { "" } else { " (no patch: binary or too large)" };
@@ -305,6 +359,51 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
     let text = parts.concat();
     assert!(text.starts_with("# Pull request"), "the description starts with its heading");
     text
+}
+
+/// The line that says what bounds the scope of a pull request from `branch`
+/// (ADR-20261202-0629): a plan task's section and `owner_paths`, when `tasks` (`main`'s) define
+/// the task that a `task/<id>` branch names; an issue, on `task/issue-<n>`; or the description's
+/// Summary, for requested work on `req/<slug>` and for a `task/` branch that no plan defines.
+/// Any other branch gets no line: its description says what the change is for.
+///
+/// The line holds no text of the branch's own: only an issue number that parses, or a task ID
+/// and files that `main`'s plans define. The branch's name is on the `Branch:` line already.
+fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
+    let summary = "its scope is the PR description's Summary";
+    if branch.starts_with("req/") {
+        return Some(format!("- Requested work: no plan task; {summary}.\n"));
+    }
+    let id = branch.strip_prefix("task/")?;
+    let none = format!(
+        "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+         defines, so there is no plan section and no `owner_paths`: {summary}.\n"
+    );
+    match crate::issue::number_of_id(id) {
+        Ok(Some(issue)) => {
+            return Some(format!(
+                "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section \
+                 and no `owner_paths` (docs/exec-plans/README.md).\n"
+            ));
+        }
+        // `issue-` without a canonical number after it names no issue, and no plan task
+        // either, since a task's ID never starts with `issue-`.
+        Err(_) => return Some(none),
+        Ok(None) => {}
+    }
+    let Some(task) = tasks.iter().find(|task| task.id == id) else {
+        return Some(none);
+    };
+    let plan_file = task.file.with_file_name("plan.md");
+    let line = format!(
+        "- Task: `{0}`. Its section is `### {0}` in `{1}`, and its `owner_paths` are in `{2}`, \
+         in the tree.\n",
+        task.id,
+        plan_file.display(),
+        task.file.display()
+    );
+    assert_eq!(line.lines().count(), 1, "the scope is one line: {line}");
+    Some(line)
 }
 
 /// The reviewer's open threads, for the lead to mark as fixed or not, with the replies of
@@ -569,13 +668,14 @@ fn definition(text: &str) -> Option<(String, String)> {
 }
 
 /// Posts the review of `head` that `answer` gives (see the module's docs); `trust` names the
-/// code owners, whose resolution of a thread stands.
+/// code owners, whose resolution of a thread stands, and `since`, for a delta, the head whose
+/// verdict the review built on.
 fn post(
     forge: &dyn Forge,
     poster: &dyn Poster,
     (reviewer, trust): (&str, &Trust),
     number: u32,
-    head: &str,
+    (head, since): (&str, Option<&str>),
     answer: &findings::Answer,
 ) -> Result<String, String> {
     let pull = forge.pull(number)?;
@@ -596,9 +696,23 @@ fn post(
         .collect();
     let needs_numerics =
         files.iter().any(|file| NUMERICAL_PATHS.iter().any(|prefix| file.path.starts_with(prefix)));
+    // A delta stands on the verdict on `since`: the post job checks that there is one, and
+    // takes no other job's word for it (ADR-20261202-0631).
+    let unfounded = match since {
+        Some(base) => {
+            let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
+            !heads.iter().any(|reviewed| reviewed == base)
+        }
+        None => false,
+    };
     let decision = match &answer.outcome {
+        _ if unfounded => {
+            let reason = "the review covered only the change since a head on which the \
+                          reviewer app gave no verdict";
+            Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
+        }
         Outcome::Reviewed(found) => {
-            let diff = Diff { files: &commentable, needs_numerics };
+            let diff = Diff { files: &commentable, needs_numerics, since };
             decide(found, &threads, &diff, head, &answer.cost)
         }
         Outcome::NoVerdict(reason) => {
@@ -686,6 +800,8 @@ pub struct Diff<'f> {
     /// True when a file under one of [`NUMERICAL_PATHS`] changed, so `numerics-verifier` must
     /// have run.
     pub needs_numerics: bool,
+    /// For a delta, the head with a verdict that it builds on; `None` for a full review.
+    pub since: Option<&'f str>,
 }
 
 /// One review to post, and the threads to open again and to resolve before it.
@@ -748,16 +864,18 @@ pub fn decide(
         comments.push((placed.path, placed.line, format!("{place}{label}{}", finding.body)));
     }
     let approve = comments.is_empty() && still_open == 0;
+    // `scope::reviewed_heads` finds the verdicts by these starts: change them together.
     let verdict = if approve {
-        format!("**Approved** `{head}`: the CI review found nothing blocking.")
+        format!("{} `{head}`: the CI review found nothing blocking.", scope::APPROVED)
     } else {
         format!(
-            "**Not approved** `{head}`: {} new blocking finding(s), as threads, and {still_open} \
-             earlier thread(s) still open.",
+            "{} `{head}`: {} new blocking finding(s), as threads, and {still_open} earlier \
+             thread(s) still open.",
+            scope::NOT_APPROVED,
             comments.len()
         )
     };
-    let body = review_body(&verdict, found, ignored, cost);
+    let body = review_body(&verdict, found, (ignored, diff.since), cost);
     assert!(!approve || comments.is_empty(), "an approval opens no thread");
     let event = if approve { "APPROVE" } else { "COMMENT" };
     Decision { event, body, comments, reopen, resolve }
@@ -766,14 +884,29 @@ pub fn decide(
 /// The review's body: the verdict, the reviewers, the summary, the suggestions and the counts.
 /// It is called only when `numerics-verifier` ran or was not needed ([`decide`]), so a skip
 /// it names is a true one.
-fn review_body(verdict: &str, found: &Findings, ignored: usize, cost: &str) -> String {
+fn review_body(
+    verdict: &str,
+    found: &Findings,
+    (ignored, since): (usize, Option<&str>),
+    cost: &str,
+) -> String {
     let skipped = if found.reviewers_run.iter().any(|name| name == "numerics-verifier") {
         ""
     } else {
         "; numerics-verifier skipped: nothing under `crates/` or `tools/` changed"
     };
+    let scope = since.map_or_else(
+        || "the whole pull request".to_owned(),
+        |base| {
+            format!(
+                "the change since `{base}`, the last head with a verdict; the reviews of the \
+                 earlier heads covered the rest, and their findings are threads until fixed \
+                 (ADR-20261202-0631)"
+            )
+        },
+    );
     let mut parts = vec![format!(
-        "{verdict}\n\nReviewers: {}{skipped}.\n\n{}\n",
+        "{verdict}\n\nScope: {scope}.\n\nReviewers: {}{skipped}.\n\n{}\n",
         found.reviewers_run.join(", "),
         found.summary
     )];
@@ -786,8 +919,8 @@ fn review_body(verdict: &str, found: &Findings, ignored: usize, cost: &str) -> S
         parts.push(format!("Thread IDs marked fixed that are no open thread of mine: {ignored}. "));
     }
     parts.push(format!(
-        "Cost: {cost} USD. A push dismisses this review's approval, and the new head is \
-         reviewed again (#59)."
+        "Cost: {cost} USD. A push dismisses this review's approval, and the next review covers \
+         the change since this head (#59, ADR-20261202-0631)."
     ));
     let body = parts.concat();
     assert!(body.starts_with(verdict), "the verdict comes first");
