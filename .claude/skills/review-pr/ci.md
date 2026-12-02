@@ -77,18 +77,21 @@ Each reviewer ends with a `FINDINGS … END` block.
    review, also drop each finding on what the delta neither touches nor breaks, and count it.
 2. **Merge duplicates** that both reviewers report.
 3. **Blocking or not.** A finding blocks when a careful maintainer would not merge the pull
-   request without its fix. Everything else is a suggestion. A finding that a check can be
-   defeated only by deliberate evasion is a suggestion, which may propose a follow-up issue
-   (ADR-20261202-1638): a route that an agent would take only to defeat the check, and that no
-   agent doing its task would write by accident, such as a symlink that hides a file from a path
-   rule, a banned string assembled at run time, an exotic Cargo or YAML feature, or input made so
-   that two parsers disagree. A common spelling the rule does not match, a file in a place it
-   does not look, or a usual Cargo or YAML form its parser misreads is an honest mistake, not
-   evasion. The finding still blocks when an honest mistake could fall through the same gap,
-   when the pull request weakens, narrows or removes an existing check and so opens the route,
-   when the pull request itself takes such a route, or when the gap lets text from authors that
-   ADR-0021 does not trust (issues, comments, fork pull requests) reach or steer an agent, a
-   review or CI.
+   request without its fix. Everything else is a suggestion.
+   - **Deliberate evasion is a suggestion** (ADR-20261202-1638): a route round a check that
+     needs an act whose only purpose is to defeat it, which no agent doing its task would take
+     by accident, such as a symlink that points a path rule at another file, a banned string
+     assembled at run time, an exotic Cargo or YAML feature, or input made so that two parsers
+     disagree. The suggestion names the route and may propose a follow-up issue.
+   - **Judge the route, not where it ends.** If an ordinary change could reach the same
+     unchecked place without such an act (a common spelling the rule does not match, a file
+     that an ordinary change writes where the rule does not look, a usual Cargo or YAML form
+     its parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
+   - **Deliberate evasion still blocks** when the pull request weakens, narrows, silences or
+     removes a check and so opens the route, when the pull request itself takes such a route,
+     or when the route lets external input reach or steer an agent, a review or CI: issues and
+     comments by authors that ADR-0021 does not trust, or a fork's pull request
+     (ADR-20261129-0635, ADR-0023).
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,

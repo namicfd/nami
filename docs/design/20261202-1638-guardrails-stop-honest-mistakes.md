@@ -3,18 +3,19 @@
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2: a thread open only for a deliberate-evasion finding
-  settles without a fix, point 3 below)
-- Summary: Guardrails catch an agent's honest mistakes, not a malicious agent. A finding that
-  only an agent set on defeating a check would exploit is a non-blocking suggestion: close the
-  hole if it is cheap, else name it as a known limit or file an issue. A gap an honest mistake
-  can fall through still blocks, and outsiders' text stays untrusted.
+  settles without a fix, point 3 below), ADR-20261129-1954 (its list of what settles a thread
+  besides a fix gains that case)
+- Summary: Guardrails catch an agent's honest mistakes, not a malicious agent. A finding whose
+  route needs an act whose only purpose is to defeat a check is a non-blocking suggestion: close
+  the hole if it is cheap, else write it down as a known limit or file an issue. An
+  honest-mistake gap still blocks, and outsiders' text stays untrusted.
 
 ## Context
 
 The checks, hooks and reviewers in nami exist because agents write most of the code and make
 mistakes: they forget a rule, misread one, or do not see that their change breaks it. The
 reviewers have also been asking whether a check holds against an agent that sets out to defeat
-it, and blocking on every route they found: a symlink that hides a file from a path rule, a
+it, and blocking on every route they found: a symlink that points a path rule at another file, a
 banned string assembled at run time, an exotic Cargo or YAML feature that a parser does not
 know, two parsers that disagree on the same file.
 
@@ -24,39 +25,45 @@ comment-history rule). No honest agent would have taken any of the routes found.
 holds against a determined adversary is rarely possible, so these loops do not end by
 themselves.
 
-The maintainer decided on 2026-12-02, through their supervisor session, that guardrails protect
-against agents' honest mistakes, not against a malicious agent, with one exception: untrusted
-external input.
+On 2026-12-02 the maintainer agreed in principle, through their supervisor session, that
+guardrails protect against agents' honest mistakes, not against a malicious agent, with one
+exception: untrusted external input. This PR is the proposal; its merge is the decision.
 
 ## Decision
 
-1. **The threat is the honest mistake.** A guardrail is judged by whether it stops an agent
-   that is doing its task and following `AGENTS.md`, but gets something wrong. It is not judged
-   by whether it stops an agent that sets out to defeat it.
-2. **What counts as deliberate evasion.** A route round a check is deliberate evasion when an
-   agent would take it only to defeat the check: no agent doing its task in the usual way would
-   write it by accident. The examples of the Context are such routes. A route that an ordinary
-   change could take without meaning to, such as a common spelling the rule does not match, a
-   file in a place the rule does not look, or a usual Cargo or YAML form the parser misreads, is
-   an honest-mistake gap, and this ADR does not apply to it.
-3. **A deliberate-evasion finding does not block.** A reviewer reports it as a suggestion, which
-   may propose a follow-up issue. The author closes the obvious, cheap holes in the same PR, and
-   states the rest as known limits, in the check's ADR or module doc, or files an issue
-   (ADR-0021). Nobody loops on them. A thread that is open only for such a finding counts as
-   settled once the reviewer confirms that it needs deliberate evasion.
-4. **What still blocks.** This decides only how a reviewer weighs a route that defeats a check
-   on purpose. Everything else holds in full:
-   - a gap that an honest mistake can fall through blocks as before, unless it is the short,
-     known gap that ADR-20261129-1954 lets a filed issue settle;
-   - a PR that weakens, narrows or silences a check blocks as before (`AGENTS.md`, "When a
-     check fails");
+1. **The threat is the honest mistake.** A guardrail is meant to stop an agent that is doing
+   its task and following `AGENTS.md`, but gets something wrong. It is not meant to stop an
+   agent that sets out to defeat it, and a check is not rejected for that reason alone.
+2. **What counts as deliberate evasion.** Judge the route, not where it ends. A route round a
+   check is deliberate evasion when it needs an act whose only purpose there is to defeat the
+   check, which no agent doing its task in the usual way would take by accident: a symlink that
+   points a path rule at another file, a banned string assembled at run time, an exotic Cargo or
+   YAML feature, input made so that two parsers disagree. A symlink is such an act. The route is
+   deliberate even when it ends in a place the check does not look. If an ordinary change could
+   reach the same place without such an act (a common spelling the rule does not match, a file
+   that an ordinary change writes where the rule does not look, a usual Cargo or YAML form the
+   parser misreads), that is an honest-mistake gap: a separate finding, to which this ADR does
+   not apply.
+3. **A deliberate-evasion finding does not block.** A reviewer reports it as a suggestion that
+   names the route, and may propose a follow-up issue. The author closes the obvious, cheap
+   holes in the same PR, and writes the rest down as known limits in the check's ADR or module
+   doc, or files an issue (ADR-0021). Nobody loops on them. A thread that is open only for such
+   a finding counts as settled once the reviewer confirms that it needs deliberate evasion.
+4. **What still blocks.** Points 1 to 3 change only how a route that defeats a check on purpose
+   is weighed, by the reviewer and by the author. Everything else holds in full:
+   - an honest-mistake gap blocks as before, unless it is the short, known gap that
+     ADR-20261129-1954 lets a filed issue settle;
+   - a PR that weakens, narrows, silences or removes a check blocks as before (`AGENTS.md`,
+     "When a check fails"), also when what it opens is a deliberate route;
    - a PR that itself takes such a route, to get its own change past a check, is working around
      the check, which `AGENTS.md` forbids: that blocks;
    - no existing check or trust rule is removed or loosened because of this ADR.
-5. **External input stays untrusted.** Text by authors that ADR-0021 does not trust, such as
-   outsiders' issues and comments, and fork PRs, is not an agent's mistake and may be hostile on
-   purpose. Every trust rule for it stays (ADR-0021, ADR-20261129-1954), and a finding that such input could reach or steer an agent, a review
-   or CI blocks, even when the route is deliberate. This ADR loosens nothing for external input.
+5. **External input stays untrusted.** Issues and comments by authors that ADR-0021 does not
+   trust, and fork PRs, which the review does not run on (ADR-20261129-0635, Decision 2) and
+   whose runs get no secrets (ADR-0023), are not an agent's mistake and may be hostile on
+   purpose. Every trust rule for them stays (ADR-0021, ADR-0023, ADR-20261129-1954), and a
+   finding that such input could reach or steer an agent, a review or CI blocks, even when the
+   route is deliberate. This ADR loosens nothing for external input.
 
 **Relation to ADR-20261129-1954.** That ADR settles a thread about an honest-mistake gap that
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This
@@ -71,6 +78,9 @@ place, needs no filed issue, and need not be closed soon. Neither widens the oth
   `.claude/agents/tigerstyle-reviewer.md` ("How to report"). No code in `xtask/src/review*`
   decides what blocks.
 - Whether a route is deliberate is the reviewer's judgement against point 2. No check sees it.
+- Writing a known limit down (point 3) has no mechanism: nothing checks that a check's ADR or
+  module doc names it. A filed issue is listed under `## Follow-up issues`, which
+  `cargo xtask pr-body` checks. Either way the review's suggestion names the route.
 
 ## Consequences
 
@@ -78,9 +88,10 @@ place, needs no filed issue, and need not be closed soon. Neither widens the oth
   fewer rounds and less of the maintainer's time.
 - A malicious agent can defeat checks by the routes left open. That is an accepted limit. The
   protected paths, the code owner's approval and the rulesets on `main` are unchanged.
-- A reviewer may misjudge a route as deliberate. Point 2's test, whether an agent doing its task
-  could write it by accident, keeps the line narrow, and the honest-mistake gaps still block.
-- Known limits now sit in the checks' ADRs and module docs, or in issues, where the next agent can find them.
+- A reviewer may misjudge a route as deliberate. Point 2's test, whether the route needs an act
+  whose only purpose is to defeat the check, keeps the line narrow, and an honest-mistake gap
+  to the same place is still its own blocking finding.
+- A known limit that the author does not write down is seen only in the review's suggestion.
 
 ## Alternatives considered
 
@@ -94,4 +105,5 @@ place, needs no filed issue, and need not be closed soon. Neither widens the oth
 ## Evidence
 
 - #248, #273 and #258: several review rounds each on deliberate-evasion routes.
-- The maintainer's decision of 2026-12-02, relayed through their supervisor session.
+- The maintainer's agreement in principle of 2026-12-02, relayed through their supervisor
+  session.
