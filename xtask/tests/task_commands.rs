@@ -450,6 +450,9 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     let listed = "a\tTask a\nissue-3\tIssue 3\n".to_owned();
     let held = "a\tTask a\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a stranger's PR holds nothing");
+    let claimed = task(&github, &["claim", "issue-3"]).expect("a stranger's PR holds nothing");
+    assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
+    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
 
     let reason = "cannot claim `issue-3`: #40's description closes issue #3: the fix is in \
                   flight and #40's merge closes the issue, so take other work";
@@ -470,7 +473,7 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     github.issues[1].body = "Part of the request.\n\nCloses #3\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(held), "any closing word");
     let by_closes = task(&github, &["claim", "issue-3"]).expect_err("held by `Closes`");
-    assert_eq!(by_closes, reason, "the reason quotes no closing word");
+    assert_eq!(by_closes, reason, "the reason quotes none of the description's words");
     github.issues[1].is_pull_request = false;
     assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "an issue fixes nothing");
     github.issues[1].is_pull_request = true;

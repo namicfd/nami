@@ -505,7 +505,8 @@ fn claim_issue(
 /// request in `open` closes it (`Fixes #<n>`, `Closes #<n>` or another form that
 /// [`crate::pr::closes`] reads), so its fix is in flight, claimed or not. Work the maintainer
 /// requests directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629,
-/// point 5). The reason names no closing word, since the description may use any of them.
+/// point 5). The reason quotes none of the description's words, so it is the same whichever
+/// closing word or form the description uses.
 ///
 /// Only the descriptions of pull requests that the bot or a code owner opened are checked:
 /// anyone can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
