@@ -164,7 +164,7 @@ if it does not, making it fit is a task of its own size.
 ### rustfmt-nightly
 
 Two parts: the nightly formatter with the reformat, then the one-form lints that fire at most a
-few times. The reformat commit holds nothing else.
+few times.
 
 #### Nightly rustfmt
 
@@ -181,8 +181,7 @@ reformat the tree in the same PR.
   `cargo +<pinned nightly> fmt`. Read the pin from `lints/rust-toolchain.toml`; never write it
   twice.
 - `cargo xtask doctor` reports a missing nightly rustfmt with the command that installs it.
-- The reformat is one commit of its own with no other change, so that `git blame` can skip it:
-  list it in a new `.git-blame-ignore-revs`.
+- No blame ignore list, and the reformat needs no commit of its own (ADR-20261202-0710).
 
 Acceptance: the hook test shows that the edit hook formats with the pinned nightly, and the
 doctor test that a missing one is reported.
