@@ -111,8 +111,9 @@ fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
         if reference == "refs/heads/main" {
             main = Some(tip.to_owned());
         }
-        let task = reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
-        if let Some(task) = task.filter(|task| !task.is_empty() && !task.contains('/')) {
+        let named =
+            reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
+        if let Some(task) = named.filter(|id| !id.is_empty() && !id.contains('/')) {
             tips.push((task.to_owned(), tip.to_owned()));
         }
     }
@@ -163,10 +164,10 @@ pub fn list(root: &Path, remote: &str) -> Result<Claims, ClaimError> {
 /// none.
 fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<Claim, ClaimError> {
     let depth = format!("--max-count={SEARCH_DEPTH}");
-    let mut arguments = vec!["log".to_owned(), depth, "--format=%x1e%cI%x1f%cr%x1f%B".to_owned()];
-    arguments.push(tip.to_owned());
-    arguments.extend(main.map(|main| format!("^{main}")));
-    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let mut owned = vec!["log".to_owned(), depth, "--format=%x1e%cI%x1f%cr%x1f%B".to_owned()];
+    owned.push(tip.to_owned());
+    owned.extend(main.map(|main_tip| format!("^{main_tip}")));
+    let arguments: Vec<&str> = owned.iter().map(String::as_str).collect();
     let log = git(root, &arguments, &[], None)?;
     let wanted = subject(task);
     let found = log.split('\x1e').filter(|record| !record.is_empty()).rev().find_map(|record| {
@@ -178,11 +179,11 @@ fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<
             (time.to_owned(), age.to_owned(), holder)
         })
     });
-    let (claimed_at, age, holder) = if let Some(found) = found {
-        found
+    let (claimed_at, age, holder) = if let Some(record) = found {
+        record
     } else {
-        let time = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
-        let (time, age) = time.trim().split_once('\x1f').unwrap_or((time.trim(), ""));
+        let line = git(root, &["log", "-1", "--format=%cI%x1f%cr", tip], &[], None)?;
+        let (time, age) = line.trim().split_once('\x1f').unwrap_or((line.trim(), ""));
         let note = "unknown: the branch has no claim commit".to_owned();
         (time.to_owned(), age.to_owned(), note)
     };
@@ -220,8 +221,8 @@ pub fn claim(
     let lease = format!("--force-with-lease={reference}:");
     let refspec = format!("{commit}:{reference}");
     let stderr = push(root, &["push", "--porcelain", &lease, remote, &refspec])?;
-    let tip = read_back(root, remote, &reference, &stderr)?;
-    let Some(tip) = tip else {
+    let read = read_back(root, remote, &reference, &stderr)?;
+    let Some(tip) = read else {
         return Err(ClaimError::Git(format!(
             "git push {remote} {refspec} did not create the branch: {stderr}"
         )));
@@ -258,7 +259,7 @@ pub fn release(root: &Path, remote: &str, task: &str) -> Result<bool, ClaimError
     let local = git(root, &["rev-parse", "--verify", "--quiet", &reference], &[], None);
     let tip_subject = git(root, &["log", "-1", "--format=%s", tip], &[], None);
     let untouched = tip_subject.is_ok_and(|text| text.trim() == subject(task));
-    if !(untouched && local.is_ok_and(|local| local.trim() == tip)) {
+    if !(untouched && local.is_ok_and(|local_tip| local_tip.trim() == tip)) {
         return Ok(false);
     }
     // `branch -D` refuses a branch that a worktree has checked out; then it stays.
@@ -292,7 +293,7 @@ fn read_back(
         ))
     })?;
     let tip = exact_tip(&heads, reference).map(str::to_owned);
-    assert!(tip.as_deref().is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
+    assert!(tip.as_deref().is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     Ok(tip)
 }
 
@@ -333,10 +334,10 @@ pub fn is_ancestor_here(root: &Path, ancestor: &str, commit: &str) -> Result<boo
 fn exact_tip<'heads>(heads: &'heads str, reference: &str) -> Option<&'heads str> {
     assert!(reference.starts_with("refs/heads/"), "a full branch reference: {reference}");
     let tip = heads.lines().find_map(|line| {
-        let (tip, name) = line.split_once('\t')?;
-        (name == reference).then_some(tip)
+        let (commit, name) = line.split_once('\t')?;
+        (name == reference).then_some(commit)
     });
-    assert!(tip.is_none_or(|tip| !tip.is_empty()), "a tip is a commit name");
+    assert!(tip.is_none_or(|commit| !commit.is_empty()), "a tip is a commit name");
     tip
 }
 

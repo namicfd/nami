@@ -14,7 +14,7 @@ const DEBT_MARKERS: [&str; 3] = [concat!("TO", "DO"), concat!("FIX", "ME"), conc
 const TEST_ATTRIBUTE: &str = "#[test]";
 
 /// Runs every line-based rule on one file.
-pub fn check(path: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let mut violations = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
@@ -106,7 +106,7 @@ type Trigger<'text> = (usize, Result<&'text str, &'static str>);
 /// workflows use, and reports any other shape instead of guessing: one event, a one-line
 /// `[a, b]` list, or a block of `event:` keys or `- event` items at the indentation of the
 /// first.
-pub fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let keys: Vec<(usize, &str)> = lines
         .iter()
@@ -191,11 +191,11 @@ fn inline_triggers<'text>(
         } else {
             vec![(index, event_name(value))]
         };
-    let below = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
+    let next_content = lines.iter().enumerate().skip(index + 1).find(|(_, line)| {
         let content = line.trim_start();
         !content.is_empty() && !content.starts_with('#')
     });
-    if let Some((below, line)) = below
+    if let Some((below, line)) = next_content
         && line.starts_with(char::is_whitespace)
     {
         triggers.push((below, Err("an indented line below a one-line `on:`")));

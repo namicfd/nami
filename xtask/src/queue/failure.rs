@@ -108,9 +108,9 @@ pub fn workflow_names(workflow: &str) -> BTreeSet<String> {
     workflow
         .lines()
         .filter_map(|line| {
-            let line = line.trim_start();
-            let line = line.strip_prefix("- ").unwrap_or(line);
-            line.strip_prefix("name:")
+            let indented = line.trim_start();
+            let item = indented.strip_prefix("- ").unwrap_or(indented);
+            item.strip_prefix("name:")
         })
         .map(|value| value.trim().trim_matches(['"', '\'']).to_owned())
         .filter(|name| is_plain_name(name))
@@ -175,7 +175,7 @@ pub fn codes_in_log(log: &str, vocabulary: &Vocabulary) -> Codes {
 /// True if `word` occurs in `text` with no identifier character on either side.
 fn contains_word(text: &str, word: &str) -> bool {
     let is_identifier = |character: Option<char>| {
-        character.is_some_and(|character| character.is_ascii_alphanumeric() || character == '_')
+        character.is_some_and(|found| found.is_ascii_alphanumeric() || found == '_')
     };
     text.match_indices(word).any(|(start, _)| {
         let before = text.get(..start).and_then(|head| head.chars().next_back());
@@ -223,9 +223,9 @@ pub fn title(pull: u32, run: u64) -> String {
 #[must_use]
 pub fn entry_of_title(title: &str) -> Option<(u32, u64)> {
     let (number, rest) = title.strip_prefix(TITLE_PREFIX)?.split_once(TITLE_MIDDLE)?;
-    let run = rest.strip_suffix(')')?;
-    let is_canonical = !run.starts_with('0') && run.bytes().all(|byte| byte.is_ascii_digit());
-    let run = run.parse::<u64>().ok().filter(|_| is_canonical)?;
+    let digits = rest.strip_suffix(')')?;
+    let is_canonical = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let run = digits.parse::<u64>().ok().filter(|_| is_canonical)?;
     Some((canonical_number(number)?, run))
 }
 

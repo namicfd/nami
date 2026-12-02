@@ -537,9 +537,9 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
     write(&case.head(), text, &replaced(&real(text), message, reworded));
     let line = real(text).lines().position(|line| line.contains(message)).unwrap() + 1;
-    let commented =
+    let checked =
         check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &REVIEWED));
-    let commented = commented.unwrap();
+    let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
     let edit = "edit to existing rule code needs the reviewer app's approval or a code owner's";
     assert!(commented.unproven[0].starts_with(edit), "{}", commented.summary());
@@ -555,9 +555,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(verdict.unproven.iter().any(|what| what.contains(&uncovered)), "{}", verdict.summary());
     let per_hunk = verdict.unproven.iter().all(|what| !what.contains("yields no mutant"));
     assert!(per_hunk, "a workspace with a mutant is judged per hunk: {}", verdict.summary());
-    let approved =
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
-    let approved = approved.unwrap();
+    let judged = check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
+    let approved = judged.unwrap();
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
@@ -1134,8 +1133,8 @@ fn a_code_owner_approval_settles_a_no_verdict() {
     assert!(settle(&earlier).is_err(), "an approval of an earlier commit");
     fs::remove_file(case.head().join("lints/src/linked.rs")).unwrap();
     let tools = case.tools("unbounded-loop", "any", NOTHING, &owner);
-    let failed = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let failed = failed.unwrap();
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let failed = outcome.unwrap();
     assert!(failed.line().starts_with("ratchet: fail"), "findings still fail: {}", failed.line());
 }
 
@@ -1253,8 +1252,8 @@ fn one_workspace_s_timeout_keeps_another_s_misses() {
     declare_module(&case.head(), "extra");
     write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
     let tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
-    let verdict = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let verdict = verdict.expect("the misses are a verdict");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let verdict = outcome.expect("the misses are a verdict");
     assert_eq!(found(&verdict), vec![(Check::Mutants, "xtask/src/tidy/text.rs:1:1".to_owned())]);
     assert!(verdict.failed.iter().any(|why| why.contains("timed out")), "{:?}", verdict.failed);
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.line());
@@ -1314,8 +1313,8 @@ fn findings_without_observations_still_fail() {
     write(&case.head(), "broken-build", "");
     let mut tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
     tools.head_xtask = None;
-    let unbuilt = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let unbuilt = unbuilt.expect("a verdict with a finding");
+    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
+    let unbuilt = outcome.expect("a verdict with a finding");
     assert!(unbuilt.line().starts_with("ratchet: fail"), "{}", unbuilt.summary());
     assert!(unbuilt.findings.iter().any(|finding| finding.check == Check::RuleSet));
     assert!(
@@ -1500,8 +1499,8 @@ fn a_clash_against_the_base_is_refused() {
         for tree in [case.base(), case.head()] {
             write(&tree, &spelled, "fn spelled() {}\n");
         }
-        let odd = [b"\xff.", extension.as_bytes()].concat();
-        let odd = std::ffi::OsStr::from_bytes(&odd);
+        let odd_bytes = [b"\xff.", extension.as_bytes()].concat();
+        let odd = std::ffi::OsStr::from_bytes(&odd_bytes);
         let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
         let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
@@ -1983,11 +1982,11 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
     println!("{}", pull_request.summary());
-    let carried = place.path("carried");
+    let carried_directory = place.path("carried");
     for (tree, from) in [("carried/base", &base), ("carried/head", &head)] {
         let _copy = Scratch::copy_of(from, &place.path(tree)).expect("the trees can be copied");
     }
-    fs::write(carried.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
+    fs::write(carried_directory.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
     let (queue_base, queue_head) = (copy("queue-base"), copy("queue-head"));
     for tree in [&queue_base, &queue_head] {
         write(tree, "docs/queued-meanwhile.md", "Another PR merged ahead in the queue.\n");
@@ -1998,7 +1997,7 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     println!("canonical {}: the merge group starts", diff.name);
     let queue_observe = real_tools(place.path("work-queue"), false, None);
     let queued = observed_cleanly(&queue_base, &queue_head, &queue_observe);
-    let carried = carry::Carried::read(&carried).expect("the carried evidence reads");
+    let carried = carry::Carried::read(&carried_directory).expect("the carried evidence reads");
     let queue_judge = real_tools(place.path("work-queue-judge"), true, Some(carried));
     let merge_group = judge(&queue_base, &queue_head, &queued, &queue_judge).expect("a verdict");
     println!("canonical {}: the merge group ends\n{}", diff.name, merge_group.summary());

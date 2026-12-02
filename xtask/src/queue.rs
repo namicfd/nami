@@ -186,8 +186,8 @@ fn summary(pull: u32, found: &BTreeSet<Clash>, taken: &BTreeSet<AdrId>) -> Strin
                 clashes::Holder::Pull(other) => format!("is also added by #{other}"),
             };
             if clash.moves(pull) {
-                let destination = moves.get(&clash.id);
-                let destination = destination.expect("every clash that moves has a destination");
+                let moved_to = moves.get(&clash.id);
+                let destination = moved_to.expect("every clash that moves has a destination");
                 format!("error: ADR-{} {place}; move this PR's ADR to {destination}", clash.id)
             } else {
                 format!("note: ADR-{} {place}, which is newer and moves its ADR", clash.id)
@@ -206,13 +206,13 @@ fn publish(
     taken: &BTreeSet<AdrId>,
 ) -> Result<String, String> {
     let comments = forge.pull_comments(pull)?;
-    let earlier = comments.iter().find(|comment| {
+    let posted = comments.iter().find(|comment| {
         COMMENT_AUTHORS.contains(&comment.author.as_str()) && comment.body.starts_with(MARKER)
     });
     let body =
         if found.is_empty() { clashes::resolved() } else { clashes::render(pull, found, taken) };
     assert!(body.starts_with(MARKER), "the comment can be found again");
-    match earlier {
+    match posted {
         Some(earlier) if earlier.body == body => Ok("the comment is up to date\n".to_owned()),
         Some(earlier) => {
             forge.edit_comment(earlier.id, &body)?;
@@ -234,7 +234,7 @@ fn file_failure(
     issues: &dyn GitHub,
     filer: &dyn GitHub,
     trust: &Trust,
-    vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
+    load_vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
     run: u64,
 ) -> Result<String, String> {
     let details = forge.run(run)?;
@@ -278,7 +278,7 @@ fn file_failure(
              failed; not filed\n"
         ));
     }
-    let vocabulary = vocabulary()?;
+    let vocabulary = load_vocabulary()?;
     let report = Failure {
         pull,
         group: group_of(forge, &entry, &details)?,
@@ -364,9 +364,9 @@ fn still_in_play(
         other.workflow_id == details.workflow_id
             && (&other.created_at, other.id) > (&details.created_at, details.id)
             && failure::queue_entry(&other.head_branch)
-                .is_some_and(|other| other.pull == pull && other.base == entry.base)
+                .is_some_and(|queued| queued.pull == pull && queued.base == entry.base)
     });
-    Ok(newer.map(|newer| format!("run {} tested #{pull} again after run {}", newer.id, details.id)))
+    Ok(newer.map(|later| format!("run {} tested #{pull} again after run {}", later.id, details.id)))
 }
 
 /// The other PRs in the merge group of `entry`: the squashed commits between the group's base
@@ -705,8 +705,8 @@ mod tests {
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
             self.serve(Serves::Filing);
-            let labels = labels.iter().map(|label| (*label).to_owned()).collect();
-            self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), labels));
+            let owned = labels.iter().map(|label| (*label).to_owned()).collect();
+            self.filed.borrow_mut().push((title.to_owned(), body.to_owned(), owned));
             Ok(70)
         }
 
@@ -1107,10 +1107,10 @@ mod tests {
         let reopened = Fake { issues: closed, ..dropped() };
         assert!(run(&reopened, &["failed", "--run", "900"]).unwrap().starts_with("filed #70"));
 
-        for other in
+        for other_run in
             [RUN.replace("merge_group", "pull_request"), RUN.replace("\"failure\"", "null")]
         {
-            let other = Fake { run: other, ..dropped() };
+            let other = Fake { run: other_run, ..dropped() };
             let ignored = run(&other, &["failed", "--run", "900"]).unwrap();
             assert_eq!(ignored, "run 900 is not a failed merge-queue run; nothing to file\n");
             assert!(other.filed.borrow().is_empty());

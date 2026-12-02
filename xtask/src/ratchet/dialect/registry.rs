@@ -271,8 +271,10 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
         };
         for row in elements(&constant.expr, table)? {
             let fields = row_fields(text, row, table)?;
-            let id = fields.get("id").and_then(|id| syn::parse_str::<syn::LitStr>(id).ok());
-            let id = id.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
+            let literal =
+                fields.get("id").and_then(|value| syn::parse_str::<syn::LitStr>(value).ok());
+            let id =
+                literal.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
             let line = row.span().start().line;
             let key = ((*table).to_owned(), id.value());
             if rows.insert(key, Row { line, fields }).is_some() {

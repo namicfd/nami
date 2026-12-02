@@ -64,8 +64,8 @@ fn hunk_start(header: &str) -> Option<u32> {
     let rest = header.strip_prefix("@@ -")?;
     let (_, after) = rest.split_once(" +")?;
     let (range, _) = after.split_once(" @@")?;
-    let start = range.split_once(',').map_or(range, |(start, _)| start);
-    let start: u32 = start.parse().ok()?;
+    let digits = range.split_once(',').map_or(range, |(start, _)| start);
+    let start: u32 = digits.parse().ok()?;
     Some(start.max(1))
 }
 
