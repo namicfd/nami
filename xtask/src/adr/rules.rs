@@ -63,8 +63,8 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
 /// merges without the code owner, so one that changed a policy ADR would change policy
-/// without them (ADR-20261129-0742). It amends one when its `- Amends` line names it outside
-/// parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+/// without them (ADR-20261129-0742). It amends one when its `- Amends` line, in any case, names it
+/// outside parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
@@ -277,9 +277,10 @@ mod tests {
         assert_eq!(named, ["docs/decisions/notes.md"]);
     }
 
-    // Goal: a technical ADR that amends a policy ADR outside parentheses, or that a policy ADR
-    // names as its successor, is reported; one that amends a technical ADR, or cites a policy
-    // ADR as context, passes, and so does a policy ADR that amends either kind.
+    // Goal: a technical ADR that amends a policy ADR outside parentheses, with the `Amends` key
+    // in any case (#136), or that a policy ADR names as its successor, is reported; one that
+    // amends a technical ADR, or cites a policy ADR as context, passes, and so does a policy
+    // ADR that amends either kind.
     #[test]
     fn technical_adrs_never_change_policy() {
         let adr = |number: u32, kind: Kind, header: &str| {
@@ -292,6 +293,7 @@ mod tests {
             adr(3, Kind::Policy, "- Date: 2026-11-29"),
             adr(35, Kind::Technical, "- Amends: ADR-0036 (see ADR-0001)"),
             adr(36, Kind::Technical, "- Status: Superseded by ADR-0035"),
+            adr(37, Kind::Technical, "- Context: ADR-0001"),
         ];
         assert_eq!(check_kinds(&clean), Vec::new());
         let misfiled = [
@@ -299,18 +301,22 @@ mod tests {
             adr(2, Kind::Policy, "- Date: 2026-11-29"),
             adr(36, Kind::Technical, "- Amends, once accepted: ADR-0002 (a)"),
             adr(37, Kind::Technical, "- Date: 2026-11-29"),
+            adr(38, Kind::Technical, "- amends: ADR-0002"),
+            adr(39, Kind::Technical, "- AMENDS, once accepted: ADR-0002"),
         ];
         let violations = check_kinds(&misfiled);
         let found: Vec<(String, &str)> =
             violations.iter().map(|v| (v.path.display().to_string(), v.rule)).collect();
-        let expected =
-            [("docs/decisions/0036-x.md", "adr-kind"), ("docs/decisions/0037-x.md", "adr-kind")];
-        assert_eq!(found, expected.map(|(path, rule)| (path.to_owned(), rule)));
-        assert!(violations[0].message.contains("amends the policy ADR-0002"), "{}", violations[0]);
+        let expected = ["0036-x.md", "0038-x.md", "0039-x.md", "0037-x.md"]
+            .map(|file| (format!("docs/decisions/{file}"), "adr-kind"));
+        assert_eq!(found, expected);
+        for amending in &violations[..3] {
+            assert!(amending.message.contains("amends the policy ADR-0002"), "{amending}");
+        }
         assert!(
-            violations[1].message.contains("supersedes the policy ADR-0001"),
+            violations[3].message.contains("supersedes the policy ADR-0001"),
             "{}",
-            violations[1]
+            violations[3]
         );
     }
 
