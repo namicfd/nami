@@ -487,11 +487,13 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
     is_document || !directories.any(|directory| is_skipped(root, directory))
 }
 
-/// True if the walk skips the directory at `relative` below `root`: a listed name, another
-/// checkout, or a directory skipped only at the root.
+/// True if the walk skips the directory at `relative` below `root`: a listed name outside
+/// [`ACTION_DIRECTORY`], another checkout, or a directory skipped only at the root. An action's
+/// directory may have any name, such as `docs`, and the walk still reads its metadata.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     let name = relative.file_name().map(|name| name.to_string_lossy());
-    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()));
+    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()))
+        && !relative.starts_with(ACTION_DIRECTORY);
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
     let is_checkout = root.join(relative).join(".git").exists();
     let is_root_only = [FIXTURE_DIRECTORY, ROOT_AGENT_DIRECTORY].map(Path::new).contains(&relative);
@@ -836,6 +838,29 @@ mod tests {
         assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
         assert!(!walked("crates/a/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
+        assert!(walked(".github/actions/docs/action.yml"), "an action's directory is any name");
+        assert!(walked(".github/actions/a/target/action.yml"), "at any depth");
+        assert!(!walked(".github/docs/action.yml"), "only below the actions directory");
+    }
+
+    // Goal: the walk lists a composite action's metadata whatever its directories are called,
+    // and a nested checkout below the actions directory is still skipped.
+    #[test]
+    fn walk_lists_actions_in_directories_of_any_name() {
+        let scratch = Scratch::new("action-walk");
+        for relative in [".github/actions/docs/action.yml", ".github/actions/a/target/action.yml"] {
+            scratch.write(relative, "runs:\n  steps:\n    - run: cargo install just\n");
+        }
+        scratch.write(".github/actions/checkout/.git", "gitdir: elsewhere\n");
+        scratch.write(".github/actions/checkout/action.yml", "");
+        let listed = super::files_below(scratch.root(), Path::new("")).unwrap();
+        let actions: Vec<&Path> = listed.iter().map(AsRef::as_ref).collect();
+        assert_eq!(
+            actions,
+            [".github/actions/a/target/action.yml", ".github/actions/docs/action.yml"]
+                .map(Path::new),
+            "every action outside a nested checkout"
+        );
     }
 
     // Goal: ADR files are recognised by their four-digit prefix.
@@ -877,6 +902,7 @@ mod tests {
         assert_eq!(kind(".github/actions/setup/README.md"), FileKind::Other);
         assert_eq!(kind(".github/actions/setup/other.yml"), FileKind::Other, "not the metadata");
         assert_eq!(kind("action.yml"), FileKind::Other, "only the actions directory");
+        assert_eq!(kind(".github/actions-old/action.yml"), FileKind::Other, "whole components");
         assert_eq!(kind(".github/workflows/ci.yaml"), FileKind::Workflow);
         assert_eq!(
             kind(".github/workflows/sub/ci.yml"),
