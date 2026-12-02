@@ -420,7 +420,8 @@ fn check_gate(gate: &Job, needs: &[String]) {
 /// do in YAML 1.1, but none of them does in [`str::lines`], so a parser could find a key that
 /// this reader does not see. A `\r\n` would be safe, but it is rejected too, for simplicity: the
 /// repository's workflows are committed with `\n`. So a checkout that turns them into `\r\n`
-/// fails this test, a known limit, as nami's CI and agents run on Linux.
+/// fails this test, a known limit: the workflows are committed with `\n`, and agent sessions run
+/// only on Linux (ADR-0032, point 6).
 fn workflow_recipes(workflow: &str) -> Vec<String> {
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
     assert!(
