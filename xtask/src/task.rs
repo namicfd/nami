@@ -266,7 +266,9 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
     }
 }
 
-/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines, and
+/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines: no
+/// claim holds them, and no open PR by the bot or a code owner closes them
+/// ([`fixing_pull_hold`]). Also
 /// the numbers of the issues left out because their state is unknown (a lookup failed) or
 /// cannot be checked (a CI app's issue without the scope to check it). Each of those is named
 /// on stderr; one failed lookup leaves out only its own issue.
@@ -499,12 +501,14 @@ fn claim_issue(
     Ok(format!("{claimed}read it with `cargo xtask issue show {number}`, {work}\n"))
 }
 
-/// Why agents may not take issue `found` now, or `None`: an open pull request in `open` says
-/// `Fixes #<n>` for it, so its fix is in flight, claimed or not. Work the maintainer requests
-/// directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629, point 5).
+/// Why agents may not take issue `found` now, or `None`: the description of an open pull
+/// request in `open` closes it (`Fixes #<n>`, `Closes #<n>` or another form that
+/// [`crate::pr::closes`] reads), so its fix is in flight, claimed or not. Work the maintainer
+/// requests directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629,
+/// point 5). The reason names no closing word, since the description may use any of them.
 ///
-/// Only the descriptions of pull requests that the bot or a code owner opened are read: anyone
-/// can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
+/// Only the descriptions of pull requests that the bot or a code owner opened are checked:
+/// anyone can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
 /// `open` is [`GitHub::open_issues`], which lists the open pull requests with their
 /// descriptions, so this costs no request; when that listing fails, `ready` and `claim` fail.
 /// `repository` is this repository's `owner/name`, as [`crate::pr::closes`] takes it.
@@ -524,8 +528,8 @@ fn fixing_pull_hold(
     assert_ne!(pull.number, number, "an issue is no pull request, so it never fixes itself");
     let fix = pull.number;
     Some(format!(
-        "#{fix} says `Fixes #{number}`: the fix is in flight and #{fix}'s merge closes the issue, \
-         so take other work"
+        "#{fix}'s description closes issue #{number}: the fix is in flight and #{fix}'s merge \
+         closes the issue, so take other work"
     ))
 }
 

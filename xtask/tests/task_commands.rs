@@ -428,10 +428,11 @@ fn issues_are_claimed_like_tasks() {
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
-// Goal: an issue that an open PR by the bot or a code owner says it fixes is held, claimed or
-// not, as on a `req/<slug>` branch (ADR-20261202-0629, point 5): `ready` leaves it out and
-// `claim` says why. A stranger's PR, a closed PR, an issue, a closing word in a comment or
-// another issue's number holds nothing; when the open PRs cannot be listed, both fail.
+// Goal: an issue that an open PR by the bot or a code owner says it fixes is held, though no
+// claim holds it, as on a `req/<slug>` branch (ADR-20261202-0629, point 5): `ready` leaves it
+// out and `claim` says why, whatever closing word the PR uses. A stranger's PR, a closed PR,
+// an issue, a closing word in a comment or another issue's number holds nothing; when the
+// open PRs cannot be listed, both fail.
 #[test]
 fn an_issue_that_an_open_pull_request_fixes_is_held() {
     let (root, clone) = setup("fixing-pulls");
@@ -450,12 +451,12 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     let held = "a\tTask a\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a stranger's PR holds nothing");
 
+    let reason = "cannot claim `issue-3`: #40's description closes issue #3: the fix is in \
+                  flight and #40's merge closes the issue, so take other work";
     for author in ["nami-agent[bot]", "Owner"] {
         github.issues[1].author = author.to_owned();
         assert_eq!(task(&github, &["ready"]), Ok(held.clone()), "{author}'s PR holds it");
         let refused = task(&github, &["claim", "issue-3"]).expect_err("held");
-        let reason = "cannot claim `issue-3`: #40 says `Fixes #3`: the fix is in flight and \
-                      #40's merge closes the issue, so take other work";
         assert_eq!(refused, reason, "{author}");
     }
     for (body, why) in [
@@ -468,6 +469,8 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     }
     github.issues[1].body = "Part of the request.\n\nCloses #3\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(held), "any closing word");
+    let by_closes = task(&github, &["claim", "issue-3"]).expect_err("held by `Closes`");
+    assert_eq!(by_closes, reason, "the reason quotes no closing word");
     github.issues[1].is_pull_request = false;
     assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "an issue fixes nothing");
     github.issues[1].is_pull_request = true;
