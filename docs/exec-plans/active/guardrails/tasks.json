@@ -159,7 +159,8 @@
       "title": "CI hashes the output of a canonical problem set and compares Linux, macOS and a same-seed rerun (ADR-0005)",
       "depends_on": [
         "alloc-after-init",
-        "m0-cli"
+        "m0-cli",
+        "taskui-scaffold"
       ],
       "owner_paths": [
         "xtask/src/determinism.rs",

@@ -4,7 +4,7 @@
       "id": "taskui-scaffold",
       "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split, and a dylint nightly that builds gpui (ADR-20261201-2115)",
       "depends_on": [
-        "lints-shadowing-visibility"
+        "m0-scaffold"
       ],
       "owner_paths": [
         "apps",
@@ -12,11 +12,11 @@
         "Cargo.lock",
         "deny.toml",
         "justfile",
-        "lints",
-        "xtask",
-        "crates",
-        ".git-blame-ignore-revs",
-        ".github/workflows",
+        "lints/rust-toolchain.toml",
+        "lints/Cargo.toml",
+        "lints/Cargo.lock",
+        ".github/workflows/ci.yml",
+        ".github/workflows/taskui.yml",
         ".github/CODEOWNERS"
       ],
       "acceptance": [

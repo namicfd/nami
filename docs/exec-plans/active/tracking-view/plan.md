@@ -19,22 +19,25 @@ it writes its state as JSON and a text snapshot of what it shows. That comes fir
 The spike `spike/taskui` holds the working headless render this plan starts from: the
 manifest lines, the `HeadlessAppContext` setup, and the Linux text system.
 
-**Order.** `taskui-scaffold` changes the root `Cargo.toml`, the `justfile` and CI, which most of
-the strict-rust tasks own too, and tidy requires that tasks which may run at the same time own
-disjoint paths. So it sits in the strict-rust chain, after `lints-shadowing-visibility`, and
-`lints-paths-docs` waits for it. The tasks after it own only `apps/taskui/src` and
-`apps/taskui/tests`, which nothing else owns, so they run beside strict-rust.
+**Order.** `taskui-scaffold` changes the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
+`ci.yml`, which strict-rust tasks up to `rustdoc-gate` and M0's `m0-scaffold` own too, and tidy
+requires that tasks which may run at the same time own disjoint paths. Strict-rust is built in
+order before M0 (maintainer, 2026-11-28), so the scaffold waits for `m0-scaffold`, and through it
+for `rustdoc-gate`; no strict-rust or M0 task waits for it. Only the guardrails task
+`determinism-hash`, which also changes `ci.yml` and comes after M0's `m0-cli`, waits for the
+scaffold. The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, which
+nothing else owns, so they run beside M0.
 
 **Who approves.** `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml`,
-`lints/`, `xtask/` and CI. The source under `apps/taskui/` has no code owner, so the later tasks
-merge on the AI review, as long as they leave `apps/taskui/Cargo.toml` alone. The scaffold
-therefore adds every dependency the plan needs.
+`lints/` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on
+the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden images alone. The
+scaffold therefore adds every dependency the plan needs.
 
 | # | Task | What it adds | Approval |
 |---|---|---|---|
 | 1 | `taskui-scaffold` | the app, the `deny.toml` split, a dylint nightly that builds gpui, CI on Linux and macOS | owner |
 | 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | AI review |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image) |
 | 4 | `taskui-board` | the interactive board | AI review |
 | 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
 
@@ -65,10 +68,12 @@ Three parts, each in commits of its own.
 `1.101.0-nightly` or later, so it holds everything stable 1.100 has.
 
 - Move `clippy_utils` to the revision that matches the nightly, and `dylint_linting` and
-  `dylint_testing` if needed; fix any lint that the new compiler API breaks, and bless the UI
-  cases only where the compiler's own text changed. Say which in the PR.
-- The nightly is also the formatter (ADR-0033, point 6). If its rustfmt lays anything out
-  differently, the reformat is a commit with nothing else, listed in `.git-blame-ignore-revs`.
+  `dylint_testing` if needed.
+- The task owns only the lints' toolchain file and manifests, not their source, UI cases or the
+  rest of the tree. Pick a nightly with which the lints build and their UI cases pass unchanged,
+  and whose rustfmt (ADR-0033, point 6) changes no file. If no nightly that builds gpui does
+  that, release the task and file an issue that names the nightly and what it breaks: moving the
+  lints' source or reformatting the tree is a task of its own.
 
 #### The app and the deny split
 
@@ -82,7 +87,8 @@ Three parts, each in commits of its own.
 - The root manifest's `members` gains `apps/*`. No `[patch]`.
 - `apps/deny.toml`, per ADR-20261201-2115 point 3, with the licences and git repositories that
   `cargo deny` reports for the pinned revision named one by one. `just deny` runs both checks.
-- `.github/CODEOWNERS` gains `/apps/deny.toml`.
+- `.github/CODEOWNERS` gains `/apps/deny.toml`, and `/apps/taskui/tests/golden/` for the golden
+  images of `taskui-agent-driver`.
 - `headless.rs`: `render(board, size) -> RgbaImage` through `HeadlessAppContext` with
   `gpui_platform::current_headless_renderer()`. On Linux the text system is
   `gpui_wgpu::CosmicTextSystem`: the generic headless platform lays text out but draws no
@@ -93,7 +99,7 @@ Three parts, each in commits of its own.
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
   Vulkan is Mesa's software driver, installed by the job if the runner lacks it.
-- A `taskui (macos)` job on `macos-latest` builds the app and runs the binary, which renders on
+- `.github/workflows/taskui.yml` holds a `taskui (macos)` job on `macos-latest`. It builds the app and runs the binary, which renders on
   the main thread (zed#67713), and checks that the PNG exists and is not one colour. The
   maintainer's MacBook rendered the spike's board this way, labels included.
 
@@ -134,9 +140,14 @@ Out of scope: drawing.
 - `snapshot.rs`: the text snapshot, one line per visible element with its id, kind, text and
   bounds, for example `card rustfmt-nightly "claimed 5 h" at 56,124 472x116`.
 - A golden image of a fixture board on Linux with software Vulkan, under
-  `apps/taskui/tests/golden/`, compared with a per-pixel tolerance and a small maximum count of
-  differing pixels. A failure writes the expected, actual and difference images.
-  `UPDATE_GOLDEN=1` rewrites it. macOS keeps no golden images.
+  `apps/taskui/tests/golden/`, compared with `GOLDEN_PIXEL_TOLERANCE` (the largest per-channel
+  difference of a pixel that counts as equal) and `GOLDEN_MAX_DIFFERING_PIXELS`, both in
+  `apps/taskui/tests/golden/tolerance.rs`. A failure writes the expected, actual and difference
+  images. macOS keeps no golden images.
+- The golden images and the two constants are test expectations. `apps/taskui/tests/golden/` has
+  a code owner (CODEOWNERS, from `taskui-scaffold`), so a PR that rewrites an image or loosens a
+  constant waits for the owner, as ADR-0033 point 7 asks for tests. `UPDATE_GOLDEN=1` rewrites the
+  images locally; the PR says why the picture changed and shows both images.
 
 Acceptance: `a_script_runs_its_actions_in_order`, `an_unknown_action_names_the_known_ones`,
 `the_text_snapshot_names_every_visible_card`, `the_board_matches_its_golden_image`.
