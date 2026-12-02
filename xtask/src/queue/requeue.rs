@@ -22,8 +22,8 @@ use crate::issue::trust::CI_LOGIN;
 pub const MARKERS: [&[&str]; 1] = [
     // `guardrails.yml`'s step "The pull request's mutation evidence (merge group)" prints this
     // when GitHub's artifact egress limit refused every download it tried (`HTTP 503: 503
-    // Egress is over the account limit.`, #178's queue run 46689645077, 2026-12-01), so the
-    // ratchet had no evidence to judge. Not the raw 503 line: the step tries older runs after
+    // Egress is over the account limit.`; ADR-20261202-0658 records the run), so the ratchet
+    // had no evidence to judge. Not the raw 503 line: the step tries older runs after
     // a refused download, and a job that found evidence after all can fail for a real reason.
     &["ratchet: transient: the artifact egress limit refused every download"],
 ];
@@ -34,27 +34,23 @@ pub const COMMENT_MARKER: &str = "<!-- nami-requeue";
 /// True when a line of `log` shows one of the [`MARKERS`].
 #[must_use]
 pub fn is_transient(log: &str) -> bool {
-    let found = log
-        .lines()
-        .any(|line| MARKERS.iter().any(|parts| parts.iter().all(|part| line.contains(part))));
-    assert!(MARKERS.iter().all(|parts| !parts.is_empty()), "a marker has parts");
-    found
+    log.lines().any(|line| MARKERS.iter().any(|parts| parts.iter().all(|part| line.contains(part))))
 }
 
-/// The CI app's comment on PR `pull` when it re-queues `head`, after run `run` of the merge
-/// group whose tested commit is `group` failed. Only numbers and fixed words: nothing that the
-/// PR wrote.
+/// The CI app's comment on PR `pull` once it has re-queued `head`, after run `run` of the
+/// merge group whose tested commit is `group` failed: the record that stops every later
+/// re-queue of `head`. Only numbers and fixed words: nothing that the PR wrote.
 #[must_use]
 pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
     assert!(is_sha(head) && is_sha(group), "full SHAs only");
     let text = format!(
         "{COMMENT_MARKER} head={head} group={group} -->\nThe merge queue dropped #{pull} \
          because run {run} failed on a transient infrastructure error (GitHub's artifact \
-         egress limit), not on a check's verdict. `nami-ci[bot]` re-queues it once, at the \
-         same head `{head}` (ADR-0009, ADR-20261202-0658). If GitHub refuses that, or the \
-         queue drops this head again, the failure is filed as an issue, as any other.\n"
+         egress limit), not on a check's verdict. `nami-ci[bot]` re-queued it once, at the \
+         same head `{head}` (ADR-0009, ADR-20261202-0658). If the queue drops this head \
+         again, the failure is filed as an issue, as any other.\n"
     );
-    assert!(text.starts_with(COMMENT_MARKER), "the marker comes first");
+    assert!(text.lines().count() == 2, "the marker line and one paragraph");
     text
 }
 
@@ -64,13 +60,11 @@ pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
 pub fn earlier(comments: &[PullComment], head: &str) -> Option<String> {
     assert!(is_sha(head), "a full SHA");
     let prefix = format!("{COMMENT_MARKER} head={head} group=");
-    let group = comments
+    comments
         .iter()
         .filter(|comment| comment.author == CI_LOGIN)
         .filter_map(|comment| comment.body.strip_prefix(&prefix))
-        .find_map(|rest| rest.get(..40).filter(|group| is_sha(group)).map(str::to_owned));
-    assert!(group.as_deref().is_none_or(is_sha), "a recorded group is a full SHA");
-    group
+        .find_map(|rest| rest.get(..40).filter(|group| is_sha(group)).map(str::to_owned))
 }
 
 /// True when `text` is a full commit SHA: 40 lowercase hexadecimal digits, never an option.
@@ -96,19 +90,31 @@ pub fn merges_to(root: &Path, base: &str, head: &str, tested: &str) -> Result<bo
     }
     let merged = printed.lines().next().unwrap_or_default().trim().to_owned();
     let (_, tree) = git(root, &["rev-parse", "--verify", &format!("{tested}^{{tree}}")])?;
-    let same = !merged.is_empty() && merged == tree.trim();
-    assert!(!same || is_sha(&merged), "a tree ID is a full SHA");
-    Ok(same)
+    if !is_sha(&merged) || !is_sha(tree.trim()) {
+        return Err(format!("git printed no tree ID: `{merged}`, `{}`", tree.trim()));
+    }
+    Ok(merged == tree.trim())
 }
 
-/// Runs `git <arguments>` in `root`: `(true, stdout)` on exit 0, `(false, stdout)` on exit 1
-/// (a merge that conflicts).
+/// The command `git <arguments>` in `root`, without the filing token in its environment: every
+/// read leaves it out (ADR-0023, rule 2). git needs no token here; it fetches as nobody.
+fn git_command(root: &Path, arguments: &[&str]) -> std::process::Command {
+    let mut command = crate::task::claims::git_command(root, arguments, &[]);
+    let _ = command.env_remove(super::FILING_TOKEN);
+    let removed =
+        command.get_envs().any(|(name, value)| name == super::FILING_TOKEN && value.is_none());
+    assert!(removed, "git never sees the filing token");
+    command
+}
+
+/// Runs `git <arguments>` in `root` ([`git_command`]): `(true, stdout)` on exit 0, `(false,
+/// stdout)` on exit 1 (a merge that conflicts).
 ///
 /// # Errors
 ///
 /// When git cannot start, exits otherwise, or prints what is not UTF-8.
 fn git(root: &Path, arguments: &[&str]) -> Result<(bool, String), String> {
-    let output = crate::task::claims::git_command(root, arguments, &[])
+    let output = git_command(root, arguments)
         .output()
         .map_err(|error| format!("cannot run git: {error}"))?;
     let stdout = String::from_utf8(output.stdout)

@@ -44,6 +44,17 @@ fn only_the_ci_app_s_comment_records_a_re_queue() {
     assert_eq!(earlier(&[posted(CI_LOGIN, GROUP)], HEAD), None, "another head");
 }
 
+// Goal: the tree check's git runs without the filing token in its environment, as every read
+// of `queue failed` does (ADR-0023, rule 2).
+#[test]
+fn git_runs_without_the_filing_token() {
+    let command = super::git_command(std::path::Path::new("."), &["status"]);
+    let removed = command
+        .get_envs()
+        .any(|(name, value)| name == crate::queue::FILING_TOKEN && value.is_none());
+    assert!(removed, "NAMI_FILING_TOKEN is removed");
+}
+
 /// Runs git in `scratch`, which must succeed, and returns its trimmed output.
 fn git(scratch: &Scratch, arguments: &[&str]) -> String {
     let output = crate::task::claims::git(scratch.root(), arguments, &IDENTITY, None);
