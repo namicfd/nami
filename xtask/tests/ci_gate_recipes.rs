@@ -418,7 +418,8 @@ fn check_gate(gate: &Job, needs: &[String]) {
 /// job that runs a recipe fails: `gate` would pass without it. A workflow that breaks a line
 /// other than with `\n` or `\r\n` fails first: a lone `\r` breaks a line in YAML, and U+0085,
 /// U+2028 and U+2029 do in YAML 1.1, but none of them does in [`str::lines`], so a parser could
-/// find a key that this reader does not see. A `\r\n` is read as `\n`, as both agree on it.
+/// find a key that this reader does not see. A `\r\n` is read as `\n`, as YAML and [`str::lines`]
+/// both read it as one line break.
 fn workflow_recipes(workflow: &str) -> Vec<String> {
     let lf_only = workflow.replace("\r\n", "\n");
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
@@ -655,17 +656,13 @@ fn needed_jobs_are_plain_yaml() {
     let two_spaces = format!("{STEP}      - name: x\n        run:  true\n");
     fails(&two_spaces, "", "one space after the colon");
     let line_break = "breaks lines only with";
-    fails(
-        &STEP.replace("just a\n        run", "just a\r        if: false\n        run"),
-        "",
-        line_break,
-    );
+    let lone_cr = STEP.replace("just a\n        run", "just a\r        if: false\n        run");
+    fails(&lone_cr, "", line_break);
     fails(
         &format!("{STEP}      - name: x\n        run: |\n          true\r        if: false\n"),
         "",
         line_break,
     );
-    let lone_cr = STEP.replace("just a\n        run", "just a\r        if: false\n        run");
     let crlf_message = workflow_panic(workflow_with(&lone_cr, "").replace('\n', "\r\n"));
     assert!(crlf_message.contains(line_break), "a lone \\r among \\r\\n: {crlf_message}");
     for unicode_break in ['\u{85}', '\u{2028}', '\u{2029}'] {
