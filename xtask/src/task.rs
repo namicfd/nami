@@ -1,6 +1,7 @@
-//! `cargo xtask task`: plans, ready tasks and claims (ADR-0011), and issues claimed like tasks
-//! (ADR-0021), as ADR-20261129-1827 amends both: a claim is the branch `task/<id>`, and a
-//! task's own PR sets its `passes`.
+//! `cargo xtask task`: plans, ready tasks and claims, and issues claimed like tasks.
+//!
+//! It follows ADR-0011 for tasks and ADR-0021 for issues, as ADR-20261129-1827 amends both: a
+//! claim is the branch `task/<id>`, and a task's own PR sets its `passes`.
 //!
 //! - `status`: every active task with its state, then every claimed issue.
 //! - `ready`: what can start now and nobody holds, one `id<TAB>title` per line: the plan tasks in
@@ -19,6 +20,11 @@
 //! git's `user.name`) and `$NAMI_SESSION_ID`, which the session-start hook exports. Under
 //! Claude Code (`$CLAUDECODE` set), `claim` refuses to run without a session ID. Issues come
 //! from GitHub through `gh` (`crate::issue`).
+
+use std::{env, iter};
+
+use crate::hook::{SESSION_ID_CHARACTERS_MAX, SESSION_ID_VARIABLE};
+use crate::{hook, pr};
 
 pub mod acceptance;
 pub mod claims;
@@ -39,13 +45,14 @@ use crate::issue::github::{Gh, GitHub, Issue};
 use crate::issue::{self, trust};
 use crate::queue;
 
+/// The usage line that the argument errors of `cargo xtask task` end with.
 const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | release <id> | \
                      validate | test <id> | check-pr <base> [<branch> [<pull request>]]";
 
 /// Runs one `cargo xtask task` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     let github = Gh::new(&root);
     let result = match arguments.first() {
         // Only here, at the process's edge: `execute` does not read `CLAUDECODE`, so the
@@ -72,9 +79,10 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
-/// Runs one command against the checkout at `root`, the claims on `remote` and the issues on
-/// `github`. Returns what the command prints on success, or the error to report. `test` and
-/// `check-pr` are [`passes::execute`]'s.
+/// Runs one command, and returns what it prints on success or the error to report.
+///
+/// It acts on the checkout at `root`, the claims on `remote` and the issues on `github`.
+/// `test` and `check-pr` are [`passes::execute`]'s.
 ///
 /// # Errors
 ///
@@ -116,7 +124,8 @@ fn check_task_id(id: &str) -> Result<(), String> {
     issue::number_of_id(id).map(|_| ())
 }
 
-/// Where a task stands.
+/// A plan task's state, from its `passes` flag, the claims and its dependencies, which
+/// `task ready` lists and `task claim` checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
     /// It passes: its own PR set `passes` (ADR-20261129-1827).
@@ -184,6 +193,7 @@ fn snapshot(root: &Path, remote: &str) -> Result<Snapshot, String> {
     Ok((active, found.claims, found.main))
 }
 
+/// `status`: every active task with its state, then every claimed issue with its state.
 fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
     let mut lines = Vec::with_capacity(tasks.len());
@@ -239,11 +249,13 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
     Ok(lines.concat())
 }
 
+/// How `status` describes a claim: its age, when it was made and who holds it.
 fn claimed(claim: &Claim) -> String {
     let holder = claim.holder.replace('\n', ", ");
     format!("claimed {} ({}) by {holder}", claim.age, claim.claimed_at)
 }
 
+/// `ready`: the tasks that can start now and nobody holds, then the issues agents may work on.
 fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
     let ready_lines: Vec<String> = tasks
@@ -266,7 +278,9 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
     }
 }
 
-/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines, and
+/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines: no
+/// claim holds them, and no open PR by the bot or a code owner closes them
+/// ([`fixing_pull_hold`]). Also
 /// the numbers of the issues left out because their state is unknown (a lookup failed) or
 /// cannot be checked (a CI app's issue without the scope to check it). Each of those is named
 /// on stderr; one failed lookup leaves out only its own issue.
@@ -303,7 +317,11 @@ fn ready_issues(
         }
         // The cheap checks first: label events cost one request per issue, and comments one
         // more when the bot removed `needs-decision` last.
-        if held.contains(id.as_str()) || trust::unworkable(found, &[], &[], &trust).is_some() {
+        let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
+        if held.contains(id.as_str())
+            || trust::unworkable(found, &[], &[], &trust).is_some()
+            || fixing.is_some()
+        {
             continue;
         }
         match is_workable(github, found, &trust, repository.as_deref(), &siblings) {
@@ -336,6 +354,8 @@ fn is_workable(
     Ok(queue_failure_hold(github, found, repository, siblings)?.is_none())
 }
 
+/// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
+/// dependencies if it has any.
 fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<String, String> {
     if let Some(number) = issue::number_of_id(id)? {
         return claim_issue(root, remote, github, id, number);
@@ -394,7 +414,7 @@ fn bases<'tips>(
     stacked: &[&'tips str],
 ) -> Result<Vec<&'tips str>, String> {
     let main_tip = main.ok_or_else(|| format!("{remote} has no `main` to claim on"))?;
-    let all: Vec<&str> = std::iter::once(main_tip).chain(stacked.iter().copied()).collect();
+    let all: Vec<&str> = iter::once(main_tip).chain(stacked.iter().copied()).collect();
     assert_eq!(all.len(), stacked.len() + 1, "main and every stacked branch");
     Ok(all)
 }
@@ -465,8 +485,17 @@ fn claim_issue(
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);
-    let siblings = queue_failures(&github.open_issues()?, &trust, &current);
+    let open = github.open_issues().map_err(|error| {
+        format!(
+            "cannot claim `{id}`: cannot list the open pull requests, so whether one fixes it is \
+             unknown: {error}"
+        )
+    })?;
+    let siblings = queue_failures(&open, &trust, &current);
     if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
+        return Err(format!("cannot claim `{id}`: {reason}"));
+    }
+    if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let claimed =
@@ -484,6 +513,39 @@ fn claim_issue(
         ),
     };
     Ok(format!("{claimed}read it with `cargo xtask issue show {number}`, {work}\n"))
+}
+
+/// Why agents may not take issue `found` now, or `None`: the description of an open pull
+/// request in `open` closes it (`Fixes #<n>`, `Closes #<n>` or another form that
+/// [`crate::pr::closes`] reads), so its fix is in flight, claimed or not. Work the maintainer
+/// requests directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629,
+/// point 5). The reason quotes none of the description's words, so it is the same whichever
+/// closing word or form the description uses.
+///
+/// Only the descriptions of pull requests that the bot or a code owner opened are checked:
+/// anyone can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
+/// `open` is [`GitHub::open_issues`], which lists the open pull requests with their
+/// descriptions, so this costs no request; when that listing fails, `ready` and `claim` fail.
+/// `repository` is this repository's `owner/name`, as [`crate::pr::closes`] takes it.
+fn fixing_pull_hold(
+    found: &Issue,
+    open: &[Issue],
+    trust: &trust::Trust,
+    repository: Option<&str>,
+) -> Option<String> {
+    assert!(!found.is_pull_request, "only an issue is held for a fix");
+    let number = found.number;
+    let pull = open
+        .iter()
+        .filter(|other| other.is_pull_request && trust.is_trusted(&other.author))
+        .find(|other| pr::closes(&other.body, number, repository))?;
+    assert!(pull.is_open, "#{} is in the listing of open issues, so it is open", pull.number);
+    assert_ne!(pull.number, number, "an issue is no pull request, so it never fixes itself");
+    let fix = pull.number;
+    Some(format!(
+        "#{fix}'s description closes issue #{number}: the fix is in flight and #{fix}'s merge \
+         closes the issue, so take other work"
+    ))
 }
 
 /// The PR that `found` reports as failed in the merge queue, if the bot or the CI app filed it
@@ -541,7 +603,7 @@ fn queue_failure_hold(
             "#{pull}'s branch is not in this repository (a fork's, or deleted), so agents do not \
              check it out or push to it; a human handles #{pull} and closes issue #{number}"
         )
-    } else if crate::pr::closes(&fix.body, number, repository) {
+    } else if pr::closes(&fix.body, number, repository) {
         format!(
             "#{pull} says `Fixes #{number}`: the fix is in flight and #{pull}'s merge closes the \
              issue, so take other work"
@@ -562,7 +624,8 @@ fn queue_failure_hold(
 /// An open queue-failure issue that agents trust, as [`queue_failure_hold`] weighs it against
 /// the other queue-failure issues of its PR.
 struct Sibling {
-    /// The issue's number.
+    /// The issue's number, which another queue-failure issue may name and a fix may close with
+    /// `Fixes #<number>`.
     number: u32,
     /// The PR whose failure it records.
     pull: u32,
@@ -623,7 +686,7 @@ fn sibling_hold(
         if other.is_claimed {
             Some(format!("issue #{other_number} is claimed"))
         } else {
-            crate::pr::closes(&fix.body, other_number, repository)
+            pr::closes(&fix.body, other_number, repository)
                 .then(|| format!("#{pull} says `Fixes #{other_number}`"))
         }
     })?;
@@ -659,7 +722,7 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
 ///
 /// Fails as [`holder_of`] does.
 fn holder(root: &Path) -> Result<String, String> {
-    let agent = std::env::var("NAMI_AGENT_ID").ok();
+    let agent = env::var("NAMI_AGENT_ID").ok();
     let user_name = claims::git(root, &["config", "user.name"], &[], None).ok();
     // `run` has already refused a claim under Claude Code without a session.
     holder_of(agent.as_deref(), user_name.as_deref(), session_variable().as_deref())
@@ -698,7 +761,7 @@ fn holder_of(
 
 /// The value of `NAMI_SESSION_ID`, which the session-start hook exports.
 fn session_variable() -> Option<String> {
-    std::env::var(crate::hook::SESSION_ID_VARIABLE).ok()
+    env::var(SESSION_ID_VARIABLE).ok()
 }
 
 /// The session a claim records: `session`, the value of `NAMI_SESSION_ID`, or `-` without one.
@@ -710,17 +773,16 @@ fn session_variable() -> Option<String> {
 /// Fails if `session` is set but not a session ID: unsafe ([`crate::hook::is_safe_session_id`]),
 /// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
 fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<String, String> {
-    let variable = crate::hook::SESSION_ID_VARIABLE;
+    let variable = SESSION_ID_VARIABLE;
     let is_id = |id: &str| {
-        crate::hook::is_safe_session_id(id)
+        hook::is_safe_session_id(id)
             && id.chars().any(|character| character.is_ascii_alphanumeric())
     };
     match session.filter(|given| !given.is_empty()) {
         Some(id) if is_id(id) => Ok(id.to_owned()),
         Some(_) => Err(format!(
-            "cannot claim: {variable} must be 1 to {} letters, digits, `_` and `-`, with a \
-             letter or digit among them",
-            crate::hook::SESSION_ID_CHARACTERS_MAX
+            "cannot claim: {variable} must be 1 to {SESSION_ID_CHARACTERS_MAX} letters, digits, \
+             `_` and `-`, with a letter or digit among them"
         )),
         None if under_claude_code => Err(format!(
             "cannot claim: this runs under Claude Code (CLAUDECODE is set), but {variable} is \
@@ -736,7 +798,7 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
 
 /// True if this process runs under Claude Code, which sets `CLAUDECODE` for its commands.
 fn under_claude_code() -> bool {
-    std::env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
+    env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
 }
 
 /// Advisory, on a branch `task/<id>`: one `warning:` line per file the change from `base` to
@@ -797,10 +859,12 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
     Ok(tasks)
 }
 
-/// For `docs/exec-plans/active/<plan>/tasks.json`, `Some(true)`; for
-/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`; for any other file, `None`.
-/// These are the files that [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base
-/// can never make a flip look as if it already passed.
+/// Whether the plan file `file` is active: `None` if it is not a plan's `tasks.json`.
+///
+/// For `docs/exec-plans/active/<plan>/tasks.json` it is `Some(true)`; for
+/// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`. These are the files that
+/// [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base can never make a flip
+/// look as if it already passed.
 #[must_use]
 pub fn plan_stage(file: &str) -> Option<bool> {
     let relative = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
@@ -816,6 +880,7 @@ pub fn plan_stage(file: &str) -> Option<bool> {
 }
 
 /// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
+///
 /// The task's `plan.md` is exempt, so that a task may record notes there; its `tasks.json` is
 /// not, so that a change to the task's own definition is always reported (the caller leaves
 /// out a change that only sets its `passes`).
@@ -838,6 +903,7 @@ pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<St
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::slice;
 
     use super::{State, claim_session, claims, holder_of, outside_owner_paths, plan_stage, states};
     use crate::task::claims::Claim;
@@ -874,7 +940,7 @@ mod tests {
             age: "now".to_owned(),
             tip: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
-        let result = states(&tasks, std::slice::from_ref(&claim));
+        let result = states(&tasks, slice::from_ref(&claim));
         assert_eq!(
             result,
             [

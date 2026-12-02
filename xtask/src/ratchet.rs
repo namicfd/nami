@@ -72,6 +72,11 @@
 //!   vouch for though its evidence is complete, a hunk without a mutant, an edit without the
 //!   reviewer app's approval, or a build file.
 
+use std::mem;
+
+use crate::issue::trust::Trust;
+use crate::pr;
+
 pub mod canonical;
 pub mod carry;
 pub mod class;
@@ -117,14 +122,15 @@ const NO_OBSERVATIONS: &str = "no observations of these trees; the observations 
 /// Where the frozen copies of rule-path files live, for the ratchet's own tests.
 const FROZEN: &str = "xtask/fixtures/ratchet";
 
-/// The frozen copy of the rule-path file `relative`: `xtask/fixtures/ratchet/<relative>.frozen`,
-/// a snapshot that the ratchet's own tests read instead of the live file. The tests edit their
-/// inputs by exact text, so on the live files an additive change, such as a dispatch call at
-/// the tail of `text::check`, would break them, and the ratchet could never vouch for it
-/// (review of #57, round 8). Only the guard `the_rule_paths_are_in_the_dialect` reads the live
-/// rule files, and it anchors on no text. The canonical end-to-end tests copy the live tree on
-/// purpose, and are run by hand: they apply the diffs of [`canonical`] to the frozen copies,
-/// and stop with what to update if a live file they edit no longer equals its copy.
+/// The frozen copy of the rule-path file `relative`, which the ratchet's own tests read.
+///
+/// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
+/// live file. The tests edit their inputs by exact text, so on the live files an additive change,
+/// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
+/// never vouch for it. Only the guard `the_rule_paths_are_in_the_dialect` reads the live rule
+/// files, and it anchors on no text. The canonical end-to-end tests copy the live tree on purpose,
+/// and are run by hand: they apply the diffs of [`canonical`] to the frozen copies, and stop with
+/// what to update if a live file they edit no longer equals its copy.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
@@ -168,13 +174,14 @@ impl Check {
     }
 }
 
-/// A step of the judge, and the phase of `observe` that gathers its evidence. Every step has
-/// the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records each finding
-/// into the verdict the moment it is known, and a failure as [`Verdict::fail`], so that no `?`
-/// can cross a step and drop what another step found (review of #57, round 13). Each phase of
-/// `observe` records its failure in the observations and the others go on, and the judge's
-/// step fails on it (round 14). The fault-injection test plants failures and findings at the
-/// steps' real read and record points ([`Faults`]).
+/// A step of the judge, and the phase of `observe` that gathers its evidence.
+///
+/// Every step has the form `fn step(., verdict: &mut Verdict)` and returns nothing: it records each
+/// finding into the verdict the moment it is known, and a failure as [`Verdict::fail`], so that no
+/// `?` can cross a step and drop what another step found. Each phase of `observe` records its
+/// failure in the observations and the others go on, and the judge's step fails on it. The
+/// fault-injection test plants failures and findings at the steps' real read and record points
+/// ([`Faults`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     /// The changed paths, CODEOWNERS and the head tree's fingerprint.
@@ -183,9 +190,11 @@ pub enum Step {
     RuleSet,
     /// Whether a code owner approved the head commit.
     OwnerApproval,
-    /// That the observations are of these trees.
+    /// That the observations were made of these trees: the head tree, the base's corpus, the
+    /// commits judged and the seed.
     Observations,
-    /// The tidy corpus, with end to end.
+    /// The head's recorded tidy runs on the base's planted fixtures, which is also the tidy half
+    /// of end to end.
     TidyCorpus,
     /// The lint corpus's cases and the base library's expectations.
     LintCorpus,
@@ -201,7 +210,8 @@ pub enum Step {
     Carry,
     /// The mutation run of a workspace.
     Mutants,
-    /// The null-mutant run of a workspace.
+    /// The head's tests on a copy whose mutated files carry a change of no behaviour, which
+    /// shows whether a workspace's mutant evidence proves anything.
     NullRun,
     /// The review gate: the reviewer app's reviews, dismissals and threads.
     ReviewGate,
@@ -254,16 +264,17 @@ impl Step {
     }
 }
 
-/// Faults that the fault-injection test plants; the command line never sets any. They act at
-/// the steps' real points: each step of `find` records a finding where it reaches its body
-/// ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
+/// Faults that the fault-injection test plants; the command line never sets any.
+///
+/// They act at the steps' real points: each step of `find` records a finding where it reaches its
+/// body ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
 /// ([`Verdict::inject`]), the first read after that finding if the step also finds, so that the
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Faults<'a> {
-    /// The step whose read fails.
+    /// The step whose read of its input fails, after its finding if `find` names it too.
     pub fail: Option<Step>,
-    /// The steps that find something, each its own finding.
+    /// The steps that record a planted finding when they reach their body, each its own.
     pub find: &'a [Step],
     /// The phase of `observe` that fails.
     pub fail_observing: Option<Step>,
@@ -273,10 +284,11 @@ pub struct Faults<'a> {
     pub fail_as: Option<Reason>,
 }
 
-/// Why the ratchet could not reach a verdict on something, and whether a code owner's approval
-/// of the head settles it. Only what is unprovable though the evidence is complete is settled;
-/// evidence that is missing, unreadable or mismatched, or a tool that failed, never is: the PR
-/// is fixed or the job re-run (review of #57, round 14).
+/// Why the ratchet could not reach a verdict on something.
+///
+/// Each reason says whether a code owner's approval of the head settles it. Only what is unprovable
+/// though the evidence is complete is settled; evidence that is missing, unreadable or mismatched,
+/// or a tool that failed, never is: the PR is fixed or the job re-run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// Evidence that is missing, unreadable or mismatched, a check that was skipped, or a tool
@@ -315,14 +327,14 @@ impl Reason {
 pub struct Finding {
     /// Where: a path, `path:line`, or the pull request.
     pub place: String,
-    /// The check that found it.
+    /// The check that found it, which names the finding as `error[ratchet-<name>]`.
     pub check: Check,
     /// What is wrong and how to fix it.
     pub message: String,
 }
 
 impl Finding {
-    /// A finding at `place`.
+    /// A finding of `check` at `place`; neither `place` nor `message` may be empty.
     #[must_use]
     pub fn new(place: &str, check: Check, message: String) -> Self {
         assert!(!place.is_empty(), "a finding names its place");
@@ -343,7 +355,7 @@ impl fmt::Display for Finding {
 pub struct ReviewSource<'a> {
     /// GitHub, or a stand-in.
     pub reviews: &'a dyn review::Reviews,
-    /// The pull request.
+    /// The number of the pull request whose reviews are read.
     pub pull: u32,
     /// The pull request's head commit that was judged. Reviews count only on it, and it must
     /// still be the head when they are read.
@@ -404,7 +416,8 @@ impl Tools<'_> {
     }
 }
 
-/// What the ratchet found.
+/// Everything the judge records about the head, from which the summary and the exit status are
+/// made: findings, what it could not prove, and notes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
     /// Changed paths that are rule paths.
@@ -418,7 +431,7 @@ pub struct Verdict {
     pub owner_reviews_after: bool,
     /// True if a code owner approved the head commit of the pull request.
     pub owner_approved: bool,
-    /// The checks that ran.
+    /// The checks that ran, each once, in the order they first ran.
     pub checks: Vec<Check>,
     /// Everything that failed, sorted.
     pub findings: Vec<Finding>,
@@ -509,7 +522,7 @@ impl Verdict {
         self.broken.contains(&step)
     }
 
-    /// Records a finding.
+    /// Records a finding, and that its check ran.
     fn record(&mut self, finding: Finding) {
         self.ran(finding.check);
         self.findings.push(finding);
@@ -759,20 +772,22 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     let codeowners = fs::read_to_string(base.join(CODEOWNERS))
         .map_err(|error| format!("cannot read the base's {CODEOWNERS}: {error}"))?;
-    let lines = crate::pr::parse_codeowners(&codeowners)?;
-    let flipped = crate::pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
-    let now = !crate::pr::protected_paths(&lines, changed).is_empty();
-    let after = !crate::pr::protected_paths(&flipped, changed).is_empty();
+    let lines = pr::parse_codeowners(&codeowners)?;
+    let flipped = pr::parse_codeowners(&scope::flipped_codeowners(&codeowners))?;
+    let now = !pr::protected_paths(&lines, changed).is_empty();
+    let after = !pr::protected_paths(&flipped, changed).is_empty();
     assert!(now || !after, "unowning the rule paths never adds an owner");
     Ok((now, after))
 }
 
 /// Runs the head's tools on the base's cases, and its lint library on its own UI cases, and
-/// records what they printed. Runs head code. Each phase that fails records why in the
-/// observations, as [`Observations::failures`], and the others go on, so that a failure the head
-/// chooses never drops what was already observed: the fingerprints, the tidy corpus with end to
-/// end, the lint library, the lint cases, the head's own lint cases, and the mutation and
-/// null-mutant runs of each workspace. The judge's step for a phase fails on its recorded failure.
+/// records what they printed.
+///
+/// Runs head code. Each phase that fails records why in the observations, as
+/// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
+/// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
+/// the lint cases, the head's own lint cases, and the mutation and null-mutant runs of each
+/// workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -873,21 +888,22 @@ pub fn judge_all(base: &Path, head: &Path, observed: &Observations, tools: &Tool
     judge_with(base, head, Ok(observed), tools)
 }
 
-/// The verdict when there are no observations to judge, for `reason`: the observing job
-/// failed, or its record cannot be read. Every step that needs no observations still runs
-/// ([`judge_with`]), so that its findings fail the PR whatever the owner approved.
+/// The verdict when there are no observations to judge, for `reason`.
+///
+/// The observing job failed, or its record cannot be read. Every step that needs no observations
+/// still runs ([`judge_with`]), so that its findings fail the PR whatever the owner approved.
 #[must_use]
 pub fn judge_unobserved(base: &Path, head: &Path, tools: &Tools<'_>, reason: &str) -> Verdict {
     judge_with(base, head, Err(reason), tools)
 }
 
-/// Judges `observed`, or the reason there are none, into one accumulator. Every step of
-/// [`STEPS`] has the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records
-/// each finding the moment it is known, and a failure as [`Verdict::fail`], and the judge goes
-/// on to the next step whatever failed. So no failure drops a finding (review of #57, rounds 11
-/// to 13), and the fault-injection test checks that for every pair of steps. A step whose
-/// inputs a failed step did not give, such as the corpus without observations of these trees,
-/// is entered and finds nothing.
+/// Judges `observed`, or the reason there are none, into one accumulator.
+///
+/// Every step of [`STEPS`] has the form `fn step(., verdict: &mut Verdict)` and returns nothing: it
+/// records each finding the moment it is known, and a failure as [`Verdict::fail`], and the judge
+/// goes on to the next step whatever failed. So no failure drops a finding, and the fault-injection
+/// test checks that for every pair of steps. A step whose inputs a failed step did not give, such
+/// as the corpus without observations of these trees, is entered and finds nothing.
 #[must_use]
 pub fn judge_with(
     base: &Path,
@@ -1164,7 +1180,7 @@ fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 /// approval stands in for the hunks without a mutant: a test edited with the code it tests pins
 /// the edit, so mutants prove little there. Records nothing that can fail.
 fn conclude(verdict: &mut Verdict) {
-    let uncovered = std::mem::take(&mut verdict.uncovered);
+    let uncovered = mem::take(&mut verdict.uncovered);
     let Some(class) = verdict.class.clone() else {
         return;
     };
@@ -1245,13 +1261,13 @@ fn review_gate(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     // The code owners come from the base's CODEOWNERS, never the head's: a pull request cannot
     // make its own author an owner. If it cannot be read, nobody is one, and the step fails.
     let owners = match fs::read_to_string(base.join(CODEOWNERS)) {
-        Ok(text) => crate::issue::trust::Trust::from_codeowners(&text),
+        Ok(text) => Trust::from_codeowners(&text),
         Err(error) => {
             verdict.fail(
                 Step::ReviewGate,
                 format!("cannot read the base's {CODEOWNERS}: {error}; restore the file"),
             );
-            crate::issue::trust::Trust::from_codeowners("")
+            Trust::from_codeowners("")
         }
     };
     let (pull, head) = (source.pull, &source.head);
@@ -1274,15 +1290,16 @@ pub fn check_all(base: &Path, head: &Path, tools: &Tools<'_>) -> Verdict {
     judge_all(base, head, &observe(base, head, tools), tools)
 }
 
-/// `verdict`, settled by a code owner if it can be. A code owner's approval of the head commit
-/// settles a no verdict only when each of its reasons is unprovable though the evidence is
-/// complete ([`Reason::settleable`]): a form the ratchet refuses, such as a file outside the
-/// dialect, a symbolic link or a name the walk refuses ([`tree`]). Each becomes a note, and so
-/// does each unproven item, and the verdict passes. Evidence that is missing, unreadable or
-/// mismatched, a tool that failed, and a merge group whose rule-path diff is not the carried
-/// one are never settled: an honest PR's remedy is a change to the PR, or a re-run (review of
-/// #57, rounds 14 and 15). A verdict with any finding is never settled: it fails, and its
-/// summary lists what was not judged as well (round 11).
+/// `verdict`, settled by a code owner if it can be.
+///
+/// A code owner's approval of the head commit settles a no verdict only when each of its reasons is
+/// unprovable though the evidence is complete ([`Reason::settleable`]): a form the ratchet refuses,
+/// such as a file outside the dialect, a symbolic link or a name the walk refuses ([`tree`]). Each
+/// becomes a note, and so does each unproven item, and the verdict passes. Evidence that is
+/// missing, unreadable or mismatched, a tool that failed, and a merge group whose rule-path diff is
+/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run.
+/// A verdict with any finding is never settled: it fails, and its summary lists what was not judged
+/// as well.
 ///
 /// # Errors
 ///
@@ -1313,13 +1330,13 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
         }
     }
     verdict.owner_approved = true;
-    for reason in std::mem::take(&mut verdict.failed) {
+    for reason in mem::take(&mut verdict.failed) {
         verdict.notes.push(format!(
             "No verdict: {reason}. A code owner approved the head commit, which settles it \
              (ADR-0022)."
         ));
     }
-    for what in std::mem::take(&mut verdict.unproven) {
+    for what in mem::take(&mut verdict.unproven) {
         verdict.notes.push(format!("{what}; a code owner's approval of the head stands in."));
     }
     verdict.unproven_after.clear();

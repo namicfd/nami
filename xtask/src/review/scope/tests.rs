@@ -1,8 +1,10 @@
 //! Tests of the review's scope against real git histories (ADR-20261202-0631).
 
+use std::fs;
 use std::path::Path;
 
 use super::{Scope, scope};
+use crate::task::claims;
 use crate::tidy::scratch::Scratch;
 
 /// CI's runners have no git identity: every commit here gets this one.
@@ -15,7 +17,7 @@ const IDENTITY: [(&str, &str); 4] = [
 
 /// Runs git in `root`, which must succeed, and returns its trimmed output.
 fn git(root: &Path, arguments: &[&str]) -> String {
-    let output = crate::task::claims::git(root, arguments, &IDENTITY, None);
+    let output = claims::git(root, arguments, &IDENTITY, None);
     output.expect("git works").trim().to_owned()
 }
 
@@ -33,7 +35,7 @@ fn commit(scratch: &Scratch, files: &[(&str, &str)], message: &str) -> String {
 /// conflicting file in `files` and commits the merge. Returns the merge commit.
 fn merge(scratch: &Scratch, other: &str, resolved: &[(&str, &str)]) -> String {
     let arguments = ["merge", "--quiet", "--no-gpg-sign", "--no-edit", other];
-    let status = crate::task::claims::git_command(scratch.root(), &arguments, &IDENTITY)
+    let status = claims::git_command(scratch.root(), &arguments, &IDENTITY)
         .output()
         .expect("git runs")
         .status;
@@ -117,6 +119,32 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
     let conflicted = scope(root, Some(&head), &resolved, &clash);
     let full = matches!(&conflicted, Ok(Scope::Full(reason)) if reason.contains("conflicts"));
     assert!(full, "{conflicted:?}");
+}
+
+// Goal: a delta that is not UTF-8 text is a full review that says why, not an error that
+// leaves the PR with no verdict; reading git's exit code first still turns a git that fails
+// into an error that names that git command.
+#[test]
+fn a_delta_that_is_not_utf8_is_a_full_review() {
+    let scratch = Scratch::new("review-scope-latin1");
+    let root = scratch.root();
+    let _ = git(root, &["init", "--quiet", "--initial-branch", "main"]);
+    let base = commit(&scratch, &[("a.txt", "a\n")], "main");
+    let _ = git(root, &["checkout", "--quiet", "-b", "pr"]);
+    let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
+    // "café" in Latin-1: git diffs it as text, and its 0xE9 is no UTF-8.
+    fs::write(root.join("latin1.txt"), b"caf\xe9\n").expect("the scratch is writable");
+    let head = commit(&scratch, &[], "a Latin-1 file");
+
+    let found = scope(root, Some(&reviewed), &head, &base);
+    let refused = matches!(&found, Ok(Scope::Full(reason)) if reason.contains("not UTF-8"));
+    assert!(refused, "{found:?}");
+    assert!(found.is_ok_and(|full| full.output().contains("reason=the change since")));
+
+    let absent = "7".repeat(40);
+    let failed = scope(root, Some(&reviewed), &head, &absent);
+    let named = matches!(&failed, Err(error) if error.contains("git merge-base"));
+    assert!(named, "a base that is not in the clone is git's failure: {failed:?}");
 }
 
 // Goal: `scope.md` names the scope on its first line, and the outputs for `$GITHUB_OUTPUT`

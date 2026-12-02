@@ -12,11 +12,13 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+use crate::fmt::NIGHTLY_FILE;
+
 /// The file that pins the tool versions, relative to the workspace root.
 const ACTION_FILE: &str = ".github/actions/setup/action.yml";
 
 /// The file that names the dylint library's nightly, relative to the workspace root.
-const LINTS_TOOLCHAIN_FILE: &str = crate::fmt::NIGHTLY_FILE;
+const LINTS_TOOLCHAIN_FILE: &str = NIGHTLY_FILE;
 
 /// How a line that installs pinned tools starts.
 const INSTALL_COMMAND: &str = "cargo install";
@@ -77,6 +79,9 @@ fn nightly_findings(channel: Option<&str>, run: &dyn Fn(&[&str]) -> Option<Strin
     findings
 }
 
+/// The findings for the pinned tools: one per tool that is not installed at its pinned version.
+///
+/// If the pins cannot be read from the setup action, that is the one finding.
 fn tool_findings(root: &Path) -> Vec<String> {
     let parsed = fs::read_to_string(root.join(ACTION_FILE))
         .map_err(|error| error.to_string())
@@ -133,6 +138,7 @@ pub fn pinned_tools(action: &str) -> Result<Vec<Pin>, String> {
     Ok(pins)
 }
 
+/// Parses one `name@version` argument of an install line, or says why it is not one.
 fn pin_of(argument: &str) -> Result<Pin, String> {
     match argument.split_once('@') {
         Some((name, version)) if is_tool_name(name) && is_version(version) => {
@@ -142,12 +148,14 @@ fn pin_of(argument: &str) -> Result<Pin, String> {
     }
 }
 
+/// Whether `name` is a non-empty run of letters, digits, `-` and `_`, as a crate name is.
 fn is_tool_name(name: &str) -> bool {
     let is_name_character =
         |character: char| character.is_ascii_alphanumeric() || character == '-' || character == '_';
     !name.is_empty() && name.chars().all(is_name_character)
 }
 
+/// Whether `version` starts with a digit and holds only letters, digits, `.`, `-` and `+`.
 fn is_version(version: &str) -> bool {
     let is_version_character = |character: char| {
         character.is_ascii_alphanumeric()
@@ -275,6 +283,8 @@ fn names_toolchain(line: &str, channel: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{
         Pin, pinned_tools, reported_version, tool_finding, toolchain_channel, toolchain_finding,
         version_command,
@@ -288,7 +298,7 @@ mod tests {
     // in the repository and look for every tool that `just check-full` and CI need.
     #[test]
     fn real_action_file_pins_the_tools() {
-        let action = std::fs::read_to_string(crate::workspace_root().join(super::ACTION_FILE))
+        let action = fs::read_to_string(crate::workspace_root().join(super::ACTION_FILE))
             .expect("the setup action is readable");
         let pins = pinned_tools(&action).expect("the setup action pins its tools");
         for tool in ["just", "cargo-nextest", "cargo-deny", "cargo-mutants", "cargo-dylint"] {
@@ -406,9 +416,8 @@ mod tests {
     // a file without one yields nothing.
     #[test]
     fn toolchain_channel_is_read() {
-        let real =
-            std::fs::read_to_string(crate::workspace_root().join(super::LINTS_TOOLCHAIN_FILE))
-                .expect("the lints toolchain file is readable");
+        let real = fs::read_to_string(crate::workspace_root().join(super::LINTS_TOOLCHAIN_FILE))
+            .expect("the lints toolchain file is readable");
         let channel = toolchain_channel(&real).expect("the lints toolchain file names a channel");
         assert!(channel.starts_with("nightly-"), "the dylint library needs a nightly: {channel}");
         let fixture =

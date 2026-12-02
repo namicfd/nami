@@ -1,5 +1,6 @@
-//! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742): every
-//! file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
+//! The workspace rules about ADR IDs and kinds (ADR-20261128-1856, ADR-20261129-0742).
+//!
+//! Every file in `docs/design/` and `docs/decisions/` is named by a valid ID (`adr-id`), every
 //! `ADR-` reference in the repository names an ADR of either kind that exists
 //! (`adr-reference`), no technical ADR amends or supersedes a policy ADR (`adr-kind`), and no
 //! ADR has a status but `Superseded by` (`adr-in-force`, ADR-20261129-1613).
@@ -11,6 +12,7 @@ use std::{fs, io};
 use super::id::{AdrId, Reference, is_slug};
 use super::index::{Entry, references};
 use super::{Kind, README_NAME};
+use crate::tidy;
 use crate::tidy::Violation;
 
 /// Agent configuration at the root: checked for references, except the worktrees in it, which
@@ -35,7 +37,7 @@ const SCRATCH_DIRECTORIES: [&str; 2] = ["mutants.out", "mutants.out.old"];
 /// When the directory cannot be read.
 pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     let mut violations = Vec::new();
-    for path in crate::tidy::adr_directory_entries(root)? {
+    for path in tidy::adr_directory_entries(root)? {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         if name == README_NAME || !root.join(&path).is_file() {
             continue;
@@ -61,10 +63,12 @@ pub fn check_file_names(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
-/// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR. A technical ADR
-/// merges without the code owner, so one that changed a policy ADR would change policy
-/// without them (ADR-20261129-0742). It amends one when its `- Amends` line, in any case, names it
-/// outside parentheses, and supersedes one when the policy ADR's status is `Superseded by` it.
+/// The rule `adr-kind`: no technical ADR amends or supersedes a policy ADR.
+///
+/// A technical ADR merges without the code owner, so one that changed a policy ADR would change
+/// policy without them (ADR-20261129-0742). It amends one when its `- Amends` line, in any case,
+/// names it outside parentheses, and supersedes one when the policy ADR's status is
+/// `Superseded by` it.
 #[must_use]
 pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     // One ID in both directories keeps only the later kind here; `adr-number` reports that
@@ -96,12 +100,13 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
     violations
 }
 
-/// The rule `adr-in-force`: an ADR has at most one status line, anywhere in the file and in any
-/// case or form, and that one is `- Status: Superseded by ADR-<id>` in the header,
-/// naming an ADR. The pull request is the proposal and its merge the decision, so an ADR on
-/// `main` is in force, and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613).
-/// `adr-kind` and the index read the header's status alone, so a status anywhere else is
-/// reported too.
+/// The rule `adr-in-force`: an ADR's only status is `Superseded by`, in its header.
+///
+/// An ADR has at most one status line, anywhere in the file and in any case or form, and that
+/// one is `- Status: Superseded by ADR-<id>` in the header, naming an ADR. The pull request is
+/// the proposal and its merge the decision, so an ADR on `main` is in force, and a `Proposed` or
+/// `Accepted` line would mislead (ADR-20261129-1613). `adr-kind` and the index read the header's
+/// status alone, so a status anywhere else is reported too.
 #[must_use]
 pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -230,15 +235,15 @@ pub fn references_in(relative: &Path, text: &str, ids: &BTreeSet<AdrId>) -> Vec<
 /// and the agent configuration without its worktrees. Tidy's own fixtures stay out: they cite
 /// ADRs that do not exist on purpose.
 fn reference_files(root: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = crate::tidy::files_below(root, Path::new(""))?;
-    files.extend(crate::tidy::files_below(root, Path::new("docs"))?);
+    let mut files = tidy::files_below(root, Path::new(""))?;
+    files.extend(tidy::files_below(root, Path::new("docs"))?);
     if root.join(AGENT_DIRECTORY).is_dir() {
-        for path in crate::tidy::entries_of(root, AGENT_DIRECTORY)? {
+        for path in tidy::entries_of(root, AGENT_DIRECTORY)? {
             if path.ends_with(WORKTREES) {
                 continue;
             }
             if root.join(&path).is_dir() {
-                files.extend(crate::tidy::files_below(root, &path)?);
+                files.extend(tidy::files_below(root, &path)?);
             } else {
                 files.push(path);
             }
@@ -264,15 +269,17 @@ fn is_reference_source(file: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
     use std::path::Path;
 
     use super::{check_file_names, check_in_force, check_kinds, check_references, references_in};
     use crate::adr::Kind;
     use crate::adr::id::AdrId;
     use crate::adr::index::entry_of;
+    use crate::tidy::Violation;
     use crate::tidy::scratch::Scratch;
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
+    fn rules(violations: &[Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
@@ -491,7 +498,7 @@ mod tests {
         for file in skipped.iter().chain(&["pr.diff", "a.patch", "mutants.out/log/a.md"]) {
             scratch.write(file, &missing);
         }
-        std::fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
+        fs::write(scratch.root().join("docs/binary.md"), [0xFF, 0xFE]).unwrap();
         let violations = check_references(scratch.root(), &BTreeSet::new()).unwrap();
         let files: BTreeSet<String> =
             violations.iter().map(|v| v.path.display().to_string()).collect();

@@ -1,8 +1,8 @@
 //! Typed indices, counts and field views (ADR-0002).
 //!
-//! This is the only module in nami that may use `usize`. Every conversion between nami's `u32`
-//! index types and `usize` happens here, so the rest of the code cannot mix up index spaces or
-//! truncate an index by accident.
+//! nami's crates convert between their `u32` index types and `usize` only here, so the rest of
+//! the code cannot mix up index spaces or truncate an index by accident. What tidy's `usize` rule
+//! checks outside this module, and what it lets through, is in `cargo xtask rules`.
 
 use core::ops::{Index, IndexMut};
 
@@ -85,12 +85,20 @@ impl CellCount {
 /// Read-only view of per-cell values, indexed by [`CellIndex`].
 #[derive(Clone, Copy, Debug)]
 pub struct CellSlice<'a, T> {
+    /// The borrowed values, one per cell: the value of cell `i` is at position `i`.
+    ///
+    /// Their length fits in a `u32`, since `new` asserts that it round-trips through
+    /// [`CellCount`].
     values: &'a [T],
 }
 
 /// Mutable view of per-cell values, indexed by [`CellIndex`].
 #[derive(Debug)]
 pub struct CellSliceMut<'a, T> {
+    /// The borrowed values, one per cell: the value of cell `i` is at position `i`.
+    ///
+    /// Their length fits in a `u32`, since `new` asserts that it round-trips through
+    /// [`CellCount`].
     values: &'a mut [T],
 }
 

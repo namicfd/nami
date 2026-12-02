@@ -1,7 +1,8 @@
-//! What `cargo xtask review` needs from GitHub: a pull request's facts, its changed files with
-//! their patches, the reviewer app's open threads, its earlier reviews and the issues its
-//! description lists; and,
-//! as the reviewer app, resolving a thread and posting a review.
+//! What `cargo xtask review` reads from GitHub, and writes there as the reviewer app.
+//!
+//! It reads a pull request's facts, its changed files with their patches, the reviewer app's
+//! open threads, its earlier reviews and the issues its description lists; as the reviewer app, it
+//! resolves a thread and posts a review.
 //!
 //! [`Forge`] reads and [`Poster`] writes; [`Gh`] implements both with `gh api`, as whoever its
 //! token names. The commands read through one client and write through another, so that no
@@ -21,9 +22,9 @@ pub struct PullFacts {
     pub author: String,
     /// True when the author is a GitHub App (`user.type` `Bot`).
     pub author_is_app: bool,
-    /// True while it is open.
+    /// False once it is closed, and the review then skips it.
     pub is_open: bool,
-    /// True while it is a draft.
+    /// True while it is a draft, which the review skips until it is marked ready.
     pub is_draft: bool,
     /// The commit its branch points to.
     pub head_sha: String,
@@ -33,13 +34,13 @@ pub struct PullFacts {
     pub head_repository: Option<String>,
     /// The `owner/name` of the repository it merges into.
     pub base_repository: String,
-    /// The branch it merges into.
+    /// The name of the branch it merges into; the review runs only on pull requests into `main`.
     pub base_ref: String,
     /// The commit of the base branch that GitHub compares it with.
     pub base_sha: String,
-    /// Its title.
+    /// Its title, which the model reads among the pull request's facts.
     pub title: String,
-    /// Its description.
+    /// Its description: the model reads it as the author's text, with the issues that it lists.
     pub body: String,
 }
 
@@ -53,16 +54,17 @@ pub struct ChangedFile {
     pub patch: Option<String>,
 }
 
-/// A review thread that the reviewer app opened and has not resolved itself. A thread that
-/// someone else resolved is among them, a code owner's included: the commands drop the
-/// code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the reviewer
-/// and the code owners resolve its threads (ADR-20261129-2029), so the author cannot clear
-/// a finding by resolving it.
+/// A review thread that the reviewer app opened and has not resolved itself.
+///
+/// A thread that someone else resolved is among them, a code owner's included: the commands
+/// drop the code owners' from [`OpenThread::resolver`] (`review::unsettled`), as only the
+/// reviewer and the code owners resolve its threads (ADR-20261129-2029), so the author cannot
+/// clear a finding by resolving it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
     pub id: String,
-    /// The file it is on.
+    /// The file it is on, relative to the repository root; the model sees it with the finding.
     pub path: String,
     /// The line it is on in the current diff, if GitHub still places it.
     pub line: Option<u32>,
@@ -89,29 +91,34 @@ pub struct OpenThread {
     pub resolver: Option<String>,
 }
 
-/// A reply on a review thread.
+/// A later comment on one of the reviewer's threads, such as the author's answer to the
+/// finding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     /// Its author's login, with `[bot]` for an app, so that an app and a user whose login
     /// looks the same are never confused.
     pub author: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only if its author is trusted and it is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, as [`Reply::author`] names an account, if anyone did. GitHub lets
     /// anyone with write access edit another's comment without changing its author.
     pub editor: Option<String>,
 }
 
-/// A comment on the pull request outside the reviewer's open threads: a comment on its
-/// conversation, the body of a review, or a reply on a thread that the reviewer resolved. The
-/// review keeps only the code owners' before the model sees any (ADR-20261129-1954).
+/// A comment on the pull request outside the reviewer's open threads.
+///
+/// It is a comment on its conversation, the body of a review, or a reply on a thread that the
+/// reviewer resolved. The review keeps only the code owners' before the model sees any
+/// (ADR-20261129-1954).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullComment {
     /// Its author's login, with `[bot]` for an app, as GitHub's API names it.
     pub author: String,
     /// Where it is, in the review's words: never the author's.
     pub place: String,
-    /// Its text.
+    /// Its Markdown text, which the model sees only for a code owner's comment that is still
+    /// theirs.
     pub body: String,
     /// Who last edited it, if anyone did ([`Reply::editor`]).
     pub editor: Option<String>,
@@ -238,7 +245,8 @@ fn conversation_query() -> String {
     )
 }
 
-/// Resolves one thread.
+/// The GraphQL mutation that resolves the thread whose node ID is `$id`; a review runs it for each
+/// of its earlier threads that the new head fixes.
 const RESOLVE_MUTATION: &str =
     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
 
@@ -398,11 +406,13 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
     Ok(ChangedFile { path, patch })
 }
 
-/// Reads the answer to [`THREADS_QUERY`]: the threads whose first comment's author is the app
-/// `reviewer`, and which that app has not resolved ([`OpenThread`]). GraphQL names an author
-/// app as `__typename` `Bot` with its login without `[bot]`, so a user whose login looks the
-/// same is never taken for the app; it names `resolvedBy` as a `User` whose login already ends
-/// in `[bot]` (as `xtask/src/ratchet/review.rs` reads it too).
+/// Reads the answer to [`THREADS_QUERY`]: the open threads that the app `reviewer` started.
+///
+/// Those are the threads whose first comment's author is that app, and which it has not
+/// resolved ([`OpenThread`]). GraphQL names an author app as `__typename` `Bot` with its login
+/// without `[bot]`, so a user whose login looks the same is never taken for the app; it names
+/// `resolvedBy` as a `User` whose login already ends in `[bot]` (as
+/// `xtask/src/ratchet/review.rs` reads it too).
 ///
 /// # Errors
 ///
