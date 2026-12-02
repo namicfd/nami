@@ -86,13 +86,15 @@ review.
    and so is a Cargo target `path` (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
    `[[example]]`) or `[package] build` that is not a `.rs` file. Every Cargo `path` (targets,
    `build`, dependencies of every kind, inline or in the long `[dependencies.<name>]` form, in
-   every `[target.*]` table and in `[workspace.dependencies]`, `[workspace]` members and
-   `[patch]` entries) is resolved against its manifest's directory, with `..` normalized, and
-   refused if it is absolute, leaves the walked tree or lies under an excluded directory. A
-   symbolic link anywhere in the walked tree is refused. No label lifts these. Points 2 and 6
-   read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config` below the
-   repository root, in any directory, `docs` included, except under the root's `target/`,
-   `lints/target/` and `.git/`.
+   every `[target.*]` table and in `[workspace.dependencies]`, `[workspace]` members as
+   written, `[patch]` and `[replace]` entries, `[package] workspace`, and the dylint
+   `[workspace.metadata.dylint] libraries` paths) is resolved against its manifest's directory,
+   with `..` normalized, and refused if it is absolute, leaves the walked tree or lies under one
+   of the walk's excluded directories: the root's `target/`, `lints/target/` and `.git/`. A
+   member glob is not expanded; that is point 8. A symbolic link anywhere in the walked tree is
+   refused. No label lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`,
+   `.cargo/config.toml` and `.cargo/config` below the repository root, in any directory, `docs`
+   included, except under those three excluded directories.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
@@ -102,12 +104,13 @@ review.
    a workspace member glob, source replacement (`[source.*] directory`, `local-registry`) or a
    `paths` override, are not checked. They are covered by the maintainer's review of every
    change to a `Cargo.toml` or under the root's `.cargo/`, which `.github/CODEOWNERS` already
-   requires, by his decision on #248. These rules guard against honest mistakes, not against
-   an agent that sets out to evade them.
+   requires, by his decision on #248. For these Cargo routes, the check guards against honest
+   mistakes, not against an agent that sets out to evade it.
 
-Points 1 and 2's predicate rule, and points 7 and 8, are the maintainer's decisions on #248, in
-his comments on that PR. The token rule in `crates/`, points 3 to 6 and the walk are this ADR's
-own, written to make those decisions hold. The forms that point 4 matches are listed in the
+Points 1 and 2's predicate rule, point 6's ban on symbolic links, and points 7 and 8 are the
+maintainer's decisions on #248, in his comments on that PR. The token rule in `crates/`, points
+3 to 5, the rest of point 6 and the walk are this ADR's own, written to make those decisions
+hold. The forms that point 4 matches are listed in the
 `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them
 down with fixtures. A form is added there without a new ADR; narrowing points 1, 2 or 4, or the
 forms the plan lists, needs a policy ADR, whatever file lists them.
@@ -147,8 +150,9 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   a later change makes too slow for Miri, needs the label.
 - **A test cannot be made smaller under Miri,** since `cfg!(miri)` is forbidden. It runs whole
   under Miri, or it is skipped with the attribute and the label.
-- **No `cfg`-based Miri helper can exist** (see point 7 for runtime detection), in the tests or
-  outside them, so no test reaches a `cfg`-based Miri skip through a call.
+- **No `cfg`-based Miri helper can exist outside point 8's limits** (see point 7 for runtime
+  detection), in the tests or outside them, so no test reaches a `cfg`-based Miri skip through
+  a call in a file the check reads.
 - **`include!` and `#[path]` are gone from Rust source.** No file uses either today, outside
   string literals and comments, which the check does not read as tokens.
 - **Cargo targets are `.rs` files, and no Cargo `path` that point 6 names leaves the walked

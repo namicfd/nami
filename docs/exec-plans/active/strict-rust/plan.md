@@ -519,10 +519,12 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`, `[[example]]`) or a `[package] build` that
   does not end in `.rs`. Every Cargo `path` (targets, `build`, `[dependencies]`,
   `[dev-dependencies]`, `[build-dependencies]`, inline or in the long `[dependencies.<name>]`
-  form, the same tables under `[target.*]`, `[workspace.dependencies]`, `[workspace] members`,
-  and `[patch]` entries) is resolved against its manifest's directory, with `..` normalized,
-  and reported if it is absolute, leaves the walked tree or lies under an excluded directory.
-  No label lifts these.
+  form, the same tables under `[target.*]`, `[workspace.dependencies]`, `[workspace] members`
+  as written, `[patch]` and `[replace]` entries, `[package] workspace`, and the dylint
+  `[workspace.metadata.dylint] libraries` paths) is resolved against its manifest's directory,
+  with `..` normalized, and reported if it is absolute, leaves the walked tree or lies under
+  one of the walk's excluded directories (the root's `target/`, `lints/target/` and `.git/`).
+  A member glob is not expanded; that is the known limit below. No label lifts these.
 - **Symbolic links** are reported anywhere in the walked tree, with no label, so that no path
   the check resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
