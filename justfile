@@ -1,4 +1,4 @@
-# Entry points for humans and agents. Recipes stay short; logic lives in `cargo xtask`.
+# Entry points for humans and agents. Each recipe is a one-liner; logic lives in `cargo xtask`.
 # `just check` mirrors the cheap part of the blocking CI gate (ADR-0009).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
@@ -44,21 +44,10 @@ test-checked:
 dylint:
     cargo xtask dylint
 
-# Licenses, advisories, bans and sources (ADR-0001). Download the advisory database, retrying,
-# then check offline; the offline check needs the workspace's crates downloaded already, as a
-# build does. If every download fails, fail: never check against a stale database.
+# Licenses, advisories, bans and sources (ADR-0001). Downloads the advisory database, retrying,
+# then checks offline; fails if every download fails (ADR-20261202-1842).
 deny:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    for attempt in 1 2 3; do
-        cargo deny --locked fetch db && break
-        if [ "$attempt" -eq 3 ]; then
-            echo "error: RustSec advisory database unreachable after 3 attempts" >&2
-            exit 1
-        fi
-        sleep $((attempt * 10))
-    done
-    cargo deny --locked --offline check
+    cargo xtask deny
 
 # Check that the installed tools are the versions that CI pins.
 doctor:
