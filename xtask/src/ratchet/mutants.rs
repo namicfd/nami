@@ -636,10 +636,9 @@ pub(crate) fn uncovered_hunks(
         }
     };
     let of = |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
-    let (mut base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
+    let (base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
     head_ranges.extend(of(&class.dispatch));
     head_ranges.extend(of(&class.declarations));
-    base_ranges.extend(of(&class.replaced));
     let lines = starts.get(path).map_or(&[][..], Vec::as_slice);
     let mut unproven = Vec::new();
     for hunk in super::hunks::hunks(base, head, path, work)? {
