@@ -48,14 +48,19 @@ cannot pass, and only the repair route below leads out.
      base's check, and changes nothing else that the repair does not need. The repair may be
      an edit to existing rule code, as #186 was.
    - **A local ratchet run from a fixed base proves it.** The author runs `cargo xtask ratchet`
-     with a base that is `main` with the repair applied, and the pull request's head as the
-     head. Every step that `main`'s cases stopped reaches a result there, with no finding. The
-     pull request description gives the command and its verdict line. A repair that edits rule
-     code is also mutation-tested in that exact form, as ADR-0022 point 3 asks of any rule text:
-     CI's mutation run on the pull request's head (`mutants`, which diffs the head against
-     `main`) misses no mutant, and the code owner who records the decision reads it. The local
-     run cannot stand in for it: its base already holds the repair, so its diff, and the
-     mutants drawn from it, are empty. #186's CI mutation run missed none.
+     with a base that is `main` with the repair applied, and as the head that tree plus one new
+     clean UI case (`lints/ui/<name>.rs` with `fn main() {}` and no `.stderr`), so that the
+     head differs below `lints/` and the lint steps run; a head equal to the base skips every
+     step. In that run, each step that `main`'s cases stopped (for a broken lint corpus: `lint
+     corpus`, `lint library`, `lint cases` and `lint head cases`) reaches a result, with no
+     finding and no failure: the summary's `Checks run` names `lint-corpus` and `end-to-end`,
+     no line says `Not judged`, and the only unproven items are those of `--no-mutants` and
+     `--no-review`. The pull request description gives the command and that summary. A repair
+     that edits rule code is also mutation-tested in that exact form, as ADR-0022 point 3 asks
+     of any rule text: CI's mutation run on the pull request's head (`mutants`, which diffs the
+     head against `main`) misses no mutant, and the code owner who records the decision reads
+     it. The local run cannot stand in for it: its diff holds only the probe case, not the
+     repair, so no mutant of the repair is drawn. #186's CI mutation run missed none.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
@@ -71,8 +76,11 @@ cannot pass, and only the repair route below leads out.
    the base's cases is. It must reproduce the head's `.stderr` files as the base's run must
    reproduce the base's: each located error there is a diagnostic of the run, and each
    diagnostic of a declared lint is located there. Each place where it does not is a finding on
-   the pull request; other levels and rustc's own diagnostics are left to the UI test. A pull request below `lints/` can no longer bring a case that
-   breaks the base's check for the next one.
+   the pull request; warnings, notes and diagnostics without a lint code are left to the UI
+   test, and a head without UI cases gets no verdict. A pull request below `lints/` can no
+   longer bring a case that the ratchet's package run of the cases, the base's check for the
+   next pull request, does not reproduce. The head's cases are not also planted in a crate, as
+   the base's are for the end-to-end check.
 
 ## Enforcement
 
