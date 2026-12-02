@@ -43,8 +43,9 @@ scheduled runs hours late.
 4. **A miss fails its shard,** as it failed the whole job before.
 5. **The maintainer can dispatch any night** (`workflow_dispatch` input `night`, 1 to 7), for
    example to repeat a night whose scheduled run GitHub dropped. Agents only re-run, as
-   AGENTS.md's rule on Actions write says. A re-run, or a dispatch without `night`, tests the
-   night of the last 03:17 UTC before it starts.
+   AGENTS.md's rule on Actions write says. A dispatch without `night`, or a re-run of a
+   scheduled run, tests the night of the last 03:17 UTC before it starts; a re-run of a
+   dispatch keeps the dispatch's `night`.
 
 ## Enforcement
 
@@ -64,8 +65,8 @@ shards untested until the same night of the next week, or a dispatch.
   may be tested twice in a week, or not at all and then the next week. When the count crosses
   a multiple of `7 * 250`, the number of shards changes, and that week's coverage has larger
   holes.
-- A scheduled run that GitHub starts more than a day late, or a re-run on a later day, tests a
-  later night, and the night it should have tested waits a week.
+- A scheduled run that GitHub starts more than a day late, or its re-run on a later day, tests
+  a later night, and the night it should have tested waits a week.
 - A shard that runs out of time leaves the tail of its slice untested, and the same tail every
   week, until its limits are raised. Its job fails and its summary says so each time.
 - A night costs three runners for about an hour today, about 20 runner-hours a week. The

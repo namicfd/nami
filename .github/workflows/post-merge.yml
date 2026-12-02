@@ -39,11 +39,12 @@ jobs:
   # Full mutation testing, nightly only, in a rotation that covers every mutant once in
   # `NIGHTS` nights while no shard runs out of time (ADR-20261202-1025). The whole set needs
   # about 20 to 26 runner-hours (about 4,700 mutants at 15 to 20 seconds each), far more than
-  # one job may take or one night should hold. So it is split into `NIGHTS * per_night` shards, and each night tests `per_night` of
-  # them side by side: night `d` (days since the cron time of 1970-01-01, modulo `NIGHTS`)
-  # tests shards `d * per_night` to `d * per_night + per_night - 1`. `per_night` is the fewest
-  # that keep every shard at `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that
-  # the nightly never holds more than that many runners and leaves the rest to pull requests.
+  # one job may take or one night should hold. So it is split into `NIGHTS * per_night`
+  # shards, and each night tests `per_night` of them side by side: night `d` (days since the
+  # cron time of 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
+  # `d * per_night + per_night - 1`. `per_night` is the fewest that keep every shard at
+  # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that the nightly never holds
+  # more than that many runners and leaves the rest to pull requests.
   # The shards are consecutive slices of the listing (`--sharding slice`): cargo-mutants makes
   # each `ceil(count / shards)` long, and shard `k` starts at `k` times that. A merge that adds
   # or removes mutants moves each later edge by that many, and, when it changes that length,
@@ -96,8 +97,9 @@ jobs:
           if [ -z "$NIGHT_INPUT" ]; then
             # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
             # that a scheduled run that GitHub starts late, even after midnight, still tests
-            # its own day's night. A re-run, or a dispatch without `night`, tests the night of
-            # the last 03:17 UTC before it starts.
+            # its own day's night. A dispatch without `night`, or a re-run of a scheduled run,
+            # tests the night of the last 03:17 UTC before it starts. A re-run of a dispatch
+            # keeps the dispatch's `night`, and so its night.
             night=$(( ($(date -u +%s) - 11820) / 86400 % NIGHTS ))
           elif [[ "$NIGHT_INPUT" =~ ^[1-9][0-9]*$ ]] && (( NIGHT_INPUT <= NIGHTS ))
           then
@@ -163,7 +165,13 @@ jobs:
           status=$(cat mutants.exit 2> /dev/null || true)
           case "$status" in
             "") result="ran out of time before it tested every mutant." ;;
-            0) result="every mutant was caught or unviable." ;;
+            0)
+              if [ "$tested" = "$expected" ]; then
+                result="every mutant was caught or unviable."
+              else
+                result="cargo-mutants finished, but outcomes.json could not be read."
+              fi
+              ;;
             2) result="some mutants were missed." ;;
             3) result="some mutants timed out." ;;
             4) result="the tests failed without a mutant (the unmutated baseline)." ;;
