@@ -299,6 +299,10 @@ fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
     Entry { key, value, column }
 }
 
+/// The column of a job-level key, such as `steps:` or `if:`: four spaces deep, below the job's
+/// header at two.
+const JOB_KEY_COLUMN: usize = 4;
+
 /// A step of a job that `gate` needs, as [`check_needed_job`] reads it.
 struct Step {
     /// The keys of its lines outside a script, in order.
@@ -349,7 +353,7 @@ fn check_needed_job(job: &Job) {
             "job `{key}`, which `gate` needs, runs whatever happens: {line}"
         );
         assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
-        if entry.column == 4 {
+        if entry.column == JOB_KEY_COLUMN {
             assert!(!job_keys.contains(&entry.key), "job `{key}` has each key once: {line}");
             job_keys.push(entry.key);
         }
@@ -411,14 +415,20 @@ fn check_gate(gate: &Job, needs: &[String]) {
 
 /// The recipes that the jobs `gate` needs run on their `run: just ...` lines, sorted, after
 /// checking `gate` ([`check_gate`]) and each job it needs ([`check_needed_job`]). Any other
-/// job that runs a recipe fails: `gate` would pass without it. A workflow that breaks a line
-/// other than with `\n` fails first, as YAML and [`str::lines`] would split it differently.
+/// job that runs a recipe fails: `gate` would pass without it. A workflow with any `\r`,
+/// U+0085, U+2028 or U+2029 fails first. A lone `\r` breaks a line in YAML, and the other three
+/// do in YAML 1.1, but none of them does in [`str::lines`], so a parser could find a key that
+/// this reader does not see. A `\r\n` would be safe, but it is rejected too, for simplicity: the
+/// repository's workflows are committed with `\n`. So a checkout that turns them into `\r\n`
+/// fails this test, a known limit: the workflows are committed with `\n`, and agent sessions run
+/// only on Linux (ADR-0032, point 6).
 fn workflow_recipes(workflow: &str) -> Vec<String> {
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
     assert!(
         !workflow.contains(breaks),
-        "the workflow breaks lines only with \\n: YAML breaks a line at a lone \\r, U+0085, U+2028 \
-         or U+2029 too, where this reader would not"
+        "the workflow breaks lines only with \\n: a lone \\r breaks a line in YAML, and U+0085, \
+         U+2028 or U+2029 in YAML 1.1, where this reader would not; \\r\\n is rejected too, for \
+         simplicity, as the workflows are committed with \\n"
     );
     let (preamble, all) = jobs(workflow);
     assert!(run_recipes(&preamble).is_empty(), "recipes run only in jobs");
@@ -610,9 +620,10 @@ fn edits_that_disable_gate_fail() {
 // explicit key, an alias as a step or as a value, a merge key, an escaped double-quoted key, a
 // tag, a second space or a tab after a step's dash (one of them bringing in another job's
 // step that has `continue-on-error:`), a job-level key written twice, two spaces after a
-// colon, and a lone carriage return that YAML reads as a line break, in a step's line or in a
-// script's, each fail. A needed job with a script, an `env:` and a `with:` reads, and its
-// script's lines may start with any text.
+// colon, a lone carriage return that YAML reads as a line break, in a step's line or in a
+// script's, U+0085, U+2028 and U+2029, which YAML 1.1 reads as line breaks, and `\r\n` line
+// ends, rejected for simplicity, each fail. A needed job with a script, an `env:` and a `with:`
+// reads, and its script's lines may start with any text.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -656,10 +667,16 @@ fn needed_jobs_are_plain_yaml() {
         "",
         line_break,
     );
+    for unicode_break in ['\u{85}', '\u{2028}', '\u{2029}'] {
+        let hidden = format!("just a{unicode_break}        if: false\n        run");
+        fails(&STEP.replace("just a\n        run", &hidden), "", line_break);
+    }
     let good_job = format!(
         "    env:\n      X: a*\n{STEP}      - uses: ./setup\n        with:\n          \
          cache: x\n      - name: check\n        run: |\n          [[ -n x ]] && echo *\n          \
          - {{ ? & ! }}\n"
     );
     assert_eq!(workflow_recipes(&workflow_with(&good_job, "")), ["a"], "a plain needed job");
+    let crlf_message = workflow_panic(workflow_with(&good_job, "").replace('\n', "\r\n"));
+    assert!(crlf_message.contains(line_break), "`\\r\\n` line ends: {crlf_message}");
 }
