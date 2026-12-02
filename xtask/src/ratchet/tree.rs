@@ -210,9 +210,11 @@ pub fn changed_paths(base: &Path, head: &Path) -> io::Result<Vec<String>> {
 
 /// A fingerprint of the tree below `root`, and its symbolic links, sorted.
 ///
-/// The fingerprint is FNV-1a over every path and its content, in order. The observer records the
-/// fingerprint of the head it ran on, and the judge compares it with that of the head it reads, so
-/// that both saw the same files.
+/// The fingerprint is FNV-1a over each entry in order: its path, a kind byte (0 for a file, 1 for
+/// a link, 2 for a refused entry), what it stands for (the content, the link's target, or the
+/// reason and the content), and a `0xFF` terminator. The observer records the fingerprint of the
+/// head it ran on, and the judge compares it with that of the head it reads, so that both saw
+/// the same files.
 ///
 /// # Errors
 ///

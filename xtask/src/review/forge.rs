@@ -236,7 +236,8 @@ fn conversation_query() -> String {
     )
 }
 
-/// The GraphQL mutation that resolves the thread whose node ID is `$id`, once the head fixes it.
+/// The GraphQL mutation that resolves the thread whose node ID is `$id`; a review runs it for each
+/// of its earlier threads that the new head fixes.
 const RESOLVE_MUTATION: &str =
     "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
 

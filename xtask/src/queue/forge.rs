@@ -88,7 +88,7 @@ pub struct Job {
 pub struct PullState {
     /// The login of whoever opened it.
     pub author: String,
-    /// False once it is closed, merged or not.
+    /// False once it is closed, whether or not it merged.
     pub is_open: bool,
     /// True once it has merged.
     pub is_merged: bool,

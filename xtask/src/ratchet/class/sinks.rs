@@ -102,9 +102,8 @@ pub fn report_lists(
 ///
 /// They are passed as they are: bound by a plain name, without `mut`, `ref` or a subpattern, to
 /// a shared reference `&T`, and never bound again in `block` nor mentioned by a macro there.
-/// Such a name holds a
-/// shared reference wherever it is read, as `&place` would (review of #57, round 8: an honest
-/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow).
+/// Such a name holds a shared reference wherever it is read, as `&place` would: an honest
+/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow, passes.
 #[must_use]
 pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTreeSet<String> {
     let mut shared = BTreeSet::new();
