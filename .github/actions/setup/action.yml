@@ -54,9 +54,13 @@ runs:
           ~/.dylint_drivers/
           target/
           lints/target/
-        # A named cache that does not exist yet starts from the most recent cache of the same
-        # lockfiles and toolchains, named or shared, and is saved under its own key.
-        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
+        # The key covers the root manifest, whose [profile.*] tables change how every dependency
+        # is built: an exact hit is never saved again, so a stale key would rebuild them in every
+        # job. A named cache that does not exist yet starts from the most recent cache of the same
+        # manifest, lockfiles and toolchains, named or shared, if there is one, and otherwise from
+        # the most recent build cache of any key (the last restore key). It is then saved under
+        # its own key.
+        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
         restore-keys: |
-          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
+          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
           build-${{ runner.os }}-${{ runner.arch }}-
