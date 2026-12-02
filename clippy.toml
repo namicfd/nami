@@ -12,7 +12,7 @@ too-many-arguments-threshold = 4
 
 # A trait method's implementation keeps the trait's parameter names (`renamed_function_params`),
 # except clippy's defaults (`..`) and syn's visitor: syn names every visitor parameter `i`, a
-# one-letter name that `TIGER_STYLE.md`, Naming, does not allow.
+# one-letter name that `TIGER_STYLE.md`, Naming, does not allow (ADR-20261202-2241).
 allow-renamed-params-for = ["..", "syn::visit::Visit"]
 
 # A path from a crate root has at most two segments: `fs::read`, not `std::fs::read`

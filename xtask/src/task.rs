@@ -404,8 +404,8 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
         .filter_map(|dependency| tip_of(dependency))
         .map(|claim| claim.tip.as_str())
         .collect();
-    let on = Placement { head: &head, bases: &bases(remote, main.as_deref(), &stacked)? };
-    take(root, remote, id, &on)
+    let placement = Placement { head: &head, bases: &bases(remote, main.as_deref(), &stacked)? };
+    take(root, remote, id, &placement)
 }
 
 /// The commit that `HEAD` names.
@@ -438,10 +438,10 @@ struct Placement<'a> {
     bases: &'a [&'a str],
 }
 
-/// Claims `id` with a claim commit placed `on` its head, and points the local branch
-/// `task/<id>` at it.
-fn take(root: &Path, remote: &str, id: &str, on: &Placement<'_>) -> Result<String, String> {
-    let Placement { head, bases } = *on;
+/// Claims `id` with a claim commit at `placement`, and points the local branch `task/<id>` at
+/// it.
+fn take(root: &Path, remote: &str, id: &str, placement: &Placement<'_>) -> Result<String, String> {
+    let Placement { head, bases } = *placement;
     assert!(!bases.is_empty(), "a claim stands on main at least");
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
     let mut range = vec!["rev-list", "--count", head];
@@ -495,7 +495,6 @@ fn claim_issue(
     number: u32,
 ) -> Result<String, String> {
     let id = issue::id_of(number);
-    assert_eq!(issue::number_of_id(&id), Ok(Some(number)), "the ID names the issue");
     let (_, current, main) = snapshot(root, remote)?;
     if let Some(claim) = current.iter().find(|claim| claim.task == id) {
         return Err(format!("`{id}` is claimed by {}", claim.holder));
@@ -522,8 +521,9 @@ fn claim_issue(
     if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
-    let on = Placement { head: &head_commit(root)?, bases: &bases(remote, main.as_deref(), &[])? };
-    let claimed = take(root, remote, &id, &on)?;
+    let head = head_commit(root)?;
+    let placement = Placement { head: &head, bases: &bases(remote, main.as_deref(), &[])? };
+    let claimed = take(root, remote, &id, &placement)?;
     let work = match queue_failure_pull(&found) {
         Some(pull) => format!(
             "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \

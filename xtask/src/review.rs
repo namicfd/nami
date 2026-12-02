@@ -171,7 +171,7 @@ pub fn execute(root: &Path, app: &App<'_>, arguments: &[&str]) -> Result<String,
         }
         ["scope", "--pr", number, "--head", head, "--base", base, "--out", out] => {
             let login = reviewer_login(reviewer)?;
-            let commits = (sha(head)?, sha(base)?);
+            let commits = Commits { head: sha(head)?, base: sha(base)? };
             let target = UnderReview { forge, reviewer: login, number: parse_pull(number)? };
             scope_command(root, &target, &commits, Path::new(out))
         }
@@ -306,16 +306,25 @@ pub fn select(
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
 
-/// Writes what the review of `head` of pull request `target` covers into `out`: `scope.md`,
-/// and `delta.patch` for a delta. `base` is `head`'s merge base with `main`, and git runs in
-/// `root`. Returns the lines for `$GITHUB_OUTPUT` (ADR-20261202-0631).
+/// The commits that `review scope` compares.
+struct Commits {
+    /// The head of the pull request, as a full SHA.
+    head: String,
+    /// The head's merge base with `main`, as a full SHA.
+    base: String,
+}
+
+/// Writes what the review of `commits.head` of pull request `target` covers into `out`:
+/// `scope.md`, and `delta.patch` for a delta. `commits.base` is the head's merge base with
+/// `main`, and git runs in `root`. Returns the lines for `$GITHUB_OUTPUT` (ADR-20261202-0631).
 fn scope_command(
     root: &Path,
     target: &UnderReview<'_>,
-    (head, base): &(String, String),
+    commits: &Commits,
     out: &Path,
 ) -> Result<String, String> {
     let UnderReview { forge, reviewer, number } = *target;
+    let Commits { head, base } = commits;
     let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
     let found = scope::scope(root, heads.last().map(String::as_str), head, base)?;
     let mut written = vec![(SCOPE_FILE, found.describe())];

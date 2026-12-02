@@ -811,8 +811,8 @@ mod tests {
         );
         let comments = [comment(CI_LOGIN, "b", 1, 1)];
         assert_eq!(trusted_comments(&comments, &trust).1, 1, "its comments are left out");
-        let removed = [added("owner", 0), removed(CI_LOGIN, 2)];
-        assert!(unworkable(&failure, &removed, &[], &trust).is_some(), "it cannot decide");
+        let history = [added("owner", 0), removed(CI_LOGIN, 2)];
+        assert!(unworkable(&failure, &history, &[], &trust).is_some(), "it cannot decide");
     }
 
     // Goal: the CI app cannot answer a question through point 7. On the bot's own issue, whose

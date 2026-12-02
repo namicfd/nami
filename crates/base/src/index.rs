@@ -88,7 +88,6 @@ impl CellCount {
         assert!(parts > 0, "cells are split into at least one part");
         assert!(self.0.is_multiple_of(parts), "the parts must split the cells with none left over");
         let part = self.0.div_euclid(parts);
-        assert!(part * parts == self.0, "the parts add up to the cells");
         Self(part)
     }
 

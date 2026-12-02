@@ -494,7 +494,7 @@ finite-volume codes, and especially in agent-written ones.
     same at every implementation, even where the trait abbreviates (`f` in `fmt`, `ptr` in
     `GlobalAlloc`). The exceptions are `From`, `TryFrom` and `FromStr`, and syn's visitor,
     whose parameters are all named `i`, which Naming does not allow.
-    (ADR-0033) `[clippy:renamed_function_params]`
+    (ADR-0033, ADR-20261202-2241) `[clippy:renamed_function_params]`
 
 ### Comments, docs and commits
 

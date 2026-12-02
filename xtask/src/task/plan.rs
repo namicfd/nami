@@ -84,7 +84,7 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// Loads the plan directory `relative` under `root`: its tasks, and the violations found.
 ///
-/// `stage` says whether it lies under `active/`; a completed plan must have no open task.
+/// `stage` says which directory it lies under; a completed plan must have no open task.
 fn load_plan(
     root: &Path,
     relative: &Path,
