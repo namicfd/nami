@@ -2046,7 +2046,8 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
 // Goal: CI's `CARGO_TERM_COLOR: always` changes no observation. Run with it in its
 // environment, beside a cargo that colors what it prints for people while it is set, the
 // ratchet's `observe` records plain output, the same as with color off, so the judge can read
-// the lint diagnostics of the end-to-end runs.
+// the lint diagnostics of the end-to-end runs. A second pair of runs adds mutation testing,
+// whose `--list` lines that cargo colors as well; color changes nothing there either.
 #[test]
 fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");

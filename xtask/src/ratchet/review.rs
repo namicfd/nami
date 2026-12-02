@@ -639,16 +639,16 @@ pub fn threads_from(value: &Value) -> Result<ThreadPage, String> {
     Ok(ThreadPage { threads: found, next })
 }
 
-/// The variables that make `gh` color or format its output for a terminal though it prints to a
-/// pipe, which [`GhReviews`] never passes on.
-const GH_COLOR_VARIABLES: [&str; 2] = ["CLICOLOR_FORCE", "GH_FORCE_TTY"];
-
 /// The GraphQL query for one page of [`THREADS_PER_PAGE`] review threads of a pull request,
 /// after the cursor `$c`, or the first page without it.
 const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repository(owner:$o,\
      name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$c){pageInfo{hasNextPage \
      endCursor}nodes{isResolved path resolvedBy{__typename login} comments(first:1){nodes{author\
      {__typename login}}}}}}}}";
+
+/// The variables that make `gh` color or format its output for a terminal though it prints to a
+/// pipe, which [`GhReviews`] never passes on.
+const GH_COLOR_VARIABLES: [&str; 2] = ["CLICOLOR_FORCE", "GH_FORCE_TTY"];
 
 /// [`Reviews`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]

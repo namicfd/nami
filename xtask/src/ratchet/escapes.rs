@@ -1,6 +1,7 @@
 //! ANSI escape sequences in what the ratchet's tools print. The ratchet runs them without color,
 //! but a head's xtask, or a tool that ignores `CARGO_TERM_COLOR`, could still print some, so
-//! each parser of tool output reads it through [`without_escapes`].
+//! the parsers of output written for people (rustc's diagnostics, tidy's reports and
+//! cargo-mutants' listing) read it through [`without_escapes`].
 
 /// Where an escape sequence is, in [`without_escapes`].
 #[derive(Clone, Copy, PartialEq, Eq)]
