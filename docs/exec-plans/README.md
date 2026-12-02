@@ -114,7 +114,7 @@ Tidy, in `unbounded-loop`: report a `for` whose iterable is a range without an e
 
 **Working on one.** `cargo xtask task ready` lists an issue as `issue-<n>` when it is open, trusted, has exactly one kind label, and has no `needs-decision`. A removal of that label counts only if a code owner removed it, or, where the bot opened the issue and only the bot ever added or removed the label, the bot removed it with a record of a code owner's decision posted after the label was last added and no later than the removal (below). Then:
 
-1. `cargo xtask task claim issue-<n>`. The claim is the branch `task/issue-<n>`, like a task's, so two sessions never fix the same issue.
+1. `cargo xtask task claim issue-<n>`. The claim is the branch `task/issue-<n>`, like a task's, so two sessions never fix the same issue. The exception is an issue that work the maintainer requests directly includes: it is fixed unclaimed on a `req/<slug>` branch (ADR-20261202-0629), so `ready` may still list it until #220 holds it.
 2. `cargo xtask issue show <n>`, and fix it on the branch `task/issue-<n>`.
 3. Open one small PR whose description says `Fixes #<n>`. `cargo xtask pr-body` checks this. The merge closes the issue, and `status` then shows it as done.
 
