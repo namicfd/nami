@@ -959,7 +959,7 @@ fn commands_follow_a_task_through_its_life() {
 
 /// The agent a claim in a [`setup`] clone records: claims run in this process's environment, so
 /// its `NAMI_AGENT_ID`, else git's author, which is `GIT_AUTHOR_NAME` in an agent session and the
-/// clone's `user.name`, `tester`, in CI (#171).
+/// clone's `user.name`, `tester`, in CI.
 fn expected_agent() -> String {
     let agent = ["NAMI_AGENT_ID", "GIT_AUTHOR_NAME"]
         .into_iter()

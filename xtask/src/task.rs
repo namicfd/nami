@@ -17,7 +17,8 @@
 //!   sets it, plus advisory lines on such a branch ([`passes`]).
 //!
 //! The remote is `origin`, or `$NAMI_TASK_REMOTE`. A claim records `$NAMI_AGENT_ID` (default:
-//! git's author name, `$GIT_AUTHOR_NAME` or else `user.name`) and `$NAMI_SESSION_ID`, which the
+//! git's author name as `git var GIT_AUTHOR_IDENT` resolves it: `$GIT_AUTHOR_NAME`, then git's
+//! configuration) and `$NAMI_SESSION_ID`, which the
 //! session-start hook exports. Under Claude Code (`$CLAUDECODE` set), `claim` refuses to run
 //! without a session ID. Issues come from GitHub through `gh` (`crate::issue`).
 
@@ -723,8 +724,9 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
 /// Fails as [`holder_of`] does.
 fn holder(root: &Path) -> Result<String, String> {
     let agent = env::var("NAMI_AGENT_ID").ok();
-    // Agent sessions name git's author only through `GIT_AUTHOR_NAME`, with no `user.name`
-    // (#171); `git var` honours both. It fails without an identity, which leaves no author.
+    // Agent sessions name git's author only through `GIT_AUTHOR_NAME`, with no `user.name`;
+    // `git var` resolves the author as the claim commit does. It fails without an identity,
+    // which leaves no author.
     let ident = claims::git(root, &["var", "GIT_AUTHOR_IDENT"], &[], None).ok();
     let author = ident.as_deref().and_then(ident_name);
     // `run` has already refused a claim under Claude Code without a session.
@@ -732,19 +734,21 @@ fn holder(root: &Path) -> Result<String, String> {
 }
 
 /// The name in `ident`, an identity line as `git var GIT_AUTHOR_IDENT` prints it:
-/// `<name> <<email>> <time> <zone>`. None if the line has no `<`: git strips `<` and `>` from
-/// a name, so the first `<` opens the email.
+/// `<name> <<email>> <time> <zone>`. None if the line has no `<email>`: git strips `<`, `>`
+/// and line breaks from a name and an email, so the first `<` opens the email and the first
+/// `>` closes it.
 fn ident_name(ident: &str) -> Option<&str> {
-    let name = ident.split_once('<')?.0.trim();
-    assert!(!name.contains('<'), "the name ends before the first `<`");
-    assert!(ident.trim_start().starts_with(name), "the name opens the line");
-    Some(name)
+    let (name, rest) = ident.split_once('<')?;
+    let (email, _when) = rest.split_once('>')?;
+    assert!(!name.contains(['>', '\n']), "git strips `>` and line breaks from a name");
+    assert!(!email.contains('\n'), "git strips line breaks from an email");
+    Some(name.trim())
 }
 
 /// The holder paragraph of a claim commit, `agent: <agent>` and `session: <session>` on a line
-/// each. The agent is `agent` (`NAMI_AGENT_ID`), else `author` (git's author name, from
-/// `GIT_AUTHOR_NAME` or else `user.name`), else `unknown`; the session is `session`
-/// (`NAMI_SESSION_ID`) as [`claim_session`] takes it.
+/// each. The agent is `agent` (`NAMI_AGENT_ID`), else `author` (git's author name as
+/// `git var GIT_AUTHOR_IDENT` resolves it: `GIT_AUTHOR_NAME`, then git's configuration), else
+/// `unknown`; the session is `session` (`NAMI_SESSION_ID`) as [`claim_session`] takes it.
 ///
 /// # Errors
 ///
@@ -1057,7 +1061,8 @@ mod tests {
     }
 
     // Goal: the holder's fallback name is the name in git's author identity line, as
-    // `git var GIT_AUTHOR_IDENT` prints it, spaces and brackets in the name included (#171).
+    // `git var GIT_AUTHOR_IDENT` prints it, spaces and brackets in the name included; a line
+    // without a whole `<email>` names no one.
     #[test]
     fn the_author_name_comes_from_the_ident_line() {
         let bot = "nami-agent[bot] <1+nami-agent[bot]@users.noreply.github.com> 1796246337 +0200";
@@ -1065,6 +1070,7 @@ mod tests {
         assert_eq!(ident_name("A B <a@b> 0 +0000\n"), Some("A B"), "a name with a space");
         assert_eq!(ident_name("x <x@example.invalid> 0 +0000"), Some("x"));
         assert_eq!(ident_name("no email"), None, "a line without `<` names no one");
+        assert_eq!(ident_name("x <x@example.invalid"), None, "an email that is not closed");
     }
 
     // Goal: only the plan files that `plan::load` reads count at the base, each with its stage;

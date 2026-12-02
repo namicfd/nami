@@ -507,17 +507,17 @@ fn claim_under_claude_code_needs_a_session_id() {
 fn a_claim_under_claude_code_records_its_session() {
     let scratch = claim_scratch("claim-records-session");
     scratch.git(&["config", "user.name", "nami-test"]);
-    let message = claim_a(&scratch, &[("NAMI_AGENT_ID", "bot"), ("GIT_AUTHOR_NAME", "nami-test")]);
+    let message = claim_a(&scratch, Some("bot"), "nami-test");
     assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
 }
 
 // Goal: without `NAMI_AGENT_ID`, a claim names git's author, which agent sessions set through
-// `GIT_AUTHOR_NAME` alone, with no `user.name` (#171). Method: as above, with no `user.name`
-// in any git configuration the binary reads, and a committer of another name.
+// `GIT_AUTHOR_NAME` alone, with no `user.name`. Method: as above, with no `user.name` in any
+// git configuration the binary reads, and a committer of another name.
 #[test]
 fn a_claim_names_the_author_from_the_environment() {
     let scratch = claim_scratch("claim-names-author");
-    let message = claim_a(&scratch, &[("GIT_AUTHOR_NAME", "x")]);
+    let message = claim_a(&scratch, None, "x");
     assert!(message.starts_with("Claim a\n\nagent: x\nsession: s1\n\n"), "{message}");
 }
 
@@ -542,25 +542,26 @@ fn claim_scratch(name: &str) -> Scratch {
 }
 
 /// Claims task `a` of a [`claim_scratch`] workspace with the built binary, under Claude Code
-/// with session `s1`, and returns the claim commit's message. Only `environment` names an
-/// agent or an author: the binary runs without `NAMI_AGENT_ID` and the user's git
-/// configuration, with a committer `nami-test`.
-fn claim_a(scratch: &Scratch, environment: &[(&str, &str)]) -> String {
+/// with session `s1`, and returns the claim commit's message. The binary runs with
+/// `NAMI_AGENT_ID` set to `agent` or else unset, `GIT_AUTHOR_NAME` set to `author`, a committer
+/// `nami-test`, and none of the user's git configuration.
+fn claim_a(scratch: &Scratch, agent: Option<&str>, author: &str) -> String {
+    assert!(!author.is_empty(), "git refuses an empty author name");
     let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
-    let output = Command::new(&xtask)
+    let mut command = Command::new(&xtask);
+    let _ = command
         .args(["task", "claim", "a"])
         .current_dir(scratch.root())
         .env_remove("NAMI_TASK_REMOTE")
         .env_remove("NAMI_AGENT_ID")
         .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
         .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1")])
-        .envs([("GIT_COMMITTER_NAME", "nami-test")])
+        .envs([("GIT_AUTHOR_NAME", author), ("GIT_COMMITTER_NAME", "nami-test")])
         .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
-        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")])
-        .envs(environment.iter().copied())
-        .output()
-        .expect("xtask runs");
+        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")]);
+    let _ = agent.map(|name| command.env("NAMI_AGENT_ID", name));
+    let output = command.output().expect("xtask runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
     git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"])
