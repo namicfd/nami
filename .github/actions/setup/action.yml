@@ -21,8 +21,13 @@ runs:
       working-directory: lints
       run: rustup toolchain install
 
+    # Both caches are for GitHub's runners only. A self-hosted runner's image already holds the
+    # pinned tools and the crates, and restoring a cached `target/` there would download
+    # gigabytes over the maintainer's connection (docs/operations/self-hosted-runners.md). There
+    # "Install pinned tools" runs, and finds each tool already installed at its pinned version.
     - name: Cache tool binaries
       id: tools-cache
+      if: runner.environment == 'github-hosted'
       uses: actions/cache@v6
       with:
         path: |
@@ -45,6 +50,7 @@ runs:
         cargo install --locked cargo-dylint@6.4.0 dylint-link@6.4.0
 
     - name: Cache dependencies and build output
+      if: runner.environment == 'github-hosted'
       uses: actions/cache@v6
       with:
         path: |

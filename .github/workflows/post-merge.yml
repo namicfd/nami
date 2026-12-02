@@ -140,10 +140,13 @@ jobs:
           echo "shards=${shards}" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
 
+  # The shards run on the maintainer's self-hosted `nami-home` runner while the repository
+  # variable `NAMI_NIGHTLY_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
+  # GitHub's runners when it is unset (docs/operations/self-hosted-runners.md).
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 200
     strategy:
       fail-fast: false
