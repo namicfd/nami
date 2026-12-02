@@ -117,6 +117,19 @@ else_if_without_else = "warn"
 impl_trait_in_params = "warn"
 doc_paragraphs_missing_punctuation = "warn"
 
+# Signatures (ADR-0033, point 2): a choice between two behaviours is an enum with named variants,
+# not a `bool`; more than four parameters become a parameter struct; `let _ =` names the type it
+# drops; a trait method's implementation keeps the trait's parameter names. `clippy.toml` sets
+# the thresholds.
+fn_params_excessive_bools = "warn"
+too_many_arguments = "warn"
+let_underscore_untyped = "warn"
+renamed_function_params = "warn"
+
+# Integer division (ADR-0033, point 2): no `/` or `%` on integers. `div_ceil`, `div_euclid`,
+# `rem_euclid` or `base`'s `div_exact` say which rounding the code means.
+integer_division_remainder_used = "warn"
+
 # Lints considered and kept off (ADR-0033, point 4), so that they are not proposed again:
 # - `suboptimal_flops`, `imprecise_flops`: their suggestions rewrite arithmetic into `mul_add`
 #   and friends, which changes output bits (ADR-0005).

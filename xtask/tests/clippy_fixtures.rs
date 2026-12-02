@@ -70,6 +70,20 @@ const PATH_LINTS: [&str; 1] = ["absolute_paths"];
 /// item's first doc paragraph short (ADR-0033, point 2; strict-rust task `lints-paths-docs`).
 const DOC_LINTS: [&str; 2] = ["missing_docs_in_private_items", "too_long_first_doc_paragraph"];
 
+/// The lints that keep signatures readable at the call site: no `bool` parameter, at most four
+/// parameters, `let _` with its type, and a trait's parameter names kept (ADR-0033, points 2
+/// and 3; strict-rust task `lints-signatures-division`).
+const SIGNATURE_LINTS: [&str; 4] = [
+    "fn_params_excessive_bools",
+    "too_many_arguments",
+    "let_underscore_untyped",
+    "renamed_function_params",
+];
+
+/// The lints that ban `/` and `%` on integers, so that a division names its rounding
+/// (ADR-0033, point 2; strict-rust task `lints-signatures-division`).
+const INTEGER_DIVISION_LINTS: [&str; 1] = ["integer_division_remainder_used"];
+
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
     code: String,
@@ -162,6 +176,23 @@ fn path_lints_fire() {
 #[test]
 fn doc_lints_fire() {
     assert_lints_fire(&DOC_LINTS, "doc");
+}
+
+// Goal: no `bool` parameter, at most four parameters, no untyped `let _`, and no renamed trait
+// parameter (ADR-0033, points 2 and 3): the four lints stay switched on, and `clippy.toml`'s
+// thresholds keep them firing at one `bool` and at five parameters. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn signature_lints_fire() {
+    assert_lints_fire(&SIGNATURE_LINTS, "signature");
+}
+
+// Goal: `/` and `%` on integers are banned, so that a division names its rounding (ADR-0033,
+// point 2): `integer_division_remainder_used` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn integer_division_lints_fire() {
+    assert_lints_fire(&INTEGER_DIVISION_LINTS, "integer-division");
 }
 
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the

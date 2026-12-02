@@ -227,9 +227,11 @@ multiply the bug-finding power of fuzzing and seeded simulation.
     step that violates the CFL limit computed for it) means the code or its stability analysis is
     wrong. Assert.
 - **All errors are handled.** No `unwrap()`. No `let _ =` on a `Result`. No ignored
-  `#[must_use]` values. `expect("...")` is allowed only where the failure is a programmer error,
-  and the message says why it cannot happen. `[clippy:unwrap_used]`
-  `[clippy:let_underscore_must_use]` `[rustc:unused_results]` `[review]`
+  `#[must_use]` values. A value dropped on purpose names its type, `let _: String = ...`, so
+  that a `Result` cannot hide behind `_`. `expect("...")` is allowed only where the failure is a
+  programmer error, and the message says why it cannot happen. `[clippy:unwrap_used]`
+  `[clippy:let_underscore_must_use]` `[clippy:let_underscore_untyped]` `[rustc:unused_results]`
+  `[review]`
 
   An analysis of production failures in distributed systems found that 92% of catastrophic failures
   came from incorrect handling of non-fatal errors
@@ -289,6 +291,9 @@ multiply the bug-finding power of fuzzing and seeded simulation.
     lives in plain structs whose fields are all written out at construction.
   - **No `Default` implementations and no `..Default::default()` for numerical configuration.** A
     silently defaulted γ = 1.4 or CFL = 0.9 is a latent wrong answer. `[tidy:default]`
+  - **No `bool` parameters.** A choice between two behaviours is an enum with two named
+    variants, so that the call site says which: `fill(Boundary::Reflecting)`, not
+    `fill(true)`. (ADR-0033) `[clippy:fn_params_excessive_bools]`
 - **Always say why.** Explaining the reasoning helps the reader understand, makes them more likely
   to comply, and gives them the criteria to judge the decision. Every non-obvious choice gets a
   comment. In numerical code, that comment usually cites an equation or a paper. `[review]`
@@ -477,10 +482,14 @@ finite-volume codes, and especially in agent-written ones.
 - **Prefer nouns that work in prose,** such as `solver.pencil` over `solver.sweeping`. `[review]`
 - **Make arguments impossible to mix up.**
   - A function with two or more parameters of the same type that could be swapped (two `f64`
-    lengths, two `u32` counts) takes newtypes or a parameter struct instead.
+    lengths, two `u32` counts) takes newtypes or a parameter struct instead. `[review]`
   - Symmetric functions such as `minmod(a, b)` are exempt.
-
-  `[review]`
+  - A function takes at most four parameters, `self` included. Beyond that, the parameters
+    that travel together become a struct whose fields name them at the call site. (ADR-0033)
+    `[clippy:too_many_arguments]`
+  - A trait method's implementation keeps the trait's parameter names, so that a name means the
+    same at every implementation. The one exception is syn's visitor, whose parameters are all
+    named `i`. (ADR-0033) `[clippy:renamed_function_params]`
 
 ### Comments, docs and commits
 
@@ -532,8 +541,10 @@ finite-volume codes, and especially in agent-written ones.
   dimension, a pencil has `GHOST_LAYERS + interior + GHOST_LAYERS` cells and `interior + 1`
   interior faces. Write these relations once and assert them at compile time where possible.
   `[review]`
-- **Show your intent in integer division:** `div_ceil`, or `/` together with an assertion that the
-  remainder is zero. `[review]`
+- **Show your intent in integer division.** No `/` or `%` on integers: call the function that
+  names the rounding. Counts use `base`'s `div_exact`, which asserts a zero remainder, or
+  `div_ceil`; tooling uses `div_euclid`, `rem_euclid`, `div_ceil` or `is_multiple_of`.
+  (ADR-0033) `[clippy:integer_division_remainder_used]`
 
 ### Style by the numbers
 
