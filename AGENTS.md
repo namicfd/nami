@@ -249,10 +249,12 @@ The authoritative list is `.github/CODEOWNERS`.
     and never set one back to `false`.
   - If you give up on a task, `cargo xtask task release <id>`, which deletes its branch and
     closes its PR, and say why in the plan.
-- **Work the maintainer asks for directly** goes on a branch `req/<slug>` (ADR-20261202-0629).
-  It needs no plan task, issue or claim. Its PR's Summary says what was asked and what the PR
-  touches: the reviewer judges its scope against that. If the request includes an issue, the
-  PR says `Fixes #<n>`.
+- **Work the maintainer asks for directly,** in their own words or through their supervisor
+  session, goes on a branch `req/<slug>` (ADR-20261202-0629). It needs no plan task, issue or
+  claim. Its PR's Summary says what was asked and what the PR touches: the reviewer judges its
+  scope against that. If the request includes an issue, the Summary names it and the PR says
+  `Fixes #<n>`. Such an issue is not claimed, so `task ready` may still offer it to others
+  until the PR merges.
 - **A reference lands before the feature it tests.** Never write the reference for code you also
   implement.
 - **A change that alters output bits** is labelled `changes-results` and waits for a human. Explain

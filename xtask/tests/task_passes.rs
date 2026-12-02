@@ -177,8 +177,8 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
 }
 
 // Goal: requested work on `req/<slug>` (ADR-20261202-0629) needs no task: a change that sets
-// no `passes` is accepted with no warning and runs no test, whatever files it touches; it sets
-// no task's `passes` either, since only a task's own branch may.
+// no `passes`, here to a file that no task's `owner_paths` cover, is accepted with no warning
+// and runs no test; it sets no task's `passes` either, since only a task's own branch may.
 #[test]
 fn check_pr_accepts_requested_work_but_no_flip_from_it() {
     let (root, clone, base) = setup("requested", false);

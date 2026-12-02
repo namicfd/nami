@@ -312,27 +312,35 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
         return Some(format!("- Requested work: no plan task; {summary}.\n"));
     }
     let id = branch.strip_prefix("task/")?;
-    if let Ok(Some(issue)) = crate::issue::number_of_id(id) {
-        return Some(format!(
-            "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
-             no `owner_paths` (docs/exec-plans/README.md).\n"
-        ));
+    let none = format!(
+        "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+         defines, so there is no plan section and no `owner_paths`: {summary}.\n"
+    );
+    match crate::issue::number_of_id(id) {
+        Ok(Some(issue)) => {
+            return Some(format!(
+                "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section \
+                 and no `owner_paths` (docs/exec-plans/README.md).\n"
+            ));
+        }
+        // `issue-` without a canonical number after it names no issue, and no plan task
+        // either, since a task's ID never starts with `issue-`.
+        Err(_) => return Some(none),
+        Ok(None) => {}
     }
     let Some(task) = tasks.iter().find(|task| task.id == id) else {
-        return Some(format!(
-            "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
-             defines, so there is no plan section and no `owner_paths`: {summary}.\n"
-        ));
+        return Some(none);
     };
-    assert!(task.file.ends_with("tasks.json"), "a task is defined in a tasks.json");
-    assert!(plan::is_valid_id(&task.id), "a plan's task ID is lowercase letters, digits, `-`");
-    let plan = task.file.with_file_name("plan.md");
-    Some(format!(
-        "- Task: `{id}`. Its section is `### {id}` in `{}`, and its `owner_paths` are in `{}`, \
+    let plan_file = task.file.with_file_name("plan.md");
+    let line = format!(
+        "- Task: `{0}`. Its section is `### {0}` in `{1}`, and its `owner_paths` are in `{2}`, \
          in the tree.\n",
-        plan.display(),
+        task.id,
+        plan_file.display(),
         task.file.display()
-    ))
+    );
+    assert_eq!(line.lines().count(), 1, "the scope is one line: {line}");
+    Some(line)
 }
 
 /// The reviewer's open threads, for the lead to mark as fixed or not, with the replies of

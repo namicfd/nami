@@ -12,7 +12,7 @@ You review one pull request to nami, a finite-volume framework in Rust written i
 - the PR number;
 - a checkout of the PR head;
 - the base commit;
-- the task's `### <id>` section, if the branch is `task/<id>`.
+- the task's `### <id>` section, if the branch is `task/<id>` and a plan defines `<id>`.
 
 Read these before reviewing:
 - `AGENTS.md`;

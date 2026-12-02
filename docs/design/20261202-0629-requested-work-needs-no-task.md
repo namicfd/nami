@@ -3,12 +3,13 @@
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-0011 (point 5, one source of truth for work), ADR-0021 (point 3, the table of
-  what is claimed), ADR-20261129-1827 (point 5, "One task, one branch, one PR")
+  what is claimed), ADR-20261129-1827 (point 5, "One task, one branch, one PR"; point 6,
+  "Issues are claimed the same way")
 - Summary: Work that the maintainer asks for directly goes on a branch `req/<slug>`, with no
   plan task, issue or claim. Its PR's Summary says what was asked and what the PR touches, and
   the reviewer judges its scope against that Summary: a missing task is not a finding, a change
   the Summary does not account for blocks. Plan tasks keep `task/<id>`, issues keep
-  `task/issue-<n>`.
+  `task/issue-<n>`, except an issue that a request includes, which its PR closes unclaimed.
 
 ## Context
 
@@ -41,8 +42,8 @@ lists (see Consequences). It has no `passes` to set. It lies outside the plans, 
 tasks that run at the same time. What is left is the reviewer's scope, and the PR's
 description can give it: the Summary already says what changed and why.
 
-The maintainer decided this on 2026-12-02 (option (b) of the supervisor's question), and
-asked for the fix of #215 to be part of the same request.
+The maintainer decided this on 2026-12-02, through their supervisor session, and asked for
+the fix of #215 to be part of the same request.
 
 ## Decision
 
@@ -62,18 +63,21 @@ asked for the fix of #215 to be part of the same request.
    scope is the Summary; for an undefined task, that it has none. The line copies no text of
    the branch's own, only an issue number that parses or a task that `main` defines. The
    reviewer reads it as data, like the rest of the PR, but not as a claim of the description.
-5. **Plan tasks and issues are unchanged.** A plan task keeps one branch `task/<id>` and one
-   PR (ADR-20261129-1827, point 5). An issue keeps its branch `task/issue-<n>` and its claim
-   (ADR-0021, point 3). Work that a plan or an issue already describes is claimed as such, not
-   done as requested work, unless the maintainer's request names it: a request may include
-   issues, and its PR then says `Fixes #<n>` for each, so that the merge closes them. Its
-   Summary says which issues the request includes.
+5. **Plan tasks are unchanged; issues are, but for those a request includes.** A plan task
+   keeps one branch `task/<id>` and one PR (ADR-20261129-1827, point 5). An issue keeps its
+   branch `task/issue-<n>` and its claim (ADR-20261129-1827, point 6; ADR-0021, point 3).
+   Work that a plan or an issue already describes is claimed as such, not done as requested
+   work, unless the maintainer's request names it. A request may include issues. Such an issue
+   drops its claim, the branch `task/issue-<n>`: it is fixed on the request's `req/<slug>`
+   branch, whose PR says `Fixes #<n>` for it, so that the merge closes it, and whose Summary
+   names it as part of the request.
 6. **A requested PR sets no `passes`.** Only a task's own branch may set its `passes`
    (ADR-20261129-1827, point 1).
 
-This amends ADR-0011 point 5 and ADR-0021 point 3: plans and issues stay the only work that
-`cargo xtask task ready` offers, and requested work is a third kind, which the maintainer
-assigns to a session and nothing lists.
+This amends ADR-0011 point 5, ADR-0021 point 3 and ADR-20261129-1827 point 6, for the issues
+that a request includes. Plans and issues stay the only work that `cargo xtask task ready`
+offers, and requested work is a third kind, which the maintainer assigns to a session and
+nothing lists.
 
 ## Enforcement
 
@@ -85,6 +89,11 @@ assigns to a session and nothing lists.
 - **Point 6:** `check-pr` refuses a change to `passes` from any branch but the task's own;
   `check_pr_accepts_requested_work_but_no_flip_from_it` in `xtask/tests/task_passes.rs` tests
   it for `req/`, and that a `req/` PR that sets no `passes` gets no warning.
+- **Point 5:** not checked. `pr-body` asks for `Fixes #<n>` only on a `task/issue-<n>` branch,
+  so nothing checks that a request's PR closes the issues it includes, or that its Summary
+  names them; the reviewer reads the Summary. That no other agent is briefed on such an issue
+  is the supervisor's practice (`.claude/skills/chief-of-staff/delegation.md`) until #220
+  makes `ready` hold it.
 - **Point 1:** not checked. Nothing proves that the maintainer asked for the work, and nothing
   checks the slug's form. The reviewer sees the Summary; the maintainer and the supervisor see
   every `req/` branch they started.
@@ -103,6 +112,8 @@ assigns to a session and nothing lists.
   the supervisor, who assigns both kinds of work, does not brief an agent on such an issue.
 - An agent could put unrequested work on a `req/` branch. The reviewer still judges it against
   its Summary, and protected paths still wait for the code owner, but nothing else stops it.
+  The same holds for a `task/<id>` branch that no plan defines (point 3): it has no
+  `owner_paths`, and `check-pr` only warns about it.
 
 ## Alternatives considered
 
