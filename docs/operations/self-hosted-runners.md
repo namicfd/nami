@@ -47,7 +47,7 @@ So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run a
 
 ## Registration: the `nami-runners` app
 
-The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permissions, and it never acts on the repository. Its key is with the pool on the maintainer's machine, outside every runner's virtual machine.
+The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permission beyond `metadata: read`, which GitHub adds to every app, and it never acts on the repository. Its key is with the pool on the maintainer's machine, outside every runner's virtual machine.
 
 The runners join the organisation's **Default** runner group. That group allows public repositories, which `namicfd/nami` is, and has only `nami` selected, so no other repository can send it jobs.
 

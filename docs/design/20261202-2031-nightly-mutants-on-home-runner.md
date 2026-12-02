@@ -58,11 +58,12 @@ for which jobs may run there, and what such a job can reach, are policy.
 
    | App | Bot | Role | Where its key lives |
    |---|---|---|---|
-   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Never CI. Kept out of the agents' sandbox by the maintainer's setup. |
+   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Never CI, never an agent's sandbox. |
 
    Its only permission is the organisation permission "Self-hosted runners: write", which
    needs an installation on the organisation, so it is the exception to "each app is installed
-   on `namicfd/nami` only". Its installation grants no repository permission. The runners join
+   on `namicfd/nami` only". Its installation grants no repository permission beyond
+   `metadata: read`, which GitHub adds to every app. The runners join
    the organisation's Default runner group, which allows public repositories and has only
    `nami` selected.
 7. **The shards still fit GitHub's runners.** Deleting the variable is the fallback, so the
@@ -95,9 +96,10 @@ for which jobs may run there, and what such a job can reach, are policy.
 - The nightly shards no longer use GitHub's runners while the variable is set, which leaves
   those to the pull requests.
 - Every job on the home runner builds from scratch, which adds a cold build to each shard's
-  time. The shard step's limit of 185 minutes includes it. At the slowest speed seen, 43
-  seconds a mutant, a full shard of 250 takes about 179 minutes, which leaves little room for
-  a cold build. A shard that runs out of time says so; then lower `PER_SHARD`, or delete the
+  time. The shard step's limit of 185 minutes includes it. At the slowest speed seen on
+  GitHub's runners, 43 seconds a mutant (ADR-20261202-1025), a full shard of 250 takes about
+  179 minutes, which leaves about 6 for the baseline and the cold build. The home runner has
+  no shard timings yet, so its first nights measure it. A shard that runs out of time says so; then lower `PER_SHARD`, or delete the
   variable.
 - A change of a pinned toolchain or tool makes the jobs there install it until the maintainer
   rebuilds the image: slower, but correct.
