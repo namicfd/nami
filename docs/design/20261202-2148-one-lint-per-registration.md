@@ -1,4 +1,4 @@
-# ADR-20261202-2045: A lint registration is a dispatch call only for one new lint
+# ADR-20261202-2148: A lint registration is a dispatch call only for one new lint
 
 - Date: 2026-12-02
 - Deciders: maintainer
@@ -38,8 +38,8 @@ the dialect together, as the list above says.
 1. **ADR-0022, point 2 (b).** Read "`place.register_lints(&[NEW, ..]);` with new lints only" as
    "`place.register_lints(&[NEW]);`, naming exactly one lint, a new one, by its plain name". A
    new `register_lints` statement that names two or more lints, an existing lint, no lint, or a
-   lint by a qualified path is an edit like any other new statement of an existing function that
-   is no dispatch call.
+   lint by a qualified path or with an attribute is an edit like any other new statement of an
+   existing function that is no dispatch call.
 2. **ADR-20261202-1302, Consequences.** Read its premise as: tidy's `lint-library-order` and the
    ratchet's dialect together keep a multi-lint registration from merging unreviewed, each in
    the part of the lint library that the Context above gives it.
@@ -50,15 +50,17 @@ the dialect together, as the list above says.
 function only through `dispatch::names`, which takes a `register_lints` call only when its
 argument is `&[NAME]`, one plain name, and that lint is new (`dispatch::lint_name`). The test
 `a_registration_names_one_new_lint` asserts that two new lints, each in a statement of its own,
-are additive, and that one new statement naming both, or naming an existing lint or none, is an
-edit.
+are additive, and that one new statement is an edit when it names both, an existing lint or
+none, or the new lint by a qualified path (`&[crate::NAME]`, `&[<T>::NAME]`) or with an
+attribute.
 
 Apart from the class, tidy's `lint-library-order` refuses a call that names two or more lints
 in a top-level `register_lints` below `lints/src/`, and the ratchet's dialect refuses every other
 `register_lints` call, as the Context says.
 
-`lint_name` reads only a plain name. A qualified one, `&[crate::NAME]`, which tidy's
-`registered_lints` accepts by its last segment, makes the statement an edit. That is stricter
+`lint_name` reads only a plain name: no qualified path and no attribute. A qualified one,
+`&[crate::NAME]`, which tidy's `registered_lints` accepts by its last segment, makes the
+statement an edit. That is stricter
 than tidy and safe: the statement then needs mutant coverage or a review. `main`'s
 `dispatch::lint_names` refused it already, so this is no change.
 

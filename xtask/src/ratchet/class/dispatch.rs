@@ -13,7 +13,7 @@
 //! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one, by its plain name. In a
 //!   top-level function `register_lints` below `lints/src/`, tidy's `lint-library-order` refuses a
 //!   call that names two or more lints, and the ratchet's dialect refuses every other
-//!   `register_lints` call (ADR-20261202-2045);
+//!   `register_lints` call (ADR-20261202-2148);
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
