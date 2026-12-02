@@ -3,7 +3,10 @@
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2, what the reviewer app's approval of a head means,
-  and the Consequence "Each pushed head of a reviewed PR costs one model run")
+  and the Consequence "Each pushed head of a reviewed PR costs one model run"), ADR-0022 (the
+  edit class, and the Consequence "An edit rests on the independent reviewer": the approval
+  they count now has the meaning of point 4 below), ADR-20261201-2148 (point 5: the approval
+  that lets an agent queue its PR has that meaning too)
 - Summary: After the reviewer app has given a verdict on a PR's head, the CI review of a later
   head covers only the change since that head, plus the app's open threads, when that head is
   an ancestor of the new one. A first review, a force-push or rebase, or a merge of `main`
@@ -39,8 +42,8 @@ review") and chose to make the reviewer read code owners' decisions first (#137)
    - P is an ancestor of H, and `main` was merged in since (P does not contain H's merge base
      B with `main`): git merges P with B without touching the work tree
      (`git merge-tree --write-tree B P`). When that is clean, the delta is the diff from that
-     merge to H: `main`'s own changes are left out, and whatever the author changed while
-     merging, a conflict resolution that differs from git's included, is in it. When it
+     merge to H: `main`'s own changes are left out, and whatever the author changed beyond
+     git's own merge, an edit inside the merge commit included, is in it. When it
      conflicts, a full review.
 
    The same head reviewed again, for example after a code owner's reply, is a delta review of
@@ -81,13 +84,22 @@ review") and chose to make the reviewer read code owners' decisions first (#137)
 
 - A push of fixes costs a review of the fixes, not of the PR, and the review stops raising new
   points about text it already passed. Fix rounds should converge.
-- **This loosens the gate in one way**, and the maintainer accepts it: a stateless re-review
-  could catch, by chance, a defect that an earlier review missed in code that has not changed
-  since. A delta review never looks again. The earlier review is the only look that code gets
-  from the CI review.
-- A merge of `main` is judged as before: no review judged `main`'s own changes, and how they
-  act on the PR's code is what `ci` and the merge queue test. A conflict resolution is
-  reviewed.
+- **This loosens the gate in two ways**, and the maintainer accepts both. Code that has not
+  changed since an earlier verdict gets no second look from the CI review:
+  1. **An earlier miss stays missed.** A stateless re-review could catch, by chance, a defect
+     that an earlier review missed. A delta review never looks again.
+  2. **Later rules and a later `main` do not reach it.** The review reads its prompt and the
+     reviewers' definitions from `main` at run time, and the PR's tree holds the `main` it
+     last merged. Before, a re-review judged the whole PR against both as they are now: a
+     review rule tightened on `main`, or a change on `main` that makes the PR's unchanged code
+     wrong, after a merge of `main`. Now only the delta is judged against them. The unchanged
+     code was clean when it was reviewed, against the rules and the `main` of that time.
+     `ci`, the base gate (ADR-0020) and the merge queue still check the whole PR against
+     `main`'s mechanical rules; only the AI review's judgment stops there. Nothing asks for a
+     full review again except a force-push, a rebase or a conflicting merge of `main`.
+- A merge of `main` leaves `main`'s own changes out of the delta, as the full review's diff
+  against the merge base always did. Whatever the author changed in the merge commit is in
+  the delta.
 - A force-push or rebase costs a full review again. Agents never rebase a pushed branch, so
   this is rare.
 - **Known gaps:**
