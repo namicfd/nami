@@ -453,7 +453,7 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips build output and documents, except below `.github/actions/`, tidy's
+/// sorted order. Skips build output and documents (except below `.github/actions/`), tidy's
 /// fixtures, and nested checkouts (git worktrees such as `.claude/worktrees/*`).
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
@@ -828,8 +828,8 @@ mod tests {
     }
 
     // Goal: the walk reads sources below no skipped directory, and the documents with rules,
-    // and nothing below the root's `docs/`, a `target/` outside `.github/actions/`, tidy's
-    // fixtures or the root `.claude/`.
+    // and nothing below any `docs/` or `target/` outside `.github/actions/`, tidy's fixtures or
+    // the root `.claude/`.
     #[test]
     fn walked_files_are_recognised() {
         let root = crate::workspace_root();
@@ -840,6 +840,7 @@ mod tests {
         assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
         assert!(!walked("crates/a/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
+        assert!(!walked("crates/a/docs/r1.rs"), "a `docs` directory at any depth is skipped");
         assert!(walked(".github/actions/docs/action.yml"), "an action's directory is any name");
         assert!(walked(".github/actions/a/target/action.yml"), "at any depth");
         assert!(!walked(".github/docs/action.yml"), "only below the actions directory");
