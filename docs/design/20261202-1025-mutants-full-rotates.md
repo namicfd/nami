@@ -25,9 +25,10 @@ scheduled runs hours late.
 
 1. **The full set rotates.** `mutants (full)` splits the listing of the workspace's mutants
    into `7 * per_night` consecutive slices (`cargo mutants --shard k/n --sharding slice`). Each
-   night tests `per_night` of them side by side: on night `d` (days since 1970, modulo 7),
-   shards `d * per_night` to `d * per_night + per_night - 1`. Every mutant of an unchanged
-   workspace is tested once in seven nights.
+   night tests `per_night` of them side by side: on night `d` (days since 03:17 UTC, the
+   cron's time, on 1970-01-01, modulo 7), shards `d * per_night` to
+   `d * per_night + per_night - 1`. Every mutant of an unchanged workspace is tested once in
+   seven nights.
 2. **A night holds at most four runners.** `per_night` is the fewest that keep each shard at
    250 mutants or fewer (about 60 to 85 minutes), and at most 4. A workspace too large for
    that gets fuller shards, which may run out of time; the fix is to raise the limits in
@@ -36,10 +37,13 @@ scheduled runs hours late.
    commit, how many of its mutants it tested, caught, missed, timed out or found unviable, and
    lists the missed and timed-out ones, in the job summary. It uploads `outcomes.json`, the
    lists and the shard's own listing as an artifact, kept 14 days. A shard that runs out of
-   time reports the same, from the results written so far, and says that it ran out.
+   time reports the same, from the results written so far, and says that it ran out. The
+   summary names the result: all caught, missed, timed out, the baseline failed, or out of
+   time.
 4. **A miss fails its shard,** as it failed the whole job before.
-5. **A dispatch can run any night** (`workflow_dispatch` input `night`, 1 to 7), for example to
-   repeat a night whose scheduled run GitHub dropped.
+5. **The maintainer can dispatch any night** (`workflow_dispatch` input `night`, 1 to 7), for
+   example to repeat a night whose scheduled run GitHub dropped. Agents only re-run, as
+   AGENTS.md's rule on Actions write says; a re-run tests the night of the day it runs on.
 
 ## Enforcement
 
@@ -52,10 +56,15 @@ shards untested until the same night of the next week, or a dispatch.
 - A surviving mutant shows up within seven nights of its merge instead of the next night, and
   the weekly report of surviving mutants (ADR-0012) needs the last seven nights' shards. When
   the bisect-and-revert bot of ADR-0009 is built, it bisects over that span.
-- The workspace changes during the week. A merge that adds or removes mutants moves the edges
-  of the slices after it by that many, so a mutant near an edge may be tested twice in a week,
-  or not at all and then the next week. When the count crosses a multiple of `7 * 250`, the
-  number of shards changes, and that week's coverage has larger holes.
+- The workspace changes during the week. cargo-mutants makes each slice `ceil(count / n)`
+  long and starts slice `k` at `k` times that. A merge that adds or removes mutants moves the
+  edges after it by that many, and when it changes the slice length (about every `n` mutants
+  added or removed), it moves edge `k` by up to `k`, at most `n - 1`. So a mutant near an edge
+  may be tested twice in a week, or not at all and then the next week. When the count crosses
+  a multiple of `7 * 250`, the number of shards changes, and that week's coverage has larger
+  holes.
+- A scheduled run that GitHub starts more than a day late, or a re-run on a later day, tests a
+  later night, and the night it should have tested waits a week.
 - A night costs three runners for about an hour today, about 20 runner-hours a week. The
   repository is public, so the minutes are free.
 
@@ -69,8 +78,9 @@ shards untested until the same night of the next week, or a dispatch.
 - **Round robin instead of slices.** Rejected: it spreads slow files over the shards, but any
   merge that adds or removes a mutant moves almost every later mutant to another shard. With
   `xtask` changing every day, each night would test a fresh seventh, and about a third of the
-  mutants ((6/7)^7) would go a week untested. Slices take the slow files' risk instead, which
-  the step's time limit covers.
+  mutants ((6/7)^7) would go a week untested. Slices move by at most the mutants added or
+  removed plus `n - 1`, and take the slow files' risk instead, which the step's time limit
+  covers.
 
 ## Evidence
 

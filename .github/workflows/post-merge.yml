@@ -40,15 +40,17 @@ jobs:
   # `NIGHTS` nights (ADR-20261202-1025). The whole set needs about 20 to 26 runner-hours (about
   # 4,700 mutants at 15 to 20 seconds each), far more than one job may take or one night should
   # hold. So it is split into `NIGHTS * per_night` shards, and each night tests `per_night` of
-  # them side by side: night `d` (days since 1970 modulo `NIGHTS`) tests shards
-  # `d * per_night` to `d * per_night + per_night - 1`. `per_night` is the fewest that keep
-  # every shard at `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that the
-  # nightly never holds more than that many runners and leaves the rest to pull requests.
-  # The shards are consecutive slices of the listing (`--sharding slice`), so a merge that adds
-  # or removes mutants moves only the slices' edges, by that many mutants. Round robin would
-  # move almost every mutant to another shard after any such merge, and a mutant could go
-  # untested for weeks. When the count crosses a multiple of `NIGHTS * PER_SHARD`, the number
-  # of shards changes, and the week of the change may test some mutants twice and miss others.
+  # them side by side: night `d` (days since the cron time of 1970-01-01, modulo `NIGHTS`)
+  # tests shards `d * per_night` to `d * per_night + per_night - 1`. `per_night` is the fewest
+  # that keep every shard at `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that
+  # the nightly never holds more than that many runners and leaves the rest to pull requests.
+  # The shards are consecutive slices of the listing (`--sharding slice`): cargo-mutants makes
+  # each `ceil(count / shards)` long, and shard `k` starts at `k` times that. A merge that adds
+  # or removes mutants moves each later edge by that many, and, when it changes that length,
+  # every edge `k` by up to `k`. Round robin would move almost every mutant to another shard
+  # after any such merge, and a mutant could go untested for weeks. When the count crosses a
+  # multiple of `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change
+  # may test some mutants twice and miss others.
   mutants-full-shards:
     name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -75,7 +77,8 @@ jobs:
       - name: Count the mutants and pick tonight's shards
         id: count
         run: |
-          # Without colour, as `mutants.yml` lists them (#151).
+          # Without colour: the workflow sets CARGO_TERM_COLOR=always, which would colour the
+          # mutant names that the count's grep matches.
           cargo mutants --list --colors never > mutants.list
           # grep exits 1 when it counts none; any other failure stops the step.
           count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
@@ -83,8 +86,11 @@ jobs:
           per_night=$(( per_night < 1 ? 1 : per_night > PER_NIGHT_MAX ? PER_NIGHT_MAX : per_night ))
           shards=$(( NIGHTS * per_night ))
           if [ -z "$NIGHT_INPUT" ]; then
-            night=$(( $(date -u +%s) / 86400 % NIGHTS ))
-          elif [[ "$NIGHT_INPUT" =~ ^[0-9]+$ ]] && (( NIGHT_INPUT >= 1 && NIGHT_INPUT <= NIGHTS ))
+            # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
+            # that a scheduled run that GitHub starts late, even after midnight, still tests
+            # its own day's night. A re-run tests the night of the day it runs on.
+            night=$(( ($(date -u +%s) - 11820) / 86400 % NIGHTS ))
+          elif [[ "$NIGHT_INPUT" =~ ^[1-9][0-9]*$ ]] && (( NIGHT_INPUT <= NIGHTS ))
           then
             night=$(( NIGHT_INPUT - 1 ))
           else
@@ -144,11 +150,21 @@ jobs:
           read -r tested caught missed timeout unviable < <(
             jq -r '[.total_mutants, .caught, .missed, .timeout, .unviable] | @tsv' \
               mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
+          # cargo-mutants' exit codes: 0 all caught, 2 missed, 3 timed out, 4 baseline failed.
+          status=$(cat mutants.exit 2> /dev/null || true)
+          case "$status" in
+            "") result="ran out of time before it tested every mutant." ;;
+            0) result="every mutant was caught or unviable." ;;
+            2) result="some mutants were missed." ;;
+            3) result="some mutants timed out." ;;
+            4) result="the tests failed without a mutant (the unmutated baseline)." ;;
+            *) result="cargo-mutants exited with ${status}; read the step's log." ;;
+          esac
           {
             echo "### mutants (full), night ${NIGHT}: shard ${LABEL}"
             echo
             echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected}: ${caught} caught," \
-              "${missed} missed, ${timeout} timed out, ${unviable} unviable."
+              "${missed} missed, ${timeout} timed out, ${unviable} unviable. Result: ${result}"
             for file in missed timeout; do
               if [ -s "mutants.out/${file}.txt" ]; then
                 heading=Missed
@@ -159,7 +175,7 @@ jobs:
               fi
             done
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if [ ! -s mutants.exit ]; then
+          if [ -z "$status" ]; then
             echo "::error::Shard ${LABEL} ran out of its 185 minutes after ${tested} of" \
               "${expected} mutants. Look first for missed or timed-out mutants above. If there" \
               "are none, the shards hold more mutants than fit: lower PER_SHARD, or raise" \
