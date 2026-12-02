@@ -689,7 +689,9 @@ mod tests {
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n").len(), 1);
         assert_eq!(rules("crates/demo/Cargo.toml", "[dependencies]\ndemo = \"1\"\n").len(), 0);
         assert_eq!(rules("crates/demo/src/lib.rs", "fn a() { loop {} }"), ["unbounded-loop"]);
-        assert_eq!(rules("docs/design/0001-x.md", "- Status: Accepted\n").len(), 8);
+        let accepted = rules("docs/design/0001-x.md", "- Status: Accepted\n");
+        assert_eq!(accepted.len(), 8, "{accepted:?}");
+        assert!(accepted.contains(&"adr-status"), "an old status is malformed: {accepted:?}");
         assert_eq!(rules("crates/demo/src/a.snap.new", ""), ["snapshot-draft"]);
         assert_eq!(
             rules("Cargo.toml", "[workspace.dependencies.libm]\npackage = \"a\"\n").len(),
