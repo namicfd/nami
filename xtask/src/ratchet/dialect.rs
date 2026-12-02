@@ -299,19 +299,19 @@ mod tests {
         assert_eq!(found, expected);
     }
 
-    // Goal: the registration counts only as an unconditional statement of `register_lints`.
+    // Goal: a registration counts only as an unconditional statement of `register_lints`: an
+    // `if` or a closure around one, or a way out before one, also after another lint's
+    // registration, gives no verdict; a way out after the last statement does not.
     #[test]
     fn registration_is_unconditional() {
-        let registration = "    lint_store.register_lints(&[NAMI_RECURSION, \
-                            NAMI_FLOAT_REDUCTION]);";
+        let registration = "    lint_store.register_lints(&[NAMI_RECURSION]);";
         let conditional = "    if session.is_nightly_build() {\n        \
-                           lint_store.register_lints(&[NAMI_RECURSION, \
-                           NAMI_FLOAT_REDUCTION]);\n    }";
+                           lint_store.register_lints(&[NAMI_RECURSION]);\n    }";
         let guarded =
             library_with("ratchet-lints-if", |text| replaced(text, registration, conditional), &[]);
         assert!(guarded.unwrap_err().contains("unconditional"), "an `if` around it");
-        let closure = "    let register = || lint_store.register_lints(&[NAMI_RECURSION, \
-                       NAMI_FLOAT_REDUCTION]);\n    register();";
+        let closure = "    let register = || lint_store.register_lints(&[NAMI_RECURSION]);\n    \
+                       register();";
         let probe = library_with(
             "ratchet-lints-closure",
             |text| replaced(text, registration, closure),
@@ -332,11 +332,11 @@ mod tests {
             );
             assert!(early.unwrap_err().contains("unconditional"), "{exit}");
         }
-        let after = "    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);\n    \
-                     if session.is_nightly_build() { return; }";
-        let late =
-            library_with("ratchet-lints-late", |text| replaced(text, registration, after), &[]);
-        assert!(late.is_ok(), "a way out after the registration: {late:?}");
+        let last = "    lint_store.register_late_lint_pass(Box::new(|_| \
+                    Box::new(NamiUnderscoreMustUse)));";
+        let after = format!("{last}\n    if session.is_nightly_build() {{ return; }}");
+        let late = library_with("ratchet-lints-late", |text| replaced(text, last, &after), &[]);
+        assert!(late.is_ok(), "a way out after the registrations: {late:?}");
     }
 
     // Goal: the real rule-path files are in the dialect, so the check never stops honest PRs.
@@ -567,7 +567,13 @@ mod tests {
         extra: &[(&str, &str)],
     ) -> Result<lints::Library, String> {
         let scratch = Scratch::new(name);
-        for file in ["lints/src/float_reduction.rs", "lints/src/recursion.rs"] {
+        let modules = [
+            "lints/src/float_reduction.rs",
+            "lints/src/recursion.rs",
+            "lints/src/unbounded_for.rs",
+            "lints/src/underscore_must_use.rs",
+        ];
+        for file in modules {
             scratch.write(file, &real(file));
         }
         scratch.write("lints/src/lib.rs", &edit(&real("lints/src/lib.rs")));
@@ -584,13 +590,15 @@ mod tests {
     #[test]
     fn lint_library_forms_outside_the_dialect_give_no_verdict() {
         let real_library = library_with("ratchet-lints-real", str::to_owned, &[]).unwrap();
-        let levels: Vec<(&str, &str)> = real_library
+        let levels: Vec<(String, &str)> = real_library
             .declarations
             .iter()
-            .map(|lint| (lint.name.as_str(), lint.level.as_str()))
+            .map(|lint| (lint.name.clone(), lint.level.as_str()))
             .collect();
-        assert_eq!(levels, [("nami_float_reduction", "Deny"), ("nami_recursion", "Deny")]);
-        assert_eq!(real_library.registered.len(), 2);
+        let expected = ["float_reduction", "recursion", "unbounded_for", "underscore_must_use"]
+            .map(|lint| (format!("nami_{lint}"), "Deny"));
+        assert_eq!(levels, expected);
+        assert_eq!(real_library.registered.len(), 4);
         let declaration =
             "    pub NAMI_RECURSION,\n    Deny,\n    \"function that can call itself (ADR-0006)\"";
         let edits: [(&str, &str); 8] = [
