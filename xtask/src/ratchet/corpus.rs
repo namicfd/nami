@@ -203,6 +203,7 @@ fn files_of(root: &Path) -> Result<Vec<String>, String> {
 /// copy of the head tree as [`plan`] says, and runs the head's `tidy --file` on it, and for a
 /// firing fixture `tidy --root` on the whole tree, into `observed`. Runs head code; judges
 /// nothing. What fails is recorded as the phase's failure, and the runs gathered are kept.
+/// The plantings run on several threads ([`run_plantings`]), and are recorded in their order.
 pub(crate) fn observe(
     base: &Path,
     copied: Result<&Scratch, String>,
@@ -224,25 +225,153 @@ pub(crate) fn observe(
         Ok(drawn) => drawn,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    for planting in &plantings {
-        let fixture = fixtures.get(planting.fixture).expect("a planting names a fixture");
-        let planted = match scratch.plant(&planting.placement, &planting.text) {
-            Ok(planted) => planted,
-            Err(error) => {
-                observed.fail(Step::TidyCorpus, format!("cannot plant {}: {error}", fixture.file));
-                continue;
+    let ran = run_plantings(scratch, head_xtask, &fixtures, &plantings, &tools.work);
+    let outcomes = match ran {
+        Ok(outcomes) => outcomes,
+        Err(reason) => return observed.fail(Step::TidyCorpus, reason),
+    };
+    assert_eq!(outcomes.len(), plantings.len(), "one outcome slot per planting");
+    record(outcomes, observed);
+}
+
+/// The most threads that run the head's tidy on the corpus at once. Each has a scratch tree of
+/// its own, because `tidy --root` reads the whole tree, which must hold one planting only.
+const WORKERS_MAX: usize = 8;
+
+/// What the head's tidy gave on one planting.
+#[derive(Debug)]
+enum Outcome {
+    /// The runs of the planting.
+    Ran(Vec<Run>),
+    /// Why the case could not be planted. The other plantings still run.
+    NotPlanted(String),
+    /// The runs, and why the scratch tree could not be put back afterwards. Its thread stops,
+    /// and nothing after this planting is recorded.
+    NotRestored(Vec<Run>, String),
+}
+
+/// Runs the head's tidy on each of `plantings` ([`run_planting`]), on up to [`WORKERS_MAX`]
+/// threads. The first thread uses `scratch`; each other one uses a copy of it in `work`, made
+/// before any planting. A thread takes the next planting not yet taken. The outcome of each
+/// planting is put at its index, whichever thread ran it, so what is recorded does not depend
+/// on the threads. A slot stays empty only after a planting whose tree could not be restored.
+///
+/// # Errors
+///
+/// Returns an error if a copy of the scratch tree cannot be made.
+fn run_plantings(
+    scratch: &Scratch,
+    head_xtask: &Path,
+    fixtures: &[Fixture],
+    plantings: &[Planting],
+    work: &Path,
+) -> Result<Vec<Option<Outcome>>, String> {
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = available.min(WORKERS_MAX).min(plantings.len()).max(1);
+    let mut copies = Vec::new();
+    for worker in 1..workers {
+        let destination = work.join(format!("corpus-{worker}"));
+        let copy = Scratch::copy_of(scratch.root(), &destination)
+            .map_err(|error| format!("cannot copy the head tree for a corpus thread: {error}"))?;
+        copies.push(copy);
+    }
+    let trees: Vec<&Scratch> = std::iter::once(scratch).chain(&copies).collect();
+    assert_eq!(trees.len(), workers, "every thread has a tree of its own");
+    let counter = std::sync::atomic::AtomicUsize::new(0);
+    let mut outcomes: Vec<Option<Outcome>> = plantings.iter().map(|_| None).collect();
+    std::thread::scope(|scope| {
+        let next = &counter;
+        let threads: Vec<_> = trees
+            .into_iter()
+            .map(|tree| {
+                scope.spawn(move || take_plantings(tree, head_xtask, fixtures, plantings, next))
+            })
+            .collect();
+        for thread in threads {
+            let done = thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+            for (index, outcome) in done {
+                let slot = outcomes.get_mut(index).expect("a thread runs plantings that exist");
+                assert!(slot.is_none(), "each planting is run once");
+                *slot = Some(outcome);
             }
-        };
-        let file = scratch.root().join(&planting.placement);
-        let at = &planting.placement;
-        observed.runs.push(run_tidy(head_xtask, scratch.root(), fixture, at, "--file", &file));
-        if fixture.fires {
-            let root = scratch.root().to_path_buf();
-            observed.runs.push(run_tidy(head_xtask, &root, fixture, at, "--root", &root));
         }
-        if let Err(error) = planted.remove() {
-            let reason = format!("cannot restore the scratch tree: {error}");
-            return observed.fail(Step::TidyCorpus, reason);
+    });
+    Ok(outcomes)
+}
+
+/// The plantings that one thread runs in `tree`, with their indices: each time the next one
+/// that `next` hands out, until none is left or the tree could not be restored.
+fn take_plantings(
+    tree: &Scratch,
+    head_xtask: &Path,
+    fixtures: &[Fixture],
+    plantings: &[Planting],
+    next: &std::sync::atomic::AtomicUsize,
+) -> Vec<(usize, Outcome)> {
+    let mut done = Vec::new();
+    for _ in 0..plantings.len() {
+        let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(planting) = plantings.get(index) else {
+            break;
+        };
+        let outcome = run_planting(tree, head_xtask, fixtures, planting);
+        let stop = matches!(outcome, Outcome::NotRestored(..));
+        done.push((index, outcome));
+        if stop {
+            break;
+        }
+    }
+    assert!(
+        done.windows(2).all(|pair| matches!(pair, [first, second] if first.0 < second.0)),
+        "a thread takes plantings in their order"
+    );
+    done
+}
+
+/// Plants `planting` in `tree`, runs the head's `tidy --file` on it, and for a firing fixture
+/// `tidy --root` on the tree, then takes the planting out again.
+fn run_planting(
+    tree: &Scratch,
+    head_xtask: &Path,
+    fixtures: &[Fixture],
+    planting: &Planting,
+) -> Outcome {
+    let fixture = fixtures.get(planting.fixture).expect("a planting names a fixture");
+    let planted = match tree.plant(&planting.placement, &planting.text) {
+        Ok(planted) => planted,
+        Err(error) => {
+            return Outcome::NotPlanted(format!("cannot plant {}: {error}", fixture.file));
+        }
+    };
+    let file = tree.root().join(&planting.placement);
+    let at = &planting.placement;
+    let mut runs = vec![run_tidy(head_xtask, tree.root(), fixture, at, "--file", &file)];
+    if fixture.fires {
+        let root = tree.root().to_path_buf();
+        runs.push(run_tidy(head_xtask, &root, fixture, at, "--root", &root));
+    }
+    assert!(!runs.is_empty(), "a planted case is run");
+    match planted.remove() {
+        Ok(()) => Outcome::Ran(runs),
+        Err(error) => {
+            Outcome::NotRestored(runs, format!("cannot restore the scratch tree: {error}"))
+        }
+    }
+}
+
+/// Records `outcomes` into `observed` in the order of the plantings, as one thread running
+/// them in turn would have: up to and including the first tree that could not be restored.
+fn record(outcomes: Vec<Option<Outcome>>, observed: &mut Observations) {
+    for outcome in outcomes {
+        // Every planting before the first unrestored tree was taken by some thread: the
+        // plantings are handed out in order, and a thread stops only after an unrestored tree.
+        match outcome.expect("every planting before an unrestored tree was run") {
+            Outcome::Ran(runs) => observed.runs.extend(runs),
+            Outcome::NotPlanted(reason) => observed.fail(Step::TidyCorpus, reason),
+            Outcome::NotRestored(runs, reason) => {
+                observed.runs.extend(runs);
+                return observed.fail(Step::TidyCorpus, reason);
+            }
         }
     }
 }
