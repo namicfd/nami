@@ -2085,22 +2085,16 @@ impl Reviews for Unreviewed {
     }
 }
 
-/// Applies the canonical `diff` to the copy `head` of the checkout: the frozen copies with its
-/// edits applied, and its new files. Each file it edits must still equal its frozen copy, or
-/// its anchors may have drifted, so the test stops and says which copy to update.
+/// Applies the canonical `diff` to the copy `head` of the checkout: its edits to the live files
+/// there, and its new files. An anchor that a live file no longer holds exactly once stops the
+/// test, which names it and says where to fix it.
 fn apply(head: &Path, diff: &canonical::Diff) {
-    let changes = diff.changes().expect("the canonical diff applies to the frozen copies");
-    for (relative, base, text) in &changes {
-        if let Some(frozen) = base {
-            let live = fs::read_to_string(head.join(relative)).expect("the file exists");
-            assert!(
-                live == *frozen,
-                "{relative} differs from its frozen copy xtask/fixtures/ratchet/{relative}.frozen: \
-                 update the frozen copy to the live file, then fix the anchors of the canonical \
-                 diff `{}` in xtask/src/ratchet/canonical.rs if `canonical` tests fail",
-                diff.name
-            );
-        }
+    let live = |relative: &str| {
+        fs::read_to_string(head.join(relative))
+            .unwrap_or_else(|error| panic!("{relative}, which `{}` edits: {error}", diff.name))
+    };
+    let changes = diff.changes_on("the live file", live).unwrap_or_else(|error| panic!("{error}"));
+    for (relative, _, text) in &changes {
         write(head, relative, text);
     }
 }

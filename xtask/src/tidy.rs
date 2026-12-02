@@ -4,7 +4,7 @@
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
 //! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
-//!   the style guide and the GitHub workflows;
+//!   the style guide, the GitHub workflows and the `justfile`;
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
@@ -223,6 +223,8 @@ enum FileKind {
     SnapshotDraft,
     /// A `.yml` or `.yaml` file directly in `.github/workflows/`.
     Workflow,
+    /// The root `justfile`.
+    Justfile,
     /// Anything else: no rule applies.
     Other,
 }
@@ -246,6 +248,8 @@ impl FileKind {
             Self::StyleGuide
         } else if is_workflow(relative) {
             Self::Workflow
+        } else if relative == Path::new("justfile") {
+            Self::Justfile
         } else {
             Self::Other
         }
@@ -343,8 +347,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide or a workflow. Any other file has no
-/// rules and yields nothing. `text` is the file's content, which need not be on disk yet.
+/// crate or workspace manifest, an ADR, the style guide, a workflow or the root `justfile`. Any
+/// other file has no rules and yields nothing. `text` is the file's content, which need not be on
+/// disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
@@ -385,7 +390,11 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         FileKind::SnapshotDraft => {
             report.violations.push(workspace::snapshot_draft_violation(relative));
         }
-        FileKind::Workflow => report.violations = text::check_workflow(relative, text),
+        FileKind::Workflow => {
+            report.violations = text::check_workflow(relative, text);
+            report.violations.extend(text::check_cargo_locked(relative, text));
+        }
+        FileKind::Justfile => report.violations = text::check_cargo_locked(relative, text),
         FileKind::Other => {}
     }
     Ok(report)
@@ -847,7 +856,10 @@ mod tests {
             "GitHub reads no subdirectory"
         );
         assert_eq!(kind(".github/workflows/README.md"), FileKind::Other);
+        assert_eq!(kind("justfile"), FileKind::Justfile);
+        assert_eq!(kind("lints/justfile"), FileKind::Other, "only the root's recipes");
         assert!(FileKind::Workflow.reads_text(), "the workflow rule reads the triggers");
+        assert!(FileKind::Justfile.reads_text(), "the cargo rule reads the recipes");
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
     }

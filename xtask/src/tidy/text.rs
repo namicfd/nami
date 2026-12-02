@@ -594,6 +594,138 @@ fn without_comment(value: &str) -> &str {
     code.trim()
 }
 
+/// The id of the rule that every cargo command in CI and `just` passes `--locked`.
+const CARGO_LOCKED: &str = "cargo-locked";
+
+/// Reports every cargo command in the workflow or justfile `text` that may rewrite
+/// `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run without
+/// `--cargo-arg=--locked` (ADR-0001).
+///
+/// Tidy adds no crate for a shell or YAML parser (ADR-0001), so this reads words. A command is the
+/// words after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`,
+/// `--`, or a word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins.
+/// Comments and the values of YAML keys other than `run` are not code.
+pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut violations = Vec::new();
+    let mut words: Vec<(usize, &str)> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let code = shell_code(line);
+        let joined = code.strip_suffix('\\');
+        words.extend(joined.unwrap_or(code).split_whitespace().map(|word| (index, word)));
+        if joined.is_none() || index + 1 == lines.len() {
+            for (at, message) in unlocked_commands(&words) {
+                violations.push(Violation::new(path, to_line_number(at), CARGO_LOCKED, message));
+            }
+            words.clear();
+        }
+    }
+    assert!(words.is_empty(), "the last line ends the last command");
+    let line_count = to_line_number(lines.len().saturating_sub(1));
+    assert!(
+        violations.iter().all(|violation| violation.line <= line_count),
+        "every violation is on a line of the file"
+    );
+    violations
+}
+
+/// The shell code on one line of a workflow or justfile: nothing for a comment or a YAML key
+/// other than `run`, the value of a `run:` key, and otherwise the line without its comment.
+fn shell_code(line: &str) -> &str {
+    let code = without_comment(line);
+    if code.starts_with('#') {
+        return "";
+    }
+    let entry = code.strip_prefix("- ").unwrap_or(code);
+    match entry.split_once(':') {
+        Some(("run", value)) => value,
+        Some((key, _)) if is_yaml_key(key) => "",
+        _ => code,
+    }
+}
+
+/// True if `key` is a plain YAML key, such as `name` or `timeout-minutes`.
+fn is_yaml_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+}
+
+/// The zero-based line and the message of each cargo command in `words` that may rewrite
+/// `Cargo.lock`. Each word comes with the line it is on.
+fn unlocked_commands(words: &[(usize, &str)]) -> Vec<(usize, &'static str)> {
+    let mut quote = None;
+    let mut unlocked = Vec::new();
+    for (position, &(index, word)) in words.iter().enumerate() {
+        let is_cargo = word.strip_suffix("cargo").is_some_and(|before| {
+            (before.is_empty() || before.ends_with(['(', '@']))
+                && quote_after(quote, before).is_none()
+        });
+        quote = quote_after(quote, word);
+        let rest = words.get(position + 1..).unwrap_or_default();
+        if is_cargo && let Some(message) = unlocked_message(rest) {
+            unlocked.push((index, message));
+        }
+    }
+    assert!(
+        unlocked.iter().all(|&(at, _)| words.iter().any(|&(index, _)| index == at)),
+        "every command is reported on a line that holds its words"
+    );
+    unlocked
+}
+
+/// The quote that is open after `text`, given the one open before it: `'` or `"`, or `None`.
+/// A backslash does not escape a quote here.
+fn quote_after(before: Option<char>, text: &str) -> Option<char> {
+    assert!(before.is_none_or(|open| open == '\'' || open == '"'), "only a quote can be open");
+    let mut quote = before;
+    for character in text.chars() {
+        quote = match quote {
+            None if character == '\'' || character == '"' => Some(character),
+            Some(open) if character == open => None,
+            unchanged => unchanged,
+        };
+    }
+    assert!(quote.is_none_or(|open| open == '\'' || open == '"'), "only quotes are open");
+    quote
+}
+
+/// Why the cargo command whose arguments start `rest` may rewrite `Cargo.lock`, or `None` if
+/// it cannot. `cargo xtask` is the alias in `.cargo/config.toml`, which passes `--locked`, and
+/// `cargo mutants --list` builds nothing. The words after `--` go to the program that cargo
+/// runs, not to cargo.
+fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
+    assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
+    let mut arguments = Vec::new();
+    for &(_, word) in rest {
+        let argument = word.trim_end_matches([')', ';']);
+        if matches!(argument, "|" | "||" | "&&" | "--") {
+            break;
+        }
+        arguments.push(argument);
+        if argument.len() < word.len() {
+            break;
+        }
+    }
+    assert!(!arguments.contains(&"--"), "the program's arguments are not cargo's");
+    let subcommand = arguments.iter().find(|argument| !argument.starts_with(['-', '+']));
+    match subcommand {
+        Some(&"xtask") => None,
+        Some(&"mutants") => (!arguments.contains(&"--list")
+            && !arguments.contains(&"--cargo-arg=--locked"))
+        .then_some(
+            "`cargo mutants` without `--cargo-arg=--locked` lets its builds and test runs \
+             rewrite `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it \
+             passes to each of them (ADR-0001)",
+        ),
+        _ => (!arguments.contains(&"--locked")).then_some(
+            "a cargo command without `--locked` may rewrite `Cargo.lock` instead of failing; \
+             add `--locked` (ADR-0001)",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -805,5 +937,81 @@ mod tests {
     fn only_the_top_level_on_key_counts() {
         let text = "on: push\njobs:\n  a:\n    on: nonsense\n";
         assert_eq!(workflow_lines(text), Vec::<u32>::new());
+    }
+
+    /// The lines on which `cargo-locked` reports in `text`, read as the justfile.
+    fn unlocked_lines(text: &str) -> Vec<u32> {
+        let violations = super::check_cargo_locked(Path::new("justfile"), text);
+        assert!(violations.iter().all(|violation| violation.rule == "cargo-locked"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a cargo command without `--locked` is reported on its line, alone, after
+    // `$(` or a justfile's `@`, and in a `run:` value; with `--locked` it is not.
+    #[test]
+    fn cargo_without_locked_is_reported() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("a:\n    cargo build --workspace\n"), [2]);
+        assert_eq!(unlocked_lines("a:\n    cargo build --workspace --locked\n"), none);
+        assert_eq!(unlocked_lines("@out=$(cargo test 2>&1) || exit 1\n"), [1]);
+        assert_eq!(unlocked_lines("@out=$(cargo test --locked 2>&1) || exit 1\n"), none);
+        assert_eq!(unlocked_lines("x=$(cargo metadata --locked)\n"), none);
+        assert_eq!(unlocked_lines("@cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("      - run: cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("        run: cargo test --locked\n"), none);
+        assert_eq!(unlocked_lines(": cargo test\n"), [1], "an empty key is no YAML key");
+        assert_eq!(unlocked_lines("echo a:b; cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("cargo +nightly xtask tidy\n"), none);
+    }
+
+    // Goal: comments, YAML keys other than `run`, quoted text and words that only contain
+    // `cargo` are no commands.
+    #[test]
+    fn cargo_outside_commands_is_not_reported() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("# cargo test\n    # cargo test\n"), none);
+        assert_eq!(unlocked_lines("      - name: cargo test\n"), none);
+        assert_eq!(unlocked_lines("    timeout-minutes: cargo test\n  a_b: cargo test\n"), none);
+        assert_eq!(unlocked_lines("echo \"run cargo test\"\n"), none);
+        assert_eq!(unlocked_lines("echo 'run cargo test'\n"), none);
+        assert_eq!(unlocked_lines("echo \"it's\" && cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("echo 'a' && cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("~/.cargo/bin/cargo-mutants test\nxcargo test\n"), none);
+        assert_eq!(unlocked_lines("cargo build # --locked\n"), [1], "a comment passes nothing");
+    }
+
+    // Goal: a command ends at `|`, `||`, `&&`, `)` or `;`, and cargo's own words end at `--`,
+    // so a later word does not lock it; a trailing `\` joins the next line, also at the end of
+    // the file.
+    #[test]
+    fn cargo_command_ends_where_the_shell_ends_it() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("cargo build | tee --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build || x --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build && cargo test --locked\n"), [1]);
+        assert_eq!(unlocked_lines("$(cargo build) --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build; x --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo run -- --locked\n"), [1], "the program's flag");
+        assert_eq!(unlocked_lines("cargo run --locked -- -q\n"), none);
+        assert_eq!(unlocked_lines("x=$(cargo run --)\ny=$(cargo run --;\n"), [1, 2]);
+        assert_eq!(unlocked_lines("a:\n  cargo test \\\n    --locked\n"), none);
+        assert_eq!(unlocked_lines("echo a \\\n  && cargo test \\\n  -q\n"), [2]);
+        assert_eq!(unlocked_lines("cargo test \\"), [1]);
+        assert_eq!(unlocked_lines("cargo test \\\n\ncargo b --locked\n"), [1]);
+    }
+
+    // Goal: `cargo xtask` and `cargo mutants --list` are exempt; any other `cargo mutants` run
+    // needs `--cargo-arg=--locked`, and is told so.
+    #[test]
+    fn cargo_xtask_and_mutants_listings_are_exempt() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("cargo xtask tidy\ncargo -q xtask tidy\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --in-diff pr.diff --list\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --cargo-arg=--locked\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --locked\n"), [1]);
+        let violations =
+            super::check_cargo_locked(Path::new("justfile"), "cargo mutants\ncargo nextest\n");
+        assert!(violations[0].message.contains("add `--cargo-arg=--locked`"));
+        assert!(violations[1].message.contains("add `--locked`"));
     }
 }
