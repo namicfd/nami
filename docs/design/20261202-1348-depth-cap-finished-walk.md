@@ -13,7 +13,7 @@
 
 ADR-20261202-0649 point 2 lets a type that holds itself go unreported when its doc names the
 constant that caps how deep its values nest. That point also says the exemption applies only
-where the lint's walk of the type finishes. A type whose fields hold more than
+where the lint's walk of the type finishes. Such a type whose fields hold more than
 `DROPPED_TYPES_MAX` types (`TooLarge`), or hold a type that does not normalize
 (`Unnormalized`), is reported whatever its doc says. The lint's `check_types` does this.
 
@@ -26,18 +26,20 @@ later ADR can correct the Summary.
 
 1. **Read ADR-20261202-0649's Summary with point 2's condition:** the depth-cap line exempts a
    type that holds itself only where the lint's walk of what the type holds finishes. A type
-   whose fields hold more than `DROPPED_TYPES_MAX` types, or hold a type that does not
-   normalize, is reported whatever its doc says. This decides nothing new: point 2 already says
-   so.
+   that holds itself, and whose fields hold more than `DROPPED_TYPES_MAX` types or hold a type
+   that does not normalize, is reported whatever its doc says. This decides nothing new: point 2
+   already says so.
 2. **The style guide says it too.** The exception in `docs/TIGER_STYLE.md`, Control flow, names
    the condition.
 
 ## Enforcement
 
 - Point 1: the dylint lint `nami_recursion` (`lints/src/recursion.rs`, `check_types`), with the
-  UI cases `lints/ui/recursion_drop_glue.rs` (`Grow`, a walk that holds too many types) and
-  `lints/ui/recursion_drop_glue_unnormalized.rs` (`Deep`, a walk that meets a type that does not
-  normalize). Both cases carry a depth-cap line and are reported.
+  UI case `lints/ui/recursion_drop_glue.rs`: `Grow` holds itself, its walk holds too many
+  types, and it is reported despite its depth-cap line. `Deep` in
+  `lints/ui/recursion_drop_glue_unnormalized.rs` reaches the arm of `check_types` for a walk
+  that meets a type that does not normalize, but `Deep` does not hold itself, so it shows what
+  the lint does, not point 1. Whether such a type should be reported is open (#280).
 - Point 2: review only.
 
 ## Consequences
