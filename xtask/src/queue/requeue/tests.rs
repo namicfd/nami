@@ -17,15 +17,15 @@ const IDENTITY: [(&str, &str); 4] = [
     ("GIT_COMMITTER_EMAIL", "a@example.invalid"),
 ];
 
-// Goal: the egress line that dropped #178 is transient; a log without it, or with its parts on
-// two lines, is not.
+// Goal: the line that `guardrails.yml` prints when the egress limit refused every download is
+// transient; a log without it, or with only the raw 503 line, is not.
 #[test]
 fn the_egress_limit_is_transient() {
-    let line = "2026-12-01T16:25:12.1464606Z error downloading ratchet-observations: HTTP 503: \
-                503 Egress is over the account limit. (https://example.invalid)\n";
+    let line = "2026-12-01T16:25:12.2Z ratchet: transient: the artifact egress limit refused \
+                every download of the pull request's mutation evidence\n";
     assert!(is_transient(&format!("Run gh run download\n{line}ratchet: no verdict\n")));
     assert!(!is_transient("error[adr-number]: ADR number 0022 is also used\n"));
-    assert!(!is_transient("HTTP 503\nEgress is over the account limit\n"));
+    assert!(!is_transient("HTTP 503: 503 Egress is over the account limit.\n"));
 }
 
 // Goal: the CI app's comment records the head and the merge group, and only its own comment for

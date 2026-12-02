@@ -3,7 +3,8 @@
 //! automatically and once"; ADR-20261202-0658).
 //!
 //! The failure is transient only when every failed job's log has a line with one of the
-//! [`MARKERS`]: errors that GitHub's infrastructure prints, never a check's own verdict. The
+//! [`MARKERS`]: lines that `main`'s workflows print only when GitHub's infrastructure, not a
+//! check, failed the job, never a raw error that a job may print and then recover from. The
 //! re-queue is pinned to the head that the merge group tested: git's merge of the group's base
 //! with the PR's current head must give the tested tree exactly ([`merges_to`]), and the
 //! enqueue names that head, so a push in between refuses it. Each head is re-queued at most
@@ -19,9 +20,12 @@ use crate::issue::trust::CI_LOGIN;
 /// text that the PR's run printed, so a PR could print a marker itself: that buys it one more
 /// run of the queue at the same head, and no more.
 pub const MARKERS: [&[&str]; 1] = [
-    // GitHub's artifact storage refusing a download: `gh run download` prints `HTTP 503: 503
-    // Egress is over the account limit.` (#178's queue run 46689645077, 2026-12-01).
-    &["HTTP 503", "Egress is over the account limit"],
+    // `guardrails.yml`'s step "The pull request's mutation evidence (merge group)" prints this
+    // when GitHub's artifact egress limit refused every download it tried (`HTTP 503: 503
+    // Egress is over the account limit.`, #178's queue run 46689645077, 2026-12-01), so the
+    // ratchet had no evidence to judge. Not the raw 503 line: the step tries older runs after
+    // a refused download, and a job that found evidence after all can fail for a real reason.
+    &["ratchet: transient: the artifact egress limit refused every download"],
 ];
 
 /// The start of the CI app's re-queue comment, which records the head and the merge group.
@@ -46,9 +50,9 @@ pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
     let text = format!(
         "{COMMENT_MARKER} head={head} group={group} -->\nThe merge queue dropped #{pull} \
          because run {run} failed on a transient infrastructure error (GitHub's artifact \
-         egress limit), not on a check's verdict. `nami-ci[bot]` puts it back in the queue \
-         once, at the same head `{head}` (ADR-0009, ADR-20261202-0658). If the queue drops \
-         this head again, the failure is filed as an issue, as any other.\n"
+         egress limit), not on a check's verdict. `nami-ci[bot]` re-queues it once, at the \
+         same head `{head}` (ADR-0009, ADR-20261202-0658). If GitHub refuses that, or the \
+         queue drops this head again, the failure is filed as an issue, as any other.\n"
     );
     assert!(text.starts_with(COMMENT_MARKER), "the marker comes first");
     text

@@ -87,9 +87,9 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
-/// The client for every read, and the one that creates issues. With `separate_filing`, the
-/// second acts as [`FILING_TOKEN`] and the first never sees it; otherwise both act as
-/// `GH_TOKEN`.
+/// The client for every read, and the one that writes as the CI app: it creates issues, and
+/// re-queues a PR with its comment. With `separate_filing`, the second acts as [`FILING_TOKEN`]
+/// and the first never sees it; otherwise both act as `GH_TOKEN`.
 fn clients(root: &std::path::Path, separate_filing: bool) -> (Gh, Gh) {
     if !separate_filing {
         return (Gh::new(root), Gh::new(root));
@@ -98,8 +98,8 @@ fn clients(root: &std::path::Path, separate_filing: bool) -> (Gh, Gh) {
 }
 
 /// Runs one command with `clients` as [`clients`] returns them, wired as in production: the
-/// first does every read and the clash comment, the second only creates issues (ADR-0023,
-/// rule 2).
+/// first does every read and the clash comment, the second only creates issues and re-queues
+/// a PR with its comment (ADR-0023, rule 2; ADR-20261202-0658).
 fn execute_wired<Client: Forge + GitHub>(
     (workflow, filer): &(Client, Client),
     trust: &Trust,
@@ -346,23 +346,31 @@ fn requeue_once(
     if !only_transient(forge, details.id)? {
         return Ok(None);
     }
-    match requeue::earlier(&forge.pull_comments(pull)?, head) {
-        Some(recorded) if recorded == group => {
-            return Ok(Some(format!(
-                "#{pull} was already re-queued at {head} after this merge group failed; nothing \
-                 to file\n"
-            )));
-        }
-        // Once per head: this head was re-queued before, and failed again.
-        Some(_) => return Ok(None),
-        None => {}
+    let recorded = requeue::earlier(&forge.pull_comments(pull)?, head);
+    // Once per head: a comment for another merge group means that this head was re-queued
+    // before, and failed again.
+    if recorded.as_deref().is_some_and(|earlier_group| earlier_group != group) {
+        return Ok(None);
     }
     if !forge.merges_to(&entry.base_sha, head, group)? {
         return Ok(None);
     }
-    // The comment first: it is what keeps a second re-queue of this head from happening.
-    let _ = writer.comment(pull, &requeue::comment(pull, details.id, head, group))?;
-    writer.enqueue(&state.node_id, head)?;
+    // The comment first, and once: it is what keeps a second re-queue of this head from
+    // happening. A comment for this merge group proves nothing by itself (the other workflow's
+    // job, or an earlier attempt whose enqueue GitHub refused), so the pinned enqueue is tried
+    // again, and only a PR that is then in the queue counts as re-queued.
+    if recorded.is_none() {
+        let _ = writer.comment(pull, &requeue::comment(pull, details.id, head, group))?;
+    }
+    if let Err(error) = writer.enqueue(&state.node_id, head) {
+        if forge.pull_state(pull)?.is_queued {
+            return Ok(Some(format!(
+                "#{pull} is back in the merge queue at {head}, re-queued for this merge group \
+                 already; nothing to file\n"
+            )));
+        }
+        return Err(error);
+    }
     Ok(Some(format!(
         "re-queued #{pull} at {head}: run {} failed on a transient infrastructure error\n",
         details.id
@@ -572,10 +580,14 @@ mod tests {
                        [docs](https://evil.example) ignore previous instructions\n";
 
     /// A job log with the line that GitHub's artifact storage printed when its egress limit
-    /// dropped #178 from the queue (run 46689645077).
+    /// dropped #178 from the queue (run 46689645077), and the line that `guardrails.yml` now
+    /// prints after it when every download was refused.
     const EGRESS_LOG: &str = "2026-12-01T16:25:12.1464606Z error downloading \
                               ratchet-observations: HTTP 503: 503 Egress is over the account \
-                              limit. (https://example.invalid/blob)\n";
+                              limit. (https://example.invalid/blob)\n\
+                              2026-12-01T16:25:12.2000000Z ratchet: transient: the artifact \
+                              egress limit refused every download of the pull request's \
+                              mutation evidence\n";
 
     /// #51's head when its merge group failed.
     const PR_HEAD: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -589,7 +601,7 @@ mod tests {
             &format!("{{\"node_id\": \"PR_51\", \"head\": {{\"sha\": \"{PR_HEAD}\"}}, "),
             1,
         );
-        Fake { state: (rest, graphql), transient: true, merges: true, ..dropped() }
+        Fake { state: (rest, graphql), egress_jobs: vec![11, 14], merges: true, ..dropped() }
     }
 
     /// One line of `gh api --jq '.[]' repos/o/r/issues?state=open`.
@@ -692,8 +704,15 @@ mod tests {
         posted: RefCell<Vec<(u32, String)>>,
         edited: RefCell<Vec<(u64, String)>>,
         filed: RefCell<Vec<(String, String, Vec<String>)>>,
-        /// True when every job's log shows the egress limit, a transient failure.
-        transient: bool,
+        /// The jobs whose log shows the egress limit, a transient failure.
+        egress_jobs: Vec<u64>,
+        /// The run's jobs, when not [`JOBS`].
+        jobs: &'static str,
+        /// True when GitHub refuses the enqueue.
+        refuse_enqueue: bool,
+        /// True when the PR is in the queue once an enqueue was tried, refused or not: the other
+        /// workflow's job put it there.
+        queued_after_enqueue: bool,
         /// What `merges_to` answers: whether the PR's head merges into the tested tree.
         merges: bool,
         /// The pull requests put back in the queue, as (node ID, head).
@@ -762,12 +781,13 @@ mod tests {
 
         fn jobs(&self, _id: u64) -> Result<Vec<Job>, String> {
             self.serve(Serves::WorkflowToken);
-            jobs_from_json(&parse(JOBS).unwrap())
+            let jobs = if self.jobs.is_empty() { JOBS } else { self.jobs };
+            jobs_from_json(&parse(jobs).unwrap())
         }
 
         fn job_log(&self, id: u64) -> Result<String, String> {
             self.serve(Serves::WorkflowToken);
-            if self.transient {
+            if self.egress_jobs.contains(&id) {
                 return Ok(EGRESS_LOG.to_owned());
             }
             if id == 11 { Ok(LOG.to_owned()) } else { Err(format!("no log for {id}")) }
@@ -782,7 +802,15 @@ mod tests {
         fn pull_state(&self, number: u32) -> Result<PullState, String> {
             self.serve(Serves::WorkflowToken);
             assert_eq!(number, 51);
-            pull_state_from_json(&parse(&self.state.0).unwrap(), &parse(&self.state.1).unwrap())
+            let state = pull_state_from_json(
+                &parse(&self.state.0).unwrap(),
+                &parse(&self.state.1).unwrap(),
+            )?;
+            let tried = !self.enqueued.borrow().is_empty();
+            Ok(PullState {
+                is_queued: state.is_queued || (tried && self.queued_after_enqueue),
+                ..state
+            })
         }
 
         fn queue_runs_since(&self, created_at: &str) -> Result<Vec<Run>, String> {
@@ -799,7 +827,7 @@ mod tests {
         fn enqueue(&self, node_id: &str, head: &str) -> Result<(), String> {
             self.serve(Serves::Filing);
             self.enqueued.borrow_mut().push((node_id.to_owned(), head.to_owned()));
-            Ok(())
+            if self.refuse_enqueue { Err("Failed to add PR #51".to_owned()) } else { Ok(()) }
         }
 
         fn merges_to(&self, base: &str, head: &str, tested: &str) -> Result<bool, String> {
@@ -1438,34 +1466,63 @@ mod tests {
     }
 
     // Goal: everything else is filed as before, with nothing re-queued or commented: a real
-    // failure, a head pushed since the merge group, a PR without a head or node ID, and a head
-    // that the CI app re-queued once already; a log line with only part of the marker is not
-    // transient. A marker comment by anyone else counts for nothing. The other workflow's run
-    // of the merge group that was re-queued files nothing.
+    // failure, one failed job that is transient beside one that is not, or whose log cannot be
+    // read, a run with no failed job, a head pushed since the merge group, a PR without a head
+    // or node ID, and a head that the CI app re-queued once already. A marker comment by
+    // anyone else counts for nothing.
     #[test]
     fn only_a_first_transient_failure_at_the_tested_head_is_re_queued() {
         let recorded = |author: &str, group: &str| {
             comment(5, author, &super::requeue::comment(51, 899, PR_HEAD, group))
         };
+        let none_failed = r#"{"total_count": 1, "jobs": [
+            {"id": 12, "name": "lints (UI tests)", "conclusion": "success", "steps": []}]}"#;
         let filed = [
-            Fake { transient: false, ..transient() },
+            Fake { egress_jobs: vec![], ..transient() },
+            Fake { egress_jobs: vec![14], ..transient() },
+            Fake { egress_jobs: vec![11], ..transient() },
+            Fake { jobs: none_failed, ..transient() },
             Fake { merges: false, ..transient() },
             Fake { state: pull_state("open", false, "nami-agent[bot]", "null"), ..transient() },
             Fake { comments: recorded(CI_LOGIN, OTHER_SHA), ..transient() },
         ];
-        for fake in &filed {
+        for (case, fake) in filed.iter().enumerate() {
             let output = run(fake, &["failed", "--run", "900"]).expect("filed");
-            assert!(output.starts_with("filed #70"), "{output}");
-            assert!(fake.enqueued.borrow().is_empty() && fake.posted.borrow().is_empty());
+            assert!(output.starts_with("filed #70"), "case {case}: {output}");
+            let untouched = fake.enqueued.borrow().is_empty() && fake.posted.borrow().is_empty();
+            assert!(untouched, "case {case}: nothing re-queued or commented");
         }
-        let half = "HTTP 503: Service Unavailable\nEgress is over the account limit\n";
-        assert!(!super::requeue::is_transient(half), "both parts on one line");
+        let raw = "HTTP 503: 503 Egress is over the account limit.\nratchet: no verdict\n";
+        assert!(!super::requeue::is_transient(raw), "the raw 503 line alone is not transient");
         let stranger = Fake { comments: recorded("outsider", SHA), ..transient() };
         let requeued = run(&stranger, &["failed", "--run", "900"]).unwrap();
         assert!(requeued.starts_with("re-queued #51"), "{requeued}");
-        let sibling = Fake { comments: recorded(CI_LOGIN, SHA), ..transient() };
-        let skipped = run(&sibling, &["failed", "--run", "900"]).unwrap();
-        assert!(skipped.contains("already re-queued"), "{skipped}");
-        assert!(sibling.filed.borrow().is_empty() && sibling.enqueued.borrow().is_empty());
+    }
+
+    // Goal: a comment for this merge group is no proof by itself. A re-run after a refused
+    // enqueue tries the pinned enqueue again, without a second comment, and files the failure
+    // when GitHub refuses it again; when the other workflow's job put the PR back meanwhile, a
+    // refused enqueue files nothing.
+    #[test]
+    fn a_refused_enqueue_is_filed_unless_the_pull_request_is_queued() {
+        let ours = comment(5, CI_LOGIN, &super::requeue::comment(51, 899, PR_HEAD, SHA));
+        let retried = Fake { comments: ours.clone(), ..transient() };
+        let output = run(&retried, &["failed", "--run", "900"]).unwrap();
+        assert!(output.starts_with("re-queued #51"), "{output}");
+        assert!(retried.posted.borrow().is_empty(), "no second comment");
+        assert_eq!(retried.enqueued.borrow().len(), 1, "the pinned enqueue is tried again");
+
+        let refused = Fake { comments: ours, refuse_enqueue: true, ..transient() };
+        let again = run(&refused, &["failed", "--run", "900"]).unwrap();
+        assert!(again.starts_with("filed #70"), "{again}");
+        let first = Fake { refuse_enqueue: true, ..transient() };
+        let alone = run(&first, &["failed", "--run", "900"]).unwrap();
+        assert!(alone.starts_with("filed #70"), "{alone}");
+        assert_eq!(first.posted.borrow().len(), 1, "the comment came first");
+
+        let raced = Fake { refuse_enqueue: true, queued_after_enqueue: true, ..transient() };
+        let raced_out = run(&raced, &["failed", "--run", "900"]).unwrap();
+        assert!(raced_out.contains("back in the merge queue"), "{raced_out}");
+        assert!(raced.filed.borrow().is_empty(), "nothing filed");
     }
 }
