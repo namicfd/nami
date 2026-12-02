@@ -201,14 +201,17 @@ pub const RULES: &[Rule] = &[
                  nothing. It misses a command inside quotes, as in `\"$(cargo ..)\"` or \
                  `bash -c 'cargo ..'`, after a backtick or a `;` with no space, after a ` #` \
                  inside quotes, a YAML-quoted value such as `run: \"cargo ..\"`, an operator \
-                 glued to a word, as in `cargo build&&x --locked`, and a local action outside \
-                 `.github/actions/`, such as a root `action.yml`. It reports a command that \
-                 builds nothing and takes no `--locked`, such as `cargo fmt`, the first line \
-                 of a command that a YAML folded block (`>-`) continues on the next, even when \
-                 `--locked` is there, and a word `cargo` on a continuation line of a block \
-                 scalar under another key, such as a multi-line `description`, which it reads \
-                 as shell. `cargo mutants` hands `--cargo-arg` to its build and \
-                 test runs (cargo-mutants 27.1.0, `cargo_argv` in `src/cargo.rs`).",
+                 glued to a word, as in `cargo build&&x --locked`, a shell line in a literal \
+                 `run` block that starts like a YAML key, such as `foo:cargo test`, a local \
+                 action outside `.github/actions/`, such as a root `action.yml`, and an action \
+                 inside a nested checkout below `.github/actions/`, which the walk skips. It \
+                 reports a command that builds nothing and takes no `--locked`, such as \
+                 `cargo fmt`, the first line of a command that a YAML folded block (`>-`) \
+                 continues on the next, even when `--locked` is there, and a word `cargo` on a \
+                 continuation line of a block scalar under another key, such as a multi-line \
+                 `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
+                 its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
+                 `src/cargo.rs`).",
         reference: "ADR-0001",
     },
     Rule {
