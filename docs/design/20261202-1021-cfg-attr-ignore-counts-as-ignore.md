@@ -91,12 +91,13 @@ review.
    `[workspace.metadata.dylint] libraries` paths) is resolved against its manifest's directory,
    with `..` normalized, and refused if it is absolute, leaves the walked tree or lies under one
    of the walk's excluded directories: the root's `target/`, `lints/target/` and `.git/`. A
-   member glob is not expanded; that is point 8. A symbolic link anywhere in the walked tree is
-   refused. The maintainer's decision is to "ban symlinks in the tree"; the ban covers the
-   walked tree because the walk excludes the root's `target/`, `lints/target/` and `.git/`,
-   and point 6 already refuses any Cargo `path` into them. No label lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`,
-   `.cargo/config.toml` and `.cargo/config` below the repository root, in any directory, `docs`
-   included, except under those three excluded directories.
+   member glob is not expanded; that is point 8. The maintainer's decision is to "ban symlinks
+   in the tree": a symbolic link anywhere in the walked tree is refused, and so is one at any
+   of the three excluded names, because the walk checks each entry for a link before it skips
+   an excluded name. So a link named `target` at the root is refused, not skipped. No label
+   lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and
+   `.cargo/config` below the repository root, in any directory, `docs` included, except under
+   those three excluded directories.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
@@ -107,17 +108,19 @@ review.
    `local-registry`) or a `paths` override, are not checked. They are covered by the
    maintainer's review of every change to a `Cargo.toml` or under the root's `.cargo/`, which
    `.github/CODEOWNERS` already requires, by his decision on #248. A build script (`build.rs`)
-   that writes Rust source at build time is not checked either; no CODEOWNERS line covers it,
-   so ordinary review is its only guard. For these routes, the guard is review, not the check,
-   and it guards against honest mistakes, not against an agent that sets out to evade it.
+   that writes Rust source at build time, or that emits `cargo:rustc-cfg=...` and so flips a
+   gate the base already has, is not checked either. Under `crates/`, outside
+   `crates/reference/`, no CODEOWNERS line covers it, so ordinary review is its only guard.
+   For these routes, the guard is review, not the check, and it guards against honest
+   mistakes, not against an agent that sets out to evade it.
 
-Points 1 and 2's predicate rule, point 6's ban on symbolic links, and points 7 and 8 are the
-maintainer's decisions on #248, in his comments on that PR. The token rule in `crates/`, points
-3 to 5, the rest of point 6 and the walk are this ADR's own, written to make those decisions
-hold. The forms that point 4 matches are listed in the
-`test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them
-down with fixtures. A form is added there without a new ADR; narrowing points 1, 2 or 4, or the
-forms the plan lists, needs a policy ADR, whatever file lists them.
+Points 1 and 2's predicate rule, point 6's ban on symbolic links, and point 7 and point 8's
+Cargo routes are the maintainer's decisions on #248, in his comments on that PR. The token rule
+in `crates/`, points 3 to 5, the rest of point 6, the walk and point 8's build-script sentence
+are this ADR's own, written to make those decisions hold. The forms that point 4 matches are
+listed in the `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that
+task pins them down with fixtures. A form is added there without a new ADR; narrowing points
+1, 2 or 4, or the forms the plan lists, needs a policy ADR, whatever file lists them.
 
 This ADR does not decide whether removing or changing `should_panic`'s `expected = "..."`
 counts; that is #249.
@@ -141,6 +144,7 @@ counts; that is #249.
 - Point 7: no mechanism, by the maintainer's decision; review only.
 - Point 8: the code owner's review of every change to a `Cargo.toml` or the root's `.cargo/`
   (`.github/CODEOWNERS`).
+- Point 8's build scripts: no mechanism, by this ADR's own choice; ordinary review only.
 
 One known gap, closed by a planned task: until `test-integrity` merges, nothing enforces these
 points; it comes before `miri`, the first task that adds a Miri skip.

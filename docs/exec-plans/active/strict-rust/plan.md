@@ -525,13 +525,16 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   with `..` normalized, and reported if it is absolute, leaves the walked tree or lies under
   one of the walk's excluded directories (the root's `target/`, `lints/target/` and `.git/`).
   A member glob is not expanded; that is the known limit below. No label lifts these.
-- **Symbolic links** are reported anywhere in the walked tree, with no label, so that no path
-  the check resolves passes through one.
+- **Symbolic links** are reported anywhere in the walked tree, and at the three excluded names
+  too: the walk checks each entry for a link before it skips an excluded name, so a link named
+  `target` at the root is reported, not skipped. No label lifts these, so no path the check
+  resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
   replacement, a `paths` override) are not checked; the code owner's review of every
   `Cargo.toml` and `.cargo/` change covers them. A build script (`build.rs`) that writes Rust
-  source at build time is not checked either, and only ordinary review guards it
-  (ADR-20261202-1021, point 8).
+  source at build time, or emits `cargo:rustc-cfg=...`, is not checked either; under
+  `crates/`, outside `crates/reference/`, only ordinary review guards it (ADR-20261202-1021,
+  point 8).
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.
@@ -586,9 +589,9 @@ label and passes with a code owner's, and each passing case passes without it:
   `[dev-dependencies] helper = { path = "target/helper" }`, the same in the long
   `[dev-dependencies.helper]` form and in `[workspace.dependencies]`, a `[patch]` entry and a
   `[workspace] members` entry under `target/`, a dependency `path` of `../../../outside`, an
-  absolute dependency `path`, and a symbolic link in the tree; passes for the allowed attribute
-  on a test, for a file under the root's `target/` that no Cargo `path` reaches, and for a
-  dependency `path` inside the walked tree.
+  absolute dependency `path`, a symbolic link in the tree and one named `target` at the root;
+  passes for the allowed attribute on a test, for a file under the root's `target/` that no
+  Cargo `path` reaches, and for a dependency `path` inside the walked tree.
 
 #### Way-out messages
 
