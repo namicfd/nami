@@ -284,9 +284,8 @@ fn scope_command(
         std::fs::write(&path, text)
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
-    let output = found.output();
-    assert!(output.starts_with("scope="), "the first output line is the scope");
-    Ok(output)
+    assert!(out.join(SCOPE_FILE).is_file(), "`context` finds the scope it needs");
+    Ok(found.output())
 }
 
 /// Writes the review job's inputs into `out`, for the tree at `tree` (see the module's docs).

@@ -64,13 +64,14 @@ pub fn review_from_json(value: &Value) -> Result<EarlierReview, String> {
 
 /// True when `review` is a verdict of the app `reviewer` on the commit it was posted on.
 fn is_verdict(review: &EarlierReview, reviewer: &str) -> bool {
+    assert!(reviewer.ends_with("[bot]"), "the reviewer is an app's login");
     if !review.author_is_app || review.author != reviewer || !super::is_sha(&review.commit) {
         return false;
     }
     let judged = [APPROVED, NOT_APPROVED]
         .iter()
         .any(|start| review.body.starts_with(&format!("{start} `{}`:", review.commit)));
-    assert!(!reviewer.is_empty(), "the reviewer has a login");
+    assert!(!judged || review.body.contains(&review.commit), "a verdict names its commit");
     judged
 }
 
@@ -83,7 +84,7 @@ pub fn reviewed_heads(reviews: &[EarlierReview], reviewer: &str) -> Vec<String> 
         .filter(|review| is_verdict(review, reviewer))
         .map(|review| review.commit.clone())
         .collect();
-    assert!(heads.len() <= reviews.len(), "only reviews that GitHub listed");
+    assert!(heads.iter().all(|head| super::is_sha(head)), "every head is safe for git");
     heads
 }
 
@@ -127,8 +128,8 @@ impl Scope {
                 let merged = if *main_merged {
                     " `main` was merged into the branch since then. `main`'s own changes are \
                      left out: the delta is the diff from that head merged with the current \
-                     merge base to this head, so what the author changed while merging, \
-                     conflict resolutions included, is in it."
+                     merge base to this head, so what the author changed beyond git's own merge, \
+                     an edit inside the merge commit included, is in it."
                 } else {
                     ""
                 };
@@ -185,7 +186,11 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
                  so `main`'s changes cannot be told from the author's"
             )));
         }
-        tree.lines().next().unwrap_or_default().trim().to_owned()
+        let tree = tree.lines().next().unwrap_or_default().trim().to_owned();
+        if !super::is_sha(&tree) {
+            return Err(format!("git merge-tree printed no tree for {base} and {since}"));
+        }
+        tree
     } else {
         since.to_owned()
     };
@@ -198,8 +203,8 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
 
 /// True when `older` is an ancestor of `newer`, or is it.
 fn ancestor(root: &Path, older: &str, newer: &str) -> Result<bool, String> {
+    assert!(super::is_sha(older) && super::is_sha(newer), "two full SHAs, never options");
     let (is, _) = run(root, &["merge-base", "--is-ancestor", older, newer])?;
-    assert!(!older.is_empty() && !newer.is_empty(), "two commits");
     Ok(is)
 }
 

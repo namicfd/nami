@@ -189,7 +189,7 @@ jobs:
           base=$(git merge-base origin/main "${HEAD_SHA}")
           git diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/review/context/diff.patch"
       # The full review or the delta (ADR-20261202-0631). The head's history is fetched above,
-      # so the last reviewed head is in this clone exactly when it is an ancestor of this one.
+      # so every ancestor of the head is in this clone; `scope` checks the ancestry itself.
       - name: cargo xtask review scope
         id: scope
         env:

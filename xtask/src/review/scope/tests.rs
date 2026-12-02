@@ -82,8 +82,8 @@ fn a_push_on_a_reviewed_head_is_a_delta() {
 }
 
 // Goal: after a merge of `main`, the delta leaves `main`'s changes out and keeps the author's
-// own, a conflict's resolution included when it differs from git's; a merge that conflicts
-// with the reviewed head is a full review.
+// own, an edit made inside the merge commit included; a merge that conflicts with the reviewed
+// head is a full review.
 #[test]
 fn a_merge_of_main_leaves_main_s_changes_out() {
     let scratch = Scratch::new("review-scope-merge");
@@ -96,6 +96,9 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
     let moved = commit(&scratch, &[("c.txt", "c\nfrom main\n")], "main moves");
     let _ = git(root, &["checkout", "--quiet", "pr"]);
     let _ = merge(&scratch, "main", &[]);
+    // The merge commit itself also edits the file that `main` changed: the author's edit.
+    scratch.write("c.txt", "c\nfrom main\nin the merge\n");
+    let _ = git(root, &["commit", "--quiet", "--no-gpg-sign", "--all", "--amend", "--no-edit"]);
     let head = commit(&scratch, &[("b.txt", "new\n")], "after the merge");
 
     let found = scope(root, Some(&reviewed), &head, &moved);
@@ -103,7 +106,8 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
         panic!("a clean merge of main is a delta: {found:?}");
     };
     assert!(main_merged, "the merge is seen");
-    assert!(patch.contains("+new") && !patch.contains("from main"), "{patch}");
+    assert!(patch.contains("+new") && !patch.contains("+from main"), "{patch}");
+    assert!(patch.contains("+in the merge"), "an edit inside the merge is reviewed: {patch}");
     assert!(!patch.contains("+reviewed"), "{patch}");
 
     let _ = git(root, &["checkout", "--quiet", "main"]);
