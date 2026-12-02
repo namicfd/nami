@@ -885,8 +885,9 @@ pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Opti
 enum Failure {
     /// Block the stop and send the output to the agent.
     Block {
-        /// Which failure in a row this is, counting from 1, or [`STOP_BLOCKS_MAX`] when the
-        /// payload has no session id to count by, so that this block is the last.
+        /// Which failure in a row this is, counting from 1, or [`STOP_BLOCKS_MAX`] when no count
+        /// is kept for this stop (no session id, or a counter that cannot be written), so that
+        /// this block is the last.
         attempt: u32,
     },
     /// Let the agent stop, and tell the human that the work is not done.

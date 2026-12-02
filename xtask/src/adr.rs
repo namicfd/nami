@@ -142,8 +142,9 @@ fn now() -> Result<Stamp, String> {
 
 /// Writes a new ADR named `slug` in the directory of `kind` in the tree at `root`.
 ///
-/// Its ID is `now`, or the first later minute that no ADR of either kind has. Nothing else is
-/// written. Returns the new file, relative to `root`.
+/// Its ID is `now`, or the first later minute that no ADR of either kind has. Apart from that
+/// directory, if it is missing, nothing else is written. Returns the new file, relative to
+/// `root`.
 ///
 /// # Errors
 ///

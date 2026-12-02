@@ -62,12 +62,11 @@ const SHADOWING_LINTS: [&str; 3] = ["shadow_unrelated", "shadow_same", "shadow_r
 /// `lints-shadowing-visibility`).
 const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
 
-/// The lints that make code import a name instead of writing its path inline (ADR-0033, point 2;
-/// strict-rust task `lints-paths-docs`).
+/// The lints that make code import a name instead of writing its path inline (ADR-0033, point 2).
 const PATH_LINTS: [&str; 1] = ["absolute_paths"];
 
 /// The lints that make every item, private ones too, carry a doc comment, and keep a public
-/// item's first doc paragraph short (ADR-0033, point 2; strict-rust task `lints-paths-docs`).
+/// item's first doc paragraph short (ADR-0033, point 2).
 const DOC_LINTS: [&str; 2] = ["missing_docs_in_private_items", "too_long_first_doc_paragraph"];
 
 /// One diagnostic from clippy's JSON output.

@@ -138,11 +138,11 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
         detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
-                 `- Status: Proposed`, `- Status: Accepted`, `- Status: Deprecated` or \
-                 `- Status: Superseded by ADR-`; a status line in any other form (indented, \
-                 nested, the bullet `*` or `+`, emphasis, another case or spacing) or with \
-                 another status is malformed. Which status the tree allows is the workspace \
-                 rule `adr-in-force`.",
+                 `- Status: Superseded by ADR-`; any other status (`Proposed`, `Accepted`, \
+                 `Deprecated`), and a status line in any other form (indented, nested, the \
+                 bullet `*` or `+`, emphasis, another case or spacing), is malformed. The \
+                 workspace rule `adr-in-force` also checks that the line is single, in the \
+                 header, and names an ADR.",
         reference: "ADR-0000",
     },
     Rule {
