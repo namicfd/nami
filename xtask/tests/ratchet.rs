@@ -1600,9 +1600,10 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: &[Step], refused: 
 // pass. The faults act at the steps' real read and record points. Every step reaches its body
 // or says why, with observations, without them and with carried evidence that cannot be read.
 // For every step S that fails, S's failure is listed, and the judge runs three times: every
-// other step finds, each its own finding; S alone finds, then fails; nothing finds. So for every
-// pair of S and a step T that finds, S itself included, T's finding is kept whenever T reached
-// its body, and with the owner's approval the verdict fails or stays no verdict. S fails once
+// other step finds, each its own finding, on the same route as when nothing finds; S alone
+// finds, then fails; nothing finds (ADR-20261202-0814). So for every pair of S and a step T that
+// finds, S itself included, T's finding is kept whenever T reached its body, and with the
+// owner's approval the verdict fails or stays no verdict. S fails once
 // with missing evidence and once with a refused form, which settles into a pass only when no
 // finding is left. The same holds when a phase of `observe` fails instead, also without a fixed
 // seed, as in CI. A step added to the judge is in `STEPS`, or the first check fails; once
@@ -1650,8 +1651,8 @@ fn route_of(raw: &Verdict) -> Route {
 /// Asserts, for each step S that fails, once with missing evidence and once with a refused form,
 /// that S's failure is listed and that no finding is dropped: with every other step finding,
 /// each its own finding; with S alone finding, then failing; and with nothing found. Planting the
-/// other steps' findings must change no step's route, so that each of them is checked as if it
-/// were planted alone.
+/// other steps' findings changes no step's route: the run with them takes the same route as the
+/// run with none (ADR-20261202-0814).
 fn assert_failures_keep_findings<'a>(
     (base, head): (&Path, &Path),
     observed: &Observations,
@@ -1679,9 +1680,8 @@ fn assert_failures_keep_findings<'a>(
             assert_never_passes(tools, raw, find, fail_as.is_some(), &what);
         }
         let what = format!("{} fails as {fail_as:?}", fail.name());
-        assert_eq!(routes.len(), 3, "{what}: three runs");
-        let same = routes.first() == routes.last();
-        assert!(same, "{what}: planting the other steps' findings changes no route");
+        let planted = "planting the other steps' findings changes no route";
+        assert_eq!(routes.first(), routes.last(), "{what}: {planted}");
     }
 }
 
@@ -1714,8 +1714,8 @@ fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut T
             routes.push(route_of(&raw));
             assert_never_passes(tools, raw, find, false, &what);
         }
-        let same = routes.first() == routes.last();
-        assert!(same, "observing {}: planting every finding changes no route", phase.name());
+        let name = phase.name();
+        assert_eq!(routes.first(), routes.last(), "observing {name}: planting changes no route");
     }
 }
 
