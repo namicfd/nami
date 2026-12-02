@@ -136,9 +136,9 @@ jobs:
           cargo mutants --list --colors never --shard "$SHARD" --sharding slice
           > shard.list
       # Each mutant has a fixed 120 seconds, and the unmutated baseline has no limit of its own.
-      # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in every dev build,
-      # which about halves the suite's time and keeps every test; the workspace's crates keep
-      # the debug build.
+      # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test
+      # builds, which about halves the suite's time and keeps every test; the workspace's crates
+      # keep the debug build.
       # The step's limit is below the job's, so that the next steps still report and upload.
       - name: cargo mutants
         id: mutants
