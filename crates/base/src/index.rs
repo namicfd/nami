@@ -80,6 +80,27 @@ impl CellCount {
     pub fn indices(self) -> impl Iterator<Item = CellIndex> {
         (0..self.0).map(CellIndex)
     }
+
+    /// Splits the cells into `parts` equal parts and returns the size of one, asserting that
+    /// `parts` divides the count with no cell left over.
+    #[must_use]
+    pub const fn div_exact(self, parts: u32) -> Self {
+        assert!(parts > 0, "cells are split into at least one part");
+        assert!(self.0.is_multiple_of(parts), "the parts must split the cells with none left over");
+        let part = self.0.div_euclid(parts);
+        assert!(part * parts == self.0, "the parts add up to the cells");
+        Self(part)
+    }
+
+    /// Splits the cells into `parts` parts and returns the size of the largest: the count
+    /// divided by `parts`, rounded up.
+    #[must_use]
+    pub const fn div_ceil(self, parts: u32) -> Self {
+        assert!(parts > 0, "cells are split into at least one part");
+        let part = self.0.div_ceil(parts);
+        assert!(part <= self.0, "a part holds at most every cell");
+        Self(part)
+    }
 }
 
 /// Read-only view of per-cell values, indexed by [`CellIndex`].
@@ -199,6 +220,41 @@ mod tests {
         unreachable!("from_usize must panic, not return {index:?}");
     }
 
+    // Goal: `div_exact` and `div_ceil` give the size of a part, exact or rounded up. Method: one
+    // count that splits evenly, one that does not, and the empty count.
+    #[test]
+    fn division_states_its_rounding() {
+        assert_eq!(CellCount::new(12).div_exact(4), CellCount::new(3));
+        assert_eq!(CellCount::new(0).div_exact(5), CellCount::new(0));
+        assert_eq!(CellCount::new(12).div_ceil(4), CellCount::new(3));
+        assert_eq!(CellCount::new(13).div_ceil(4), CellCount::new(4));
+        assert_eq!(CellCount::new(0).div_ceil(5), CellCount::new(0));
+    }
+
+    // Goal: `div_exact` refuses a split that leaves cells over, instead of dropping them.
+    #[test]
+    #[should_panic(expected = "the parts must split the cells with none left over")]
+    fn div_exact_rejects_a_remainder() {
+        let part = CellCount::new(13).div_exact(4);
+        unreachable!("div_exact must panic, not return {part:?}");
+    }
+
+    // Goal: both divisions refuse zero parts with their own message.
+    #[test]
+    #[should_panic(expected = "cells are split into at least one part")]
+    fn div_exact_rejects_zero_parts() {
+        let part = CellCount::new(4).div_exact(0);
+        unreachable!("div_exact must panic, not return {part:?}");
+    }
+
+    // Goal: as `div_exact_rejects_zero_parts`, for `div_ceil`.
+    #[test]
+    #[should_panic(expected = "cells are split into at least one part")]
+    fn div_ceil_rejects_zero_parts() {
+        let part = CellCount::new(4).div_ceil(0);
+        unreachable!("div_ceil must panic, not return {part:?}");
+    }
+
     // Goal: typed gathers read and write the addressed cell.
     #[test]
     fn typed_gather_reads_and_writes() {
@@ -217,6 +273,6 @@ mod tests {
     fn typed_gather_rejects_out_of_range() {
         let values = [1.0_f64, 2.0_f64];
         let view = CellSlice::new(&values);
-        let _ = view[CellIndex::new(2)];
+        let _: f64 = view[CellIndex::new(2)];
     }
 }
