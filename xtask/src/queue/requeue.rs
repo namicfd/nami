@@ -1,0 +1,124 @@
+//! A pull request that the merge queue dropped for a transient infrastructure failure goes back
+//! in once, at the same head (ADR-0009's "infrastructure failures ... are retried,
+//! automatically and once"; ADR-20261202-0658).
+//!
+//! The failure is transient only when every failed job's log has a line with one of the
+//! [`MARKERS`]: errors that GitHub's infrastructure prints, never a check's own verdict. The
+//! re-queue is pinned to the head that the merge group tested: git's merge of the group's base
+//! with the PR's current head must give the tested tree exactly ([`merges_to`]), and the
+//! enqueue names that head, so a push in between refuses it. Each head is re-queued at most
+//! once: the CI app's comment on the PR records it ([`comment`], [`earlier`]). Anything that
+//! cannot be shown leaves the failure to the issue that `queue failed` files, as before.
+
+use std::path::Path;
+
+use super::forge::PullComment;
+use crate::issue::trust::CI_LOGIN;
+
+/// The transient failures, each as the parts that one log line must all contain. A log is
+/// text that the PR's run printed, so a PR could print a marker itself: that buys it one more
+/// run of the queue at the same head, and no more.
+pub const MARKERS: [&[&str]; 1] = [
+    // GitHub's artifact storage refusing a download: `gh run download` prints `HTTP 503: 503
+    // Egress is over the account limit.` (#178's queue run 46689645077, 2026-12-01).
+    &["HTTP 503", "Egress is over the account limit"],
+];
+
+/// The start of the CI app's re-queue comment, which records the head and the merge group.
+pub const COMMENT_MARKER: &str = "<!-- nami-requeue";
+
+/// True when a line of `log` shows one of the [`MARKERS`].
+#[must_use]
+pub fn is_transient(log: &str) -> bool {
+    let found = log
+        .lines()
+        .any(|line| MARKERS.iter().any(|parts| parts.iter().all(|part| line.contains(part))));
+    assert!(MARKERS.iter().all(|parts| !parts.is_empty()), "a marker has parts");
+    found
+}
+
+/// The CI app's comment on PR `pull` when it re-queues `head`, after run `run` of the merge
+/// group whose tested commit is `group` failed. Only numbers and fixed words: nothing that the
+/// PR wrote.
+#[must_use]
+pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
+    assert!(is_sha(head) && is_sha(group), "full SHAs only");
+    let text = format!(
+        "{COMMENT_MARKER} head={head} group={group} -->\nThe merge queue dropped #{pull} \
+         because run {run} failed on a transient infrastructure error (GitHub's artifact \
+         egress limit), not on a check's verdict. `nami-ci[bot]` puts it back in the queue \
+         once, at the same head `{head}` (ADR-0009, ADR-20261202-0658). If the queue drops \
+         this head again, the failure is filed as an issue, as any other.\n"
+    );
+    assert!(text.starts_with(COMMENT_MARKER), "the marker comes first");
+    text
+}
+
+/// The tested commit of the merge group after which the CI app re-queued `head` before, if it
+/// did: read from its own comments among `comments` only.
+#[must_use]
+pub fn earlier(comments: &[PullComment], head: &str) -> Option<String> {
+    assert!(is_sha(head), "a full SHA");
+    let prefix = format!("{COMMENT_MARKER} head={head} group=");
+    let group = comments
+        .iter()
+        .filter(|comment| comment.author == CI_LOGIN)
+        .filter_map(|comment| comment.body.strip_prefix(&prefix))
+        .find_map(|rest| rest.get(..40).filter(|group| is_sha(group)).map(str::to_owned));
+    assert!(group.as_deref().is_none_or(is_sha), "a recorded group is a full SHA");
+    group
+}
+
+/// True when `text` is a full commit SHA: 40 lowercase hexadecimal digits, never an option.
+#[must_use]
+pub fn is_sha(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// True when git, in the checkout at `root`, merges `base` with `head` into exactly the tree of
+/// `tested`: the merge group tested `head`. It fetches the three commits from `origin` first.
+///
+/// # Errors
+///
+/// When a commit is not a full SHA, or git fails otherwise than with a merge that conflicts.
+pub fn merges_to(root: &Path, base: &str, head: &str, tested: &str) -> Result<bool, String> {
+    if ![base, head, tested].iter().all(|commit| is_sha(commit)) {
+        return Err(format!("not three full SHAs: {base} {head} {tested}"));
+    }
+    let _ = git(root, &["fetch", "--quiet", "--no-tags", "origin", base, head, tested])?;
+    let (clean, printed) = git(root, &["merge-tree", "--write-tree", base, head])?;
+    if !clean {
+        return Ok(false);
+    }
+    let merged = printed.lines().next().unwrap_or_default().trim().to_owned();
+    let (_, tree) = git(root, &["rev-parse", "--verify", &format!("{tested}^{{tree}}")])?;
+    let same = !merged.is_empty() && merged == tree.trim();
+    assert!(!same || is_sha(&merged), "a tree ID is a full SHA");
+    Ok(same)
+}
+
+/// Runs `git <arguments>` in `root`: `(true, stdout)` on exit 0, `(false, stdout)` on exit 1
+/// (a merge that conflicts).
+///
+/// # Errors
+///
+/// When git cannot start, exits otherwise, or prints what is not UTF-8.
+fn git(root: &Path, arguments: &[&str]) -> Result<(bool, String), String> {
+    let output = crate::task::claims::git_command(root, arguments, &[])
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|_| format!("git {} printed invalid UTF-8", arguments.join(" ")))?;
+    match output.status.code() {
+        Some(0) => Ok((true, stdout)),
+        Some(1) => Ok((false, stdout)),
+        _ => Err(format!(
+            "git {} failed: {}",
+            arguments.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests;
