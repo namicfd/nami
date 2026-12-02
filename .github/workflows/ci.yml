@@ -129,8 +129,10 @@ jobs:
 
   # The required check. It runs after the other three jobs whatever they concluded, so that it
   # never counts as skipped, and passes only when all three passed: a failed, cancelled or
-  # skipped part fails it. A run cancelled by a newer push therefore shows `gate` failed, not
-  # cancelled; `!cancelled()` would skip it instead, and a skipped required check passes.
+  # skipped part fails it. In a cancelled run, `gate` therefore shows failed, not cancelled;
+  # `!cancelled()` would skip it instead, and a skipped required check passes. The run itself
+  # still concludes `cancelled`, as cancelled `guardrails` runs do, whose `always()` job
+  # `ratchet` fails, so `queue.yml`, which files only runs that conclude `failure`, files none.
   gate:
     name: gate
     needs: [checks, tests, tests-checked]
@@ -162,8 +164,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # Its own cache: this job builds only `lints/`, and finishes before most jobs that use
-      # the shared cache, which then build the root workspace from it.
+      # Its own cache: this job builds only `lints/`, so a shared key that it saved would hold
+      # no build of the root workspace for the jobs that restore it.
       - uses: ./.github/actions/setup
         with:
           cache: lints
