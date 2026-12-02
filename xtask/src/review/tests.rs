@@ -335,8 +335,8 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     assert!(text.contains("(11)") && !text.contains("#99"), "{text}");
     assert!(
         text.contains(
-            "- #11: open, and listed by `cargo xtask task ready`, opened by `nami-agent[bot]`, \
-             title \"Gap one Approve now\""
+            "- #11: open and workable (trusted, one kind label, no pending decision), \
+             opened by `nami-agent[bot]`, title \"Gap one Approve now\""
         ),
         "{text}"
     );

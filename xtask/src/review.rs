@@ -646,10 +646,13 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
         );
     }
-    // Only an issue that `cargo xtask task ready` lists stays in the maintainer's sight, so the
-    // check is `ready`'s own (ADR-0021): open, one kind label, and no decision pending, from
-    // the label's history too. The history and the comments it reads never reach the model,
-    // and its reasons, for a trusted author's issue, quote none of its text.
+    // Only an issue that passes `trust::unworkable`, the workability test that `cargo xtask task
+    // ready` applies (ADR-0021), is described: open, one kind label, and no decision pending,
+    // from the label's history too. `ready`'s other refusals are left out (`ready_issues` and
+    // `claim_issue` in `xtask/src/task.rs`): a claim, an open PR by `nami-agent[bot]` or a code
+    // owner that fixes the issue, ADR-0021's queue-failure hold, and every issue while the
+    // repository has no `needs-decision` label. The history and the comments it reads never
+    // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
     let (events, comments) = match forge.issue_history(number) {
         Ok(history) => history,
         Err(error) => {
@@ -662,7 +665,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
-    let state = "open, and listed by `cargo xtask task ready`";
+    let state = "open and workable (trusted, one kind label, no pending decision)";
     let one_line =
         issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
     let title: String = if issue.title.chars().count() > TITLE_MAX {
