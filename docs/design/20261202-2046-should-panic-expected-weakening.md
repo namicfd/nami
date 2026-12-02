@@ -1,4 +1,4 @@
-# ADR-20261202-2045: Weakening a `should_panic`'s `expected` counts as weakening a test
+# ADR-20261202-2046: Weakening a `should_panic`'s `expected` counts as weakening a test
 
 - Date: 2026-12-02
 - Deciders: maintainer

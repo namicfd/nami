@@ -508,7 +508,7 @@ base and of the head with `syn` and fails if the head:
   changes the predicate of one (ADR-20261202-1021, point 3);
 - gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
 - removes the `expected` string of a `should_panic` that a test keeps, or changes it to one that
-  does not contain the old string (ADR-20261202-2045);
+  does not contain the old string (ADR-20261202-2046);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -593,7 +593,7 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
   the string of `ignore = "..."`, under these rules; a `should_panic` removed from a test whose
   body then names `catch_unwind` or an identifier beginning with `spawn` is a finding under
-  ADR-20261202-2045, point 5.
+  ADR-20261202-2046, point 5.
 
 Five acceptance tests pin this list. In the first four, each failing case fails without the
 label and passes with a code owner's, and each passing case passes without it:
@@ -637,7 +637,7 @@ label and passes with a code owner's, and each passing case passes without it:
 
 ##### A weakened `should_panic`
 
-ADR-20261202-2045 decides this. For a test in the base and the head, each `should_panic` it
+ADR-20261202-2046 decides this. For a test in the base and the head, each `should_panic` it
 keeps under the same predicate (the bare attribute, or a `cfg_attr` with the same predicate) is
 compared by the value of its `expected` string, read through escapes and raw strings, with
 `#[should_panic = "..."]` the same as `#[should_panic(expected = "...")]`. The head's string
@@ -647,7 +647,7 @@ unchanged, and so does a `should_panic` it cannot pair with exactly one of the b
 a `should_panic` from a test that the base and the head both have counts as weakened when the
 test's body in the head names the identifier `catch_unwind` or any identifier beginning with
 `spawn`, raw or not, at any path and inside a macro invocation, read as tokens
-(ADR-20261202-2045, point 5). A non-literal `expected` whose tokens are unchanged but whose
+(ADR-20261202-2046, point 5). A non-literal `expected` whose tokens are unchanged but whose
 expansion changes elsewhere, and a body that catches the panic without naming these, for
 example through a helper or a macro defined outside the test, are known limits (point 6). The
 task may add cases; dropping one or making one count less needs a policy ADR.
