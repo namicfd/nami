@@ -8,6 +8,10 @@
 const DEPTH_MAX: usize = 64;
 
 /// A parsed JSON value.
+///
+/// Nesting depth capped by `DEPTH_MAX`: outside its tests, only the parser builds arrays and
+/// objects, and it checks the cap before it opens one, so dropping a value recurses at most that
+/// deep.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     /// `null`.
