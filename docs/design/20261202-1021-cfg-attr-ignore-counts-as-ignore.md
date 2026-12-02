@@ -92,23 +92,24 @@ review.
    with `..` normalized, and refused if it is absolute, leaves the walked tree or lies under one
    of the walk's excluded directories: the root's `target/`, `lints/target/` and `.git/`. A
    member glob is not expanded; that is point 8. A symbolic link anywhere in the walked tree is
-   refused. Build output (`target/`, `lints/target/`) and `.git/` are not source and hold links
-   that tools make, so the ban applies to the source tree the maintainer's decision means. No
-   label lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`,
+   refused. The maintainer's decision is to "ban symlinks in the tree"; the ban covers the
+   walked tree because the walk excludes the root's `target/`, `lints/target/` and `.git/`,
+   and point 6 already refuses any Cargo `path` into them. No label lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`,
    `.cargo/config.toml` and `.cargo/config` below the repository root, in any directory, `docs`
    included, except under those three excluded directories.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
    the label on it. It is left to review, by the maintainer's decision on #248.
-8. **Other routes through Cargo manifests and Cargo config are a known limit.** Point 6 covers
-   the paths it names. Other ways for Cargo to compile a file the check does not read, such as
-   a workspace member glob, source replacement (`[source.*] directory`, `local-registry`) or a
-   `paths` override, are not checked. They are covered by the maintainer's review of every
-   change to a `Cargo.toml` or under the root's `.cargo/`, which `.github/CODEOWNERS` already
-   requires, by his decision on #248. For these Cargo routes, the guard is that review, not
-   the check, and it guards against honest mistakes, not against an agent that sets out to
-   evade it.
+8. **Other routes through Cargo manifests, Cargo config and build scripts are a known
+   limit.** Point 6 covers the paths it names. Other ways for Cargo to compile a file the check
+   does not read, such as a workspace member glob, source replacement (`[source.*] directory`,
+   `local-registry`) or a `paths` override, are not checked. They are covered by the
+   maintainer's review of every change to a `Cargo.toml` or under the root's `.cargo/`, which
+   `.github/CODEOWNERS` already requires, by his decision on #248. A build script (`build.rs`)
+   that writes Rust source at build time is not checked either; no CODEOWNERS line covers it,
+   so ordinary review is its only guard. For these routes, the guard is review, not the check,
+   and it guards against honest mistakes, not against an agent that sets out to evade it.
 
 Points 1 and 2's predicate rule, point 6's ban on symbolic links, and points 7 and 8 are the
 maintainer's decisions on #248, in his comments on that PR. The token rule in `crates/`, points
@@ -155,8 +156,7 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   under Miri, or it is skipped with the attribute and the label.
 - **No `cfg`-based Miri helper can exist in a file the check reads** (see point 7 for runtime
   detection), in the tests or outside them. A test reaches a `cfg`-based Miri skip through a
-  call only if the helper sits in a file the check does not read, through one of point 8's
-  routes.
+  call only if the helper sits in a file the check does not read (see point 8).
 - **`include!` and `#[path]` are gone from Rust source.** No file uses either today, outside
   string literals and comments, which the check does not read as tokens.
 - **Cargo targets are `.rs` files, and no Cargo `path` that point 6 names leaves the walked
@@ -166,7 +166,7 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   attribute's reason string, the one exempt place.
 - **What stays outside these rules,** seen only by review:
   - runtime detection of Miri without the token, point 7;
-  - routes through Cargo manifests and Cargo config beyond point 6, point 8;
+  - routes through Cargo manifests, Cargo config and build scripts beyond point 6, point 8;
   - a skip on a runtime condition that does not name Miri, such as an early return when a
     computation takes too long. It is not specific to Miri;
   - a helper that skips under a predicate not naming `miri`, such as `cfg!(debug_assertions)`.

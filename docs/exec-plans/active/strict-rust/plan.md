@@ -529,7 +529,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   the check resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
   replacement, a `paths` override) are not checked; the code owner's review of every
-  `Cargo.toml` and `.cargo/` change covers them (ADR-20261202-1021, point 8).
+  `Cargo.toml` and `.cargo/` change covers them. A build script (`build.rs`) that writes Rust
+  source at build time is not checked either, and only ordinary review guards it
+  (ADR-20261202-1021, point 8).
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.
