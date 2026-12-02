@@ -1,9 +1,9 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
 # three parallel jobs: the static checks, the tests, and the release-checked tests. The job
-# `gate`, the required check, passes only when all three passed. `gate (checks)` fails when
-# the recipe lines of `just check` or `just check-full` change, until the jobs here run the
-# new list and the list in its first step is updated.
+# `gate`, the required check, passes only when all three passed. Each job names its recipes on
+# a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check` runs, fails
+# unless those lines run every recipe of `just check-full`, each once.
 name: ci
 
 on:
@@ -35,20 +35,6 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: gate-checks
-      # The three jobs together run every recipe of `just check-full`, each once.
-      - name: The gate jobs run every recipe of just check-full
-        run: |
-          check="$(just --show check | tail -n 1)"
-          full="$(just --show check-full | tail -n 1)"
-          if [[ "$check" != "check: fmt-check tidy clippy test" \
-            || "$full" != "check-full: check deny dylint test-checked" ]]; then
-            echo "error: the recipes of \`just check\` or \`just check-full\` changed:" >&2
-            echo "  $check" >&2
-            echo "  $full" >&2
-            echo "Run each new recipe in a job of .github/workflows/ci.yml, then update the" >&2
-            echo "lists in this step." >&2
-            exit 1
-          fi
       - name: just fmt-check tidy clippy deny dylint
         run: just fmt-check tidy clippy deny dylint
 
@@ -115,7 +101,7 @@ jobs:
             exit 1
           fi
 
-  tests-checked:
+  release-checked:
     name: gate (release-checked tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -134,7 +120,7 @@ jobs:
   # required `ratchet` job works the same way.
   gate:
     name: gate
-    needs: [checks, tests, tests-checked]
+    needs: [checks, tests, release-checked]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -143,11 +129,11 @@ jobs:
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
-          CHECKED: ${{ needs.tests-checked.result }}
+          RELEASE_CHECKED: ${{ needs.release-checked.result }}
         run: |
           failed=0
           for part in "gate (checks)=${CHECKS}" "gate (tests)=${TESTS}" \
-            "gate (release-checked tests)=${CHECKED}"; do
+            "gate (release-checked tests)=${RELEASE_CHECKED}"; do
             echo "${part%=*}: ${part##*=}"
             if [[ "${part##*=}" != success ]]; then
               echo "error: the job ${part%=*} did not pass; read its log" >&2
