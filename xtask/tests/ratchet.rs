@@ -870,10 +870,10 @@ fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
     assert_eq!(restore.count(), 1, "{}", dropped.summary());
 }
 
-// Goal: a head without UI cases has none of its own to judge: the step reaches its body and
-// fails on nothing, though `observe` recorded no run of them.
+// Goal: a head without UI cases gets no verdict from the head-cases step, as a base without
+// them gets none from the corpus step: once merged, it would stop every later PR below `lints/`.
 #[test]
-fn a_head_without_ui_cases_has_none_to_judge() {
+fn a_head_without_ui_cases_gets_no_verdict() {
     let case = Case::new("head-cases-none");
     fs::remove_dir_all(case.head().join("lints/ui")).expect("the head's cases");
     fs::create_dir_all(case.head().join("lints/ui")).expect("an empty directory");
@@ -882,7 +882,8 @@ fn a_head_without_ui_cases_has_none_to_judge() {
     assert_eq!(observed.runs.iter().filter(|run| run.mode == "head-cases").count(), 0);
     let verdict = judge_all(&case.base(), &case.head(), &observed, &tools);
     assert!(verdict.reached.contains(&Step::LintHeadCases), "{}", verdict.summary());
-    assert!(!verdict.has_failed(Step::LintHeadCases), "{:?}", verdict.failed);
+    let reason = "lint head cases: the head has no UI cases in lints/ui";
+    assert!(verdict.failed.iter().any(|why| why == reason), "{:?}", verdict.failed);
     let lint_corpus = verdict.findings.iter().filter(|finding| finding.check == Check::LintCorpus);
     assert_eq!(lint_corpus.count(), 0, "{}", verdict.summary());
 }

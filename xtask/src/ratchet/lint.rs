@@ -17,11 +17,12 @@
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
-//!   there. Other levels and rustc's own diagnostics are left to the UI test. Otherwise a new or
-//!   changed case that the UI test and this harness compile differently would merge, and the base
-//!   check above would stop every later PR below `lints/` (ADR-20261201-2011, point 4). A mismatch
-//!   is a finding on the PR; on a case the PR left as in the base, its message says that the base
-//!   may be broken, or that the PR's change to the library changed the case's output.
+//!   there. Warnings, notes and diagnostics without a lint code in the run are left to the UI test.
+//!   Otherwise a new or changed case that the UI test and this harness compile differently would
+//!   merge, and the base check above would stop every later PR below `lints/` (ADR-20261201-2011,
+//!   point 4). A mismatch is a finding on the PR; on a case the PR left as in the base, its message
+//!   says that the base may be broken, or that the PR's change to the library changed the case's
+//!   output.
 //!
 //! The head's library and xtask run in one job ([`observe`]), each run of the library under a
 //! random package name of its own. The base's library runs in the judging job, on the base's
@@ -665,7 +666,12 @@ fn head_cases_step(
         verdict.fail(Step::LintHeadCases, format!("observing failed: {reason}"));
     }
     let cases = match cases(head, "head") {
-        Ok(cases) if cases.is_empty() => return,
+        Ok(cases) if cases.is_empty() => {
+            // As the base's corpus step: no case means nothing could be judged, and once merged
+            // the base check would stop every later PR below `lints/`.
+            let reason = format!("the head has no UI cases in {UI_DIRECTORY}");
+            return verdict.fail(Step::LintHeadCases, reason);
+        }
         Ok(cases) => cases,
         Err(reason) => {
             let message = format!("{reason}; the ratchet cannot compile the head's cases");
