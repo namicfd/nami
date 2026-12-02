@@ -814,9 +814,10 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
 }
 
 // Goal: a lint library is built only from the `lints/Cargo.lock` its tree holds (ADR-0001).
-// `cargo dylint` has no `--locked`, so a side whose lock cargo would rewrite is no verdict, says
-// which side and why, and runs no library: the head's runs are not observed, and the base's
-// expectations are not read.
+// `cargo dylint` has no `--locked`, so a side whose lock cargo would rewrite is no verdict and
+// says which side and why. A stale head lock builds no head library: neither its library run nor
+// its `xtask dylint` runs are observed. A stale base lock builds no base library, so the base's
+// expectations are not read. A head without `lints/` is a failure observed, not a panic.
 #[test]
 fn a_stale_lint_lock_is_no_verdict() {
     let case = Case::new("stale-lock");
@@ -827,13 +828,20 @@ fn a_stale_lint_lock_is_no_verdict() {
     assert!(head.contains("because --locked was passed"), "{head}");
     let observed = observe(&case.base(), &case.head(), &tools);
     assert_eq!(observed.failures_of(Step::LintLibrary).count(), 1, "{:?}", observed.failures);
-    let library_runs = observed.runs.iter().filter(|run| run.subject == "lints/ui");
-    assert_eq!(library_runs.count(), 0, "no library is run from a stale lock");
+    assert_eq!(observed.failures_of(Step::LintCases).count(), 1, "{:?}", observed.failures);
+    let lint_modes = ["library", "head-cases", "dylint"];
+    let lint_runs = observed.runs.iter().filter(|run| lint_modes.contains(&run.mode.as_str()));
+    assert_eq!(lint_runs.count(), 0, "no head library is built from a stale lock");
     fs::remove_file(case.head().join("lints/stale-lock")).unwrap();
     let _fresh = observed_cleanly(&case.base(), &case.head(), &tools);
     write(&case.base(), "lints/stale-lock", "");
     let base = check(&case.base(), &case.head(), &tools).expect_err("the base's lock is stale");
     assert!(base.contains("failed in the base's `lints/`"), "{base}");
+    fs::remove_file(case.base().join("lints/stale-lock")).unwrap();
+    fs::remove_dir_all(case.head().join("lints")).unwrap();
+    let gone = observe(&case.base(), &case.head(), &tools);
+    let reasons: Vec<&str> = gone.failures_of(Step::LintLibrary).collect();
+    assert_eq!(reasons, ["the head has no `lints/` directory, so it has no lint library"]);
 }
 
 // Goal: the head's own UI cases go through the ratchet's harness before they merge

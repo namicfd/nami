@@ -358,8 +358,10 @@ pub(crate) fn observe(
         }),
         Err(reason) => observed.fail(Step::LintLibrary, reason),
     }
-    let ready =
-        drawn.and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))));
+    // The head's `xtask dylint` builds the head's library without `--locked` too.
+    let ready = drawn
+        .and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))))
+        .and_then(|parts| check_lock(tools, head, "head").map(|()| parts));
     let (placements, scratch, head_xtask) = match super::observing(tools, Step::LintCases, ready) {
         Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
@@ -900,12 +902,16 @@ fn run_library(
 /// the tree holds. `cargo dylint` has no `--locked`, and the arguments after its `--` go to the
 /// UI-case package, so it would rewrite a stale lock as it builds the library, and the verdict
 /// would rest on a lock the tree does not hold (ADR-0001). `cargo metadata --locked` fails on a
-/// lock that would change, and writes none. It runs in `lints/`, so that the library's own
-/// toolchain reads the lock, as it does when `cargo dylint` builds the library.
+/// lock that would change or is missing, and writes none. It runs in `lints/`, so that the
+/// library's own toolchain reads the lock, as it does when `cargo dylint` builds the library. A
+/// tree without a `lints/` directory fails too.
 fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> {
     assert!(root.is_absolute(), "the {side} tree has an absolute path");
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let library = root.join("lints");
+    if !fs::symlink_metadata(&library).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(format!("the {side} has no `lints/` directory, so it has no lint library"));
+    }
     let mut command = super::command(&tools.cargo, &library);
     let _command = command
         .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
@@ -916,10 +922,10 @@ fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> 
     }
     Err(format!(
         "`cargo metadata --locked` failed in the {side}'s `lints/`, so its library is not built \
-         (ADR-0001). If cargo's error below says the lock needs to be updated, the {side}'s \
-         `lints/Cargo.lock` is stale: run `cargo metadata --format-version 1` in `lints/` and \
-         commit the lock it writes; otherwise it could not fetch a dependency or find the \
-         toolchain: {}",
+         (ADR-0001). If cargo's error below says it cannot update or create the lock file, the \
+         {side}'s `lints/Cargo.lock` is stale or missing: run `cargo metadata --format-version 1` \
+         in `lints/` and commit the lock it writes; otherwise cargo could not fetch a dependency \
+         or find the toolchain: {}",
         super::tail(&String::from_utf8_lossy(&output.stderr), QUOTED_LINES)
     ))
 }
