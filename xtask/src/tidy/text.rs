@@ -551,8 +551,9 @@ mod tests {
         assert_eq!(unlocked_lines("cargo +nightly xtask tidy\n"), none);
     }
 
-    // Goal: a composite action's steps are read as a workflow's are: the `run:` block of a step
-    // below `runs:` is code, and its other keys, such as `shell` and `using`, are not.
+    // Goal: the rule reads an action's layout as it reads a workflow's: the `run:` block of a
+    // step below `runs:` is code, and its other keys, such as `shell` and `using`, are not. That
+    // tidy sends an action to this rule at all is tested with the file kinds, in `tidy.rs`.
     #[test]
     fn composite_action_steps_are_read() {
         let action = |run: &str| {
@@ -562,7 +563,7 @@ mod tests {
             );
             let violations =
                 super::check_cargo_locked(Path::new(".github/actions/setup/action.yml"), &text);
-            assert!(violations.iter().all(|violation| violation.rule == "cargo-locked"));
+            assert!(violations.iter().all(|violation| violation.rule == super::CARGO_LOCKED));
             violations.iter().map(|violation| violation.line).collect::<Vec<u32>>()
         };
         assert_eq!(action("cargo install just@1.59.0"), [8]);
