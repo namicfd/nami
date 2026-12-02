@@ -93,11 +93,13 @@ review.
    of the walk's excluded directories: the root's `target/`, `lints/target/` and `.git/`. A
    member glob is not expanded; that is point 8. The maintainer's decision is to "ban symlinks
    in the tree": a symbolic link anywhere in the walked tree is refused, and so is one at any
-   of the three excluded names, because the walk checks each entry for a link before it skips
-   an excluded name. So a link named `target` at the root is refused, not skipped. No label
-   lifts these. Points 2 and 6 read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and
-   `.cargo/config` below the repository root, in any directory, `docs` included, except under
-   those three excluded directories.
+   of the three excluded names, because the planned walk tests each of the three names for a
+   link before it skips it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a
+   link named `target`, `lints/target` or `.git` is refused, not skipped. That the ban reaches
+   the excluded names is this ADR's reading of his decision, in line with his comment on #248
+   accepting the source-tree reading. No label lifts these. Points 2 and 6 read every `.rs`
+   file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config` below the repository root, in
+   any directory, `docs` included, except under those three excluded directories.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
@@ -116,10 +118,10 @@ review.
 
 Points 1 and 2's predicate rule, point 6's ban on symbolic links, and point 7 and point 8's
 Cargo routes are the maintainer's decisions on #248, in his comments on that PR. The token rule
-in `crates/`, points 3 to 5, the rest of point 6, the walk and point 8's build-script sentence
-are this ADR's own, written to make those decisions hold. The forms that point 4 matches are
-listed in the `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that
-task pins them down with fixtures. A form is added there without a new ADR; narrowing points
+in `crates/`, points 3 to 5, the rest of point 6 (the ban's reach to the excluded names
+included), the walk and point 8's build-script sentence are this ADR's own, written to make
+those decisions hold. The forms that point 4 matches are listed in the `test-integrity` section
+of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them down with fixtures. A form is added there without a new ADR; narrowing points
 1, 2 or 4, or the forms the plan lists, needs a policy ADR, whatever file lists them.
 
 This ADR does not decide whether removing or changing `should_panic`'s `expected = "..."`

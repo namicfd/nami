@@ -526,8 +526,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   one of the walk's excluded directories (the root's `target/`, `lints/target/` and `.git/`).
   A member glob is not expanded; that is the known limit below. No label lifts these.
 - **Symbolic links** are reported anywhere in the walked tree, and at the three excluded names
-  too: the walk checks each entry for a link before it skips an excluded name, so a link named
-  `target` at the root is reported, not skipped. No label lifts these, so no path the check
+  too: the walk tests each of `target`, `lints/target` and `.git` for a link before it skips
+  it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a link at any of those
+  names is reported, not skipped. No label lifts these, so no path the check
   resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
   replacement, a `paths` override) are not checked; the code owner's review of every
@@ -589,7 +590,8 @@ label and passes with a code owner's, and each passing case passes without it:
   `[dev-dependencies] helper = { path = "target/helper" }`, the same in the long
   `[dev-dependencies.helper]` form and in `[workspace.dependencies]`, a `[patch]` entry and a
   `[workspace] members` entry under `target/`, a dependency `path` of `../../../outside`, an
-  absolute dependency `path`, a symbolic link in the tree and one named `target` at the root;
+  absolute dependency `path`, a symbolic link in the tree, and one named `target` at the root,
+  one at `lints/target` and one at `.git`;
   passes for the allowed attribute on a test, for a file under the root's `target/` that no
   Cargo `path` reaches, and for a dependency `path` inside the walked tree.
 
