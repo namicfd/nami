@@ -1393,14 +1393,14 @@ fn findings_survive_a_late_no_verdict() {
 #[test]
 fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     let case = Case::new("manifest");
-    write(&case.head(), "lints/ui/Cargo.toml", "[package]\nname = \"cases\"\n");
+    write(&case.head(), "lints/src/Cargo.toml", "[package]\nname = \"cases\"\n");
     let run = |reviews: &FakeReviews| {
         let tools = case.tools(NOTHING, "any", NOTHING, reviews);
         check(&case.base(), &case.head(), &tools).expect("a verdict")
     };
     let app = run(&APPROVED);
     assert!(app.line().starts_with("ratchet: no verdict (edit)"), "{}", app.summary());
-    let reason = "lints/ui/Cargo.toml is a manifest or build file in the rule paths";
+    let reason = "lints/src/Cargo.toml is a manifest or build file in the rule paths";
     assert!(app.unproven.iter().any(|what| what.contains(reason)), "{:?}", app.unproven);
     let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
     assert!(owner.line().starts_with("ratchet: pass (edit)"), "{}", owner.summary());

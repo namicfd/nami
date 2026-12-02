@@ -127,8 +127,10 @@ pub(crate) struct Located {
 /// # Errors
 ///
 /// Returns what is wrong if `lints`, `lints/ui` or a case is a symbolic link, which the judge
-/// never follows (ADR-0022), or if a case cannot be read, has a name that is not a target name,
-/// or passes a compiler flag that the ratchet cannot reproduce.
+/// never follows (ADR-0022), if `lints/ui` holds anything but files `<name>.rs` and
+/// `<name>.stderr` (a directory, for one, whose cases the UI test compiles too), or if a case
+/// cannot be read, has a name that is not a target name, or passes a compiler flag that the
+/// ratchet cannot reproduce.
 pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let directory = root.join(UI_DIRECTORY);
@@ -138,14 +140,20 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
             return Err(format!("the {side}'s {linked} is a symbolic link"));
         }
     }
-    let mut names: Vec<String> = Vec::new();
+    let mut listed: Vec<(String, bool)> = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the {side}'s {UI_DIRECTORY}: {error}"))?;
-    for listed in entries {
-        let entry = listed.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
-        names.push(entry.file_name().to_string_lossy().into_owned());
+    for read in entries {
+        let unreadable = |error: io::Error| format!("cannot read {UI_DIRECTORY}: {error}");
+        let entry = read.map_err(unreadable)?;
+        let is_directory = entry.file_type().map_err(unreadable)?.is_dir();
+        listed.push((entry.file_name().to_string_lossy().into_owned(), is_directory));
     }
-    names.sort();
+    listed.sort();
+    for (name, is_directory) in &listed {
+        check_ui_entry(side, name, *is_directory)?;
+    }
+    let names: Vec<String> = listed.into_iter().map(|(name, _)| name).collect();
     let mut found = Vec::new();
     for stem in names.iter().filter_map(|name| name.strip_suffix(".rs")) {
         let is_target_name =
@@ -170,6 +178,28 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
         "the cases are sorted by name, each once"
     );
     Ok(found)
+}
+
+/// Refuses an entry of `lints/ui` that the ratchet does not read: anything but a file named
+/// `<name>.rs` or `<name>.stderr`. The UI test (`compiletest_rs` 0.11, below `dylint_testing`)
+/// also compiles the `.rs` files in a subdirectory, and runs no case at all when a file
+/// `compiletest-ignore-dir` is there, so such an entry would escape the ratchet's judgement.
+fn check_ui_entry(side: &str, name: &str, is_directory: bool) -> Result<(), String> {
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    assert!(!name.is_empty() && !name.contains('/'), "an entry's name is one component: {name}");
+    let what = if is_directory {
+        "a directory"
+    } else if matches!(Path::new(name).extension().and_then(|e| e.to_str()), Some("rs" | "stderr"))
+    {
+        return Ok(());
+    } else {
+        "neither a case nor a case's expected output"
+    };
+    Err(format!(
+        "the {side}'s {UI_DIRECTORY}/{name} is {what}, which the ratchet does not read but the \
+         UI test may: keep only cases `<name>.rs` and their `<name>.stderr`, directly in \
+         {UI_DIRECTORY}"
+    ))
 }
 
 /// True if the case asks to be compiled as a test harness. An error names flags the ratchet
@@ -1206,6 +1236,28 @@ mod tests {
             cases(base.root(), "base").unwrap_err().contains("the base's"),
             "not a target name"
         );
+    }
+
+    // Goal: an entry of lints/ui that is not a case or a case's expected output is an error
+    // naming it, since the UI test compiles the cases in a subdirectory too, and skips them all
+    // when it finds `compiletest-ignore-dir` (#208).
+    #[test]
+    fn ui_entries_other_than_cases_are_refused() {
+        let base = Scratch::new("ratchet-ui-entries");
+        base.write("lints/ui/main.rs", "fn main() {}\n");
+        base.write("lints/ui/main.stderr", "error: x\n");
+        base.write("lints/ui/nested/inner.rs", "fn main() {}\n");
+        let nested = cases(base.root(), "base").unwrap_err();
+        assert!(nested.contains("the base's lints/ui/nested is a directory"), "{nested}");
+        fs::remove_dir_all(base.root().join("lints/ui/nested")).expect("the directory");
+        base.write("lints/ui/compiletest-ignore-dir", "");
+        let ignore = cases(base.root(), "head").unwrap_err();
+        assert!(
+            ignore.contains("the head's lints/ui/compiletest-ignore-dir is neither a case"),
+            "{ignore}"
+        );
+        fs::remove_file(base.root().join("lints/ui/compiletest-ignore-dir")).expect("the file");
+        assert_eq!(cases(base.root(), "base").unwrap().len(), 1, "the case alone is read");
     }
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
