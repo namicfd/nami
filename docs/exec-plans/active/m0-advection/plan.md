@@ -260,7 +260,7 @@ line, so `m0-scaffold` waited for it through `naming-rules`. The scaffold stalle
 (#288), and by the maintainer's fallback it left the line again. The maintainer then decided on
 #288 (2026-12-02) that the tracking-view plan's `lints-nightly-port` and then `taskui-scaffold`
 go into strict-rust's line right after `lints-signatures-division`, accepting that M0 slips by
-these two tasks, with the same fallback. The port stalled on 2026-12-03 (#309), and by that
+these two tasks, with the same fallback. The port stalled on 2026-12-02 (#309), and by that
 fallback both left the line again: M0 waits for nothing of the tracking-view plan and no longer
 slips by them, as both plans record.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,

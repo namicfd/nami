@@ -139,7 +139,7 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     and share files: after the three merges above, merging any two of them would no longer read
     in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
-- **Two tracking-view tasks joined this line on 2026-12-02 and left it on 2026-12-03.** The
+- **Two tracking-view tasks joined this line on 2026-12-02 and left it the same day.** The
   maintainer first moved the scaffold between `lints-signatures-division` and `naming-rules`
   (start it as soon as possible), with a fallback: if it stalls, it is taken out of the line, so
   that this plan and M0 continue. It stalled the same day, because no dylint nightly builds gpui
@@ -147,7 +147,7 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `lints-nightly-port`, which moves the lints to such a nightly, was added for it. The
   maintainer then decided on #288 (2026-12-02, option (a')) that the port and then the scaffold
   go into the line right after `lints-signatures-division`, with the same fallback for either.
-  The port stalled on 2026-12-03: on `nightly-2026-10-01` 5 of the lints' 15 UI cases change
+  The port stalled on 2026-12-02: on `nightly-2026-10-01` 5 of the lints' 15 UI cases change
   (#309). By the fallback both left the line again. `naming-rules` waits for
   `lints-signatures-division`, nothing in this plan, M0 or guardrails waits for the
   tracking-view plan, and the line no longer slips by the two tasks.

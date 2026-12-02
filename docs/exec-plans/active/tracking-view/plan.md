@@ -35,7 +35,7 @@ ports their source. Later on 2026-12-02 the maintainer decided on #288 (option (
 `lints-signatures-division`. I accept that strict-rust, guardrails and M0 slip by these two
 tasks. The same fallback applies: if either stalls, take it out of the line again."
 
-The port stalled on 2026-12-03 (#309): on `nightly-2026-10-01` the lints build, but 5 of the 15
+The port stalled on 2026-12-02 (#309): on `nightly-2026-10-01` the lints build, but 5 of the 15
 UI cases change, 2 of them from the compiler's output alone, so its condition that every UI case
 passes unchanged cannot hold. By that fallback both tasks left the line again. Nothing of
 strict-rust, M0 or guardrails waits for this plan, and the line no longer slips by these two
@@ -112,7 +112,7 @@ on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden 
   rustfmt changing no file, release the task and file an issue that names the nightly and what
   it breaks. By the maintainer's fallback, a plan change then takes the port and the scaffold
   out of the line, so that strict-rust, guardrails and M0 continue, and the scaffold and the
-  taskui tasks after it wait outside it. That happened on 2026-12-03: #309 records what
+  taskui tasks after it wait outside it. That happened on 2026-12-02: #309 records what
   `nightly-2026-10-01` breaks, and this task's scope waits on the maintainer's decision there.
 
 Acceptance: the lints build and `nami_lints::ui` passes with every UI case unchanged;

@@ -55,7 +55,7 @@ shared line sits between `doc-example-sync` and `usize-alias`.
 - **No tracking-view task runs inside that line.** On 2026-12-02 the maintainer put
   `lints-nightly-port` and then `taskui-scaffold` into it, right after
   `lints-signatures-division` (#288), with a fallback: if either stalls, it is taken out again.
-  The port stalled on 2026-12-03 (#309), so both left it, and `usize-alias` and the tasks after
+  The port stalled on 2026-12-02 (#309), so both left it, and `usize-alias` and the tasks after
   it no longer wait for them.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
