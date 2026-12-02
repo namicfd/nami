@@ -47,9 +47,9 @@ strict-rust, M0 or guardrails waits for this plan again, and the plan gains a fi
   decides. This order only takes them out of the line.
 
 **Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain,
-manifests and source. `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml` and
-CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on the
-AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directory
+manifests and source. `taskui-scaffold` waits for the code owner: it changes manifests,
+`deny.toml` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge
+on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directory
 `apps/taskui/tests/golden/` alone. The scaffold therefore adds every dependency the plan needs.
 
 | # | Task | What it adds | Approval |
@@ -95,7 +95,7 @@ AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directo
   changes no file.
 - The nightly must build gpui, which the acceptance tests below do not check, since the app
   comes only with the scaffold. Before the PR, run `cargo check -p taskui` on the branch
-  `spike/taskui` with the nightly, as #288 did, and say in the PR that it passed.
+  `spike/taskui` with the nightly, as #288 did, and quote its last lines of output in the PR.
 - If no nightly that builds gpui lets the lints build with every UI case unchanged and leaves
   rustfmt changing no file, release the task and file an issue that names the nightly and what
   it breaks. The scaffold and the taskui tasks after it then stay blocked until a plan change.
@@ -144,18 +144,21 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
   thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
-- **An exception, for the maintainer's review of the scaffold:** strict-rust's rule that a CI
-  task's acceptance test reads the workflow it changes, in `xtask/tests/workflows.rs`, does not
-  bind the scaffold. Its acceptance tests read neither `ci.yml` nor `taskui.yml`.
-  `determinism-matrix`, which may run at the same time as the scaffold, owns that file. #283
-  stated the same exception while the scaffold sat in strict-rust's line, and this keeps it now
-  that the scaffold has left the line.
+- **The acceptance tests read the workflows the scaffold changes,** as strict-rust's rule asks
+  of that plan's CI tasks. They live in `apps/taskui/tests/workflows.rs`, which the scaffold
+  owns, because `xtask/tests/workflows.rs` belongs to `determinism-matrix`, which may run at the
+  same time.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing
 glyphs. `a_shot_has_the_window_size` checks the image size against the window size and scale.
 Both render, so they are compiled only off macOS. `the_fixed_board_has_three_lanes` renders
 nothing and runs on macOS too, so the macOS job always runs a test.
+`the_macos_job_runs_the_tests_and_the_binary` reads `taskui.yml` and fails unless its
+`taskui (macos)` job runs on `macos-latest`, runs `cargo nextest run --locked --no-tests=fail -p
+taskui`, and runs the binary and checks its PNG. `ci_installs_software_vulkan` reads `ci.yml`
+and fails unless the job that tests the workspace installs Mesa's software Vulkan driver when the
+runner lacks it.
 
 Out of scope: the real task data (`taskui-model`) and any interaction.
 
