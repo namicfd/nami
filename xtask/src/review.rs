@@ -606,8 +606,10 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     }
     // Only an issue that passes `trust::unworkable`, the workability test that `cargo xtask task
     // ready` applies (ADR-0021), is described: open, one kind label, and no decision pending,
-    // from the label's history too. `ready`'s holds are left out: a claim, an open PR that fixes
-    // the issue, and ADR-0021's queue-failure hold. The history and the comments it reads never
+    // from the label's history too. `ready`'s other refusals are left out (`ready_issues` and
+    // `claim_issue` in `xtask/src/task.rs`): a claim, an open PR by `nami-agent[bot]` or a code
+    // owner that fixes the issue, ADR-0021's queue-failure hold, and every issue while the
+    // repository has no `needs-decision` label. The history and the comments it reads never
     // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
     let (events, comments) = match forge.issue_history(number) {
         Ok(history) => history,
