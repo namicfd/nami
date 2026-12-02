@@ -279,14 +279,17 @@ struct Step {
     runs_just: bool,
 }
 
-/// True if `line`, or the value of its key, starts with YAML that could hide a key from
-/// [`check_needed_job`]: a flow mapping or sequence, an explicit key, an anchor, an alias or a
-/// merge key.
+/// True if `line` uses YAML that could hide a key from [`check_needed_job`]: a line, or the
+/// value of its key, that starts a flow mapping or sequence, an explicit key, a tag, an
+/// anchor, an alias or a merge key, or a key with a backslash, which a double-quoted key
+/// could use to escape a character. The lines of a `run: |` script are read the same way, so
+/// a script line that starts with one of these marks fails too: write it another way.
 fn hides_keys(line: &str) -> bool {
     let item = line.trim().trim_start_matches("- ");
-    let value = item.split_once(": ").map_or("", |(_, text)| text.trim_start());
-    let opens = |text: &str| ["{", "[", "?", "&", "*", "<<"].iter().any(|at| text.starts_with(at));
-    opens(item) || opens(value)
+    let (raw_key, value) = item.split_once(':').unwrap_or(("", ""));
+    let marks = ["{", "[", "?", "!", "&", "*", "<<"];
+    let opens = |text: &str| marks.iter().any(|mark| text.starts_with(mark));
+    opens(item) || opens(value.trim_start()) || raw_key.contains('\\')
 }
 
 /// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: no line of it
@@ -514,8 +517,9 @@ fn unexpected_shapes_fail() {
 // that list unterminated; give a needed job an `if:`, a quoted `'if':` or a
 // `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:`, a
 // second `run:` or a `continue-on-error:`, run `just` outside a step, hide a key in a flow
-// mapping, an explicit key, an alias or a merge key, give two results one variable, or add a
-// second job of the same key. Each fails for the reason it names.
+// mapping, an explicit key, an alias, a merge key, a tag or an escaped double-quoted key, give
+// two results one variable, or add a second job of the same key. Each fails for the reason it
+// names.
 #[test]
 fn edits_that_disable_gate_fail() {
     let fails = |workflow: String, reason: &str| {
@@ -564,6 +568,10 @@ fn edits_that_disable_gate_fail() {
     fails(workflow_with(&format!("{STEP}      - name: x\n        ? if\n"), ""), plain);
     fails(workflow_with(&format!("{STEP}      - *quiet\n"), ""), plain);
     fails(workflow_with(&format!("    <<: *quiet\n{STEP}"), ""), plain);
+    let escaped = "\"continue\\x2don\\x2derror\": true\n";
+    fails(workflow_with(&format!("{STEP}      - name: x\n        {escaped}"), ""), plain);
+    fails(workflow_with(&format!("    {escaped}{STEP}"), ""), plain);
+    fails(workflow_with(&format!("    !!str if: false\n{STEP}"), ""), plain);
     let one_variable = good()
         .replace("[a]", "[a, b]")
         .replace("needs.a.result }}\n", "needs.a.result }}\n          A: ${{ needs.b.result }}\n")
