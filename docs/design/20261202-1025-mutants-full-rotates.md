@@ -38,14 +38,15 @@ scheduled runs hours late.
    lists the missed and timed-out ones, in the job summary. It uploads `outcomes.json`, the
    lists and the shard's own listing as an artifact, kept 14 days. A shard that runs out of
    time reports the same, from the results written so far, and says that it ran out. The
-   summary names the result: all caught, missed, timed out, the baseline failed, or out of
-   time.
+   summary names the result: all caught, missed, timed out, the baseline failed, out of time,
+   or, after a clean exit, an `outcomes.json` that does not match the listing (N of M tested),
+   which fails the shard.
 4. **A miss fails its shard,** as it failed the whole job before.
 5. **The maintainer can dispatch any night** (`workflow_dispatch` input `night`, 1 to 7), for
    example to repeat a night whose scheduled run GitHub dropped. Agents only re-run, as
-   AGENTS.md's rule on Actions write says. A dispatch without `night`, or a re-run of a
-   scheduled run, tests the night of the last 03:17 UTC before it starts; a re-run of a
-   dispatch keeps the dispatch's `night`.
+   AGENTS.md's rule on Actions write says. A re-run of a dispatch that set `night` keeps that
+   night. A dispatch without `night`, a re-run of one, and a re-run of a scheduled run test
+   the night of the last 03:17 UTC before the count step runs.
 
 ## Enforcement
 

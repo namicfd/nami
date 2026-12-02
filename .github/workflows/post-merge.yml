@@ -97,9 +97,9 @@ jobs:
           if [ -z "$NIGHT_INPUT" ]; then
             # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
             # that a scheduled run that GitHub starts late, even after midnight, still tests
-            # its own day's night. A dispatch without `night`, or a re-run of a scheduled run,
-            # tests the night of the last 03:17 UTC before it starts. A re-run of a dispatch
-            # keeps the dispatch's `night`, and so its night.
+            # its own day's night. A re-run of a dispatch that set `night` keeps that night.
+            # A dispatch without `night`, a re-run of one, and a re-run of a scheduled run
+            # test the night of the last 03:17 UTC before this step runs.
             night=$(( ($(date -u +%s) - 11820) / 86400 % NIGHTS ))
           elif [[ "$NIGHT_INPUT" =~ ^[1-9][0-9]*$ ]] && (( NIGHT_INPUT <= NIGHTS ))
           then
@@ -163,13 +163,20 @@ jobs:
               mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
           # cargo-mutants' exit codes: 0 all caught, 2 missed, 3 timed out, 4 baseline failed.
           status=$(cat mutants.exit 2> /dev/null || true)
+          # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
+          # tested its whole listing; an `outcomes.json` that is missing or counts otherwise
+          # does not match it.
+          mismatch=false
+          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
+            mismatch=true
+          fi
           case "$status" in
             "") result="ran out of time before it tested every mutant." ;;
             0)
-              if [ "$tested" = "$expected" ]; then
+              if [ "$mismatch" = false ]; then
                 result="every mutant was caught or unviable."
               else
-                result="cargo-mutants finished, but outcomes.json could not be read."
+                result="outcomes.json does not match the listing (${tested} of ${expected} tested)."
               fi
               ;;
             2) result="some mutants were missed." ;;
@@ -199,11 +206,10 @@ jobs:
               "PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
             exit 1
           fi
-          # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
-          # tested its whole listing; anything else means `outcomes.json` was not read.
-          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
-            echo "::error::Shard ${LABEL} finished, but its outcomes.json says ${tested} of" \
-              "${expected} mutants were tested: the report could not read it."
+          if [ "$mismatch" = true ]; then
+            echo "::error::Shard ${LABEL} finished, but its outcomes.json does not match the" \
+              "listing: ${tested} of ${expected} mutants tested. It is missing, unreadable or" \
+              "counts differently from the shard's listing."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
