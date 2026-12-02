@@ -8,7 +8,7 @@ pub struct Count {
 }
 
 impl Count {
-    /// Returns the count.
+    /// The private `value`, which the fixture needs read so that only its missing doc fires.
     pub fn get(&self) -> u32 {
         self.value
     }
