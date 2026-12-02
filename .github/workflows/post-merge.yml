@@ -145,6 +145,7 @@ jobs:
         run: |
           status=0
           cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
+            --cargo-arg=--locked \
             --cargo-arg='--config=profile.dev.package."*".opt-level=2' \
             --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
           echo "$status" > mutants.exit
