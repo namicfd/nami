@@ -465,18 +465,9 @@ base and of the head with `syn` and fails if the head:
 - has fewer assertion macros in a test that exists in both;
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
   changes the predicate of one (ADR-20261202-1021, points 1 and 2);
-- gains, in an item of test code, a `cfg` predicate other than `test`, or, in any item, one
-  that names `miri` (ADR-20261202-1021, point 3);
+- gains a skip under a `cfg` predicate in test code (ADR-20261202-1021, points 3 and 4);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
-
-ADR-20261202-1021 defines test code, predicates and what counts as gained: the check counts
-each predicate per item (test, function, constant, module or file top, identified as tests
-are) in the base and the head, macro invocations read as tokens, rather than matching a list
-of forms, and removing a predicate or an attribute never fails. Its Enforcement section lists
-the three acceptance tests that pin points 1 to 3, `added_cfg_attr_ignore_needs_the_label`,
-`changed_ignore_predicate_needs_the_label` and `gained_cfg_predicate_needs_the_label`, with
-their failing and passing cases.
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
@@ -489,6 +480,52 @@ PR cannot weaken the check and a test in the same change.
 This task creates `xtask/tests/workflows.rs`: tests that read `.github/workflows/` and check that
 a job runs a command, so that CI tasks have acceptance tests that CI can run. Its first test
 checks that the CI gate runs `cargo xtask test-integrity`.
+
+##### Skips under a `cfg` predicate
+
+ADR-20261202-1021 states the principle, and that when in doubt a change counts. This list is
+how the check applies it; the task pins each entry with a fixture, and may add entries but not
+drop them.
+
+- **Tests and test code.** A test is a function with `test` among its attributes, bare or
+  inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
+  every item in a module whose predicate names `test`, and every file under `tests/`. A module
+  declared out of line (`#[cfg(...)] mod x;`) passes its predicates to the tests of its file.
+- **Predicates.** The condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]`, a `cfg` or
+  `cfg_attr` nested in one, or a `cfg!`, on an item, module, file top, statement or
+  expression. Inside a macro invocation the check reads tokens: the identifier `cfg` or
+  `cfg_attr`, an optional `!`, then a group with any of `()`, `[]` or `{}`, so `cfg![miri]` and
+  `cfg!{miri}` count like `cfg!(miri)`. The bare predicate `test` does not count.
+- **Gained.** Each predicate is keyed by the node it gates: the item (identified as tests are,
+  by crate, module path and name, plus its own predicates, so `#[cfg(miri)] fn f` and
+  `#[cfg(not(miri))] fn f` are two), or, inside a function, the statement or expression it is
+  on, identified by its tokens. A predicate is gained when its node has it in the head and the
+  same node has no such predicate in the base. So a gate moved to another test, statement or
+  assertion is gained there. A test new in the PR also gains the predicates, other than `test`,
+  of the modules that enclose it. A predicate in an `impl`, a `static` or a `use` belongs to the
+  innermost named item around it.
+- **Outside test code,** a predicate that names `miri` is gained by the same rule, so that a
+  helper or constant added to ask whether code runs under Miri needs the label.
+- **When the check cannot decide,** for example a node it cannot identify or a macro it cannot
+  read, it reports a gained skip.
+- **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
+  the string of `ignore = "..."`.
+
+Three acceptance tests pin this list, each failing case failing without the label and passing
+with a code owner's, and each passing case passing without it:
+
+- `added_cfg_attr_ignore_needs_the_label`: fails for an added
+  `#[cfg_attr(miri, ignore = "...")]` and a `should_panic` in a nested `cfg_attr`; passes for a
+  changed reason and a removed `cfg_attr(miri, ignore)`;
+- `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(miri, ignore)` becoming
+  `cfg_attr(any(miri, test), ignore)`, and becoming a bare `#[ignore]`;
+- `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(miri))]` on a test, on its module
+  and on an out-of-line module; `#[cfg(miri)] return;`; `if cfg!(miri) { return; }`;
+  `cfg![miri]` and `cfg!{miri}` inside an assertion; `#[cfg_attr(not(miri), test)]`;
+  `#[cfg_attr(miri, cfg(any()))]`; a new test in a module gated by `not(miri)`; an added
+  `fn under_miri() -> bool { cfg!(miri) }` outside test code; and a `#[cfg(not(miri))]` moved
+  from one test to another, and from one assertion to another in the same test. It passes for
+  a new test in an unchanged `#[cfg(test)] mod tests` and a removed `#[cfg(not(miri))]`.
 
 #### Way-out messages
 
@@ -619,7 +656,7 @@ ignores any other file, so its tests never run and its code is never checked.
 #### Ignore reasons in `cfg_attr`
 
 Tidy's `ignore-reason` reports an `ignore` without a reason inside a `cfg_attr`, at any depth,
-as it reports a bare `#[ignore]` (ADR-20261202-1021, point 4). Its acceptance test
+as it reports a bare `#[ignore]` (ADR-20261202-1021, point 5). Its acceptance test
 `ignore_reason_rule_fires_in_cfg_attr` covers a nested `cfg_attr`. Today it matches only a bare
 `ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
 the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
