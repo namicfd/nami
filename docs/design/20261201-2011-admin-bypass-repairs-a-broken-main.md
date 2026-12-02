@@ -56,10 +56,13 @@ cannot pass, and only the repair route below leads out.
      finding and no failure: the summary's `Checks run` names `lint-corpus` and `end-to-end`,
      no line says `Not judged`, and the only unproven items are those of `--no-mutants` and
      `--no-review`. The pull request description gives the command and that summary. A repair
-     that edits rule code is also mutation-tested in that exact form, as ADR-0022 point 3 asks
-     of any rule text: CI's mutation run on the pull request's head (`mutants`, which diffs the
-     head against `main`) has no missed, timed-out or otherwise unjudged mutant; a run that is
-     missing, failed to start or drew no mutant of the repair does not count. That run is
+     that changes Rust code (a function, constant or test, in `lints/` or `xtask/`, not only UI
+     cases and their `.stderr` files) is also mutation-tested in that exact form, as ADR-0022
+     point 3 asks of any rule text: CI's mutation run on the pull request's head (`mutants`,
+     which diffs the head against `main`) has no missed, timed-out or otherwise unjudged mutant
+     anywhere in the run; a run that is missing, failed to start or drew no mutant of the
+     repair's Rust code does not count. A repair of UI cases and their `.stderr` files alone
+     draws no mutant and needs no mutation run. That run is
      advisory (ADR-0009) and fails no check, so the code owner who records the decision reads
      its missed and timed-out lists before approving. The local run cannot stand in for it: its
      diff holds only the probe case, not the repair, so no mutant of the repair is drawn.
