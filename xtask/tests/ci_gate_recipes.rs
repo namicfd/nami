@@ -7,6 +7,7 @@
 //! recipe cannot escape the comparison by being written differently.
 
 use std::fs;
+use std::panic::{UnwindSafe, catch_unwind};
 
 /// The most recipes that the expansion of `check-full` may visit: a bound on its loop
 /// (ADR-0006), far above the dozen the justfile has.
@@ -230,8 +231,8 @@ fn ci_gate_runs_every_check_full_recipe_once() {
 }
 
 /// The message of the panic that `run` raises; fails if it returns instead.
-fn panic_message<T>(run: impl FnOnce() -> T + std::panic::UnwindSafe) -> String {
-    let payload = std::panic::catch_unwind(run).err().expect("the reader panics");
+fn panic_message<T>(run: impl FnOnce() -> T + UnwindSafe) -> String {
+    let payload = catch_unwind(run).err().expect("the reader panics");
     let owned = payload.downcast_ref::<String>().cloned();
     let message = owned.or_else(|| payload.downcast_ref::<&str>().map(|text| (*text).to_owned()));
     message.expect("the panic carries a text message")
