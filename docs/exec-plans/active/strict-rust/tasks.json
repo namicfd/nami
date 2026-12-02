@@ -266,6 +266,7 @@
         "clippy.toml",
         "docs/TIGER_STYLE.md",
         "docs/RULES.md",
+        "docs/research",
         "crates/kernels/src/math.rs",
         "xtask/fixtures/clippy",
         "xtask/tests/clippy_fixtures.rs",

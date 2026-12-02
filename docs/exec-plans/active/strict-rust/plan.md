@@ -103,13 +103,12 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
   `same-type-params` or `test-cheat-lints`, so they run at the same time as those.
-  `bans-and-file-rules` waits for `miri`, because both own `crates/kernels`, and so do the
-  citations of `rustdoc-gate` after it, which share `crates/alloc-guard/src/lib.rs` with `miri`.
-  The bans therefore land after the code of `test-integrity` and `miri` that they check, and fix
-  any firing in it, as the paragraph after this list says for firings that the scan missed.
-  `claim-session-id` edits only `xtask/src/hook.rs` and
-  `xtask/src/task.rs`, so it runs beside `clippy-fixtures`. `rustfmt-nightly` waits for it,
-  because the reformat touches every file.
+  `bans-and-file-rules` waits for `miri`, because both own `crates/kernels`, and `rustdoc-gate`,
+  which owns all of `crates`, comes after them both. The bans therefore land after the code of
+  `test-integrity` and `miri` that they check, and fix any firing in it, as the paragraph after
+  this list says for firings that the scan missed. `claim-session-id` edits only
+  `xtask/src/hook.rs` and `xtask/src/task.rs`, so it runs beside `clippy-fixtures`.
+  `rustfmt-nightly` waits for it, because the reformat touches every file.
 - **`comment-history` added on 2026-12-01** (maintainer: "plan this out and add it as tasks"),
   after a survey of every comment in the tree. It comes right after `lints-paths-docs`, because
   `rustfmt-nightly` (which rewraps every comment), `lints-shadowing-visibility` and
@@ -125,17 +124,20 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `bans-and-file-rules`, `citations-exist` joined `rustdoc-gate`, and `mutants-required` joined
   `miri`. 22 tasks became 19, and the owner approvals went from 16 to 13. Every acceptance test
   is kept, and each merged task keeps its parts' text below. One edge turned round: `miri` now
-  comes before the bans instead of after them, so that the merged tasks shorten the path to M0.
-  The open tasks up to `rustdoc-gate` and `miri`, from `lints-paths-docs` on, went from 13 steps
-  to 11, so M0 starts at step 12 instead of 14. The other tasks stay apart:
+  comes before the bans instead of after them. The open tasks up to `rustdoc-gate` and `miri`,
+  from `lints-paths-docs` on, went from 13 steps to 11, so M0 starts at step 12 instead of 14:
+  the merges save one step, and the turned edge saves the other, since `miri` no longer stands
+  between the bans and the citations. The other tasks stay apart:
   - the ratchet tasks (`*`), so that none of them waits for the owner (ADR-20261201-1512,
     point 4);
   - `lints-signatures-division` and `naming-rules`, because a scan on 2026-12-02 found about 330
     and 285 firings, each already the size of `lints-shadowing-visibility` (206 firings, a diff of
     about 1,500 lines);
-  - `assertion-comment-shape`, whose neighbours are ratchet tasks;
-  - `test-integrity`, a new command and gate, from the lint sweep before it and the CI checks
-    after it;
+  - `assertion-comment-shape`, a sweep of about 145 assertions, and `test-integrity` after it, a
+    new command and gate: two different kinds of change;
+  - `test-integrity`, `miri`, `bans-and-file-rules` and `rustdoc-gate`, which follow each other
+    and share files: after the three merges above, merging any two of them would no longer read
+    in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
@@ -169,9 +171,10 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 18 | `review-tag-ratchet` | | tidy rule | ratchet |
 | 19 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
 
-`miri` measures `mutants (diff)` first: whether it fits the time budget is still to be measured.
-If it does not, making it fit (a narrower `--in-diff`, or shards) is part of the task, since it
-changes the same workflows; the Miri and bare-metal parts are short.
+`miri` first measures whether `mutants (diff)` fits the time budget. If it does, or if a narrower
+`--in-diff` makes it fit, making it required is a short change, and so are the Miri and
+bare-metal parts. If it needs shards, that is a task of its own size: split it out of `miri`
+into a task before it, in a plan change, and let `miri` keep the rest.
 
 ## Tasks
 
@@ -329,7 +332,7 @@ where the lints now cover them.
 
 Switch on `integer_division_remainder_used` (ADR-0033, point 2). Add `div_exact` and
 `div_ceil` to `crates/base` for the count types, each asserting its contract: `div_exact`
-asserts a zero remainder, and both assert a non-zero divisor. Fix the 25 firings in `xtask/` with
+asserts a zero remainder, and both assert a non-zero divisor. Fix the 26 firings in `xtask/` with
 `div_euclid`, `rem_euclid` or `div_ceil`, whichever states the rounding that the code means.
 Rewrite `TIGER_STYLE.md`, Off-by-one errors, and tag it with the lint.
 
@@ -488,8 +491,10 @@ decision for after the sentence has been measured.
 ### miri
 
 Two parts, in this order: `mutants (diff)` becomes a required check (the task `mutants-required`
-before 2026-12-02), then Miri and the bare-metal build. Both change CI only, and both wait for
-the owner.
+before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and both wait for the
+owner. The first also extends the queue tooling and ADR-0023's vocabulary; the second adds the
+toolchain's target and may mark crate tests that Miri cannot run. If the first needs shards,
+split it out first, as the note after the table says.
 
 #### Mutants required
 
@@ -590,8 +595,10 @@ ignores any other file, so its tests never run and its code is never checked.
 ### rustdoc-gate
 
 Two parts, in this order: what a file cites exists (the task `citations-exist` before 2026-12-02),
-then the crate headers and rustdoc with warnings denied. Both check that what the documents and
-doc comments refer to is there, and both wait for the owner.
+then the crate headers and rustdoc with warnings denied. Both are checks of the documentation and
+the crate roots across the whole tree: the first that what a file cites exists, the second that
+each crate root has its fixed header and that rustdoc, broken intra-doc links included, warns
+about nothing. Both wait for the owner.
 
 #### Citations exist
 
