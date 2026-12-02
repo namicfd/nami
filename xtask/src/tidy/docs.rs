@@ -7,6 +7,7 @@ use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
 pub(crate) use super::is_adr_file_name;
 use crate::adr::id::AdrId;
+use crate::adr::index;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -20,8 +21,9 @@ const ADR_SECTIONS: [&str; 6] = [
 
 /// Well-formed beginnings of an ADR status line (ADR-0000). An ADR needs none: one on `main` is
 /// in force, and the workspace rule `adr-in-force` allows only `Superseded by` in the tree
-/// (ADR-20261129-1613). The other forms stay well-formed here so that this per-file rule judges
-/// the form alone.
+/// (ADR-20261129-1613). The other statuses stay well-formed here so that this per-file rule
+/// judges the form alone. A status line in any other form, such as `- **Status:** Accepted`,
+/// `* Status:` or an indented one, is malformed.
 const ADR_STATUSES: [&str; 4] = [
     "- Status: Proposed",
     "- Status: Accepted",
@@ -37,7 +39,8 @@ pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
     let mut violations = Vec::new();
     let is_malformed = |line: &&str| {
-        line.starts_with("- Status:") && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
+        index::status_value(line).is_some()
+            && !ADR_STATUSES.iter().any(|status| line.starts_with(status))
     };
     if text.lines().any(|line| is_malformed(&line)) {
         let message = "ADR has a malformed status line; delete it, because an ADR on `main` is \
@@ -216,6 +219,17 @@ mod tests {
         let violations = check_adr(Path::new("docs/design/0002-y.md"), bad);
         assert_eq!(rules(&violations)[..1], ["adr-status"]);
         assert_eq!(violations.len(), 6, "status and five missing sections");
+        let forms = ["- **Status:** Accepted", "* Status: Accepted", "+ Status: Proposed"];
+        let others = [
+            "  - Status: Accepted",
+            "- status: Accepted",
+            "* Status: Superseded by ADR-0002",
+            "- - Status: A",
+        ];
+        for form in forms.into_iter().chain(others) {
+            let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
+            assert_eq!(rules(&check_adr(path, &malformed)), ["adr-status"], "{form}");
+        }
     }
 
     // Goal: a directory lists as sorted relative paths, and a missing directory is an error.
