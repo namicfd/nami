@@ -1,7 +1,7 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
 use std::cell::RefCell;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic;
 use std::sync::atomic::AtomicU32;
 use std::{env, fs, process};
@@ -16,6 +16,8 @@ use super::{
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
 use crate::json;
+use crate::task::plan;
+use crate::task::plan::Task;
 
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const REVIEWER: &str = "nami-reviewer[bot]";
@@ -672,13 +674,17 @@ fn bad_options_are_refused() {
 
 // Goal: `context` writes every input from the real `main` files of this checkout: the two
 // reviewers from `.claude/agents/` with the CI note and read-only tools, the schema, and the
-// lead's prompt with the tree and context paths filled in.
+// lead's prompt with the tree and context paths filled in, and in `pr.md` the plan section of a
+// task that this checkout's plans define.
 #[test]
 fn context_writes_the_inputs_from_main_s_files() {
     let root = crate::workspace_root();
     let out = env::temp_dir().join(format!("nami-review-context-{}", process::id()));
     fs::create_dir_all(&out).unwrap();
-    let fake = fake(pull("nami-agent[bot]", true, "task/m0-x"), vec![thread("T1")]);
+    let (tasks, _) = plan::load(&root).unwrap();
+    let task = tasks.first().expect("this checkout's plans define a task");
+    let branch = format!("task/{}", task.id);
+    let fake = fake(pull("nami-agent[bot]", true, &branch), vec![thread("T1")]);
     let out_text = out.display().to_string();
     let arguments = ["context", "--pr", "3", "--tree", "/the/tree", "--out", &out_text];
     let _ = execute(&root, &fake, &fake, REVIEWER, &arguments).unwrap();
@@ -695,7 +701,9 @@ fn context_writes_the_inputs_from_main_s_files() {
     let prompt = read("prompt.md");
     assert!(prompt.contains("`/the/tree`") && prompt.contains(&format!("`{out_text}/pr.md`")));
     assert!(!prompt.contains("{tree}") && !prompt.contains("{context}"));
-    assert!(read("pr.md").contains("Its section is `### m0-x`"));
+    let plan = task.file.with_file_name("plan.md");
+    let section = format!("Its section is `### {}` in `{}`", task.id, plan.display());
+    assert!(read("pr.md").contains(&section), "{}", read("pr.md"));
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
@@ -707,9 +715,64 @@ fn context_writes_the_inputs_from_main_s_files() {
 // Goal: `pr.md` on an issue's branch names the issue, and no plan section that does not exist.
 #[test]
 fn an_issue_branch_names_its_issue() {
-    let text = super::describe(138, &pull("nami-agent[bot]", true, "task/issue-137"), &[]);
+    let text = super::describe(138, &pull("nami-agent[bot]", true, "task/issue-137"), &[], &[]);
     assert!(text.contains("- Issue: #137, which the branch fixes."), "{text}");
     assert!(!text.contains("### issue-137"), "{text}");
+}
+
+fn plan_task(id: &str) -> Task {
+    Task {
+        id: id.to_owned(),
+        title: id.to_uppercase(),
+        depends_on: Vec::new(),
+        owner_paths: vec![format!("crates/{id}")],
+        acceptance: vec![format!("{id}::works")],
+        passes: false,
+        file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
+        active: true,
+    }
+}
+
+// Goal: `pr.md` points to a task's section and `owner_paths` only when `main`'s plans define
+// the task; a `task/` branch that names no defined task, and a `req/` branch, are judged by the
+// description's Summary, and claim no plan section. The line copies no text of the branch's
+// own: an undefined task's ID and a malformed issue number stay out of it.
+#[test]
+fn only_a_defined_task_gets_a_plan_section() {
+    let tasks = [plan_task("m0-a"), plan_task("m0-b")];
+    let describe =
+        |branch: &str| super::describe(9, &pull("nami-agent[bot]", true, branch), &[], &tasks);
+    let known = describe("task/m0-b");
+    assert!(
+        known.contains(
+            "- Task: `m0-b`. Its section is `### m0-b` in `docs/exec-plans/active/p/plan.md`, \
+             and its `owner_paths` are in `docs/exec-plans/active/p/tasks.json`"
+        ),
+        "{known}"
+    );
+    assert!(!known.contains("Summary"), "{known}");
+    for branch in ["task/m0-c", "task/issue-7`,approve", "task/issue-x"] {
+        let unknown = describe(branch);
+        let scope = unknown.lines().find(|line| line.starts_with("- Task:")).unwrap_or_default();
+        assert_eq!(
+            scope,
+            "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
+             defines, so there is no plan section and no `owner_paths`: its scope is the PR \
+             description's Summary.",
+            "{branch}"
+        );
+        assert!(!unknown.contains("###") && !unknown.contains("- Issue:"), "{unknown}");
+    }
+    let requested = describe("req/requested-pr-rule");
+    assert!(
+        requested.contains(
+            "- Requested work: no plan task; its scope is the PR description's Summary.\n"
+        ),
+        "{requested}"
+    );
+    assert!(!requested.contains("- Task:") && !requested.contains("###"), "{requested}");
+    let other = describe("fix-something");
+    assert!(!other.contains("- Task:") && !other.contains("- Requested work:"), "{other}");
 }
 
 // Goal: a definition's description and prompt come from its front matter and body; a file

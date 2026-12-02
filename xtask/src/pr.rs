@@ -15,9 +15,8 @@ use std::process::{Command, ExitCode, Stdio};
 use std::{env, fs};
 
 use crate::issue;
-use crate::issue::github;
 use crate::issue::github::{Gh, GitHub};
-use crate::issue::trust::{self, Trust};
+use crate::issue::trust::Trust;
 use crate::ratchet::scope;
 use crate::task::claims;
 
@@ -410,7 +409,7 @@ fn without_fences(text: &str) -> String {
 #[must_use]
 pub fn listed_issue_problem(github: &dyn GitHub, trust: &Trust, number: u32) -> Option<String> {
     match github.issue(number) {
-        Ok(found) => trust::refused(&found, trust),
+        Ok(found) => issue::trust::refused(&found, trust),
         Err(error) => Some(format!("cannot look it up: {error}")),
     }
 }
@@ -515,9 +514,9 @@ pub fn body_problems(
     let base = base_of(options).expect("changed_protected accepted the options");
     // Loaded only when the description lists an issue: `None` needs neither git nor GitHub.
     let cached = OnceCell::new();
-    let repository = github::repository_of(root, "origin");
+    let repository = issue::github::repository_of(root, "origin");
     check_body(text, &protected, branch, repository.as_deref(), |number| {
-        match cached.get_or_init(|| trust::load(root, base)) {
+        match cached.get_or_init(|| issue::trust::load(root, base)) {
             Ok(trust) => listed_issue_problem(github, trust, number),
             Err(error) => Some(error.clone()),
         }
@@ -1101,7 +1100,7 @@ mod tests {
         {
             assert!(!closes(text, "task/issue-12"), "`{text}` does not close #12");
         }
-        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012"] {
+        for branch in ["work", "task/a", "task/issue-x", "issue-12", "task/issue-012", "req/a"] {
             assert!(closes("", branch), "`{branch}` is not a claimed issue's branch");
         }
         let body = body_with_follow_ups("None");
