@@ -606,8 +606,12 @@ fn compare(
 mod tests {
     use std::path::Path;
 
-    use super::{Report, fixtures, parse_reports, reports_of};
-    use crate::ratchet::observations::Run;
+    use super::{
+        Fixture, Outcome, Planting, Report, Step, fixtures, parse_reports, record, reports_of,
+        run_plantings,
+    };
+    use crate::ratchet::observations::{Observations, Run};
+    use crate::ratchet::tree::Scratch as Tree;
     use crate::tidy::scratch::Scratch;
 
     // Goal: violations are read from tidy's output, whatever the path or message holds, and
@@ -632,6 +636,89 @@ mod tests {
             ]
         );
         assert_eq!(parse_reports(""), []);
+    }
+
+    fn run_at(placement: &str) -> Run {
+        Run {
+            subject: "a.fires.fixture".to_owned(),
+            placement: placement.to_owned(),
+            mode: "file".to_owned(),
+            exit: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            files: std::collections::BTreeMap::new(),
+        }
+    }
+
+    // Goal: outcomes are recorded in the order of the plantings, up to and including the first
+    // tree that could not be restored, as one thread would have recorded them; the empty slots
+    // after it are never read.
+    #[test]
+    fn outcomes_are_recorded_up_to_the_first_unrestored_tree() {
+        let outcomes = vec![
+            Some(Outcome::Ran(vec![run_at("a.rs")])),
+            Some(Outcome::NotPlanted("cannot plant b".to_owned())),
+            Some(Outcome::NotRestored(vec![run_at("c.rs")], "cannot restore c".to_owned())),
+            None,
+            Some(Outcome::Ran(vec![run_at("e.rs")])),
+        ];
+        let mut observed = Observations::default();
+        record(outcomes, &mut observed);
+        let placements: Vec<&str> =
+            observed.runs.iter().map(|run| run.placement.as_str()).collect();
+        assert_eq!(placements, ["a.rs", "c.rs"]);
+        let failures: Vec<&str> = observed.failures_of(Step::TidyCorpus).collect();
+        assert_eq!(failures, ["cannot plant b", "cannot restore c"]);
+    }
+
+    // Goal: plantings shared out among threads come back at their own index, each run on a
+    // tree that holds its planting, and every tree is left as it was. `echo` stands in for
+    // the head's xtask, so each run prints the path it was given.
+    #[test]
+    fn plantings_on_threads_come_back_in_their_order() {
+        let head = Scratch::new("ratchet-corpus-threads-head");
+        head.write("kept.rs", "fn kept() {}\n");
+        let work = Scratch::new("ratchet-corpus-threads-work");
+        let tree = Tree::copy_of(head.root(), &work.root().join("head-tree")).unwrap();
+        let fixture = |fires: bool| Fixture {
+            id: "a".to_owned(),
+            fires,
+            file: format!("a.{fires}.fixture"),
+            virtual_path: "a.rs".into(),
+            text: "fn a() {}\n".to_owned(),
+        };
+        let fixtures = [fixture(true), fixture(false)];
+        let plantings: Vec<Planting> = (0..24_usize)
+            .map(|index| Planting {
+                fixture: index % 2,
+                placement: format!("d{index}/p{index}.rs").into(),
+                text: "fn a() {}\n".to_owned(),
+            })
+            .collect();
+        let echo = Path::new("/bin/echo");
+        let outcomes = run_plantings(&tree, echo, &fixtures, &plantings, work.root()).unwrap();
+        assert!(outcomes.iter().all(|outcome| matches!(outcome, Some(Outcome::Ran(_)))));
+        let mut observed = Observations::default();
+        record(outcomes, &mut observed);
+        let expected: Vec<(String, &str)> = plantings
+            .iter()
+            .flat_map(|planting| {
+                let at = planting.placement.to_string_lossy().into_owned();
+                let modes: &[&str] =
+                    if planting.fixture == 0 { &["file", "tree"] } else { &["file"] };
+                modes.iter().map(move |mode| (at.clone(), *mode))
+            })
+            .collect();
+        let recorded: Vec<(String, &str)> =
+            observed.runs.iter().map(|run| (run.placement.clone(), run.mode.as_str())).collect();
+        assert_eq!(recorded, expected);
+        for run in observed.runs.iter().filter(|run| run.mode == "file") {
+            assert!(run.stdout.trim_end().ends_with(&run.placement), "{run:?}");
+        }
+        let trees = std::fs::read_dir(work.root()).unwrap().count();
+        assert!(trees > 1, "the plantings ran on more than one tree");
+        let left = crate::ratchet::tree::entries(work.root()).unwrap();
+        assert!(left.iter().all(|(path, _)| path.ends_with("kept.rs")), "{left:?}");
     }
 
     // Goal: fixtures are read with their rule, outcome and virtual path; other files are
