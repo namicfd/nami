@@ -632,8 +632,9 @@ compared by the value of its `expected` string, read through escapes and raw str
 must equal the base's or contain it; otherwise the test is weakened and needs the label. An
 `expected` the check cannot read as a string literal counts as weakened unless its tokens are
 unchanged, and so does a `should_panic` it cannot pair with exactly one of the base's. A
-non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere is a
-known limit (ADR-20261202-2045, point 5). The task may add cases; dropping one or making one
+non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere, and a
+`should_panic` removed from a test whose body now catches the panic with `catch_unwind`, are
+known limits (ADR-20261202-2045, point 5). The task may add cases; dropping one or making one
 count less needs a policy ADR.
 
 One acceptance test pins it. Each failing case fails without the label and passes with a code

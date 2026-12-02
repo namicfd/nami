@@ -51,10 +51,11 @@ asking for changes.
    A `should_panic` is kept when the test has one under the same predicate in the base and the
    head: the bare attribute, or a `cfg_attr` with the same predicate. One whose predicate is new
    is an added `should_panic` already (ADR-20261202-1021, point 3).
-2. **Narrowing never fails.** Adding `expected` to a `should_panic` that had none, and changing
-   it to a longer string that contains the old one, only narrow the set of panics that pass the
-   test, and need no label. Removing the `should_panic` itself never fails this rule either; a
-   test that panics then fails.
+2. **A narrowing that the check can read never fails.** Adding `expected` to a `should_panic`
+   that had none, and changing it to a longer string that contains the old one, only narrow the
+   set of panics that pass the test, and need no label. Removing the `should_panic` itself never
+   fails this rule either; a test whose body lets the panic through then fails, and one whose
+   body catches it is point 5's limit.
 3. **The string is compared by its value.** `#[should_panic(expected = "x")]` and
    `#[should_panic = "x"]` are the same attribute, and escapes and raw strings are read as the
    string they denote, so switching between spellings of the same string is no change. The
@@ -66,8 +67,11 @@ asking for changes.
    change to the code under test, or to the test's body, that makes a different panic carry a
    message containing the same `expected` string is not seen by it, and neither is a
    non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere, such
-   as a reworded macro that `#[should_panic = msg!()]` names. Removing an assertion from the
-   body is still seen by point 7's assertion count; the rest is left to review.
+   as a reworded macro that `#[should_panic = msg!()]` names. Nor is a `should_panic` removed
+   from a test whose body now catches the panic itself, for example with
+   `assert!(std::panic::catch_unwind(|| update(0.0)).is_err())`, which passes on any panic.
+   Removing an assertion from the body is still seen by point 7's assertion count; the rest is
+   left to review.
 
 ## Enforcement
 
