@@ -127,7 +127,7 @@ pub(crate) struct Located {
 /// # Errors
 ///
 /// Returns what is wrong if `lints`, `lints/ui` or a case is a symbolic link, which the judge
-/// never follows (ADR-0022), if `lints/ui` holds anything but files `<name>.rs` and
+/// never follows (ADR-0022), if `lints/ui` holds anything but regular files `<name>.rs` and
 /// `<name>.stderr` (a directory, for one, whose cases the UI test compiles too), or if a case
 /// cannot be read, has a name that is not a target name, or passes a compiler flag that the
 /// ratchet cannot reproduce.
@@ -140,18 +140,19 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
             return Err(format!("the {side}'s {linked} is a symbolic link"));
         }
     }
-    let mut listed: Vec<(String, bool)> = Vec::new();
+    let mut listed: Vec<(String, fs::FileType)> = Vec::new();
     let entries = fs::read_dir(&directory)
         .map_err(|error| format!("cannot read the {side}'s {UI_DIRECTORY}: {error}"))?;
     for read in entries {
         let unreadable = |error: io::Error| format!("cannot read {UI_DIRECTORY}: {error}");
         let entry = read.map_err(unreadable)?;
-        let is_directory = entry.file_type().map_err(unreadable)?.is_dir();
-        listed.push((entry.file_name().to_string_lossy().into_owned(), is_directory));
+        // The entry's own type: a symbolic link is not followed.
+        let kind = entry.file_type().map_err(unreadable)?;
+        listed.push((entry.file_name().to_string_lossy().into_owned(), kind));
     }
-    listed.sort();
-    for (name, is_directory) in &listed {
-        check_ui_entry(side, name, *is_directory)?;
+    listed.sort_by(|first, second| first.0.cmp(&second.0));
+    for (name, kind) in &listed {
+        check_ui_entry(side, name, *kind)?;
     }
     let names: Vec<String> = listed.into_iter().map(|(name, _)| name).collect();
     let mut found = Vec::new();
@@ -180,25 +181,28 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     Ok(found)
 }
 
-/// Refuses an entry of `lints/ui` that the ratchet does not read: anything but a file named
-/// `<name>.rs` or `<name>.stderr`. The UI test (`compiletest_rs` 0.11, below `dylint_testing`)
-/// also compiles the `.rs` files in a subdirectory, and runs no case at all when a file
-/// `compiletest-ignore-dir` is there, so such an entry would escape the ratchet's judgement.
-fn check_ui_entry(side: &str, name: &str, is_directory: bool) -> Result<(), String> {
+/// Refuses an entry of `lints/ui` that the ratchet does not read: anything but a regular file
+/// named `<name>.rs` or `<name>.stderr`. The UI test (`compiletest_rs` 0.11, below
+/// `dylint_testing`) also compiles the `.rs` files in a subdirectory, following a symbolic link
+/// to one whatever its name, and runs no case at all when a file `compiletest-ignore-dir` is
+/// there, so such an entry would escape the ratchet's judgement.
+fn check_ui_entry(side: &str, name: &str, kind: fs::FileType) -> Result<(), String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     assert!(!name.is_empty() && !name.contains('/'), "an entry's name is one component: {name}");
-    let what = if is_directory {
-        "a directory"
-    } else if matches!(Path::new(name).extension().and_then(|e| e.to_str()), Some("rs" | "stderr"))
-    {
+    let is_read_name =
+        matches!(Path::new(name).extension().and_then(|e| e.to_str()), Some("rs" | "stderr"));
+    let what = if kind.is_symlink() {
+        "goes through a symbolic link, which the judge never follows"
+    } else if kind.is_dir() {
+        "is a directory, whose cases the UI test compiles but the ratchet does not read"
+    } else if kind.is_file() && is_read_name {
         return Ok(());
     } else {
-        "neither a case nor a case's expected output"
+        "is neither a case nor a case's expected output, which the ratchet does not read"
     };
     Err(format!(
-        "the {side}'s {UI_DIRECTORY}/{name} is {what}, which the ratchet does not read but the \
-         UI test may: keep only cases `<name>.rs` and their `<name>.stderr`, directly in \
-         {UI_DIRECTORY}"
+        "the {side}'s {UI_DIRECTORY}/{name} {what}: keep only cases `<name>.rs` and their \
+         `<name>.stderr`, as regular files directly in {UI_DIRECTORY}"
     ))
 }
 
@@ -1258,6 +1262,24 @@ mod tests {
         );
         fs::remove_file(base.root().join("lints/ui/compiletest-ignore-dir")).expect("the file");
         assert_eq!(cases(base.root(), "base").unwrap().len(), 1, "the case alone is read");
+    }
+
+    // Goal: a symbolic link in lints/ui is refused whatever its name, since the UI test follows
+    // one to a directory and compiles the cases there, even when it is named like an expected
+    // output that no case reads (#208).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_ui_is_refused_whatever_its_name() {
+        let base = Scratch::new("ratchet-ui-linked-entry");
+        base.write("lints/ui/main.rs", "fn main() {}\n");
+        base.write("lints/src/extra/inner.rs", "fn main() {}\n");
+        let target = base.root().join("lints/src/extra");
+        symlink(&target, base.root().join("lints/ui/x.stderr")).expect("a link");
+        let linked = cases(base.root(), "base").unwrap_err();
+        assert!(
+            linked.contains("the base's lints/ui/x.stderr goes through a symbolic link"),
+            "{linked}"
+        );
     }
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
