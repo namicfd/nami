@@ -277,12 +277,12 @@ const CARGO_LOCKED: &str = "cargo-locked";
 
 /// Reports every cargo command in the workflow or justfile `text` that may rewrite
 /// `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run without
-/// `--cargo-arg=--locked` (ADR-0001, issue #251).
+/// `--cargo-arg=--locked` (ADR-0001).
 ///
 /// Tidy has no shell or YAML parser (ADR-0001), so this reads words. A command is the words
-/// after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`, or a
-/// word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins. Comments and
-/// the values of YAML keys other than `run` are not code.
+/// after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`, `--`,
+/// or a word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins.
+/// Comments and the values of YAML keys other than `run` are not code.
 pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let mut violations = Vec::new();
@@ -346,13 +346,17 @@ fn unlocked_commands(words: &[(usize, &str)]) -> Vec<(usize, &'static str)> {
             unlocked.push((index, message));
         }
     }
-    assert!(unlocked.len() <= words.len(), "at most one command per word");
+    assert!(
+        unlocked.iter().all(|&(at, _)| words.iter().any(|&(index, _)| index == at)),
+        "every command is reported on a line that holds its words"
+    );
     unlocked
 }
 
 /// The quote that is open after `text`, given the one open before it: `'` or `"`, or `None`.
 /// A backslash does not escape a quote here.
 fn quote_after(before: Option<char>, text: &str) -> Option<char> {
+    assert!(before.is_none_or(|open| open == '\'' || open == '"'), "only a quote can be open");
     let mut quote = before;
     for character in text.chars() {
         quote = match quote {
@@ -367,11 +371,13 @@ fn quote_after(before: Option<char>, text: &str) -> Option<char> {
 
 /// Why the cargo command whose arguments start `rest` may rewrite `Cargo.lock`, or `None` if
 /// it cannot. `cargo xtask` is the alias in `.cargo/config.toml`, which passes `--locked`, and
-/// `cargo mutants --list` builds nothing.
+/// `cargo mutants --list` builds nothing. The words after `--` go to the program that cargo
+/// runs, not to cargo.
 fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
+    assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
     let mut arguments = Vec::new();
     for &(_, word) in rest {
-        if matches!(word, "|" | "||" | "&&") {
+        if matches!(word, "|" | "||" | "&&" | "--") {
             break;
         }
         arguments.push(word.trim_end_matches([')', ';']));
@@ -379,7 +385,7 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
             break;
         }
     }
-    assert!(arguments.len() <= rest.len(), "the arguments are a prefix of the words");
+    assert!(!arguments.contains(&"--"), "the program's arguments are not cargo's");
     let subcommand = arguments.iter().find(|argument| !argument.starts_with(['-', '+']));
     match subcommand {
         Some(&"xtask") => None,
@@ -525,7 +531,7 @@ mod tests {
         violations.iter().map(|violation| violation.line).collect()
     }
 
-    // Goal: issue #251: a cargo command without `--locked` is reported on its line, alone, after
+    // Goal: a cargo command without `--locked` is reported on its line, alone, after
     // `$(` or a justfile's `@`, and in a `run:` value; with `--locked` it is not.
     #[test]
     fn cargo_without_locked_is_reported() {
@@ -559,8 +565,9 @@ mod tests {
         assert_eq!(unlocked_lines("cargo build # --locked\n"), [1], "a comment passes nothing");
     }
 
-    // Goal: a command ends at `|`, `||`, `&&`, `)` or `;`, so a later word does not lock it,
-    // and a trailing `\` joins the next line, also at the end of the file.
+    // Goal: a command ends at `|`, `||`, `&&`, `)` or `;`, and cargo's own words end at `--`,
+    // so a later word does not lock it; a trailing `\` joins the next line, also at the end of
+    // the file.
     #[test]
     fn cargo_command_ends_where_the_shell_ends_it() {
         let none = Vec::<u32>::new();
@@ -569,6 +576,8 @@ mod tests {
         assert_eq!(unlocked_lines("cargo build && cargo test --locked\n"), [1]);
         assert_eq!(unlocked_lines("$(cargo build) --locked\n"), [1]);
         assert_eq!(unlocked_lines("cargo build; x --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo run -- --locked\n"), [1], "the program's flag");
+        assert_eq!(unlocked_lines("cargo run --locked -- -q\n"), none);
         assert_eq!(unlocked_lines("a:\n  cargo test \\\n    --locked\n"), none);
         assert_eq!(unlocked_lines("echo a \\\n  && cargo test \\\n  -q\n"), [2]);
         assert_eq!(unlocked_lines("cargo test \\"), [1]);

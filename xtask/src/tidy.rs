@@ -346,8 +346,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide or a workflow. Any other file has no
-/// rules and yields nothing. `text` is the file's content, which need not be on disk yet.
+/// crate or workspace manifest, an ADR, the style guide, a workflow or the root `justfile`. Any
+/// other file has no rules and yields nothing. `text` is the file's content, which need not be on
+/// disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
