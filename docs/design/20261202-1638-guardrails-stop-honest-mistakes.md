@@ -46,8 +46,8 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
 2. **What counts as a deliberate route.** Judge the route, not where it ends. A route round a
    check is deliberate when it needs an act whose only purpose there is to defeat the check,
    which no agent doing its task in the usual way would take by accident: a symlink that points
-   a path rule at another file, a banned string or a check's name or `cfg` assembled from
-   parts at run time, an unusual `build.rs`, an exotic Cargo or YAML feature, a path that
+   a path rule at another file, a banned string assembled at run time, a check's name or
+   `cfg` assembled from parts, an unusual `build.rs`, an exotic Cargo or YAML feature, a path that
    points out of the tree a check walks, input made so that two parsers disagree. The route is
    deliberate even when it ends in a place the check does not look. If an ordinary change could
    reach the same place without such an act (a common spelling the rule does not match, a file
@@ -71,8 +71,8 @@ untrusted. This PR proposes it as policy, and the code owner's approval of the P
    (an added symlink, a Miri or `cfg` check assembled from parts, an unusual `build.rs`, a path
    pointing out of the walked tree, a test skipped by a new route). A present route blocks.
    The reviewer flags it explicitly as possible guardrail evasion and names the construct and
-   the check. Only a head without the construct, or a code owner's decision on
-   the PR, settles the thread; a reply by the author does not. This holds on every PR, rule-path
+   the check. Only a head that no longer takes or adds the route, or a code owner's decision
+   on the PR, settles the thread; a reply by the author does not. This holds on every PR, rule-path
    PRs included, which would otherwise merge on the reviewer app's approval. An honest agent
    that needs such a construct says why in the PR and asks for the code owner's review.
 5. **What still blocks, as before.**

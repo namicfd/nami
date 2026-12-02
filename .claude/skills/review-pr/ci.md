@@ -80,8 +80,8 @@ Each reviewer ends with a `FINDINGS … END` block.
    request without its fix. Everything else is a suggestion.
    - **Evasion routes** (ADR-20261202-1638). A route round a check is deliberate when it needs
      an act whose only purpose is to defeat the check, which no agent doing its task would take
-     by accident: a symlink that points a path rule at another file, a banned string or a
-     check's name or `cfg` assembled from parts at run time, an unusual `build.rs`, an exotic
+     by accident: a symlink that points a path rule at another file, a banned string assembled
+     at run time, a check's name or `cfg` assembled from parts, an unusual `build.rs`, an exotic
      Cargo or YAML feature, a path that points out of the tree a check walks, input made so
      that two parsers disagree. Judge the
      route, not where it ends: if an ordinary change could reach the same unchecked place
@@ -97,9 +97,9 @@ Each reviewer ends with a `FINDINGS … END` block.
      `cfg` check assembled from parts, an unusual `build.rs`, a path pointing out of the walked
      tree, or a test skipped by a new route. Write
      `**Blocking** (<reviewer>, possible guardrail evasion)`, name the construct and the
-     check, and say that a code owner decides unless the head removes it. This holds on every
-     pull request, rule-path ones included. Only a head without the construct, or a code
-     owner's decision, settles the thread.
+     check, and say that a code owner decides unless the head stops taking or adding it. This
+     holds on every pull request, rule-path ones included. Only a head that no longer takes or
+     adds the route, or a code owner's decision, settles the thread.
    - **Still blocking, as before:** a pull request that weakens, narrows, silences or removes
      a check, which needs a policy ADR and the maintainer; and a route that lets external
      input reach or steer an agent, a review or CI: issues and comments by authors that
@@ -120,10 +120,10 @@ For each thread in `threads.md`, decide whether the head fixes what it says. A t
 counts as fixed when a reply shows that the finding is wrong and you confirm that in the tree
 yourself, or when you confirm in the tree that its finding is only a hypothetical route
 (step 2), with or without a reply. A possible-guardrail-evasion thread is fixed only by a head
-without the construct, or by a code owner's decision. A thread that someone other than the
-reviewer or a code owner resolved is still open, as is one that a code owner resolved on a pull
-request they opened, and so is a thread whose finding `threads.md` withholds because someone
-else edited it.
+that no longer takes or adds the route, or by a code owner's decision. A thread that someone
+other than the reviewer or a code owner resolved is still open, as is one that a code owner
+resolved on a pull request they opened, and so is a thread whose finding `threads.md` withholds
+because someone else edited it.
 
 **Who wrote what is verified for you.** The workflow, not you, decides who wrote each comment:
 it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`, and it leaves out a
