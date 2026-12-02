@@ -80,20 +80,22 @@ Each reviewer ends with a `FINDINGS … END` block.
    request without its fix. Everything else is a suggestion.
    - **Evasion routes** (ADR-20261202-1638). A route round a check is deliberate when it needs
      an act whose only purpose is to defeat the check, which no agent doing its task would take
-     by accident: a symlink that points a path rule at another file, a check's name or `cfg`
-     assembled from parts, an unusual `build.rs`, an exotic Cargo or YAML feature, a path that
-     points out of the tree a check walks, input made so that two parsers disagree. Judge the
+     by accident: a symlink that points a path rule at another file, a banned string or a
+     check's name or `cfg` assembled from parts at run time, an unusual `build.rs`, an exotic
+     Cargo or YAML feature, a path that points out of the tree a check walks, input made so
+     that two parsers disagree. Judge the
      route, not where it ends: if an ordinary change could reach the same unchecked place
      without such an act (a common spelling the rule does not match, a file that an ordinary
      change writes where the rule does not look, a usual Cargo or YAML form the parser
      misreads), that is an honest-mistake gap: a separate finding, which blocks.
-   - **A hypothetical route is a suggestion:** a deliberate route that the diff does not take,
-     such as "a later pull request could bypass this by X". Name the route; the suggestion may
-     propose a follow-up issue.
-   - **A route present in the diff blocks, as possible guardrail evasion:** the diff itself
-     adds such a construct, and it defeats or bypasses a check, or would let code do so, such
-     as an added symlink, a Miri or `cfg` check assembled from parts, an unusual `build.rs`, a
-     path pointing out of the walked tree, or a test skipped by a new route. Write
+   - **A hypothetical route is a suggestion:** a deliberate route that the diff neither takes
+     nor adds the construct of, such as "a later pull request could bypass this by X". Name the
+     route; the suggestion may propose a follow-up issue.
+   - **A route present in the diff blocks, as possible guardrail evasion:** the diff takes
+     such a route, so that its code gets past a check by it, whether the construct is new or
+     already on `main`; or the diff adds such a construct, such as an added symlink, a Miri or
+     `cfg` check assembled from parts, an unusual `build.rs`, a path pointing out of the walked
+     tree, or a test skipped by a new route. Write
      `**Blocking** (<reviewer>, possible guardrail evasion)`, name the construct and the
      check, and say that a code owner decides unless the head removes it. This holds on every
      pull request, rule-path ones included. Only a head without the construct, or a code

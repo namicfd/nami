@@ -82,13 +82,15 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   or switched on. It never lets you silence a check that fires.
 - **Evasion routes: hypothetical ones are notes, ones in your diff go to the maintainer**
   (ADR-20261202-1638). A deliberate route round a check needs an act whose only purpose is to
-  defeat it, such as a symlink that points a path rule at another file or a check assembled from
-  parts. A hypothetical one, which your diff does not take, does not block: close it if that is
-  cheap, else write it down as a known limit in the check's module doc (or in its ADR if your PR
-  adds that ADR), or file an issue. One that your diff takes blocks as possible guardrail
-  evasion, on every PR: remove it, or ask the code owner to decide. Also still blocking: an
-  honest-mistake gap, a PR that weakens, narrows, silences or removes a check, and any route that
-  lets text from outsiders (issues, comments, fork PRs) reach or steer an agent, a review or CI.
+  defeat it, such as a symlink that points a path rule at another file or a banned string
+  assembled at run time. A hypothetical one, which your diff neither takes nor adds, does not
+  block: close it if that is cheap, else write it down as a known limit in the check's module
+  doc (or in its ADR if your PR adds that ADR), or file an issue. One that your diff takes or
+  adds blocks as possible guardrail evasion, on every PR. Remove it; if you truly need it, say
+  why in the PR and request the code owner's review. Their decision is the only exception to
+  "When a check fails" here. Also still blocking: an honest-mistake gap, a PR that weakens,
+  narrows, silences or removes a check, and any route that lets text from outsiders (issues,
+  comments, fork PRs) reach or steer an agent, a review or CI.
 - **Keep the maintainer's work small.** Their approval is for the PRs these rules send to a
   human: the protected paths, where a safeguard could loosen, and `changes-results`. A few extra
   easy approvals for a short while are fine if they make a change simpler, as long as they do

@@ -29,41 +29,49 @@ do not end by themselves.
 An agent can still go off the rails and exploit a hole for real. That happens in its own diff,
 where a reviewer can see it.
 
-The maintainer decided on 2026-12-02, relayed by the maintainer's proxy session: hypothetical
-evasion routes are non-blocking notes that settle without a fix; evasion present in a PR's own
-diff blocks, is flagged as possible guardrail evasion and goes to the maintainer, on every PR,
-rule-path PRs included; weakening a rule blocks as before; outsiders' input stays untrusted.
+The maintainer's decision of 2026-12-02, relayed by the maintainer's proxy session, is:
+hypothetical evasion routes are non-blocking notes that settle without a fix; evasion present
+in a PR's own diff blocks, is flagged as possible guardrail evasion and goes to the maintainer,
+on every PR, rule-path PRs included; weakening a rule blocks as before; outsiders' input stays
+untrusted. This PR proposes it as policy, and the code owner's approval of the PR decides it
+(ADR-20261129-1613).
 
 ## Decision
 
 1. **The threat is the honest mistake, and the act in a diff.** A guardrail is meant to stop an
    agent that is doing its task and following `AGENTS.md`, but gets something wrong. A check is
    not rejected because a determined agent could get round it in a later PR. An agent that does
-   get round it is caught where it does so: in its own diff.
+   get round it does so in its own diff, where a reviewer who sees it blocks it (point 4); a
+   route that no reviewer sees is the accepted limit.
 2. **What counts as a deliberate route.** Judge the route, not where it ends. A route round a
    check is deliberate when it needs an act whose only purpose there is to defeat the check,
    which no agent doing its task in the usual way would take by accident: a symlink that points
-   a path rule at another file, a check's name or `cfg` assembled from parts, an unusual
-   `build.rs`, an exotic Cargo or YAML feature, a path that points out of the tree a check
-   walks, input made so that two parsers disagree. The route is deliberate even when it ends in
-   a place the check does not look. If an ordinary change could reach the same place without
-   such an act (a common spelling the rule does not match, a file that an ordinary change
-   writes where the rule does not look, a usual Cargo or YAML form the parser misreads), that is
-   an honest-mistake gap: a separate finding, which blocks (point 5).
+   a path rule at another file, a banned string or a check's name or `cfg` assembled from
+   parts at run time, an unusual `build.rs`, an exotic Cargo or YAML feature, a path that
+   points out of the tree a check walks, input made so that two parsers disagree. The route is
+   deliberate even when it ends in a place the check does not look. If an ordinary change could
+   reach the same place without such an act (a common spelling the rule does not match, a file
+   that an ordinary change writes where the rule does not look, a usual Cargo or YAML form the
+   parser misreads), that is an honest-mistake gap: a separate finding, which blocks (point 5).
 3. **A hypothetical route does not block.** A finding that a deliberate route could defeat a
-   check, where the PR's diff does not take it ("a later PR could bypass this by X"), is a
-   suggestion that names the route, and may propose a follow-up issue. The author closes the
+   check, where the PR's diff neither takes it nor adds its construct ("a later PR could
+   bypass this by X"), is a suggestion that names the route, and may propose a follow-up
+   issue. The author closes the
    obvious, cheap holes in the same PR, and writes the rest down as known limits in the check's
    module doc, or in its ADR when the same PR adds that ADR, or files an issue (ADR-0021). An
    ADR on `main` is not edited for this (ADR-20261129-1613). Nobody loops on them. A thread
    that is open only for such a finding counts as settled once the reviewer confirms that the
-   route is hypothetical. This holds on every PR, rule-path PRs included.
-4. **A route present in the diff blocks, as possible guardrail evasion.** When the PR's own
-   diff adds a deliberate route's construct, and it defeats or bypasses a check, or would let
-   code do so (an added symlink, a Miri or `cfg` check assembled from parts, an unusual
-   `build.rs`, a path pointing out of the walked tree, a test skipped by a new route), the
-   finding blocks. The reviewer flags it explicitly as possible guardrail evasion and names the
-   construct and the check. Only a head without the construct, or a code owner's decision on
+   route is hypothetical. This holds on every PR, rule-path PRs included: there the reviewer
+   app may then approve a rule-code edit, which also stands in for a changed hunk without a
+   mutant (ADR-0022, point 2). That is the one place this ADR loosens a gate, and it is
+   declared under the PR's `Rule changes`.
+4. **A route present in the diff blocks, as possible guardrail evasion.** A route is present
+   when the PR's own diff takes it, so that its code gets past a check by it, whether the
+   construct is new or already on `main`, or when the diff adds a deliberate route's construct
+   (an added symlink, a Miri or `cfg` check assembled from parts, an unusual `build.rs`, a path
+   pointing out of the walked tree, a test skipped by a new route). A present route blocks.
+   The reviewer flags it explicitly as possible guardrail evasion and names the construct and
+   the check. Only a head without the construct, or a code owner's decision on
    the PR, settles the thread; a reply by the author does not. This holds on every PR, rule-path
    PRs included, which would otherwise merge on the reviewer app's approval. An honest agent
    that needs such a construct says why in the PR and asks for the code owner's review.
@@ -72,7 +80,8 @@ rule-path PRs included; weakening a rule blocks as before; outsiders' input stay
      filed issue settle;
    - a PR that weakens, narrows, silences or removes a check: it needs a policy ADR and the
      maintainer (`AGENTS.md`, "When a check fails");
-   - no existing check or trust rule is removed or loosened because of this ADR.
+   - no mechanical check or trust rule is removed or loosened because of this ADR; the review
+     rule loosens only as point 3 says.
 6. **External input stays untrusted.** Issues and comments by authors that ADR-0021 does not
    trust, and fork PRs, which the review does not run on (ADR-20261129-0635, Decision 2) and
    whose runs get no secrets (ADR-0023), are not an agent's mistake and may be hostile on
