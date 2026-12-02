@@ -43,7 +43,8 @@ pub use assertions::AssertionStats;
 /// Upper bound on directories visited, so the walk is bounded (`TIGER_STYLE.md`, Limits).
 const DIRECTORIES_MAX: u32 = 100_000;
 
-/// Directory names that the source walk never enters. Documents are listed separately.
+/// Directory names that the source walk never enters, except below the actions directory
+/// (`is_skipped`). Documents are listed separately.
 const SKIPPED_DIRECTORIES: [&str; 3] = ["target", ".git", "docs"];
 
 /// Tidy's own fixtures hold deliberate violations, so the walk skips them.
@@ -452,8 +453,8 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips build output, documents, tidy's fixtures and nested checkouts (git
-/// worktrees such as `.claude/worktrees/*`).
+/// sorted order. Skips build output and documents, except below `.github/actions/`, tidy's
+/// fixtures, and nested checkouts (git worktrees such as `.claude/worktrees/*`).
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
@@ -827,7 +828,8 @@ mod tests {
     }
 
     // Goal: the walk reads sources below no skipped directory, and the documents with rules,
-    // and nothing below `docs/`, `target/`, tidy's fixtures or the root `.claude/`.
+    // and nothing below the root's `docs/`, a `target/` outside `.github/actions/`, tidy's
+    // fixtures or the root `.claude/`.
     #[test]
     fn walked_files_are_recognised() {
         let root = crate::workspace_root();
@@ -849,7 +851,7 @@ mod tests {
     fn walk_lists_actions_in_directories_of_any_name() {
         let scratch = Scratch::new("action-walk");
         for relative in [".github/actions/docs/action.yml", ".github/actions/a/target/action.yml"] {
-            scratch.write(relative, "runs:\n  steps:\n    - run: cargo install just\n");
+            scratch.write(relative, "name: an action\n");
         }
         scratch.write(".github/actions/checkout/.git", "gitdir: elsewhere\n");
         scratch.write(".github/actions/checkout/action.yml", "");
