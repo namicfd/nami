@@ -292,8 +292,8 @@ fn count(value: Option<&Value>) -> Option<u32> {
 ///
 /// GitHub links `@name` and `@org/team` only when the name follows the `@` directly. Code
 /// spans are no exception. Telling a code span from an unmatched backtick needs
-/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention. A
-/// zero-width space in code shown in a review costs little.
+/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention. A zero-width
+/// space in code shown in a review costs little.
 #[must_use]
 pub fn unmention(text: &str) -> String {
     let broken = text.replace('@', "@\u{200B}");
