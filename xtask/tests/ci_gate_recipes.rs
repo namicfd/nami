@@ -265,64 +265,89 @@ fn loop_variables(parts: &str) -> Vec<String> {
     names
 }
 
-/// The key of a YAML line `[- ]<key>: ...`, quotes left out, or "" for a line without a colon.
-fn yaml_key(line: &str) -> &str {
-    let text = line.trim().trim_start_matches("- ");
-    text.split_once(':').map_or("", |(key, _)| key.trim().trim_matches(['"', '\'']))
+/// A line of a job that `gate` needs, outside a script, as [`plain_entry`] reads it.
+struct Entry<'line> {
+    /// Its key.
+    key: &'line str,
+    /// Its value: the text after `: `, or "" when the line ends at the colon.
+    value: &'line str,
+    /// As many spaces as the key is indented, past a `- `.
+    column: String,
+}
+
+/// Reads `line`, a line of job `job` outside a script, after checking that it is plain block
+/// YAML: spaces, an optional `- `, a key of letters, digits, `_` and `-`, a colon, and either
+/// nothing or a space and a value that starts no flow collection, tag, anchor or alias.
+/// Anything else fails, so that no key can hide from [`check_needed_job`]: a tab, a second
+/// space after the dash, a quoted or escaped key, an explicit key, a merge key or an alias.
+fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
+    let text = line.trim_start_matches(' ');
+    let item = text.strip_prefix("- ").unwrap_or(text);
+    let plain = format!("job `{job}` is plain block YAML");
+    let (key, rest) =
+        item.split_once(':').unwrap_or_else(|| panic!("{plain}, `[- ]<key>: <value>`: {line}"));
+    let key_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
+    let is_plain_key = !key.is_empty() && key.bytes().all(key_byte);
+    assert!(is_plain_key, "{plain}, keys of letters, digits, `_` and `-`: {line}");
+    let value = rest.strip_prefix(' ').unwrap_or(rest);
+    assert!(rest.is_empty() || rest.starts_with(' '), "{plain}, a space after the colon: {line}");
+    let opens = value.starts_with(['{', '[', '!', '&', '*', ' ', '\t']);
+    assert!(!opens, "{plain}, no flow collection, tag, anchor or alias: {line}");
+    let column = " ".repeat(line.len() - item.len());
+    Entry { key, value, column }
 }
 
 /// A step of a job that `gate` needs, as [`check_needed_job`] reads it.
 struct Step {
-    /// The keys of its lines, in order: "" for a line without a colon.
+    /// The keys of its lines outside a script, in order.
     keys: Vec<String>,
     /// Whether one of its lines is `run: just ...`.
     runs_just: bool,
 }
 
-/// True if `line` uses YAML that could hide a key from [`check_needed_job`]: a line, or the
-/// value of its key, that starts a flow mapping or sequence, an explicit key, a tag, an
-/// anchor, an alias or a merge key, or a key with a backslash, which a double-quoted key
-/// could use to escape a character. The lines of a `run: |` script are read the same way, so
-/// a script line that starts with one of these marks fails too: write it another way.
-fn hides_keys(line: &str) -> bool {
-    let item = line.trim().trim_start_matches("- ");
-    let (raw_key, value) = item.split_once(':').unwrap_or(("", ""));
-    let marks = ["{", "[", "?", "!", "&", "*", "<<"];
-    let opens = |text: &str| marks.iter().any(|mark| text.starts_with(mark));
-    opens(item) || opens(value.trim_start()) || raw_key.contains('\\')
-}
-
 /// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: no line of it
-/// names `continue-on-error`, the job has no `if:`, and a step that runs `just` has exactly the
-/// keys `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip or replace its recipes.
-/// A step starts at a line `      - `, six spaces deep, and holds the lines below it that are
-/// indented deeper; a `run: just` or `if:` line outside a step fails, and so does a line that
-/// [`hides_keys`].
+/// names `continue-on-error`, each line outside a script is a [`plain_entry`], each job-level
+/// key appears once, the job has no `if:`, and a step that runs `just` has exactly the keys
+/// `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip or replace its recipes. A
+/// script is the lines below a key whose value starts with `|` or `>`, indented deeper than
+/// that key. A step starts at a line `      - `, six spaces deep, and holds the lines below
+/// it that are indented deeper; a `run: just` or `if:` line outside a step fails.
 fn check_needed_job(job: &Job) {
     let key = &job.key;
     let mut steps: Vec<Step> = Vec::new();
+    let mut job_keys: Vec<&str> = Vec::new();
     let mut in_step = false;
+    let mut script: Option<String> = None;
     for line in job.body.lines() {
+        assert!(
+            !line.contains("continue-on-error"),
+            "job `{key}` fails when a step fails: no `continue-on-error:`: {line}"
+        );
+        if script.as_ref().is_some_and(|deeper| line.starts_with(deeper.as_str())) {
+            continue;
+        }
+        let entry = plain_entry(key, line);
+        script = entry.value.starts_with(['|', '>']).then(|| format!("{} ", entry.column));
         let starts_step = line.starts_with("      - ");
         if starts_step {
             steps.push(Step { keys: Vec::new(), runs_just: false });
         }
         in_step = starts_step || (in_step && line.starts_with("        "));
-        let line_key = yaml_key(line);
-        assert!(
-            !line.contains("continue-on-error"),
-            "job `{key}` fails when a step fails: no `continue-on-error:`: {line}"
-        );
-        assert!(!hides_keys(line), "job `{key}` has only plain block YAML: {line}");
-        let runs_just = line.trim().trim_start_matches("- ").starts_with("run: just ");
+        let runs_just = entry.key == "run" && entry.value.starts_with("just ");
         if in_step {
             let step = steps.last_mut().expect("a line `      - ` started the step");
-            step.keys.push(line_key.to_owned());
+            step.keys.push(entry.key.to_owned());
             step.runs_just |= runs_just;
-        } else {
-            let is_if = line_key == "if";
-            assert!(!is_if, "job `{key}`, which `gate` needs, runs whatever happens: {line}");
-            assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
+            continue;
+        }
+        assert!(
+            entry.key != "if",
+            "job `{key}`, which `gate` needs, runs whatever happens: {line}"
+        );
+        assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
+        if entry.column == "    " {
+            assert!(!job_keys.contains(&entry.key), "job `{key}` has each key once: {line}");
+            job_keys.push(entry.key);
         }
     }
     for step in steps.iter().filter(|step| step.runs_just) {
@@ -514,12 +539,10 @@ fn unexpected_shapes_fail() {
 // `gate`'s `if: always()`, change its `!= success` test or its `exit "$failed"`, add a
 // `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
 // unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
-// that list unterminated; give a needed job an `if:`, a quoted `'if':` or a
-// `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:`, a
-// second `run:` or a `continue-on-error:`, run `just` outside a step, hide a key in a flow
-// mapping, an explicit key, an alias, a merge key, a tag or an escaped double-quoted key, give
-// two results one variable, or add a second job of the same key. Each fails for the reason it
-// names.
+// that list unterminated; give a needed job an `if:` or a `continue-on-error:`, give its step
+// that runs `just` an `if:`, a `shell:`, an `env:`, a second `run:` or a
+// `continue-on-error:`, run `just` outside a step, give two results one variable, or add a
+// second job of the same key. Each fails for the reason it names.
 #[test]
 fn edits_that_disable_gate_fail() {
     let fails = |workflow: String, reason: &str| {
@@ -547,7 +570,6 @@ fn edits_that_disable_gate_fail() {
     fails(default, "needs.<job>.result }}`");
     let job_if = "runs whatever happens";
     fails(workflow_with(&format!("    if: false\n{STEP}"), ""), job_if);
-    fails(workflow_with(&format!("    'if': false\n{STEP}"), ""), job_if);
     let only_name_run = "has only `name:` and `run:`";
     let step_if = STEP.replace("        run:", "        if: false\n        run:");
     fails(workflow_with(&step_if, ""), only_name_run);
@@ -563,15 +585,6 @@ fn edits_that_disable_gate_fail() {
     fails(workflow_with(&format!("{STEP}        run: true\n"), ""), "each once");
     let flow_quiet = format!("{STEP}      - {{ name: x, continue-on-error: true, run: true }}\n");
     fails(workflow_with(&flow_quiet, ""), "no `continue-on-error:`");
-    let plain = "has only plain block YAML";
-    fails(workflow_with(&format!("{STEP}      - {{ name: x, run: true }}\n"), ""), plain);
-    fails(workflow_with(&format!("{STEP}      - name: x\n        ? if\n"), ""), plain);
-    fails(workflow_with(&format!("{STEP}      - *quiet\n"), ""), plain);
-    fails(workflow_with(&format!("    <<: *quiet\n{STEP}"), ""), plain);
-    let escaped = "\"continue\\x2don\\x2derror\": true\n";
-    fails(workflow_with(&format!("{STEP}      - name: x\n        {escaped}"), ""), plain);
-    fails(workflow_with(&format!("    {escaped}{STEP}"), ""), plain);
-    fails(workflow_with(&format!("    !!str if: false\n{STEP}"), ""), plain);
     let one_variable = good()
         .replace("[a]", "[a, b]")
         .replace("needs.a.result }}\n", "needs.a.result }}\n          A: ${{ needs.b.result }}\n")
@@ -579,4 +592,43 @@ fn edits_that_disable_gate_fail() {
         + "  b:\n    steps: []\n";
     fails(one_variable, "a variable of its own");
     fails(good() + "  a:\n    steps: []\n", "each job key once");
+}
+
+// Goal: no key of a needed job hides from the check, however the YAML spells it. Method: a
+// quoted key, a flow mapping, an explicit key, an alias as a step or as a value, a merge key,
+// an escaped double-quoted key, a tag, a second space or a tab after a step's dash (one of
+// them bringing in another job's step that has `continue-on-error:`), and a job-level key
+// written twice each fail. A needed job with a script, an `env:` and a `with:` reads, and its
+// script's lines may start with any text.
+#[test]
+fn needed_jobs_are_plain_yaml() {
+    let fails = |job_a: &str, extra: &str, reason: &str| {
+        let message = workflow_panic(workflow_with(job_a, extra));
+        assert!(message.contains(reason), "expected `{reason}`: {message}");
+    };
+    let plain = "is plain block YAML";
+    fails(&format!("    'if': false\n{STEP}"), "", plain);
+    fails(&format!("{STEP}      - {{ name: x, run: true }}\n"), "", plain);
+    fails(&format!("{STEP}      - name: x\n        ? if\n"), "", plain);
+    fails(&format!("{STEP}      - *quiet\n"), "", plain);
+    fails(&format!("    <<: *quiet\n{STEP}"), "", plain);
+    fails(&format!("{STEP}    env: *quiet\n"), "", "no flow collection, tag, anchor or alias");
+    let escaped = "\"continue\\x2don\\x2derror\": true\n";
+    fails(&format!("{STEP}      - name: x\n        {escaped}"), "", plain);
+    fails(&format!("    {escaped}{STEP}"), "", plain);
+    fails(&format!("    !!str if: false\n{STEP}"), "", plain);
+    fails(&format!("{STEP}      -   !!str if: false\n"), "", plain);
+    let quiet = "  b:\n    steps:\n      - &quiet\n        name: x\n        \
+                 continue-on-error: true\n        run: cargo test\n";
+    fails(&format!("{STEP}      -   *quiet\n"), quiet, plain);
+    fails(&format!("{STEP}      -\t*quiet\n"), quiet, plain);
+    fails(&format!("{STEP}      -\tname: x\n        run: true\n"), "", plain);
+    let second_steps = format!("{STEP}    steps:\n      - name: x\n        run: echo\n");
+    fails(&second_steps, "", "job `a` has each key once");
+    let good_job = format!(
+        "    env:\n      X: \"*\"\n{STEP}      - uses: ./setup\n        with:\n          \
+         cache: x\n      - name: check\n        run: |\n          [[ -n x ]] && echo *\n          \
+         - {{ ? & ! }}\n"
+    );
+    assert_eq!(workflow_recipes(&workflow_with(&good_job, "")), ["a"], "a plain needed job");
 }
