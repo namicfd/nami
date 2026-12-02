@@ -677,7 +677,9 @@ fn only_the_reviewer_app_s_verdicts_count() {
 
 // Goal: a delta's post checks that the reviewer app gave a verdict on `--since`, else it gives
 // no verdict; with one, it posts the review and says that it covered only the change since that
-// head. A full review says that it covered the whole pull request (ADR-20261202-0631).
+// head. A full review says that it covered the whole pull request (ADR-20261202-0631). A
+// `--since` that is not a full SHA, a `--since` without a value, or another option is refused
+// with its own error, and nothing is written.
 #[test]
 fn a_delta_stands_only_on_an_earlier_verdict() {
     let since = "1".repeat(40);
