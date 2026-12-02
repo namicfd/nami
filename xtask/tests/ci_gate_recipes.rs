@@ -619,10 +619,10 @@ fn edits_that_disable_gate_fail() {
 // tag, a second space or a tab after a step's dash (one of them bringing in another job's
 // step that has `continue-on-error:`), a job-level key written twice, two spaces after a
 // colon, a lone carriage return that YAML reads as a line break, in a step's line or in a
-// script's and in a workflow whose other lines end in `\r\n`, and U+0085, U+2028 and U+2029,
-// which YAML 1.1 reads as line breaks, each fail. A needed job with a script, an `env:` and a
-// `with:` reads, and its script's lines may start with any text; so does a workflow whose lines
-// end in `\r\n`.
+// script's, in a workflow whose other lines end in `\r\n` and right before a `\r\n`, and U+0085,
+// U+2028 and U+2029, which YAML 1.1 reads as line breaks, each fail. A needed job with a script, an
+// `env:` and a `with:` reads, and its script's lines may start with any text; so does a workflow
+// whose lines end in `\r\n`.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -665,6 +665,7 @@ fn needed_jobs_are_plain_yaml() {
     );
     let crlf_message = workflow_panic(workflow_with(&lone_cr, "").replace('\n', "\r\n"));
     assert!(crlf_message.contains(line_break), "a lone \\r among \\r\\n: {crlf_message}");
+    fails(&STEP.replace("run: just a\n", "run: just a\r\r\n"), "", line_break);
     for unicode_break in ['\u{85}', '\u{2028}', '\u{2029}'] {
         let hidden = format!("just a{unicode_break}        if: false\n        run");
         fails(&STEP.replace("just a\n        run", &hidden), "", line_break);
