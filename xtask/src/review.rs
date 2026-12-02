@@ -620,7 +620,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
-    let state = "open, and listed by `cargo xtask task ready`";
+    let state = "open and workable (trusted, one kind label, no pending decision)";
     let one_line =
         issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
     let title: String = if issue.title.chars().count() > TITLE_MAX {
