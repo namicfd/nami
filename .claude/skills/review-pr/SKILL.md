@@ -38,6 +38,7 @@ git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
 - One run of this skill per PR per checkout: a second run would remove the first one's worktree. The `&&` keeps a failed fetch from reviewing a stale ref; check that the worktree's `HEAD` equals `headRefOid` before you go on.
 - Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
+- If no plan task or issue bounds the PR (requested work on `req/<slug>`, or a `task/<id>` that no plan defines), its scope is the description's Summary (ADR-20261202-0629). A missing task is not a finding; a change that the Summary does not account for blocks. Tell `tigerstyle-reviewer` so.
 
 ## 3. Run both reviewers in parallel
 

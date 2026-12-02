@@ -23,7 +23,9 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 - **One agent per task, issue or PR.** A plan task is claimed with `cargo xtask task claim <id>`
   and an issue with `cargo xtask task claim issue-<n>`. The pushed branch `task/<id>` is the
   claim (ADR-20261129-1827). Don't invent branch names such as `fix/issue-<n>`: other sessions
-  would not see the claim.
+  would not see the claim. Work the maintainer asks for directly goes on `req/<slug>`, made
+  from `origin/main` with no plan task, issue or claim, and its PR's Summary says what was
+  asked and what it touches (ADR-20261202-0629).
 - **Before you brief an agent on an issue,** read the issue's decision record. A brief that
   contradicts a decision the maintainer recorded costs review rounds and an ADR.
 
@@ -114,7 +116,8 @@ technical ADR if one is needed. What done looks like.>
 1. Work in your own worktree, `.claude/worktrees/<name>`, never in another checkout. Claim with
    `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask task claim <id>` from an up-to-date `main`.
    For a stacked task, claim from a checkout of the dependency's pushed branch instead. Touch
-   only the task's owner paths. Follow AGENTS.md.
+   only the task's owner paths. For requested work, branch `req/<slug>` from `origin/main`
+   and claim nothing. Follow AGENTS.md.
 2. `just check` before every commit, and `just check-full` before you mark the PR ready
    (AGENTS.md).
 3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate

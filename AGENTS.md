@@ -223,8 +223,8 @@ The authoritative list is `.github/CODEOWNERS`.
 
 ## Workflow
 
-- **One task per session.** Work on your own branch or worktree, open a PR, and never push to
-  `main`.
+- **One piece of work per session.** Work on your own branch or worktree, open a PR, and never
+  push to `main`.
 - **You act as `nami-agent[bot]`.** In Claude Code, `.claude/settings.json` already makes git
   commit and push as the bot, so use plain commands: `git push origin <branch>`. Prefix gh with
   `GH_TOKEN=$(xtask/agent-token.sh)`. If a push or token is refused, stop and ask. Never use a
@@ -242,12 +242,16 @@ The authoritative list is `.github/CODEOWNERS`.
   - To start a task whose dependency is still open, claim it from a checkout of the
     dependency's pushed branch (a stack). Open its PR only after the one below it merged.
   - Read the task's `### <id>` section in its `plan.md` before you start.
-  - One task, one branch `task/<id>`, one PR. Touch only the task's `owner_paths`.
+  - A plan task gets one branch `task/<id>` and one PR. Touch only the task's `owner_paths`.
+    An issue keeps its branch `task/issue-<n>`.
   - Your PR sets your task's `passes` to `true`, once `cargo xtask task test <id>` passes;
     `check-pr` runs the tests again in the merge queue. Never touch another task's `passes`,
     and never set one back to `false`.
   - If you give up on a task, `cargo xtask task release <id>`, which deletes its branch and
     closes its PR, and say why in the plan.
+- **Work the maintainer asks for directly** goes on a branch `req/<slug>` (ADR-20261202-0629).
+  It needs no plan task, issue or claim. Its PR's Summary says what was asked and what the PR
+  touches: the reviewer judges its scope against that.
 - **A reference lands before the feature it tests.** Never write the reference for code you also
   implement.
 - **A change that alters output bits** is labelled `changes-results` and waits for a human. Explain
