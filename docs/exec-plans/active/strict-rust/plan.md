@@ -464,27 +464,18 @@ base and of the head with `syn` and fails if the head:
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
-  gates a test by a new `cfg` predicate (ADR-20261202-1021);
+  changes the predicate of one (ADR-20261202-1021, points 1 and 2);
+- gains a `cfg` predicate other than `test` in test code, or one that names `miri` anywhere
+  (ADR-20261202-1021, point 3);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
-The `cfg_attr` form counts in the same tests as the bare form, also inside a nested `cfg_attr`
-or next to other attributes in the same one, and Miri's predicate is not exempt. The check
-compares each test's `ignore` and `should_panic` attributes with their predicates, the bare form
-having none: one whose predicate is not on the same test in the base is added, so
-`cfg_attr(miri, ignore)` becoming `cfg_attr(any(miri, test), ignore)` or `#[ignore]` fails. A
-changed reason, the string of `ignore = "..."`, alone does not. A test that gains a `cfg` gate
-other than `test` (a `#[cfg(...)]` predicate on the test, on an enclosing module, or at the top
-of its file, that it did not have in the base; for a new test, that its enclosing modules did
-not have there), or whose body gains a `cfg!`, counts as having an added ignore too. Removing a
-gate never fails. Three
-acceptance tests check each case in both directions, failing without the label and passing
-with a code owner's: `added_cfg_attr_ignore_needs_the_label` (an added
-`#[cfg_attr(miri, ignore = "...")]`, and `should_panic` in a nested `cfg_attr`),
-`changed_ignore_predicate_needs_the_label` (`miri` becoming `any(miri, test)`) and
-`added_cfg_gate_on_a_test_needs_the_label` (`#[cfg(not(miri))]` on a test and on its module,
-and `if cfg!(miri) { return; }` in its body; passing without the label, a new test in an
-unchanged `#[cfg(test)] mod tests` and a removed `#[cfg(not(miri))]`).
+ADR-20261202-1021 defines test code, predicates and what counts as gained: the check counts
+each predicate per file in the base and the head, rather than matching a list of forms, and
+removing a predicate or an attribute never fails. Its Enforcement section lists the three
+acceptance tests that pin points 1 to 3, `added_cfg_attr_ignore_needs_the_label`,
+`changed_ignore_predicate_needs_the_label` and `gained_cfg_predicate_needs_the_label`, with
+their failing and passing cases.
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
@@ -558,15 +549,15 @@ build.
 
 ### bans-and-file-rules
 
-Two parts, the tasks `escape-and-float-bans` and `file-tree-rules` before 2026-12-02: bans with
-planted violations, then workspace rules. Both fire a few times at most, and both wait for the
-owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whitespace in two
+Three parts: bans with planted violations and workspace rules, the tasks `escape-and-float-bans`
+and `file-tree-rules` before 2026-12-02, then a small tidy extension. The first two fire a few
+times at most, and both wait for the owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whitespace in two
 files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which the list allows),
 no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`, `.json`, `.lock`,
 `.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`, `justfile`,
-`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. A third,
-small part comes last: [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr) extends
-tidy's `ignore-reason`.
+`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. The third
+part, [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr), extends tidy's
+`ignore-reason`.
 
 #### Escape and float bans
 
