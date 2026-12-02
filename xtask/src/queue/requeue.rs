@@ -16,25 +16,43 @@ use std::path::Path;
 use super::forge::PullComment;
 use crate::issue::trust::CI_LOGIN;
 
-/// The transient failures, each as the parts that one log line must all contain. A log is
-/// text that the PR's run printed, so a PR could print a marker itself: that buys it one more
-/// run of the queue at the same head, and no more.
-pub const MARKERS: [&[&str]; 1] = [
+/// The transient failures: the text that a printed log line starts with, right after the
+/// timestamp that GitHub puts in front of every line. A log is text that the PR's run printed,
+/// so a PR could print a marker itself: that buys it one more run of the queue at the same
+/// head, and no more.
+pub const MARKERS: [&str; 1] = [
     // `guardrails.yml`'s step "The pull request's mutation evidence (merge group)" prints this
     // when GitHub's artifact egress limit refused every download it tried (`HTTP 503: 503
     // Egress is over the account limit.`; ADR-20261202-0658 records the run), so the ratchet
-    // had no evidence to judge. Not the raw 503 line: the step tries older runs after
-    // a refused download, and a job that found evidence after all can fail for a real reason.
-    &["ratchet: transient: the artifact egress limit refused every download"],
+    // had no evidence to judge. Not the raw 503 line: the step tries older runs after a
+    // refused download, and a job that found evidence after all can fail for a real reason.
+    "ratchet: transient: the artifact egress limit refused every download",
 ];
 
 /// The start of the CI app's re-queue comment, which records the head and the merge group.
 pub const COMMENT_MARKER: &str = "<!-- nami-requeue";
 
-/// True when a line of `log` shows one of the [`MARKERS`].
+/// True when a line of `log` prints one of the [`MARKERS`]: after GitHub's timestamp, if the
+/// line has one, its text starts with the marker. A line of a step's script, which GitHub's log
+/// shows before the step runs, starts with the command (`echo "...`), its indentation or a
+/// colour code instead, so a marker that is only written in a script never counts.
 #[must_use]
 pub fn is_transient(log: &str) -> bool {
-    log.lines().any(|line| MARKERS.iter().any(|parts| parts.iter().all(|part| line.contains(part))))
+    log.lines().any(|line| {
+        let text = printed_text(line);
+        MARKERS.iter().any(|marker| text.starts_with(marker))
+    })
+}
+
+/// The text of a job log's `line` after GitHub's timestamp (`2026-12-01T16:25:12.1464606Z `),
+/// or the whole line when it has none.
+fn printed_text(line: &str) -> &str {
+    let Some((first, rest)) = line.split_once(' ') else { return line };
+    let is_time = first.len() >= 20
+        && first.ends_with('Z')
+        && first.as_bytes().get(4) == Some(&b'-')
+        && first.as_bytes().get(10) == Some(&b'T');
+    if is_time { rest } else { line }
 }
 
 /// The CI app's comment on PR `pull` once it has re-queued `head`, after run `run` of the
@@ -50,7 +68,6 @@ pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
          same head `{head}` (ADR-0009, ADR-20261202-0658). If the queue drops this head \
          again, the failure is filed as an issue, as any other.\n"
     );
-    assert!(text.lines().count() == 2, "the marker line and one paragraph");
     text
 }
 
@@ -83,7 +100,10 @@ pub fn merges_to(root: &Path, base: &str, head: &str, tested: &str) -> Result<bo
     if ![base, head, tested].iter().all(|commit| is_sha(commit)) {
         return Err(format!("not three full SHAs: {base} {head} {tested}"));
     }
-    let _ = git(root, &["fetch", "--quiet", "--no-tags", "origin", base, head, tested])?;
+    let (fetched, _) = git(root, &["fetch", "--quiet", "--no-tags", "origin", base, head, tested])?;
+    if !fetched {
+        return Err(format!("git could not fetch {base}, {head} and {tested}"));
+    }
     let (clean, printed) = git(root, &["merge-tree", "--write-tree", base, head])?;
     if !clean {
         return Ok(false);

@@ -26,6 +26,15 @@ fn the_egress_limit_is_transient() {
     assert!(is_transient(&format!("Run gh run download\n{line}ratchet: no verdict\n")));
     assert!(!is_transient("error[adr-number]: ADR number 0022 is also used\n"));
     assert!(!is_transient("HTTP 503: 503 Egress is over the account limit.\n"));
+    // The step's script, as GitHub's log shows it before the step runs: never the marker.
+    let script = "2026-12-01T16:24:50.1000000Z \u{1b}[36;1m  echo \"ratchet: transient: the \
+                  artifact egress limit refused every download of the\" \\\u{1b}[0m\n\
+                  2026-12-01T16:24:50.1000001Z   echo \"ratchet: transient: the artifact \
+                  egress limit refused every download of the\" \\\n";
+    assert!(!is_transient(script), "a script line is not a printed marker");
+    let indented = "2026-12-01T16:25:12.2Z  ratchet: transient: the artifact egress limit \
+                    refused every download\n";
+    assert!(!is_transient(indented), "the marker starts the printed text");
 }
 
 // Goal: the CI app's comment records the head and the merge group, and only its own comment for

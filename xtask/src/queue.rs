@@ -369,8 +369,7 @@ fn requeue_once(
         // The other workflow's job of the same merge group may have put it back meanwhile.
         if forge.pull_state(pull)?.is_queued {
             return Ok(Some(format!(
-                "#{pull} is back in the merge queue at {head}, re-queued for this merge group \
-                 already; nothing to file\n"
+                "#{pull} is in the merge queue already, at {head}; nothing to file\n"
             )));
         }
         return Err(error);
@@ -1548,7 +1547,7 @@ mod tests {
 
         let raced = Fake { enqueue: Enqueue::RefusedQueuedByOther, ..transient() };
         let raced_out = run(&raced, &["failed", "--run", "900"]).unwrap();
-        assert!(raced_out.contains("back in the merge queue"), "{raced_out}");
+        assert!(raced_out.contains("in the merge queue already"), "{raced_out}");
         assert!(raced.filed.borrow().is_empty() && raced.posted.borrow().is_empty());
 
         let unrecorded = Fake { refuse_comment: true, ..transient() };
@@ -1563,10 +1562,12 @@ mod tests {
     fn the_marker_is_what_guardrails_prints() {
         let path = crate::workspace_root().join(".github/workflows/guardrails.yml");
         let workflow = std::fs::read_to_string(path).unwrap();
-        for parts in super::requeue::MARKERS {
-            for part in parts {
-                assert!(workflow.contains(part), "guardrails.yml prints `{part}`");
-            }
+        for marker in super::requeue::MARKERS {
+            let echoed = format!("echo \"{marker}");
+            assert!(
+                workflow.contains(&echoed),
+                "guardrails.yml prints a line that starts `{marker}`"
+            );
         }
         assert!(super::requeue::is_transient(EGRESS_LOG), "the fixture log is transient");
     }
