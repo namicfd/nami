@@ -141,11 +141,15 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   - `retag-style-guide`, whose neighbours are ratchet tasks.
 - **`taskui-scaffold` moved forward on 2026-12-02** (maintainer: start it as soon as possible).
   The tracking-view plan's first task owns the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
-  `ci.yml`, as most of this line does, so it joins the line instead of waiting for
-  `determinism-hash`: it comes after `lints-signatures-division`, and `naming-rules` waits for it.
-  Every later task of this line, and M0's `m0-scaffold`, starts one step later. The taskui tasks
-  after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, so they run beside the
-  line.
+  `ci.yml`, and nine of this plan's 19 tasks own at least one of those, so it joins the line
+  instead of waiting for `determinism-hash`. It comes after `lints-signatures-division`, which shares
+  `Cargo.toml` with it and was already built, and `naming-rules` waits for it. Every later task
+  of this line, M0's `m0-scaffold` and `determinism-hash` therefore wait for it, and M0 starts at
+  step 13 of the count above instead of 12. The scaffold also changes `ci.yml` before
+  `test-integrity` creates `xtask/tests/workflows.rs`. If the scaffold is released because no
+  nightly builds gpui, its dependants stay blocked until a plan change takes it out of the line
+  again. The taskui tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`,
+  so they run beside the line.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.

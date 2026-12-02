@@ -22,11 +22,17 @@ manifest lines, the `HeadlessAppContext` setup, and the Linux text system.
 **Order.** `taskui-scaffold` changes the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
 `ci.yml`. Strict-rust tasks up to `rustdoc-gate`, M0's `m0-scaffold` and the guardrails task
 `determinism-hash` own those too, and tidy requires that tasks which may run at the same time own
-disjoint paths. The maintainer moved taskui forward on 2026-12-02 (start the scaffold as soon as
-possible), so the scaffold joins the strict-rust line: it waits for `lints-signatures-division`,
-and strict-rust's `naming-rules` waits for it, and through it every later task of that line, M0
-and `determinism-hash`. The tasks after the scaffold own only `apps/taskui/src` and
-`apps/taskui/tests`, which nothing else owns, so they run beside the strict-rust line and M0.
+disjoint paths. Strict-rust is built in order before M0 (maintainer, 2026-11-28). Until
+2026-12-02 nothing of it or of M0 waited for this plan, and the scaffold waited for
+`determinism-hash`. On 2026-12-02 the maintainer moved taskui forward (start the scaffold as soon
+as possible), so the scaffold joins the strict-rust line: it waits for
+`lints-signatures-division`, which shares the root `Cargo.toml` with it and was already built,
+and strict-rust's `naming-rules` waits for it. Through `naming-rules`, every later task of
+strict-rust, M0 (through `rustdoc-gate` and `miri`) and `determinism-hash` now wait for the
+scaffold, and so for the code owner's approval of it. If the scaffold is released because no
+nightly builds gpui, they stay blocked until a plan change takes it out of the line again. The
+tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, which nothing else
+owns, so they run beside the strict-rust line and M0.
 
 **Who approves.** `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml`,
 `lints/` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on the
