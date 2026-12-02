@@ -7,7 +7,8 @@
   as the bare attribute for the test-integrity check, whatever the predicate, Miri's included,
   and so does any other skip under a `cfg` predicate that test code gains: each needs the
   `changes-tests` label from a code owner and a reason, and removing one never does. When in
-  doubt, it counts. The forms the check matches are listed in the strict-rust plan.
+  doubt, it counts. A predicate naming `miri` is forbidden outside test code. The forms the
+  check matches are listed in the strict-rust plan, and only a policy ADR narrows them.
 
 ## Context
 
@@ -55,10 +56,9 @@ one misses the next one.
 3. **Any skip under a `cfg` predicate that test code gains counts as an added ignore.** It
    needs the label, as point 1 does, whatever its form: a `cfg` or `cfg_attr` on a test, on a
    module or file that holds tests, on a statement or an expression in a test; a `cfg!` in a
-   test, also inside a macro invocation; a new test in a module that is already gated; or a
-   helper or constant added outside test code that asks whether it runs under Miri. The bare
-   predicate `test`, which every unit test module has, does not count. Removing a skip never
-   fails the check.
+   test, also inside a macro invocation; or a new test in a module that is already gated. The
+   bare predicate `test`, which every unit test module has, does not count. Removing a skip
+   never fails the check.
 4. **When in doubt, it counts.** A change that the check cannot tell apart from a gained skip
    counts as one, and the label lifts it: a gate moved from one test, statement or assertion to
    another, a predicate written in a form the check does not parse, or one inside a macro it
@@ -67,22 +67,29 @@ one misses the next one.
    `ignore = "why Miri cannot run it"`, and tidy's `ignore-reason` reports one without, at any
    depth, as it reports a bare `#[ignore]`. For any other form, the PR that asks for the label
    names each skip and its reason.
+6. **Only test code asks whether it runs under Miri.** A predicate that names `miri`, in a
+   `cfg`, a `cfg_attr` or a `cfg!`, in any form, is forbidden outside test code, in the whole
+   tree and not only in a PR's diff. So no helper or constant can hide a Miri skip from the test
+   that calls it. If code outside the tests ever needs one, that is a change to this rule,
+   through the code owner.
 
 The forms the check matches, and how it tells a gained skip from an unchanged one, are listed in
 the `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins
 them down with fixtures. A form found later is added there without a new ADR, as long as the
-change only makes the check count more.
+change only makes the check count more. Narrowing the forms, by dropping one or by counting
+less, needs a policy ADR, whatever file lists them.
 
 This ADR does not decide whether removing or changing `should_panic`'s `expected = "..."`
 counts; that is #249.
 
 ## Enforcement
 
-- Points 1 to 4: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`.
-  Its acceptance tests `added_cfg_attr_ignore_needs_the_label`,
-  `changed_ignore_predicate_needs_the_label` and `gained_cfg_predicate_needs_the_label` cover
-  the forms that the plan lists, each failing without the label and passing with a code
-  owner's.
+- Points 1 to 4 and 6: `cargo xtask test-integrity`, built by the strict-rust task
+  `test-integrity`. Its acceptance tests `added_cfg_attr_ignore_needs_the_label`,
+  `changed_ignore_predicate_needs_the_label`, `gained_cfg_predicate_needs_the_label` and
+  `undecidable_change_counts_as_gained` cover the forms that the plan lists, each failing
+  without the label and passing with a code owner's; `miri_predicate_outside_test_code_fails`
+  covers point 6, which no label lifts.
 - Point 5: tidy rule `ignore-reason` for the `cfg_attr` form, extended by the task
   `bans-and-file-rules`, with the acceptance test `ignore_reason_rule_fires_in_cfg_attr`. That
   task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
@@ -112,14 +119,14 @@ review until then, and `bans-and-file-rules` fixes any that tidy then reports.
   apart: moving or renaming code that holds a gate, for example. That is rare, and renaming a
   test already does.
 - **The forms live in the plan, not here.** The ADR states the principle; the list of forms can
-  grow with the check's fixtures without a policy change, but never shrink without one.
+  grow with the check's fixtures without a policy change, but never narrow without one.
+- **No Miri helper outside the tests.** Point 6 forbids it outright, so a test cannot reach a
+  Miri skip through a call. The crates have no such code today.
 - **What stays outside this rule,** seen only by review:
   - a skip that uses no `cfg`, such as an early return on a runtime condition;
   - a helper outside test code that skips under a predicate not naming `miri`, such as
-    `cfg!(debug_assertions)`. It is not specific to Miri: it skips the test in some normal
-    build too;
-  - a test that starts calling a helper that already asks whether it runs under Miri. Adding
-    that helper needed the label, so a code owner saw it once.
+    `cfg!(debug_assertions)`. It is not specific to Miri: it skips the test in a normal build
+    too, where it shows.
 
 ## Alternatives considered
 

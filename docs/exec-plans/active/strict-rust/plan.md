@@ -466,6 +466,8 @@ base and of the head with `syn` and fails if the head:
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
   changes the predicate of one (ADR-20261202-1021, points 1 and 2);
 - gains a skip under a `cfg` predicate in test code (ADR-20261202-1021, points 3 and 4);
+- has, anywhere outside test code, a predicate that names `miri`, whether or not the PR added it;
+  no label lifts this (ADR-20261202-1021, point 6);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -484,8 +486,8 @@ checks that the CI gate runs `cargo xtask test-integrity`.
 ##### Skips under a `cfg` predicate
 
 ADR-20261202-1021 states the principle, and that when in doubt a change counts. This list is
-how the check applies it; the task pins each entry with a fixture, and may add entries but not
-drop them.
+how the check applies it; the task pins each entry with a fixture, and may add entries. Dropping
+an entry or making one count less needs a policy ADR (ADR-20261202-1021).
 
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
@@ -496,23 +498,27 @@ drop them.
   expression. Inside a macro invocation the check reads tokens: the identifier `cfg` or
   `cfg_attr`, an optional `!`, then a group with any of `()`, `[]` or `{}`, so `cfg![miri]` and
   `cfg!{miri}` count like `cfg!(miri)`. The bare predicate `test` does not count.
-- **Gained.** Each predicate is keyed by the node it gates: the item (identified as tests are,
-  by crate, module path and name, plus its own predicates, so `#[cfg(miri)] fn f` and
-  `#[cfg(not(miri))] fn f` are two), or, inside a function, the statement or expression it is
-  on, identified by its tokens. A predicate is gained when its node has it in the head and the
-  same node has no such predicate in the base. So a gate moved to another test, statement or
-  assertion is gained there. A test new in the PR also gains the predicates, other than `test`,
-  of the modules that enclose it. A predicate in an `impl`, a `static` or a `use` belongs to the
-  innermost named item around it.
-- **Outside test code,** a predicate that names `miri` is gained by the same rule, so that a
-  helper or constant added to ask whether code runs under Miri needs the label.
+- **Gained.** Each predicate is keyed by the place it gates. An item's place is the item,
+  identified as tests are, by crate, module path and name, plus its own predicates, so
+  `#[cfg(miri)] fn f` and `#[cfg(not(miri))] fn f` are two. Inside a function, a statement's or
+  expression's place is its function plus its position there: the index of the statement among
+  the function's statements, then the path of child indices down to the expression. A predicate
+  is gained when its place has it in the head and the same place has no such predicate in the
+  base. So a gate added to the second of two identical assertions, or moved between identical
+  statements of one test or of two tests, is gained at its new place. When a change in the
+  same function shifts the positions, the places change too, and a shifted gate counts as
+  gained (when in doubt, it counts). A test new in the PR also gains the predicates, other than
+  `test`, of the modules that enclose it. A predicate in an `impl`, a `static` or a `use`
+  belongs to the innermost named item around it.
+- **Outside test code,** a predicate that names `miri` is always a finding, whether or not the
+  PR added it, and no label lifts it (ADR-20261202-1021, point 6).
 - **When the check cannot decide,** for example a node it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
   the string of `ignore = "..."`.
 
-Three acceptance tests pin this list, each failing case failing without the label and passing
-with a code owner's, and each passing case passing without it:
+Five acceptance tests pin this list. In the first four, each failing case fails without the
+label and passes with a code owner's, and each passing case passes without it:
 
 - `added_cfg_attr_ignore_needs_the_label`: fails for an added
   `#[cfg_attr(miri, ignore = "...")]` and a `should_panic` in a nested `cfg_attr`; passes for a
@@ -522,10 +528,19 @@ with a code owner's, and each passing case passing without it:
 - `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(miri))]` on a test, on its module
   and on an out-of-line module; `#[cfg(miri)] return;`; `if cfg!(miri) { return; }`;
   `cfg![miri]` and `cfg!{miri}` inside an assertion; `#[cfg_attr(not(miri), test)]`;
-  `#[cfg_attr(miri, cfg(any()))]`; a new test in a module gated by `not(miri)`; an added
-  `fn under_miri() -> bool { cfg!(miri) }` outside test code; and a `#[cfg(not(miri))]` moved
-  from one test to another, and from one assertion to another in the same test. It passes for
-  a new test in an unchanged `#[cfg(test)] mod tests` and a removed `#[cfg(not(miri))]`.
+  `#[cfg_attr(miri, cfg(any()))]`; a new test in a module gated by `not(miri)`; a
+  `#[cfg(not(miri))]` moved from one test to another, and from one assertion to another in the
+  same test; a gate added to the second of two identical assertions in one test; and a gate
+  moved between identical statements, in one test and across two tests. It passes for a new
+  test in an unchanged `#[cfg(test)] mod tests`, an unchanged gate on a statement, and a
+  removed `#[cfg(not(miri))]`;
+- `undecidable_change_counts_as_gained`: fails for a predicate inside a macro invocation whose
+  tokens the check cannot split into a predicate, and for a gate whose place shifted because a
+  statement was inserted before it;
+- `miri_predicate_outside_test_code_fails`: fails, with and without the label, for
+  `fn under_miri() -> bool { cfg!(miri) }`, a `const` that reads `cfg!(miri)` and a
+  `#[cfg(miri)]` item outside test code, whether added by the PR or already in the base; passes
+  for the same forms inside test code.
 
 #### Way-out messages
 
