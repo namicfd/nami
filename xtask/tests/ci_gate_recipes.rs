@@ -145,6 +145,7 @@ fn jobs(workflow: &str) -> (String, Vec<Job>) {
         let key = header
             .filter(|name| is_recipe_name(name))
             .unwrap_or_else(|| panic!("a job's header `  <key>:`: {line}"));
+        assert!(found.iter().all(|job| job.key != key), "each job key once: {line}");
         found.push(Job { key: key.to_owned(), body: String::new() });
     }
     assert!(!found.is_empty(), "the workflow has jobs");
@@ -208,40 +209,40 @@ fn result_line(line: &str) -> (String, String) {
 /// the line `for part in ` and runs to the line that ends with `; do`, each line before that
 /// ending in a `\`.
 fn read_gate(gate: &Job) -> Gate {
-    let mut read = Gate { shape: String::new(), results: Vec::new(), parts: String::new() };
+    let mut gate_read = Gate { shape: String::new(), results: Vec::new(), parts: String::new() };
     let mut in_list = false;
     for line in gate.body.lines() {
         let text = line.trim();
         let indent = &line[..line.len() - line.trim_start().len()];
         if in_list || text.starts_with("for part in ") {
             if !in_list {
-                read.shape.push_str(indent);
-                read.shape.push_str("for part in <parts>; do\n");
+                gate_read.shape.push_str(indent);
+                gate_read.shape.push_str("for part in <parts>; do\n");
             }
             let listed = text.strip_prefix("for part in ").unwrap_or(text);
             in_list = !listed.ends_with("; do");
             let ended = listed.strip_suffix("; do").or_else(|| listed.strip_suffix(" \\"));
             let item =
                 ended.unwrap_or_else(|| panic!("a line of the list ends ` \\` or `; do`: {line}"));
-            read.parts.push_str(item.trim());
-            read.parts.push(' ');
+            gate_read.parts.push_str(item.trim());
+            gate_read.parts.push(' ');
             continue;
         }
         let shown = if text.starts_with("needs:") {
             format!("{indent}needs: [<jobs>]\n")
         } else if text.contains("needs.") {
-            read.results.push(result_line(text));
+            gate_read.results.push(result_line(text));
             format!("{indent}<NAME>: ${{{{ needs.<job>.result }}}}\n")
         } else {
             format!("{line}\n")
         };
-        if !(text.contains("needs.") && read.shape.ends_with(&shown)) {
-            read.shape.push_str(&shown);
+        if !(text.contains("needs.") && gate_read.shape.ends_with(&shown)) {
+            gate_read.shape.push_str(&shown);
         }
     }
-    assert!(!in_list, "the list of `gate`'s loop ends with `; do`: {}", read.parts);
-    read.parts = read.parts.trim_end().to_owned();
-    read
+    assert!(!in_list, "the list of `gate`'s loop ends with `; do`: {}", gate_read.parts);
+    gate_read.parts = gate_read.parts.trim_end().to_owned();
+    gate_read
 }
 
 /// The variables of `gate`'s list of parts `"<label>=${<NAME>}" ...`, in order. A label is
@@ -278,11 +279,22 @@ struct Step {
     runs_just: bool,
 }
 
-/// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: nothing in
-/// it has `continue-on-error:`, the job has no `if:`, and a step that runs `just` has only the
+/// True if `line`, or the value of its key, starts with YAML that could hide a key from
+/// [`check_needed_job`]: a flow mapping or sequence, an explicit key, an anchor, an alias or a
+/// merge key.
+fn hides_keys(line: &str) -> bool {
+    let item = line.trim().trim_start_matches("- ");
+    let value = item.split_once(": ").map_or("", |(_, text)| text.trim_start());
+    let opens = |text: &str| ["{", "[", "?", "&", "*", "<<"].iter().any(|at| text.starts_with(at));
+    opens(item) || opens(value)
+}
+
+/// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: no line of it
+/// names `continue-on-error`, the job has no `if:`, and a step that runs `just` has exactly the
 /// keys `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip or replace its recipes.
 /// A step starts at a line `      - `, six spaces deep, and holds the lines below it that are
-/// indented deeper; a `run: just` or `if:` line outside a step fails.
+/// indented deeper; a `run: just` or `if:` line outside a step fails, and so does a line that
+/// [`hides_keys`].
 fn check_needed_job(job: &Job) {
     let key = &job.key;
     let mut steps: Vec<Step> = Vec::new();
@@ -294,10 +306,11 @@ fn check_needed_job(job: &Job) {
         }
         in_step = starts_step || (in_step && line.starts_with("        "));
         let line_key = yaml_key(line);
-        assert_ne!(
-            line_key, "continue-on-error",
+        assert!(
+            !line.contains("continue-on-error"),
             "job `{key}` fails when a step fails: no `continue-on-error:`: {line}"
         );
+        assert!(!hides_keys(line), "job `{key}` has only plain block YAML: {line}");
         let runs_just = line.trim().trim_start_matches("- ").starts_with("run: just ");
         if in_step {
             let step = steps.last_mut().expect("a line `      - ` started the step");
@@ -310,10 +323,12 @@ fn check_needed_job(job: &Job) {
         }
     }
     for step in steps.iter().filter(|step| step.runs_just) {
-        assert!(
-            step.keys.iter().all(|step_key| step_key == "name" || step_key == "run"),
-            "job `{key}`: a step that runs `just` has only `name:` and `run:`: {:?}",
-            step.keys
+        let mut step_keys = step.keys.clone();
+        step_keys.sort();
+        assert_eq!(
+            step_keys,
+            ["name", "run"],
+            "job `{key}`: a step that runs `just` has only `name:` and `run:`, each once"
         );
     }
 }
@@ -335,20 +350,27 @@ fn gate_needs(gate: &Job) -> Vec<String> {
 /// once in its loop's list of parts, and nothing else there. A part left out of the loop would
 /// let `gate` pass while that part fails.
 fn check_gate(gate: &Job, needs: &[String]) {
-    let read = read_gate(gate);
+    let gate_read = read_gate(gate);
     assert_eq!(
-        read.shape, GATE_SHAPE,
+        gate_read.shape, GATE_SHAPE,
         "`gate` in .github/workflows/ci.yml has the shape GATE_SHAPE of \
          xtask/tests/ci_gate_recipes.rs: it runs whatever its parts concluded and fails \
          unless each part's result is `success`; change both together"
     );
-    let variables = loop_variables(&read.parts);
-    for (name, job) in &read.results {
+    let variables = loop_variables(&gate_read.parts);
+    for (name, job) in &gate_read.results {
         let uses = variables.iter().filter(|variable| *variable == name).count();
         assert_eq!(uses, 1, "the loop of `gate` names `${{{name}}}`, the result of `{job}`, once");
     }
-    assert_eq!(variables.len(), read.results.len(), "the loop of `gate` names only results");
-    let mut jobs: Vec<String> = read.results.into_iter().map(|(_, job)| job).collect();
+    let mut names: Vec<String> = gate_read.results.iter().map(|(name, _)| name.clone()).collect();
+    names.sort();
+    let mut distinct = names.clone();
+    distinct.dedup();
+    assert_eq!(distinct, names, "each result of `gate` has a variable of its own");
+    let mut listed = variables;
+    listed.sort();
+    assert_eq!(listed, names, "the loop of `gate` names only results");
+    let mut jobs: Vec<String> = gate_read.results.into_iter().map(|(_, job)| job).collect();
     jobs.sort();
     let mut expected = needs.to_vec();
     expected.sort();
@@ -490,8 +512,10 @@ fn unexpected_shapes_fail() {
 // `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
 // unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
 // that list unterminated; give a needed job an `if:`, a quoted `'if':` or a
-// `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:` or a
-// `continue-on-error:`, or run `just` outside a step. Each fails for the reason it names.
+// `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:`, a
+// second `run:` or a `continue-on-error:`, run `just` outside a step, hide a key in a flow
+// mapping, an explicit key, an alias or a merge key, give two results one variable, or add a
+// second job of the same key. Each fails for the reason it names.
 #[test]
 fn edits_that_disable_gate_fail() {
     let fails = |workflow: String, reason: &str| {
@@ -505,7 +529,10 @@ fn edits_that_disable_gate_fail() {
     fails(good().replace("exit \"$failed\"", "exit 0"), shape);
     let quiet = "    if: always()\n    continue-on-error: true\n";
     fails(good().replace("    if: always()\n", quiet), shape);
-    fails(good().replace("${A}\"; do", "${A}\"; do exit 0; done; for x in \"y\"; do"), "a part");
+    fails(
+        good().replace("${A}\"; do", "${A}\"; do exit 0; done; for x in \"y\"; do"),
+        "a part `\"<label>=${<NAME>}\"`: ",
+    );
     fails(good().replace("${A}\"; do", "${A}\" \\"), "ends ` \\` or `; do`");
     let part = "\"part a=${A}\"";
     fails(good().replace(part, "part=${A}"), "`\"<label>=${<NAME>}\" ...`");
@@ -529,4 +556,19 @@ fn edits_that_disable_gate_fail() {
     let step_quiet = format!("{STEP}        continue-on-error: true\n");
     fails(workflow_with(&step_quiet, ""), "no `continue-on-error:`");
     fails(workflow_with("    run: just a\n", ""), "only in a step");
+    fails(workflow_with(&format!("{STEP}        run: true\n"), ""), "each once");
+    let flow_quiet = format!("{STEP}      - {{ name: x, continue-on-error: true, run: true }}\n");
+    fails(workflow_with(&flow_quiet, ""), "no `continue-on-error:`");
+    let plain = "has only plain block YAML";
+    fails(workflow_with(&format!("{STEP}      - {{ name: x, run: true }}\n"), ""), plain);
+    fails(workflow_with(&format!("{STEP}      - name: x\n        ? if\n"), ""), plain);
+    fails(workflow_with(&format!("{STEP}      - *quiet\n"), ""), plain);
+    fails(workflow_with(&format!("    <<: *quiet\n{STEP}"), ""), plain);
+    let one_variable = good()
+        .replace("[a]", "[a, b]")
+        .replace("needs.a.result }}\n", "needs.a.result }}\n          A: ${{ needs.b.result }}\n")
+        .replace(part, "\"part a=${A}\" \"part b=${B}\"")
+        + "  b:\n    steps: []\n";
+    fails(one_variable, "a variable of its own");
+    fails(good() + "  a:\n    steps: []\n", "each job key once");
 }
