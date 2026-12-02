@@ -1175,8 +1175,8 @@ fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation>
                 ),
                 std::cmp::Ordering::Greater => format!(
                     "`{name}` is out of order among the lint library's {}: it sorts before \
-                     `{before}`; move it to its place by name, so that two pull requests that \
-                     each add a lint edit different lines (ADR-0022)",
+                     `{before}`; move it to its place by name, so that pull requests that add \
+                     lints whose names sort apart edit different lines (ADR-0022)",
                     list.holds
                 ),
             };
@@ -1202,7 +1202,6 @@ fn sort_key(name: &str) -> String {
         .filter(|&character| character != '_')
         .map(|c| c.to_ascii_lowercase())
         .collect();
-    assert!(key.len() <= name.len(), "the key drops characters and adds none");
     key
 }
 
@@ -1307,9 +1306,7 @@ fn named(ident: &Ident) -> (String, u32) {
 /// `pub tool::NAME, ..`.
 fn declared_lint(tokens: &[TokenTree]) -> Option<(String, u32)> {
     let is_pub = |token: &&TokenTree| identifier(token).is_some_and(|ident| ident == "pub");
-    let mut after = tokens.iter().skip_while(|token| !is_pub(token));
-    let public = after.next()?;
-    assert!(is_pub(&public), "the search stops at `pub`");
+    let after = tokens.iter().skip_while(|token| !is_pub(token)).skip(1);
     let path = after.take_while(|token| !tokens::is_punct(token, ','));
     path.filter_map(identifier).last().map(named)
 }
@@ -1954,11 +1951,28 @@ mod tests {
         for text in passes {
             assert_eq!(rules_at(library, text), NONE, "{text}");
         }
+    }
+
+    // Goal: each report of the lint library's order names what is wrong, points at the entry to
+    // move or the shared call to split, and says how to fix it.
+    #[test]
+    fn lint_library_reports_name_the_entry() {
+        let library = "lints/src/lib.rs";
         let messages = |text: &str| -> Vec<String> {
             let path = Path::new(library);
             let report = check(path, text, Scope::of(path));
             report.violations.into_iter().map(|violation| violation.message).collect()
         };
+        let lines = |text: &str| -> Vec<u32> {
+            let path = Path::new(library);
+            let report = check(path, text, Scope::of(path));
+            report.violations.iter().map(|violation| violation.line).collect()
+        };
+        let late = "declare_lint_pass!(C => []);\n\ndeclare_lint_pass!(B => []);\nstruct A;";
+        assert_eq!(lines(late), [3], "the entry that is out of order is reported");
+        let call = "fn register_lints(s: &mut S) {\n    s.register_lints(&[A]);\n    \
+                    s.register_lints(&[B,\n        C]);\n}";
+        assert_eq!(lines(call), [3], "a shared call is reported at its first name");
         let both = messages("fn register_lints(s: &mut S) { s.register_lints(&[B, A]); }");
         assert_eq!(both.len(), 2, "out of order, and shared: {both:?}");
         let repeated = messages("declare_lint_pass!(A => []);\ndeclare_lint_pass!(A => []);");

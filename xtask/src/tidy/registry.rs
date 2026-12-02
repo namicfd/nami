@@ -287,7 +287,8 @@ pub const RULES: &[Rule] = &[
         id: "lint-library-order",
         kind: RuleKind::Source,
         summary: "In the lint library, each list that a new lint adds to is sorted by name, so \
-                  that two pull requests that each add a lint edit different lines.",
+                  that two pull requests that add lints whose names sort into different places \
+                  edit different lines.",
         detail: "Applies to the Rust files below `lints/src/`. The lists are the lints that \
                  `lib.rs`'s inner doc comment lists, as items that start with `- ` and the \
                  lint's name in backticks, the lint declarations \
@@ -301,8 +302,9 @@ pub const RULES: &[Rule] = &[
                  `NamiFloatReduction` and `nami_float_reduction` sort alike; two names equal \
                  that way are reported as a repeat. A `register_lints` call that names more than \
                  one lint is reported too. The `mod` lines are left to rustfmt, which sorts \
-                 them. Not seen: items inside a module or behind a macro, and registrations \
-                 nested in a block or a condition.",
+                 them. Not seen: items inside a module or behind a macro, registrations \
+                 nested in a block or a condition, and a pass registered through a path of \
+                 more than one segment, such as `Box::new(Pass::default())`.",
         reference: "ADR-0022",
     },
     Rule {

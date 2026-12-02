@@ -166,7 +166,9 @@ impl<'tcx> LateLintPass<'tcx> for NamiUnderscoreMustUse {
 ///
 /// Each lint has its own `register_lints` call, followed by its pass, sorted by name like the
 /// lints' blocks above (tidy's `lint-library-order`). So a new lint adds its lines at its own
-/// place in each list, and two pull requests that each add a lint do not edit the same lines.
+/// place in each list, and two pull requests that add lints whose names sort into different
+/// places edit different lines. Two names that sort between the same neighbours still insert at
+/// the same place, and the second pull request resolves that conflict by hand.
 #[unsafe(no_mangle)]
 pub fn register_lints(session: &Session, lint_store: &mut LintStore) {
     dylint_linting::init_config(session);
