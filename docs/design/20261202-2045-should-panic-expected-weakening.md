@@ -1,0 +1,118 @@
+# ADR-20261202-2045: Weakening a `should_panic`'s `expected` counts as weakening a test
+
+- Date: 2026-12-02
+- Deciders: maintainer
+- Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
+- Summary: A `should_panic` that a test keeps must keep its `expected` string, or change it only
+  to a longer string that contains the old one. Removing `expected`, or changing it to anything
+  else, is a weakened test and needs the `changes-tests` label from a code owner; when in doubt,
+  it counts.
+
+## Context
+
+ADR-0033, point 7, fails a PR that adds `#[should_panic]` to a test, unless a code owner added
+the `changes-tests` label. ADR-20261202-1021 extended that to the `cfg_attr` form and left one
+question open (#249): what happens to a `should_panic` that already exists and is weakened.
+
+The test harness passes a `should_panic` test when the test panics and, if `expected` is given,
+the panic message contains the `expected` string. So `expected` is what ties the test to the
+panic it was written for. Three edits loosen that tie without adding an attribute, removing an
+assertion or changing a float literal, so the planned `test-integrity` check does not see them:
+
+- `#[should_panic(expected = "time step must be positive")]` becoming `#[should_panic]`: any
+  panic passes the test;
+- the string shortened to `"must be"`, or emptied to `""`: a different assertion's panic passes
+  it;
+- the string replaced by another: the test now checks a different panic.
+
+All three let a test pass on a panic other than the one it was written for. That is the cheat
+that point 7 exists for: a failing `should_panic` test, after a change in the code under test,
+can be made to pass by loosening its `expected` instead of fixing the code.
+
+Clippy's `should_panic_without_expect`, in the `pedantic` group, which `just check` denies,
+already rejects a bare `#[should_panic]`, but only in the configuration clippy builds, and it
+accepts any string, `""` included.
+
+The supervisor session chose the stricter of the two answers that #249 asks for, so that the
+check is built with it; the maintainer accepts it by approving this ADR, or chooses the other by
+asking for changes.
+
+## Decision
+
+1. **Weakening `expected` needs the label.** For a test that exists in the base and in the head,
+   each `should_panic` it keeps is compared with the base's. Its `expected` string in the head
+   must equal the base's, or contain the base's as a substring. Otherwise the test is weakened,
+   as a removed assertion is, and the PR needs the `changes-tests` label from a code owner. In
+   particular:
+   - removing `expected` from a `should_panic` that had one counts;
+   - shortening the string, emptying it, or replacing it with one that does not contain the old
+     string counts.
+
+   A `should_panic` is kept when the test has one under the same predicate in the base and the
+   head: the bare attribute, or a `cfg_attr` with the same predicate. One whose predicate is new
+   is an added `should_panic` already (ADR-20261202-1021, point 3).
+2. **Narrowing never fails.** Adding `expected` to a `should_panic` that had none, and changing
+   it to a longer string that contains the old one, only narrow the set of panics that pass the
+   test, and need no label. Removing the `should_panic` itself never fails this rule either; a
+   test that panics then fails.
+3. **The string is compared by its value.** `#[should_panic(expected = "x")]` and
+   `#[should_panic = "x"]` are the same attribute, and escapes and raw strings are read as the
+   string they denote, so switching between spellings of the same string is no change. The
+   comparison is exact: case, spaces and punctuation count, as they do for the harness.
+4. **When in doubt, it counts.** An `expected` whose value the check cannot read as a string
+   literal counts as weakened, unless its tokens are the same as the base's, and so does a
+   `should_panic` that the check cannot pair with exactly one of the base's.
+5. **What the attribute cannot show is a known limit.** The rule compares the attribute only. A
+   change to the code under test, or to the test's body, that makes a different panic carry a
+   message containing the same `expected` string is not seen by it. Removing an assertion from
+   the body is still seen by point 7's assertion count; the rest is left to review.
+
+## Enforcement
+
+- Points 1 to 4: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`,
+  with the acceptance test `weakened_should_panic_expected_needs_the_label`. It fails without
+  the label and passes with a code owner's for each weakening of point 1, and passes without the
+  label for each case of points 2 and 3. The cases are listed in the `test-integrity` section of
+  `docs/exec-plans/active/strict-rust/plan.md`.
+- Clippy's `should_panic_without_expect` (`pedantic`, denied by `just check`) also rejects a
+  bare `#[should_panic]` in the configuration it builds. It is a second net, not the mechanism:
+  it does not see a changed string or a `cfg_attr` whose predicate is off.
+- Point 5: no mechanism; review only.
+
+One known gap, closed by a planned task: until `test-integrity` merges, nothing but that clippy
+lint enforces these points.
+
+## Consequences
+
+- **A reworded panic message waits for a human.** When a PR rewords an assertion message that a
+  `should_panic` test matches, the test's `expected` changes to a string that does not contain
+  the old one, and the PR needs the label, even though the test is as strict as before. The
+  check cannot tell a reworded message from a loosened one, and a human can, in one click.
+- **Narrowing stays free.** An agent may always make `expected` more precise.
+- **Nothing in the tree changes.** All 15 `should_panic` attributes in the tree carry an
+  `expected` string today.
+
+## Alternatives considered
+
+- **(a) Weakening does not count.** Only adding a `should_panic` needs the label, as point 7
+  reads today. Rejected: removing or shortening `expected` makes a test pass on another panic,
+  which is the cheat point 7 guards against, and the clippy lint catches only the removal, and
+  only where its configuration builds the test.
+- **Every change to `expected` counts, narrowing included.** Simpler to state, but it charges a
+  label for making a test stricter, which point 7 never asks for. Rejected.
+- **Compare the panic, not the string.** Run the test on the base and the head and check that
+  the same panic site fires. Rejected: the check reads the source and does not run tests, and a
+  panic site moves with every edit above it.
+
+## Evidence
+
+- #249, found in review of ADR-20261202-1021: the gap and its three forms.
+- The standard library's test harness (`libtest`) passes a `should_panic` test with `expected`
+  when the panic message contains that string, so a string that contains the old one matches
+  only a subset of the panics the old one matched.
+- A probe with the pinned toolchain (rustc 1.100.0) and the workspace's `pedantic` level:
+  clippy's `should_panic_without_expect` fires on `#[should_panic]` and on an active
+  `#[cfg_attr(not(miri), should_panic)]`, and does not fire on `#[should_panic = "x"]` or on
+  `#[should_panic(expected = "")]`.
+- `git grep` on `main` at `fda8873`: 15 `should_panic` attributes in Rust source, each with an
+  `expected` string.
