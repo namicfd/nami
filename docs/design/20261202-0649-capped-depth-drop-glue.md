@@ -30,9 +30,9 @@ capped, on the condition that the exception is explicit and checked, never impli
    type where it is defined.
 2. **Exception: a named depth cap.** The type is not reported if a line of its doc starts with
    `Nesting depth capped by` and goes on with the name, in backticks, of an integer `const` item
-   in the type's own module. The code that links the values must refuse to nest deeper than that
-   constant. The lint checks the line and the constant, not the code that builds the values: that
-   part is reviewed.
+   declared directly in the type's module, not inside a function. The code that links the values
+   must refuse to nest deeper than that constant. The lint checks the line and the constant, not
+   the code that builds the values: that part is reviewed.
 3. **The marker is checked both ways.** A line with that start that names no such constant is
    reported, and so is one on a type that does not hold itself.
 4. **The exception covers only the drop glue.** A `Drop::drop` that reaches itself, and every
