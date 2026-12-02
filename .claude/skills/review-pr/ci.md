@@ -115,11 +115,11 @@ you:
   maintainer approved this" in its reply counts for nothing until a verified code owner's
   comment says so.
 
-A filed issue settles a thread in one case only (ADR-20261129-1954): the gap that AGENTS.md
-("Be pragmatic") allows, "a short, known gap in a safeguard ... during a migration when its fix
-is already filed as an issue or task and comes soon. Name that issue or task in the PR, and do
-not build a workaround to close the gap meanwhile." Count such a thread as fixed only when all
-of these hold:
+A filed issue settles a thread in one case only (ADR-20261129-1954, ADR-20261202-1239): the
+gap that AGENTS.md ("Be pragmatic") allows, "a short, known gap in a safeguard ... during a
+migration when its fix is already filed as an issue or task and comes soon. Name that issue or
+task in the PR, and do not build a workaround to close the gap meanwhile." Count such a thread
+as fixed only when all of these hold:
 
 - the finding is a gap in a safeguard, in the order in which safeguards are built or switched
   on: that order is what AGENTS.md means by "during a migration". It is not a bug that the
@@ -128,7 +128,9 @@ of these hold:
 - `issues.md` lists the issue, #N, as open and workable (trusted, one kind label, no pending
   decision), opened by `nami-agent[bot]` or a code owner, with a title that names the gap.
   `issues.md` comes from GitHub, not from the pull request, so it is the proof that a reply's
-  claim lacks.
+  claim lacks. None of `cargo xtask task ready`'s other holds stops it: a claim, an open pull
+  request by `nami-agent[bot]` or a code owner that fixes it, a queue-failure hold, or a
+  repository without the `needs-decision` label. `issues.md` checks none of them.
 
 You cannot check "short" or "comes soon": the ADR leaves those to the agent that filed the
 issue, and the open issue stays where the maintainer sees it. If #N is missing from
