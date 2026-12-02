@@ -10,7 +10,6 @@
       "owner_paths": [
         "rustfmt.toml",
         "justfile",
-        ".git-blame-ignore-revs",
         "Cargo.toml",
         "clippy.toml",
         "docs/TIGER_STYLE.md",

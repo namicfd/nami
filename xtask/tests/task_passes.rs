@@ -177,6 +177,26 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
     assert!(offline.asked.borrow().is_empty(), "nothing asks GitHub outside the queue");
 }
 
+// Goal: requested work on `req/<slug>` (ADR-20261202-0629) needs no task: a change that sets
+// no `passes`, here to a file that no task's `owner_paths` cover, is accepted with no warning
+// and runs no test; it sets no task's `passes` either, since only a task's own branch may.
+#[test]
+fn check_pr_accepts_requested_work_but_no_flip_from_it() {
+    let (root, clone, base) = setup("requested", false);
+    let _cleanup = Cleanup(root);
+    fs::create_dir_all(clone.join("src/x")).expect("writable");
+    fs::write(clone.join("src/x/lib.rs"), "// x\n").expect("written");
+    let _ = commit(&clone, "Requested change");
+    let tests = FakeTests::default();
+    let requested = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "req/x"]);
+    assert_eq!(requested, "ok: ", "no warning, no refusal");
+    assert!(tests.ran.borrow().is_empty(), "nothing ran");
+    let _ = finish_a(&clone, "Do a from a requested branch");
+    let flip = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "req/a"]);
+    assert!(flip.starts_with("error: ") && flip.contains("comes from `req/a`"), "{flip}");
+    assert!(tests.ran.borrow().is_empty(), "nothing ran");
+}
+
 // Goal: a task that passes is never set back to false, from any branch, its own included
 // (#129 was refused); a new task that already passes is refused too.
 #[test]
