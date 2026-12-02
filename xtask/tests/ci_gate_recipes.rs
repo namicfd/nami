@@ -271,15 +271,16 @@ struct Entry<'line> {
     key: &'line str,
     /// Its value: the text after `: `, or "" when the line ends at the colon.
     value: &'line str,
-    /// As many spaces as the key is indented, past a `- `.
-    column: String,
+    /// How many spaces deep the key starts, past a `- `.
+    column: usize,
 }
 
 /// Reads `line`, a line of job `job` outside a script, after checking that it is plain block
 /// YAML: spaces, an optional `- `, a key of letters, digits, `_` and `-`, a colon, and either
-/// nothing or a space and a value that starts no quote, flow collection, tag, anchor or alias.
-/// Anything else fails, so that no key can hide from [`check_needed_job`]: a tab, a second
-/// space after the dash, a quoted or escaped key, an explicit key, a merge key or an alias.
+/// nothing or one space and a value that starts with no space, tab, quote, flow collection,
+/// tag, anchor or alias. Anything else fails, so that no key can hide from [`check_needed_job`]: a
+/// tab, a second space after the dash, a quoted or escaped key, an explicit key, a merge key or an
+/// alias.
 fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
     let text = line.trim_start_matches(' ');
     let item = text.strip_prefix("- ").unwrap_or(text);
@@ -291,9 +292,10 @@ fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
     assert!(is_plain_key, "{plain}, keys of letters, digits, `_` and `-`: {line}");
     let value = rest.strip_prefix(' ').unwrap_or(rest);
     assert!(rest.is_empty() || rest.starts_with(' '), "{plain}, a space after the colon: {line}");
-    let opens = value.starts_with(['{', '[', '!', '&', '*', '"', '\'', ' ', '\t']);
+    assert!(!value.starts_with([' ', '\t']), "{plain}, one space after the colon: {line}");
+    let opens = value.starts_with(['{', '[', '!', '&', '*', '"', '\'']);
     assert!(!opens, "{plain}, no quote, flow collection, tag, anchor or alias: {line}");
-    let column = " ".repeat(line.len() - item.len());
+    let column = line.len() - item.len();
     Entry { key, value, column }
 }
 
@@ -317,17 +319,19 @@ fn check_needed_job(job: &Job) {
     let mut steps: Vec<Step> = Vec::new();
     let mut job_keys: Vec<&str> = Vec::new();
     let mut in_step = false;
-    let mut script: Option<String> = None;
+    // The column of the key whose script the lines below it, indented deeper, belong to.
+    let mut script: Option<usize> = None;
     for line in job.body.lines() {
         assert!(
             !line.contains("continue-on-error"),
             "job `{key}` fails when a step fails: no `continue-on-error:`: {line}"
         );
-        if script.as_ref().is_some_and(|deeper| line.starts_with(deeper.as_str())) {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if script.is_some_and(|column| indent > column) {
             continue;
         }
         let entry = plain_entry(key, line);
-        script = entry.value.starts_with(['|', '>']).then(|| format!("{} ", entry.column));
+        script = entry.value.starts_with(['|', '>']).then_some(entry.column);
         let starts_step = line.starts_with("      - ");
         if starts_step {
             steps.push(Step { keys: Vec::new(), runs_just: false });
@@ -345,7 +349,7 @@ fn check_needed_job(job: &Job) {
             "job `{key}`, which `gate` needs, runs whatever happens: {line}"
         );
         assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
-        if entry.column == "    " {
+        if entry.column == 4 {
             assert!(!job_keys.contains(&entry.key), "job `{key}` has each key once: {line}");
             job_keys.push(entry.key);
         }
@@ -407,8 +411,15 @@ fn check_gate(gate: &Job, needs: &[String]) {
 
 /// The recipes that the jobs `gate` needs run on their `run: just ...` lines, sorted, after
 /// checking `gate` ([`check_gate`]) and each job it needs ([`check_needed_job`]). Any other
-/// job that runs a recipe fails: `gate` would pass without it.
+/// job that runs a recipe fails: `gate` would pass without it. A workflow that breaks a line
+/// other than with `\n` fails first, as YAML and [`str::lines`] would split it differently.
 fn workflow_recipes(workflow: &str) -> Vec<String> {
+    let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
+    assert!(
+        !workflow.contains(breaks),
+        "the workflow breaks lines only with \\n: YAML breaks a line at a lone \\r, U+0085, U+2028 \
+         or U+2029 too, where this reader would not"
+    );
     let (preamble, all) = jobs(workflow);
     assert!(run_recipes(&preamble).is_empty(), "recipes run only in jobs");
     let gate = all.iter().find(|job| job.key == "gate").expect("a job `gate`");
@@ -598,8 +609,10 @@ fn edits_that_disable_gate_fail() {
 // Method: a quoted key, a quoted `run:` value that decodes to `just b`, a flow mapping, an
 // explicit key, an alias as a step or as a value, a merge key, an escaped double-quoted key, a
 // tag, a second space or a tab after a step's dash (one of them bringing in another job's
-// step that has `continue-on-error:`), and a job-level key written twice each fail. A needed job
-// with a script, an `env:` and a `with:` reads, and its script's lines may start with any text.
+// step that has `continue-on-error:`), a job-level key written twice, two spaces after a
+// colon, and a lone carriage return that YAML reads as a line break, in a step's line or in a
+// script's, each fail. A needed job with a script, an `env:` and a `with:` reads, and its
+// script's lines may start with any text.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -630,6 +643,19 @@ fn needed_jobs_are_plain_yaml() {
     fails(&format!("{STEP}      -\tname: x\n        run: true\n"), "", plain);
     let second_steps = format!("{STEP}    steps:\n      - name: x\n        run: echo\n");
     fails(&second_steps, "", "job `a` has each key once");
+    let two_spaces = format!("{STEP}      - name: x\n        run:  true\n");
+    fails(&two_spaces, "", "one space after the colon");
+    let line_break = "breaks lines only with";
+    fails(
+        &STEP.replace("just a\n        run", "just a\r        if: false\n        run"),
+        "",
+        line_break,
+    );
+    fails(
+        &format!("{STEP}      - name: x\n        run: |\n          true\r        if: false\n"),
+        "",
+        line_break,
+    );
     let good_job = format!(
         "    env:\n      X: a*\n{STEP}      - uses: ./setup\n        with:\n          \
          cache: x\n      - name: check\n        run: |\n          [[ -n x ]] && echo *\n          \
