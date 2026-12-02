@@ -9,6 +9,13 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      night:
+        description: >-
+          The night of the mutants (full) rotation to run, 1 to 7. Empty: today's, as the
+          schedule picks it.
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -29,19 +36,143 @@ jobs:
       - name: just check-full
         run: just check-full
 
-  # Full mutation testing, nightly only.
-  mutants-full:
-    name: mutants (full)
+  # Full mutation testing, nightly only, in a rotation that covers every mutant once in
+  # `NIGHTS` nights (ADR-20261202-1025). The whole set needs about 20 to 26 runner-hours (about
+  # 4,700 mutants at 15 to 20 seconds each), far more than one job may take or one night should
+  # hold. So it is split into `NIGHTS * per_night` shards, and each night tests `per_night` of
+  # them side by side: night `d` (days since 1970 modulo `NIGHTS`) tests shards
+  # `d * per_night` to `d * per_night + per_night - 1`. `per_night` is the fewest that keep
+  # every shard at `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that the
+  # nightly never holds more than that many runners and leaves the rest to pull requests.
+  # The shards are consecutive slices of the listing (`--sharding slice`), so a merge that adds
+  # or removes mutants moves only the slices' edges, by that many mutants. Round robin would
+  # move almost every mutant to another shard after any such merge, and a mutant could go
+  # untested for weeks. When the count crosses a multiple of `NIGHTS * PER_SHARD`, the number
+  # of shards changes, and the week of the change may test some mutants twice and miss others.
+  mutants-full-shards:
+    name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
+    outputs:
+      shards: ${{ steps.count.outputs.shards }}
+      matrix: ${{ steps.count.outputs.matrix }}
+    env:
+      NIGHTS: 7
+      # A shard of 250 mutants needs about 60 to 85 minutes at 15 to 20 seconds a mutant, and
+      # fits the shard step's 185 even at 43 seconds, the slowest seen on a slice of slow
+      # tests (a `mutants.yml` shard), with the baseline's minute or two. A missed
+      # mutant runs the whole suite (about a minute), so a shard with many misses takes longer,
+      # and says so if it runs out of time.
+      PER_SHARD: 250
+      # At most this many shards a night. A larger workspace gets fuller shards, which may run
+      # out of time and say so; then raise this or `NIGHTS`.
+      PER_NIGHT_MAX: 4
+      NIGHT_INPUT: ${{ inputs.night }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - name: Count the mutants and pick tonight's shards
+        id: count
+        run: |
+          # Without colour, as `mutants.yml` lists them (#151).
+          cargo mutants --list --colors never > mutants.list
+          # grep exits 1 when it counts none; any other failure stops the step.
+          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
+          per_night=$(( (count + NIGHTS * PER_SHARD - 1) / (NIGHTS * PER_SHARD) ))
+          per_night=$(( per_night < 1 ? 1 : per_night > PER_NIGHT_MAX ? PER_NIGHT_MAX : per_night ))
+          shards=$(( NIGHTS * per_night ))
+          if [ -z "$NIGHT_INPUT" ]; then
+            night=$(( $(date -u +%s) / 86400 % NIGHTS ))
+          elif [[ "$NIGHT_INPUT" =~ ^[0-9]+$ ]] && (( NIGHT_INPUT >= 1 && NIGHT_INPUT <= NIGHTS ))
+          then
+            night=$(( NIGHT_INPUT - 1 ))
+          else
+            echo "::error::The input night is '${NIGHT_INPUT}'; give a number from 1 to ${NIGHTS}."
+            exit 1
+          fi
+          include=$(for i in $(seq 0 $(( per_night - 1 ))); do
+            k=$(( night * per_night + i ))
+            printf '{"k":%d,"shard":%d,"night":"%d/%d","label":"%d/%d"}\n' "$k" \
+              "$(( k + 1 ))" "$(( night + 1 ))" "$NIGHTS" "$(( k + 1 ))" "$shards"
+          done | paste -sd, -)
+          echo "${count} mutants in ${shards} shard(s); night $(( night + 1 )) of ${NIGHTS}" \
+            "tests ${per_night} of them"
+          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
+          echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+
+  mutants-full:
+    name: mutants (full) ${{ matrix.label }}
+    needs: mutants-full-shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.mutants-full-shards.outputs.matrix) }}
+    env:
+      SHARD: ${{ matrix.k }}/${{ needs.mutants-full-shards.outputs.shards }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: List the shard's mutants
+        run: >-
+          cargo mutants --list --colors never --shard "$SHARD" --sharding slice
+          > shard.list
       # Each mutant has a fixed 120 seconds, and the unmutated baseline has no limit of its own.
       # The dependencies are built at `opt-level = 2`, as in `mutants.yml`, which about halves
       # the suite's time and keeps every test; the workspace's crates keep the debug build.
+      # The step's limit is below the job's, so that the next steps still report and upload.
       - name: cargo mutants
-        run: >-
-          cargo mutants --test-tool nextest --minimum-test-timeout 120 --timeout-multiplier 0
-          --cargo-arg='--config=profile.dev.package."*".opt-level=2' --no-shuffle
+        id: mutants
+        timeout-minutes: 185
+        run: |
+          status=0
+          cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
+            --cargo-arg='--config=profile.dev.package."*".opt-level=2' \
+            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
+          echo "$status" > mutants.exit
+          exit "$status"
+      # cargo-mutants rewrites `outcomes.json` and appends to the lists after every mutant, so
+      # a shard that ran out of time still reports what it tested.
+      - name: Report the shard
+        if: always() && steps.mutants.outcome != 'skipped'
+        env:
+          NIGHT: ${{ matrix.night }}
+          LABEL: ${{ matrix.label }}
+        run: |
+          expected=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' shard.list) || [ "$?" -eq 1 ]
+          read -r tested caught missed timeout unviable < <(
+            jq -r '[.total_mutants, .caught, .missed, .timeout, .unviable] | @tsv' \
+              mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
+          {
+            echo "### mutants (full), night ${NIGHT}: shard ${LABEL}"
+            echo
+            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected}: ${caught} caught," \
+              "${missed} missed, ${timeout} timed out, ${unviable} unviable."
+            for file in missed timeout; do
+              if [ -s "mutants.out/${file}.txt" ]; then
+                heading=Missed
+                [ "$file" = missed ] || heading="Timed out"
+                printf '\n%s:\n\n```\n' "$heading"
+                cat "mutants.out/${file}.txt"
+                printf '```\n'
+              fi
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ ! -s mutants.exit ]; then
+            echo "::error::Shard ${LABEL} ran out of its 185 minutes after ${tested} of" \
+              "${expected} mutants. Look first for missed or timed-out mutants above. If there" \
+              "are none, the shards hold more mutants than fit: lower PER_SHARD, or raise" \
+              "PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.mutants.outcome != 'skipped'
+        with:
+          name: mutants-full-shard-${{ matrix.shard }}
+          path: |
+            shard.list
+            mutants.out/outcomes.json
+            mutants.out/*.txt
+          retention-days: 14
+          if-no-files-found: warn
