@@ -147,15 +147,16 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   therefore waits for it, and so do M0's `m0-scaffold`, the guardrails tasks `usize-alias`,
   `recursion-cross-crate` and `glossary` (through `review-tag-ratchet`), and the guardrails tasks
   after them, `determinism-hash` included. M0 starts one task later than before.
-  - **A short gap, for the maintainer's review of the scaffold:** the scaffold changes `ci.yml`
-    before `test-integrity` creates `xtask/tests/workflows.rs`, so no workflow test covers that
-    change until `test-integrity`, the fourth task after the scaffold in this line, lands.
+  - **A short gap, for the maintainer's review of the scaffold:** a CI task's acceptance test
+    reads the workflow it changes, in `xtask/tests/workflows.rs` (Rules for every task, above).
+    The scaffold changes `ci.yml` before `test-integrity`, the fourth task after it in this line,
+    creates that file, so the scaffold is an exception to that rule until `test-integrity` lands.
   - If the scaffold is released because no nightly builds gpui, its dependants stay blocked until
     a plan change takes it out of the line again.
-  - The taskui tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, so
-    they run beside the line. A task of this line that fixes its rule's firings in `apps/taskui`
-    may edit the same files as a taskui task at the same time. `task validate` cannot see that:
-    it shows up as a merge conflict, not as a broken check.
+  - The tasks of this line whose rules check code, `naming-rules` to `rustdoc-gate` except
+    `test-integrity` and `miri`, also own `apps/taskui/src` and `apps/taskui/tests`, where they
+    fix their rules' firings, and tracking-view's `taskui-model` waits for `rustdoc-gate`, so
+    validation keeps the two plans' edits to those paths apart.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
