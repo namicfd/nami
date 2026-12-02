@@ -20,8 +20,8 @@
 //!   there. A declared lint's diagnostics are judged at every level; notes, and the run's
 //!   diagnostics without a lint code, are left to the UI test. Otherwise a new or changed case that
 //!   the UI test and this harness compile differently would merge, and the base check above would
-//!   stop every later PR below `lints/` (ADR-20261201-2011, point 4). A mismatch is a finding on
-//!   the PR; on a case the PR left as in the base, its message says that the base may be broken, or
+//!   stop every later PR below `lints/` (ADR-0022, the lint corpus). A mismatch is a finding on the
+//!   PR; on a case the PR left as in the base, its message says that the base may be broken, or
 //!   that the PR's change to the library changed the case's output.
 //!
 //! The head's library and xtask run in one job ([`observe`]), each run of the library under a
@@ -62,7 +62,7 @@ const BENCHES: &str = "benches";
 /// The edition the UI cases are compiled with: nami's, which the lint library's UI test passes
 /// as `--edition=2024` in `lints/src/lib.rs`. `dylint_testing` passes no edition of its own for
 /// a directory of cases, which rustc then compiles as edition 2015. The head-cases check finds a
-/// head whose UI test and this harness disagree on a case (ADR-20261201-2011, point 4).
+/// head whose UI test and this harness disagree on a case (ADR-0022, the lint corpus).
 const UI_EDITION: &str = "2024";
 
 /// What the random package name of the head's own cases mixes into the seed: "head" in ASCII.
@@ -649,7 +649,7 @@ fn cases_step(
 /// ([`mismatches`]: the located errors, and the declared lints' diagnostics). Each place where
 /// it does not is a finding: the `.stderr` is stale,
 /// or the UI test and the ratchet compile that case differently, and once it merged, the base
-/// check would give every PR below `lints/` no verdict (ADR-20261201-2011). The head's cases and
+/// check would give every PR below `lints/` no verdict (ADR-0022). The head's cases and
 /// lint declarations are read as data.
 fn head_cases_step(
     base: &Path,
@@ -734,12 +734,12 @@ fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
     let problem = &mismatch.problem;
     let cause = if unchanged && mismatch.missing {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
-         fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
+         fails too, the base is broken and must be repaired first; otherwise \
          the PR's lint library no longer reports what the base's does: restore the diagnostic; \
          the lint-library step reports a missing lint diagnostic too"
     } else if unchanged {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
-         fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
+         fails too, the base is broken and must be repaired first; otherwise \
          the PR's change to the lint library adds this diagnostic: bless the case's `.stderr` \
          again"
     } else {
@@ -749,7 +749,7 @@ fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
     };
     format!(
         "{problem}, compiled in edition {UI_EDITION} as the ratchet compiles the cases. Once \
-         merged, this would give every PR below `lints/` no verdict (ADR-20261201-2011). \
+         merged, this would give every PR below `lints/` no verdict (ADR-0022). \
          {cause}"
     )
 }

@@ -800,7 +800,7 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
 }
 
 // Goal: the head's own UI cases go through the ratchet's harness before they merge
-// (ADR-20261201-2011, point 4). A new case whose `.stderr` expects an error that the harness does
+// (ADR-0022, the lint corpus). A new case whose `.stderr` expects an error that the harness does
 // not report, as a case written for edition 2015 can in edition 2024, fails at that place, and so
 // does a changed `.stderr` that leaves out a diagnostic the harness reports, or a case the harness
 // cannot compile. A new case that the harness reproduces passes; observations without the head's
@@ -836,7 +836,7 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
         mismatched.findings.iter().map(|finding| finding.message.as_str()).collect();
     assert!(messages[0].contains("does not report lints/ui/drop_capture.rs:5:1"), "{messages:?}");
     assert!(messages[1].contains("which the head's .stderr does not expect"), "{messages:?}");
-    let adr = "ADR-20261201-2011";
+    let adr = "ADR-0022";
     assert!(messages.iter().all(|message| message.contains(adr)), "{messages:?}");
     let stale = "Either the `.stderr` is stale";
     assert!(messages.iter().all(|message| message.contains(stale)), "changed: {messages:?}");
@@ -850,7 +850,7 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
 }
 
 // Goal: a mismatch on a case that the PR left as it is in the base says so, and names the two
-// causes: a broken base (ADR-20261201-2011) or the PR's own change to the lint library, whose
+// causes: a broken base or the PR's own change to the lint library, whose
 // new diagnostic is blessed and whose dropped one is restored.
 #[test]
 fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
@@ -862,7 +862,7 @@ fn a_mismatch_on_an_unchanged_case_points_at_the_base() {
     assert_eq!(found(&verdict), [at], "{}", verdict.summary());
     let message = &verdict.findings[0].message;
     assert!(message.contains("are as in the base"), "{message}");
-    assert!(message.contains("ADR-20261201-2011"), "{message}");
+    assert!(message.contains("the base is broken"), "{message}");
     assert!(message.contains("bless the case's `.stderr` again"), "{message}");
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n");
     let dropped = check(&case.base(), &case.head(), &tools).unwrap();
