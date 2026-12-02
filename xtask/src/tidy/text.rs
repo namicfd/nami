@@ -552,7 +552,7 @@ mod tests {
     }
 
     // Goal: the rule reads an action's layout as it reads a workflow's: the `run:` block of a
-    // step below `runs:` is code, and its other keys, such as `shell` and `using`, are not. That
+    // step below `runs:` is code, and a step's `name: cargo build` is not. That
     // tidy sends an action to this rule at all is tested with the file kinds, in `tidy.rs`.
     #[test]
     fn composite_action_steps_are_read() {
