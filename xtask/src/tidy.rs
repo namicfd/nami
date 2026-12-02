@@ -4,7 +4,7 @@
 //! rule has a row in [`registry`], and a firing and a passing example in `xtask/fixtures/tidy/`:
 //!
 //! - source rules are decided from one file ([`check_single_file`]): Rust sources, manifests, ADRs,
-//!   the style guide, the GitHub workflows and the `justfile`;
+//!   the style guide, the GitHub workflows and composite actions, and the `justfile`;
 //! - workspace rules need the whole tree ([`check`]): the `#[expect]` budget, the assertion density
 //!   of each crate, and the documents generated from the registry.
 //!
@@ -43,7 +43,8 @@ pub use assertions::AssertionStats;
 /// Upper bound on directories visited, so the walk is bounded (`TIGER_STYLE.md`, Limits).
 const DIRECTORIES_MAX: u32 = 100_000;
 
-/// Directory names that the source walk never enters. Documents are listed separately.
+/// Directory names that the source walk never enters, except below the actions directory
+/// (`is_skipped`). Documents are listed separately.
 const SKIPPED_DIRECTORIES: [&str; 3] = ["target", ".git", "docs"];
 
 /// Tidy's own fixtures hold deliberate violations, so the walk skips them.
@@ -77,6 +78,20 @@ fn is_workflow(relative: &Path) -> bool {
     let is_yaml =
         relative.extension().is_some_and(|extension| extension == "yml" || extension == "yaml");
     is_yaml && relative.parent() == Some(Path::new(WORKFLOW_DIRECTORY))
+}
+
+/// The directory that holds the repository's own composite actions, each in a directory of its
+/// own at any depth below it.
+const ACTION_DIRECTORY: &str = ".github/actions";
+
+/// True for a composite action's metadata, relative to the root: a file named `action.yml` or
+/// `action.yaml` anywhere below [`ACTION_DIRECTORY`], since a step may use an action at any
+/// depth (`uses: ./.github/actions/<path>`).
+fn is_composite_action(relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the path is relative to the workspace root");
+    let is_metadata =
+        relative.file_name().is_some_and(|name| name == "action.yml" || name == "action.yaml");
+    is_metadata && relative.starts_with(ACTION_DIRECTORY)
 }
 
 /// The files directly inside the ADR directories that exist below `root`, as paths relative
@@ -222,6 +237,8 @@ enum FileKind {
     SnapshotDraft,
     /// A `.yml` or `.yaml` file directly in `.github/workflows/`.
     Workflow,
+    /// An `action.yml` or `action.yaml` below `.github/actions/`.
+    CompositeAction,
     /// The root `justfile`.
     Justfile,
     /// Anything else: no rule applies.
@@ -247,6 +264,8 @@ impl FileKind {
             Self::StyleGuide
         } else if is_workflow(relative) {
             Self::Workflow
+        } else if is_composite_action(relative) {
+            Self::CompositeAction
         } else if relative == Path::new("justfile") {
             Self::Justfile
         } else {
@@ -346,9 +365,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide, a workflow or the root `justfile`. Any
-/// other file has no rules and yields nothing. `text` is the file's content, which need not be on
-/// disk yet.
+/// crate or workspace manifest, an ADR, the style guide, a workflow, a composite action or the
+/// root `justfile`. Any other file has no rules and yields nothing. `text` is the file's content,
+/// which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
@@ -393,7 +412,9 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
             report.violations = text::check_workflow(relative, text);
             report.violations.extend(text::check_cargo_locked(relative, text));
         }
-        FileKind::Justfile => report.violations = text::check_cargo_locked(relative, text),
+        FileKind::CompositeAction | FileKind::Justfile => {
+            report.violations = text::check_cargo_locked(relative, text);
+        }
         FileKind::Other => {}
     }
     Ok(report)
@@ -432,8 +453,8 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips build output, documents, tidy's fixtures and nested checkouts (git
-/// worktrees such as `.claude/worktrees/*`).
+/// sorted order. Skips build output and documents (except below `.github/actions/`), tidy's
+/// fixtures, and nested checkouts (git worktrees such as `.claude/worktrees/*`).
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
@@ -467,11 +488,13 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
     is_document || !directories.any(|directory| is_skipped(root, directory))
 }
 
-/// True if the walk skips the directory at `relative` below `root`: a listed name, another
-/// checkout, or a directory skipped only at the root.
+/// True if the walk skips the directory at `relative` below `root`: a listed name outside
+/// [`ACTION_DIRECTORY`], another checkout, or a directory skipped only at the root. An action's
+/// directory may have any name, such as `docs`, and the walk still reads its metadata.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     let name = relative.file_name().map(|name| name.to_string_lossy());
-    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()));
+    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()))
+        && !relative.starts_with(ACTION_DIRECTORY);
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
     let is_checkout = root.join(relative).join(".git").exists();
     let is_root_only = [FIXTURE_DIRECTORY, ROOT_AGENT_DIRECTORY].map(Path::new).contains(&relative);
@@ -732,6 +755,10 @@ mod tests {
             rules(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy]`\n"),
             ["doc-tag"]
         );
+        let action = ".github/actions/setup/action.yml";
+        let step = "runs:\n  steps:\n    - shell: bash\n      run: cargo install just\n";
+        assert_eq!(rules(action, step), ["cargo-locked"], "a composite action's step");
+        assert_eq!(rules(action, &step.replace("install", "install --locked")), Vec::<&str>::new());
         assert_eq!(rules("docs/RULES.md", "stale"), Vec::<&str>::new(), "a workspace rule");
         assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
     }
@@ -801,7 +828,8 @@ mod tests {
     }
 
     // Goal: the walk reads sources below no skipped directory, and the documents with rules,
-    // and nothing below `docs/`, `target/`, tidy's fixtures or the root `.claude/`.
+    // and nothing below any `docs/` or `target/` outside `.github/actions/`, tidy's fixtures or
+    // the root `.claude/`.
     #[test]
     fn walked_files_are_recognised() {
         let root = crate::workspace_root();
@@ -812,6 +840,30 @@ mod tests {
         assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
         assert!(!walked("crates/a/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
+        assert!(!walked("crates/a/docs/r1.rs"), "a `docs` directory at any depth is skipped");
+        assert!(walked(".github/actions/docs/action.yml"), "an action's directory is any name");
+        assert!(walked(".github/actions/a/target/action.yml"), "at any depth");
+        assert!(!walked(".github/docs/action.yml"), "only below the actions directory");
+    }
+
+    // Goal: the walk lists a composite action's metadata whatever its directories are called,
+    // and a nested checkout below the actions directory is still skipped.
+    #[test]
+    fn walk_lists_actions_in_directories_of_any_name() {
+        let scratch = Scratch::new("action-walk");
+        for relative in [".github/actions/docs/action.yml", ".github/actions/a/target/action.yml"] {
+            scratch.write(relative, "name: an action\n");
+        }
+        scratch.write(".github/actions/checkout/.git", "gitdir: elsewhere\n");
+        scratch.write(".github/actions/checkout/action.yml", "");
+        let listed = super::files_below(scratch.root(), Path::new("")).unwrap();
+        let actions: Vec<&Path> = listed.iter().map(AsRef::as_ref).collect();
+        assert_eq!(
+            actions,
+            [".github/actions/a/target/action.yml", ".github/actions/docs/action.yml"]
+                .map(Path::new),
+            "every action outside a nested checkout"
+        );
     }
 
     // Goal: ADR files are recognised by their four-digit prefix.
@@ -847,7 +899,13 @@ mod tests {
         assert_eq!(kind("crates/a/tests/snapshots/a.snap.new"), FileKind::SnapshotDraft);
         assert_eq!(kind("crates/a/tests/snapshots/a.snap"), FileKind::Other);
         assert_eq!(kind(".github/workflows/ci.yml"), FileKind::Workflow);
-        assert_eq!(kind(".github/actions/setup/action.yml"), FileKind::Other);
+        assert_eq!(kind(".github/actions/setup/action.yml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/setup/action.yaml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/a/b/action.yml"), FileKind::CompositeAction);
+        assert_eq!(kind(".github/actions/setup/README.md"), FileKind::Other);
+        assert_eq!(kind(".github/actions/setup/other.yml"), FileKind::Other, "not the metadata");
+        assert_eq!(kind("action.yml"), FileKind::Other, "only the actions directory");
+        assert_eq!(kind(".github/actions-old/action.yml"), FileKind::Other, "whole components");
         assert_eq!(kind(".github/workflows/ci.yaml"), FileKind::Workflow);
         assert_eq!(
             kind(".github/workflows/sub/ci.yml"),
@@ -859,6 +917,7 @@ mod tests {
         assert_eq!(kind("lints/justfile"), FileKind::Other, "only the root's recipes");
         assert!(FileKind::Workflow.reads_text(), "the workflow rule reads the triggers");
         assert!(FileKind::Justfile.reads_text(), "the cargo rule reads the recipes");
+        assert!(FileKind::CompositeAction.reads_text(), "the cargo rule reads the steps");
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
     }
