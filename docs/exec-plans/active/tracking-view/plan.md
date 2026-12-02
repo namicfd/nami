@@ -22,10 +22,11 @@ manifest lines, the `HeadlessAppContext` setup, and the Linux text system.
 **Order.** `taskui-scaffold` changes the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
 `ci.yml`. Strict-rust tasks up to `rustdoc-gate`, M0's `m0-scaffold` and the guardrails task
 `determinism-hash` own those too, and tidy requires that tasks which may run at the same time own
-disjoint paths. Strict-rust is built in order before M0 (maintainer, 2026-11-28), and nothing of
-it or of M0 waits for this plan, so the scaffold waits for `determinism-hash`, which comes after
-M0's `m0-cli`, and through it for `m0-scaffold` and `rustdoc-gate`. The tasks after the scaffold
-own only `apps/taskui/src` and `apps/taskui/tests`, which nothing else owns.
+disjoint paths. The maintainer moved taskui forward on 2026-12-02 (start the scaffold as soon as
+possible), so the scaffold joins the strict-rust line: it waits for `lints-signatures-division`,
+and strict-rust's `naming-rules` waits for it, and through it every later task of that line, M0
+and `determinism-hash`. The tasks after the scaffold own only `apps/taskui/src` and
+`apps/taskui/tests`, which nothing else owns, so they run beside the strict-rust line and M0.
 
 **Who approves.** `taskui-scaffold` waits for the code owner: it changes manifests, `deny.toml`,
 `lints/` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge on the

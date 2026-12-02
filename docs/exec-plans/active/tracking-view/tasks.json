@@ -4,7 +4,7 @@
       "id": "taskui-scaffold",
       "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split, and a dylint nightly that builds gpui (ADR-20261201-2115)",
       "depends_on": [
-        "determinism-hash"
+        "lints-signatures-division"
       ],
       "owner_paths": [
         "apps",

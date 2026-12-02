@@ -57,7 +57,7 @@ marks the tasks that merge on the ratchet's proof:
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
 lints-shadowing-visibility ── lints-paths-docs ── comment-history ── lints-signatures-division
-lints-signatures-division ── naming-rules
+lints-signatures-division ── taskui-scaffold (tracking-view) ── naming-rules
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
                          └─ test-integrity ── miri (beside them)
@@ -139,6 +139,13 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     and share files: after the three merges above, merging any two of them would no longer read
     in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
+- **`taskui-scaffold` moved forward on 2026-12-02** (maintainer: start it as soon as possible).
+  The tracking-view plan's first task owns the root `Cargo.toml`, `Cargo.lock`, the `justfile` and
+  `ci.yml`, as most of this line does, so it joins the line instead of waiting for
+  `determinism-hash`: it comes after `lints-signatures-division`, and `naming-rules` waits for it.
+  Every later task of this line, and M0's `m0-scaffold`, starts one step later. The taskui tasks
+  after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`, so they run beside the
+  line.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
