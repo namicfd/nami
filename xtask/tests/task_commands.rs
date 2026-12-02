@@ -299,13 +299,14 @@ fn reask(number: u32) -> Vec<(u32, LabelEvent)> {
     steps.into_iter().enumerate().map(|(step, entry)| (number, event(step, entry))).collect()
 }
 
-/// Issues for `issues_are_claimed_like_tasks`. #3 is workable; #4 is an outsider's; #5 waits for
-/// a decision; #6 is a pull request; #8 and #10 are decided, by an owner and by the bot with a
-/// record; the bot removed the label of #7 before its record, of #11 with a non-owner's, and
-/// with a valid one that of #12, which an owner opened, and of #13, which an owner labelled.
-/// #14's record is from the second of the addition. Each label was added at 08:00 and removed
-/// at 08:10. #15 has the reviewer's history: an owner removed the bot's label and asked again,
-/// and the bot then removed it, added it, recorded a decision and removed it.
+/// Issues for `issues_are_claimed_like_tasks`. Issue 3 is workable; issue 4 is an outsider's;
+/// issue 5 waits for a decision; issue 6 is a pull request; issues 8 and 10 are decided, by an
+/// owner and by the bot with a record; the bot removed the label of issue 7 before its record,
+/// of issue 11 with a non-owner's, and with a valid one that of issue 12, which an owner
+/// opened, and of issue 13, which an owner labelled. Issue 14's record is from the second of
+/// the addition. Each label was added at 08:00 and removed at 08:10. Issue 15 has the
+/// reviewer's history: an owner removed the bot's label and asked again, and the bot then
+/// removed it, added it, recorded a decision and removed it.
 fn claimable_issues() -> Fake {
     let pull = Issue { is_pull_request: true, ..issue(6, "nami-agent[bot]", &["bug"]) };
     let at = |time: &str| Timestamp::parse(time).expect("a time");
@@ -365,7 +366,7 @@ fn claimable_records() -> Vec<(u32, Comment)> {
         created_at: at(time),
         updated_at: at(time),
     };
-    // #7's record does not count: it was posted after the removal.
+    // Issue 7's record does not count: it was posted after the removal.
     let late = "2026-11-26T08:11:00Z";
     let time = "2026-11-26T08:10:00Z";
     vec![
@@ -497,7 +498,7 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
-/// The bot's issue about failed run `run` of PR #45.
+/// The bot's issue about failed run `run` of PR 45.
 fn queue_failure(number: u32, run: u64) -> Issue {
     Issue {
         title: format!("PR #45 failed in the merge queue (run {run})"),
@@ -505,7 +506,7 @@ fn queue_failure(number: u32, run: u64) -> Issue {
     }
 }
 
-/// PR #45, open, with the description `body`.
+/// PR 45, open, with the description `body`.
 fn pull_45(body: &str) -> Issue {
     Issue { is_pull_request: true, body: body.to_owned(), ..issue(45, "nami-agent[bot]", &[]) }
 }
@@ -629,12 +630,12 @@ fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
 }
 
 /// The CI app's issue #`number` with the title and body that `queue failed` writes for run
-/// `run` of PR #45 in `repository`.
+/// `run` of PR 45 in `repository`.
 fn ci_failure(vocabulary: &Vocabulary, number: u32, run: u64, repository: &str) -> Issue {
     ci_failure_naming(vocabulary, number, run, repository, &[])
 }
 
-/// Like [`ci_failure`], for an issue that names the open issues `earlier` about #45's
+/// Like [`ci_failure`], for an issue that names the open issues `earlier` about PR 45's
 /// failures in other merge groups, as `queue failed` writes it when it sees them.
 fn ci_failure_naming(
     vocabulary: &Vocabulary,
@@ -820,8 +821,7 @@ fn a_second_queue_failure_is_ready_while_the_first_waits() {
 // the other's issue, two issues of one PR name neither each other. One session at a time
 // works them: once one is claimed, `ready` leaves the other out and `claim` refuses it, naming
 // the claimed issue, and `status` shows that; once the PR says `Fixes` for one, the other
-// waits too. The first claim names the other issue, for its `Fixes` line (review of #57,
-// round 18).
+// waits too. The first claim names the other issue, for its `Fixes` line.
 #[test]
 fn two_issues_of_one_merge_group_take_one_session() {
     let (root, clone, vocabulary) = ci_setup("queue-failures-one-group");
@@ -872,7 +872,7 @@ fn two_issues_of_one_merge_group_take_one_session() {
 fn a_failed_lookup_leaves_out_only_its_issue() {
     let (root, clone) = setup("ready-left-out");
     push_code_owners(&clone);
-    // Issue #3 names PR #45, which GitHub does not have.
+    // Issue 3 names PR 45, which GitHub does not have.
     let github = Fake {
         issues: vec![queue_failure(3, 900), issue(5, "nami-agent[bot]", &["bug"])],
         ..Fake::default()
@@ -1015,7 +1015,7 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
 }
 
 // Goal: a PR's test merge is judged against its first parent, so a `passes` flip that `main`
-// gained after the PR forked is not the PR's (#125). Method: `main` flips `a` after `feature`
+// gained after the PR forked is not the PR's. Method: `main` flips `a` after `feature`
 // forks, and the test merge is made the way GitHub makes it, with `main` as first parent. The
 // fork point, which `pull_request.base.sha` can be, blames the PR; `HEAD^1` does not, and
 // `ci.yml` passes the latter.

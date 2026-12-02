@@ -1,0 +1,7 @@
+// path: crates/solver/src/example.rs
+//! Comments that tell how the code got here, which belongs in the commit message.
+
+/// Fills the ghost cells before the first step, as asked in the review of #57,
+/// round
+/// 14.
+fn fill_ghosts() {}

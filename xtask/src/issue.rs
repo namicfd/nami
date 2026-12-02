@@ -34,7 +34,7 @@ const USAGE: &str = "usage: cargo xtask issue file --kind <guardrail-gap|bug|doc
                      [--needs-decision] [--new] <file.md> | show <number> | decide <number> \
                      --by <login> --date <YYYY-MM-DD> --source <text> <decision.md>";
 
-/// The prefix of a claim ID that names an issue: `issue-12` is issue #12.
+/// The prefix of a claim ID that names an issue: `issue-<n>` is issue number `<n>`.
 pub const ID_PREFIX: &str = "issue-";
 
 /// The line of a finding that says where it came from.
@@ -958,7 +958,7 @@ mod tests {
         steps.iter().enumerate().map(|(step, entry)| event(step, entry)).collect()
     }
 
-    /// The bot's issue #9, waiting for a decision, with the label history `events`.
+    /// The bot's issue 9, waiting for a decision, with the label history `events`.
     fn on_nine(events: Vec<LabelEvent>) -> Fake {
         Fake { issues: vec![waiting(9)], events, ..Fake::default() }
     }

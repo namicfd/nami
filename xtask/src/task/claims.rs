@@ -10,8 +10,8 @@
 //! What git push prints or returns never decides a claim: after every push the branch is read
 //! back, and the claim is ours if and only if the remote's tip is our commit or descends from
 //! it. Two sessions of the bot share one identity, and git times are whole seconds, so two
-//! claim commits built on one parent in the same second would be the same commit (#32). So
-//! every claim commit carries a nonce, which makes "the remote holds our commit" mean "our push
+//! claim commits built on one parent in the same second would be the same commit. So every
+//! claim commit carries a nonce, which makes "the remote holds our commit" mean "our push
 //! landed".
 
 use std::hash::{BuildHasher, RandomState};
@@ -344,7 +344,7 @@ fn exact_tip<'heads>(heads: &'heads str, reference: &str) -> Option<&'heads str>
 }
 
 /// A line that sets this commit apart from every other claim, even one built on the same
-/// parent by the same identity in the same second (#32).
+/// parent by the same identity in the same second.
 fn nonce() -> String {
     let nonce = format!("Nonce: {}", unique_token());
     assert!(!nonce.contains('\n'), "the nonce is one line");
@@ -352,8 +352,8 @@ fn nonce() -> String {
 }
 
 /// A token no other call returns, in this process or another: the process, a per-process count
-/// and a random value. Not the clock: whole seconds are what made commits collide (#32), and
-/// clippy bans reading it (ADR-0005); the random value already covers what a finer clock would.
+/// and a random value. Not the clock: whole seconds are what make commits collide, and clippy
+/// bans reading it (ADR-0005); the random value already covers what a finer clock would.
 fn unique_token() -> String {
     let count = TOKENS_MADE.fetch_add(1, Ordering::Relaxed);
     assert!(count < u32::MAX, "a process makes fewer than 2^32 tokens");
@@ -415,7 +415,7 @@ mod tests {
     use super::{ClaimError, branch, git, nonce};
 
     // Goal: two claim commits of one task on one parent by one identity in one second differ,
-    // so neither push can read as the other's (#32). Method: build two in a fresh repository.
+    // so neither push can read as the other's. Method: build two in a fresh repository.
     #[test]
     fn claim_commits_are_unique() {
         let root = env::temp_dir().join(format!("nami-claim-unique-{}", process::id()));

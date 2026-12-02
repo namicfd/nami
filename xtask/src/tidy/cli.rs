@@ -72,7 +72,8 @@ pub const RULES_WRITE_REFUSAL: &str = "rules: the rules document is no longer wr
      because a committed copy made every two open rule pull requests invalidate each other in \
      the merge queue; `cargo xtask rules` prints it (ADR-20261201-1517)";
 
-/// Refuses `cargo xtask rules --write`, which wrote the document until ADR-20261201-1517.
+/// Refuses `cargo xtask rules --write`: the rules document is printed, never written to a file
+/// (ADR-20261201-1517).
 pub fn refuse_rules_write() -> ExitCode {
     assert!(RULES_WRITE_REFUSAL.contains("`cargo xtask rules`"), "the message names the command");
     eprintln!("{RULES_WRITE_REFUSAL}");

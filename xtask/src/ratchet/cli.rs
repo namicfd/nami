@@ -279,7 +279,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
     let work = work_directory(arguments.work.as_deref(), &head)?;
     let github = GhReviews::new(&head);
     // Carried evidence that cannot be read fails its step only, and the observations are
-    // judged all the same (review of #57, round 13).
+    // judged all the same.
     let carried = arguments.carried.as_deref().map(super::carry::Carried::read);
     let tools = Tools {
         head_xtask: arguments.head_xtask.clone(),
@@ -304,7 +304,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
     match &arguments.mode {
         Mode::Observe(out) => {
             // Written whatever failed: each failure is recorded in it, and the judge's step for
-            // that phase fails on it, while the rest is judged (review of #57, round 14).
+            // that phase fails on it, while the rest is judged.
             let observed = super::observe(&base, &head, &tools);
             fs::write(out, observed.to_json())
                 .map_err(|error| format!("cannot write {}: {error}", out.display()))?;

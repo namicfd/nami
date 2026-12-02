@@ -45,7 +45,7 @@ pub struct Rule {
     /// What the rule sees and what it misses: its exact reach, its exemptions and its known
     /// gaps, or empty if the summary says it all. This text lives here and in the rules document,
     /// not in `docs/TIGER_STYLE.md`, which states only the rule, its reason and its tag, so that
-    /// tightening a rule changes only the rule paths (ADR-0022; issue #53).
+    /// tightening a rule changes only the rule paths (ADR-0022).
     pub detail: &'static str,
     /// Where the reason is written down: an ADR, a `TIGER_STYLE.md` section or a document.
     pub reference: &'static str,
@@ -213,6 +213,29 @@ pub const RULES: &[Rule] = &[
                  its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
                  `src/cargo.rs`).",
         reference: "ADR-0001",
+    },
+    Rule {
+        id: "comment-history",
+        kind: RuleKind::Source,
+        summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
+                  round (`round <n>`): comments describe the code as it is.",
+        detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
+                 each block of one kind on consecutive lines as one text, so a reference that \
+                 is wrapped over two lines is found. Code is not read: in a doc comment, the \
+                 lines of a ``` or ~~~ fence that a matching fence closes (one that nothing \
+                 closes is plain text, and `//` comments have no fences), and each code span, \
+                 which opens at a run of backticks and closes at the next run of the same \
+                 length in its paragraph, as in Markdown; a backtick that \
+                 nothing closes is plain text, so a number after it is reported. \
+                 `lints/ui/` is exempt, because its files are compiler test input, and so is a \
+                 fixture's virtual-path line. Not reported, and left to review: history \
+                 without a number, such as \"used to\" or \"review of the head\", whose words \
+                 also describe the review code itself; a number written without `#`, such as \
+                 \"PR 51\", which tests use for their own data; a number inside a span that a \
+                 stray backtick opens and a later one closes, or that a backslash-escaped \
+                 backtick opens. Reported though it may be meant as prose or code: a number in \
+                 an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
+        reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
         id: "debt-marker",

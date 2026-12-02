@@ -1,4 +1,4 @@
-//! `cargo xtask queue`: the merge queue's two blind spots (issue #51).
+//! `cargo xtask queue`: the merge queue's two blind spots.
 //!
 //! - `clashes --pr <n> [--comment]` lists the ADR IDs that PR `<n>` adds while `main` or another
 //!   open PR by a trusted author also uses them. With `--comment` it posts one comment on the PR,
@@ -520,7 +520,9 @@ fn failed_jobs(
             let codes = match forge.job_log(job.id) {
                 Ok(log) => Some(failure::codes_in_log(&log, vocabulary)),
                 Err(error) => {
-                    // For the CI log only: the issue says that the log could not be read.
+                    // The job still counts as failed, with no codes read from its log. The issue
+                    // then says that the log could not be read; this line puts the reason in the
+                    // CI log, where whoever reads that issue looks.
                     eprintln!("queue: cannot read the log of job {}: {error}", job.id);
                     None
                 }
@@ -574,7 +576,7 @@ mod tests {
 {"name": "README.md", "type": "file"}
 "#;
 
-    /// `gh api repos/o/r/actions/runs/<id>` for a failed merge-queue run of #51.
+    /// `gh api repos/o/r/actions/runs/<id>` for a failed merge-queue run of PR 51.
     const RUN: &str = r#"{"id": 900, "workflow_id": 42, "event": "merge_group",
         "conclusion": "failure",
         "head_branch": "gh-readonly-queue/main/pr-51-4810c28ee35a856141e571ce289397ef5975eef0",
@@ -582,14 +584,14 @@ mod tests {
         "created_at": "2026-11-26T08:24:28Z", "path": ".github/workflows/ci.yml",
         "html_url": "https://github.com/o/r/actions/runs/900"}"#;
 
-    /// The tested commit of a merge group of #51 other than [`RUN`]'s, on the same queue
-    /// branch: #51 queued again on the same base after a push.
+    /// The tested commit of a merge group of PR 51 other than [`RUN`]'s, on the same queue
+    /// branch: PR 51 queued again on the same base after a push.
     const OTHER_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
 
     /// The `guardrails` workflow, which holds the `ratchet` check.
     const GUARDRAILS: &str = ".github/workflows/guardrails.yml";
 
-    /// Failed merge-queue run `id` of #51 like [`RUN`], of workflow `workflow_id` at `path`,
+    /// Failed merge-queue run `id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
     /// which tested `head_sha` on [`RUN`]'s queue branch.
     fn run_json(id: u64, workflow_id: u64, path: &str, head_sha: &str) -> String {
         RUN.replace("\"id\": 900", &format!("\"id\": {id}"))
@@ -661,13 +663,13 @@ mod tests {
         )
     }
 
-    /// The CI app's open issue #`number` for run `run` of #51, as `queue failed` writes it.
+    /// The CI app's open issue #`number` for run `run` of PR 51, as `queue failed` writes it.
     fn ci_issue_line(number: u32, run: u64) -> String {
         let (title, body) = super::shape::tests::queue_failure(51, run, &[]);
         issue_line_with_body(number, &title, CI_LOGIN, "open", &body)
     }
 
-    /// The open issues: an outsider's issue with the title of #51's failure, and the bot's
+    /// The open issues: an outsider's issue with the title of PR 51's failure, and the bot's
     /// issue for another PR.
     fn issues() -> String {
         issue_line(3, "PR #51 failed in the merge queue (run 900)", "outsider", "open")
@@ -1083,7 +1085,7 @@ mod tests {
         assert!(fake.edited.borrow().is_empty() && fake.posted.borrow().is_empty());
     }
 
-    /// A failed run of #51, which left the queue: open, not merged, not queued, no newer run.
+    /// A failed run of PR 51, which left the queue: open, not merged, not queued, no newer run.
     fn dropped() -> Fake {
         Fake {
             run: RUN.to_owned(),
@@ -1177,8 +1179,7 @@ mod tests {
 
     // Goal: only a run of `ci.yml` or `guardrails.yml` counts, so a workflow that a PR adds
     // under the name `ci` files nothing, and a failed `ratchet` in the queue is filed like a
-    // failed `gate` (review of #57, round 10); an answer about another run than the one asked
-    // for is an error.
+    // failed `gate`; an answer about another run than the one asked for is an error.
     #[test]
     fn only_runs_of_the_queue_workflows_count() {
         let renamed = RUN.replace(".github/workflows/ci.yml", ".github/workflows/mine.yml");
@@ -1202,9 +1203,9 @@ mod tests {
     // Goal: when `ci` and `guardrails` both fail for one merge group, the run handled second
     // finds the CI app's open issue about the first, whose run tested the same queue branch
     // and commit, and files nothing, naming that issue: two issues would send two sessions to
-    // one branch (review of #57, round 18). Nothing is commented either, since the filing
-    // token only creates (ADR-0023, rule 2). Wired as in production, the open issues and the
-    // recorded run are read with the workflow's token, and the filing token is never asked.
+    // one branch. Nothing is commented either, since the filing token only creates (ADR-0023,
+    // rule 2). Wired as in production, the open issues and the recorded run are read with the
+    // workflow's token, and the filing token is never asked.
     #[test]
     fn the_other_workflow_of_a_recorded_merge_group_files_nothing() {
         let guardrails = run_json(901, 43, GUARDRAILS, SHA);
@@ -1350,16 +1351,17 @@ mod tests {
         assert!(error.contains("not a merge-queue branch"), "{error}");
     }
 
-    // Goal: two failed runs of one PR are two issues. While the first issue #60 is open, and
-    // the PR may already say `Fixes #60`, a second failed run files a new issue that names #60
-    // as an earlier failure; a re-run of the second run then files nothing (ADR-0021, point 6).
+    // Goal: two failed runs of one PR are two issues. While the first, issue 60, is open, and
+    // the PR may already say `Fixes #60`, a second failed run files a new issue that names
+    // issue 60 as an earlier failure; a re-run of the second run then files nothing (ADR-0021,
+    // point 6).
     #[test]
     fn a_second_failure_of_the_same_pull_request_gets_its_own_issue() {
         let first_title = "PR #51 failed in the merge queue (run 900)";
         let first = issues() + &issue_line(60, first_title, "nami-agent[bot]", "open");
         let runs = queue_run(900, 42, "2026-11-26T08:24:28Z", 51)
             + &queue_run(950, 42, "2026-11-26T08:24:28Z", 51);
-        // The first run tested another merge group: #51 was queued again after a push.
+        // The first run tested another merge group: PR 51 was queued again after a push.
         let first_run = run_json(900, 42, super::failure::CI_WORKFLOW, OTHER_SHA);
         let second = Fake {
             run: RUN.replace("\"id\": 900", "\"id\": 950"),
@@ -1392,7 +1394,7 @@ mod tests {
     // returns them; each fake fails on the other's calls. The filing fake also holds a trusted
     // issue for this run, which would stop the filing if it were asked for issues. The open
     // issues are read once, for both the earlier failures and the duplicate search. An issue
-    // that the CI app filed for an earlier run of #51 is trusted and named.
+    // that the CI app filed for an earlier run of PR 51 is trusted and named.
     #[test]
     fn reads_and_writes_go_to_their_own_clients() {
         let earlier = ci_issue_line(6, 800);
@@ -1433,7 +1435,7 @@ mod tests {
         );
     }
 
-    // Goal: open issues by the CI app with a queue-failure title for #51 and a hostile body
+    // Goal: open issues by the CI app with a queue-failure title for PR 51 and a hostile body
     // neither make `queue failed` panic nor count as earlier failures: the new issue is filed
     // and names none of them.
     #[test]

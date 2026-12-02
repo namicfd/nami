@@ -14,7 +14,8 @@ use std::{fs, io};
 use super::registry::{self, BanScope, RuleKind};
 use super::{Violation, lints, style_guide};
 
-/// Where the document was committed until ADR-20261201-1517, relative to the root.
+/// Where no copy of the document may be, relative to the root: `rules-doc` fails while the tree
+/// holds one (ADR-20261201-1517).
 pub(crate) const RULES_DOC: &str = "docs/RULES.md";
 
 /// The command that prints the document.

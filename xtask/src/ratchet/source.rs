@@ -411,8 +411,7 @@ pub fn weakened_lints(base: &[DylintLint], head: &[DylintLint]) -> Vec<Finding> 
 }
 
 /// The file at `relative` below `root`, or `None` if there is none. It must be a regular file
-/// reached through no symbolic link, so that the judge reads what the compiler compiles (review
-/// of #57, thread 3).
+/// reached through no symbolic link, so that the judge reads what the compiler compiles.
 ///
 /// # Errors
 ///
@@ -759,9 +758,9 @@ mod tests {
         assert_eq!(uncovered, ["assertion-density (xtask/src/tidy/text.rs)"]);
     }
 
-    // Goal: review of #55, thread 2: a new rule's case must come with the head. The canonical
-    // new rule with its fixtures has none missing; without its firing fixture it is named; and
-    // a head with no registry, or a rule of the base, is not this check's.
+    // Goal: a new rule's case must come with the head. The canonical new rule with its fixtures
+    // has none missing; without its firing fixture it is named; and a head with no registry, or a
+    // rule of the base, is not this check's.
     #[test]
     fn a_new_rule_needs_its_case_in_the_head() {
         let diff = TEXT_RULE;

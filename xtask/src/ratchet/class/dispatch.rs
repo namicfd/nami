@@ -8,20 +8,17 @@
 //! - `place.extend(call);`, where `call` calls a new function whose return type is exactly
 //!   `Vec<Violation>`, and `place` is a report list of the function the call is in, such as
 //!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
-//!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
-//!   round 6);
+//!   nothing else is. On any other place, such as an allow-list, it is an edit;
 //! - `place.register_lints(&[NEW, ..]);` with new lints only;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
 //! Every argument of a call is a literal, a shared reference to a path or a field of one, or a
 //! parameter of the function that is a shared reference itself and is never bound again
-//! ([`super::sinks::shared_parameters`]: `trailing_space(path, &lines)` in `text::check`,
-//! review of #57, round 8): no `&mut`, no value that may be a `&mut` reborrowed, no method
-//! call, block or closure. So a
-//! tidy rule's new code gets nothing through its arguments that it could change the existing
-//! rules' state with; the rule modules hold no `Cell`, `RefCell` or atomics behind a shared
-//! reference.
+//! ([`super::sinks::shared_parameters`]: `trailing_space(path, &lines)` in `text::check`): no
+//! `&mut`, no value that may be a `&mut` reborrowed, no method call, block or closure. So a tidy
+//! rule's new code gets nothing through its arguments that it could change the existing rules'
+//! state with; the rule modules hold no `Cell`, `RefCell` or atomics behind a shared reference.
 //!
 //! A lint pass is different: the compiler hands every pass the same `LateContext`, through
 //! which shared references reach the compiler's diagnostics and session. New lint code that
@@ -134,8 +131,8 @@ pub fn module_file(caller: &str, segments: &[String]) -> Option<String> {
 /// The name a call `f(args)` from the file `caller` dispatches, if `f` resolves by its path to
 /// a function new in the file that defines it, or to a function of a type new in its file, and
 /// every argument is read only, `shared` naming the parameters that may be passed as they are.
-/// A name alone would let a new `fn line_of` in one file make a
-/// call of an existing `line_of` in another look new (review of #57, round 5).
+/// A name alone would let a new `fn line_of` in one file make a call of an existing `line_of`
+/// in another look new.
 fn new_call(
     call: &syn::ExprCall,
     caller: &str,

@@ -299,7 +299,7 @@ mod tests {
     }
 
     // Goal: a technical ADR that amends a policy ADR outside parentheses, with the `Amends` key
-    // in any case (#136), or that a policy ADR names as its successor, is reported; one that
+    // in any case, or that a policy ADR names as its successor, is reported; one that
     // amends a technical ADR, or cites a policy ADR as context, passes, and so does a policy
     // ADR that amends either kind.
     #[test]

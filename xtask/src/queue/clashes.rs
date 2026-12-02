@@ -1,5 +1,5 @@
 //! ADR IDs that a pull request takes while `main` or another open pull request also uses them
-//! (issue #51, ADR-20261128-1856).
+//! (ADR-20261128-1856).
 //!
 //! Two ADR files with one ID merge without a git conflict, and tidy's `adr-number` rule then
 //! fails whichever PR reaches the merge queue second. IDs are UTC minutes, so a clash means two

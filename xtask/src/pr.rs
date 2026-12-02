@@ -33,7 +33,7 @@ const HEADING_PROTECTED: &str = "## Protected files";
 const HEADING_FOLLOW_UPS: &str = "## Follow-up issues";
 
 /// How the attribution line starts that Claude Code appends to every PR description it writes.
-/// The line is not part of the section it lands in, which is the template's last (issue #18).
+/// The line is not part of the section it lands in, which is the template's last.
 const ATTRIBUTION_PREFIX: &str = "🤖 Generated with";
 
 /// The prefix of a branch that works on a task or a claimed issue (ADR-0011).
@@ -586,7 +586,7 @@ mod tests {
     use crate::ratchet::scope;
 
     /// A description that passes when `xtask/src/hook.rs` and `justfile` are the protected
-    /// changes and #12 is a follow-up issue.
+    /// changes and issue 12 is a follow-up issue.
     const BODY: &str = "## Summary\n\nFix the stop hook.\n\n## Rule changes\n\nNone\n\n\
                         ## Protected files\n\n- `xtask/`: the hook lives there.\n\
                         - justfile: new recipe.\n\n## Follow-up issues\n\n- #12\n";
@@ -603,12 +603,12 @@ mod tests {
         format!("## Protected files\n{listed}\n\n## Follow-up issues\n\nNone\n")
     }
 
-    /// Issue #12 is a follow-up issue; no other number is.
+    /// Issue 12 is a follow-up issue; no other number is.
     fn exists(number: u32) -> Option<String> {
         (number != 12).then(|| "it is not #12".to_owned())
     }
 
-    /// GitHub holding #1, a pull request #2 and #3 by an outsider.
+    /// GitHub holding issue 1, pull request 2 and issue 3 by an outsider.
     struct Issues;
 
     impl GitHub for Issues {
@@ -920,8 +920,8 @@ mod tests {
     }
 
     // Goal: the attribution line that Claude Code appends to a PR description, and a `---` line
-    // before it, are not part of the last section (issue #18): they neither count as content
-    // nor make an empty section pass.
+    // before it, are not part of the last section: they neither count as content nor make an
+    // empty section pass.
     #[test]
     fn attribution_is_not_part_of_the_section() {
         let footer = "🤖 Generated with [Claude Code](https://claude.com/claude-code)";

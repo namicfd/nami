@@ -6,8 +6,7 @@
 //! arguments of a concrete type, struct fields and function returns, `-> impl Iterator` and
 //! `-> impl IntoIterator` included: the type is normalized as after type checking, which
 //! reveals the hidden type of every `impl Trait`. The syntax rule `unbounded-loop` reads only
-//! the expression after `in`, and misses `let values = repeat(1.0); for value in values {}`
-//! (issue #33).
+//! the expression after `in`, and misses `let values = repeat(1.0); for value in values {}`.
 //!
 //! The type is endless when it is, or holds through the rules below, one of these sources:
 //!

@@ -1,5 +1,5 @@
 //! Mutation evidence carried into the merge queue (ADR-0022, amending ADR-0009 for the ratchet
-//! job; review of #55, thread 7).
+//! job).
 //!
 //! The ratchet is a required check, so it runs on every merge group, and the queue's timeout
 //! is 30 minutes. Mutation testing and the null mutant run the head's tests once per mutant,
