@@ -45,10 +45,13 @@ for which jobs may run there, and what such a job can reach, are policy.
 4. **Each job gets a fresh virtual machine that holds no key.** Each runner is a one-time
    (just-in-time) runner in a virtual machine started from the image. It takes one job, powers
    off and is replaced, so no job sees another's files. The machine holds no app key, neither
-   `nami-agent`'s nor `nami-runners`', and shares no folder or mount with the host, so neither
-   the maintainer's home directory nor the agents' checkouts are in it. It reaches only DNS and
-   public TCP ports 80 and 443: not the host, the local network, or a service on either. The
-   maintainer confirms this by approving this ADR.
+   `nami-agent`'s nor the `nami-runners` key. It holds only its own one-time runner
+   registration, which is good for that runner alone and ends with it. It shares no folder or
+   mount with the host, so neither the maintainer's home directory nor the agents' checkouts
+   are in it. It reaches only DHCP and DNS from the host's VM-network service, and public TCP
+   ports 80 and 443; nothing else on the host, the local network or the tailnet. The
+   maintainer's session checked these on the live machine on 2026-12-02, and he confirms them
+   by approving this ADR.
 5. **No cache is restored there.** The setup action restores and saves its caches only on
    GitHub's runners (`runner.environment == 'github-hosted'`). The image holds the pinned tools,
    the crates and the RustSec database, and every job builds from scratch. A cache is code
@@ -58,12 +61,14 @@ for which jobs may run there, and what such a job can reach, are policy.
 
    | App | Bot | Role | Where its key lives |
    |---|---|---|---|
-   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Never CI, never an agent's sandbox. |
+   | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Readable only by the pool's own system user, not by the maintainer's user, so by no agent. Never CI, never an agent's sandbox. |
 
-   Its only permission is the organisation permission "Self-hosted runners: write", which
-   needs an installation on the organisation, so it is the exception to "each app is installed
-   on `namicfd/nami` only". Its installation grants no repository permission beyond
-   `metadata: read`, which GitHub adds to every app. The runners join
+   It is installed with only `nami` selected, like the other apps. Its only permission,
+   "Self-hosted runners: write", is an organisation permission, so its reach is the
+   organisation's runners and runner groups, not limited by the installation's repository
+   selection; that is the exception to ADR-0023's "each app is installed on `namicfd/nami`
+   only". It has no repository permission beyond `metadata: read`, which GitHub adds to every
+   app. The runners join
    the organisation's Default runner group, which allows public repositories and has only
    `nami` selected.
 7. **The shards still fit GitHub's runners.** Deleting the variable is the fallback, so the

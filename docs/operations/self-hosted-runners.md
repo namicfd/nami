@@ -7,7 +7,7 @@ nami's CI runs on GitHub's hosted runners, except for the jobs listed here, whic
 - **Labels:** `self-hosted`, `linux`, `x64`, `nami-home`.
 - **One job per runner.** Each runner is a virtual machine registered as a one-time (just-in-time) runner, named `nami-home-<slot>-<UTC time>`. It takes one job, powers off, and is replaced. A runner that stays idle for 6 hours is replaced too. A pool on the maintainer's machine keeps one ready.
 - **The image** is Ubuntu 26.04, matching GitHub's `ubuntu-latest` and its tools, such as `jq`, with the pinned toolchains and cargo tools installed and the crates and the RustSec advisory database fetched ahead. It holds no `target/`, so every job builds from scratch, and the cold build counts against the shard step's 185 minutes. The maintainer rebuilds it by hand when a pin changes (`rust-toolchain.toml`, `lints/rust-toolchain.toml`, the tool versions in `.github/actions/setup/action.yml`). Until then, a job there installs the new pins itself, which is slower but correct.
-- **Network:** the runners reach only DNS and public TCP ports 80 and 443.
+- **Network:** the runners reach only DHCP and DNS from the host's VM-network service, and public TCP ports 80 and 443.
 
 ## What a job there cannot reach
 
@@ -15,7 +15,8 @@ A job on the home runner runs `main`'s code, build scripts and tests included, o
 
 - it holds no app key: not `nami-agent`'s (where it lives: [github-setup.md](github-setup.md), step 5), not the `nami-runners` key, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
 - it shares no folder or mount with the host, so neither the maintainer's home directory nor the agents' checkouts are in it;
-- it reaches only DNS and public TCP ports 80 and 443, so not the host, the local network or a service on either;
+- it holds only its own one-time runner registration, which is good for that runner alone and ends with it;
+- it reaches only DHCP and DNS from the host's VM-network service, and public TCP ports 80 and 443; nothing else on the host or the local network;
 - it starts from the image and is thrown away after one job, so no job sees another's files.
 
 These hold by the maintainer's setup of the host, which nothing in this repository can check.
@@ -47,7 +48,7 @@ So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run a
 
 ## Registration: the `nami-runners` app
 
-The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permission beyond `metadata: read`, which GitHub adds to every app, and it never acts on the repository. Its key is with the pool on the maintainer's machine, outside every runner's virtual machine.
+The runners register through a GitHub App of their own, `nami-runners`, separate from `nami-agent`, `nami-ci` and `nami-reviewer` (ADR-0023, one app per role). Its only permission is the organisation permission **Self-hosted runners: write**; it has no repository permission beyond `metadata: read`, which GitHub adds to every app, and it never acts on the repository. Its key is with the pool on the maintainer's machine, outside every runner's virtual machine, readable only by the pool's own system user, not by the maintainer's user, so by no agent. It is installed with only `nami` selected; its organisation permission still reaches all of the organisation's runners and runner groups.
 
 The runners join the organisation's **Default** runner group. That group allows public repositories, which `namicfd/nami` is, and has only `nami` selected, so no other repository can send it jobs.
 

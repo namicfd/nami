@@ -444,7 +444,7 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 
 ### Set it up
 
-1. **The GitHub App `nami-runners`.** Create it as in step 5: webhooks off, only on this account. **Organisation** permission: Self-hosted runners, read and write. **No repository permission**, beyond `metadata: read`, which GitHub adds to every app. Install it on the organisation, which an organisation permission needs; if the installation asks for repository access, choose **Only select repositories** with only `nami`. Give it no bypass in any ruleset. Generate a private key and give it to the pool on the maintainer's machine, outside every runner's virtual machine; it never goes into a GitHub secret, a runner or an agent's sandbox.
+1. **The GitHub App `nami-runners`.** Create it as in step 5: webhooks off, only on this account. **Organisation** permission: Self-hosted runners, read and write. **No repository permission**, beyond `metadata: read`, which GitHub adds to every app. Install it on the organisation, with **Only select repositories** and only `nami`; its organisation permission still reaches all of the organisation's runners and runner groups. Give it no bypass in any ruleset. Generate a private key and give it to the pool on the maintainer's machine, outside every runner's virtual machine, readable only by the pool's own system user; it never goes into a GitHub secret, a runner or an agent's sandbox.
 2. **The runner group.** Settings of the organisation → Actions → Runner groups → **Default**: allow public repositories, and under repository access choose **Selected repositories** with only `nami`.
 3. **The switch.** The repository variable `NAMI_NIGHTLY_RUNNER`, set to `["self-hosted","nami-home"]`, once a runner of the pool is online. Delete it to send the shards back to GitHub's runners.
 
@@ -474,7 +474,7 @@ gh variable list --repo "$REPO"
 
 Expect:
 
-- the installation's permission `organization_self_hosted_runners` `write`, with `metadata` `read`, which GitHub adds to every app, and nothing else;
+- the installation's permission `organization_self_hosted_runners` `write`, with `metadata` `read`, which GitHub adds to every app, and nothing else, and `repository_selection` `selected`;
 - the group `Default` with `visibility` `selected` and `allows_public_repositories` `true`, and only `namicfd/nami` in its repositories;
 - while the pool runs, a runner named `nami-home-…` with the labels `self-hosted`, `linux`, `x64` and `nami-home`, in any case (GitHub matches labels without regard to case);
 - `NAMI_NIGHTLY_RUNNER` among the variables while the shards should run at home.
