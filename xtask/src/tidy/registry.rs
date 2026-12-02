@@ -32,7 +32,8 @@ pub enum RuleKind {
     Workspace,
 }
 
-/// One tidy rule.
+/// A row of [`RULES`]: a rule's ID, what it requires, its reach and where its reason is
+/// written, from which `cargo xtask rules` prints its entry in the rules document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
     /// Identifier printed as `error[<id>]`, and the stem of the rule's fixture files.
@@ -137,11 +138,11 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "An ADR's status line, if it has one, is well formed.",
         detail: "An ADR needs none. A well-formed line starts, at the start of the line, with \
-                 `- Status: Proposed`, `- Status: Accepted`, `- Status: Deprecated` or \
-                 `- Status: Superseded by ADR-`; a status line in any other form (indented, \
-                 nested, the bullet `*` or `+`, emphasis, another case or spacing) or with \
-                 another status is malformed. Which status the tree allows is the workspace \
-                 rule `adr-in-force`.",
+                 `- Status: Superseded by ADR-`; any other status (`Proposed`, `Accepted`, \
+                 `Deprecated`), and a status line in any other form (indented, nested, the \
+                 bullet `*` or `+`, emphasis, another case or spacing), is malformed. The \
+                 workspace rule `adr-in-force` also checks that the line is single, in the \
+                 header, and names an ADR.",
         reference: "ADR-0000",
     },
     Rule {
@@ -553,6 +554,7 @@ pub struct Planned {
     pub reference: &'static str,
 }
 
+/// One row of [`PLANNED`], with its fields in order, so that the table reads as rows.
 const fn planned(
     id: &'static str,
     mechanism: &'static str,
@@ -628,9 +630,10 @@ pub const PLANNED: &[Planned] = &[
     ),
 ];
 
-/// The tidy rules that compare the tree's documents with this binary's own registry. A tree
-/// from another revision, whose registry differs, fails them by construction, so they are
-/// skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
+/// The tidy rules that compare the tree's documents with this binary's own registry.
+///
+/// A tree from another revision, whose registry differs, fails them by construction, so they
+/// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
 pub const REGISTRY_BOUND_RULES: [&str; 2] = ["doc-tag", "planned-task"];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
@@ -662,6 +665,7 @@ pub fn rule_ids_of(kind: RuleKind) -> impl Iterator<Item = &'static str> {
     coded.chain(ban_ids().filter(move |_| kind == RuleKind::Source))
 }
 
+/// The id of every ban, path bans first.
 fn ban_ids() -> impl Iterator<Item = &'static str> {
     PATH_BANS.iter().map(|ban| ban.id).chain(MACRO_BANS.iter().map(|ban| ban.id))
 }

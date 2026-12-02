@@ -10,6 +10,9 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
+use crate::doctor;
+use crate::hook::TOOLCHAIN_VARIABLES;
+
 /// The file that pins the nightly, relative to the workspace root.
 pub const NIGHTLY_FILE: &str = "lints/rust-toolchain.toml";
 
@@ -65,7 +68,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     };
     // Only the `+<nightly>` argument picks the toolchain, not an override that the rustup proxy
     // of `cargo xtask` passed down.
-    let [toolchain, toolchain_source] = crate::hook::TOOLCHAIN_VARIABLES;
+    let [toolchain, toolchain_source] = TOOLCHAIN_VARIABLES;
     let mut failed = false;
     for run in &runs {
         let mut program = Command::new(run.program);
@@ -106,7 +109,7 @@ pub fn pinned_nightly(root: &Path) -> Result<String, String> {
     let file = root.join(NIGHTLY_FILE);
     let text = fs::read_to_string(&file)
         .map_err(|error| format!("cannot read {NIGHTLY_FILE}: {error}"))?;
-    let channel = crate::doctor::toolchain_channel(&text)
+    let channel = doctor::toolchain_channel(&text)
         .ok_or_else(|| format!("{NIGHTLY_FILE} names no toolchain"))?;
     if !channel.starts_with("nightly-") {
         return Err(format!("{NIGHTLY_FILE} pins {channel}, which is no dated nightly"));
@@ -177,6 +180,8 @@ fn ui_cases(root: &Path) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{Mode, Run, pinned_nightly, runs};
     use crate::tidy::scratch::Scratch;
 
@@ -246,7 +251,7 @@ mod tests {
     fn ui_cases_are_listed() {
         let cases = super::ui_cases(&crate::workspace_root()).expect("the UI cases are readable");
         let is_case = |case: &String| {
-            let path = std::path::Path::new(case);
+            let path = Path::new(case);
             path.starts_with("ui") && path.extension().is_some_and(|extension| extension == "rs")
         };
         assert!(cases.iter().all(is_case), "{cases:?}");

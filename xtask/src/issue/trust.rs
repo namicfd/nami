@@ -16,6 +16,8 @@ use std::path::Path;
 use super::decision::Record;
 use super::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::queue::failure::Vocabulary;
+use crate::queue::shape;
+use crate::task::claims;
 
 /// The GitHub App that agents act as. A user name cannot contain `[`, so no user can take it.
 pub const BOT_LOGIN: &str = "nami-agent[bot]";
@@ -109,18 +111,19 @@ impl Trust {
     }
 }
 
-/// The trust list from `.github/CODEOWNERS` at `reference`, such as `origin/main`, with what
-/// the CI app's issues are checked against: the vocabulary (the names of the queue workflows,
-/// `ci.yml` and `guardrails.yml`, at `reference`) and the repository that `reference`'s remote
-/// names. When either cannot be loaded, the CI app's issues are not trusted, and the refusal
-/// says why: failing closed is safe.
+/// The trust list from `.github/CODEOWNERS` at `reference`, such as `origin/main`.
+///
+/// It comes with what the CI app's issues are checked against: the vocabulary (the names of the
+/// queue workflows, `ci.yml` and `guardrails.yml`, at `reference`) and the repository that
+/// `reference`'s remote names. When either cannot be loaded, the CI app's issues are not
+/// trusted, and the refusal says why: failing closed is safe.
 ///
 /// # Errors
 ///
 /// When git cannot show the CODEOWNERS file at that reference.
 pub fn load(root: &Path, reference: &str) -> Result<Trust, String> {
     let object = format!("{reference}:{CODEOWNERS_FILE}");
-    let text = crate::task::claims::git(root, &["show", &object], &[], None).map_err(|error| {
+    let text = claims::git(root, &["show", &object], &[], None).map_err(|error| {
         format!(
             "cannot read {CODEOWNERS_FILE} on {reference}, which says whose issues agents may \
              act on: {error}; run `git fetch origin main`"
@@ -139,10 +142,11 @@ pub fn load(root: &Path, reference: &str) -> Result<Trust, String> {
     })
 }
 
-/// Why agents may not read `issue` at all, or `None` if they may: it is a pull request, its
-/// author is neither the bot nor a code owner, or the CI app filed anything but a queue
-/// failure in exactly the title and body that `cargo xtask queue failed` writes. The reason
-/// never quotes the issue's text.
+/// Why agents may not read `issue` at all, or `None` if they may.
+///
+/// They may not if it is a pull request, if its author is neither the bot nor a code owner, or
+/// if the CI app filed anything but a queue failure in exactly the title and body that
+/// `cargo xtask queue failed` writes. The reason never quotes the issue's text.
 #[must_use]
 pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
     let number = issue.number;
@@ -159,12 +163,8 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
                 ));
             }
         };
-        let is_queue_failure = crate::queue::shape::is_finding(
-            &issue.title,
-            &issue.body,
-            &scope.vocabulary,
-            &scope.repository,
-        );
+        let is_queue_failure =
+            shape::is_finding(&issue.title, &issue.body, &scope.vocabulary, &scope.repository);
         return (!is_queue_failure).then(|| {
             format!(
                 "#{number} was opened by `{CI_LOGIN}`, whom agents trust only for the issues \
@@ -184,9 +184,11 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
     None
 }
 
-/// Why agents may not work on `issue`, or `None` if they may. `events` are the issue's label
-/// events, oldest first, and `comments` its comments; [`needs_record`] says when the
-/// comments matter. A reason never quotes the issue's text, which may be untrusted.
+/// Why agents may not work on `issue`, or `None` if they may.
+///
+/// `events` are the issue's label events, oldest first, and `comments` its comments;
+/// [`needs_record`] says when the comments matter. A reason never quotes the issue's text,
+/// which may be untrusted.
 #[must_use]
 pub fn unworkable(
     issue: &Issue,
@@ -225,6 +227,7 @@ pub fn needs_record(issue: &Issue, events: &[LabelEvent]) -> bool {
     last_bot_removal(events).is_some() && bot_owns_label(issue, events).is_ok()
 }
 
+/// The latest addition or removal of `needs-decision` in `events`, which run oldest first.
 fn last_decision_event(events: &[LabelEvent]) -> Option<&LabelEvent> {
     events.iter().rev().find(|event| event.label == NEEDS_DECISION)
 }
@@ -239,11 +242,12 @@ fn latest_addition(events: &[LabelEvent]) -> Option<&LabelEvent> {
     events.iter().rev().find(|event| event.label == NEEDS_DECISION && event.added)
 }
 
-/// Whether the bot alone may answer `needs-decision` on `issue` with a decision record, and if
-/// so the label's latest addition. It may only if the bot opened the issue and made every
-/// addition and removal of the label in the issue's whole history. Once anyone else touched the
-/// label, only a code owner lifts it. The rule looks at no order of events, so no order of
-/// events gets around it.
+/// Whether the bot alone may answer `needs-decision` on `issue` with a decision record.
+///
+/// If it may, this gives the label's latest addition. It may only if the bot opened the issue
+/// and made every addition and removal of the label in the issue's whole history. Once anyone
+/// else touched the label, only a code owner lifts it. The rule looks at no order of events,
+/// so no order of events gets around it.
 ///
 /// # Errors
 ///
@@ -378,9 +382,10 @@ pub fn misdated(date: &str, added: &Timestamp, posted: &Timestamp) -> Option<Str
     None
 }
 
-/// Whether the repository, whose labels are `labels`, still has `needs-decision`. A renamed or
-/// deleted label leaves no removal in an issue's events, so without it nobody can tell which
-/// issues wait for a decision, and agents take none.
+/// Whether the repository, whose labels are `labels`, still has `needs-decision`.
+///
+/// A renamed or deleted label leaves no removal in an issue's events, so without it nobody can
+/// tell which issues wait for a decision, and agents take none.
 ///
 /// # Errors
 ///
@@ -411,11 +416,14 @@ pub fn trusted_comments<'comments>(
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::{
         BOT_LOGIN, CI_LOGIN, Trust, answering_record, needs_record, refused, trusted_comments,
         unworkable,
     };
     use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
+    use crate::queue::shape;
 
     /// A decision record by `@owner`.
     const RECORD: &str = "<!-- nami:decision -->\nDecision: Do it.\n\
@@ -645,15 +653,15 @@ mod tests {
         let mut events = round().to_vec();
         events.push(event(BOT_LOGIN, true, 20));
         let open = issue(BOT_LOGIN, &["bug", "needs-decision"]);
-        let asked = unworkable(&open, &events, std::slice::from_ref(&first), &trust);
+        let asked = unworkable(&open, &events, slice::from_ref(&first), &trust);
         assert!(asked.expect("asked again").contains("waits for the maintainer"));
-        let pending = answering_record(&open, &events, std::slice::from_ref(&first), &trust);
+        let pending = answering_record(&open, &events, slice::from_ref(&first), &trust);
         assert!(pending.expect_err("on").contains("the bot did not remove `needs-decision` last"));
 
         events.push(event(BOT_LOGIN, false, 30));
         let bug = issue(BOT_LOGIN, &["bug"]);
         let decided = |comments: &[Comment]| unworkable(&bug, &events, comments, &trust);
-        let stale = decided(std::slice::from_ref(&first)).expect("a bare removal");
+        let stale = decided(slice::from_ref(&first)).expect("a bare removal");
         assert!(stale.contains("not newer than the label"), "{stale}");
         let tie = decided(&[first.clone(), comment(BOT_LOGIN, RECORD, 20, 20)]);
         assert!(tie.expect("a tie is broken closed").contains("not newer than the label"));
@@ -740,7 +748,7 @@ mod tests {
     /// The CI app's issue with the title and body that `queue failed` writes for run `run` of
     /// PR `pull`.
     fn ci_issue(pull: u32, run: u64) -> Issue {
-        let (title, body) = crate::queue::shape::tests::queue_failure(pull, run, &[]);
+        let (title, body) = shape::tests::queue_failure(pull, run, &[]);
         Issue { title, body, ..issue(CI_LOGIN, &["bug"]) }
     }
 
@@ -751,7 +759,7 @@ mod tests {
     // (ADR-0023).
     #[test]
     fn the_ci_app_is_trusted_for_queue_failures_only() {
-        let vocabulary = crate::queue::shape::tests::vocabulary;
+        let vocabulary = shape::tests::vocabulary;
         let trust = trust().with_ci(vocabulary(), "namicfd/nami");
         let unchecked = trust.clone().without_ci("the vocabulary could not be loaded: x".into());
         let elsewhere = Trust::from_codeowners("").with_ci(vocabulary(), "fork/nami");
@@ -763,7 +771,7 @@ mod tests {
             let foreign = refused(&filed, &elsewhere).expect("it links to another repository");
             assert!(foreign.contains("linking to `fork/nami`"), "{foreign}");
         }
-        for hostile in crate::queue::shape::tests::hostile_bodies() {
+        for hostile in shape::tests::hostile_bodies() {
             let filed = Issue { body: hostile, ..ci_issue(51, 9) };
             assert!(refused(&filed, &trust).is_some(), "refused, not a panic: {}", filed.body);
         }
@@ -818,7 +826,7 @@ mod tests {
     // only a code owner lifts the label.
     #[test]
     fn a_ci_filed_label_is_lifted_only_by_a_code_owner() {
-        let trust = trust().with_ci(crate::queue::shape::tests::vocabulary(), "namicfd/nami");
+        let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
         let failure = ci_issue(51, 9);
         let events = [event(CI_LOGIN, true, 2), event(BOT_LOGIN, false, 10)];
         let records = [comment(BOT_LOGIN, RECORD, 5, 5)];

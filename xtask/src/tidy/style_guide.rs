@@ -318,6 +318,7 @@ fn named_problem(mechanism: &str, name: &str, mechanisms: &Mechanisms) -> Option
     (!exists).then(|| format!("tag `[{mechanism}:{name}]`: `{name}` {missing}. {advice}"))
 }
 
+/// What is missing when a tag names a lint that `[workspace.lints.<table>]` does not enforce.
 fn lint_table_advice(table: &str) -> String {
     format!("is not set to `warn` or `deny` under `[workspace.lints.{table}]` in Cargo.toml")
 }

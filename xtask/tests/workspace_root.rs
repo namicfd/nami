@@ -4,9 +4,9 @@
 //! another. A root compiled in with `env!("CARGO_MANIFEST_DIR")` then names the other tree.
 #![cfg(unix)]
 
-use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::{env, fs, process};
 
 /// The source file, relative to the root, that gets the planted violation.
 const PLANTED_FILE: &str = "crates/solver/src/lib.rs";
@@ -30,7 +30,7 @@ struct Workspace(PathBuf);
 
 impl Workspace {
     fn new(name: &str, source: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("nami-root-{name}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-root-{name}-{}", process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale workspace is removable");
         }
@@ -46,7 +46,7 @@ impl Workspace {
 
     /// Runs the built `xtask tidy` from `relative` inside the workspace. Returns its stderr.
     fn tidy_from(&self, relative: &str) -> String {
-        let binary = std::env::var_os("CARGO_BIN_EXE_xtask")
+        let binary = env::var_os("CARGO_BIN_EXE_xtask")
             .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
         let directory = self.0.join(relative);
         assert!(directory.is_dir(), "tidy starts in a directory of the workspace");

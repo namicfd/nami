@@ -34,6 +34,7 @@
 //! whoever `GH_TOKEN` names; the tests use fixed data.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -78,7 +79,7 @@ pub struct Actor {
 }
 
 impl Actor {
-    /// A user account.
+    /// The user account `login`: never an app, whatever its login ends in.
     #[must_use]
     pub fn user(login: &str) -> Self {
         Self { login: login.to_owned(), bot: false }
@@ -115,8 +116,8 @@ impl Actor {
     }
 }
 
-impl std::fmt::Display for Actor {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Actor {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.login)
     }
 }
@@ -124,18 +125,21 @@ impl std::fmt::Display for Actor {
 /// A pull request: its head commit and who opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pull {
-    /// The head commit.
+    /// The hash of its head commit when it is read, which must still be the commit judged.
     pub head: String,
-    /// Whoever opened it.
+    /// Whoever opened it: the reviewer app may not review its own pull request, nor a code
+    /// owner resolve the reviewer's threads on theirs.
     pub author: Actor,
 }
 
-/// One submitted review.
+/// One review submitted on the pull request, from which the gate reads approvals, requests for
+/// changes and dismissals.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     /// GitHub's id of the review.
     pub id: u64,
-    /// The reviewer.
+    /// The account that submitted it, which the gate compares with the reviewer app and the
+    /// code owners.
     pub author: Actor,
     /// The commit the review was submitted on.
     pub commit: String,
@@ -143,23 +147,25 @@ pub struct Review {
     pub state: String,
 }
 
-/// One review thread.
+/// One review thread of the pull request; each one the reviewer app opened must be resolved,
+/// by it or by a code owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
-    /// The file it is on.
+    /// The path of the file it is on, as GitHub gives it, which the findings name.
     pub path: String,
     /// Who opened it; `None` for a deleted account.
     pub author: Option<Actor>,
-    /// True if it is resolved.
+    /// True if it is resolved; an open thread of the reviewer app is a finding.
     pub resolved: bool,
     /// Who resolved it; `None` if it is open, or for a deleted account.
     pub resolved_by: Option<Actor>,
 }
 
-/// One page of review threads.
+/// One page of a pull request's review threads; the gate asks for pages until `next` is
+/// `None`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ThreadPage {
-    /// The page's threads.
+    /// The threads on this page, in the order the answer lists them.
     pub threads: Vec<Thread>,
     /// The cursor of the next page; `None` on the last.
     pub next: Option<String>,
@@ -331,16 +337,17 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
     problems
 }
 
-/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`, whose head
-/// must still be `judged`, for the reviewer app `reviewer`, into `verdict`; `owners` are the
-/// code owners of the base, who may resolve the reviewer's threads too, except on a pull
-/// request they opened. It records the finding that the reviewer opened the PR, then those of
-/// its requests for changes, then those of its threads, page by page, each as soon as it is
-/// read. Whatever cannot be read fails the
-/// step without dropping a finding read before or after it (review of #57, round 13): GitHub
-/// cannot be asked, the head has moved on from `judged`, or `reviewer` is not an app other than
-/// the agents' own. It records the app's approval, which an edit needs, only when the
-/// reviewer's latest decision approves the head and the gate read everything and found nothing.
+/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`.
+///
+/// The head of `pull` must still be `judged`; the rule is applied for the reviewer app `reviewer`,
+/// into `verdict`; `owners` are the code owners of the base, who may resolve the reviewer's threads
+/// too, except on a pull request they opened. It records the finding that the reviewer opened the
+/// PR, then those of its requests for changes, then those of its threads, page by page, each as
+/// soon as it is read. Whatever cannot be read fails the step without dropping a finding read
+/// before or after it: GitHub cannot be asked, the head has moved on from `judged`, or `reviewer`
+/// is not an app other than the agents' own. It records the app's approval, which an edit needs,
+/// only when the reviewer's latest decision approves the head and the gate read everything and
+/// found nothing.
 pub fn check(
     reviews: &dyn Reviews,
     pull: u32,
@@ -493,12 +500,13 @@ fn thread_findings(
     );
 }
 
-/// True if a user that the base's CODEOWNERS (`codeowners`) names approved the commit judged,
-/// which must still be the pull request's head, and no code owner's latest decision requests
-/// changes. Each owner counts by their latest review that decided something: a later request
-/// for changes, or the dismissal of the approval, cancels it. Such an approval stands in for
-/// whatever the ratchet cannot prove, so that a rule-only PR needs the owner, never the admin
-/// bypass (ADR-0022).
+/// True if a code owner approved the commit judged and none requests changes.
+///
+/// The code owners are the users that the base's CODEOWNERS (`codeowners`) names; the commit judged
+/// must still be the pull request's head, and no code owner's latest decision may request changes.
+/// Each owner counts by their latest review that decided something: a later request for changes, or
+/// the dismissal of the approval, cancels it. Such an approval stands in for whatever the ratchet
+/// cannot prove, so that a rule-only PR needs the owner, never the admin bypass (ADR-0022).
 ///
 /// # Errors
 ///
@@ -640,7 +648,9 @@ const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repo
 /// [`Reviews`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct GhReviews {
+    /// The checkout that `gh` runs in, which decides the repository.
     root: PathBuf,
+    /// The program run as `gh`: `gh` itself, or a test's stand-in for GitHub.
     program: PathBuf,
 }
 
@@ -658,6 +668,7 @@ impl GhReviews {
         Self { root: root.to_path_buf(), program: program.to_path_buf() }
     }
 
+    /// Runs `gh api` with `arguments` and returns what it printed.
     fn api(&self, arguments: &[&str]) -> Result<String, String> {
         let output = Command::new(&self.program)
             .arg("api")
@@ -730,6 +741,8 @@ impl Reviews for GhReviews {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::fs;
+    use std::fs::Permissions;
 
     use super::{
         AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
@@ -737,7 +750,8 @@ mod tests {
         reviews_from, threads_from,
     };
     use crate::issue::trust::Trust;
-    use crate::json;
+    use crate::tidy::scratch::Scratch;
+    use crate::{json, ratchet};
 
     struct Fixed {
         author: Actor,
@@ -777,7 +791,7 @@ mod tests {
     fn gate(fixed: &dyn Reviews, judged: &str, reviewer: &str) -> Verdict {
         let mut verdict = Verdict::default();
         let owners = Trust::from_codeowners(CODEOWNERS);
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(fixed, 7, judged, reviewer, &owners, &tools, &mut verdict);
         verdict
     }
@@ -905,7 +919,7 @@ mod tests {
         let team = Trust::from_codeowners("/xtask/ @namicfd/maintainers\n");
         let by_member = fixed(vec![], vec![thread(Some(Actor::user("maintainers")))]);
         let mut verdict = Verdict::default();
-        let tools = crate::ratchet::plain_tools();
+        let tools = ratchet::plain_tools();
         check(&by_member, 7, "b", REVIEWER_APP, &team, &tools, &mut verdict);
         assert_eq!(verdict.findings.len(), 1, "a team makes no one an owner: {verdict:?}");
         for author in [Actor::user("owner"), Actor::user("OWNER")] {
@@ -1223,10 +1237,10 @@ esac
     #[test]
     fn gh_answers_are_read() {
         use std::os::unix::fs::PermissionsExt;
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-fake-gh");
+        let scratch = Scratch::new("ratchet-fake-gh");
         scratch.write("gh", FAKE_GH);
         let program = scratch.root().join("gh");
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(&program, Permissions::from_mode(0o755)).unwrap();
         let github = GhReviews::using(scratch.root(), &program);
         let pull = github.pull(7).unwrap();
         assert_eq!((pull.head.len(), pull.author), (40, Actor::app(AUTHOR_APP)));

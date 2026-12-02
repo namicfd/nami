@@ -100,6 +100,14 @@ shadow_unrelated = "warn"
 shadow_same = "warn"
 shadow_reuse = "warn"
 
+# Paths (ADR-0033, point 2): import a name, or its module, instead of writing its path inline.
+absolute_paths = "warn"
+
+# Docs (ADR-0033, point 2): every item, private ones too, has a doc comment, and a public item's
+# first paragraph stays within clippy's 200 characters.
+missing_docs_in_private_items = "warn"
+too_long_first_doc_paragraph = "warn"
+
 # One form for each choice, the other banned (ADR-0033, point 2): `1_u32`, not `1u32`; `a.rs`
 # beside `a/`, not `a/mod.rs`; every `else if` chain ends in `else`; in public functions, generic
 # parameters, not `impl Trait` arguments; doc paragraphs end in punctuation.

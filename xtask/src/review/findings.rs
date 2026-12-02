@@ -217,7 +217,8 @@ fn reviewers_from(value: Option<&Value>) -> Result<Vec<String>, String> {
     Ok(run)
 }
 
-/// One blocking finding.
+/// Reads one of the answer's blocking findings: exactly the fields `reviewer`, `path`, `line`
+/// and `body`, each checked.
 fn finding_from(value: &Value) -> Result<Finding, String> {
     let fields = value.as_object().ok_or("has a finding that is not an object")?;
     if fields.len() != 4 {
@@ -287,11 +288,12 @@ fn count(value: Option<&Value>) -> Option<u32> {
     }
 }
 
-/// `text` with every `@` followed by a zero-width space, so that the posted review notifies
-/// nobody: GitHub links `@name` and `@org/team` only when the name follows the `@` directly.
-/// Code spans are no exception. Telling a code span from an unmatched backtick needs
-/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention (#98's
-/// review). A zero-width space in code shown in a review costs little.
+/// `text` with every `@` followed by a zero-width space, so that the review notifies nobody.
+///
+/// GitHub links `@name` and `@org/team` only when the name follows the `@` directly. Code
+/// spans are no exception. Telling a code span from an unmatched backtick needs
+/// `CommonMark`'s rules for backtick runs, and a wrong guess leaves a live mention. A zero-width
+/// space in code shown in a review costs little.
 #[must_use]
 pub fn unmention(text: &str) -> String {
     let broken = text.replace('@', "@\u{200B}");

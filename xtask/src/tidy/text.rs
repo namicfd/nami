@@ -44,6 +44,7 @@ fn has_goal_comment(lines: &[&str], test_line_index: usize) -> bool {
     non_attributes.next().is_some_and(|line| line.trim_start().starts_with("//"))
 }
 
+/// The 1-based line number of the 0-based `line_index`.
 fn to_line_number(line_index: usize) -> u32 {
     u32::try_from(line_index + 1).expect("source files have fewer than 2^32 lines")
 }

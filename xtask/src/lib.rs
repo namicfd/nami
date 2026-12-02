@@ -1,6 +1,7 @@
 //! Library half of `cargo xtask`, so that checks also run as ordinary tests (ADR-0006).
 
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 pub mod adr;
 pub mod doctor;
@@ -28,7 +29,7 @@ pub mod tidy;
 /// Panics if the current directory is not inside a nami checkout.
 #[must_use]
 pub fn workspace_root() -> PathBuf {
-    let current = std::env::current_dir().expect("the current directory is readable");
+    let current = env::current_dir().expect("the current directory is readable");
     let root = workspace_root_of(&current).unwrap_or_else(|| {
         panic!(
             "{} is not inside a nami checkout (no ancestor holds Cargo.toml and \
@@ -37,7 +38,7 @@ pub fn workspace_root() -> PathBuf {
         )
     });
     let manifest_file = root.join("Cargo.toml");
-    let manifest = std::fs::read_to_string(&manifest_file).unwrap_or_else(|error| {
+    let manifest = fs::read_to_string(&manifest_file).unwrap_or_else(|error| {
         panic!("cannot read the workspace manifest {}: {error}", manifest_file.display())
     });
     assert!(
@@ -74,6 +75,8 @@ pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use crate::tidy::scratch::Scratch;
 
     // Goal: the root search climbs from a member crate to the directory that holds both the
@@ -89,6 +92,6 @@ mod tests {
         let nested = root.join("crates/solver/src");
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
-        assert_eq!(super::workspace_root_of(std::path::Path::new("/")), None, "outside");
+        assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
     }
 }
