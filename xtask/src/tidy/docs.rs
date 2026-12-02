@@ -17,17 +17,12 @@ const ADR_SECTIONS: [&str; 6] = [
     "## Evidence",
 ];
 
-/// Well-formed beginnings of an ADR status line (ADR-0000). An ADR needs none: one on `main` is
-/// in force, and the workspace rule `adr-in-force` allows only `Superseded by` in the tree
-/// (ADR-20261129-1613). The other statuses stay well-formed here so that this per-file rule
-/// judges the form alone. A status line in any other form, such as `- **Status:** Accepted`,
-/// `* Status:` or an indented one, is malformed.
-const ADR_STATUSES: [&str; 4] = [
-    "- Status: Proposed",
-    "- Status: Accepted",
-    "- Status: Superseded by ADR-",
-    "- Status: Deprecated",
-];
+/// The well-formed beginning of an ADR status line (ADR-0000). An ADR needs none: one on
+/// `main` is in force, so the only status is `Superseded by` (ADR-20261129-1613). This per-file
+/// rule rejects `Proposed`, `Accepted` and `Deprecated` as the file is saved, before the
+/// workspace rule `adr-in-force` sees them. A status line in another form, such as
+/// `- **Status:** Superseded by ADR-<id>`, `* Status:` or an indented one, is malformed too.
+const ADR_STATUSES: [&str; 1] = ["- Status: Superseded by ADR-"];
 
 /// Checks one ADR: any status line it has is well formed, and it has every section (ADR-0000,
 /// ADR-20261129-1613). Whether it is indexed is no longer checked: the index is printed from
@@ -223,6 +218,9 @@ mod tests {
             "- status: Accepted",
             "* Status: Superseded by ADR-0002",
             "- - Status: A",
+            "- Status: Accepted",
+            "- Status: Proposed",
+            "- Status: Deprecated",
         ];
         for form in forms.into_iter().chain(others) {
             let malformed = good.replace("- Date:", &format!("{form}\n- Date:"));
