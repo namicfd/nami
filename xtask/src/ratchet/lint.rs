@@ -19,8 +19,9 @@
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
 //!   there. Other levels and rustc's own diagnostics are left to the UI test. Otherwise a new or
 //!   changed case that the UI test and this harness compile differently would merge, and the base
-//!   check above would stop every later PR below `lints/` (#187). A mismatch is a finding on the PR
-//!   that brings it.
+//!   check above would stop every later PR below `lints/` (ADR-20261201-2011, point 4). A mismatch
+//!   is a finding on the PR; on a case the PR left as in the base, its message says that the base
+//!   may be broken, or that the PR's change to the library changed the case's output.
 //!
 //! The head's library and xtask run in one job ([`observe`]), each run of the library under a
 //! random package name of its own. The base's library runs in the judging job, on the base's
@@ -56,8 +57,8 @@ const BENCHES: &str = "benches";
 
 /// The edition the UI cases are compiled with: nami's, which the lint library's UI test passes
 /// as `--edition=2024` in `lints/src/lib.rs`. `dylint_testing` passes no edition of its own for
-/// a directory of cases, which rustc then compiles as edition 2015 (#185). The head-cases check
-/// finds a head whose UI test and this harness disagree on a case (#187).
+/// a directory of cases, which rustc then compiles as edition 2015. The head-cases check finds a
+/// head whose UI test and this harness disagree on a case (ADR-20261201-2011, point 4).
 const UI_EDITION: &str = "2024";
 
 /// What the random package name of the head's own cases mixes into the seed: "head" in ASCII.
@@ -121,8 +122,9 @@ pub struct Located {
 ///
 /// # Errors
 ///
-/// Returns what is wrong if a case cannot be read, has a name that is not a target name, or
-/// passes a compiler flag that the ratchet cannot reproduce.
+/// Returns what is wrong if `lints`, `lints/ui` or a case is a symbolic link, which the judge
+/// never follows (ADR-0022), or if a case cannot be read, has a name that is not a target name,
+/// or passes a compiler flag that the ratchet cannot reproduce.
 pub fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let directory = root.join(UI_DIRECTORY);
@@ -640,8 +642,8 @@ fn cases_step(
 /// ([`mismatches`]: the located errors, and the declared lints' diagnostics). Each place where
 /// it does not is a finding: the `.stderr` is stale,
 /// or the UI test and the ratchet compile that case differently, and once it merged, the base
-/// check would give every PR below `lints/` no verdict (#187). The head's cases and lint
-/// declarations are read as data.
+/// check would give every PR below `lints/` no verdict (ADR-20261201-2011). The head's cases and
+/// lint declarations are read as data.
 fn head_cases_step(
     base: &Path,
     head: &Path,
@@ -736,7 +738,8 @@ fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
     };
     format!(
         "{problem}, compiled in edition {UI_EDITION} as the ratchet compiles the cases. Once \
-         merged, this would give every PR below `lints/` no verdict (#187). {cause}"
+         merged, this would give every PR below `lints/` no verdict (ADR-20261201-2011). \
+         {cause}"
     )
 }
 
@@ -1198,8 +1201,8 @@ mod tests {
     }
 
     // Goal: every mismatch between a run and the `.stderr` files is listed, case by case, at
-    // its place and naming the side: the head's new case whose error the run lacks, as #147's
-    // `holder` case was in edition 2024 (#187), and a lint diagnostic that no `.stderr` holds.
+    // its place and naming the side: the head's new case whose error the run lacks, as a case
+    // written for edition 2015 can in edition 2024, and a lint diagnostic that no `.stderr` holds.
     #[test]
     fn every_mismatch_of_the_head_s_cases_is_listed() {
         let case = |stem: &str, stderr: &str| UiCase {

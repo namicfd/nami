@@ -772,11 +772,12 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
     assert!(end_to_end.contains("`xtask dylint` on lints/ui/main.rs exited 0"), "{end_to_end}");
 }
 
-// Goal: #187: the head's own UI cases go through the ratchet's harness before they merge. A new
-// case whose `.stderr` expects an error that the harness does not report, as #147's `holder`
-// case did in edition 2024, fails at that place, and so does a changed `.stderr` that leaves
-// out a diagnostic the harness reports, or a case the harness cannot compile. A new case that
-// the harness reproduces passes; observations without the head's run are no verdict.
+// Goal: the head's own UI cases go through the ratchet's harness before they merge
+// (ADR-20261201-2011, point 4). A new case whose `.stderr` expects an error that the harness does
+// not report, as a case written for edition 2015 can in edition 2024, fails at that place, and so
+// does a changed `.stderr` that leaves out a diagnostic the harness reports, or a case the harness
+// cannot compile. A new case that the harness reproduces passes; observations without the head's
+// run are no verdict.
 #[test]
 fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
     let case = Case::new("head-cases");
@@ -808,7 +809,8 @@ fn the_head_s_own_ui_cases_must_reproduce_their_stderr() {
         mismatched.findings.iter().map(|finding| finding.message.as_str()).collect();
     assert!(messages[0].contains("does not report lints/ui/drop_capture.rs:5:1"), "{messages:?}");
     assert!(messages[1].contains("which the head's .stderr does not expect"), "{messages:?}");
-    assert!(messages.iter().all(|message| message.contains("#187")), "{messages:?}");
+    let adr = "ADR-20261201-2011";
+    assert!(messages.iter().all(|message| message.contains(adr)), "{messages:?}");
     let stale = "Either the `.stderr` is stale";
     assert!(messages.iter().all(|message| message.contains(stale)), "changed: {messages:?}");
     write(&case.head(), "lints/ui/Bad-Name.rs", "fn main() {}\n");
