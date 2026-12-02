@@ -286,8 +286,11 @@ Tidy rule `comment-history`, in `text.rs` beside `debt-marker`: a Rust comment (
 `//!`) holds no issue or pull request number (`#<digits>`) and no review round (`round <n>`,
 `rounds <n>`), outside code (`TIGER_STYLE.md`, Comments, docs and commits). Each block of one
 kind on consecutive lines is matched as one text, because rustfmt's wrapping can split "round"
-from its number. Code is the lines of a fenced block and each code span, read as Markdown reads
-it: a run of backticks opens a span that the next run of the same length closes. Exempt:
+from its number. Code is each code span, read as Markdown reads it: a run of backticks opens a
+span that the next run of the same length closes, within its paragraph. In a doc comment, the
+lines of a fenced block are code too, but only when a matching fence closes it. Unlike Markdown,
+a fence that nothing closes is plain text, and a `//` comment, which is not rendered, has no
+fences: either would let one stray line hide the rest of its block. Exempt:
 `lints/ui/`, whose files are compiler test input, and the `// path:` line of fixtures. The
 message says how to fix it: drop the reference and keep the reason; history goes in the commit
 message, a reason that outlives the change cites an ADR, and open work is a task.

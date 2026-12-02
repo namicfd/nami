@@ -49,8 +49,11 @@ const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
 ///
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, so a
 /// reference that rustfmt wrapped over two lines is still found. Its prose is its text without
-/// code: the lines of a fenced code block, and each code span, read as Markdown reads them
-/// within each paragraph of the block (`without_code_spans`). So `#1` in backticks, such as a
+/// code: in a doc comment, the lines of a fenced code block that a matching fence closes
+/// (`fenced_lines`), and each code span, read as Markdown reads them within each paragraph of
+/// the block (`without_code_spans`). Unlike Markdown, a fence that nothing closes is plain text,
+/// and a `//` comment, which is not rendered, has no fences: either would hide the lines below
+/// it. So `#1` in backticks, such as a
 /// positional argument, is code and not history. A first line that names a fixture's virtual path
 /// is no comment of the file, and is skipped.
 fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
@@ -293,7 +296,12 @@ fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
             resume = close + 1;
         }
     }
-    assert_eq!(fenced.len(), block.len(), "one flag per line of the block");
+    let previous = [false].iter().chain(&fenced);
+    let mut lines = block.iter().zip(&fenced).zip(previous);
+    let opened = lines.all(|((comment, &is), &before)| {
+        !is || before || fence_run(comment.content.trim()).is_some()
+    });
+    assert!(opened, "every fenced run starts at a fence line");
     fenced
 }
 
@@ -836,9 +844,11 @@ mod tests {
         assert_eq!(history_lines("// ```\n// Fixed in #12.\n"), [2]);
         assert_eq!(history_lines("let a = 1; // ```\n// Fixed in #12.\n"), [2]);
         assert_eq!(history_lines("/// ```\n/// Fixed in #12.\nfn a() {}\n"), [2]);
-        // In a `//` comment, two ``` runs still pair as a code span, though not as a fence.
-        assert_eq!(history_lines("// ```\n// f(#1);\n// ```\n"), Vec::<u32>::new());
-        assert_eq!(history_lines("/// ```\n/// f(#1);\n/// ```\nfn a() {}\n"), Vec::<u32>::new());
+        // A blank line splits the two ``` runs into two paragraphs, so no code span pairs them:
+        // only a fence would hide line 4, and a `//` comment has none.
+        assert_eq!(history_lines("// ```\n// a\n//\n// f(#1);\n// ```\n"), [4]);
+        let doc = "/// ```\n/// a\n///\n/// f(#1);\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(doc), Vec::<u32>::new());
     }
 
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
