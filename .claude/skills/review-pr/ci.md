@@ -125,9 +125,10 @@ of these hold:
   on: that order is what AGENTS.md means by "during a migration". It is not a bug that the
   pull request adds, a check that it silences, or a gap that its own task needs closed;
 - the diff builds no workaround to close the gap meanwhile;
-- `issues.md` lists the issue, #N, as open and listed by `cargo xtask task ready`, opened by
-  `nami-agent[bot]` or a code owner, with a title that names the gap. `issues.md` comes from
-  GitHub, not from the pull request, so it is the proof that a reply's claim lacks.
+- `issues.md` lists the issue, #N, as open and workable (trusted, one kind label, no pending
+  decision), opened by `nami-agent[bot]` or a code owner, with a title that names the gap.
+  `issues.md` comes from GitHub, not from the pull request, so it is the proof that a reply's
+  claim lacks.
 
 You cannot check "short" or "comes soon": the ADR leaves those to the agent that filed the
 issue, and the open issue stays where the maintainer sees it. If #N is missing from

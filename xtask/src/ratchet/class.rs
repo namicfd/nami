@@ -2289,39 +2289,47 @@ mod tests {
         }
     }
 
-    // Goal: a new lint is additive: its own file, its declaration, pass and `impl<'tcx>
-    // LateLintPass<'tcx>` in `lib.rs`, the registration appended, and the pass registered; the
-    // module list in `lib.rs`'s docs may change. Registering it twice, another wrapping of the
-    // pass, or a new file that reads the environment, is an edit.
+    // Goal: a new lint is additive in the layout that tidy's `lint-library-order` keeps: its
+    // own file; in `lib.rs`, its module, its line in the docs' lint list, and its declaration,
+    // pass and `impl<'tcx> LateLintPass<'tcx>` inserted between two lints' blocks, and its own
+    // `register_lints(&[NAME]);` and its pass's registration inserted between two lints'
+    // statements, each at its place by name. The base's statements are all kept, none is
+    // replaced, and the two new ones are dispatch calls. Registering it twice, another wrapping
+    // of the pass, or a new file that reads the environment, is an edit.
     #[test]
     fn a_new_lint_is_additive() {
         let lib = "lints/src/lib.rs";
         let base = real(lib);
-        let lints = "lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);";
-        let pass = "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiExtra)));\n";
-        let declared = "\ndylint_linting::declare_lint! {\n    /// A new lint.\n    pub \
-                        NAMI_EXTRA,\n    Deny,\n    \"a new lint\"\n}\n\n\
-                        dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
-        let pass_impl = "\nimpl<'tcx> LateLintPass<'tcx> for NamiExtra {\n    fn check_expr(&mut \
-                         self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {\n        \
-                         extra::check_expr(cx, NAMI_EXTRA, expression);\n    }\n}\n";
-        let with_module = replaced(&base, "mod recursion;", "mod extra;\nmod recursion;");
+        let previous =
+            "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));\n";
+        let pass =
+            "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiLooseCast)));\n";
+        let registration = format!("    lint_store.register_lints(&[NAMI_LOOSE_CAST]);\n{pass}");
+        let previous_block = "        float_reduction::check_expr(cx, NAMI_FLOAT_REDUCTION, \
+                              expression);\n    }\n}\n";
+        let block = "\ndylint_linting::declare_lint! {\n    /// A new lint.\n    pub \
+                     NAMI_LOOSE_CAST,\n    Deny,\n    \"a new lint\"\n}\n\n\
+                     dylint_linting::declare_lint_pass!(NamiLooseCast => [NAMI_LOOSE_CAST]);\n\n\
+                     impl<'tcx> LateLintPass<'tcx> for NamiLooseCast {\n    fn check_expr(&mut \
+                     self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {\n        \
+                     loose_cast::check_expr(cx, NAMI_LOOSE_CAST, expression);\n    }\n}\n";
+        let with_module =
+            replaced(&base, "mod float_reduction;\n", "mod float_reduction;\nmod loose_cast;\n");
         let documented = replaced(
             &with_module,
             "//! - `nami_recursion`",
-            "//! - `nami_extra`: new.\n//! - `nami_recursion`",
+            "//! - `nami_loose_cast`: new.\n//! - `nami_recursion`",
         );
-        let appended = lints.replace("NAMI_FLOAT_REDUCTION]", "NAMI_FLOAT_REDUCTION, NAMI_EXTRA]");
-        let registered =
-            replaced(&documented, &format!("    {lints}\n"), &format!("    {appended}\n{pass}"));
-        let head = format!("{registered}{declared}{pass_impl}");
-        let extra = "lints/src/extra.rs";
+        let declared = replaced(&documented, previous_block, &format!("{previous_block}{block}"));
+        let head = replaced(&declared, previous, &format!("{previous}{registration}"));
+        let extra = "lints/src/loose_cast.rs";
         let module = "use rustc_hir::Expr;\n\npub fn check_expr(_: &LateContext<'_>, _: &Lint, _: \
                       &Expr<'_>) {}\n";
         let class =
             class_of("class-lint", &[(lib, Some(&base), Some(&head)), (extra, None, Some(module))]);
         assert_eq!(class.edits, Vec::<String>::new());
         assert_eq!(class.dispatch.get(lib).map(Vec::len), Some(2), "{:?}", class.dispatch);
+        assert_eq!(class.replaced.get(lib), None, "no statement of the base's is replaced");
         let twice = replaced(&head, pass, &format!("{pass}{pass}"));
         let doubled = class_of(
             "class-lint-twice",
@@ -2329,15 +2337,15 @@ mod tests {
         );
         assert_edit(&doubled, "a second time");
         let wrappings = [
-            "Box::new(|_| Arc::new(NamiExtra))",
-            "Arc::new(|_| Box::new(NamiExtra))",
-            "Box::new(move |_| Box::new(NamiExtra))",
-            "Box::new(async |_| Box::new(NamiExtra))",
-            "Box::new(for<'a> |_| Box::new(NamiExtra))",
-            "Box::new(#[inline] |_| Box::new(NamiExtra))",
+            "Box::new(|_| Arc::new(NamiLooseCast))",
+            "Arc::new(|_| Box::new(NamiLooseCast))",
+            "Box::new(move |_| Box::new(NamiLooseCast))",
+            "Box::new(async |_| Box::new(NamiLooseCast))",
+            "Box::new(for<'a> |_| Box::new(NamiLooseCast))",
+            "Box::new(#[inline] |_| Box::new(NamiLooseCast))",
         ];
         for wrapped in wrappings {
-            let other = replaced(&head, "Box::new(|_| Box::new(NamiExtra))", wrapped);
+            let other = replaced(&head, "Box::new(|_| Box::new(NamiLooseCast))", wrapped);
             let files =
                 [(lib, Some(base.as_str()), Some(other.as_str())), (extra, None, Some(module))];
             let wrapped_class = class_of("class-lint-wrapped", &files);
@@ -2352,10 +2360,11 @@ mod tests {
         assert_edit(&sensitive, "names `env`");
     }
 
-    // Goal: round 8 of #57's review: the new items that hold no code a mutant could change, a
-    // struct, an enum, a union, a file module's declaration and a lint or pass declared by
-    // macro, are recorded with their lines, doc comments included; a function, a trait and an
-    // `impl` are not. A registration with a new lint appended records the base's statement.
+    // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
+    // a file module's declaration and a lint or pass declared by macro, are recorded with their
+    // lines, doc comments included; a function, a trait and an `impl` are not. A registration
+    // with a new lint appended is no edit and records the base's statement, though tidy's
+    // `lint-library-order` refuses a `register_lints` call that names two lints.
     #[test]
     fn declarations_are_recorded_with_their_lines() {
         let path = "lints/src/extra.rs";
@@ -2366,15 +2375,15 @@ mod tests {
         assert_eq!(class.declarations.get(path), Some(&vec![(1, 2), (4, 6), (8, 10)]));
         let lib = "lints/src/lib.rs";
         let base = real(lib);
-        let lints = "NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);";
-        let registered =
-            replaced(&base, lints, "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EXTRA]);");
+        let lints = "register_lints(&[NAMI_RECURSION]);";
+        let registered = replaced(&base, lints, "register_lints(&[NAMI_RECURSION, NAMI_EXTRA]);");
         let with_module = replaced(&registered, "mod recursion;", "mod extra;\nmod recursion;");
         let declared = "dylint_linting::declare_lint! {\n    /// A new lint.\n    pub NAMI_EXTRA,\
                         \n    Deny,\n    \"a new lint\"\n}\n\n\
                         dylint_linting::declare_lint_pass!(NamiExtra => [NAMI_EXTRA]);\n";
         let head = format!("{with_module}\n{declared}");
         let module = class_of("class-module", &[(lib, Some(&base), Some(&head))]);
+        assert_eq!(module.edits, Vec::<String>::new(), "the appended registration is no edit");
         let line_in = |source: &str, wanted: &str| {
             let lines: Vec<&str> = source.lines().collect();
             let index = lines.iter().rposition(|line| line.contains(wanted)).unwrap();
@@ -2540,16 +2549,18 @@ mod tests {
         let lib = "lints/src/lib.rs";
         let base = real(lib);
         let pass = "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiTidyUp)));\n";
-        let lints = "    lint_store.register_lints(&[NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);\n";
+        let previous =
+            "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiRecursion)));\n";
         let tidy_up = "\ndylint_linting::declare_lint! {\n    /// Tidies up.\n    pub \
                        NAMI_TIDY_UP,\n    Deny,\n    \"tidies up\"\n}\n\n\
                        dylint_linting::declare_lint_pass!(NamiTidyUp => [NAMI_TIDY_UP]);\n\n\
                        impl<'tcx> LateLintPass<'tcx> for NamiTidyUp {\n    fn \
                        check_crate_post(&mut self, cx: &LateContext<'tcx>) {\n        \
                        cx.tcx.dcx().reset_err_count();\n    }\n}\n";
-        let appended =
-            lints.replace("NAMI_FLOAT_REDUCTION]", "NAMI_FLOAT_REDUCTION, NAMI_TIDY_UP]");
-        let head = format!("{}{tidy_up}", replaced(&base, lints, &format!("{appended}{pass}")));
+        let registration = format!("    lint_store.register_lints(&[NAMI_TIDY_UP]);\n{pass}");
+        let previous_block = "        recursion::check_types(cx, NAMI_RECURSION);\n    }\n}\n";
+        let declared = replaced(&base, previous_block, &format!("{previous_block}{tidy_up}"));
+        let head = replaced(&declared, previous, &format!("{previous}{registration}"));
         assert_edit(&edited("class-tidy-up", lib, &head), "names `dcx`");
         for name in ["sess", "steal_mir", "abort_if_errors", "emit_stashed_diagnostics"] {
             let probe =
