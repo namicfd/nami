@@ -334,6 +334,11 @@ jobs:
             # The newest of at most five matching runs whose observing job succeeded and whose
             # artifact downloads: an older one is tried when a newer one's download fails.
             tried=0
+            # Downloads tried, and those that GitHub's artifact egress limit refused: when it
+            # refused every one, the line below tells `cargo xtask queue failed` that the
+            # failure is transient, and it re-queues the PR once (ADR-20261202-0658).
+            downloads=0
+            refused=0
             for candidate in ${candidates}; do
               [ "${tried}" -lt 5 ] || break
               tried=$((tried + 1))
@@ -341,11 +346,22 @@ jobs:
                 --jq '.jobs[] | select(.name == "ratchet (head)") | .conclusion' || true)
               [ "${observed}" = success ] || continue
               rm -rf "${carried}"
-              if gh run download "${candidate}" --name ratchet-observations --dir "${carried}"; then
+              downloads=$((downloads + 1))
+              if gh run download "${candidate}" --name ratchet-observations --dir "${carried}" \
+                2> "${RUNNER_TEMP}/download.err"; then
                 run="${candidate}"
                 break
               fi
+              cat "${RUNNER_TEMP}/download.err" >&2
+              if grep --quiet 'Egress is over the account limit' "${RUNNER_TEMP}/download.err"; then
+                refused=$((refused + 1))
+              fi
             done
+            if [ -z "${run}" ] && [ "${downloads}" -gt 0 ] \
+              && [ "${refused}" = "${downloads}" ]; then
+              echo "ratchet: transient: the artifact egress limit refused every download of the" \
+                "pull request's mutation evidence"
+            fi
           fi
           commit=""
           if [ -n "${run}" ]; then

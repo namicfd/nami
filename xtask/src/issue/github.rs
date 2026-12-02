@@ -378,6 +378,13 @@ impl Gh {
         Self { root: root.to_path_buf(), token_variable: Some(variable), hidden: None }
     }
 
+    /// The checkout that gh runs in, which decides the repository.
+    #[must_use]
+    pub(crate) fn root(&self) -> &Path {
+        assert!(!self.root.as_os_str().is_empty(), "gh runs in a checkout");
+        &self.root
+    }
+
     /// This client, with `variable` removed from gh's environment, so that gh never acts as
     /// the token it holds.
     #[must_use]
