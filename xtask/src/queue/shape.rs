@@ -63,7 +63,7 @@ pub fn is_finding(title: &str, body: &str, vocabulary: &Vocabulary, repository: 
 
 /// The issues that the queue-failure body `body` names as its PR's failures in other groups.
 ///
-/// None if it names none, or if the list is not in the form that [`finding`] writes.
+/// An empty set if it names none, or if the list is not in the form that [`finding`] writes.
 /// `cargo xtask task` lets a session work an issue beside those it names (ADR-0021, point 6).
 #[must_use]
 pub fn other_failures_named(body: &str) -> BTreeSet<u32> {

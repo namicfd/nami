@@ -36,7 +36,6 @@
 
 use std::{env, fs};
 
-use crate::issue::trust;
 use crate::{issue, json, pr};
 
 pub mod findings;
@@ -524,7 +523,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    if let Some(reason) = trust::unworkable(&issue, &events, &comments, trust) {
+    if let Some(reason) = issue::trust::unworkable(&issue, &events, &comments, trust) {
         return format!(
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );

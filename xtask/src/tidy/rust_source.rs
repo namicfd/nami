@@ -937,7 +937,7 @@ impl FloatEqualityFinder {
     }
 
     /// Binds a pattern with a type: its names stop being floats, and a single name becomes one
-    /// if the type is `f32` or `f64`, or a reference to one.
+    /// if the type is a float type as [`is_float_type`] reads it, arrays and slices included.
     fn bind_typed(&mut self, typed: &syn::PatType) {
         self.unbind(&typed.pat);
         if let syn::Pat::Ident(pattern) = &*typed.pat
