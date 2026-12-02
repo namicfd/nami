@@ -47,6 +47,7 @@ use placement::Commentable;
 
 use crate::issue::github::Gh;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
+use crate::task::plan::{self, Task};
 
 const USAGE: &str = "usage: cargo xtask review select --pr <n> --head <sha> | context --pr <n> \
                      --tree <dir> --out <dir> | post --pr <n> --head <sha> --result <file>";
@@ -251,8 +252,11 @@ fn context(
         .replace("{tree}", &tree.display().to_string())
         .replace("{context}", &out.display().to_string());
     let agents = agents_json(root)?;
+    // The plans of `root`, `main`'s checkout: a branch names a task only if `main` defines it.
+    let (tasks, _) = plan::load(root)
+        .map_err(|error| format!("cannot read the plans in {}: {error}", root.display()))?;
     let written = [
-        ("pr.md", describe(number, &pull, &files)),
+        ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
@@ -275,27 +279,14 @@ fn read(path: &Path) -> Result<String, String> {
 }
 
 /// The pull request's description for the lead: its facts, its files, and its own text,
-/// marked as the author's.
-fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
+/// marked as the author's. `tasks` are the tasks that `main`'s plans define.
+fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile], tasks: &[Task]) -> String {
     let mut parts = vec![format!(
         "# Pull request #{number}\n\n- Title: {}\n- Author: {}\n- Branch: {}\n- Head: {}\n\
          - Base: {}\n",
         pull.title, pull.author, pull.head_ref, pull.head_sha, pull.base_sha
     )];
-    let task = pull.head_ref.strip_prefix("task/");
-    if let Some(issue) = task.and_then(|id| id.strip_prefix("issue-")) {
-        parts.push(format!(
-            "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
-             no `owner_paths` (docs/exec-plans/README.md).\n"
-        ));
-    } else if let Some(id) = task {
-        parts.push(format!(
-            "- Task: `{id}`. Its section is `### {id}` in `docs/exec-plans/active/*/plan.md`, \
-             and its `owner_paths` are in that plan's `tasks.json`, in the tree.\n"
-        ));
-    } else {
-        // Not a task branch: the description says what the change is for.
-    }
+    parts.extend(describe_scope(&pull.head_ref, tasks));
     parts.push(format!("\n## Changed files ({})\n\n", files.len()));
     for file in files {
         let note = if file.patch.is_some() { "" } else { " (no patch: binary or too large)" };
@@ -305,6 +296,43 @@ fn describe(number: u32, pull: &PullFacts, files: &[ChangedFile]) -> String {
     let text = parts.concat();
     assert!(text.starts_with("# Pull request"), "the description starts with its heading");
     text
+}
+
+/// The line that says what bounds the scope of a pull request from `branch`
+/// (ADR-20261202-0629): a plan task's section and `owner_paths`, when `tasks` (`main`'s) define
+/// the task that a `task/<id>` branch names; an issue, on `task/issue-<n>`; or the description's
+/// Summary, for requested work on `req/<slug>` and for a `task/` branch that no plan defines.
+/// Any other branch gets no line: its description says what the change is for.
+fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
+    if branch.starts_with("req/") {
+        return Some(
+            "- Requested work: no plan task; its scope is the PR description's Summary.\n"
+                .to_owned(),
+        );
+    }
+    let id = branch.strip_prefix("task/")?;
+    if let Some(issue) = id.strip_prefix("issue-") {
+        return Some(format!(
+            "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section and \
+             no `owner_paths` (docs/exec-plans/README.md).\n"
+        ));
+    }
+    let Some(task) = tasks.iter().find(|task| task.id == id) else {
+        return Some(format!(
+            "- Task: none. No plan on `main` defines `{id}`, the task that the branch names, so \
+             there is no plan section and no `owner_paths`: its scope is the PR description's \
+             Summary.\n"
+        ));
+    };
+    let plan = task.file.with_file_name("plan.md");
+    let line = format!(
+        "- Task: `{id}`. Its section is `### {id}` in `{}`, and its `owner_paths` are in `{}`, \
+         in the tree.\n",
+        plan.display(),
+        task.file.display()
+    );
+    assert!(line.contains(&format!("### {id}`")), "the line names the task's section");
+    Some(line)
 }
 
 /// The reviewer's open threads, for the lead to mark as fixed or not, with the replies of
