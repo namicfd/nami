@@ -29,20 +29,32 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
 
 1. **Transient means every failed job's log says so.** A failed merge-queue run of `ci` or
    `guardrails` is transient only when it has a failed job, and each failed job's log has a
-   line with all the parts of one of the markers in `xtask/src/queue/requeue.rs`. Today there
-   is one: `HTTP 503` with `Egress is over the account limit`. A log that cannot be read is not
+   line with all the parts of one of the markers in `xtask/src/queue/requeue.rs`. A marker is
+   a fixed line that `main`'s workflows print only when the infrastructure, not a check, made
+   the job fail, never a raw error that a job may print and then recover from. Today there is
+   one: `guardrails.yml`'s evidence step prints `ratchet: transient: the artifact egress limit
+   refused every download ...` when GitHub's egress limit refused every download it tried, so
+   the ratchet had no evidence to judge. The raw `HTTP 503 ... Egress is over the account
+   limit` line is not a marker: the step tries older runs after a refused download, and a job
+   that then found evidence can fail for a real reason. A log that cannot be read is not
    transient. Adding a marker is a change to this rule and is reviewed as one.
 2. **Pinned to the head that the merge group tested.** The queue squashes, so the tested commit
    does not name the PR's head. The job takes the PR's current head and requires git's merge of
    the group's base with it to give exactly the tested commit's tree. A head pushed since the
    group was built fails that, and is not re-queued. The enqueue names that head
    (`expectedHeadOid`), so a push between the check and the enqueue makes GitHub refuse it.
+   The queue branch names the commit that the PR was tested on, `main` or the entry ahead of
+   it in a batch, and the job merges with that commit, so a batched entry is checked the same
+   way.
 3. **Once per head.** Before it enqueues, the job comments on the PR as `nami-ci[bot]` with a
    marker that names the head and the tested commit. If such a comment of the CI app's names
    this head and another merge group, the head was re-queued once and failed again: the failure
-   is filed. If it names this merge group, the other workflow's run of the same group did the
-   re-queue: nothing is filed. A marker in anyone else's comment counts for nothing. Agents act
-   on nothing in the comment.
+   is filed. A comment that names this merge group proves nothing by itself: it may be the
+   other workflow's job of the same group, or an earlier attempt whose enqueue GitHub refused.
+   The job then tries the pinned enqueue again, without a second comment, and counts the PR as
+   re-queued only when the enqueue succeeds or the PR is then in the queue; otherwise it files
+   the failure. A marker in anyone else's comment counts for nothing. Agents act on nothing in
+   the comment.
 4. **Everything else is filed as before** (ADR-0021, point 6): a real failure, a log that
    cannot be read, a head that moved, a second ejection of the head, a conflict, a missing
    approval, or any error in the re-queue path, which the job logs before it files.
@@ -60,10 +72,15 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
 
 - `cargo xtask queue failed` (`xtask/src/queue.rs`, `requeue_once`) and
   `xtask/src/queue/requeue.rs`. Tests: a transient failure re-queued at the tested head with one
-  comment and no issue, wired with the two tokens as in production; a real failure, a pushed
-  head, a PR without a head, a second ejection of the head and a half marker filed as before;
-  a stranger's marker ignored; the other workflow of a re-queued group filing nothing; the tree
-  check on real git histories (the tested head, a head pushed since, a conflict).
+  comment and no issue, wired with the two tokens as in production; filed as before: a real
+  failure, one transient job beside a real one or one with an unreadable log, a run with no
+  failed job, a pushed head, a PR without a head, and a second ejection of the head; the raw
+  503 line alone not transient; a stranger's marker ignored; after a refused enqueue, a re-run
+  that retries the pinned enqueue once without a second comment and files when refused again,
+  and nothing filed when the PR is in the queue after all; the tree check on real git histories
+  (the tested head, a head pushed since, a conflict).
+- `guardrails.yml`'s evidence step prints the marker line only when every download it tried
+  was refused by the egress limit and none succeeded.
 - `queue.yml` narrows the token to the two permissions, and checks out `main`'s full history.
 - GitHub enforces the head pin and the queue's own requirements (approvals, no conflict) at
   the enqueue.
@@ -78,8 +95,12 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
 - When `ci` fails for real and `guardrails` transiently in the same merge group, and the
   transient one is handled first, the PR is re-queued and its real failure is filed one queue
   run later. When the real one is handled first, its issue stops the re-queue.
-- **Known gaps:** the egress limit is the only marker; other transient failures, such as a lost
-  runner, are still filed until someone adds their marker from a real log.
+- When both workflows' jobs of one merge group are transient and run at once, both may comment;
+  the second enqueue is refused, the PR is then in the queue, and nothing is filed.
+- **Known gaps:** the egress limit, on the ratchet's evidence download, is the only marker;
+  other transient failures, such as a lost runner, are still filed until a workflow prints a
+  fixed line for them and the line becomes a marker. The marker line is new in this PR, so
+  the first ejection it can catch is on a merge group built with this `guardrails.yml`.
 
 ## Alternatives considered
 
@@ -87,6 +108,9 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
   (ADR-0023), and needs Actions write, which the CI app does not have.
 - **Re-queue on any `ratchet: no verdict`.** A no verdict also means a real problem, such as
   mismatched evidence (runs 46685036966 and 46824977409); only the log tells them apart.
+- **Match GitHub's raw 503 line.** Simpler, and it would catch #178's run as logged, but the
+  evidence step goes on to older runs after a refused download, so the line can sit in the log
+  of a job that then failed for a real reason (the local review of this PR).
 - **Pin by the PR's head at the time the job runs, without the tree check.** A head pushed
   after the merge group was built would then be queued by the CI app, although no queue run of
   it failed; it should enter the queue the normal way, by its author.
