@@ -34,7 +34,9 @@ on the head's own UI cases, and a case whose `.stderr` it does not reproduce is 
 it merges. `main` can still break in ways no pull request's own check sees: a change outside
 `lints/`, where the ratchet runs no lint step, such as a change to the harness itself
 (`xtask/src/ratchet/lint.rs`) or to the `cargo-dylint` that CI installs
-(`.github/actions/setup`).
+(`.github/actions/setup`). Since point 4, a broken base gives a pull request below `lints/` more
+than no verdict: its own copy of each broken case is a finding too. Either way the pull request
+cannot pass, and only the repair route below leads out.
 
 ## Decision
 
@@ -50,8 +52,10 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
      head. Every step that `main`'s cases stopped reaches a result there, with no finding. The
      pull request description gives the command and its verdict line. A repair that edits rule
      code is also mutation-tested in that exact form, as ADR-0022 point 3 asks of any rule text:
-     by that local run without `--no-mutants`, or by CI's mutation run on the pull request's
-     head, and no mutant is missed. #186's diff had no missed mutant in CI.
+     CI's mutation run on the pull request's head (`mutants`, which diffs the head against
+     `main`) misses no mutant, and the code owner who records the decision reads it. The local
+     run cannot stand in for it: its base already holds the repair, so its diff, and the
+     mutants drawn from it, are empty. #186's CI mutation run missed none.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
@@ -88,10 +92,9 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
 
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
-- The bypass skips every required check, not only `ratchet`. The condition that every other
-  required check passes keeps the
-  others: only `ratchet` is skipped in effect, and the local run from the fixed base and the
-  review stand in for it. The bypass shows on the pull request.
+- The bypass skips every required check, not only `ratchet`. Because every other required
+  check must pass, only `ratchet` is skipped in effect; the local run from the fixed base, CI's
+  mutation run and the review stand in for it. The bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
   guardrail gap to file and close, as #187 closes #147's.
 
