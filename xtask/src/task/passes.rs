@@ -83,8 +83,8 @@ pub struct Services<'services> {
 
 /// Both services are trait objects without `Debug`, so only the type is named.
 impl fmt::Debug for Services<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Services").finish_non_exhaustive()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Services").finish_non_exhaustive()
     }
 }
 
@@ -471,25 +471,31 @@ mod tests {
     use super::{flips, only_passes_set, reopened, task_of_branch};
     use crate::task::plan::Task;
 
-    fn task(id: &str, passes: bool) -> Task {
+    /// Task `id`, which does not pass yet.
+    fn task(id: &str) -> Task {
         Task {
             id: id.to_owned(),
             title: id.to_uppercase(),
             depends_on: Vec::new(),
             owner_paths: vec![format!("crates/{id}")],
             acceptance: vec![format!("{id}::works")],
-            passes,
+            passes: false,
             file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
             active: true,
         }
+    }
+
+    /// Task `id`, which passes.
+    fn passing(id: &str) -> Task {
+        Task { passes: true, ..task(id) }
     }
 
     // Goal: a flip is a task that passes now and did not pass, or did not exist, at the base;
     // a reopening is one that passed at the base and is still there, not passing.
     #[test]
     fn flips_and_reopenings_are_told_apart() {
-        let base = [task("a", true), task("b", false), task("c", true), task("gone", true)];
-        let head = [task("a", true), task("b", true), task("c", false), task("new", true)];
+        let base = [passing("a"), task("b"), passing("c"), passing("gone")];
+        let head = [passing("a"), passing("b"), task("c"), passing("new")];
         assert_eq!(flips(&base, &head), ["b", "new"]);
         assert_eq!(reopened(&base, &head), ["c", "gone"], "a removed task is reopened too");
         assert_eq!(flips(&base, &base), Vec::<String>::new());

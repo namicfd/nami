@@ -212,23 +212,30 @@ fn without_comments(text: &str) -> String {
     visible
 }
 
+/// The branch a PR comes from, and the repository it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Head<'a> {
+    /// The PR's branch.
+    pub branch: &'a str,
+    /// This repository's `owner/name`, if known, for `Fixes <owner>/<name>#<n>`.
+    pub repository: Option<&'a str>,
+}
+
 /// Checks a PR description. Returns one line per problem, and nothing if it is complete.
 ///
-/// `protected` holds the protected paths that the PR changes, and `branch` is the PR's branch.
-/// `repository` is this repository's `owner/name`, if known, for `Fixes <owner>/<name>#<n>`.
-/// `issue_problem` says why an issue that the description lists is not a follow-up issue, or
-/// `None` if it is one; it is asked about each number under `## Follow-up issues`.
+/// `protected` holds the protected paths that the PR changes, and `head` is where the PR comes
+/// from. `issue_problem` says why an issue that the description lists is not a follow-up
+/// issue, or `None` if it is one; it is asked about each number under `## Follow-up issues`.
 #[must_use]
 pub fn check_body<IssueProblem: Fn(u32) -> Option<String>>(
     body: &str,
     protected: &[String],
-    branch: &str,
-    repository: Option<&str>,
+    head: Head<'_>,
     issue_problem: IssueProblem,
 ) -> Vec<String> {
     let follow_ups = section(body, HEADING_FOLLOW_UPS);
     let mut problems = follow_up_problems(follow_ups.as_deref(), issue_problem);
-    problems.extend(closing_problem(body, branch, repository));
+    problems.extend(closing_problem(body, head.branch, head.repository));
     let listed = section(body, HEADING_PROTECTED);
     problems.extend(protected_file_problems(listed.as_deref(), protected));
     problems.iter().map(|problem| format!("error[pr-body]: {problem}")).collect()
@@ -479,27 +486,36 @@ pub fn run_body(options: &[&str]) -> ExitCode {
         let current = claims::git(&root, &["branch", "--show-current"], &[], None);
         current.map_or_else(|_| String::new(), |name| name.trim().to_owned())
     });
-    let problems = body_problems(&root, options, body.as_deref(), &branch, &Gh::new(&root));
+    let description = Description { body: body.as_deref(), branch: &branch };
+    let problems = body_problems(&root, options, &description, &Gh::new(&root));
     for problem in &problems {
         eprintln!("{problem}");
     }
     if problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
-/// The problems of the PR description `body` on `branch`, for the checkout at `root`, one line
-/// each. The issues it lists are looked up on `github`, and the code owners come from the base.
+/// A PR description, and the branch of its PR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Description<'a> {
+    /// The description, or `None` if `PR_BODY` is not set.
+    pub body: Option<&'a str>,
+    /// The PR's branch.
+    pub branch: &'a str,
+}
+
+/// The problems of `description`, for the checkout at `root`, one line each. The issues it
+/// lists are looked up on `github`, and the code owners come from the base.
 ///
-/// `options` are the options of `pr-body`. `body` is `None` if `PR_BODY` is not set. Whatever
-/// keeps the check from running is a problem too, so that a check that cannot run never passes.
+/// `options` are the options of `pr-body`. Whatever keeps the check from running is a problem
+/// too, so that a check that cannot run never passes.
 #[must_use]
 pub fn body_problems(
     root: &Path,
     options: &[&str],
-    body: Option<&str>,
-    branch: &str,
+    description: &Description<'_>,
     github: &dyn GitHub,
 ) -> Vec<String> {
-    let Some(text) = body else {
+    let Some(text) = description.body else {
         return vec![
             "error[pr-body]: the environment variable PR_BODY is not set; set it to the PR \
              description, for example `PR_BODY=\"$(gh pr view --json body --jq .body)\" cargo \
@@ -515,7 +531,8 @@ pub fn body_problems(
     // Loaded only when the description lists an issue: `None` needs neither git nor GitHub.
     let cached = OnceCell::new();
     let repository = issue::github::repository_of(root, "origin");
-    check_body(text, &protected, branch, repository.as_deref(), |number| {
+    let head = Head { branch: description.branch, repository: repository.as_deref() };
+    check_body(text, &protected, head, |number| {
         match cached.get_or_init(|| issue::trust::load(root, base)) {
             Ok(trust) => listed_issue_problem(github, trust, number),
             Err(error) => Some(error.clone()),
@@ -578,7 +595,7 @@ mod tests {
     use std::fs;
 
     use super::{
-        Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
+        Head, Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
         protected_paths, section,
     };
     use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
@@ -601,6 +618,11 @@ mod tests {
 
     fn body_with_protected(listed: &str) -> String {
         format!("## Protected files\n{listed}\n\n## Follow-up issues\n\nNone\n")
+    }
+
+    /// A PR from `branch`, in a repository whose name is not known.
+    fn on(branch: &str) -> Head<'_> {
+        Head { branch, repository: None }
     }
 
     /// Issue 12 is a follow-up issue; no other number is.
@@ -899,8 +921,8 @@ mod tests {
     #[test]
     fn complete_body_passes() {
         let protected = paths(&["justfile", "xtask/src/hook.rs"]);
-        assert_eq!(check_body(BODY, &protected, "work", None, exists), Vec::<String>::new());
-        let problems = check_body("", &protected, "work", None, exists);
+        assert_eq!(check_body(BODY, &protected, on("work"), exists), Vec::<String>::new());
+        let problems = check_body("", &protected, on("work"), exists);
         assert_eq!(problems.len(), 2, "one per missing section: {problems:?}");
         for problem in &problems {
             assert!(problem.starts_with("error[pr-body]: the section `## "), "{problem}");
@@ -914,7 +936,7 @@ mod tests {
     #[test]
     fn follow_ups_may_be_none() {
         for none in ["None", "none", "NONE.", "  None.  ", "<!-- say why -->\n\nNone\n"] {
-            let problems = check_body(&body_with_follow_ups(none), &[], "work", None, exists);
+            let problems = check_body(&body_with_follow_ups(none), &[], on("work"), exists);
             assert_eq!(problems, Vec::<String>::new(), "`{none}` means no follow-ups");
         }
     }
@@ -934,19 +956,14 @@ mod tests {
         ];
         for follow_ups in passing {
             let body = body_with_follow_ups(&follow_ups);
-            assert_eq!(
-                check_body(&body, &[], "work", None, exists),
-                Vec::<String>::new(),
-                "{body}"
-            );
+            assert_eq!(check_body(&body, &[], on("work"), exists), Vec::<String>::new(), "{body}");
         }
         let more_footers = format!("None.\n{footer}\n\n---\n<!-- end -->\n{footer}\n");
         let body = body_with_follow_ups(&more_footers);
-        assert_eq!(check_body(&body, &[], "work", None, exists), Vec::<String>::new(), "{body}");
+        assert_eq!(check_body(&body, &[], on("work"), exists), Vec::<String>::new(), "{body}");
         let failing = [format!("\n{footer}"), format!("\n---\n\n{footer}"), "---".to_owned()];
         for follow_ups in failing {
-            let problems =
-                check_body(&body_with_follow_ups(&follow_ups), &[], "work", None, exists);
+            let problems = check_body(&body_with_follow_ups(&follow_ups), &[], on("work"), exists);
             assert_eq!(problems.len(), 1, "`{follow_ups}`: {problems:?}");
             assert!(problems[0].contains("names no issue; write `None`, or"), "{problems:?}");
         }
@@ -962,13 +979,12 @@ mod tests {
             Some(paths(&["- #12", middle, "- #13"]))
         );
         let follow_ups = format!("- #12\n{middle}\n- #13");
-        let problems = check_body(&body_with_follow_ups(&follow_ups), &[], "work", None, exists);
+        let problems = check_body(&body_with_follow_ups(&follow_ups), &[], on("work"), exists);
         assert_eq!(problems.len(), 2, "#3 and #13 are checked: {problems:?}");
         assert!(problems[0].contains("#3, listed under"), "{problems:?}");
         assert!(problems[1].contains("#13, listed under"), "{problems:?}");
         let after_none = format!("None.\n{middle}\n---\nA footer.");
-        let none_problems =
-            check_body(&body_with_follow_ups(&after_none), &[], "work", None, exists);
+        let none_problems = check_body(&body_with_follow_ups(&after_none), &[], on("work"), exists);
         assert_eq!(none_problems.len(), 1, "{none_problems:?}");
         let expected = format!("says `None` and then `{middle}`;");
         assert!(none_problems[0].contains(&expected), "{none_problems:?}");
@@ -986,7 +1002,7 @@ mod tests {
             ("None.\n\n---\n\n- #12", "- #12"),
         ];
         for (follow_ups, extra) in cases {
-            let problems = check_body(&body_with_follow_ups(follow_ups), &[], "work", None, exists);
+            let problems = check_body(&body_with_follow_ups(follow_ups), &[], on("work"), exists);
             assert_eq!(problems.len(), 1, "`{follow_ups}`: {problems:?}");
             let expected = format!("says `None` and then `{extra}`;");
             assert!(problems[0].contains(&expected), "{problems:?}");
@@ -1009,20 +1025,16 @@ mod tests {
             "### Details",
         ];
         for follow_ups in no_issue {
-            let problems = check_body(&body_with_follow_ups(follow_ups), &[], "work", None, exists);
+            let problems = check_body(&body_with_follow_ups(follow_ups), &[], on("work"), exists);
             assert_eq!(problems.len(), 1, "`{follow_ups}`: {problems:?}");
             assert!(problems[0].contains("names no issue; write `None`, or"), "{problems:?}");
         }
         for follow_ups in ["See #12.", "- #12 (the loop rule)", "#12#12"] {
             let body = body_with_follow_ups(follow_ups);
-            assert_eq!(
-                check_body(&body, &[], "work", None, exists),
-                Vec::<String>::new(),
-                "{body}"
-            );
+            assert_eq!(check_body(&body, &[], on("work"), exists), Vec::<String>::new(), "{body}");
         }
         let follow_ups = "- #13\n- #12, #11\n- #13 again\n";
-        let problems = check_body(&body_with_follow_ups(follow_ups), &[], "work", None, exists);
+        let problems = check_body(&body_with_follow_ups(follow_ups), &[], on("work"), exists);
         assert_eq!(problems.len(), 2, "one per wrong issue, each once: {problems:?}");
         assert!(problems[0].contains("#11, listed under"), "{problems:?}");
         assert!(problems[1].contains("#13, listed under"), "{problems:?}");
@@ -1091,7 +1103,7 @@ mod tests {
     fn issue_branches_close_their_issue() {
         let closes = |text: &str, branch: &str| {
             let body = format!("{text}\n\n{}", body_with_follow_ups("None"));
-            check_body(&body, &[], branch, None, exists).is_empty()
+            check_body(&body, &[], on(branch), exists).is_empty()
         };
         for text in ["Fixes #12", "fixes: #12.", "Work.\nCloses #12)", "RESOLVED #12,", "fix #12"] {
             assert!(closes(text, "task/issue-12"), "`{text}` closes #12");
@@ -1107,10 +1119,10 @@ mod tests {
         let qualified = format!("Fixes NamiCFD/Nami#12\n\n{body}");
         let repository = Some("namicfd/nami");
         assert_eq!(
-            check_body(&qualified, &[], "task/issue-12", repository, exists),
+            check_body(&qualified, &[], Head { branch: "task/issue-12", repository }, exists),
             Vec::<String>::new()
         );
-        let problems = check_body(&body, &[], "task/issue-12", None, exists);
+        let problems = check_body(&body, &[], on("task/issue-12"), exists);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("add the line `Fixes #12` (ADR-0021)"), "{problems:?}");
     }
@@ -1132,7 +1144,7 @@ mod tests {
     fn protected_paths_must_be_listed() {
         let protected = paths(&["Cargo.toml", "xtask/src/hook.rs"]);
         let is_complete = |listed: &str| {
-            check_body(&body_with_protected(listed), &protected, "work", None, exists).is_empty()
+            check_body(&body_with_protected(listed), &protected, on("work"), exists).is_empty()
         };
         assert!(is_complete("- `Cargo.toml`: x\n- `xtask/src/hook.rs`: y"), "each path itself");
         assert!(is_complete("Cargo.toml, xtask/."), "a directory, then a full stop");
@@ -1144,7 +1156,7 @@ mod tests {
         assert!(!is_complete("Cargo.toml and task/"), "a directory that only ends the same");
         assert!(!is_complete("Cargo.toml <!-- xtask/ -->"), "a comment lists nothing");
 
-        let problems = check_body(&body_with_protected("xtask/"), &protected, "work", None, exists);
+        let problems = check_body(&body_with_protected("xtask/"), &protected, on("work"), exists);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(
             problems[0]
@@ -1160,11 +1172,7 @@ mod tests {
         for body in
             [body_with_protected("None"), body_with_protected(""), body_with_follow_ups("None")]
         {
-            assert_eq!(
-                check_body(&body, &[], "work", None, exists),
-                Vec::<String>::new(),
-                "{body}"
-            );
+            assert_eq!(check_body(&body, &[], on("work"), exists), Vec::<String>::new(), "{body}");
         }
     }
 

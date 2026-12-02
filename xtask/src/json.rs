@@ -106,7 +106,7 @@ pub fn quote(text: &str) -> String {
             control if control < ' ' => {
                 let code = u32::from(control);
                 quoted.push_str("\\u00");
-                for digit in [code / 16, code % 16] {
+                for digit in [code.div_euclid(16), code.rem_euclid(16)] {
                     quoted.push(char::from_digit(digit, 16).expect("a nibble is a hex digit"));
                 }
             }

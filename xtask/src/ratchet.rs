@@ -97,6 +97,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{fmt, fs};
 
+use lint::LintTooling;
 use observations::Observations;
 use tree::Scratch;
 
@@ -339,9 +340,9 @@ impl Finding {
 }
 
 impl fmt::Display for Finding {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let place = &self.place;
-        write!(formatter, "{place}: error[ratchet-{}]: {}", self.check.name(), self.message)
+        write!(f, "{place}: error[ratchet-{}]: {}", self.check.name(), self.message)
     }
 }
 
@@ -361,9 +362,8 @@ pub struct ReviewSource<'a> {
 
 /// The source of the reviews is a trait object without `Debug`, so it is left out.
 impl fmt::Debug for ReviewSource<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReviewSource")
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReviewSource")
             .field("pull", &self.pull)
             .field("head", &self.head)
             .field("reviewer", &self.reviewer)
@@ -401,6 +401,38 @@ pub struct Tools<'a> {
     pub carried: Option<Result<carry::Carried, String>>,
     /// Faults for the fault-injection test; [`Faults::default`] everywhere else.
     pub faults: Faults<'a>,
+}
+
+/// The two trees that a ratchet run compares, and its tools: what every step of `observe` and
+/// of the judge reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Compared<'a> {
+    /// The base tree, `main`'s side.
+    pub(crate) base: &'a Path,
+    /// The head tree, the pull request's side.
+    pub(crate) head: &'a Path,
+    /// The work directory, the faults and the other options.
+    pub(crate) tools: &'a Tools<'a>,
+}
+
+/// The tools hold trait objects without `Debug`, so only the trees are shown.
+impl fmt::Debug for Compared<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Compared")
+            .field("base", &self.base)
+            .field("head", &self.head)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The head as `observe` readied it for the steps that run head code: a scratch copy of its
+/// tree, and its xtask binary, or why either could not be made.
+#[derive(Clone, Debug)]
+pub(crate) struct Readied<'a> {
+    /// The scratch copy of the head tree.
+    pub(crate) copied: Result<&'a Scratch, String>,
+    /// The head's xtask binary.
+    pub(crate) built: Result<&'a Path, String>,
 }
 
 impl Tools<'_> {
@@ -824,14 +856,16 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
             Scratch::copy_of(head, &tools.work.join("head-tree"))
                 .map_err(|error| format!("cannot copy the head tree: {error}"))
         });
-    let ran = head_xtask.as_deref().map_err(Clone::clone);
-    let planted = scratch.as_ref().map_err(Clone::clone);
-    corpus::observe(base, planted.clone(), ran.clone(), tools, &mut observed);
+    let built = head_xtask.as_deref().map_err(Clone::clone);
+    let copied = scratch.as_ref().map_err(Clone::clone);
+    let readied = Readied { copied, built };
+    let compared = Compared { base, head, tools };
+    corpus::observe(&compared, readied.clone(), &mut observed);
     if touches(scope::is_lint_tooling) {
-        lint::observe(base, head, planted, ran, tools, &mut observed);
+        lint::observe(&compared, readied, &mut observed);
     }
     if tools.mutants {
-        mutants::observe(base, head, &scoped.rule_paths, tools, &mut observed);
+        mutants::observe(&compared, &scoped.rule_paths, &mut observed);
     }
     observed
 }
@@ -926,10 +960,12 @@ pub fn judge_with(
     owner_approval_step(base, tools, &mut verdict);
     observations_step(base, observed, tools, &mut verdict);
     let here = observed.ok().filter(|_| verdict.progress.observed);
-    corpus::judge(base, head, here, tools, &mut verdict);
-    let lint_changed = !scoped || verdict.changed.iter().any(|path| scope::is_lint_tooling(path));
-    lint::judge(base, head, here, tools, lint_changed, &mut verdict);
-    judge_proof(base, head, here, tools, &mut verdict);
+    let compared = Compared { base, head, tools };
+    corpus::judge(&compared, here, &mut verdict);
+    let is_changed = !scoped || verdict.changed.iter().any(|path| scope::is_lint_tooling(path));
+    let lint_tooling = if is_changed { LintTooling::Changed } else { LintTooling::Unchanged };
+    lint::judge(&compared, here, lint_tooling, &mut verdict);
+    judge_proof(&compared, here, &mut verdict);
     verdict.findings.sort();
     assert!(STEPS.starts_with(&verdict.visited), "the steps are entered once each, in order");
     verdict
@@ -1096,13 +1132,9 @@ fn same_commits(observed: &Observations, tools: &Tools<'_>) -> Result<(), String
 /// diff, mutation testing of it from the observations or the carried evidence, and the review
 /// gate. They run when a rule path changed, or when the scope could not be read, which leaves
 /// that unknown: the review gate needs no rule path to find a request for changes.
-fn judge_proof(
-    base: &Path,
-    head: &Path,
-    observed: Option<&Observations>,
-    tools: &Tools<'_>,
-    verdict: &mut Verdict,
-) {
+fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict: &mut Verdict) {
+    let Compared { base, head, tools } = *compared;
+
     if verdict.progress.scoped && verdict.rule_paths.is_empty() {
         let skipped = "Mutation testing and the review check skipped: no rule path changed.";
         for step in [Step::Classify, Step::Carry, Step::Mutants, Step::NullRun, Step::ReviewGate] {
@@ -1263,8 +1295,14 @@ fn review_gate(base: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
             Trust::from_codeowners("")
         }
     };
-    let (pull, head) = (source.pull, &source.head);
-    review::check(source.reviews, pull, head, reviewer, &owners, tools, verdict);
+    let gate = review::Gate {
+        reviews: source.reviews,
+        pull: source.pull,
+        judged: &source.head,
+        reviewer,
+        owners: &owners,
+    };
+    review::check(&gate, tools, verdict);
 }
 
 /// Observes and judges in one process: for local runs and the tests.

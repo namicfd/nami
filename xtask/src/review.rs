@@ -52,6 +52,7 @@ pub mod forge;
 pub mod placement;
 pub mod scope;
 
+use std::fmt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -106,7 +107,8 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let reader = Gh::new(&root).hiding(REVIEW_TOKEN);
     let writer = Gh::with_token_from(&root, REVIEW_TOKEN);
     let reviewer = env::var(REVIEWER_LOGIN).unwrap_or_default();
-    match execute(&root, &reader, &writer, &reviewer, arguments) {
+    let app = App { forge: &reader, poster: &writer, reviewer: &reviewer };
+    match execute(&root, &app, arguments) {
         Ok(output) => {
             print!("{output}");
             ExitCode::SUCCESS
@@ -118,19 +120,50 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
-/// Runs one command: reads through `forge`, writes through `poster` as the app `reviewer`,
-/// and reads `main`'s files from `root`. Returns what the command prints.
+/// The reviewer app: how it reads, how it writes, and its login.
+pub struct App<'a> {
+    /// What the app reads from GitHub.
+    pub forge: &'a dyn Forge,
+    /// What the app writes to GitHub.
+    pub poster: &'a dyn Poster,
+    /// The app's login, with `[bot]`, as `NAMI_REVIEWER_LOGIN` gives it; checked before use.
+    pub reviewer: &'a str,
+}
+
+impl fmt::Debug for App<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("App").field("reviewer", &self.reviewer).finish_non_exhaustive()
+    }
+}
+
+/// A pull request under review, and how the reviewer app sees it.
+struct UnderReview<'a> {
+    /// What the app reads from GitHub.
+    forge: &'a dyn Forge,
+    /// The app's checked login, with `[bot]`.
+    reviewer: &'a str,
+    /// The pull request's number.
+    number: u32,
+}
+
+/// What a review job returned for one head of a pull request.
+struct Reviewed<'a> {
+    /// The head that was reviewed.
+    head: &'a str,
+    /// For a delta, the head with a verdict that the review built on; `None` for a full review.
+    since: Option<&'a str>,
+    /// The job's answer.
+    answer: &'a findings::Answer,
+}
+
+/// Runs one command: reads through `app.forge`, writes through `app.poster` as the app
+/// `app.reviewer`, and reads `main`'s files from `root`. Returns what the command prints.
 ///
 /// # Errors
 ///
 /// Bad options, a missing reviewer login, or a failure to reach GitHub or to read a file.
-pub fn execute(
-    root: &Path,
-    forge: &dyn Forge,
-    poster: &dyn Poster,
-    reviewer: &str,
-    arguments: &[&str],
-) -> Result<String, String> {
+pub fn execute(root: &Path, app: &App<'_>, arguments: &[&str]) -> Result<String, String> {
+    let App { forge, poster, reviewer } = *app;
     match arguments {
         ["select", "--pr", number, "--head", head] => {
             let trust = trust(root)?;
@@ -139,11 +172,13 @@ pub fn execute(
         ["scope", "--pr", number, "--head", head, "--base", base, "--out", out] => {
             let login = reviewer_login(reviewer)?;
             let commits = (sha(head)?, sha(base)?);
-            scope_command(root, forge, login, parse_pull(number)?, &commits, Path::new(out))
+            let target = UnderReview { forge, reviewer: login, number: parse_pull(number)? };
+            scope_command(root, &target, &commits, Path::new(out))
         }
         ["context", "--pr", number, "--tree", tree, "--out", out] => {
             let login = reviewer_login(reviewer)?;
-            context(root, forge, login, parse_pull(number)?, Path::new(tree), Path::new(out))
+            let target = UnderReview { forge, reviewer: login, number: parse_pull(number)? };
+            context(root, &target, Path::new(tree), Path::new(out))
         }
         ["post", "--pr", number_text, "--head", head_text, "--result", file, rest @ ..] => {
             let since = match rest {
@@ -165,8 +200,9 @@ pub fn execute(
                 ));
             }
             let answer = findings::read_result(&text);
-            let commits = (head.as_str(), since.as_deref());
-            post(forge, poster, (login, &trust), number, commits, &answer)
+            let target = UnderReview { forge, reviewer: login, number };
+            let reviewed = Reviewed { head: &head, since: since.as_deref(), answer: &answer };
+            post(&target, poster, &trust, &reviewed)
         }
         _ => Err(USAGE.to_owned()),
     }
@@ -270,17 +306,16 @@ pub fn select(
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
 
-/// Writes what the review of `head` of pull request `number` covers into `out`: `scope.md`,
+/// Writes what the review of `head` of pull request `target` covers into `out`: `scope.md`,
 /// and `delta.patch` for a delta. `base` is `head`'s merge base with `main`, and git runs in
 /// `root`. Returns the lines for `$GITHUB_OUTPUT` (ADR-20261202-0631).
 fn scope_command(
     root: &Path,
-    forge: &dyn Forge,
-    reviewer: &str,
-    number: u32,
+    target: &UnderReview<'_>,
     (head, base): &(String, String),
     out: &Path,
 ) -> Result<String, String> {
+    let UnderReview { forge, reviewer, number } = *target;
     let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
     let found = scope::scope(root, heads.last().map(String::as_str), head, base)?;
     let mut written = vec![(SCOPE_FILE, found.describe())];
@@ -296,15 +331,15 @@ fn scope_command(
     Ok(found.output())
 }
 
-/// Writes the review job's inputs into `out`, for the tree at `tree` (see the module's docs).
+/// Writes the review job's inputs for `target` into `out`, for the tree at `tree` (see the
+/// module's docs).
 fn context(
     root: &Path,
-    forge: &dyn Forge,
-    reviewer: &str,
-    number: u32,
+    target: &UnderReview<'_>,
     tree: &Path,
     out: &Path,
 ) -> Result<String, String> {
+    let UnderReview { forge, reviewer, number } = *target;
     // The prompt points the lead at `scope.md`; a review without it would not know its scope.
     if !out.join(SCOPE_FILE).is_file() {
         return Err(format!(
@@ -674,17 +709,16 @@ fn definition(text: &str) -> Option<(String, String)> {
     Some((description.trim().to_owned(), prompt.trim_start().to_owned()))
 }
 
-/// Posts the review of `head` that `answer` gives (see the module's docs); `trust` names the
-/// code owners, whose resolution of a thread stands, and `since`, for a delta, the head whose
-/// verdict the review built on.
+/// Posts on `target`, through `poster`, the review that `reviewed` gives (see the module's
+/// docs); `trust` names the code owners, whose resolution of a thread stands.
 fn post(
-    forge: &dyn Forge,
+    target: &UnderReview<'_>,
     poster: &dyn Poster,
-    (reviewer, trust): (&str, &Trust),
-    number: u32,
-    (head, since): (&str, Option<&str>),
-    answer: &findings::Answer,
+    trust: &Trust,
+    reviewed: &Reviewed<'_>,
 ) -> Result<String, String> {
+    let UnderReview { forge, reviewer, number } = *target;
+    let Reviewed { head, since, answer } = *reviewed;
     let pull = forge.pull(number)?;
     if !pull.is_open || pull.head_sha != head {
         return Ok(format!(
@@ -708,7 +742,7 @@ fn post(
     let unfounded = match since {
         Some(base) => {
             let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
-            !heads.iter().any(|reviewed| reviewed == base)
+            !heads.iter().any(|earlier| earlier == base)
         }
         None => false,
     };
@@ -719,8 +753,8 @@ fn post(
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
         }
         Outcome::Reviewed(found) => {
-            let diff = Diff { files: &commentable, needs_numerics, since };
-            decide(found, &threads, &diff, head, &answer.cost)
+            let diff = Diff { files: &commentable, needs_numerics, head, since };
+            decide(found, &threads, &diff, &answer.cost)
         }
         Outcome::NoVerdict(reason) => {
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
@@ -807,6 +841,8 @@ pub struct Diff<'f> {
     /// True when a file under one of [`NUMERICAL_PATHS`] changed, so `numerics-verifier` must
     /// have run.
     pub needs_numerics: bool,
+    /// The head under review.
+    pub head: &'f str,
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
 }
@@ -827,17 +863,13 @@ pub struct Decision {
     pub resolve: Vec<String>,
 }
 
-/// The review that `found` gives for `head`, with the reviewer's open `threads` and the
-/// `diff`: `APPROVE` only when nothing blocks, every open thread is fixed, and
-/// `numerics-verifier` ran if the diff needs it.
+/// The review that `found` gives for the head of `diff`, with the reviewer's open `threads`.
+///
+/// `APPROVE` only when nothing blocks, every open thread is fixed, and `numerics-verifier` ran
+/// if the diff needs it. `cost` is the review job's.
 #[must_use]
-pub fn decide(
-    found: &Findings,
-    threads: &[OpenThread],
-    diff: &Diff<'_>,
-    head: &str,
-    cost: &str,
-) -> Decision {
+pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &str) -> Decision {
+    let head = diff.head;
     let reopen = reopened(threads);
     let ran_numerics = found.reviewers_run.iter().any(|name| name == "numerics-verifier");
     if diff.needs_numerics && !ran_numerics {

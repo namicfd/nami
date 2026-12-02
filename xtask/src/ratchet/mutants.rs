@@ -44,7 +44,7 @@ use std::time::Duration;
 use std::{fs, thread};
 
 use super::observations::{Observations, Run};
-use super::{Check, Finding, Reason, Step, Tools, Verdict};
+use super::{Check, Compared, Finding, Reason, Step, Tools, Verdict};
 use crate::hook;
 use crate::json::{self, Value};
 
@@ -132,13 +132,8 @@ fn sources<'a>(head: &Path, rule_paths: &'a [String], workspace: &Workspace) -> 
 /// nothing. What fails is recorded as its phase's failure, naming the workspace, and the runs
 /// gathered are kept: a null mutant that cannot be made keeps the mutation run and its missed
 /// mutants.
-pub(crate) fn observe(
-    base: &Path,
-    head: &Path,
-    rule_paths: &[String],
-    tools: &Tools<'_>,
-    observed: &mut Observations,
-) {
+pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: &mut Observations) {
+    let Compared { base, head, tools } = *compared;
     for workspace in &WORKSPACES {
         let changed = sources(head, rule_paths, workspace);
         if changed.is_empty() {
@@ -313,7 +308,7 @@ fn wait_within(child: &mut Child, seconds: u64) -> Result<Option<ExitStatus>, St
 
 /// How many polls, [`NULL_POLL_MILLISECONDS`] apart, fill `seconds`.
 fn polls_within(seconds: u64) -> u64 {
-    let polls = seconds * 1000 / NULL_POLL_MILLISECONDS;
+    let polls = (seconds * 1000).div_euclid(NULL_POLL_MILLISECONDS);
     assert!(polls >= seconds, "a poll is at most a second apart");
     polls
 }
@@ -461,21 +456,22 @@ fn mutation_step(inputs: &Inputs<'_>, starts: &mut Starts, verdict: &mut Verdict
     verdict.ran(Check::Mutants);
     for workspace in &WORKSPACES {
         if !sources(inputs.head, inputs.rule_paths, workspace).is_empty() {
-            mutation_run(inputs, evidence, workspace, starts, verdict);
+            mutation_run(inputs, workspace, starts, verdict);
         }
     }
 }
 
-/// Judges the mutation run of one workspace. Its missed mutants are recorded from `missed.txt`
-/// before anything that can fail, the exit code, the counts and the timeouts among them, so
-/// that no later failure drops them. What cannot be judged fails [`Step::Mutants`].
+/// Judges the mutation run of one workspace, from `inputs`, which hold evidence. Its missed
+/// mutants are recorded from `missed.txt` before anything that can fail, the exit code, the
+/// counts and the timeouts among them, so that no later failure drops them. What cannot be
+/// judged fails [`Step::Mutants`].
 fn mutation_run(
     inputs: &Inputs<'_>,
-    evidence: &Observations,
     workspace: &Workspace,
     starts: &mut Starts,
     verdict: &mut Verdict,
 ) {
+    let evidence = inputs.evidence.expect("the mutation runs are judged only from evidence");
     let found = evidence
         .runs_of(workspace.name, "mutants")
         .next()
@@ -511,8 +507,8 @@ fn mutation_run(
     let mut uncovered = Vec::new();
     if let Some(class) = inputs.class {
         for path in changed_sources(inputs.rule_paths, workspace) {
-            let work = &inputs.tools.work;
-            match uncovered_hunks(inputs.base, inputs.head, path, &here, work, class) {
+            let covered = Covered { path, starts: &here, class };
+            match uncovered_hunks(inputs.base, inputs.head, &covered, &inputs.tools.work) {
                 Ok(hunks) => uncovered.extend(hunks),
                 Err(reason) => verdict.fail(Step::Mutants, reason),
             }
@@ -611,10 +607,21 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
     Ok(starts)
 }
 
-/// Every hunk of `path` that needs a mutant and contains none, as an unproven item, with the
-/// first lines of the mutants by file in `starts`. Besides the test module, `class` names the
-/// lines that need none: in the head, the dispatch calls and the new declarations; in the
-/// base, the statements that a dispatch call appended lints to.
+/// One changed source whose hunks need mutants, and what covers them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Covered<'a> {
+    /// The source, relative to the root.
+    pub(crate) path: &'a str,
+    /// The first lines of the mutants, by file.
+    pub(crate) starts: &'a BTreeMap<String, Vec<u32>>,
+    /// Besides the test module, the lines that need no mutant: in the head, the dispatch calls
+    /// and the new declarations; in the base, the statements that a dispatch call appended
+    /// lints to.
+    pub(crate) class: &'a super::class::Class,
+}
+
+/// Every hunk of `covered.path` between the trees `base` and `head` that needs a mutant and
+/// contains none, as an unproven item. The diff is made in `work`.
 ///
 /// # Errors
 ///
@@ -622,11 +629,10 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
 pub(crate) fn uncovered_hunks(
     base: &Path,
     head: &Path,
-    path: &str,
-    starts: &BTreeMap<String, Vec<u32>>,
+    covered: &Covered<'_>,
     work: &Path,
-    class: &super::class::Class,
 ) -> Result<Vec<String>, String> {
+    let Covered { path, starts, class } = *covered;
     let ranges = |root: &Path| -> Result<Vec<(u32, u32)>, String> {
         match super::source::read_optional(root, path)? {
             Some(text) => super::hunks::exempt_ranges(path, &text),
@@ -741,8 +747,9 @@ fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result
         Some(1) => {
             // The root workspace's directory is empty, and no path starts with `/`.
             let relative = path.strip_prefix(&format!("{directory}/")).unwrap_or(path);
-            let is_new = old == Path::new("/dev/null");
-            Ok(with_headers(&String::from_utf8_lossy(&output.stdout), relative, is_new))
+            let change =
+                if old == Path::new("/dev/null") { Change::Added } else { Change::Modified };
+            Ok(with_headers(&String::from_utf8_lossy(&output.stdout), relative, change))
         }
         status => Err(format!(
             "`git diff --no-index` exited with {status:?}: {}",
@@ -751,14 +758,26 @@ fn unified_diff(base: &Path, head: &Path, path: &str, directory: &str) -> Result
     }
 }
 
+/// What a diff does to its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// The file exists on both sides.
+    Modified,
+    /// The file is new in the head.
+    Added,
+}
+
 /// Replaces the headers that `git diff --no-index` writes, which name the two trees, with the
-/// headers of an ordinary diff of `relative`.
+/// headers of an ordinary diff of `relative`, which `change` changes.
 #[must_use]
-pub(crate) fn with_headers(diff: &str, relative: &str, is_new: bool) -> String {
+pub(crate) fn with_headers(diff: &str, relative: &str, change: Change) -> String {
     let Some(first_hunk) = diff.find("\n@@").map(|index| index + 1) else {
         return String::new();
     };
-    let old = if is_new { "/dev/null".to_owned() } else { format!("a/{relative}") };
+    let old = match change {
+        Change::Added => "/dev/null".to_owned(),
+        Change::Modified => format!("a/{relative}"),
+    };
     let hunks = diff.get(first_hunk..).expect("the hunk starts inside the diff");
     let rewritten =
         format!("diff --git a/{relative} b/{relative}\n--- {old}\n+++ b/{relative}\n{hunks}");
@@ -866,8 +885,8 @@ mod tests {
     use std::{fs, thread};
 
     use super::{
-        LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES, judge_null,
-        listed_files, missed_findings, read_run, with_headers,
+        Change, LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES,
+        judge_null, listed_files, missed_findings, read_run, with_headers,
     };
     use crate::ratchet::observations::{Observations, Run};
     use crate::tidy::scratch::Scratch;
@@ -977,13 +996,13 @@ mod tests {
                     index 1..2 100644\n--- a/tmp/base/lints/src/a.rs\n\
                     +++ b/tmp/head/lints/src/a.rs\n@@ -1 +1 @@\n-old\n+new\n";
         assert_eq!(
-            with_headers(diff, "src/a.rs", false),
+            with_headers(diff, "src/a.rs", Change::Modified),
             "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n\
              @@ -1 +1 @@\n-old\n+new\n"
         );
-        let added = with_headers(diff, "src/a.rs", true);
+        let added = with_headers(diff, "src/a.rs", Change::Added);
         assert!(added.contains("\n--- /dev/null\n+++ b/src/a.rs\n"), "{added}");
-        assert_eq!(with_headers("Binary files differ\n", "src/a.rs", false), "");
+        assert_eq!(with_headers("Binary files differ\n", "src/a.rs", Change::Modified), "");
     }
 
     // Goal: each missed mutant becomes a finding at its place, below the workspace directory.

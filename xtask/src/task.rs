@@ -37,9 +37,9 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use acceptance::Nextest;
-use claims::Claim;
+use claims::{Claim, ClaimCommit};
 use passes::Services;
-use plan::Task;
+use plan::{Stage, Task};
 
 use crate::issue::github::{Gh, GitHub, Issue};
 use crate::issue::{self, trust};
@@ -57,7 +57,7 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let result = match arguments.first() {
         // Only here, at the process's edge: `execute` does not read `CLAUDECODE`, so the
         // tests behave alike under Claude Code and in CI.
-        Some(&"claim") => claim_session(session_variable().as_deref(), under_claude_code())
+        Some(&"claim") => claim_session(session_variable().as_deref(), harness())
             .and_then(|_| execute(&root, &remote, &github, arguments)),
         Some(&("test" | "check-pr")) => {
             let process = pulls::GhProcess::new(&root);
@@ -324,7 +324,8 @@ fn ready_issues(
         {
             continue;
         }
-        match is_workable(github, found, &trust, repository.as_deref(), &siblings) {
+        let holds = Holds { repository: repository.as_deref(), siblings: &siblings };
+        match is_workable(github, found, &trust, &holds) {
             Ok(true) => lines.push(format!("{id}\t{}\n", found.title)),
             Ok(false) => {}
             Err(error) => {
@@ -337,28 +338,35 @@ fn ready_issues(
     Ok((lines.concat(), left_out))
 }
 
+/// What a queue-failure issue may wait for: the repository's `owner/name`, if known, which
+/// qualified `Fixes` lines name, and the open queue-failure issues.
+struct Holds<'a> {
+    /// This repository's `owner/name`, if known.
+    repository: Option<&'a str>,
+    /// The open queue-failure issues that agents trust.
+    siblings: &'a [Sibling],
+}
+
 /// True if agents may work on `found` now: its label history allows it, and it is no
-/// queue-failure issue that waits (ADR-0021, point 6), given the open queue-failure issues
-/// `siblings`.
+/// queue-failure issue that waits (ADR-0021, point 6), given `holds`.
 fn is_workable(
     github: &dyn GitHub,
     found: &Issue,
     trust: &trust::Trust,
-    repository: Option<&str>,
-    siblings: &[Sibling],
+    holds: &Holds<'_>,
 ) -> Result<bool, String> {
     let (events, comments) = issue::history(github, found)?;
     if trust::unworkable(found, &events, &comments, trust).is_some() {
         return Ok(false);
     }
-    Ok(queue_failure_hold(github, found, repository, siblings)?.is_none())
+    Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
 }
 
 /// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
 /// dependencies if it has any.
 fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<String, String> {
     if let Some(number) = issue::number_of_id(id)? {
-        return claim_issue(root, remote, github, id, number);
+        return claim_issue(root, remote, github, number);
     }
     let (tasks, current, main) = snapshot(root, remote)?;
     let (task, state) = tasks
@@ -395,7 +403,8 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
         .filter_map(|dependency| tip_of(dependency))
         .map(|claim| claim.tip.as_str())
         .collect();
-    take(root, remote, id, &head, &bases(remote, main.as_deref(), &stacked)?)
+    let on = Placement { head: &head, bases: &bases(remote, main.as_deref(), &stacked)? };
+    take(root, remote, id, &on)
 }
 
 /// The commit that `HEAD` names.
@@ -419,10 +428,19 @@ fn bases<'tips>(
     Ok(all)
 }
 
-/// Claims `id` with a claim commit on `head`, and points the local branch `task/<id>` at it.
-/// Every commit of `head` must be on one of `bases` ([`bases`]), so that a claim never
-/// publishes other work.
-fn take(root: &Path, remote: &str, id: &str, head: &str, bases: &[&str]) -> Result<String, String> {
+/// Where a claim commit goes: on `head`, every commit of which must be on one of `bases`
+/// ([`bases`]), so that a claim never publishes other work.
+struct Placement<'a> {
+    /// The commit the claim commit goes on.
+    head: &'a str,
+    /// The commits that hold every commit of `head`.
+    bases: &'a [&'a str],
+}
+
+/// Claims `id` with a claim commit placed `on` its head, and points the local branch
+/// `task/<id>` at it.
+fn take(root: &Path, remote: &str, id: &str, on: &Placement<'_>) -> Result<String, String> {
+    let Placement { head, bases } = *on;
     assert!(!bases.is_empty(), "a claim stands on main at least");
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
     let mut range = vec!["rev-list", "--count", head];
@@ -447,11 +465,16 @@ fn take(root: &Path, remote: &str, id: &str, head: &str, bases: &[&str]) -> Resu
         ));
     }
     let holder = holder(root)?;
-    let commit = claims::claim(root, remote, &[], id, &holder, head)
-        .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
+    let commit = claims::claim(
+        root,
+        remote,
+        &ClaimCommit { task: id, holder: &holder, parent: head, environment: &[] },
+    )
+    .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
     // The claim commit has `head`'s tree, so moving the branch changes no file.
     let moved = git(&["update-ref", "-m", "claim", &local, &commit, if on_it { head } else { "" }]);
-    let _ = moved.map_err(|error| format!("claimed `{id}`, but cannot set `{local}`: {error}"))?;
+    let _: String =
+        moved.map_err(|error| format!("claimed `{id}`, but cannot set `{local}`: {error}"))?;
     let next = if on_it {
         String::new()
     } else {
@@ -463,15 +486,15 @@ fn take(root: &Path, remote: &str, id: &str, head: &str, bases: &[&str]) -> Resu
     Ok(format!("claimed {id}: `{}{id}` is at the claim commit {commit}{next}\n", claims::PREFIX))
 }
 
-/// Claims issue `number`, whose claim ID is `id`, if agents may work on it (ADR-0021).
+/// Claims issue `number` if agents may work on it (ADR-0021).
 fn claim_issue(
     root: &Path,
     remote: &str,
     github: &dyn GitHub,
-    id: &str,
     number: u32,
 ) -> Result<String, String> {
-    assert_eq!(issue::id_of(number), id, "the ID names the issue");
+    let id = issue::id_of(number);
+    assert_eq!(issue::number_of_id(&id), Ok(Some(number)), "the ID names the issue");
     let (_, current, main) = snapshot(root, remote)?;
     if let Some(claim) = current.iter().find(|claim| claim.task == id) {
         return Err(format!("`{id}` is claimed by {}", claim.holder));
@@ -498,8 +521,8 @@ fn claim_issue(
     if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
-    let claimed =
-        take(root, remote, id, &head_commit(root)?, &bases(remote, main.as_deref(), &[])?)?;
+    let on = Placement { head: &head_commit(root)?, bases: &bases(remote, main.as_deref(), &[])? };
+    let claimed = take(root, remote, &id, &on)?;
     let work = match queue_failure_pull(&found) {
         Some(pull) => format!(
             "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \
@@ -608,7 +631,7 @@ fn queue_failure_hold(
             "#{pull} says `Fixes #{number}`: the fix is in flight and #{pull}'s merge closes the \
              issue, so take other work"
         )
-    } else if let Some(reason) = sibling_hold(found, pull, &fix, siblings, repository) {
+    } else if let Some(reason) = sibling_hold(found, &fix, siblings, repository) {
         reason
     } else if github.is_queued(pull)? {
         format!(
@@ -666,19 +689,18 @@ fn unnamed_siblings<'s>(found: &Issue, pull: u32, siblings: &'s [Sibling]) -> Ve
     unnamed
 }
 
-/// Why `found`, a queue-failure issue of PR `pull`, whose description is `fix`'s, waits for
-/// another queue-failure issue in `siblings` that it does not name, or `None`: that issue is
-/// claimed, or `fix` closes it. Both record one merge group ([`unnamed_siblings`]), so one
-/// session at a time works them, and its push may fix both: two sessions would push to one
-/// branch.
+/// Why `found`, a queue-failure issue of a PR whose description is `fix`'s, waits for another
+/// queue-failure issue in `siblings` that it does not name, or `None`: that issue is claimed,
+/// or `fix` closes it. Both record one merge group ([`unnamed_siblings`]), so one session at a
+/// time works them, and its push may fix both: two sessions would push to one branch.
 fn sibling_hold(
     found: &Issue,
-    pull: u32,
     fix: &Issue,
     siblings: &[Sibling],
     repository: Option<&str>,
 ) -> Option<String> {
-    assert_eq!(queue_failure_pull(found), Some(pull), "a queue failure of #{pull}");
+    let pull = queue_failure_pull(found).expect("a queue-failure issue names its PR");
+    assert!(fix.is_pull_request, "#{pull}, which the issue names, is a pull request");
     let number = found.number;
     let unnamed = unnamed_siblings(found, pull, siblings);
     let worked = unnamed.iter().find_map(|other| {
@@ -752,7 +774,7 @@ fn holder_of(
                     holds a control character, such as a line break"
             .to_owned());
     }
-    let recorded = claim_session(session, false)?;
+    let recorded = claim_session(session, Harness::Elsewhere)?;
     let text = format!("agent: {name}\nsession: {recorded}");
     assert!(!text.contains("\n\n"), "the holder is one paragraph of the claim commit");
     assert!(text.ends_with(&format!("\nsession: {recorded}")), "the session is the last line");
@@ -764,15 +786,24 @@ fn session_variable() -> Option<String> {
     env::var(SESSION_ID_VARIABLE).ok()
 }
 
+/// What runs this process: Claude Code, or anything else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Harness {
+    /// Claude Code, which sets `CLAUDECODE` for its commands.
+    ClaudeCode,
+    /// Anything else: a terminal, CI, another agent.
+    Elsewhere,
+}
+
 /// The session a claim records: `session`, the value of `NAMI_SESSION_ID`, or `-` without one.
-/// Under Claude Code (`under_claude_code`), where the session-start hook exports the variable
+/// Under Claude Code (`harness`), where the session-start hook exports the variable
 /// (ADR-0019), a claim without it is refused rather than recorded as `-`.
 ///
 /// # Errors
 ///
 /// Fails if `session` is set but not a session ID: unsafe ([`crate::hook::is_safe_session_id`]),
 /// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
-fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<String, String> {
+fn claim_session(session: Option<&str>, harness: Harness) -> Result<String, String> {
     let variable = SESSION_ID_VARIABLE;
     let is_id = |id: &str| {
         hook::is_safe_session_id(id)
@@ -784,7 +815,7 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
             "cannot claim: {variable} must be 1 to {SESSION_ID_CHARACTERS_MAX} letters, digits, \
              `_` and `-`, with a letter or digit among them"
         )),
-        None if under_claude_code => Err(format!(
+        None if harness == Harness::ClaudeCode => Err(format!(
             "cannot claim: this runs under Claude Code (CLAUDECODE is set), but {variable} is \
              not, so the claim could not name its session; the session-start hook (`cargo \
              xtask hook session-start`) exports it into each new session, so start a new \
@@ -796,9 +827,10 @@ fn claim_session(session: Option<&str>, under_claude_code: bool) -> Result<Strin
     }
 }
 
-/// True if this process runs under Claude Code, which sets `CLAUDECODE` for its commands.
-fn under_claude_code() -> bool {
-    env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty())
+/// Claude Code if it runs this process: it sets `CLAUDECODE` for its commands.
+fn harness() -> Harness {
+    let is_set = env::var_os("CLAUDECODE").is_some_and(|value| !value.is_empty());
+    if is_set { Harness::ClaudeCode } else { Harness::Elsewhere }
 }
 
 /// Advisory, on a branch `task/<id>`: one `warning:` line per file the change from `base` to
@@ -849,34 +881,34 @@ fn tasks_at(root: &Path, base: &str) -> Result<Vec<Task>, String> {
     )
     .map_err(|error| error.to_string())?;
     let mut tasks = Vec::new();
-    for (file, active) in
+    for (file, stage) in
         files.lines().filter_map(|file| plan_stage(file).map(|stage| (file, stage)))
     {
         let text = claims::git(root, &["show", &format!("{base}:{file}")], &[], None)
             .map_err(|error| error.to_string())?;
-        tasks.extend(plan::parse_tasks(Path::new(file), &text, active).0);
+        tasks.extend(plan::parse_tasks(Path::new(file), &text, stage).0);
     }
     Ok(tasks)
 }
 
-/// Whether the plan file `file` is active: `None` if it is not a plan's `tasks.json`.
+/// The stage of the plan file `file`: `None` if it is not a plan's `tasks.json`.
 ///
 /// For `docs/exec-plans/active/<plan>/tasks.json` it is `Some(true)`; for
 /// `docs/exec-plans/completed/<plan>/tasks.json`, `Some(false)`. These are the files that
 /// [`plan::load`] reads, so a stray `tasks.json` elsewhere at the base can never make a flip
 /// look as if it already passed.
 #[must_use]
-pub fn plan_stage(file: &str) -> Option<bool> {
+pub fn plan_stage(file: &str) -> Option<Stage> {
     let relative = file.strip_prefix(plan::PLANS_DIRECTORY)?.strip_prefix('/')?;
-    let (stage, rest) = relative.split_once('/')?;
+    let (directory, rest) = relative.split_once('/')?;
     let name = rest.strip_suffix("/tasks.json")?;
-    let active = match stage {
-        "active" => true,
-        "completed" => false,
+    let stage = match directory {
+        "active" => Stage::Active,
+        "completed" => Stage::Completed,
         _ => return None,
     };
     let is_plan = !name.is_empty() && !name.contains('/');
-    is_plan.then_some(active)
+    is_plan.then_some(stage)
 }
 
 /// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
@@ -905,34 +937,38 @@ mod tests {
     use std::path::PathBuf;
     use std::slice;
 
-    use super::{State, claim_session, claims, holder_of, outside_owner_paths, plan_stage, states};
-    use crate::task::claims::Claim;
+    use super::{
+        Harness, Stage, State, claim_session, claims, holder_of, outside_owner_paths, plan_stage,
+        states,
+    };
+    use crate::task::claims::{Claim, ClaimCommit};
     use crate::task::plan::Task;
     use crate::tidy::scratch::Scratch;
 
-    fn task(id: &str, depends_on: &[&str], passes: bool) -> Task {
+    /// Task `id`, which does not pass yet.
+    fn task(id: &str, depends_on: &[&str]) -> Task {
         Task {
             id: id.to_owned(),
             title: id.to_uppercase(),
             depends_on: depends_on.iter().map(|&d| d.to_owned()).collect(),
             owner_paths: vec![format!("crates/{id}")],
             acceptance: vec![format!("{id}::works")],
-            passes,
+            passes: false,
             file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
             active: true,
         }
+    }
+
+    /// Task `id`, which passes.
+    fn passing(id: &str, depends_on: &[&str]) -> Task {
+        Task { passes: true, ..task(id, depends_on) }
     }
 
     // Goal: done, claimed, ready and blocked are told apart; a claim outranks readiness and
     // only passing dependencies unblock a task.
     #[test]
     fn states_follow_dependencies_and_claims() {
-        let tasks = [
-            task("a", &[], true),
-            task("b", &["a"], false),
-            task("c", &["a", "b"], false),
-            task("d", &[], false),
-        ];
+        let tasks = [passing("a", &[]), task("b", &["a"]), task("c", &["a", "b"]), task("d", &[])];
         let claim = Claim {
             task: "d".to_owned(),
             holder: "agent: x".to_owned(),
@@ -956,7 +992,7 @@ mod tests {
     // unknown task is reported.
     #[test]
     fn owner_path_warnings() {
-        let tasks = [task("a", &[], false)];
+        let tasks = [task("a", &[])];
         let changed = [
             "crates/a/src/lib.rs",
             "crates/b/src/lib.rs",
@@ -997,16 +1033,21 @@ mod tests {
                 .trim()
                 .to_owned()
         };
-        let _ = git(".", &["init", "--quiet", "--bare", "remote.git"]);
-        let _ = git(".", &["clone", "--quiet", "remote.git", "clone"]);
-        let _ = git("clone", &["commit", "--quiet", "--allow-empty", "-m", "main"]);
-        let _ = git("clone", &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+        let _: String = git(".", &["init", "--quiet", "--bare", "remote.git"]);
+        let _: String = git(".", &["clone", "--quiet", "remote.git", "clone"]);
+        let _: String = git("clone", &["commit", "--quiet", "--allow-empty", "-m", "main"]);
+        let _: String = git("clone", &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
         let head = git("clone", &["rev-parse", "HEAD"]);
         let clone = scratch.root().join("clone");
 
         let session = "11138fd0-0bc9-4b59-9456-029e50f6aa55";
         let holder = holder_of(Some("bot"), Some("user"), Some(session)).expect("a session ID");
-        let _ = claims::claim(&clone, "origin", &identity, "t", &holder, &head).expect("t is free");
+        let _: String = claims::claim(
+            &clone,
+            "origin",
+            &ClaimCommit { task: "t", holder: &holder, parent: &head, environment: &identity },
+        )
+        .expect("t is free");
         let listed = claims::list(&clone, "origin").expect("the claims can be read");
         let recorded: Vec<&str> = listed.claims.iter().map(|claim| claim.holder.as_str()).collect();
         assert_eq!(recorded, [format!("agent: bot\nsession: {session}")], "the claim records it");
@@ -1028,23 +1069,27 @@ mod tests {
     #[test]
     fn claiming_under_claude_code_needs_a_session_id() {
         for missing in [None, Some("")] {
-            let refused = claim_session(missing, true).expect_err("no session under Claude Code");
+            let refused = claim_session(missing, Harness::ClaudeCode)
+                .expect_err("no session under Claude Code");
             assert!(refused.starts_with("cannot claim: this runs under Claude Code"), "{refused}");
             assert!(refused.contains("NAMI_SESSION_ID is not"), "{refused}");
             assert!(refused.contains("start a new session"), "says how: {refused}");
             assert!(refused.contains("never make an ID up"), "{refused}");
         }
-        assert!(claim_session(Some("-"), true).is_err(), "`-` names no session");
-        assert_eq!(claim_session(Some("s1"), true), Ok("s1".to_owned()), "with one it claims");
-        assert_eq!(claim_session(None, false), Ok("-".to_owned()), "outside Claude Code");
+        let in_claude_code = |session| claim_session(session, Harness::ClaudeCode);
+        assert!(in_claude_code(Some("-")).is_err(), "`-` names no session");
+        assert_eq!(in_claude_code(Some("s1")), Ok("s1".to_owned()), "with one it claims");
+        let elsewhere = claim_session(None, Harness::Elsewhere);
+        assert_eq!(elsewhere, Ok("-".to_owned()), "outside Claude Code");
     }
 
     // Goal: only the plan files that `plan::load` reads count at the base, each with its stage;
     // a stray tasks.json elsewhere under docs/exec-plans counts as no plan.
     #[test]
     fn only_plan_files_have_a_stage() {
-        assert_eq!(plan_stage("docs/exec-plans/active/p/tasks.json"), Some(true));
-        assert_eq!(plan_stage("docs/exec-plans/completed/p/tasks.json"), Some(false));
+        assert_eq!(plan_stage("docs/exec-plans/active/p/tasks.json"), Some(Stage::Active));
+        assert_eq!(plan_stage("docs/exec-plans/completed/p/tasks.json"), Some(Stage::Completed));
+
         for stray in [
             "docs/exec-plans/tasks.json",
             "docs/exec-plans/stray/tasks.json",

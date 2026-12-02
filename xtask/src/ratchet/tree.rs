@@ -64,32 +64,35 @@ pub enum Entry {
 /// Returns an error if a directory or file cannot be read.
 pub fn entries(root: &Path) -> io::Result<BTreeMap<String, Entry>> {
     assert!(root.is_dir(), "a tree is a directory: {}", root.display());
-    let mut pending = vec![PathBuf::new()];
-    let mut found = BTreeMap::new();
+    let mut walk = Walk { found: BTreeMap::new(), pending: vec![PathBuf::new()] };
     for _ in 0..DIRECTORIES_MAX {
-        let Some(directory) = pending.pop() else {
-            return Ok(found);
+        let Some(directory) = walk.pending.pop() else {
+            return Ok(walk.found);
         };
         for entry in fs::read_dir(root.join(&directory))? {
-            visit(root, &directory, &entry?, &mut found, &mut pending)?;
+            visit(root, &directory, &entry?, &mut walk)?;
         }
     }
     panic!("more than {DIRECTORIES_MAX} directories below {}", root.display());
 }
 
-/// Records one directory entry below `root`, in `directory`, into `found`, or queues it in
-/// `pending` if it is a directory to walk.
+/// What a walk of a tree found so far, and the directories it has still to walk.
+struct Walk {
+    /// Every entry found so far, by key.
+    found: BTreeMap<String, Entry>,
+    /// The directories to walk, relative to the root.
+    pending: Vec<PathBuf>,
+}
+
+/// Records one directory entry below `root`, in `directory`, into `walk.found`, or queues it
+/// in `walk.pending` if it is a directory to walk.
 ///
 /// # Errors
 ///
 /// Returns an error if the entry cannot be read.
-fn visit(
-    root: &Path,
-    directory: &Path,
-    entry: &fs::DirEntry,
-    found: &mut BTreeMap<String, Entry>,
-    pending: &mut Vec<PathBuf>,
-) -> io::Result<()> {
+fn visit(root: &Path, directory: &Path, entry: &fs::DirEntry, walk: &mut Walk) -> io::Result<()> {
+    let Walk { found, pending } = walk;
+
     let relative = directory.join(entry.file_name());
     let kind = entry.file_type()?;
     // A worktree's `.git` is a file, and is skipped like the directory.

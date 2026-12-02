@@ -259,6 +259,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{DIFFS, Diff};
+    use crate::ratchet::mutants::{Covered, uncovered_hunks};
     use crate::tidy::scratch::Scratch;
 
     /// The first line of every new function's body in `text`, where cargo-mutants puts the
@@ -312,9 +313,8 @@ mod tests {
             .collect();
         let work = scratch.root().join("work");
         for (path, _, _) in sources {
-            let uncovered =
-                super::super::mutants::uncovered_hunks(&base, &head, path, &starts, &work, &class)
-                    .unwrap();
+            let covered = Covered { path, starts: &starts, class: &class };
+            let uncovered = uncovered_hunks(&base, &head, &covered, &work).unwrap();
             assert_eq!(uncovered, Vec::<String>::new(), "{}: {path}", diff.name);
         }
     }

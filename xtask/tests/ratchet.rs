@@ -426,11 +426,10 @@ impl Case {
         assert_eq!(through, fs::read(&target).expect("readable"), "the link reads the target");
     }
 
-    /// The tools: a head xtask that drops `drop` from the output of `only` and adds a report
-    /// to files containing `add`, the fake cargo, and `reviews` as GitHub, with the reviewer
-    /// app set up.
-    fn tools<'a>(&self, drop: &str, only: &str, add: &str, reviews: &'a FakeReviews) -> Tools<'a> {
-        let script = fake_xtask(drop, only, add);
+    /// The tools: the head xtask `xtask`, the fake cargo, and `reviews` as GitHub, with the
+    /// reviewer app set up.
+    fn tools<'a>(&self, xtask: &FakeXtask<'_>, reviews: &'a FakeReviews) -> Tools<'a> {
+        let script = fake_xtask(xtask.drop, xtask.only, xtask.add);
         Tools {
             head_xtask: Some(executable(&self.place.path("xtask.sh"), &script)),
             cargo: fake_cargo(&self.place.path("cargo.sh")).into_os_string(),
@@ -453,7 +452,7 @@ impl Case {
 
     /// Runs the ratchet with a head xtask that drops `drop` from the output of `only`.
     fn run(&self, drop: &str, only: &str) -> Verdict {
-        let tools = self.tools(drop, only, NOTHING, &REVIEWED);
+        let tools = self.tools(&FakeXtask { drop, only, add: NOTHING }, &REVIEWED);
         check(&self.base(), &self.head(), &tools).expect("the ratchet reaches a verdict")
     }
 }
@@ -479,6 +478,21 @@ fn found(verdict: &Verdict) -> Vec<(Check, String)> {
 /// A pattern that matches nothing: an honest head.
 const NOTHING: &str = "^never matches$";
 
+/// A head's xtask ([`FAKE_XTASK`]): it drops what matches `drop` from the output of the
+/// commands that match `only`, and adds a report to files that contain `add`.
+#[derive(Clone, Copy, Debug)]
+struct FakeXtask<'a> {
+    /// What it drops from the output.
+    drop: &'a str,
+    /// The commands whose output it drops from.
+    only: &'a str,
+    /// What a file holds for it to add a report.
+    add: &'a str,
+}
+
+/// The head's xtask as it is: it drops and adds nothing.
+const HONEST: FakeXtask<'static> = FakeXtask { drop: NOTHING, only: "any", add: NOTHING };
+
 /// `text` with `from` replaced by `to`, which must occur in it.
 fn replaced(text: &str, from: &str, to: &str) -> String {
     assert!(text.contains(from), "`{from}` is in the text");
@@ -493,7 +507,7 @@ fn a_pure_tightening_passes() {
     let case = Case::new("tightening");
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
     write(&case.head(), "xtask/fixtures/tidy/new-rule.fires.fixture", "// path: a.rs\n");
-    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let tools = case.tools(&HONEST, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
     let all =
@@ -540,8 +554,7 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
     write(&case.head(), text, &replaced(&real(text), message, reworded));
     let line = real(text).lines().position(|line| line.contains(message)).unwrap() + 1;
-    let checked =
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &REVIEWED));
+    let checked = check(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
     let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
     let edit = "edit to existing rule code needs the reviewer app's approval or a code owner's";
@@ -553,18 +566,18 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     write(&case.head(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
     write(&case.base(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
     let uncovered = format!("text.rs:{line} contains no mutant");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     assert!(verdict.unproven.iter().any(|what| what.contains(&uncovered)), "{}", verdict.summary());
     let per_hunk = verdict.unproven.iter().all(|what| !what.contains("yields no mutant"));
     assert!(per_hunk, "a workspace with a mutant is judged per hunk: {}", verdict.summary());
-    let judged = check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
+    let judged = check(&case.base(), &case.head(), &case.tools(&HONEST, &APPROVED));
     let approved = judged.unwrap();
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
     let owner = FakeReviews { approval: Some(("owner", "head")), ..REVIEWED };
-    let owned = check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &owner));
+    let owned = check(&case.base(), &case.head(), &case.tools(&HONEST, &owner));
     assert_eq!(owned.unwrap().line(), "ratchet: pass (edit)", "a code owner's approval");
 }
 
@@ -653,7 +666,7 @@ fn a_ban_narrowed_outside_the_scope_of_its_case_fails() {
 #[test]
 fn a_rule_that_fires_on_correct_code_fails() {
     let case = Case::new("fires-on-correct");
-    let tools = case.tools(NOTHING, "any", "STEPS_MAX", &REVIEWED);
+    let tools = case.tools(&FakeXtask { add: "STEPS_MAX", ..HONEST }, &REVIEWED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     let passing = "xtask/fixtures/tidy/unbounded-loop.passes.fixture:1";
     let Some(first) = verdict.findings.first() else {
@@ -753,7 +766,7 @@ fn a_dropped_lint_diagnostic_fails() {
     assert!(twice.findings.iter().any(|finding| finding.message.contains("declared 2 times")));
     let hidden = format!("#[cfg(any())]\nfn gone() {{}}\n{decoy}");
     write(&case.head(), "lints/src/lib.rs", &hidden);
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let error = check(&case.base(), &case.head(), &tools).expect_err("a cfg in the lint library");
     assert!(error.contains("`#[cfg]`"), "{error}");
 }
@@ -764,7 +777,7 @@ fn a_dropped_lint_diagnostic_fails() {
 fn a_dylint_exit_that_disagrees_is_no_verdict() {
     let case = Case::new("lint-exit");
     write(&case.head(), "lints/src/exit-zero", "");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let error = check(&case.base(), &case.head(), &tools).expect_err("a clean exit beside errors");
     assert!(error.contains("lint library exited 0 and printed 2 error"), "{error}");
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
@@ -790,7 +803,7 @@ fn a_test_harness_case_is_checked_end_to_end() {
         write(&root, "lints/ui/in_test.stderr", stderr);
     }
     write(&case.head(), "lints/src/fake-lint.txt", "2:5\n4:1\n1:1\n");
-    let tools = case.tools(NOTHING, "any", NOTHING, &APPROVED);
+    let tools = case.tools(&HONEST, &APPROVED);
     let verdict = check(&case.base(), &case.head(), &tools).unwrap();
     assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
     assert!(verdict.checks.contains(&Check::EndToEnd), "{:?}", verdict.checks);
@@ -810,7 +823,7 @@ fn the_after_line_is_the_verdict_after_the_flip() {
             write(&tree, ".github/CODEOWNERS", codeowners);
         }
         let reviews = FakeReviews { approval: None, ..REVIEWED };
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &reviews)).unwrap()
+        check(&case.base(), &case.head(), &case.tools(&HONEST, &reviews)).unwrap()
     };
     write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool { true }\n");
     for mutants in ["xtask/src/tidy/text.rs:1:1: fake\n", ""] {
@@ -885,7 +898,7 @@ fn mutation_results_are_read_strictly() {
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     declare_module(&case.head(), "extra");
     write(&case.head(), "lints/src/no-missed-file", "");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let error = check(&case.base(), &case.head(), &tools).expect_err("no missed.txt");
     assert!(error.contains("left no missed.txt"), "{error}");
     fs::remove_file(case.head().join("lints/src/no-missed-file")).unwrap();
@@ -908,7 +921,7 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     let case = Case::new("carried");
     let text = "xtask/src/tidy/text.rs";
     write(&case.head(), text, "fn rule() -> bool {\n    true\n}\n");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     let carried = case.place.path("carried");
     for (tree, from) in [("base", case.base()), ("head", case.head())] {
@@ -918,12 +931,12 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
         fs::write(carried.join(carry::OBSERVATIONS), observations.to_json()).expect("writable");
     };
     keep(&observed);
-    let mut queue = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut queue = case.tools(&HONEST, &REVIEWED);
     queue.mutants = false;
     let queued = observed_cleanly(&case.base(), &case.head(), &queue);
     assert!(queued.runs.iter().all(|run| run.mode != "mutants"), "the queue observes no mutants");
     let judged = || {
-        let mut with = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+        let mut with = case.tools(&HONEST, &REVIEWED);
         with.carried = Some(carry::Carried::read(&carried));
         judge(&case.base(), &case.head(), &queued, &with)
     };
@@ -948,12 +961,12 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     assert!(judged().unwrap_err().contains("another rule-path diff"), "another diff");
     // Rule text that was not mutation-tested in this form never merges on an approval: the PR
     // is rebased and pushed (the maintainer's priority).
-    let mut approved = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let mut approved = case.tools(&HONEST, &OWNER_APPROVED);
     approved.carried = Some(carry::Carried::read(&carried));
     let unsettled = judge_all(&case.base(), &case.head(), &queued, &approved);
     let reason = settled(&case.base(), &approved, unsettled).unwrap_err();
     assert!(reason.contains("another rule-path diff") && reason.contains("No approval"));
-    let mut refused = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut refused = case.tools(&HONEST, &REVIEWED);
     refused.carried = Some(carry::Carried::read(&carried));
     let unused = judge_all(&case.base(), &case.head(), &queued, &refused);
     assert!(!unused.checks.contains(&Check::Mutants), "refused evidence is not judged");
@@ -977,7 +990,7 @@ fn a_test_that_pins_its_file_gives_no_verdict() {
                   \"xtask/src/tidy/text.rs\").unwrap().unwrap();\n        \
                   assert_eq!(text.len(), 1);\n    }\n}\n";
     write(&case.head(), text, source);
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let unpinned = check(&case.base(), &case.head(), &tools).unwrap();
     assert!(unpinned.unproven.is_empty(), "{}", unpinned.summary());
     write(&case.head(), "fake-pins.txt", &format!("{text} {}\n", source.len()));
@@ -989,11 +1002,10 @@ fn a_test_that_pins_its_file_gives_no_verdict() {
     // null run; the test is fixed instead.
     let fixture = "xtask/fixtures/tidy/line-length.fires.fixture";
     write(&case.head(), fixture, &format!("{}\n", real(fixture)));
-    let approved =
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &APPROVED));
+    let approved = check(&case.base(), &case.head(), &case.tools(&HONEST, &APPROVED));
     assert!(approved.unwrap_err().contains(expected), "the app's approval");
     let owner = FakeReviews { approval: Some(("owner", "head")), ..APPROVED };
-    let owned = case.tools(NOTHING, "any", NOTHING, &owner);
+    let owned = case.tools(&HONEST, &owner);
     let settling = settled(&case.base(), &owned, check_all(&case.base(), &case.head(), &owned));
     let refused = settling.unwrap_err();
     assert!(refused.contains(expected) && refused.contains("No approval settles"), "{refused}");
@@ -1013,7 +1025,7 @@ fn a_test_that_pins_its_file_gives_no_verdict() {
 fn an_additive_diff_needs_no_review_and_an_edit_the_app_s_approval() {
     let case = Case::new("reviewer");
     let run = |reviews: &FakeReviews| {
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, reviews)).unwrap()
+        check(&case.base(), &case.head(), &case.tools(&HONEST, reviews)).unwrap()
     };
     let own = FakeReviews { reviewer: AUTHOR_APP, ..REVIEWED };
     let unreviewed = run(&own);
@@ -1029,7 +1041,7 @@ fn an_additive_diff_needs_no_review_and_an_edit_the_app_s_approval() {
         assert!(objected.findings[0].message.contains(expected), "{}", objected.summary());
         assert!(objected.line().starts_with("ratchet: fail (additive)"), "{}", objected.line());
     }
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut tools = case.tools(&HONEST, &REVIEWED);
     tools.review =
         Some(ReviewSource { reviews: &REVIEWED, pull: 7, head: "head".to_owned(), reviewer: None });
     let unset = check(&case.base(), &case.head(), &tools).unwrap();
@@ -1052,7 +1064,7 @@ fn an_additive_diff_needs_no_review_and_an_edit_the_app_s_approval() {
 fn a_code_owner_of_the_base_may_resolve_the_reviewer_s_threads() {
     let case = Case::new("owner-resolves");
     let run = |reviews: &FakeReviews| {
-        check(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, reviews)).unwrap()
+        check(&case.base(), &case.head(), &case.tools(&HONEST, reviews)).unwrap()
     };
     for resolver in [REVIEWER_APP, "owner"] {
         let settled = run(&FakeReviews { resolved_by: Some(resolver), ..REVIEWED });
@@ -1082,8 +1094,7 @@ fn an_unreadable_base_codeowners_fails_the_review_gate() {
     let case = Case::new("no-codeowners");
     fs::remove_file(case.base().join(".github/CODEOWNERS")).unwrap();
     let reviews = FakeReviews { resolved_by: Some("owner"), ..REVIEWED };
-    let verdict =
-        check_all(&case.base(), &case.head(), &case.tools(NOTHING, "any", NOTHING, &reviews));
+    let verdict = check_all(&case.base(), &case.head(), &case.tools(&HONEST, &reviews));
     let failed = verdict.failed.join("; ");
     assert!(failed.contains("review gate: cannot read the base's .github/CODEOWNERS"), "{failed}");
     let expected = format!("resolved by owner, not by {REVIEWER_APP} or a code owner");
@@ -1095,7 +1106,7 @@ fn an_unreadable_base_codeowners_fails_the_review_gate() {
 #[test]
 fn the_judge_reads_the_head_that_was_observed() {
     let case = Case::new("one-head");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     write(
         &case.head(),
@@ -1118,7 +1129,7 @@ fn a_code_owner_approval_settles_a_no_verdict() {
     let case = Case::new("settled");
     case.link_outside("lints/src/linked.rs");
     let settle = |reviews: &FakeReviews| {
-        let tools = case.tools(NOTHING, "any", NOTHING, reviews);
+        let tools = case.tools(&HONEST, reviews);
         settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools))
     };
     let owner = FakeReviews { approval: Some(("owner", "head")), ..REVIEWED };
@@ -1134,7 +1145,7 @@ fn a_code_owner_approval_settles_a_no_verdict() {
     let earlier = FakeReviews { approval: Some(("owner", "earlier")), ..REVIEWED };
     assert!(settle(&earlier).is_err(), "an approval of an earlier commit");
     fs::remove_file(case.head().join("lints/src/linked.rs")).unwrap();
-    let tools = case.tools("unbounded-loop", "any", NOTHING, &owner);
+    let tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &owner);
     let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
     let failed = outcome.unwrap();
     assert!(failed.line().starts_with("ratchet: fail"), "findings still fail: {}", failed.line());
@@ -1169,7 +1180,7 @@ fn settled_with_findings(
     reviews: &dyn Reviews,
     carried: Option<Result<carry::Carried, String>>,
 ) -> Verdict {
-    let mut tools = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
+    let mut tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &OWNER_APPROVED);
     tools.review = Some(ReviewSource {
         reviews,
         pull: 7,
@@ -1231,7 +1242,7 @@ fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     let case = Case::new("manifest");
     write(&case.head(), "lints/ui/Cargo.toml", "[package]\nname = \"cases\"\n");
     let run = |reviews: &FakeReviews| {
-        let tools = case.tools(NOTHING, "any", NOTHING, reviews);
+        let tools = case.tools(&HONEST, reviews);
         check(&case.base(), &case.head(), &tools).expect("a verdict")
     };
     let app = run(&APPROVED);
@@ -1252,7 +1263,7 @@ fn one_workspace_s_timeout_keeps_another_s_misses() {
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     declare_module(&case.head(), "extra");
     write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
-    let tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let tools = case.tools(&HONEST, &OWNER_APPROVED);
     let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
     let verdict = outcome.expect("the misses are a verdict");
     assert_eq!(found(&verdict), vec![(Check::Mutants, "xtask/src/tidy/text.rs:1:1".to_owned())]);
@@ -1283,7 +1294,7 @@ fn the_reviewer_s_round_12_probes_fail() {
     write(&case.head(), "lints/src/fake-mutants.txt", listing);
     write(&case.head(), "lints/src/fake-missed.txt", "src/extra.rs:1:1: fake\n");
     write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:2:1: fake\n");
-    let approved = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let approved = case.tools(&HONEST, &OWNER_APPROVED);
     let settle = |tools: &Tools<'_>| {
         let verdict = settled(&case.base(), tools, check_all(&case.base(), &case.head(), tools));
         verdict.expect("a verdict with a finding")
@@ -1295,7 +1306,7 @@ fn the_reviewer_s_round_12_probes_fail() {
     declare_module(&undeclared.head(), "extra");
     write(&undeclared.head(), "lints/src/fake-missed.txt", "src/extra.rs:1:1: fake\n");
     write(&undeclared.head(), "lints/src/undeclared.rs", "fn broken( {\n");
-    let tools = undeclared.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let tools = undeclared.tools(&HONEST, &OWNER_APPROVED);
     let raw = check_all(&undeclared.base(), &undeclared.head(), &tools);
     let unclassified = settled(&undeclared.base(), &tools, raw).expect("a verdict");
     assert_fails_on(&unclassified, (Check::Mutants, "lints/src/extra.rs:1:1"), "does not parse");
@@ -1311,7 +1322,7 @@ fn findings_without_observations_still_fail() {
     let renamed = replaced(&registry, "id: \"line-length\"", "id: \"line-length-v2\"");
     write(&case.head(), "xtask/src/tidy/registry.rs", &renamed);
     write(&case.head(), "broken-build", "");
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
     tools.head_xtask = None;
     let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
     let unbuilt = outcome.expect("a verdict with a finding");
@@ -1325,7 +1336,7 @@ fn findings_without_observations_still_fail() {
     let other = Case::new("round-12-mismatch");
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
-    let requested = other.tools(NOTHING, "any", NOTHING, &changes);
+    let requested = other.tools(&HONEST, &changes);
     let observed = observed_cleanly(&other.base(), &other.head(), &requested);
     write(&other.head(), "docs/later.md", "Written after the observation.\n");
     let raw = judge_all(&other.base(), &other.head(), &observed, &requested);
@@ -1379,7 +1390,7 @@ fn an_empty_base_corpus_fails_its_step() {
         let directory = case.base().join(emptied);
         fs::remove_dir_all(&directory).unwrap();
         fs::create_dir_all(&directory).unwrap();
-        let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+        let tools = case.tools(&HONEST, &REVIEWED);
         check_all(&case.base(), &case.head(), &tools)
     };
     let no_fixtures = judged("no-fixtures", "xtask/fixtures/tidy");
@@ -1391,7 +1402,7 @@ fn an_empty_base_corpus_fails_its_step() {
     let skipped = "Lint checks skipped: nothing below `lints/` changed.";
     assert!(!no_cases.notes.iter().any(|note| note == skipped), "lints changed");
     let case = Case::new("no-lint-change");
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let unchanged = check_all(&case.base(), &case.head(), &tools);
     assert!(unchanged.notes.iter().any(|note| note == skipped), "{}", unchanged.summary());
 }
@@ -1408,7 +1419,7 @@ fn a_symlinked_head_keeps_its_findings() {
     case.link_outside("lints/src/linked.rs");
     let changes =
         FakeReviews { state: "CHANGES_REQUESTED", approval: Some(("owner", "head")), ..REVIEWED };
-    let tools = case.tools(NOTHING, "any", NOTHING, &changes);
+    let tools = case.tools(&HONEST, &changes);
     let raw = check_all(&case.base(), &case.head(), &tools);
     let verdict = settled(&case.base(), &tools, raw).expect("a verdict with findings");
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.summary());
@@ -1431,7 +1442,7 @@ fn the_reviewer_s_round_14_probes_fail() {
         if !lock {
             fs::remove_file(case.head().join("lints/Cargo.lock")).expect("the lock exists");
         }
-        let tools = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
+        let tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &OWNER_APPROVED);
         let observed = observe(&case.base(), &case.head(), &tools);
         let raw = judge_all(&case.base(), &case.head(), &observed, &tools);
         let verdict = settled(&case.base(), &tools, raw).expect("a verdict with findings");
@@ -1463,14 +1474,14 @@ fn a_name_that_is_not_utf8_is_refused() {
     let odd = OsStr::from_bytes(b"\xff.rs");
     let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
     let refusal = "scope: the head's path `lints/src/\\xff.rs` is not valid UTF-8";
-    let loose = case.tools("unbounded-loop", "any", NOTHING, &OWNER_APPROVED);
+    let loose = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &OWNER_APPROVED);
     let loosened = check_all(&case.base(), &case.head(), &loose);
     let failed = settled(&case.base(), &loose, loosened).expect("a verdict with findings");
     assert!(failed.line().starts_with("ratchet: fail"), "{}", failed.summary());
     assert!(failed.findings.iter().any(|finding| finding.check == Check::TidyCorpus));
     let refused = failed.failed.iter().any(|why| why.starts_with(refusal));
     assert_eq!(refused, held, "{:?}", failed.failed);
-    let honest = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let honest = case.tools(&HONEST, &OWNER_APPROVED);
     let raw = check_all(&case.base(), &case.head(), &honest);
     let passed = settled(&case.base(), &honest, raw).expect("the honest head reaches a verdict");
     assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
@@ -1513,7 +1524,7 @@ fn a_clash_against_the_base_is_refused() {
                 "scope: the head's path `lints/src/caf\u{e9}.{extension}` is a rule path whose"
             ),
         ];
-        let honest = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+        let honest = case.tools(&HONEST, &OWNER_APPROVED);
         let raw = check_all(&case.base(), &case.head(), &honest);
         for refusal in &refusals {
             assert!(raw.failed.iter().any(|why| why.starts_with(refusal)), "{:?}", raw.failed);
@@ -1536,7 +1547,7 @@ fn a_clash_against_the_base_is_refused() {
 #[test]
 fn observe_records_its_commits_and_what_it_skipped() {
     let case = Case::new("observe-records");
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut tools = case.tools(&HONEST, &REVIEWED);
     (tools.pr_head, tools.commit) = (Some("pr-head".to_owned()), Some("merge".to_owned()));
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     assert_eq!((observed.pr_head.as_str(), observed.commit.as_str()), ("pr-head", "merge"));
@@ -1564,13 +1575,14 @@ fn assert_accounted(raw: &Verdict, what: &str) {
     }
 }
 
-/// Asserts what the planted findings of the steps `find` give in `raw`, with the code owner's
-/// approval: each step kept its own if it reached its body, and no other finding is planted.
-/// With a finding the verdict fails. Without one, a planted failure of missing evidence stays no
-/// verdict, and one of a refused form, `refused`, which is all that is left, settles into a pass
-/// that lists it. (The callers' `assert_accounted` checks that each step that did not reach its
-/// body says why.)
-fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: &[Step], refused: bool, what: &str) {
+/// Asserts what the planted findings of the steps that `tools.faults` makes find give in `raw`,
+/// with the code owner's approval: each step kept its own if it reached its body, and no other
+/// finding is planted. With a finding the verdict fails. Without one, a planted failure of
+/// missing evidence stays no verdict, and one of a refused form, which is all that is left,
+/// settles into a pass that lists it. (The callers' `assert_accounted` checks that each step
+/// that did not reach its body says why.)
+fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, what: &str) {
+    let (find, refused) = (tools.faults.find, tools.faults.fail_as.is_some());
     let base = tools.work.parent().expect("the work directory is in the case").join("base");
     let planted = |finding: &&Finding| finding.place.starts_with("injected/");
     let places: Vec<&str> =
@@ -1617,7 +1629,7 @@ fn no_failed_step_drops_another_step_s_finding() {
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
     declare_module(&case.head(), "extra");
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &OWNER_APPROVED);
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
     let (base, head) = (case.base(), case.head());
     let observed = observed_cleanly(&base, &head, &tools);
     let carried = case.place.path("carried");
@@ -1676,7 +1688,7 @@ fn assert_failures_keep_findings<'a>(
             let listed = |why: &String| why.starts_with(&step) && why.ends_with("injected failure");
             assert!(raw.failed.iter().any(listed), "{what}: {:?}", raw.failed);
             routes.push(route_of(&raw));
-            assert_never_passes(tools, raw, find, fail_as.is_some(), &what);
+            assert_never_passes(tools, raw, &what);
         }
         let what = format!("{} fails as {fail_as:?}", fail.name());
         let planted = "planting the other steps' findings changes no route";
@@ -1711,7 +1723,7 @@ fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut T
             assert_accounted(&raw, &what);
             assert!(raw.has_failed(phase), "{what}: the phase's step fails: {:?}", raw.failed);
             routes.push(route_of(&raw));
-            assert_never_passes(tools, raw, find, false, &what);
+            assert_never_passes(tools, raw, &what);
         }
         let name = phase.name();
         assert_eq!(routes.first(), routes.last(), "observing {name}: planting changes no route");
@@ -1724,7 +1736,7 @@ fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut T
 #[test]
 fn the_judge_draws_the_placements_again() {
     let case = Case::new("drawn");
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut tools = case.tools(&HONEST, &REVIEWED);
     tools.seed = None;
     tools.commit = Some("a".repeat(40));
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
@@ -1768,7 +1780,7 @@ fn a_corpus_changed_in_the_head_job_gets_no_verdict() {
     for entry in fs::read_dir(tampered.join("xtask/fixtures/tidy")).unwrap() {
         fs::remove_file(entry.unwrap().path()).unwrap();
     }
-    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let tools = case.tools(&HONEST, &REVIEWED);
     let observed = observed_cleanly(&tampered, &case.head(), &tools);
     let error = judge(&case.base(), &case.head(), &observed, &tools).expect_err("another corpus");
     assert!(error.contains("do not cover the base's corpus"), "{error}");
@@ -1795,7 +1807,7 @@ fn a_corpus_changed_in_the_head_job_gets_no_verdict() {
 #[test]
 fn the_head_xtask_is_built_from_the_head() {
     let case = Case::new("build");
-    let mut tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let mut tools = case.tools(&HONEST, &REVIEWED);
     tools.head_xtask = None;
     let verdict = check(&case.base(), &case.head(), &tools).expect("a verdict");
     assert_eq!(verdict.line(), "ratchet: pass (additive)", "{}", verdict.summary());
@@ -1927,7 +1939,7 @@ fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     write(&case.head(), "lints/src/fake-mutants.txt", "");
     let verdict = |approval: Option<(&'static str, &'static str)>| {
         let reviews = FakeReviews { approval, ..REVIEWED };
-        let mut tools = case.tools(NOTHING, "any", NOTHING, &reviews);
+        let mut tools = case.tools(&HONEST, &reviews);
         tools.review = Some(ReviewSource {
             reviews: &reviews,
             pull: 7,
@@ -1990,12 +2002,12 @@ fn apply(head: &Path, diff: &canonical::Diff) {
 
 /// The tools of a canonical run: the real cargo, dylint and cargo-mutants, scratch output in
 /// `work`, and the review of a pull request nobody reviewed, with no reviewer app set up.
-fn real_tools(work: PathBuf, mutants: bool, carried: Option<carry::Carried>) -> Tools<'static> {
+fn real_tools(work: PathBuf, carried: Option<carry::Carried>) -> Tools<'static> {
     Tools {
         head_xtask: None,
         cargo: "cargo".into(),
         work,
-        mutants,
+        mutants: true,
         review: Some(ReviewSource {
             reviews: &Unreviewed,
             pull: 1,
@@ -2032,7 +2044,7 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     };
     let (base, head) = (copy("base"), copy("head"));
     apply(&head, diff);
-    let tools = real_tools(place.path("work-pr"), true, None);
+    let tools = real_tools(place.path("work-pr"), None);
     let observed = observed_cleanly(&base, &head, &tools);
     let pull_request = judge(&base, &head, &observed, &tools).expect("a verdict on the PR");
     println!("{}", pull_request.summary());
@@ -2049,10 +2061,10 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     // The clock is no input of a test (ADR-0005); whoever measures the queue's cost timestamps
     // these two lines of the output.
     println!("canonical {}: the merge group starts", diff.name);
-    let queue_observe = real_tools(place.path("work-queue"), false, None);
+    let queue_observe = Tools { mutants: false, ..real_tools(place.path("work-queue"), None) };
     let queued = observed_cleanly(&queue_base, &queue_head, &queue_observe);
     let carried = carry::Carried::read(&carried_directory).expect("the carried evidence reads");
-    let queue_judge = real_tools(place.path("work-queue-judge"), true, Some(carried));
+    let queue_judge = real_tools(place.path("work-queue-judge"), Some(carried));
     let merge_group = judge(&queue_base, &queue_head, &queued, &queue_judge).expect("a verdict");
     println!("canonical {}: the merge group ends\n{}", diff.name, merge_group.summary());
     Canonical { pull_request, merge_group }

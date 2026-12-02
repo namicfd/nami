@@ -117,8 +117,8 @@ impl Actor {
 }
 
 impl fmt::Display for Actor {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.login)
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.login)
     }
 }
 
@@ -337,26 +337,47 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
     problems
 }
 
-/// The step [`Step::ReviewGate`]: applies the review rule to pull request `pull`.
+/// What the review gate reads, and for whom.
 ///
-/// The head of `pull` must still be `judged`; the rule is applied for the reviewer app `reviewer`,
-/// into `verdict`; `owners` are the code owners of the base, who may resolve the reviewer's threads
-/// too, except on a pull request they opened. It records the finding that the reviewer opened the
-/// PR, then those of its requests for changes, then those of its threads, page by page, each as
-/// soon as it is read. Whatever cannot be read fails the step without dropping a finding read
-/// before or after it: GitHub cannot be asked, the head has moved on from `judged`, or `reviewer`
-/// is not an app other than the agents' own. It records the app's approval, which an edit needs,
-/// only when the reviewer's latest decision approves the head and the gate read everything and
-/// found nothing.
-pub fn check(
-    reviews: &dyn Reviews,
-    pull: u32,
-    judged: &str,
-    reviewer: &str,
-    owners: &Trust,
-    tools: &Tools<'_>,
-    verdict: &mut Verdict,
-) {
+/// It reads pull request `pull`, whose head must still be `judged`, through `reviews`, for the
+/// reviewer app `reviewer`; `owners` are the code owners of the base, who may resolve the
+/// reviewer's threads too, except on a pull request they opened.
+#[derive(Clone, Copy)]
+pub struct Gate<'a> {
+    /// Where the reviews and threads are read.
+    pub reviews: &'a dyn Reviews,
+    /// The pull request's number.
+    pub pull: u32,
+    /// The head commit that the ratchet judged.
+    pub judged: &'a str,
+    /// The reviewer app's login, with `[bot]`.
+    pub reviewer: &'a str,
+    /// The code owners of the base.
+    pub owners: &'a Trust,
+}
+
+/// The reviews are a trait object without `Debug`, so they are left out.
+impl fmt::Debug for Gate<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Gate")
+            .field("pull", &self.pull)
+            .field("judged", &self.judged)
+            .field("reviewer", &self.reviewer)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The step [`Step::ReviewGate`]: applies the review rule to the pull request of `gate`, into
+/// `verdict`.
+///
+/// It records the finding that the reviewer opened the PR, then those of its requests for
+/// changes, then those of its threads, page by page, each as soon as it is read. Whatever cannot
+/// be read fails the step without dropping a finding read before or after it: GitHub cannot be
+/// asked, the head has moved on from the judged commit, or the reviewer is not an app other
+/// than the agents' own. It records the app's approval, which an edit needs, only when the
+/// reviewer's latest decision approves the head and the gate read everything and found nothing.
+pub fn check(gate: &Gate<'_>, tools: &Tools<'_>, verdict: &mut Verdict) {
+    let Gate { reviews, pull, judged, reviewer, owners } = *gate;
     assert!(pull > 0, "pull requests are numbered from 1");
     if !reviewer.ends_with("[bot]") || reviewer == AUTHOR_APP {
         return verdict.fail(
@@ -387,10 +408,10 @@ pub fn check(
         }
         Err(reason) => verdict.fail(Step::ReviewGate, reason.clone()),
     }
-    let decided = decisions(reviews, pull, judged, &app, verdict);
+    let decided = decisions(gate, &app, verdict);
     let author = read.as_ref().ok().map(|request| &request.author);
     let resolvers = Resolvers { reviewer, owners, author };
-    thread_findings(reviews, pull, &resolvers, tools, verdict);
+    thread_findings(gate, &resolvers, tools, verdict);
     let Some((reviewed, approved)) = decided else {
         return;
     };
@@ -406,16 +427,11 @@ pub fn check(
     verdict.progress.app_approved = approved && clean;
 }
 
-/// The reviewer's requests for changes on pull request `pull`, as findings into `verdict`, and
-/// whether it reviewed the commit `judged` and its latest decision approves it; `None` if the
-/// reviews cannot be read, which fails [`Step::ReviewGate`].
-fn decisions(
-    reviews: &dyn Reviews,
-    pull: u32,
-    judged: &str,
-    app: &Actor,
-    verdict: &mut Verdict,
-) -> Option<(bool, bool)> {
+/// The requests for changes of `app`, the reviewer, on the pull request of `gate`, as findings
+/// into `verdict`, and whether it reviewed the judged commit and its latest decision approves
+/// it; `None` if the reviews cannot be read, which fails [`Step::ReviewGate`].
+fn decisions(gate: &Gate<'_>, app: &Actor, verdict: &mut Verdict) -> Option<(bool, bool)> {
+    let Gate { reviews, pull, judged, .. } = *gate;
     let all = match reviews.reviews(pull) {
         Ok(all) => all,
         Err(reason) => {
@@ -460,16 +476,17 @@ fn decisions(
     Some((reviewed_head, approved))
 }
 
-/// The findings of the reviewer's threads on pull request `pull`, into `verdict`, page by page,
-/// each page's as soon as it is read, for the `resolvers` of this pull request. A page that
-/// cannot be read, or more than [`THREAD_PAGES_MAX`] pages, fails [`Step::ReviewGate`].
+/// The findings of the reviewer's threads on the pull request of `gate`, into `verdict`, page
+/// by page, each page's as soon as it is read, for the `resolvers` of this pull request. A page
+/// that cannot be read, or more than [`THREAD_PAGES_MAX`] pages, fails [`Step::ReviewGate`].
 fn thread_findings(
-    reviews: &dyn Reviews,
-    pull: u32,
+    gate: &Gate<'_>,
     resolvers: &Resolvers<'_>,
     tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
+    let Gate { reviews, pull, .. } = *gate;
+
     let place = format!("pull request #{pull}");
     let mut after: Option<String> = None;
     for _page in 0..THREAD_PAGES_MAX {
@@ -745,7 +762,7 @@ mod tests {
     use std::fs::Permissions;
 
     use super::{
-        AUTHOR_APP, Actor, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
+        AUTHOR_APP, Actor, Gate, GhReviews, Pull, REVIEWER_APP, Review, Reviews, THREADS_PER_PAGE,
         THREADS_QUERY, Thread, ThreadPage, Verdict, check, dismissed_from, owner_approved,
         reviews_from, threads_from,
     };
@@ -792,7 +809,8 @@ mod tests {
         let mut verdict = Verdict::default();
         let owners = Trust::from_codeowners(CODEOWNERS);
         let tools = ratchet::plain_tools();
-        check(fixed, 7, judged, reviewer, &owners, &tools, &mut verdict);
+        let gate = Gate { reviews: fixed, pull: 7, judged, reviewer, owners: &owners };
+        check(&gate, &tools, &mut verdict);
         verdict
     }
 
@@ -920,7 +938,14 @@ mod tests {
         let by_member = fixed(vec![], vec![thread(Some(Actor::user("maintainers")))]);
         let mut verdict = Verdict::default();
         let tools = ratchet::plain_tools();
-        check(&by_member, 7, "b", REVIEWER_APP, &team, &tools, &mut verdict);
+        let gate = Gate {
+            reviews: &by_member,
+            pull: 7,
+            judged: "b",
+            reviewer: REVIEWER_APP,
+            owners: &team,
+        };
+        check(&gate, &tools, &mut verdict);
         assert_eq!(verdict.findings.len(), 1, "a team makes no one an owner: {verdict:?}");
         for author in [Actor::user("owner"), Actor::user("OWNER")] {
             let threads = vec![thread(Some(Actor::user("Owner")))];

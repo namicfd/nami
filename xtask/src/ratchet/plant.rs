@@ -54,7 +54,8 @@ impl Rng {
     pub fn below(&mut self, count: usize) -> usize {
         assert!(count > 0, "a choice needs at least one option");
         let wide_count = u64::try_from(count).expect("counts fit in 64 bits");
-        usize::try_from(self.next_u64() % wide_count).expect("the result is below a usize")
+        usize::try_from(self.next_u64().rem_euclid(wide_count))
+            .expect("the result is below a usize")
     }
 
     /// One of `items`, at random.
@@ -114,21 +115,40 @@ fn suffix(name: &str) -> &str {
     name.find('.').map_or(name, |index| name.get(index..).unwrap_or(name))
 }
 
-/// The paths to plant one case at.
+/// A case to plant: its virtual path, its text, and the `(rule, line)` pairs that the base's
+/// tidy reports on it there.
+#[derive(Clone, Copy, Debug)]
+pub struct Case<'a> {
+    /// The path the case names for itself, relative to the root.
+    pub virtual_path: &'a Path,
+    /// The case's text, as it is planted.
+    pub text: &'a str,
+    /// What the base's tidy reports on the text at its virtual path.
+    pub expected: &'a BTreeSet<(String, u32)>,
+}
+
+/// Where cases are planted: the tree at `tree`, whose files, relative to it, are `files`, and
+/// the base at `base`, whose tidy must report at each placement what it reports at the case's
+/// own path.
+#[derive(Clone, Copy, Debug)]
+pub struct Ground<'a> {
+    /// The base tree, whose tidy judges each placement.
+    pub base: &'a Path,
+    /// The tree the cases are planted in.
+    pub tree: &'a Path,
+    /// The files of `tree`, relative to it, which placements are drawn from.
+    pub files: &'a [String],
+}
+
+/// The paths to plant `case` at, on `ground`.
 ///
-/// They are its virtual path, then a real file of the tree and a new file in a real directory, each
-/// where the base's tidy reports `expected` as well, and where tidy's walk of the tree at `tree`
-/// reads it. `files` are that tree's files, relative to it.
+/// They are its virtual path, then a real file of the tree and a new file in a real directory,
+/// each where the base's tidy reports what it expects as well, and where tidy's walk of the
+/// tree reads it.
 #[must_use]
-pub fn placements(
-    base: &Path,
-    tree: &Path,
-    virtual_path: &Path,
-    text: &str,
-    expected: &BTreeSet<(String, u32)>,
-    files: &[String],
-    rng: &mut Rng,
-) -> Vec<PathBuf> {
+pub fn placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<PathBuf> {
+    let Ground { base, tree, files } = *ground;
+    let virtual_path = case.virtual_path;
     assert!(is_plain_relative(virtual_path), "a case's path stays inside the tree");
     let name = virtual_path.file_name().map_or_default(|name| name.to_string_lossy());
     let wanted = suffix(&name).to_owned();
@@ -151,7 +171,7 @@ pub fn placements(
         .collect();
     let mut chosen = vec![virtual_path.to_path_buf()];
     for candidates in [same_kind, new_files] {
-        if let Some(found) = first_that_holds(base, text, expected, &candidates, rng) {
+        if let Some(found) = first_that_holds(base, case, &candidates, rng) {
             chosen.push(found);
         }
     }
@@ -188,22 +208,16 @@ fn scope_class(directory: &Path) -> Option<String> {
     Some(class)
 }
 
-/// One path for a firing case in each scope class of the tree at `tree` ([`scope_class`]).
+/// One path for the firing `case` in each scope class of the tree of `ground`
+/// ([`scope_class`]).
 ///
 /// Each is a new file with a random name and the case's kind, in a directory of that class drawn
-/// from `files`, where tidy's walk reads it and the base's tidy reports `expected`, the same
+/// from the tree's files, where tidy's walk reads it and the base's tidy reports the same
 /// `(rule, line)` pairs as at the case's own path. A class where no drawn path holds gets none.
 #[must_use]
-pub fn scope_placements(
-    base: &Path,
-    tree: &Path,
-    virtual_path: &Path,
-    text: &str,
-    expected: &BTreeSet<(String, u32)>,
-    files: &[String],
-    rng: &mut Rng,
-) -> Vec<PathBuf> {
-    let name = virtual_path.file_name().map_or_default(|name| name.to_string_lossy());
+pub fn scope_placements(ground: &Ground<'_>, case: &Case<'_>, rng: &mut Rng) -> Vec<PathBuf> {
+    let Ground { base, tree, files } = *ground;
+    let name = case.virtual_path.file_name().map_or_default(|name| name.to_string_lossy());
     let wanted = suffix(&name).to_owned();
     let mut classes: BTreeMap<String, BTreeSet<&Path>> = BTreeMap::new();
     for directory in files.iter().filter_map(|file| Path::new(file).parent()) {
@@ -218,21 +232,23 @@ pub fn scope_placements(
             .map(|directory| directory.join(format!("{}{wanted}", rng.stem())))
             .filter(|file| wanted.starts_with('.') && tidy::is_walked(tree, file))
             .collect();
-        chosen.extend(first_that_holds(base, text, expected, &candidates, rng));
+        chosen.extend(first_that_holds(base, case, &candidates, rng));
     }
     assert!(chosen.len() <= classes.len(), "at most one path a class");
     assert!(chosen.iter().all(|path| is_plain_relative(path)), "the paths stay inside the tree");
     chosen
 }
 
-/// A candidate, drawn at random up to [`TRIES_MAX`] times, where the base reports `expected`.
+/// A candidate, drawn at random up to [`TRIES_MAX`] times, where the base reports on `case`'s
+/// text what it expects.
 fn first_that_holds(
     base: &Path,
-    text: &str,
-    expected: &BTreeSet<(String, u32)>,
+    case: &Case<'_>,
     candidates: &[PathBuf],
     rng: &mut Rng,
 ) -> Option<PathBuf> {
+    let Case { text, expected, .. } = *case;
+
     if candidates.is_empty() {
         return None;
     }
@@ -258,7 +274,7 @@ pub fn reports_at(base: &Path, relative: &Path, text: &str) -> Option<BTreeSet<(
 mod tests {
     use std::path::Path;
 
-    use super::{Rng, disguise, placements, reports_at, suffix};
+    use super::{Case, Ground, Rng, disguise, placements, reports_at, suffix};
 
     // Goal: the generator is deterministic for a seed, differs between seeds, and stays in range.
     #[test]
@@ -321,7 +337,11 @@ mod tests {
         ]
         .map(str::to_owned)
         .to_vec();
-        let chosen = placements(&root, &root, path, text, &expected, &files, &mut Rng::new(3));
+        let chosen = placements(
+            &Ground { base: &root, tree: &root, files: &files },
+            &Case { virtual_path: path, text, expected: &expected },
+            &mut Rng::new(3),
+        );
         assert_eq!(chosen.len(), 3, "{chosen:?}");
         assert_eq!(chosen[0], path);
         assert_eq!(chosen[1], Path::new("crates/base/src/lib.rs"), "{chosen:?}");
@@ -330,11 +350,18 @@ mod tests {
         );
         assert_eq!(
             chosen,
-            placements(&root, &root, path, text, &expected, &files, &mut Rng::new(3))
+            placements(
+                &Ground { base: &root, tree: &root, files: &files },
+                &Case { virtual_path: path, text, expected: &expected },
+                &mut Rng::new(3)
+            )
         );
         let tooling_only = ["xtask/src/hook.rs".to_owned()];
-        let alone =
-            placements(&root, &root, path, text, &expected, &tooling_only, &mut Rng::new(3));
+        let alone = placements(
+            &Ground { base: &root, tree: &root, files: &tooling_only },
+            &Case { virtual_path: path, text, expected: &expected },
+            &mut Rng::new(3),
+        );
         assert_eq!(alone, [path], "tooling is another scope");
     }
 
@@ -369,7 +396,11 @@ mod tests {
         .to_vec();
         let draw = |seed| {
             let mut rng = Rng::new(seed);
-            super::scope_placements(&root, &root, path, text, &expected, &files, &mut rng)
+            super::scope_placements(
+                &Ground { base: &root, tree: &root, files: &files },
+                &Case { virtual_path: path, text, expected: &expected },
+                &mut rng,
+            )
         };
         let chosen = draw(3);
         let prefixes =

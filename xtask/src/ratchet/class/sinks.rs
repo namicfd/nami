@@ -64,7 +64,7 @@ pub fn report_lists(
         if let syn::FnArg::Typed(typed) = input
             && let syn::Pat::Ident(binding) = &*typed.pat
             && is_mut_report_list(&typed.ty)
-            && only_appended(block, &binding.ident.to_string(), false)
+            && only_appended(block, &binding.ident.to_string(), Return::Optional)
         {
             let _new = lists.insert(binding.ident.to_string());
         }
@@ -74,21 +74,21 @@ pub fn report_lists(
     {
         for field in report_fields(owner_type, file) {
             let place = format!("self.{field}");
-            if only_appended(block, &place, false) && field_only_appended(file, &field) {
+            if only_appended(block, &place, Return::Optional) && field_only_appended(file, &field) {
                 let _new = lists.insert(place);
             }
         }
     }
     let returns_list =
         matches!(&signature.output, syn::ReturnType::Type(_, ty) if is_report_list(ty));
-    let tail = tail_of(block).and_then(place_name);
+    let tail = tail_of(block).and_then(place_name).filter(|_| returns_list);
     for statement in &block.stmts {
         let syn::Stmt::Local(local) = statement else {
             continue;
         };
-        for (place, field) in local_lists(local, file, returns_list, tail.as_deref()) {
+        for (place, field) in local_lists(local, file, tail.as_deref()) {
             let fields_hold = field.is_none_or(|name| field_only_appended(file, &name));
-            if only_appended(block, &place, true) && fields_hold {
+            if only_appended(block, &place, Return::Required) && fields_hold {
                 let _new = lists.insert(place);
             }
         }
@@ -169,21 +169,20 @@ fn is_own_report_type(file: &syn::File) -> bool {
 }
 
 /// The places that `local` declares and that may be report lists, each with the field it is,
-/// if it is a field: a typed or, in a function returning a report list whose final expression
-/// is the binding, untyped binding; and the report fields of a struct literal of a type of
-/// `file`.
+/// if it is a field: a typed binding, or an untyped one named `returned_tail`, the final
+/// expression of a function returning a report list; and the report fields of a struct
+/// literal of a type of `file`.
 fn local_lists(
     local: &syn::Local,
     file: &syn::File,
-    returns_list: bool,
-    tail: Option<&str>,
+    returned_tail: Option<&str>,
 ) -> Vec<(String, Option<String>)> {
     let Some((ident, declared)) = binding(&local.pat) else {
         return Vec::new();
     };
     let name = ident.to_string();
     if declared.is_some_and(is_report_list)
-        || (declared.is_none() && returns_list && tail == Some(name.as_str()))
+        || (declared.is_none() && returned_tail == Some(name.as_str()))
     {
         return vec![(name, None)];
     }
@@ -286,9 +285,19 @@ fn returned(block: &syn::Block, matches: &dyn Fn(&syn::Expr) -> bool) -> usize {
     literal.fields.iter().filter(|field| matches(&field.expr)).count()
 }
 
+/// Whether [`only_appended`] requires the place to be returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Return {
+    /// The place may be returned, or not.
+    Optional,
+    /// The place must be returned.
+    Required,
+}
+
 /// True if every use of `place` in `block` is the receiver of `push` or `extend`, or a value
-/// returned; if `must_return`, the place is returned too; and no macro in `block` mentions it.
-fn only_appended(block: &syn::Block, place: &str, must_return: bool) -> bool {
+/// returned; if `must_return` says so, the place is returned too; and no macro in `block`
+/// mentions it.
+fn only_appended(block: &syn::Block, place: &str, must_return: Return) -> bool {
     let is_place = |expression: &syn::Expr| place_name(expression).as_deref() == Some(place);
     let mut uses = Uses { matches: &is_place, all: 0, appended: 0 };
     uses.visit_block(block);
@@ -296,7 +305,7 @@ fn only_appended(block: &syn::Block, place: &str, must_return: bool) -> bool {
     let mentioned = macro_mentions_in(block, &segments);
     let returned = returned(block, &is_place);
     let accounted = uses.all == uses.appended + returned;
-    accounted && !mentioned && (!must_return || returned > 0)
+    accounted && !mentioned && (must_return == Return::Optional || returned > 0)
 }
 
 /// True if every access of a field named `field` outside the test module of `file` is the
@@ -408,9 +417,9 @@ fn mentions(stream: TokenStream, segments: &[&str]) -> bool {
             return false;
         };
         let found = sequence.windows(width).any(|window| {
-            window.iter().enumerate().all(|(index, tree)| match (index % 2, tree) {
+            window.iter().enumerate().all(|(index, tree)| match (index.rem_euclid(2), tree) {
                 (0, TokenTree::Ident(name)) => {
-                    let wanted = segments.get(index / 2).copied().unwrap_or_default();
+                    let wanted = segments.get(index.div_euclid(2)).copied().unwrap_or_default();
                     wanted.is_empty() || name == wanted
                 }
                 (1, TokenTree::Punct(dot)) => dot.as_char() == '.',
