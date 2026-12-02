@@ -93,6 +93,14 @@ struct Pair {
     first: Wrapper<Box<Arena>>,
 }
 
+// Reported, as a type the walk cannot finish: it holds ever larger versions of itself, so its
+// fields hold more types than the walk follows, and a depth-cap line does not exempt it.
+/// Nesting depth capped by `LEVELS_MAX`.
+struct Grow<T> {
+    value: T,
+    next: Option<Box<Grow<(T, T)>>>,
+}
+
 // The constants that the depth-cap lines below name.
 const LEVELS_MAX: u32 = 8;
 const SCALE: f64 = 2.0;

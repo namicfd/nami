@@ -1,5 +1,5 @@
 error: `<CappedLink as std::ops::Drop>::drop` is recursive: <CappedLink as std::ops::Drop>::drop -> <CappedLink as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_glue.rs:156:5
+  --> $DIR/recursion_drop_glue.rs:164:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
@@ -48,35 +48,41 @@ error: `Odd` holds values of its own type, so dropping one recurses through the 
 LL | struct Odd {
    | ^^^^^^^^^^
 
+error: `Grow` cannot be shown not to hold itself: its fields hold more than 2000 types. If they grow with its generic arguments, it holds ever larger versions of itself, and dropping one recurses (ADR-0006)
+  --> $DIR/recursion_drop_glue.rs:99:1
+   |
+LL | struct Grow<T> {
+   | ^^^^^^^^^^^^^^
+
 error: `Unnamed` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
-  --> $DIR/recursion_drop_glue.rs:110:1
+  --> $DIR/recursion_drop_glue.rs:118:1
    |
 LL | struct Unnamed {
    | ^^^^^^^^^^^^^^
 
 error: `Fractional` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
-  --> $DIR/recursion_drop_glue.rs:116:1
+  --> $DIR/recursion_drop_glue.rs:124:1
    |
 LL | struct Fractional {
    | ^^^^^^^^^^^^^^^^^
 
 error: `Flat` holds no value of its own type, but its doc says `Nesting depth capped by ..`: remove that line, which exempts only a type that holds itself (ADR-20261202-0649)
-  --> $DIR/recursion_drop_glue.rs:122:1
+  --> $DIR/recursion_drop_glue.rs:130:1
    |
 LL | struct Flat {
    | ^^^^^^^^^^^
 
 error: `Elsewhere` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
-  --> $DIR/recursion_drop_glue.rs:132:1
+  --> $DIR/recursion_drop_glue.rs:140:1
    |
 LL | struct Elsewhere {
    | ^^^^^^^^^^^^^^^^
 
 error: `Hidden` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
-  --> $DIR/recursion_drop_glue.rs:144:1
+  --> $DIR/recursion_drop_glue.rs:152:1
    |
 LL | struct Hidden {
    | ^^^^^^^^^^^^^
 
-error: aborting due to 13 previous errors
+error: aborting due to 14 previous errors
 
