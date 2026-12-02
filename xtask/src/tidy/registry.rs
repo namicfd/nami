@@ -181,10 +181,12 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "cargo-locked",
         kind: RuleKind::Source,
-        summary: "Every cargo command in a workflow in `.github/workflows/` and in the `justfile` \
-                  passes `--locked`, and every `cargo mutants` run passes \
-                  `--cargo-arg=--locked`, so that no build in CI or `just` rewrites `Cargo.lock`.",
-        detail: "Reads the root file named `justfile` (not `Justfile` or `.justfile`), and words, \
+        summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
+                  in `.github/actions/` and in the `justfile` passes `--locked`, and every \
+                  `cargo mutants` run passes `--cargo-arg=--locked`, so that no build in CI or \
+                  `just` rewrites `Cargo.lock`.",
+        detail: "Reads the root file named `justfile` (not `Justfile` or `.justfile`) and every \
+                 `action.yml` or `action.yaml` below `.github/actions/`, and words, \
                  without a shell or YAML parser. A command is the words after a word `cargo`, \
                  alone or after `(` or `@`, outside quotes, up to a pipe, an or-list, `&&`, \
                  `--` (the program's arguments follow it), or a word that ends in `)` or `;`, \
@@ -195,8 +197,8 @@ pub const RULES: &[Rule] = &[
                  cargo commands xtask runs: #270), and `cargo mutants --list`, which builds \
                  nothing. It misses a command inside quotes, as in `\"$(cargo ..)\"` or \
                  `bash -c 'cargo ..'`, after a backtick or a `;` with no space, after a ` #` \
-                 inside quotes, an operator glued to a word, as in `cargo build&&x --locked`, \
-                 and the composite actions in `.github/actions/` (#263). It reports a command \
+                 inside quotes, and an operator glued to a word, as in \
+                 `cargo build&&x --locked`. It reports a command \
                  that builds nothing and takes no `--locked`, such as `cargo fmt`, and the first \
                  line of a command that a YAML folded block (`>-`) continues on the next, even \
                  when `--locked` is there. `cargo mutants` hands `--cargo-arg` to its build and \
