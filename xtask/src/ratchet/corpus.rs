@@ -225,11 +225,9 @@ pub(crate) fn observe(
         Ok(drawn) => drawn,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    let ran = run_plantings(scratch, head_xtask, &fixtures, &plantings, &tools.work);
-    let outcomes = match ran {
-        Ok(outcomes) => outcomes,
-        Err(reason) => return observed.fail(Step::TidyCorpus, reason),
-    };
+    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    let workers = available.min(WORKERS_MAX);
+    let outcomes = run_plantings(scratch, head_xtask, &fixtures, &plantings, &tools.work, workers);
     assert_eq!(outcomes.len(), plantings.len(), "one outcome slot per planting");
     record(outcomes, observed);
 }
@@ -250,53 +248,53 @@ enum Outcome {
     NotRestored(Vec<Run>, String),
 }
 
-/// Runs the head's tidy on each of `plantings` ([`run_planting`]), on up to [`WORKERS_MAX`]
-/// threads. The first thread uses `scratch`; each other one uses a copy of it in `work`, made
-/// before any planting. A thread takes the next planting not yet taken. The outcome of each
-/// planting is put at its index, whichever thread ran it, so what is recorded does not depend
-/// on the threads. A slot stays empty only after a planting whose tree could not be restored.
+/// Runs the head's tidy on each of `plantings` ([`run_planting`]), on up to `workers` threads.
+/// The calling thread uses `scratch`; each other one uses a copy of it in `work`, made before
+/// any planting. A thread takes the next planting not yet taken. The outcome of each planting
+/// is put at its index, whichever thread ran it, so what is recorded does not depend on the
+/// threads. A slot stays empty only after a planting whose tree could not be restored.
 ///
-/// # Errors
-///
-/// Returns an error if a copy of the scratch tree cannot be made.
+/// A copy that cannot be made, or a thread that cannot be started, leaves one thread fewer:
+/// the others take its plantings, and the outcomes are the same.
 fn run_plantings(
     scratch: &Scratch,
     head_xtask: &Path,
     fixtures: &[Fixture],
     plantings: &[Planting],
     work: &Path,
-) -> Result<Vec<Option<Outcome>>, String> {
-    let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let workers = available.min(WORKERS_MAX).min(plantings.len()).max(1);
-    let mut copies = Vec::new();
-    for worker in 1..workers {
-        let destination = work.join(format!("corpus-{worker}"));
-        let copy = Scratch::copy_of(scratch.root(), &destination)
-            .map_err(|error| format!("cannot copy the head tree for a corpus thread: {error}"))?;
-        copies.push(copy);
-    }
-    let trees: Vec<&Scratch> = std::iter::once(scratch).chain(&copies).collect();
-    assert_eq!(trees.len(), workers, "every thread has a tree of its own");
+    workers: usize,
+) -> Vec<Option<Outcome>> {
+    assert!((1..=WORKERS_MAX).contains(&workers), "the corpus runs on 1 to {WORKERS_MAX} threads");
+    let copies: Vec<Scratch> = (1..workers.min(plantings.len()))
+        .map_while(|worker| {
+            Scratch::copy_of(scratch.root(), &work.join(format!("corpus-{worker}"))).ok()
+        })
+        .collect();
     let counter = std::sync::atomic::AtomicUsize::new(0);
-    let mut outcomes: Vec<Option<Outcome>> = plantings.iter().map(|_| None).collect();
-    std::thread::scope(|scope| {
+    let done = std::thread::scope(|scope| {
         let next = &counter;
-        let threads: Vec<_> = trees
-            .into_iter()
-            .map(|tree| {
-                scope.spawn(move || take_plantings(tree, head_xtask, fixtures, plantings, next))
+        let threads: Vec<_> = copies
+            .iter()
+            .filter_map(|tree| {
+                let thread = std::thread::Builder::new().spawn_scoped(scope, move || {
+                    take_plantings(tree, head_xtask, fixtures, plantings, next)
+                });
+                thread.ok()
             })
             .collect();
+        let mut done = take_plantings(scratch, head_xtask, fixtures, plantings, next);
         for thread in threads {
-            let done = thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic));
-            for (index, outcome) in done {
-                let slot = outcomes.get_mut(index).expect("a thread runs plantings that exist");
-                assert!(slot.is_none(), "each planting is run once");
-                *slot = Some(outcome);
-            }
+            done.extend(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
         }
+        done
     });
-    Ok(outcomes)
+    let mut outcomes: Vec<Option<Outcome>> = plantings.iter().map(|_| None).collect();
+    for (index, outcome) in done {
+        let slot = outcomes.get_mut(index).expect("a thread runs plantings that exist");
+        assert!(slot.is_none(), "each planting is run once");
+        *slot = Some(outcome);
+    }
+    outcomes
 }
 
 /// The plantings that one thread runs in `tree`, with their indices: each time the next one
@@ -350,7 +348,6 @@ fn run_planting(
         let root = tree.root().to_path_buf();
         runs.push(run_tidy(head_xtask, &root, fixture, at, "--root", &root));
     }
-    assert!(!runs.is_empty(), "a planted case is run");
     match planted.remove() {
         Ok(()) => Outcome::Ran(runs),
         Err(error) => {
@@ -672,12 +669,17 @@ mod tests {
     }
 
     // Goal: plantings shared out among threads come back at their own index, each run on a
-    // tree that holds its planting, and every tree is left as it was. `echo` stands in for
-    // the head's xtask, so each run prints the path it was given.
+    // tree that holds its planting, and every tree is left as it was. A script stands in for
+    // the head's xtask: it fails unless the path it is given exists, and prints that path.
     #[test]
     fn plantings_on_threads_come_back_in_their_order() {
+        use std::os::unix::fs::PermissionsExt;
         let head = Scratch::new("ratchet-corpus-threads-head");
         head.write("kept.rs", "fn kept() {}\n");
+        let bin = Scratch::new("ratchet-corpus-threads-bin");
+        bin.write("tidy", "#!/bin/sh\ntest -e \"$3\" || exit 9\necho \"$3\"\n");
+        let stand_in = bin.root().join("tidy");
+        std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
         let work = Scratch::new("ratchet-corpus-threads-work");
         let tree = Tree::copy_of(head.root(), &work.root().join("head-tree")).unwrap();
         let fixture = |fires: bool| Fixture {
@@ -695,8 +697,7 @@ mod tests {
                 text: "fn a() {}\n".to_owned(),
             })
             .collect();
-        let echo = Path::new("/bin/echo");
-        let outcomes = run_plantings(&tree, echo, &fixtures, &plantings, work.root()).unwrap();
+        let outcomes = run_plantings(&tree, &stand_in, &fixtures, &plantings, work.root(), 4);
         assert!(outcomes.iter().all(|outcome| matches!(outcome, Some(Outcome::Ran(_)))));
         let mut observed = Observations::default();
         record(outcomes, &mut observed);
@@ -712,11 +713,12 @@ mod tests {
         let recorded: Vec<(String, &str)> =
             observed.runs.iter().map(|run| (run.placement.clone(), run.mode.as_str())).collect();
         assert_eq!(recorded, expected);
+        assert!(observed.runs.iter().all(|run| run.exit == Some(0)), "{:?}", observed.runs);
         for run in observed.runs.iter().filter(|run| run.mode == "file") {
             assert!(run.stdout.trim_end().ends_with(&run.placement), "{run:?}");
         }
         let trees = std::fs::read_dir(work.root()).unwrap().count();
-        assert!(trees > 1, "the plantings ran on more than one tree");
+        assert_eq!(trees, 4, "the scratch tree and a copy for each other thread");
         let left = crate::ratchet::tree::entries(work.root()).unwrap();
         assert!(left.iter().all(|(path, _)| path.ends_with("kept.rs")), "{left:?}");
     }
