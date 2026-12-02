@@ -2,13 +2,15 @@
 //! `text::check`, and a new lint with its registration and a UI case (review of #57, rounds 8
 //! and 9).
 //!
-//! Each diff is written against the frozen copies of the files it edits
-//! ([`super::frozen`]), so that its anchors never drift. The unit tests here run both diffs
-//! through the classifier and the mutant coverage on those copies, so that a change to the
-//! ratchet that would stop them from passing fails in CI. The end-to-end tests in
-//! `xtask/tests/ratchet.rs` apply the same diffs to a copy of the live tree and run the whole
-//! ratchet with the real tools. They first check that each live file still equals its frozen
-//! copy, and tell how to update the copy when it does not.
+//! Each diff anchors its edits on text that both the frozen copies of the files it edits
+//! ([`super::frozen`]) and the live files hold once: the places by name where a new rule or
+//! lint goes, which other rules added beside them leave whole. The unit tests here run both
+//! diffs through the classifier and the mutant coverage on the frozen copies, so that a change
+//! to the ratchet that would stop them from passing fails in CI. The end-to-end tests in
+//! `xtask/tests/ratchet.rs` apply the same diffs to the live files in a copy of the tree and
+//! run the whole ratchet with the real tools, nightly in `post-merge.yml`; an anchor that the
+//! live file no longer holds once stops them, and is named. The frozen copies stay as they
+//! are: the other unit tests anchor on their text.
 
 use std::collections::BTreeMap;
 
@@ -34,8 +36,12 @@ pub struct Diff {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-/// The tail of `text::check`, after which the new rule's dispatch call goes.
-const TEXT_TAIL: &str = "    }\n    violations\n}\n\n/// True if the first line above";
+/// The tail of `text::check`, before which the new rule's dispatch call goes. It starts at the
+/// returned `violations`, so that a rule dispatched there earlier leaves it whole.
+const TEXT_TAIL: &str = "    violations\n}\n\n/// True if the first line above";
+
+/// The registry row that `trailing-space` sorts just before, by id.
+const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -47,7 +53,7 @@ pub const TEXT_RULE: Diff = Diff {
         Edit {
             path: "xtask/src/tidy/text.rs",
             from: TEXT_TAIL,
-            to: "    }\n    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
+            to: "    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
                  /// True if the first line above",
         },
         Edit {
@@ -71,16 +77,16 @@ fn to_line_number(",
         },
         Edit {
             path: "xtask/src/tidy/registry.rs",
-            from: "        reference: \"TIGER_STYLE.md, Comments, docs and commits\",\n    },\n",
-            to: "        reference: \"TIGER_STYLE.md, Comments, docs and commits\",
-    },
-    Rule {
+            from: NEXT_ROW,
+            to: "    Rule {
         id: \"trailing-space\",
         kind: RuleKind::Source,
         summary: \"No line ends in white space.\",
         detail: \"\",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
+    Rule {
+        id: \"unasserted-function\",
 ",
         },
     ],
@@ -221,17 +227,33 @@ impl Diff {
     ///
     /// Names the anchor that does not occur exactly once in its frozen copy.
     pub fn changes(&self) -> Result<Vec<(String, Option<String>, String)>, String> {
+        self.changes_on("its frozen copy", super::frozen)
+    }
+
+    /// Every file the diff changes, as [`Self::changes`] gives them, with the base text of an
+    /// edited file read by `read` from its path relative to the root. `origin` names that text
+    /// in the error, such as "the live file".
+    ///
+    /// # Errors
+    ///
+    /// Names the anchor that does not occur exactly once in the base text, and where to fix it.
+    pub fn changes_on<Read: Fn(&str) -> String>(
+        &self,
+        origin: &str,
+        read: Read,
+    ) -> Result<Vec<(String, Option<String>, String)>, String> {
+        assert!(!origin.is_empty(), "the error names where the base text comes from");
         let mut heads: BTreeMap<&str, (String, String)> = BTreeMap::new();
         for edit in self.edits {
             let (_, head) = heads.entry(edit.path).or_insert_with(|| {
-                let frozen = super::frozen(edit.path);
-                (frozen.clone(), frozen)
+                let base = read(edit.path);
+                (base.clone(), base)
             });
             let found = head.matches(edit.from).count();
             if found != 1 {
                 return Err(format!(
-                    "the canonical diff `{}` anchors on `{}` in {}, which its frozen copy holds \
-                     {found} times; fix the anchor",
+                    "the canonical diff `{}` anchors on `{}` in {}, which {origin} holds \
+                     {found} times; fix the anchor in xtask/src/ratchet/canonical.rs",
                     self.name, edit.from, edit.path
                 ));
             }
@@ -327,6 +349,51 @@ mod tests {
         };
         let error = diff.changes().unwrap_err();
         assert!(error.contains("anchors on `no such text`"), "{error}");
-        assert!(error.contains("0 times; fix the anchor"), "{error}");
+        assert!(error.contains("0 times; fix the anchor in xtask/src/ratchet/canonical.rs"));
+        let live = diff.changes_on("the live file", |_| "other text".to_owned()).unwrap_err();
+        assert!(live.contains("which the live file holds 0 times"), "{live}");
+    }
+
+    // Goal: the anchors survive what a rule pull request adds beside them, so that the nightly
+    // end-to-end runs on the live files stop only when an anchor itself changed. On frozen
+    // copies that another rule's dispatch call, registry row, lint and registration have
+    // grown, both diffs still apply, and without those neighbours their heads equal the heads
+    // on the frozen copies.
+    #[test]
+    fn the_anchors_survive_a_neighbouring_rule() {
+        for diff in DIFFS {
+            let on_frozen = diff.changes().unwrap();
+            let on_grown = diff.changes_on("the live file", grown).unwrap();
+            assert_eq!(on_grown.len(), on_frozen.len(), "{}: the same files", diff.name);
+            for ((path, _, frozen_head), (grown_path, _, grown_head)) in
+                on_frozen.iter().zip(&on_grown)
+            {
+                assert_eq!(path, grown_path, "{}: the same order", diff.name);
+                let stripped = NEIGHBOURS
+                    .iter()
+                    .fold(grown_head.clone(), |text, (_, added)| text.replacen(added, "", 1));
+                assert_eq!(stripped, *frozen_head, "{}: {path} gets the same edits", diff.name);
+            }
+        }
+    }
+
+    /// Each anchor of the canonical diffs, and what another rule adds just before it.
+    const NEIGHBOURS: [(&str, &str); 5] = [
+        (super::TEXT_TAIL, "    violations.extend(other(path, &lines));\n"),
+        (super::NEXT_ROW, "    Rule {\n        id: \"tabs\",\n    },\n"),
+        ("//! - `nami_float_reduction`", "//! - `nami_another`: another lint.\n"),
+        ("mod float_reduction;\n", "mod another;\n"),
+        (super::FIRST_REGISTRATION, "    lint_store.register_lints(&[NAMI_ANOTHER]);\n"),
+    ];
+
+    /// The frozen copy of `path` with what another rule adds before each anchor it holds once.
+    fn grown(path: &str) -> String {
+        let frozen = super::super::frozen(path);
+        let held = NEIGHBOURS.iter().filter(|(anchor, _)| frozen.matches(anchor).count() == 1);
+        let text = held.fold(frozen.clone(), |text, (anchor, added)| {
+            text.replacen(anchor, &format!("{added}{anchor}"), 1)
+        });
+        assert_ne!(text, frozen, "{path} grows a neighbour");
+        text
     }
 }
