@@ -34,7 +34,7 @@ const USAGE: &str = "usage: cargo xtask issue file --kind <guardrail-gap|bug|doc
                      [--needs-decision] [--new] <file.md> | show <number> | decide <number> \
                      --by <login> --date <YYYY-MM-DD> --source <text> <decision.md>";
 
-/// The prefix of a claim ID that names an issue: `issue-12` is issue 12.
+/// The prefix of a claim ID that names an issue: `issue-<n>` is issue number `<n>`.
 pub const ID_PREFIX: &str = "issue-";
 
 /// The line of a finding that says where it came from.

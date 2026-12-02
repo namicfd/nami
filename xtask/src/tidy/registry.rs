@@ -221,9 +221,11 @@ pub const RULES: &[Rule] = &[
                   round (`round <n>`): comments describe the code as it is.",
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
-                 is wrapped over two lines is found. Code is not read: the lines of a ``` or ~~~ \
-                 fence, and each code span, which opens at a run of backticks and closes at the \
-                 next run of the same length in its paragraph, as in Markdown; a backtick that \
+                 is wrapped over two lines is found. Code is not read: in a doc comment, the \
+                 lines of a ``` or ~~~ fence that a matching fence closes (one that nothing \
+                 closes is plain text, and `//` comments have no fences), and each code span, \
+                 which opens at a run of backticks and closes at the next run of the same \
+                 length in its paragraph, as in Markdown; a backtick that \
                  nothing closes is plain text, so a number after it is reported. \
                  `lints/ui/` is exempt, because its files are compiler test input, and so is a \
                  fixture's virtual-path line. Not reported, and left to review: history \

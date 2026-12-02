@@ -245,30 +245,17 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let mut prose = String::new();
     let mut paragraph = String::new();
     let mut starts = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    for comment in block {
+    let fenced = fenced_lines(block);
+    for (comment, &is_code) in block.iter().zip(&fenced) {
         let content = comment.content.trim();
-        let run = fence_run(content);
-        match fence {
-            Some((open, length)) => {
-                // A line inside the fence is code, not prose, up to a closing fence: the same
-                // character, at least as long, with nothing after it.
-                let closes = run.is_some_and(|(close, count)| {
-                    close == open && count >= length && content[count..].trim().is_empty()
-                });
-                fence = if closes { None } else { fence };
-            }
-            None if run.is_some() || content.is_empty() => {
-                // A fence or a blank line ends the paragraph: a code span never crosses it.
-                prose.push_str(&without_code_spans(&paragraph));
-                paragraph.clear();
-                fence = run;
-            }
-            None => {
-                starts.push((prose.len() + paragraph.len(), comment.line));
-                paragraph.push_str(content);
-                paragraph.push(' ');
-            }
+        if is_code || content.is_empty() {
+            // A fenced block or a blank line ends the paragraph: a code span never crosses it.
+            prose.push_str(&without_code_spans(&paragraph));
+            paragraph.clear();
+        } else {
+            starts.push((prose.len() + paragraph.len(), comment.line));
+            paragraph.push_str(content);
+            paragraph.push(' ');
         }
     }
     prose.push_str(&without_code_spans(&paragraph));
@@ -277,6 +264,37 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let inside = starts.iter().all(|&(_, line)| (first..=last).contains(&line));
     assert!(inside, "each line of prose is a line of the block");
     (prose, starts)
+}
+
+/// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
+/// fence lines included. A fence closes at a line of the same character, at least as long, with
+/// nothing after it. A fence that nothing closes is plain text, as an unpaired backtick is, so it
+/// hides no line after it. A `//` comment is no Markdown, so none of its lines is fenced.
+fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
+    let mut fenced = vec![false; block.len()];
+    if block.first().is_none_or(|comment| comment.marker == "//") {
+        return fenced;
+    }
+    let mut resume = 0;
+    for (index, comment) in block.iter().enumerate() {
+        let Some((open, length)) = fence_run(comment.content.trim()).filter(|_| index >= resume)
+        else {
+            continue;
+        };
+        let mut later = block.iter().enumerate().skip(index + 1);
+        let closer = later.find(|(_, below)| {
+            let content = below.content.trim();
+            fence_run(content).is_some_and(|(close, count)| {
+                close == open && count >= length && content[count..].trim().is_empty()
+            })
+        });
+        if let Some((close, _)) = closer {
+            fenced.get_mut(index..=close).expect("the fence lies in the block").fill(true);
+            resume = close + 1;
+        }
+    }
+    assert_eq!(fenced.len(), block.len(), "one flag per line of the block");
+    fenced
 }
 
 /// The fence that `content` opens or closes, as its character and length: a run of at least
@@ -809,6 +827,18 @@ mod tests {
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
+    }
+
+    // Goal: a fence that nothing closes is plain text and hides no line after it, in a doc
+    // comment or after code; a `//` comment has no fences at all, so a lone ``` hides nothing.
+    #[test]
+    fn comment_history_unclosed_fences_hide_nothing() {
+        assert_eq!(history_lines("// ```\n// Fixed in #12.\n"), [2]);
+        assert_eq!(history_lines("let a = 1; // ```\n// Fixed in #12.\n"), [2]);
+        assert_eq!(history_lines("/// ```\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        // In a `//` comment, two ``` runs still pair as a code span, though not as a fence.
+        assert_eq!(history_lines("// ```\n// f(#1);\n// ```\n"), Vec::<u32>::new());
+        assert_eq!(history_lines("/// ```\n/// f(#1);\n/// ```\nfn a() {}\n"), Vec::<u32>::new());
     }
 
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
