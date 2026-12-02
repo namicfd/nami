@@ -56,17 +56,21 @@ cannot pass, and only the repair route below leads out.
      finding and no failure: the summary's `Checks run` names `lint-corpus` and `end-to-end`,
      no line says `Not judged`, and the only unproven items are those of `--no-mutants` and
      `--no-review`. The pull request description gives the command and that summary.
-   - **The repair is mutation-tested in that exact form,** as ADR-0022 point 3 asks of any rule
-     text. The evidence is the `ratchet` check's own run on the pull request's head, whose
-     observing job mutates the whole rule-path diff, `lints/` included, whatever the lint
-     corpus gave: in its summary, the `mutants` and `null mutant` steps are judged, with no
-     finding (no missed mutant) and no `Not judged` line (no timed-out mutant, no missing or
-     broken run). Its only `Not judged` lines are those of the steps that `main`'s cases stop,
-     and its only unproven items are of the kinds a code owner's approval settles (ADR-0022
-     point 3), such as a hunk of a UI case without a mutant. The code owner who records the
-     decision reads that summary before approving. Neither the local run, whose diff holds only
-     the probe case, nor CI's advisory `mutants` job, which runs in the root workspace and so
-     never mutates `lints/`, stands in for it. #186 came before this condition.
+   - **Its Rust code in the rule paths is mutation-tested in that exact form,** as ADR-0022
+     point 3 asks of rule text. The evidence is the `ratchet` check's own run on the pull
+     request's head, whose observing job mutates the rule-path diff, `lints/src/` included,
+     whatever the lint corpus gave. Its summary has no finding, no `Not judged` line for
+     `mutants` or `null mutant` (no timed-out mutant, no missing or broken run), and no
+     unproven item that names a hunk without a mutant: each changed Rust hunk in a rule path,
+     test code apart, has a caught mutant of its own. Its only other `Not judged` lines are
+     those of the steps that `main`'s cases stop. A repair whose rule-path changes are only UI
+     cases, their `.stderr` files or test code has no Rust to mutate, and needs nothing more
+     here. A change outside the rule paths, such as the ratchet's harness, is trusted core:
+     the ratchet never mutates it, and the code owner reads its diff, as for any core change.
+     The code owner who records the decision reads the summary and that diff before
+     approving. Neither the local run, whose diff holds only the probe case, nor CI's advisory
+     `mutants` job, which never mutates `lints/`, stands in for it. #186 came before this
+     condition.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
@@ -109,9 +113,10 @@ cannot pass, and only the repair route below leads out.
 - A broken `main` is repaired by one pull request, instead of waiting for a route that does not
   exist.
 - The bypass skips every required check, not only `ratchet`. Because every other required
-  check must pass, only `ratchet` is skipped in effect; the local run from the fixed base, the
-  ratchet's own mutation steps on the head and the review stand in for its lint steps. The
-  bypass shows on the pull request.
+  check must pass, only `ratchet` is skipped in effect. Its steps that `main`'s cases stop are
+  replaced by the local run from the fixed base; its mutation steps still run on the head and
+  are read; its rule-set, tidy-corpus and end-to-end steps still run and must find nothing; and
+  the review reads the rest. The bypass shows on the pull request.
 - A repair should be rare: each one means a check let a broken case through, which is a
   guardrail gap to file and close, as #187 closes #147's.
 
