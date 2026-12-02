@@ -26,7 +26,10 @@ enum Escape {
 /// - otherwise `ESC`, any intermediate bytes (`0x20` to `0x2f`), and the character after them.
 ///
 /// A malformed sequence never swallows a line or another sequence: every sequence ends at `\n`,
-/// which is kept, and an `ESC` inside one starts a new one.
+/// which is kept, and an `ESC` inside one starts a new one. Within its line, an unended sequence
+/// still runs to the next character that could end it: `ESC [error` loses the `e`, a final byte.
+/// rustc and cargo never print one.
+#[must_use]
 pub(crate) fn without_escapes(text: &str) -> String {
     let intermediate = |character: char| ('\u{20}'..='\u{2f}').contains(&character);
     let mut plain = String::with_capacity(text.len());
@@ -76,7 +79,8 @@ mod tests {
     }
 
     // Goal: a malformed sequence ends at a line break, which is kept, and an `ESC` in a
-    // sequence starts a new one instead of being eaten as its final character.
+    // sequence starts a new one instead of being eaten as its final character. Within a line,
+    // the stated limit holds: an unended control sequence runs to the next final byte.
     #[test]
     fn malformed_escapes_end_early() {
         assert_eq!(without_escapes("\u{1b}[\nerror: x"), "\nerror: x", "a control sequence");
@@ -86,5 +90,10 @@ mod tests {
         assert_eq!(without_escapes("\u{1b}\u{1b}[1merror"), "error", "`ESC ESC`");
         assert_eq!(without_escapes("\u{1b}[1\u{1b}[0merror"), "error", "`ESC` in parameters");
         assert_eq!(without_escapes("\u{1b}]8;;x\u{1b}[0merror"), "error", "`ESC` in a command");
+        assert_eq!(
+            without_escapes("\u{1b}[error: x"),
+            "rror: x",
+            "within a line, a final byte ends it"
+        );
     }
 }

@@ -804,7 +804,9 @@ fn run_mutants(
         super::output(&mut command, "`cargo mutants`")
     };
     let listing = mutants(true)?;
-    let listing_text = String::from_utf8_lossy(&listing.stdout).into_owned();
+    // Without escapes, so that a colored listing, even one that ends in a line of escapes
+    // only, counts as many mutants as the plain one.
+    let listing_text = without_escapes(&String::from_utf8_lossy(&listing.stdout));
     let listed_count = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
     // A listing that cannot be read leaves the mutation run to be made and kept; only the
     // null mutant needs the files.

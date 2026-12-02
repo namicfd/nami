@@ -58,9 +58,10 @@ exit "$code"
 /// A stand-in for cargo.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
-///   mutant on the first added line of each hunk of the diff, with each line's path colored while
-///   `CARGO_TERM_COLOR` is `always`; a run writes `outcomes.json`, with each mutant's place, and
-///   `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves `missed.txt` out while
+///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
+///   last line of a reset escape only, while `CARGO_TERM_COLOR` is `always` or, as from a tool that
+///   ignores that variable, `FAKE_LIST_COLOR` is; a run writes `outcomes.json`, with each mutant's
+///   place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves `missed.txt` out while
 ///   `<dir>/src/no-missed-file` exists. The mutants listed in `<dir>/src/fake-timeout.txt` time
 ///   out: they are counted and written to `timeout.txt`, and the run exits 3, missed mutants or
 ///   not, as cargo-mutants 27.1.0 does.
@@ -108,9 +109,10 @@ if [ "$1" = mutants ]; then
         /^ /{line++}' "$diff" > "$listing"
     [ -e "$dir/src/fake-mutants.txt" ] && cp "$dir/src/fake-mutants.txt" "$listing"
     if [ "$list" = yes ]; then
-        if [ "$CARGO_TERM_COLOR" = always ]; then
+        if [ "$CARGO_TERM_COLOR" = always ] || [ "$FAKE_LIST_COLOR" = always ]; then
             esc=$(printf '\033')
             sed "s/^\([^:]*\)/$esc[2m\1$esc[0m/" "$listing"
+            printf '%s[0m' "$esc"
         else
             cat "$listing"
         fi
@@ -2047,7 +2049,9 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
 // environment, beside a cargo that colors what it prints for people while it is set, the
 // ratchet's `observe` records plain output, the same as with color off, so the judge can read
 // the lint diagnostics of the end-to-end runs. A second pair of runs adds mutation testing,
-// whose `--list` lines that cargo colors as well; color changes nothing there either.
+// with a `--list` that is colored whatever the ratchet sets, as from a tool that ignores
+// `CARGO_TERM_COLOR`: the ratchet reads both mutants from it, and the count, which the
+// observations record, is the plain listing's.
 #[test]
 fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
@@ -2082,6 +2086,7 @@ fn color_in_the_environment_changes_no_observation() {
             .arg(case.place.path("work"))
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("CARGO_TERM_COLOR", color)
+            .env("FAKE_LIST_COLOR", color)
             .current_dir(case.base())
             .output()
             .expect("xtask runs");
@@ -2095,6 +2100,8 @@ fn color_in_the_environment_changes_no_observation() {
         let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
         let escaped = escapes.iter().any(|escape| colored.contains(escape));
         assert!(!escaped, "the observations hold the color escapes of what the tools printed");
+        let listed = colored.replace(char::is_whitespace, "").contains("\"listed\":\"2\"");
+        assert_eq!(listed, mutants, "cargo-mutants listed both mutants, in color");
         assert_eq!(colored, observe("never", mutants), "color changes no observation");
     }
 }
