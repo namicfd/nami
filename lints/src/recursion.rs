@@ -91,8 +91,8 @@
 //! dropped anywhere else still recurses. Store the values in one boxed slice and link them by
 //! `u32` index instead, as nami stores everything. A type that holds itself only through a
 //! `Weak`, a reference, a `ManuallyDrop` or a `PhantomData` holds no value of itself, and is not
-//! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or one that does not
-//! normalize, is reported too, whatever its doc says: the check fails closed.
+//! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or hold a type that
+//! does not normalize, is reported too, whatever its doc says: the check fails closed.
 //!
 //! One exception is written down on the type (ADR-20261202-0649): a type that holds itself is
 //! not reported if a line of its doc starts with `Nesting depth capped by` and then names, in

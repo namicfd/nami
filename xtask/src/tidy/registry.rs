@@ -181,26 +181,37 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "cargo-locked",
         kind: RuleKind::Source,
-        summary: "Every cargo command in a workflow in `.github/workflows/` and in the `justfile` \
-                  passes `--locked`, and every `cargo mutants` run passes \
-                  `--cargo-arg=--locked`, so that no build in CI or `just` rewrites `Cargo.lock`.",
-        detail: "Reads the root file named `justfile` (not `Justfile` or `.justfile`), and words, \
-                 without a shell or YAML parser. A command is the words after a word `cargo`, \
+        summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
+                  in `.github/actions/` and in the `justfile` passes `--locked`, and every \
+                  `cargo mutants` run passes `--cargo-arg=--locked`, so that no build in CI or \
+                  `just` rewrites `Cargo.lock`.",
+        detail: "Reads every `.yml` or `.yaml` file directly in `.github/workflows/`, every \
+                 `action.yml` or `action.yaml` below `.github/actions/` (the walk enters an \
+                 action's directories whatever their names), and the root file named \
+                 `justfile` (not `Justfile` or `.justfile`), as words, without a shell or YAML \
+                 parser. A command is the words after a word `cargo`, \
                  alone or after `(` or `@`, outside quotes, up to a pipe, an or-list, `&&`, \
                  `--` (the program's arguments follow it), or a word that ends in `)` or `;`, \
                  on one line or on lines that a trailing `\\` joins. Comments, from the first \
-                 ` #` on, and the values of YAML keys other than `run` are skipped. Exempt: \
+                 ` #` on, and every line that starts with a YAML key other than `run`, are \
+                 skipped. Exempt: \
                  `cargo xtask`, whose alias in `.cargo/config.toml` passes `--locked` (the rule \
                  does not read the alias, and the alias locks only xtask's own build, not the \
                  cargo commands xtask runs: #270), and `cargo mutants --list`, which builds \
                  nothing. It misses a command inside quotes, as in `\"$(cargo ..)\"` or \
                  `bash -c 'cargo ..'`, after a backtick or a `;` with no space, after a ` #` \
-                 inside quotes, an operator glued to a word, as in `cargo build&&x --locked`, \
-                 and the composite actions in `.github/actions/` (#263). It reports a command \
-                 that builds nothing and takes no `--locked`, such as `cargo fmt`, and the first \
-                 line of a command that a YAML folded block (`>-`) continues on the next, even \
-                 when `--locked` is there. `cargo mutants` hands `--cargo-arg` to its build and \
-                 test runs (cargo-mutants 27.1.0, `cargo_argv` in `src/cargo.rs`).",
+                 inside quotes, a YAML-quoted value such as `run: \"cargo ..\"`, an operator \
+                 glued to a word, as in `cargo build&&x --locked`, a shell line in a literal \
+                 `run` block that starts like a YAML key, such as `foo:cargo test`, a local \
+                 action outside `.github/actions/`, such as a root `action.yml`, and an action \
+                 inside a nested checkout below `.github/actions/`, which the walk skips. It \
+                 reports a command that builds nothing and takes no `--locked`, such as \
+                 `cargo fmt`, the first line of a command that a YAML folded block (`>-`) \
+                 continues on the next, even when `--locked` is there, and a word `cargo` on a \
+                 continuation line of a block scalar under another key, such as a multi-line \
+                 `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
+                 its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
+                 `src/cargo.rs`).",
         reference: "ADR-0001",
     },
     Rule {

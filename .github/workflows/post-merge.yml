@@ -158,8 +158,9 @@ jobs:
           cargo mutants --list --colors never --shard "$SHARD" --sharding slice
           > shard.list
       # Each mutant has a fixed 120 seconds, and the unmutated baseline has no limit of its own.
-      # The dependencies are built at `opt-level = 2`, as in `mutants.yml`, which about halves
-      # the suite's time and keeps every test; the workspace's crates keep the debug build.
+      # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test
+      # builds, which about halves the suite's time and keeps every test; the workspace's crates
+      # keep the debug build.
       # The step's limit is below the job's, so that the next steps still report and upload.
       - name: cargo mutants
         id: mutants
@@ -168,7 +169,6 @@ jobs:
           status=0
           cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
             --cargo-arg=--locked \
-            --cargo-arg='--config=profile.dev.package."*".opt-level=2' \
             --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
           echo "$status" > mutants.exit
           exit "$status"

@@ -497,8 +497,8 @@ fn mutation_run(
     verdict.notes.push(format!("Mutants in {}: {count}, missed: {missed_count}.", workspace.name));
     // The registry's tables are data, which the rule-set check reads, so a data-only change
     // passes with no mutant. Every other hunk needs one of its own, unless each of its lines is
-    // exempt (`hunks::is_exempt`): a comment or blank, test code, a dispatch call, a new
-    // declaration, or a registration that a dispatch call appended lints to.
+    // exempt (`hunks::is_exempt`): a comment or blank, test code, a dispatch call, or a new
+    // declaration.
     let placed =
         if count == 0 { Ok(BTreeMap::new()) } else { mutant_starts(run, workspace.directory) };
     let here = match placed {
@@ -612,9 +612,8 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
 }
 
 /// Every hunk of `path` that needs a mutant and contains none, as an unproven item, with the
-/// first lines of the mutants by file in `starts`. Besides the test module, `class` names the
-/// lines that need none: in the head, the dispatch calls and the new declarations; in the
-/// base, the statements that a dispatch call appended lints to.
+/// first lines of the mutants by file in `starts`. Besides the test module on both sides,
+/// `class` names the head lines that need none: the dispatch calls and the new declarations.
 ///
 /// # Errors
 ///
@@ -634,10 +633,9 @@ pub(crate) fn uncovered_hunks(
         }
     };
     let of = |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
-    let (mut base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
+    let (base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
     head_ranges.extend(of(&class.dispatch));
     head_ranges.extend(of(&class.declarations));
-    base_ranges.extend(of(&class.replaced));
     let lines = starts.get(path).map_or(&[][..], Vec::as_slice);
     let mut unproven = Vec::new();
     for hunk in super::hunks::hunks(base, head, path, work)? {

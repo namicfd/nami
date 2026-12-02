@@ -597,9 +597,9 @@ fn without_comment(value: &str) -> &str {
 /// The id of the rule that every cargo command in CI and `just` passes `--locked`.
 const CARGO_LOCKED: &str = "cargo-locked";
 
-/// Reports every cargo command in the workflow or justfile `text` that may rewrite
-/// `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run without
-/// `--cargo-arg=--locked` (ADR-0001).
+/// Reports every cargo command in the workflow, composite action or justfile `text` that may
+/// rewrite `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run
+/// without `--cargo-arg=--locked` (ADR-0001).
 ///
 /// Tidy adds no crate for a shell or YAML parser (ADR-0001), so this reads words. A command is the
 /// words after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`,
@@ -629,8 +629,9 @@ pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
     violations
 }
 
-/// The shell code on one line of a workflow or justfile: nothing for a comment or a YAML key
-/// other than `run`, the value of a `run:` key, and otherwise the line without its comment.
+/// The shell code on one line of a workflow, composite action or justfile: nothing for a comment
+/// or a YAML key other than `run`, the value of a `run:` key, and otherwise the line without its
+/// comment.
 fn shell_code(line: &str) -> &str {
     let code = without_comment(line);
     if code.starts_with('#') {
@@ -962,6 +963,25 @@ mod tests {
         assert_eq!(unlocked_lines(": cargo test\n"), [1], "an empty key is no YAML key");
         assert_eq!(unlocked_lines("echo a:b; cargo test\n"), [1]);
         assert_eq!(unlocked_lines("cargo +nightly xtask tidy\n"), none);
+    }
+
+    // Goal: the rule reads an action's layout as it reads a workflow's: the `run:` block of a
+    // step below `runs:` is code, and a step's `name: cargo build` is not. That
+    // tidy sends an action to this rule at all is tested with the file kinds, in `tidy.rs`.
+    #[test]
+    fn composite_action_steps_are_read() {
+        let action = |run: &str| {
+            let text = format!(
+                "name: setup\nruns:\n  using: composite\n  steps:\n    - name: cargo build\n      \
+                 shell: bash\n      run: |\n        {run}\n"
+            );
+            let violations =
+                super::check_cargo_locked(Path::new(".github/actions/setup/action.yml"), &text);
+            assert!(violations.iter().all(|violation| violation.rule == super::CARGO_LOCKED));
+            violations.iter().map(|violation| violation.line).collect::<Vec<u32>>()
+        };
+        assert_eq!(action("cargo install just@1.59.0"), [8]);
+        assert_eq!(action("cargo install --locked just@1.59.0"), Vec::<u32>::new());
     }
 
     // Goal: comments, YAML keys other than `run`, quoted text and words that only contain

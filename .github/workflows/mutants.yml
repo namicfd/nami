@@ -16,11 +16,10 @@
 # - the suite's time against each mutant's limit: each mutant has a fixed 120 seconds
 #   (`--minimum-test-timeout 120 --timeout-multiplier 0`; cargo-mutants 27.1.0 sets a mutant's
 #   limit to the larger of the minimum and the multiple of the baseline), and a missed mutant
-#   runs the whole suite. So the shards build the dependencies, `syn` among them, at
-#   `opt-level = 2` (`--cargo-arg`, for both the build and the test run), which about halves the
-#   time of xtask's suite and keeps it well below the limit. Every test runs. Only the
-#   workspace's own crates are rebuilt for each mutant, and they keep the debug build, with its
-#   checks.
+#   runs the whole suite. The workspace `Cargo.toml` builds the dependencies, `syn` among them,
+#   at `opt-level = 2` in dev and test builds, which about halves the time of xtask's suite and
+#   keeps it well below the limit. Every test runs. Only the workspace's own crates are rebuilt
+#   for each mutant, and they keep the debug build, with its checks.
 # - the baseline has no limit of its own (`--timeout` would limit it too), only the step's.
 # - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, more
 #   than one job's budget. `shards` counts the mutants and splits them into slices of at most
@@ -117,7 +116,6 @@ jobs:
           status=0
           cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
             --cargo-arg=--locked \
-            --cargo-arg='--config=profile.dev.package."*".opt-level=2' \
             --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
           echo "$status" > mutants.exit
           exit "$status"
