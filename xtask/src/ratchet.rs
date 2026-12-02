@@ -262,16 +262,16 @@ impl Step {
 
 /// Faults that the fault-injection test plants; the command line never sets any.
 ///
-/// They act at the steps' real points: `find` records a finding where its step reaches its body
-/// ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
+/// They act at the steps' real points: each step of `find` records a finding where it reaches its
+/// body ([`Verdict::reach`]); `fail` makes a read of its step fail where the step reads its input
 /// ([`Verdict::inject`]), the first read after that finding if the step also finds, so that the
 /// step finds and then fails; and `fail_observing` makes that phase of `observe` fail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Faults {
+pub struct Faults<'a> {
     /// The step whose read of its input fails, after its finding if `find` names it too.
     pub fail: Option<Step>,
-    /// The step that records a planted finding when it reaches its body.
-    pub find: Option<Step>,
+    /// The steps that record a planted finding when they reach their body, each its own.
+    pub find: &'a [Step],
     /// The phase of `observe` that fails.
     pub fail_observing: Option<Step>,
     /// The kind `fail` is recorded as, whatever the step's own error path says: `None` keeps
@@ -401,7 +401,7 @@ pub struct Tools<'a> {
     /// ([`carry`]), or why it could not be read; `None` reads the observations'.
     pub carried: Option<Result<carry::Carried, String>>,
     /// Faults for the fault-injection test; [`Faults::default`] everywhere else.
-    pub faults: Faults,
+    pub faults: Faults<'a>,
 }
 
 impl Tools<'_> {
@@ -545,7 +545,7 @@ impl Verdict {
             return;
         }
         self.reached.push(step);
-        if tools.faults.find == Some(step) {
+        if tools.faults.find.contains(&step) {
             let message = format!("an injected finding of the step `{}`", step.name());
             let place = format!("injected/{}", step.name());
             self.record(Finding::new(&place, Check::RuleSet, message));
@@ -568,7 +568,7 @@ impl Verdict {
         read: Result<T, E>,
     ) -> Result<T, String> {
         let faults = tools.faults;
-        let after_finding = faults.find != Some(step) || self.reached.contains(&step);
+        let after_finding = !faults.find.contains(&step) || self.reached.contains(&step);
         if faults.fail == Some(step) && after_finding {
             self.progress.injected_as = faults.fail_as;
             return Err("an injected failure".to_owned());

@@ -73,8 +73,13 @@ has no fixture files: make it fire in `broken_workspace()` in `xtask/src/tidy.rs
 ### A dylint lint
 
 1. Add a module in `lints/src/`, declare the lint in `lints/src/lib.rs` at `Deny`, and register
-   its pass in `register_lints`. `just dylint` does not deny warnings, so a `Warn` lint gates
-   nothing.
+   it and its pass in `register_lints`, with a `register_lints(&[NAME]);` statement of its own.
+   `just dylint` does not deny warnings, so a `Warn` lint gates nothing. Put each new line at its
+   place by name: the lint's item in the module doc's list, the `mod` line, the lint's block
+   (declaration, pass and `impl`) and its two registration lines. Tidy's `lint-library-order`
+   checks it, and rustfmt sorts the `mod` lines. Two pull requests that add lints whose names
+   sort into different places then edit different lines. Two names that sort between the same
+   neighbours still conflict: the second pull request resolves that by hand.
 2. Add `lints/ui/<name>.rs` with the cases that must fire and the ones that must not, and its
    `.stderr`. Read every line of the expected output before you accept it.
 3. Run `cargo test --locked` inside `lints/`, then `just dylint` from the root.
