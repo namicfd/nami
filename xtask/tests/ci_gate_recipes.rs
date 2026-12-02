@@ -220,8 +220,10 @@ fn read_gate(gate: &Job) -> Gate {
             }
             let listed = text.strip_prefix("for part in ").unwrap_or(text);
             in_list = !listed.ends_with("; do");
-            let item = listed.strip_suffix("; do").unwrap_or(listed);
-            read.parts.push_str(item.strip_suffix('\\').unwrap_or(item).trim());
+            let ended = listed.strip_suffix("; do").or_else(|| listed.strip_suffix(" \\"));
+            let item =
+                ended.unwrap_or_else(|| panic!("a line of the list ends ` \\` or `; do`: {line}"));
+            read.parts.push_str(item.trim());
             read.parts.push(' ');
             continue;
         }
@@ -268,19 +270,27 @@ fn yaml_key(line: &str) -> &str {
     text.split_once(':').map_or("", |(key, _)| key.trim().trim_matches(['"', '\'']))
 }
 
+/// A step of a job that `gate` needs, as [`check_needed_job`] reads it.
+struct Step {
+    /// The keys of its lines, in order: "" for a line without a colon.
+    keys: Vec<String>,
+    /// Whether one of its lines is `run: just ...`.
+    runs_just: bool,
+}
+
 /// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: nothing in
-/// it has `continue-on-error:`, the job has no `if:`, and neither has a step that runs `just`.
+/// it has `continue-on-error:`, the job has no `if:`, and a step that runs `just` has only the
+/// keys `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip or replace its recipes.
 /// A step starts at a line `      - `, six spaces deep, and holds the lines below it that are
 /// indented deeper; a `run: just` or `if:` line outside a step fails.
 fn check_needed_job(job: &Job) {
     let key = &job.key;
-    // Per step: whether it has an `if:`, and whether it runs `just`.
-    let mut steps: Vec<(bool, bool)> = Vec::new();
+    let mut steps: Vec<Step> = Vec::new();
     let mut in_step = false;
     for line in job.body.lines() {
         let starts_step = line.starts_with("      - ");
         if starts_step {
-            steps.push((false, false));
+            steps.push(Step { keys: Vec::new(), runs_just: false });
         }
         in_step = starts_step || (in_step && line.starts_with("        "));
         let line_key = yaml_key(line);
@@ -288,21 +298,24 @@ fn check_needed_job(job: &Job) {
             line_key, "continue-on-error",
             "job `{key}` fails when a step fails: no `continue-on-error:`: {line}"
         );
-        let is_if = line_key == "if";
         let runs_just = line.trim().trim_start_matches("- ").starts_with("run: just ");
         if in_step {
             let step = steps.last_mut().expect("a line `      - ` started the step");
-            step.0 |= is_if;
-            step.1 |= runs_just;
+            step.keys.push(line_key.to_owned());
+            step.runs_just |= runs_just;
         } else {
+            let is_if = line_key == "if";
             assert!(!is_if, "job `{key}`, which `gate` needs, runs whatever happens: {line}");
             assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
         }
     }
-    assert!(
-        steps.iter().all(|&(has_if, runs)| !(has_if && runs)),
-        "job `{key}` runs each step that runs `just` whatever happens: no `if:` on it"
-    );
+    for step in steps.iter().filter(|step| step.runs_just) {
+        assert!(
+            step.keys.iter().all(|step_key| step_key == "name" || step_key == "run"),
+            "job `{key}`: a step that runs `just` has only `name:` and `run:`: {:?}",
+            step.keys
+        );
+    }
 }
 
 /// The jobs that `gate` needs, from its one line `needs: [<jobs>]`.
@@ -474,10 +487,11 @@ fn unexpected_shapes_fail() {
 
 // Goal: an edit that lets `gate` pass while a part fails fails the reader. Method: drop
 // `gate`'s `if: always()`, change its `!= success` test or its `exit "$failed"`, add a
-// `continue-on-error:` to it, or smuggle a command into or leave unterminated its loop's list;
-// give a needed job an `if:`, a quoted `'if':` or a `continue-on-error:`, give its step that
-// runs `just` an `if:` or a `continue-on-error:`, or run `just` outside a step. Each fails
-// for the reason it names.
+// `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
+// unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
+// that list unterminated; give a needed job an `if:`, a quoted `'if':` or a
+// `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:` or a
+// `continue-on-error:`, or run `just` outside a step. Each fails for the reason it names.
 #[test]
 fn edits_that_disable_gate_fail() {
     let fails = |workflow: String, reason: &str| {
@@ -492,12 +506,24 @@ fn edits_that_disable_gate_fail() {
     let quiet = "    if: always()\n    continue-on-error: true\n";
     fails(good().replace("    if: always()\n", quiet), shape);
     fails(good().replace("${A}\"; do", "${A}\"; do exit 0; done; for x in \"y\"; do"), "a part");
-    fails(good().replace("${A}\"; do", "${A}\" \\"), "ends with `; do`");
+    fails(good().replace("${A}\"; do", "${A}\" \\"), "ends ` \\` or `; do`");
+    let part = "\"part a=${A}\"";
+    fails(good().replace(part, "part=${A}"), "`\"<label>=${<NAME>}\" ...`");
+    fails(good().replace(part, "\"part `a`=${A}\""), "a plain label");
+    fails(good().replace(part, "\"part a=${a}\""), "an uppercase variable name");
+    fails(good().replace(part, "\"part a=${A}\" \"part b=${B}\""), "names only results");
+    let default = good().replace("needs.a.result }}", "needs.a.result || 'success' }}");
+    fails(default, "needs.<job>.result }}`");
     let job_if = "runs whatever happens";
     fails(workflow_with(&format!("    if: false\n{STEP}"), ""), job_if);
     fails(workflow_with(&format!("    'if': false\n{STEP}"), ""), job_if);
+    let only_name_run = "has only `name:` and `run:`";
     let step_if = STEP.replace("        run:", "        if: false\n        run:");
-    fails(workflow_with(&step_if, ""), "no `if:` on it");
+    fails(workflow_with(&step_if, ""), only_name_run);
+    let shell = format!("{STEP}        shell: \"true {{0}}\"\n");
+    fails(workflow_with(&shell, ""), only_name_run);
+    let dry_run = format!("{STEP}        env:\n          JUST_DRY_RUN: true\n");
+    fails(workflow_with(&dry_run, ""), only_name_run);
     let job_quiet = format!("    continue-on-error: true\n{STEP}");
     fails(workflow_with(&job_quiet, ""), "no `continue-on-error:`");
     let step_quiet = format!("{STEP}        continue-on-error: true\n");
