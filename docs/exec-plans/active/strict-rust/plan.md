@@ -247,15 +247,22 @@ comment blocks on `main`: no narration, about 245 lines of history, about 10 wro
 #### The rule
 
 Tidy rule `comment-history`, in `text.rs` beside `debt-marker`: a Rust comment (`//`, `///`,
-`//!`) holds no issue or pull request number (`#<digits>`) and no review provenance (`review of`,
-`'s review`, `round <n>`, `rounds <n>`), outside code spans (`TIGER_STYLE.md`, Comments, docs
-and commits). Exempt: `lints/ui/`, whose files are compiler test input, and the `// path:` line
-of fixtures. The message says how to fix it: drop the reference and keep the reason; history
-goes in the commit message, a reason that outlives the change cites an ADR, and open work is a
-task.
+`//!`) holds no issue or pull request number (`#<digits>`) and no review round (`round <n>`,
+`rounds <n>`), outside code (`TIGER_STYLE.md`, Comments, docs and commits). Each block of one
+kind on consecutive lines is matched as one text, because rustfmt's wrapping can split "round"
+from its number. Code is the lines of a fenced block and each code span, read as Markdown reads
+it: a run of backticks opens a span that the next run of the same length closes. Exempt:
+`lints/ui/`, whose files are compiler test input, and the `// path:` line of fixtures. The
+message says how to fix it: drop the reference and keep the reason; history goes in the commit
+message, a reason that outlives the change cites an ADR, and open work is a task.
+
+"review of" and "'s review" without a number are left to review: the review code uses them for
+what it does ("the reviewer app's review of the head"), and with a number `#<digits>` reports
+them already.
 
 The style guide states the rule since the maintainer's decision of 2026-12-01, so the rule needs
-no ADR. `retag-style-guide` tags it.
+no ADR. `retag-style-guide` tags it, and keeps `[review]` on the bullet for history that names
+no number, which tidy does not see.
 
 #### The clean-up
 

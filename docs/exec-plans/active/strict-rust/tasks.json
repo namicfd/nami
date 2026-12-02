@@ -79,7 +79,6 @@
         "lints-paths-docs"
       ],
       "owner_paths": [
-        "docs/RULES.md",
         "xtask/fixtures/tidy",
         "xtask/src",
         "xtask/tests",
