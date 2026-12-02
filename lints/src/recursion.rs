@@ -315,7 +315,9 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
 /// of the type without ever dropping it, through a `ManuallyDrop` or a `PhantomData` of itself,
 /// a reference or a `Weak`, does not count as holding it. A type whose doc names
 /// the constant that caps how deep its values nest (see `DEPTH_CAP_MARKER`) is not reported, and
-/// a doc line that names no such constant, or sits on a type that does not hold itself, is.
+/// a doc line that names no such constant, or sits on a type that does not hold itself, is. The
+/// exemption applies only where the walk finishes: a type that the walk cannot finish
+/// (`DropUnknown::TooLarge`, `DropUnknown::Unnormalized`) is reported whatever its doc says.
 pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
     let tcx = cx.tcx;
     for item in tcx.hir_crate_items(()).definitions() {
