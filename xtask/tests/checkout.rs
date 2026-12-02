@@ -104,8 +104,8 @@ fn git(directory: &Path, arguments: &[&str]) {
     let _stdout = git_output(directory, arguments);
 }
 
-/// What one run of the stop hook did.
-struct Stopped {
+/// What one run of the built `xtask` did: its exit code and its stderr.
+struct Ran {
     code: Option<i32>,
     stderr: String,
 }
@@ -217,7 +217,7 @@ impl Scratch {
     }
 
     /// Stops the agent of the session `id`, if any, in the checkout.
-    fn stop(&self, id: Option<&str>, stop_hook_active: bool) -> Stopped {
+    fn stop(&self, id: Option<&str>, stop_hook_active: bool) -> Ran {
         let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();
         let payload = format!(
@@ -226,7 +226,7 @@ impl Scratch {
         );
         let output = self.hook("stop", &payload, &[]);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Stopped { code: output.status.code(), stderr }
+        Ran { code: output.status.code(), stderr }
     }
 
     /// How often the gate ran: the fake `just` writes one line per call.
@@ -348,7 +348,7 @@ fn stop_blocks_a_committed_violation_then_gives_up() {
     scratch.write("violation.txt", "x\n");
     scratch.commit("violation");
     for attempt in 1..=3 {
-        let Stopped { code, stderr } = scratch.stop(Some("s1"), attempt > 1);
+        let Ran { code, stderr } = scratch.stop(Some("s1"), attempt > 1);
         assert_eq!(code, Some(2), "a failing gate blocks: {stderr}");
         assert!(stderr.contains(&format!("blocked stop {attempt} of 3")), "{stderr}");
         assert!(stderr.contains("violation.txt must not exist"), "the gate's output: {stderr}");
@@ -1084,12 +1084,6 @@ fn scratch_workspace(name: &str) -> Scratch {
     scratch
 }
 
-/// What one run of the built `xtask` did: its exit code and its stderr.
-struct Ran {
-    code: Option<i32>,
-    stderr: String,
-}
-
 /// Runs the built `xtask` with `arguments` in `root`, with `environment` added and nothing on
 /// stdin.
 fn run_xtask(root: &Path, arguments: &[&str], environment: &[(&str, &Path)]) -> Ran {
@@ -1153,16 +1147,20 @@ fn adr_new_writes_the_kind_its_flag_names() {
 }
 
 /// A stand-in for `cargo` and `rustfmt` under `cargo xtask fmt`: it records its name and its
-/// arguments in the file that `NAMI_TEST_CALLS` names, and exits with `NAMI_TEST_EXIT`.
+/// arguments in the file that `NAMI_TEST_CALLS` names, and fails if `NAMI_TEST_FAILING` is its
+/// name.
 const FAKE_FORMATTER: &str = r#"#!/bin/sh
 echo "${0##*/}|$*" >> "$NAMI_TEST_CALLS"
-exit "$NAMI_TEST_EXIT"
+if [ "${0##*/}" = "$NAMI_TEST_FAILING" ]; then
+    exit 1
+fi
 "#;
 
 // Goal: `cargo xtask fmt` and `fmt --check` run every formatter with the pinned nightly, pass
 // `--check` only when asked, and exit 0 only if every formatter does; any other argument is
 // refused before a formatter runs. Method: run the binary in a scratch workspace with the fake
-// formatter as both `cargo` and `rustfmt`, first on `PATH`, once exiting 0 and once 1.
+// formatter as both `cargo` and `rustfmt`, first on `PATH`, with none of them failing, then
+// only the two `cargo` runs, which come first, then only `rustfmt`, which comes last.
 #[test]
 fn fmt_exits_as_its_formatters_do() {
     let scratch = scratch_workspace("fmt-dispatch");
@@ -1179,14 +1177,14 @@ fn fmt_exits_as_its_formatters_do() {
     let entries = iter::once(formatters).chain(env::split_paths(&system_path));
     let path = env::join_paths(entries).expect("the scratch path holds no separator");
     let calls = scratch.directory.join("formatter-calls");
-    let fmt = |arguments: &[&str], exit: &str| -> (Ran, Vec<String>) {
+    let fmt = |arguments: &[&str], failing: &str| -> (Ran, Vec<String>) {
         if calls.exists() {
             fs::remove_file(&calls).expect("the scratch directory is writable");
         }
         let environment = [
             ("PATH", Path::new(&path)),
             ("NAMI_TEST_CALLS", calls.as_path()),
-            ("NAMI_TEST_EXIT", Path::new(exit)),
+            ("NAMI_TEST_FAILING", Path::new(failing)),
         ];
         let command: Vec<&str> = iter::once("fmt").chain(arguments.iter().copied()).collect();
         let ran = run_xtask(&root, &command, &environment);
@@ -1202,15 +1200,17 @@ fn fmt_exits_as_its_formatters_do() {
         ]
     };
     for (arguments, check) in [(&[][..], ""), (&["--check"][..], " --check")] {
-        let (passed, passed_calls) = fmt(arguments, "0");
+        let (passed, passed_calls) = fmt(arguments, "none");
         assert_eq!(passed.code, Some(0), "fmt {arguments:?} passes: {}", passed.stderr);
         assert_eq!(passed_calls, expected(check), "fmt {arguments:?} runs every formatter");
-        let (failed, failed_calls) = fmt(arguments, "1");
-        assert_eq!(failed.code, Some(1), "fmt {arguments:?} fails with its formatters");
-        assert!(failed.stderr.contains("fmt: a formatter run failed"), "{}", failed.stderr);
-        assert_eq!(failed_calls, expected(check), "a failed run does not stop the others");
+        for failing in ["cargo", "rustfmt"] {
+            let (failed, failed_calls) = fmt(arguments, failing);
+            assert_eq!(failed.code, Some(1), "fmt {arguments:?} fails with {failing}");
+            assert!(failed.stderr.contains("fmt: a formatter run failed"), "{}", failed.stderr);
+            assert_eq!(failed_calls, expected(check), "a failed run does not stop the others");
+        }
     }
-    let (refused, refused_calls) = fmt(&["--write"], "0");
+    let (refused, refused_calls) = fmt(&["--write"], "none");
     assert_eq!(refused.code, Some(1), "an unknown argument is refused: {}", refused.stderr);
     assert!(refused.stderr.starts_with("usage: cargo xtask fmt [--check]"), "{}", refused.stderr);
     assert_eq!(refused_calls, Vec::<String>::new(), "and no formatter runs");
