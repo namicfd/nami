@@ -5,7 +5,7 @@ use std::path::Path;
 
 use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
-pub use super::is_adr_file_name;
+pub(crate) use super::is_adr_file_name;
 
 /// Sections every ADR must have (ADR-0000).
 const ADR_SECTIONS: [&str; 6] = [
@@ -32,7 +32,7 @@ const ADR_STATUSES: [&str; 4] = [
 /// Checks one ADR: any status line it has is well formed, and it has every section (ADR-0000,
 /// ADR-20261129-1613). Whether it is indexed is no longer checked: the index is printed from
 /// the ADR files, so it lists every one (ADR-20261201-1517).
-pub fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
+pub(crate) fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     assert!(is_adr_file_name(&name), "check_adr is called on ADR files only");
     let mut violations = Vec::new();
@@ -56,7 +56,7 @@ pub fn check_adr(relative: &Path, text: &str) -> Vec<Violation> {
 
 /// The paths of the ADR files of both kinds in the tree, relative to the root and sorted: the
 /// context of the rule `adr-number`. Both kinds share one ID space (ADR-20261129-0742).
-pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
     let is_adr = |path: &&std::path::PathBuf| {
         path.file_name().is_some_and(|name| is_adr_file_name(&name.to_string_lossy()))
     };
@@ -77,10 +77,14 @@ pub fn adr_file_names(root: &Path) -> io::Result<Vec<String>> {
 /// Two branches that each start an ADR in the same UTC minute merge without a conflict,
 /// because the slugs differ. This rule sees the clash, in the merge queue at the latest. The
 /// title check catches an ADR that was moved by renaming its file alone.
-pub fn check_adr_number(relative: &Path, text: &str, adr_paths: &[String]) -> Vec<Violation> {
+pub(crate) fn check_adr_number(
+    relative: &Path,
+    text: &str,
+    adr_paths: &[String],
+) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
-    let id = crate::adr::id::AdrId::of_file_name(&name);
-    let id = id.expect("check_adr_number is called on ADR files only");
+    let parsed = crate::adr::id::AdrId::of_file_name(&name);
+    let id = parsed.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
     let id_of = |path: &str| {
         let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());

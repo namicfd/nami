@@ -48,12 +48,12 @@ const USE_TREES_MAX: u32 = 100_000;
 const TESTS_DIRECTORY: &str = "tests";
 
 /// The result of checking one file.
-pub struct Report {
+pub(crate) struct Report {
     pub violations: Vec<Violation>,
 }
 
 /// Parses `text` and runs every syntax rule that applies to `scope`.
-pub fn check(path: &Path, text: &str, scope: Scope) -> Report {
+pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     let file = match syn::parse_file(text) {
         Ok(file) => file,
         Err(error) => {
@@ -697,7 +697,7 @@ fn adaptor_step<'ast>(
         return Step::Known(false);
     }
     match (combine_of(method), argument) {
-        (Some(combine), Some(argument)) => Step::Pair(combine, receiver, argument),
+        (Some(combine), Some(other)) => Step::Pair(combine, receiver, other),
         _ => Step::Through(receiver),
     }
 }
@@ -988,10 +988,10 @@ impl<'ast> Visit<'ast> for FloatEqualityFinder {
         let floats = &self.floats;
         let has_float =
             is_float_operand(&node.left, floats) || is_float_operand(&node.right, floats);
-        if let Some(operator) = operator
+        if let Some(spelled) = operator
             && has_float
         {
-            self.found.push((node.op.span(), operator));
+            self.found.push((node.op.span(), spelled));
         }
         visit::visit_expr_binary(self, node);
     }
@@ -1127,9 +1127,9 @@ mod tests {
         report.violations.iter().map(|violation| violation.rule).collect()
     }
 
-    /// The rules that fire on `text` in a file at `path`. The scope follows from the path.
-    fn rules_at(path: &str, text: &str) -> Vec<&'static str> {
-        let path = Path::new(path);
+    /// The rules that fire on `text` in a file at `relative`. The scope follows from the path.
+    fn rules_at(relative: &str, text: &str) -> Vec<&'static str> {
+        let path = Path::new(relative);
         let report = check(path, text, Scope::of(path));
         report.violations.iter().map(|violation| violation.rule).collect()
     }

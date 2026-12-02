@@ -54,6 +54,14 @@ const ONE_FORM_LINTS: [&str; 11] = [
     "unused_lifetimes",
 ];
 
+/// The lints that ban shadowing a name, for whatever reason (ADR-0033, point 2; strict-rust task
+/// `lints-shadowing-visibility`).
+const SHADOWING_LINTS: [&str; 3] = ["shadow_unrelated", "shadow_same", "shadow_reuse"];
+
+/// The lints that make a crate-private item say so (ADR-0033, point 2; strict-rust task
+/// `lints-shadowing-visibility`).
+const VISIBILITY_LINTS: [&str; 1] = ["unreachable_pub"];
+
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
     code: String,
@@ -114,6 +122,29 @@ fn every_configured_lint_fires() {
 // their fixtures alone, under the root's lint tables and `clippy.toml`.
 #[test]
 fn one_form_lints_fire() {
+    assert_lints_fire(&ONE_FORM_LINTS, "one-form");
+}
+
+// Goal: no name is shadowed, not even to refine the same quantity (ADR-0033, point 2): the
+// three shadowing lints stay switched on and keep firing. Method: as `one_form_lints_fire`.
+#[test]
+fn shadowing_lints_fire() {
+    assert_lints_fire(&SHADOWING_LINTS, "shadowing");
+}
+
+// Goal: an item that is reachable only inside its crate is `pub(crate)`, not `pub`
+// (ADR-0033, point 2): `unreachable_pub` stays switched on and keeps firing. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn visibility_lints_fire() {
+    assert_lints_fire(&VISIBILITY_LINTS, "visibility");
+}
+
+/// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
+/// planted violation of each, in a crate of their fixtures alone. `family` names the lints in
+/// the messages.
+fn assert_lints_fire(lints: &[&str], family: &str) {
+    assert!(!lints.is_empty(), "the {family} lints are listed");
     let root = xtask::workspace_root();
     let manifest = read(&root.join("Cargo.toml"));
     let configuration = read(&root.join("clippy.toml"));
@@ -121,17 +152,17 @@ fn one_form_lints_fire() {
     for table in LINT_TABLES {
         enabled.extend(enabled_lints(&manifest, &format!("[workspace.lints.{table}]")));
     }
-    let off: Vec<&str> =
-        ONE_FORM_LINTS.into_iter().filter(|lint| !enabled.iter().any(|on| on == lint)).collect();
+    let off: Vec<&&str> =
+        lints.iter().filter(|lint| !enabled.iter().any(|on| on == **lint)).collect();
     assert!(off.is_empty(), "the lint table does not switch on {off:?} (ADR-0033, point 2)");
     let fixtures: Vec<(String, String)> = fixtures(&root)
         .into_iter()
-        .filter(|(name, _text)| ONE_FORM_LINTS.contains(&name.as_str()))
+        .filter(|(name, _text)| lints.contains(&name.as_str()))
         .collect();
-    assert_eq!(fixtures.len(), ONE_FORM_LINTS.len(), "a fixture for each one-form lint");
+    assert_eq!(fixtures.len(), lints.len(), "a fixture for each {family} lint");
     let diagnostics = run_clippy(&root, &manifest, &configuration, &fixtures);
     let silent = silent_fixtures(&fixtures, &diagnostics);
-    assert!(silent.is_empty(), "these one-form lints did not fire: {silent:#?}");
+    assert!(silent.is_empty(), "these {family} lints did not fire: {silent:#?}");
 }
 
 /// The planted diagnostics of `fixtures` that are not among `diagnostics`, each in its own file.
@@ -184,10 +215,10 @@ fn fixtures(root: &Path) -> Vec<(String, String)> {
 /// The diagnostic codes that the fixture plants, from its first line.
 fn expected_codes(name: &str, text: &str) -> Vec<String> {
     let first = text.lines().next().unwrap_or_default();
-    let codes = first.strip_prefix(MARKER).unwrap_or_else(|| {
+    let listed = first.strip_prefix(MARKER).unwrap_or_else(|| {
         panic!("{FIXTURES}/{name}.rs must start with `{MARKER}<code>`, the diagnostic it plants")
     });
-    let codes: Vec<String> = codes.split(", ").map(str::to_owned).collect();
+    let codes: Vec<String> = listed.split(", ").map(str::to_owned).collect();
     assert!(codes.iter().all(|code| !code.is_empty()), "{FIXTURES}/{name}.rs names an empty code");
     codes
 }
@@ -230,15 +261,15 @@ fn section<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
 /// The lints that the section `header` sets to `warn`, `deny` or `forbid`.
 fn enabled_lints(manifest: &str, header: &str) -> Vec<String> {
     let mut enabled = Vec::new();
-    for line in section(manifest, header) {
-        let line = line.trim();
+    for raw in section(manifest, header) {
+        let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let (name, value) = line.split_once('=').unwrap_or_else(|| {
+        let (key, value) = line.split_once('=').unwrap_or_else(|| {
             panic!("{header} line `{line}` is not `lint = level`; teach this test its form")
         });
-        let name = name.trim();
+        let name = key.trim();
         let is_name =
             name.chars().all(|character| character.is_ascii_lowercase() || character == '_');
         assert!(is_name, "{header} names the lint `{name}`, which is no lint name");

@@ -36,11 +36,11 @@ struct FakeTests {
 
 impl Acceptance for FakeTests {
     fn check(&self, tasks: &[&Task]) -> Result<Vec<Result<(), String>>, String> {
-        let verdicts = tasks.iter().map(|task| {
+        let checked = tasks.iter().map(|task| {
             self.ran.borrow_mut().push(format!("{}={}", task.id, task.acceptance.join(",")));
             if self.failing.contains(&task.id) { Err("a test failed".to_owned()) } else { Ok(()) }
         });
-        let mut verdicts: Vec<Result<(), String>> = verdicts.collect();
+        let mut verdicts: Vec<Result<(), String>> = checked.collect();
         if self.short {
             let _ = verdicts.pop();
         }
@@ -49,8 +49,8 @@ impl Acceptance for FakeTests {
 }
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git").args(arguments).current_dir(directory).output();
-    let output = output.expect("git runs");
+    let ran = Command::new("git").args(arguments).current_dir(directory).output();
+    let output = ran.expect("git runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {arguments:?} failed: {stderr}");
     String::from_utf8(output.stdout).expect("git prints UTF-8").trim().to_owned()
@@ -321,8 +321,8 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     let _ = commit(&clone, "Another PR (#6)");
     let _ = finish_a(&clone, "Do a (#7)");
     let tests = FakeTests::default();
-    let heads = [(6, head("feature")), (7, head("task/a")), (8, head("docs/x"))];
-    let heads = heads.into_iter().chain([(10, head("task/b"))]);
+    let listed = [(6, head("feature")), (7, head("task/a")), (8, head("docs/x"))];
+    let heads = listed.into_iter().chain([(10, head("task/b"))]);
     let github = FakePulls { heads: heads.collect(), ..FakePulls::default() };
     let queue = |pull: u32| format!("gh-readonly-queue/main/pr-{pull}-{group_base}");
     let own = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(7), ""]);
@@ -409,8 +409,8 @@ fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
     assert!(own.starts_with(refusal) && own.contains("ready again"), "{own}");
     assert!(own.contains("`cargo xtask task release b`"), "{own}");
     let event = |head_repository: &str| {
-        let arguments = ["check-pr", &base, "task/b", "12", "--author", "a"];
-        let arguments = [&arguments[..], &["--head-repo", head_repository, "--repo", "o/n"]];
+        let event_arguments = ["check-pr", &base, "task/b", "12", "--author", "a"];
+        let arguments = [&event_arguments[..], &["--head-repo", head_repository, "--repo", "o/n"]];
         check(&clone, &offline, &tests, &arguments.concat())
     };
     assert!(event("o/n").starts_with(refusal), "the event's branch is the task's");

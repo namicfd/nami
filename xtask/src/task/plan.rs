@@ -56,7 +56,7 @@ pub fn load(root: &Path) -> io::Result<(Vec<Task>, Vec<Violation>)> {
             continue;
         }
         let mut plans: Vec<PathBuf> = fs::read_dir(&stage_directory)?
-            .map(|entry| entry.map(|entry| entry.path()))
+            .map(|entry| entry.map(|found| found.path()))
             .collect::<io::Result<_>>()?;
         plans.sort();
         for plan in plans.iter().filter(|path| path.is_dir()) {
@@ -191,8 +191,8 @@ fn string_field(entry: &Value, name: &str) -> Result<String, String> {
 }
 
 fn string_list(entry: &Value, name: &str) -> Result<Vec<String>, String> {
-    let items = entry.get(name).and_then(Value::as_array);
-    let items = items.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
+    let array = entry.get(name).and_then(Value::as_array);
+    let items = array.ok_or_else(|| format!("`{name}` must be an array of strings"))?;
     let strings: Option<Vec<String>> = items
         .iter()
         .map(|item| item.as_str().filter(|text| !text.is_empty()).map(str::to_owned))
@@ -237,7 +237,7 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
     }
     for task in tasks {
         for dependency in &task.depends_on {
-            let problem = match index.get(dependency.as_str()) {
+            let found = match index.get(dependency.as_str()) {
                 None => Some(format!("depends on `{dependency}`, which does not exist")),
                 Some(_) if *dependency == task.id => Some("depends on itself".to_owned()),
                 Some(&other) if task.passes && !tasks.get(other).is_some_and(|t| t.passes) => {
@@ -245,7 +245,7 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
                 }
                 Some(_) => None,
             };
-            if let Some(problem) = problem {
+            if let Some(problem) = found {
                 let message = format!("task `{}` {problem} (ADR-0011)", task.id);
                 violations.push(Violation::new(&task.file, 0, "task-graph", message));
             }
@@ -506,7 +506,7 @@ mod tests {
         let plans = root.join(super::PLANS_DIRECTORY);
         let good = r#"{"tasks": [{"id": "a", "title": "A", "depends_on": [],
             "owner_paths": ["x"], "acceptance": ["t"], "passes": false}]}"#;
-        for (directory, tasks, plan) in [
+        for (name, tasks_json, plan_md) in [
             ("active/good", Some(good), Some("### a\n")),
             ("active/no-tasks", None, Some("# Plan\n")),
             (
@@ -515,12 +515,12 @@ mod tests {
                 Some("### b\n"),
             ),
         ] {
-            let directory = plans.join(directory);
+            let directory = plans.join(name);
             std::fs::create_dir_all(&directory).unwrap();
-            if let Some(tasks) = tasks {
+            if let Some(tasks) = tasks_json {
                 std::fs::write(directory.join("tasks.json"), tasks).unwrap();
             }
-            if let Some(plan) = plan {
+            if let Some(plan) = plan_md {
                 std::fs::write(directory.join("plan.md"), plan).unwrap();
             }
         }
