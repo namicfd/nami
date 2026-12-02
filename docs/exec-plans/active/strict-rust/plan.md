@@ -164,7 +164,7 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 11 | `test-cheat-lints` | | dylint lints | ratchet |
 | 12 | `test-integrity` | `test-integrity`, `way-out-messages` | xtask command, hook, CI | owner |
 | 13 | `miri` | `mutants-required`; `miri`, `bare-metal-build` | CI | owner |
-| 14 | `bans-and-file-rules` | `escape-and-float-bans` (`escape-hatch-bans`, `float-minmax-ban`); `file-tree-rules` (`repo-hygiene`, `orphan-modules`) | `clippy.toml`, tidy ban table, `kernels::math`, workspace rules | owner |
+| 14 | `bans-and-file-rules` | `escape-and-float-bans` (`escape-hatch-bans`, `float-minmax-ban`); `file-tree-rules` (`repo-hygiene`, `orphan-modules`); `ignore-reason` in `cfg_attr` | `clippy.toml`, tidy ban table, `kernels::math`, workspace rules, tidy rule | owner |
 | 15 | `rustdoc-gate` | `citations-exist` (`cross-ref`, `expect-cites-record`); `crate-header`, `rustdoc-gate` | tidy rules, CI, crate headers | owner (citations need the tree as context; the headers touch `crates/reference`) |
 | 16 | `markdown-title` | | tidy rule | ratchet |
 | 17 | `retag-style-guide` | | style guide | owner |
@@ -463,8 +463,8 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate
-  (ADR-20261202-1021);
+- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
+  gates a test by a new `cfg` predicate (ADR-20261202-1021);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -473,9 +473,15 @@ or next to other attributes in the same one, and Miri's predicate is not exempt.
 compares each test's `ignore` and `should_panic` attributes with their predicates, the bare form
 having none: one whose predicate is not on the same test in the base is added, so
 `cfg_attr(miri, ignore)` becoming `cfg_attr(any(miri, test), ignore)` or `#[ignore]` fails. A
-changed reason alone does not. An acceptance test checks both directions for an added
-`#[cfg_attr(miri, ignore = "...")]`: it fails without the label, and a code owner's label lifts
-it.
+changed reason, the string of `ignore = "..."`, alone does not. A test whose `#[cfg(...)]`
+predicates (on the test, on an enclosing module, or at the top of its file) differ from the
+base's, or that gains a `cfg!` in its body, counts as having an added ignore too. Three
+acceptance tests check each case in both directions, failing without the label and passing
+with a code owner's: `added_cfg_attr_ignore_needs_the_label` (an added
+`#[cfg_attr(miri, ignore = "...")]`, and `should_panic` in a nested `cfg_attr`),
+`changed_ignore_predicate_needs_the_label` (`miri` becoming `any(miri, test)`) and
+`added_cfg_gate_on_a_test_needs_the_label` (`#[cfg(not(miri))]` on a test and on its module,
+and `if cfg!(miri) { return; }` in its body).
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
@@ -555,9 +561,9 @@ owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whi
 files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which the list allows),
 no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`, `.json`, `.lock`,
 `.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`, `justfile`,
-`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. It also
-extends tidy's `ignore-reason`, as [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr)
-says.
+`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. A third,
+small part comes last: [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr) extends
+tidy's `ignore-reason`.
 
 #### Escape and float bans
 
@@ -616,7 +622,8 @@ ignores any other file, so its tests never run and its code is never checked.
 #### Ignore reasons in `cfg_attr`
 
 Tidy's `ignore-reason` reports an `ignore` without a reason inside a `cfg_attr`, at any depth,
-as it reports a bare `#[ignore]` (ADR-20261202-1021, point 3). Today it matches only a bare
+as it reports a bare `#[ignore]` (ADR-20261202-1021, point 4). Its acceptance test
+`ignore_reason_rule_fires_in_cfg_attr` covers a nested `cfg_attr`. Today it matches only a bare
 `ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
 the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
 Fix any firing in the skips that `miri` added.

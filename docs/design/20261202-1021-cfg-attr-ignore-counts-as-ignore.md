@@ -1,12 +1,12 @@
-# ADR-20261202-1021: An `ignore` or `should_panic` inside `cfg_attr` counts as added
+# ADR-20261202-1021: A test skipped under a `cfg` predicate counts as an added ignore
 
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
 - Summary: `#[cfg_attr(<predicate>, ignore)]` and `#[cfg_attr(<predicate>, should_panic)]` count
-  as the bare attribute for the test-integrity check, whatever the predicate, Miri's included:
-  adding one to a test needs the `changes-tests` label from a code owner. The `cfg_attr` form
-  of `ignore` needs a reason, as the bare form does.
+  as the bare attribute for the test-integrity check, whatever the predicate, Miri's included,
+  and so do a `#[cfg]` added over a test and a `cfg!` added in its body: adding one needs the
+  `changes-tests` label from a code owner. The `cfg_attr` form of `ignore` needs a reason.
 
 ## Context
 
@@ -26,6 +26,13 @@ session that takes it can make the failure go away by skipping the test instead 
 code. The test still runs in every normal build, but what Miri adds, the check of undefined
 behaviour, is gone, and nothing in the PR says so.
 
+`cfg_attr` is not the only way to skip a test under a predicate. `#[cfg(not(miri))]` on the
+test, or on a module that holds it, removes it from Miri's build, and `if cfg!(miri) { return; }`
+in its body makes it pass there without doing anything. A check that finds tests by name and
+counts their assertions sees neither: the test is still in the source, with the same
+assertions. A rule for `cfg_attr` alone would charge a label for the honest form and leave the
+quieter ones free.
+
 ## Decision
 
 1. **The `cfg_attr` form counts as the bare form.** For ADR-0033, point 7, an `ignore` or
@@ -38,24 +45,38 @@ behaviour, is gone, and nothing in the PR says so.
    `should_panic` attributes with their predicates, the bare form being the one without a
    predicate. An attribute whose predicate is not on the same test in the base counts as added,
    so turning `cfg_attr(miri, ignore)` into `cfg_attr(any(miri, test), ignore)`, or into a bare
-   `#[ignore]`, needs the label. A changed reason alone does not. Removing an attribute never
-   fails the check.
-3. **The `cfg_attr` form of `ignore` needs a reason.** Tidy's `ignore-reason` reports an
-   `ignore` without a reason inside a `cfg_attr` as it reports a bare one: the form to write is
-   `#[cfg_attr(miri, ignore = "why Miri cannot run it")]`.
+   `#[ignore]`, needs the label. A changed reason, the string of `ignore = "..."`, alone does
+   not. Removing an attribute never fails the check.
+3. **A test gated by a `cfg` predicate counts as ignored under it.** A test whose `#[cfg(...)]`
+   predicates, on the test itself, on any module that encloses it, or at the top of its file,
+   differ from the base's counts as having an added ignore, and so does a test that gains a
+   `cfg!` macro in its body. Both need the label, as point 1 does. A test that is new in the PR
+   is judged as point 1 judges it.
+4. **The `cfg_attr` form of `ignore` needs a reason.** Tidy's `ignore-reason` reports an
+   `ignore` without a reason inside a `cfg_attr`, at any depth, as it reports a bare one: the
+   form to write is `#[cfg_attr(miri, ignore = "why Miri cannot run it")]`.
+
+This ADR does not decide whether removing or changing `should_panic`'s `expected = "..."`
+counts; that is #249.
 
 ## Enforcement
 
-- Points 1 and 2: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`.
-  Its acceptance test `added_cfg_attr_ignore_needs_the_label` checks both directions: an added
-  `cfg_attr(miri, ignore = "...")` fails without the label, and a code owner's label lifts it.
-- Point 3: tidy rule `ignore-reason`, extended by the task `bans-and-file-rules`, with the
-  acceptance test `ignore_reason_rule_fires_in_cfg_attr`. That task owns
-  `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot, because it
-  runs beside `literal-and-cfg-forms`, which owns the same file.
+- Points 1 to 3: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`,
+  with one acceptance test for each, each checking both directions (it fails without the label,
+  and a code owner's label lifts it):
+  - `added_cfg_attr_ignore_needs_the_label`: an added `#[cfg_attr(miri, ignore = "...")]`, and an
+    added `should_panic` inside a nested `cfg_attr`;
+  - `changed_ignore_predicate_needs_the_label`: `cfg_attr(miri, ignore)` becoming
+    `cfg_attr(any(miri, test), ignore)`;
+  - `added_cfg_gate_on_a_test_needs_the_label`: an added `#[cfg(not(miri))]` on a test and on its
+    module, and an added `if cfg!(miri) { return; }` in its body.
+- Point 4: tidy rule `ignore-reason`, extended by the task `bans-and-file-rules`, with the
+  acceptance test `ignore_reason_rule_fires_in_cfg_attr`, which covers a nested `cfg_attr`. That
+  task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
+  because it runs beside `literal-and-cfg-forms`, which owns the same file.
 
 Two known gaps, both closed by planned tasks. Until `test-integrity` merges, nothing enforces
-point 7 in either form; it comes before `miri`, the first task that adds a `cfg_attr(miri,
+point 7 in any form; it comes before `miri`, the first task that adds a `cfg_attr(miri,
 ignore)`. `miri` comes before `bans-and-file-rules`, so the reasons on its skips are checked by
 review until then, and `bans-and-file-rules` fixes any that tidy then reports.
 
@@ -68,9 +89,13 @@ review until then, and `bans-and-file-rules` fixes any that tidy then reports.
   a later change makes too slow for Miri, needs the label. The cost depends on how many tests
   Miri cannot run in three small crates, two of them `no_std`; time limits are the likely
   cause, and a test can often be made smaller under Miri instead of skipped.
-- **A skip under any predicate is visible.** The check need not understand predicates, so
-  `cfg_attr(any(miri, test), ignore)` and `cfg_attr(all(), ignore)`, which skip a test in normal
-  builds too, cannot pass as a Miri-only skip.
+- **A skip under a predicate is visible, whatever the predicate.** The check need not
+  understand predicates, so `cfg_attr(any(miri, test), ignore)` and `cfg_attr(all(), ignore)`,
+  which skip a test in normal builds too, cannot pass as a Miri-only skip.
+- **Moving tests between modules with different `cfg` gates needs the label.** That is rare,
+  and renaming a test already does.
+- **Skips that use no `cfg` stay outside this rule:** an early return on a runtime condition,
+  for example. ADR-0033's other checks and review still see them.
 
 ## Alternatives considered
 
@@ -83,9 +108,11 @@ review until then, and `bans-and-file-rules` fixes any that tidy then reports.
 - **(c) Exempt only with a reason, checked by a rule.** A middle road: every Miri skip carries
   `ignore = "..."`, and a tidy rule requires it, so no label is needed. Rejected as the
   safeguard, because a reason is text that the agent who adds the skip also writes: it documents
-  the skip but does not ask anyone. Point 3 keeps its good part, the required reason, on top of
+  the skip but does not ask anyone. Point 4 keeps its good part, the required reason, on top of
   the label. If the label proves too costly for the Miri skips, this is the fallback, by a new
   policy ADR, ideally limited to crates without `unsafe`.
+- **Cover `cfg_attr` only, not `#[cfg]` and `cfg!`.** The narrowest reading of #242. Rejected:
+  the label would then cost the honest form and leave the quieter forms free, as Context says.
 
 ## Evidence
 
@@ -94,3 +121,6 @@ review until then, and `bans-and-file-rules` fixes any that tidy then reports.
   tests, and making tests read-only stopped it without hurting legitimate work.
 - `xtask/src/tidy/rust_source.rs`: `ignore-reason` matches only `node.path().is_ident("ignore")`
   on a bare path.
+- The planned dylint lint `nami_cfg_test_in_body` (task `test-cheat-lints`) matches only
+  `cfg!(test)` and `#[cfg(test)]` in functions that are not tests, so it does not see a
+  `cfg!(miri)` in a test.
