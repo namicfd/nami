@@ -48,7 +48,10 @@ it merges. `main` can still break in ways no pull request's own check sees: a ch
    - **A local ratchet run from a fixed base proves it.** The author runs `cargo xtask ratchet`
      with a base that is `main` with the repair applied, and the pull request's head as the
      head. Every step that `main`'s cases stopped reaches a result there, with no finding. The
-     pull request description gives the command and its verdict line.
+     pull request description gives the command and its verdict line. A repair that edits rule
+     code is also mutation-tested in that exact form, as ADR-0022 point 3 asks of any rule text:
+     by that local run without `--no-mutants`, or by CI's mutation run on the pull request's
+     head, and no mutant is missed. #186's diff had no missed mutant in CI.
    - **Every other required check passes on the pull request's head.** Only `ratchet` may be
      without a verdict. `lints (UI tests)` and `gate` run the repaired cases and the rest of
      the tree, and the bypass would skip them too.
