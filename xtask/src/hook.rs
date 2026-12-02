@@ -1721,6 +1721,8 @@ mod tests {
     // Goal: only an env file that does not exist yet reads as empty. One that cannot be read for
     // another reason, such as a directory in its place, is an error of that kind. The session
     // start test cannot tell: appending to a directory fails too, so an empty read passes there.
+    // Method: read a missing path, a scratch file and the scratch directory, and check each
+    // result.
     #[test]
     fn only_a_missing_env_file_reads_as_empty() {
         let scratch = Scratch::new("hook-read-env-file");
@@ -1731,6 +1733,6 @@ mod tests {
         assert_eq!(existing.expect("a file reads"), "export A=1\n");
         let directory = super::read_env_file(scratch.root());
         let error = directory.expect_err("a directory is no env file");
-        assert_ne!(error.kind(), io::ErrorKind::NotFound, "the error is not a missing file");
+        assert_eq!(error.kind(), io::ErrorKind::IsADirectory, "the directory's own error");
     }
 }

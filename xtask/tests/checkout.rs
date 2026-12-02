@@ -5,7 +5,7 @@
 //! `rust-toolchain.toml` and an `xtask/` directory, and git ignores its `target/`.
 #![cfg(unix)]
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -1113,9 +1113,11 @@ fn file_names(directory: &Path) -> Vec<String> {
 
 // Goal: `adr new` writes a policy ADR into `docs/design/` and a technical one into
 // `docs/decisions/`, the kind picked by the flag alone; a new ADR without a known kind and
-// `adr index --write` are refused with exit code 1 and their own reason, never the usage line
-// or a panic. Method: run the binary in a scratch workspace whose ADR directories hold only
-// their `README.md`.
+// `adr index --write` are refused with exit code 1, never a panic, and their own reason comes
+// first. The two `adr new` refusals then end with the usage line; `adr index --write` prints
+// none. Method: run the binary in a scratch workspace whose ADR directories hold only their
+// `README.md`, then check each refusal's exit code, the start of its stderr, whether that holds
+// the usage line, and that no ADR was written.
 #[test]
 fn adr_new_writes_the_kind_its_flag_names() {
     let scratch = scratch_workspace("adr-dispatch");
@@ -1132,25 +1134,28 @@ fn adr_new_writes_the_kind_its_flag_names() {
         assert_eq!(names[1], "README.md", "{names:?}");
         assert!(names[0].ends_with(&format!("-{slug}.md")), "the ADR {slug}: {names:?}");
     }
+    let new_kind = "adr: say which kind of ADR: `--policy`";
     let refusals = [
-        (&["adr", "new", "--strategic", "a-slug"][..], "adr: say which kind of ADR: `--policy`"),
-        (&["adr", "new", "a-slug"][..], "adr: say which kind of ADR: `--policy`"),
-        (&["adr", "index", "--write"][..], "adr: the ADR index is no longer written to a file"),
+        (&["adr", "new", "--strategic", "a-slug"][..], new_kind, true),
+        (&["adr", "new", "a-slug"][..], new_kind, true),
+        (&["adr", "index", "--write"][..], "adr: the ADR index is no longer written", false),
     ];
-    for (arguments, reason) in refusals {
+    for (arguments, reason, with_usage) in refusals {
         let ran = run_xtask(&root, arguments, &[]);
         assert_eq!(ran.code, Some(1), "{arguments:?} is refused: {}", ran.stderr);
         assert!(ran.stderr.starts_with(reason), "{arguments:?}: {}", ran.stderr);
+        let usage = ran.stderr.trim_end().ends_with("new --technical <slug> | index");
+        assert_eq!(usage, with_usage, "{arguments:?} and the usage line: {}", ran.stderr);
     }
     assert_eq!(file_names(&root.join("docs/design")).len(), 2, "a refusal writes nothing");
     assert_eq!(file_names(&root.join("docs/decisions")).len(), 2, "a refusal writes nothing");
 }
 
-/// A stand-in for `cargo` and `rustfmt` under `cargo xtask fmt`: it records its name and its
-/// arguments in the file that `NAMI_TEST_CALLS` names, and fails if `NAMI_TEST_FAILING` is its
-/// name.
+/// A stand-in for `cargo` and `rustfmt` under `cargo xtask fmt`: it records its name, the last
+/// component of the directory it runs in, and its arguments in the file that `NAMI_TEST_CALLS`
+/// names, and fails if `NAMI_TEST_FAILING` is its name.
 const FAKE_FORMATTER: &str = r#"#!/bin/sh
-echo "${0##*/}|$*" >> "$NAMI_TEST_CALLS"
+echo "${0##*/}|${PWD##*/}|$*" >> "$NAMI_TEST_CALLS"
 if [ "${0##*/}" = "$NAMI_TEST_FAILING" ]; then
     exit 1
 fi
@@ -1159,8 +1164,11 @@ fi
 // Goal: `cargo xtask fmt` and `fmt --check` run every formatter with the pinned nightly, pass
 // `--check` only when asked, and exit 0 only if every formatter does; any other argument is
 // refused before a formatter runs. Method: run the binary in a scratch workspace with the fake
-// formatter as both `cargo` and `rustfmt`, first on `PATH`, with none of them failing, then
-// only the two `cargo` runs, which come first, then only `rustfmt`, which comes last.
+// formatter as both `cargo` and `rustfmt`, first on `PATH`. Run it three times per mode: with
+// none failing (`NAMI_TEST_FAILING=none`), with the two `cargo` runs failing (`cargo`), and
+// with the `rustfmt` run failing (`rustfmt`). Each time, compare the exit code, and the calls
+// recorded, in order: `cargo fmt --all` in the root, `cargo fmt` in `lints/`, then `rustfmt`
+// on the UI cases in `lints/`.
 #[test]
 fn fmt_exits_as_its_formatters_do() {
     let scratch = scratch_workspace("fmt-dispatch");
@@ -1188,15 +1196,19 @@ fn fmt_exits_as_its_formatters_do() {
         ];
         let command: Vec<&str> = iter::once("fmt").chain(arguments.iter().copied()).collect();
         let ran = run_xtask(&root, &command, &environment);
-        let recorded = fs::read_to_string(&calls).unwrap_or_default();
+        let recorded = match fs::read_to_string(&calls) {
+            Ok(recorded) => recorded,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("cannot read the formatter calls: {error}"),
+        };
         (ran, recorded.lines().map(str::to_owned).collect())
     };
     let nightly = format!("+{SCRATCH_NIGHTLY}");
     let expected = |check: &str| {
         vec![
-            format!("cargo|{nightly} fmt --all{check}"),
-            format!("cargo|{nightly} fmt{check}"),
-            format!("rustfmt|{nightly} --edition 2024{check} ui/main.rs"),
+            format!("cargo|checkout|{nightly} fmt --all{check}"),
+            format!("cargo|lints|{nightly} fmt{check}"),
+            format!("rustfmt|lints|{nightly} --edition 2024{check} ui/main.rs"),
         ]
     };
     for (arguments, check) in [(&[][..], ""), (&["--check"][..], " --check")] {
