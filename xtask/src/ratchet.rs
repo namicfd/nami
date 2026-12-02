@@ -127,10 +127,10 @@ const FROZEN: &str = "xtask/fixtures/ratchet";
 /// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
 /// live file. The tests edit their inputs by exact text, so on the live files an additive change,
 /// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
-/// never vouch for it. Only the guard `the_rule_paths_are_in_the_dialect` reads the live rule
-/// files, and it anchors on no text. The canonical end-to-end tests copy the live tree on purpose,
-/// and are run by hand: they apply the diffs of [`canonical`] to the frozen copies, and stop with
-/// what to update if a live file they edit no longer equals its copy.
+/// never vouch for it. So a copy is not kept equal to its live file. Only the guard
+/// `the_rule_paths_are_in_the_dialect` reads the live rule files, and it anchors on no text. The
+/// canonical end-to-end tests copy the live tree on purpose, and run nightly in `post-merge.yml`:
+/// they apply the diffs of [`canonical`] to the live files, on anchors that both hold.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
