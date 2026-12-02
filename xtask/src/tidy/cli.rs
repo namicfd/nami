@@ -12,6 +12,7 @@ use std::process::ExitCode;
 use std::{fs, io};
 
 use super::{Violation, check, check_with_policy, rules_doc};
+use crate::hook;
 
 /// Checks the tree at `root` with this binary's rules and prints the violations.
 ///
@@ -34,16 +35,17 @@ pub fn tidy(root: &str, policy: Option<&str>) -> ExitCode {
 /// the post-edit hook can tell "the file breaks a rule" from "the check did not run".
 pub const EXIT_VIOLATIONS: u8 = 2;
 
-/// Checks one file, named by an absolute path, with every tidy rule that needs only that file,
-/// in the nami checkout around it. This is the check the post-edit hook runs in another
-/// worktree, so that the worktree's own rules apply.
+/// Checks one file, named by an absolute path, with every tidy rule that needs only that file.
+///
+/// The rules are those of the nami checkout around the file. This is the check the post-edit
+/// hook runs in another worktree, so that the worktree's own rules apply.
 pub fn tidy_file(argument: &str) -> ExitCode {
     let file = Path::new(argument);
     if !file.is_absolute() {
         eprintln!("tidy --file: `{}` is not an absolute path", file.display());
         return ExitCode::FAILURE;
     }
-    let Some(root) = crate::hook::checkout_around(file) else {
+    let Some(root) = hook::checkout_around(file) else {
         eprintln!("tidy --file: {} is not in a nami checkout", file.display());
         return ExitCode::FAILURE;
     };
@@ -92,6 +94,8 @@ pub fn rules(root: &Path) -> ExitCode {
     }
 }
 
+/// Prints a whole-tree check's violations and their count, or why it could not run, and fails
+/// unless the tree is clean.
 fn report(result: io::Result<Vec<Violation>>) -> ExitCode {
     match result {
         Ok(violations) if violations.is_empty() => ExitCode::SUCCESS,

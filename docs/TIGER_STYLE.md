@@ -102,7 +102,9 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
 
 - **Use only simple, explicit control flow.** `[review]`
 - **Do not use recursion,** direct or mutual. This guarantees that everything that should be
-  bounded is bounded. `[dylint:nami_recursion]` `[planned:recursion-cross-crate]`
+  bounded is bounded. The one exception is the drop glue of a type whose doc names the constant
+  that caps how deep its values nest (ADR-20261202-0649). `[dylint:nami_recursion]`
+  `[planned:recursion-cross-crate]`
 - **No `dyn Trait` and no function pointers in `kernels`.** Static dispatch keeps the call
   graph fully resolvable for the recursion check and keeps inner loops free of indirect calls.
   `[tidy:kernel-indirection]`
@@ -467,6 +469,10 @@ finite-volume codes, and especially in agent-written ones.
   - Inside a type: fields first, then associated types and constants, then methods.
 
   `[review]`
+- **Import names; do not write paths inline.** Outside `use`, a path that starts at a crate
+  (`std::`, `crate::`) has at most two segments. Import the item, or its module where the
+  item's name alone is ambiguous, and write `fs::read` or `io::Error`, not `std::fs::read`.
+  (ADR-0033) `[clippy:absolute_paths]`
 - **Do not overload names.** For example, "flux" means the numerical flux at a face, while the
   physical flux function is `flux_physical`. Pick one meaning per word and record it in
   `docs/glossary.md`. `[review]` `[planned:glossary]`
@@ -485,8 +491,13 @@ finite-volume codes, and especially in agent-written ones.
 - **Say how.** Every test starts with a comment stating its goal and method. For reference tests this
   includes the tier (ADR-0007), the expected order of accuracy and its source. `[tidy:test-goal]`
   `[planned:tier-tag]`
-- **Every public item has a doc comment** (`missing_docs`). Doc comments put identifiers and
-  formulas in backticks (`doc_markdown`). `[rustc:missing_docs]` `[clippy:pedantic]`
+- **Every item has a doc comment that says what its name and type do not.** Private items and
+  fields are included, and test code is exempt. "Its title." on `title` adds nothing; say where
+  the value comes from, what it means or who reads it. Doc comments put identifiers and formulas
+  in backticks (`doc_markdown`). (ADR-0033) `[rustc:missing_docs]`
+  `[clippy:missing_docs_in_private_items]` `[clippy:pedantic]` `[review]`
+- **A doc comment says what the item is for, in one short sentence first.** The detail follows
+  after a blank line. (ADR-0033) `[clippy:too_long_first_doc_paragraph]` `[review]`
 - **Comments are sentences,** with a capital letter and a full stop, or a colon if something follows.
   End-of-line comments can be phrases. `[review]`
 - **Comments describe the code as it is, not how it got there.** A review round, an issue or pull

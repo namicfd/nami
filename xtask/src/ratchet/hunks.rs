@@ -19,6 +19,7 @@
 //! ([`super::class`]), the reviewer app's approval stands in for a hunk without a mutant, and
 //! the per-hunk rule is what an additive diff's new code has to meet.
 
+use std::fs;
 use std::path::Path;
 
 use syn::spanned::Spanned;
@@ -30,11 +31,11 @@ use super::dialect;
 pub struct Hunk {
     /// The first head line it adds, or the head line after which it deletes.
     pub head_first: u32,
-    /// The added lines.
+    /// The text of the head lines it adds, in order, without their `+`.
     pub added: Vec<String>,
-    /// The first base line it removes.
+    /// The first base line it removes, or the base line after which it adds.
     pub base_first: u32,
-    /// The removed lines.
+    /// The text of the base lines it removes, in order, without their `-`.
     pub removed: Vec<String>,
 }
 
@@ -78,9 +79,10 @@ pub fn parse_hunks(diff: &str) -> Vec<Hunk> {
     hunks
 }
 
-/// The hunks between the base's and the head's copy of `relative`, from `git diff --no-index`
-/// with no context, run in `work`, outside both trees, with no external diff or text
-/// conversion. A file missing on one side is diffed against `/dev/null`.
+/// The hunks between the base's and the head's copy of `relative`.
+///
+/// They come from `git diff --no-index` with no context, run in `work`, outside both trees, with no
+/// external diff or text conversion. A file missing on one side is diffed against `/dev/null`.
 ///
 /// # Errors
 ///
@@ -90,7 +92,7 @@ pub fn hunks(base: &Path, head: &Path, relative: &str, work: &Path) -> Result<Ve
         let path = root.join(relative);
         if path.is_file() { path } else { Path::new("/dev/null").to_path_buf() }
     };
-    std::fs::create_dir_all(work)
+    fs::create_dir_all(work)
         .map_err(|error| format!("cannot create {}: {error}", work.display()))?;
     let mut command = super::command("git", work);
     let _command = command
@@ -139,9 +141,11 @@ fn covered(first: u32, lines: &[String], ranges: &[(u32, u32)]) -> bool {
     lines.iter().zip(first..).all(|(line, number)| is_comment(line) || inside(number))
 }
 
-/// True if a hunk needs no mutant: each of its lines, on both sides, is a comment or blank, or
-/// lies inside an exempt range of its side. Line by line, so that a hunk of two new
-/// declarations with a blank line between them is exempt (review of #57, round 8).
+/// True if a hunk needs no mutant.
+///
+/// Each of its lines, on both sides, is a comment or blank, or lies inside an exempt range of its
+/// side. Line by line, so that a hunk of two new declarations with a blank line between them is
+/// exempt.
 #[must_use]
 pub fn is_exempt(hunk: &Hunk, head_ranges: &[(u32, u32)], base_ranges: &[(u32, u32)]) -> bool {
     covered(hunk.head_first, &hunk.added, head_ranges)

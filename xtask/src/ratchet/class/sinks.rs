@@ -37,6 +37,7 @@
 use std::collections::BTreeSet;
 
 use proc_macro2::{TokenStream, TokenTree};
+use syn::visit;
 use syn::visit::Visit;
 
 /// The type of a report: a list of these is a report list.
@@ -45,9 +46,11 @@ const REPORT: &str = "Violation";
 /// The methods that only add to a list.
 const APPENDS: [&str; 2] = ["push", "extend"];
 
-/// The report lists of the base function `signature` and `block`, a method of the type named
-/// `owner` or a free function, in the base file `file`, as dotted places: `violations`,
-/// `self.violations`, `visitor.violations`.
+/// The report lists of a base function, as dotted places.
+///
+/// The function is `signature` and `block`, a method of the type named `owner` or a free
+/// function, in the base file `file`; the places are such as `violations`, `self.violations`
+/// and `visitor.violations`.
 #[must_use]
 pub fn report_lists(
     signature: &syn::Signature,
@@ -95,11 +98,12 @@ pub fn report_lists(
     lists
 }
 
-/// The parameters of `signature` that a dispatch call at the top level of `block` may pass as
-/// they are: bound by a plain name, without `mut`, `ref` or a subpattern, to a shared reference
-/// `&T`, and never bound again in `block` nor mentioned by a macro there. Such a name holds a
-/// shared reference wherever it is read, as `&place` would (review of #57, round 8: an honest
-/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow).
+/// The parameters of `signature` that a dispatch call at the top level of `block` may pass.
+///
+/// They are passed as they are: bound by a plain name, without `mut`, `ref` or a subpattern, to
+/// a shared reference `&T`, and never bound again in `block` nor mentioned by a macro there.
+/// Such a name holds a shared reference wherever it is read, as `&place` would: an honest
+/// `trailing_space(path, &lines)` in `text::check`, where `&path` is a needless borrow, passes.
 #[must_use]
 pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTreeSet<String> {
     let mut shared = BTreeSet::new();
@@ -125,14 +129,16 @@ pub fn shared_parameters(signature: &syn::Signature, block: &syn::Block) -> BTre
 
 /// Finds a pattern that binds `name`, at any depth.
 struct Bindings<'n> {
+    /// The parameter's name; a pattern that binds it again makes the parameter not shared.
     name: &'n str,
+    /// True once a pattern binds `name`.
     found: bool,
 }
 
 impl<'ast> Visit<'ast> for Bindings<'_> {
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         self.found |= node.ident == self.name;
-        syn::visit::visit_pat_ident(self, node);
+        visit::visit_pat_ident(self, node);
     }
 }
 
@@ -342,8 +348,11 @@ fn function_blocks(item: &syn::Item) -> Vec<&syn::Block> {
 
 /// Counts the uses of a place, and how many of them receive `push` or `extend`.
 struct Uses<'m> {
+    /// True for an expression that is the place.
     matches: &'m dyn Fn(&syn::Expr) -> bool,
+    /// How many expressions are the place.
     all: usize,
+    /// How many of them are the receiver of `push` or `extend`.
     appended: usize,
 }
 
@@ -358,7 +367,7 @@ impl<'ast> Visit<'ast> for Uses<'_> {
         {
             self.appended += 1;
         }
-        syn::visit::visit_expr(self, node);
+        visit::visit_expr(self, node);
     }
 }
 
@@ -380,7 +389,9 @@ fn macro_mentions_item(item: &syn::Item, segments: &[&str]) -> bool {
 
 /// Finds a mention of a dotted place in the tokens of a macro.
 struct Mentions<'s> {
+    /// The place's names, outermost first; an empty first one matches any name.
     segments: &'s [&'s str],
+    /// True once a macro mentions the place.
     found: bool,
 }
 

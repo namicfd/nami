@@ -6,10 +6,12 @@
 //! What the judge cannot read is no verdict, never a pass.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
+use std::{fmt, fs};
 
 use super::Step;
+use crate::dylint;
+use crate::dylint::FNV_OFFSET;
 use crate::json::{self, Value};
 
 /// The version of this format. A judge refuses any other.
@@ -26,9 +28,11 @@ pub struct Run {
     pub mode: String,
     /// The exit code, or `None` if the program was killed by a signal.
     pub exit: Option<i32>,
-    /// Everything it printed on stdout.
+    /// What it printed on stdout, or why a tidy run could not start; a mutation or null-mutant
+    /// run keeps only its last 40 non-blank lines, joined by ` | `.
     pub stdout: String,
-    /// Everything it printed on stderr.
+    /// What it printed on stderr, plus stdout's non-JSON lines for the lint library's run; a
+    /// mutation or null-mutant run keeps only its last 40 non-blank lines, joined by ` | `.
     pub stderr: String,
     /// Files it left, by name; `None` for a file that was not there.
     pub files: BTreeMap<String, Option<String>>,
@@ -39,7 +43,7 @@ pub struct Run {
 pub struct Observations {
     /// True if the observer found no change to the tooling and ran nothing.
     pub skipped: bool,
-    /// The seed of the placements.
+    /// The seed the placements were drawn from, which the judge draws them again from.
     pub seed: u64,
     /// The fingerprint of the base corpus the observer planted.
     pub corpus: String,
@@ -58,7 +62,7 @@ pub struct Observations {
 
 impl Observations {
     /// Records that the phase of `observe` for `step` failed, for `reason`.
-    pub fn fail<Message: std::fmt::Display>(&mut self, step: Step, reason: Message) {
+    pub fn fail<Message: fmt::Display>(&mut self, step: Step, reason: Message) {
         let text = reason.to_string();
         assert!(!text.is_empty(), "a failure says why");
         self.failures.push((step, text));
@@ -69,7 +73,7 @@ impl Observations {
         self.failures.iter().filter(move |(of, _)| *of == step).map(|(_, why)| why.as_str())
     }
 
-    /// The runs of one mode for one subject.
+    /// The runs in mode `mode` on the case `subject`, in the order they ran.
     pub fn runs_of<'a>(&'a self, subject: &'a str, mode: &'a str) -> impl Iterator<Item = &'a Run> {
         self.runs.iter().filter(move |run| run.subject == subject && run.mode == mode)
     }
@@ -146,6 +150,7 @@ impl Observations {
     }
 }
 
+/// One recorded run as a JSON object, the form [`run_from`] reads back.
 fn run_json(run: &Run) -> String {
     let exit = run.exit.map_or_else(|| "null".to_owned(), |code| code.to_string());
     let files: Vec<String> = run
@@ -182,6 +187,7 @@ fn failure_from(value: &Value) -> Result<(Step, String), String> {
     Ok((step, reason))
 }
 
+/// The string member `key` of an observation's object.
 fn text_of(value: &Value, key: &str) -> Result<String, String> {
     value
         .get(key)
@@ -190,6 +196,7 @@ fn text_of(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("an observation has no text `{key}`"))
 }
 
+/// Reads one recorded run back from its JSON object.
 fn run_from(value: &Value) -> Result<Run, String> {
     let exit = match value.get("exit") {
         Some(Value::Null) => None,
@@ -228,7 +235,7 @@ fn run_from(value: &Value) -> Result<Run, String> {
 ///
 /// Returns what failed if the corpus cannot be read.
 pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
-    let mut hash = crate::dylint::FNV_OFFSET;
+    let mut hash = FNV_OFFSET;
     let mut files: u32 = 0;
     for directory in [super::corpus::FIXTURE_DIRECTORY, super::lint::UI_DIRECTORY] {
         let mut names: Vec<String> = Vec::new();
@@ -244,9 +251,9 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
             let relative = format!("{directory}/{name}");
             let bytes = fs::read(base.join(&relative))
                 .map_err(|error| format!("cannot read {relative}: {error}"))?;
-            hash = crate::dylint::fnv1a(hash, relative.as_bytes());
-            hash = crate::dylint::fnv1a(hash, &[0]);
-            hash = crate::dylint::fnv1a(hash, &bytes);
+            hash = dylint::fnv1a(hash, relative.as_bytes());
+            hash = dylint::fnv1a(hash, &[0]);
+            hash = dylint::fnv1a(hash, &bytes);
             files += 1;
         }
     }
@@ -256,8 +263,10 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::Path;
 
     use super::{Observations, Run, Step, corpus_fingerprint};
+    use crate::tidy::scratch::Scratch;
 
     fn run(exit: Option<i32>) -> Run {
         Run {
@@ -308,20 +317,20 @@ mod tests {
         assert!(Observations::from_json(&unknown).unwrap_err().contains("no step is named"));
         let silent = observations.to_json().replace("\"lints: \\\"quoted\\\"\"", "\"\"");
         assert!(Observations::from_json(&silent).unwrap_err().contains("says no reason"));
-        assert!(Observations::read(std::path::Path::new("/no/such/file")).is_err());
+        assert!(Observations::read(Path::new("/no/such/file")).is_err());
     }
 
     // Goal: the fingerprint changes when any corpus file changes, and counts the files.
     #[test]
     fn the_corpus_has_a_fingerprint() {
-        let scratch = crate::tidy::scratch::Scratch::new("ratchet-fingerprint");
+        let scratch = Scratch::new("ratchet-fingerprint");
         scratch.write("xtask/fixtures/tidy/a.fires.fixture", "a");
         scratch.write("lints/ui/main.rs", "fn main() {}");
         let (first, count) = corpus_fingerprint(scratch.root()).unwrap();
         assert_eq!(count, 2);
         scratch.write("lints/ui/main.rs", "fn main() { }");
         assert_ne!(corpus_fingerprint(scratch.root()).unwrap().0, first);
-        let empty = crate::tidy::scratch::Scratch::new("ratchet-fingerprint-none");
+        let empty = Scratch::new("ratchet-fingerprint-none");
         assert!(corpus_fingerprint(empty.root()).is_err());
     }
 }

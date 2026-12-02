@@ -92,6 +92,7 @@ pub(crate) fn check_planned_tasks(root: &Path) -> io::Result<Vec<Violation>> {
     Ok(violations)
 }
 
+/// The document's title, and where it comes from.
 fn header_section() -> Vec<String> {
     vec![
         "# Rules that are checked mechanically".to_owned(),
@@ -108,6 +109,7 @@ fn header_section() -> Vec<String> {
     ]
 }
 
+/// The section that tables the tidy rules of [`registry::RULES`].
 fn rules_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -133,6 +135,7 @@ fn rules_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the bans of [`registry::PATH_BANS`] and [`registry::MACRO_BANS`].
 fn bans_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -164,6 +167,8 @@ fn bans_section() -> Vec<String> {
     lines
 }
 
+/// The section that tables the `declared` dylint lints, each with its `documented` detail,
+/// and then the section on the clippy and rustc lint tables.
 fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]) -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -199,6 +204,7 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
     lines
 }
 
+/// The section that tables the planned mechanisms of [`registry::PLANNED`].
 fn planned_section() -> Vec<String> {
     let mut lines = vec![
         String::new(),
@@ -220,6 +226,7 @@ fn planned_section() -> Vec<String> {
     lines
 }
 
+/// The section that counts the style guide's `[review]` tags, `review_count` of them.
 fn review_section(review_count: usize) -> Vec<String> {
     vec![
         String::new(),
@@ -234,6 +241,7 @@ fn review_section(review_count: usize) -> Vec<String> {
     ]
 }
 
+/// The section on `--root` and `--policy`, which names the rules that a foreign gate skips.
 fn foreign_gate_section() -> Vec<String> {
     let skipped = code_list(&registry::REGISTRY_BOUND_RULES);
     vec![
@@ -259,10 +267,12 @@ fn row(cells: &[&str]) -> String {
     format!("| {} |", escaped.join(" | "))
 }
 
+/// `text` as inline Markdown code, in backticks.
 fn code(text: &str) -> String {
     format!("`{text}`")
 }
 
+/// `items` as inline Markdown code, joined by commas.
 fn code_list(items: &[&str]) -> String {
     let quoted: Vec<String> = items.iter().map(|item| code(item)).collect();
     quoted.join(", ")
@@ -270,9 +280,11 @@ fn code_list(items: &[&str]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::{RULES_DOC, check, check_planned_tasks, code_list, render, row};
-    use crate::tidy::registry;
     use crate::tidy::scratch::Scratch;
+    use crate::tidy::{Violation, lints, registry};
 
     /// A tree with a style guide of two reviewed rules and one lint.
     fn tree(name: &str) -> Scratch {
@@ -285,7 +297,7 @@ mod tests {
         scratch
     }
 
-    fn rules(violations: &[crate::tidy::Violation]) -> Vec<(&'static str, u32)> {
+    fn rules(violations: &[Violation]) -> Vec<(&'static str, u32)> {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
@@ -332,9 +344,9 @@ mod tests {
         let committed = check(scratch.root()).unwrap();
         assert_eq!(rules(&committed), [("rules-doc", 0)], "even a current copy");
         assert!(committed[0].message.contains("run `cargo xtask rules`"), "names the command");
-        std::fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
+        fs::remove_file(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(check(scratch.root()).unwrap(), Vec::new(), "deleting it is the fix");
-        std::fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
+        fs::create_dir(scratch.root().join(RULES_DOC)).unwrap();
         assert_eq!(rules(&check(scratch.root()).unwrap()), [("rules-doc", 0)], "a directory too");
         let other = Scratch::new("rules-doc-unreadable");
         other.write("docs", "a file where the directory belongs\n");
@@ -369,7 +381,7 @@ mod tests {
     fn the_repository_document_renders() {
         let root = crate::workspace_root();
         let text = render(&root).unwrap();
-        let lints = crate::tidy::lints::declared(&root).unwrap();
+        let lints = lints::declared(&root).unwrap();
         assert!(!lints.is_empty(), "the repository declares dylint lints");
         for lint in lints {
             assert!(text.contains(&format!("| `{}` |", lint.name)), "lint `{}`", lint.name);

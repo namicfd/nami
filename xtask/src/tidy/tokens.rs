@@ -41,7 +41,7 @@ pub(crate) struct Findings<'a> {
     pub path_starts: Vec<&'a Ident>,
     /// Names of macros that are invoked: `debug_assert` in `debug_assert!(..)`.
     pub macro_calls: Vec<&'a Ident>,
-    /// Every literal.
+    /// Every literal, of any kind; the tolerance rule checks the floats among them.
     pub literals: Vec<&'a Literal>,
 }
 
@@ -85,6 +85,7 @@ fn ends_path_segment(tree: &TokenTree) -> bool {
     matches!(tree, TokenTree::Ident(_)) || is_punct(tree, '>')
 }
 
+/// True if `trees` start with `::`, which continues a path.
 fn starts_with_path_separator(trees: &[TokenTree]) -> bool {
     matches!(trees, [first, second, ..] if is_punct(first, ':') && is_punct(second, ':'))
 }

@@ -122,7 +122,8 @@ fn concatenated(parts: &[TokenTree]) -> String {
     values.concat()
 }
 
-/// The value of a string literal token, if it is one.
+/// The unescaped value of `literal` if it is a string literal, raw or not; `None` for any other
+/// literal.
 fn string_value(literal: &proc_macro2::Literal) -> Option<String> {
     syn::parse_str::<syn::LitStr>(&literal.to_string()).ok().map(|text| text.value())
 }
@@ -233,11 +234,15 @@ fn without_tests(relative: &str, text: &str) -> Result<TokenStream, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{check_head, lints, registry, rules};
+    use crate::ratchet;
+    use crate::tidy::scratch::Scratch;
 
     /// The frozen copy of the rule-path file `relative` ([`crate::ratchet::frozen`]).
     fn real(relative: &str) -> String {
-        crate::ratchet::frozen(relative)
+        ratchet::frozen(relative)
     }
 
     /// Replaces the one occurrence of `from` in `text`.
@@ -289,7 +294,7 @@ mod tests {
                     #[doc = \"d\"]\nmod tests { const K: &str = \"kept\"; }\n\
                     #[must_use]\nimpl tests { const L: &str = \"also\"; }\n";
         let found = rules::literals("m.rs", text).unwrap();
-        let expected: std::collections::BTreeSet<String> =
+        let expected: BTreeSet<String> =
             ["li", "bm", "libm", "x", "y", "d", "kept", "also"].map(str::to_owned).into();
         assert_eq!(found, expected);
     }
@@ -561,7 +566,7 @@ mod tests {
         edit: impl Fn(&str) -> String,
         extra: &[(&str, &str)],
     ) -> Result<lints::Library, String> {
-        let scratch = crate::tidy::scratch::Scratch::new(name);
+        let scratch = Scratch::new(name);
         let modules = [
             "lints/src/float_reduction.rs",
             "lints/src/recursion.rs",
