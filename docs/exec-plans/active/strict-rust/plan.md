@@ -463,9 +463,19 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]`;
+- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate
+  (ADR-20261202-1021);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
+
+The `cfg_attr` form counts in the same tests as the bare form, also inside a nested `cfg_attr`
+or next to other attributes in the same one, and Miri's predicate is not exempt. The check
+compares each test's `ignore` and `should_panic` attributes with their predicates, the bare form
+having none: one whose predicate is not on the same test in the base is added, so
+`cfg_attr(miri, ignore)` becoming `cfg_attr(any(miri, test), ignore)` or `#[ignore]` fails. A
+changed reason alone does not. An acceptance test checks both directions for an added
+`#[cfg_attr(miri, ignore = "...")]`: it fails without the label, and a code owner's label lifts
+it.
 
 A test is identified by its crate, module path and name, so a renamed test counts as removed. A
 `changes-tests` label lifts the check only if a code owner added it; reuse the trust rule of
@@ -520,7 +530,12 @@ Two CI checks of `base`, `kernels` and `alloc-guard` beyond the stable host buil
 
 A post-merge job runs the tests of `base`, `kernels` and `alloc-guard` under Miri on the pinned
 nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` (ADR-0014). Tests
-that Miri cannot run (time limits, I/O) are skipped with `cfg_attr(miri, ignore)` and a reason.
+that Miri cannot run (time limits, I/O) are skipped with
+`#[cfg_attr(miri, ignore = "why Miri cannot run it")]`. Each such skip counts as an added ignore
+(ADR-20261202-1021), so the PR asks the code owner for the `changes-tests` label and lists the
+skipped tests with their reasons. Make a test smaller under Miri rather than skip it, where that
+keeps what the test checks. Tidy requires the reason only once `bans-and-file-rules` lands;
+until then review checks it.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
@@ -540,7 +555,9 @@ owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whi
 files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which the list allows),
 no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`, `.json`, `.lock`,
 `.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`, `justfile`,
-`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`.
+`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. It also
+extends tidy's `ignore-reason`, as [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr)
+says.
 
 #### Escape and float bans
 
@@ -595,6 +612,14 @@ Tidy rule `orphan-module`: every `.rs` file under `crates/`, `xtask/` and `lints
 from a crate root through `mod` items, or is itself a root that Cargo finds (`src/main.rs`,
 `src/bin/`, `tests/`, `benches/`, `examples/`, `build.rs`), or is a fixture. Rust silently
 ignores any other file, so its tests never run and its code is never checked.
+
+#### Ignore reasons in `cfg_attr`
+
+Tidy's `ignore-reason` reports an `ignore` without a reason inside a `cfg_attr`, at any depth,
+as it reports a bare `#[ignore]` (ADR-20261202-1021, point 3). Today it matches only a bare
+`ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
+the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
+Fix any firing in the skips that `miri` added.
 
 ### rustdoc-gate
 

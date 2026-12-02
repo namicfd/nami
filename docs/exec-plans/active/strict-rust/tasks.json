@@ -284,6 +284,7 @@
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::shared_state_type_rule_fires",
+        "xtask::tidy::rust_source::tests::ignore_reason_rule_fires_in_cfg_attr",
         "kernels::math::tests::max_of_equal_zeros_is_the_first_argument",
         "xtask::tidy::tests::file_kind_rule_fires",
         "xtask::tidy::tests::executable_rule_fires",
@@ -317,6 +318,7 @@
         "xtask::test_integrity::tests::removed_test_fails",
         "xtask::test_integrity::tests::weakened_tolerance_fails",
         "xtask::test_integrity::tests::label_by_a_code_owner_lifts_the_check",
+        "xtask::test_integrity::tests::added_cfg_attr_ignore_needs_the_label",
         "xtask::workflows::ci_gate_runs_test_integrity",
         "xtask::hook::tests::stop_hook_block_names_the_way_out",
         "xtask::tidy::cli::tests::failure_summary_names_the_way_out"
