@@ -90,7 +90,7 @@
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::text::tests::comment_history_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "lints-signatures-division",
