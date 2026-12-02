@@ -90,12 +90,10 @@ No new mechanism. Each point is enforced where the code already does it:
 
 ## Consequences
 
-- The three ADRs, read with this one, say what the code does. `AGENTS.md` (Workflow) says the
-  same in the same pull request: `task ready` may offer an issue that a request includes until
-  the request's pull request is open.
-- `.claude/skills/chief-of-staff/delegation.md` says that such an issue "stays listed by `task
-  ready`: brief no other agent on it". The instruction stays needed for the time before the
-  pull request is opened (point 6).
+- The three ADRs, read with this one, say what the code does. `AGENTS.md` (Workflow) and
+  `.claude/skills/chief-of-staff/delegation.md` already say the same since #252: `task ready`
+  offers an issue that a request includes until the request's pull request is open, and the
+  supervisor briefs no other agent on it (point 6).
 
 ## Alternatives considered
 
