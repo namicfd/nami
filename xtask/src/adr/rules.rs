@@ -97,10 +97,11 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
 }
 
 /// The rule `adr-in-force`: an ADR has at most one status line, anywhere in the file and in any
-/// case, and that one is `- Status: Superseded by ADR-<id>` in the header, naming an ADR. The
-/// pull request is the proposal and its merge the decision, so an ADR on `main` is in force,
-/// and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613). `adr-kind` and the
-/// index read the header's status alone, so a status anywhere else is reported too.
+/// case or form, and that one is `- Status: Superseded by ADR-<id>` in the header,
+/// naming an ADR. The pull request is the proposal and its merge the decision, so an ADR on
+/// `main` is in force, and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613).
+/// `adr-kind` and the index read the header's status alone, so a status anywhere else is
+/// reported too.
 #[must_use]
 pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -125,15 +126,28 @@ pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
 /// What is wrong with `line`, the status line at `position` among `entry`'s, if anything.
 fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'static str> {
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
+    const SUCCESSOR: &str = "superseded";
+    let status = super::index::status_value(line).expect("each status line has a value");
+    // A status whose first word, without punctuation, is `superseded` is a successor in any
+    // wording, so that the message for a first status line asks to rewrite it, not drop it.
+    let first_word = status
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
+        .find(|word| !word.is_empty());
+    let is_successor = first_word.is_some_and(|word| word.eq_ignore_ascii_case(SUCCESSOR));
     let named = references(&entry.status).iter().any(|r| matches!(r, Reference::Id(_)));
     let in_header = line
         .strip_prefix("- Status: ")
         .is_some_and(|value| !value.trim().is_empty() && entry.status.starts_with(value.trim()));
-    let problem = if !line.starts_with(SUPERSEDED) {
+    let problem = if !is_successor {
         "an ADR on `main` is in force, because its pull request is the proposal and the merge \
          decides it. Delete the line"
     } else if position > 0 {
         "an ADR has one status line at most. Delete this one"
+    } else if !line.starts_with(SUPERSEDED) {
+        "this rule asks for the one form `- Status: Superseded by ADR-<id>`, which `adr-kind` and \
+         the index read: a dash and one space at the start of the line, this case, wording and \
+         spacing, without emphasis. Rewrite the line in that form"
     } else if !in_header {
         "a status line below the header is not read by `adr-kind` or the index. Move it into \
          the header"
@@ -378,6 +392,46 @@ mod tests {
         assert!(violations.iter().all(|v| v.rule == "adr-in-force"), "{violations:?}");
         assert!(violations[0].message.contains("`- Status: Proposed`"), "{}", violations[0]);
         assert!(violations[3].message.contains("Delete the line"), "{}", violations[3]);
+    }
+
+    // Goal: a status line in another form, which the index and `adr-kind` do not read, is
+    // reported too: another status is deleted, and a successor in another form, which
+    // `adr-kind` would miss, is written in the one form they read.
+    #[test]
+    fn status_lines_in_other_forms_are_reported() {
+        let adr = |number: u32, status: &str| {
+            let text = format!("# ADR-{number:04}: T\n\n{status}\n- Summary: S.\n\n## Context\n");
+            entry_of(AdrId::Legacy(number), Kind::Policy, &format!("{number:04}-x.md"), &text)
+        };
+        let entries = [
+            adr(1, "- **Status:** Accepted"),
+            adr(2, "* Status: Accepted"),
+            adr(3, "+ Status: Proposed"),
+            adr(4, "  - Status: Accepted"),
+            adr(5, "* Status: Superseded by ADR-0035"),
+            adr(6, "- **Status:** superseded by ADR-0035"),
+            adr(7, "- - Status: Superseded by ADR-0035"),
+            adr(8, "- **Status **: Superseded by ADR-0035"),
+            adr(9, "- **Status:** Superseded  by ADR-0035"),
+            adr(10, "- Status: **Superseded** by ADR-0035"),
+            adr(11, "- **Status:** **Superseded by ADR-0035**"),
+            adr(12, "- Status: Superseded by: ADR-0035"),
+            adr(13, "- Status: `Superseded by ADR-0035`"),
+            adr(14, "- Status:Superseded by ADR-0035"),
+            adr(15, "- Status: Superseded"),
+            adr(16, "- Status: (Superseded by ADR-0035)"),
+        ];
+        let violations = check_in_force(&entries);
+        let lines: Vec<u32> = violations.iter().map(|v| v.line).collect();
+        assert_eq!(lines, [3; 16], "one violation for each ADR, at its status line");
+        for deleted in &violations[..4] {
+            assert!(deleted.message.contains("Delete the line"), "{deleted}");
+        }
+        for rewritten in &violations[4..] {
+            let message = &rewritten.message;
+            assert!(message.contains("asks for the one form"), "{rewritten}");
+            assert!(message.contains("Rewrite the line in that form"), "{rewritten}");
+        }
     }
 
     // Goal: the index and well-formed names pass; a name without an ID, a number that no ADR had,

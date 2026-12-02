@@ -43,8 +43,14 @@
 //!   pointer, and what the compiler's drop check reads. It also stands for the `T`s that the impl's
 //!   body may drop, which the lint does not walk. `Weak<T>` has no such field and holds no `T`. A
 //!   type of this crate would need `unsafe` to own a value behind a pointer, which nami bans, and
-//!   its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it does elsewhere.
-//!   Neither do `ManuallyDrop<T>` and `&T`;
+//!   its `Drop` body is walked, so its `PhantomData<T>` holds nothing, as it does elsewhere. A
+//!   `ManuallyDrop<T>` holds a `T` in the same places: its `T` is not dropped with it, but the
+//!   `Drop` impl of another crate around it may drop the `T`, as `array::IntoIter` does with the
+//!   `[MaybeUninit<T>; N]` it holds (`MaybeUninit<T>` holds a `ManuallyDrop<T>`). Unlike a
+//!   `PhantomData<T>`'s, its `T` sits inline in that impl's own storage, so the parts of the `T`
+//!   count as below the impl too, through types of other crates, tuples and arrays. The walk stops
+//!   counting them so at a type of this crate and at a closure's captures, whose parts it walks as
+//!   values of their own. Elsewhere it holds nothing, and neither does `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
 //!   the compiler generates, which drops the closure's captures after the call. So the call counts
@@ -120,10 +126,26 @@
 //!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
 //!   holds for `truncate`, `retain` and the like, and for `drop(value)`: `std::mem::drop` is a
 //!   function of another crate too. (#157)
-//! - A type with a `Drop` impl that drops values it reaches through a pointer, without a
-//!   `PhantomData` of them among its fields, is not followed into those values, and neither is one
-//!   that drops values it holds in a `ManuallyDrop` or a `MaybeUninit`. `[Guard; 1].into_iter()` is
-//!   an example: `core::array::IntoIter` holds `[MaybeUninit<T>; N]`. (#158)
+//! - A type of another crate with a `Drop` impl that drops values it reaches through a pointer,
+//!   without a `PhantomData` of them among its fields, is not followed into those values. A raw
+//!   pointer cannot stand for them: `Weak<T>` holds one to an `RcInner<T>` whose `T` it never
+//!   drops. Nor is such an impl followed into the parts of a value it holds through a
+//!   `PhantomData`: that value is taken to be dropped as a whole, as `Rc` drops its `RcInner<T>`'s
+//!   `value`, and is walked as a type of its own. So a type inside it with a `Drop` impl of its own
+//!   is still followed, as in `Rc<array::IntoIter<T, 1>>`, which reaches the `T`. Missed is only a
+//!   `ManuallyDrop` or a `MaybeUninit` in that value that no `Drop` impl of the value's own types
+//!   holds, which the outer impl alone could reach into.
+//! - Below a `Drop` impl of another crate, a `ManuallyDrop` or a `MaybeUninit` inside a value that
+//!   the impl holds inline, in a `ManuallyDrop` of its own, counts as dropping what it holds,
+//!   though the impl may drop the value as a whole and drop nothing inside it.
+//!   `array::IntoIter<(ManuallyDrop<T>, String), 1>` is read as dropping a `T`. That is a false
+//!   positive, not a missed cycle.
+//! - The other way round, a `MaybeUninit` or a `ManuallyDrop` inside a type of this crate, or in a
+//!   closure's captures, that such an impl holds inline is not counted as dropping what it holds:
+//!   the walk stops counting parts as below the impl there. In `array::IntoIter<ManuallyDrop<Wrap>,
+//!   1>` with a local `struct Wrap(MaybeUninit<T>)`, the `T` is not reached. Safe drop glue never
+//!   drops what a `MaybeUninit` holds, so a cycle through it needs the foreign impl to reach into
+//!   the local type's storage.
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
 //!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
 //!   async closures. (#163)
@@ -731,17 +753,38 @@ fn drop_callees<'tcx>(
 /// `Vec<T>` and `Rc<T>` do. Such a type of another crate says so with a `PhantomData<T>` among
 /// its fields, directly or in a field's fields, which is what the compiler's drop check reads as
 /// well. So below such a `Drop` impl, whose body the lint does not walk, a `PhantomData<T>`
-/// holds a `T`. `Weak<T>` has none, and holds no `T`. A type without a `Drop` impl drops only
-/// its fields, and a type of this crate cannot own a value behind a pointer without `unsafe`
-/// and has its `Drop` body walked, so there a `PhantomData<T>` holds nothing.
+/// holds a `T`. Such an impl may also drop a value that it holds inline but not as itself, in a
+/// `ManuallyDrop<T>`, as `array::IntoIter` drops the elements of its `[MaybeUninit<T>; N]`
+/// (`MaybeUninit<T>` holds a `ManuallyDrop<T>`), so there a `ManuallyDrop<T>` holds a `T` too
+/// (`marker_holds`). The `T` of such a `ManuallyDrop<T>` sits inline in the impl's own storage,
+/// which the impl may reach into, so it is walked as below that impl too: a `ManuallyDrop` of a
+/// type of another crate that holds a `MaybeUninit<U>` still reaches the `U`. That
+/// over-approximates where the impl drops the `T` as a whole. The flag passes on through types
+/// of other crates, tuples and arrays only: a type of this crate and a closure's captures are
+/// walked with it off, a known gap. The `T` of a `PhantomData<T>` is
+/// taken to be a value behind a pointer that the impl drops as a whole, so it is walked as a
+/// value of its own, and a `Vec<ManuallyDrop<U>>` holds no `U`. An impl that reaches into that
+/// value instead is a known gap. `Weak<T>` has neither, and holds no `T`.
+///
+/// A type without a `Drop` impl drops only its fields. A type of this crate cannot make its own
+/// `PhantomData<T>` own a `T` without `unsafe` (ADR-0014), so there a `PhantomData<T>` holds
+/// nothing. Nor does its `ManuallyDrop<T>`: dropping the value around it does not drop the `T`.
+/// The `T` is dropped only by code that reaches it. The walk sees the drop where it happens in a
+/// body of this crate: when code assigns through `DerefMut`, or moves the `T` out with
+/// `into_inner` or the `unsafe` `take` and drops it there. It does not see a drop inside a
+/// function of another crate: the `unsafe` `ManuallyDrop::drop` drops the `T` inside `core`, and
+/// so does `drop(ManuallyDrop::into_inner(value))`, in the dev profile that `just dylint` uses;
+/// with the MIR inliner on, an inlined `drop` becomes visible. The module doc lists that gap.
 fn held_types<'tcx>(
     tcx: TyCtxt<'tcx>,
     typing_env: TypingEnv<'tcx>,
     roots: impl IntoIterator<Item = Ty<'tcx>>,
 ) -> Result<FxIndexSet<(Ty<'tcx>, bool)>, DropUnknown> {
-    // The result is also the work list. A type without drop glue is walked too: it holds no
-    // `Drop` impl, except behind the markers and pointers the walk stops at, and asking the
-    // compiler about drop glue overflows on a type nested deeper than its limit.
+    // Every type that the value holds, in the order found, and whether it is still below a `Drop`
+    // impl of another crate (`marker_holds`). It is also the work list. A type without drop glue
+    // is walked too: it holds no `Drop` impl, except behind the markers and pointers the walk
+    // stops at, and asking the compiler about drop glue overflows on a type nested deeper than
+    // its limit.
     let mut held: FxIndexSet<(Ty<'tcx>, bool)> =
         roots.into_iter().map(|root| (root, false)).collect();
     for index in 0..=DROPPED_TYPES_MAX {
@@ -752,14 +795,16 @@ fn held_types<'tcx>(
             return Err(DropUnknown::TooLarge);
         }
         if let Some(marked) = marker_holds(value, below_drop_impl) {
-            held.extend(marked.map(|owned| (owned, false)));
+            held.extend(marked);
             continue;
         }
         match *value.kind() {
             TyKind::Adt(adt, adt_args) => {
-                // Only a type of another crate owns values behind a pointer: a type of this crate
-                // would need `unsafe`, which nami bans, so its `PhantomData` owns nothing.
                 let has_drop_impl = adt.destructor(tcx).is_some();
+                // Only a type of another crate makes its `PhantomData` own a value: a type of this
+                // crate would need `unsafe`, which nami bans. Dropping it does not drop the `T` of
+                // its `ManuallyDrop` either: only code that reaches that `T` drops it
+                // (`held_types`).
                 let owning = !adt.did().is_local() && (below_drop_impl || has_drop_impl);
                 for field in adt.all_fields() {
                     let field_type = tcx
@@ -786,18 +831,23 @@ fn held_types<'tcx>(
     unreachable!("the walk returns at the latest when it reaches the type bound");
 }
 
-/// What a marker type holds, or `None` if `value` is not one. A `PhantomData<T>` holds a `T`
-/// below a `Drop` impl of another crate and nothing elsewhere. A `ManuallyDrop<T>` never drops
-/// its `T`, below a `Drop` impl or not, and neither does `MaybeUninit<T>`, which holds a
-/// `ManuallyDrop<T>`.
-fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<Ty<'_>>> {
+/// What a `PhantomData<T>` or a `ManuallyDrop<T>` holds for the walk, or `None` if `value` is
+/// neither. Neither drops a `T` when it is dropped: a `PhantomData<T>` has none, and a
+/// `ManuallyDrop<T>` holds one but leaves it. Both count as holding a `T` below a `Drop` impl of
+/// another crate, which may drop one, and as holding nothing elsewhere. `MaybeUninit<T>` holds a
+/// `ManuallyDrop<T>`, so it follows.
+///
+/// The `T` held comes with whether it is still below that impl. A `ManuallyDrop` holds its `T`
+/// inline, in the storage of the `Drop` type around it, whose impl may reach into the `T` as into
+/// its own fields, so it is. A `PhantomData` is taken to stand for a value behind a pointer that
+/// the impl drops as a whole, so it is not (`held_types`).
+fn marker_holds(value: Ty<'_>, below_drop_impl: bool) -> Option<Option<(Ty<'_>, bool)>> {
     let TyKind::Adt(adt, adt_args) = *value.kind() else {
         return None;
     };
-    if adt.is_phantom_data() {
-        return Some(below_drop_impl.then(|| adt_args.type_at(0)));
-    }
-    adt.is_manually_drop().then_some(None)
+    let inline = adt.is_manually_drop();
+    let is_phantom_or_manually_drop = adt.is_phantom_data() || inline;
+    is_phantom_or_manually_drop.then(|| below_drop_impl.then(|| (adt_args.type_at(0), inline)))
 }
 
 /// The instance of the function of this crate whose body contains `callee`, with `args` cut to
