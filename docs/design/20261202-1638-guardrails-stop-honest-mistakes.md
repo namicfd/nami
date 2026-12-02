@@ -38,17 +38,18 @@ exception: untrusted external input. This PR is the proposal; its merge is the d
    check is deliberate evasion when it needs an act whose only purpose there is to defeat the
    check, which no agent doing its task in the usual way would take by accident: a symlink that
    points a path rule at another file, a banned string assembled at run time, an exotic Cargo or
-   YAML feature, input made so that two parsers disagree. A symlink is such an act. The route is
-   deliberate even when it ends in a place the check does not look. If an ordinary change could
-   reach the same place without such an act (a common spelling the rule does not match, a file
-   that an ordinary change writes where the rule does not look, a usual Cargo or YAML form the
-   parser misreads), that is an honest-mistake gap: a separate finding, to which this ADR does
-   not apply.
+   YAML feature, input made so that two parsers disagree. The route is deliberate even when it
+   ends in a place the check does not look. If an ordinary change could reach the same place
+   without such an act (a common spelling the rule does not match, a file that an ordinary
+   change writes where the rule does not look, a usual Cargo or YAML form the parser misreads),
+   that is an honest-mistake gap: a separate finding, to which this ADR does not apply.
 3. **A deliberate-evasion finding does not block.** A reviewer reports it as a suggestion that
    names the route, and may propose a follow-up issue. The author closes the obvious, cheap
-   holes in the same PR, and writes the rest down as known limits in the check's ADR or module
-   doc, or files an issue (ADR-0021). Nobody loops on them. A thread that is open only for such
-   a finding counts as settled once the reviewer confirms that it needs deliberate evasion.
+   holes in the same PR, and writes the rest down as known limits in the check's module doc, or
+   in its ADR when the same PR adds that ADR, or files an issue (ADR-0021). An ADR on `main` is
+   not edited for this (ADR-20261129-1613). Nobody loops on them. A thread that is open only
+   for such a finding counts as settled once the reviewer confirms that it needs deliberate
+   evasion.
 4. **What still blocks.** Points 1 to 3 change only how a route that defeats a check on purpose
    is weighed, by the reviewer and by the author. Everything else holds in full:
    - an honest-mistake gap blocks as before, unless it is the short, known gap that
@@ -67,8 +68,9 @@ exception: untrusted external input. This PR is the proposal; its merge is the d
 
 **Relation to ADR-20261129-1954.** That ADR settles a thread about an honest-mistake gap that
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This
-ADR is about a different kind of finding: a deliberate-evasion route never blocks in the first
-place, needs no filed issue, and need not be closed soon. Neither widens the other.
+ADR is about a different kind of finding: outside the cases of points 4 and 5, a
+deliberate-evasion route does not block at all, needs no filed issue, and need not be closed
+soon. Neither widens the other.
 
 ## Enforcement
 
@@ -78,8 +80,8 @@ place, needs no filed issue, and need not be closed soon. Neither widens the oth
   `.claude/agents/tigerstyle-reviewer.md` ("How to report"). No code in `xtask/src/review*`
   decides what blocks.
 - Whether a route is deliberate is the reviewer's judgement against point 2. No check sees it.
-- Writing a known limit down (point 3) has no mechanism: nothing checks that a check's ADR or
-  module doc names it. A filed issue is listed under `## Follow-up issues`, which
+- Writing a known limit down (point 3) has no mechanism: nothing checks that a check's module
+  doc or new ADR names it. A filed issue is listed under `## Follow-up issues`, which
   `cargo xtask pr-body` checks. Either way the review's suggestion names the route.
 
 ## Consequences
