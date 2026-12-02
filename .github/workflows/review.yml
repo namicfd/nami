@@ -16,6 +16,10 @@
 #   blocking finding as a thread. A push dismisses the approval (the ruleset's "dismiss stale
 #   approvals"), and the new head's `ci` starts this workflow again. Because the reviewer is
 #   never the last pusher, its approval satisfies the ruleset's "approve the last push".
+# - The model reviews only the change since the last head on which the app gave a verdict, when
+#   that head is an ancestor of this one (ADR-20261202-0631; `cargo xtask review scope`), and
+#   the whole PR otherwise. Each verdict's blocking findings stay threads until fixed, so an
+#   approval covers the full review earlier and every delta since.
 #
 # The jobs follow ADR-0023's rules for a job that holds a key:
 # - `workflow_run` runs main's version of this file and of xtask, never a PR's; the `if:` checks
@@ -155,6 +159,10 @@ jobs:
     env:
       PR_NUMBER: ${{ needs.select.outputs.pr }}
       HEAD_SHA: ${{ needs.select.outputs.head }}
+    # What the review covered, for the post job; written by `review scope` before the model
+    # runs, and the model has no tool that could change them.
+    outputs:
+      since: ${{ steps.scope.outputs.since }}
     steps:
       # Main's full history: the merge base of a head on an older main is found only in it.
       # A depth-1 checkout leaves main's tip without parents, and `git merge-base` then fails
@@ -180,6 +188,17 @@ jobs:
           git archive "${HEAD_SHA}" | tar -x -C "${RUNNER_TEMP}/review/tree"
           base=$(git merge-base origin/main "${HEAD_SHA}")
           git diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/review/context/diff.patch"
+      # The full review or the delta (ADR-20261202-0631). The head's history is fetched above,
+      # so the last reviewed head is in this clone exactly when it is an ancestor of this one.
+      - name: cargo xtask review scope
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMI_REVIEWER_LOGIN: ${{ vars.NAMI_REVIEWER_LOGIN }}
+        run: |
+          base=$(git merge-base origin/main "${HEAD_SHA}")
+          cargo xtask review scope --pr "${PR_NUMBER}" --head "${HEAD_SHA}" --base "${base}" \
+            --out "${RUNNER_TEMP}/review/context" | tee -a "${GITHUB_OUTPUT}"
       - name: cargo xtask review context
         env:
           GH_TOKEN: ${{ github.token }}
@@ -308,6 +327,8 @@ jobs:
       PR_NUMBER: ${{ needs.select.outputs.pr }}
       HEAD_SHA: ${{ needs.select.outputs.head }}
       KIND: ${{ needs.select.outputs.kind }}
+      # Empty for a full review, or when the model job failed before its scope step.
+      SINCE: ${{ needs.review.outputs.since }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -365,8 +386,12 @@ jobs:
           rm -f "${key}"
           echo "::add-mask::${NAMI_REVIEW_TOKEN}"
           export NAMI_REVIEW_TOKEN
+          # A delta's review names the head it builds on; `post` checks that the app gave a
+          # verdict on it, and says in the review which scope it had.
+          scope=()
+          if [[ -n "${SINCE}" ]]; then scope=(--since "${SINCE}"); fi
           cargo xtask review post --pr "${PR_NUMBER}" --head "${HEAD_SHA}" \
-            --result "${RUNNER_TEMP}/result/result.json"
+            --result "${RUNNER_TEMP}/result/result.json" "${scope[@]}"
       - name: Delete the reviewer app's key
         if: always()
         run: rm -f "${RUNNER_TEMP}/reviewer.pem"
