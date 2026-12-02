@@ -17,12 +17,12 @@
 //! - **head cases:** the head's library, run through this harness on the head's own cases, must
 //!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
 //!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
-//!   there. Warnings, notes and diagnostics without a lint code in the run are left to the UI test.
-//!   Otherwise a new or changed case that the UI test and this harness compile differently would
-//!   merge, and the base check above would stop every later PR below `lints/` (ADR-20261201-2011,
-//!   point 4). A mismatch is a finding on the PR; on a case the PR left as in the base, its message
-//!   says that the base may be broken, or that the PR's change to the library changed the case's
-//!   output.
+//!   there. A declared lint's diagnostics are judged at every level; notes, and the run's
+//!   diagnostics without a lint code, are left to the UI test. Otherwise a new or changed case that
+//!   the UI test and this harness compile differently would merge, and the base check above would
+//!   stop every later PR below `lints/` (ADR-20261201-2011, point 4). A mismatch is a finding on
+//!   the PR; on a case the PR left as in the base, its message says that the base may be broken, or
+//!   that the PR's change to the library changed the case's output.
 //!
 //! The head's library and xtask run in one job ([`observe`]), each run of the library under a
 //! random package name of its own. The base's library runs in the judging job, on the base's
@@ -130,10 +130,10 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     let directory = root.join(UI_DIRECTORY);
     // The judge reads the head's cases too, and never follows a link (ADR-0022).
-    let is_link = fs::symlink_metadata(root.join("lints")).is_ok_and(|meta| meta.is_symlink())
-        || fs::symlink_metadata(&directory).is_ok_and(|meta| meta.is_symlink());
-    if is_link {
-        return Err(format!("the {side}'s {UI_DIRECTORY} goes through a symbolic link"));
+    for linked in ["lints", UI_DIRECTORY] {
+        if fs::symlink_metadata(root.join(linked)).is_ok_and(|meta| meta.is_symlink()) {
+            return Err(format!("the {side}'s {linked} is a symbolic link"));
+        }
     }
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
@@ -1024,9 +1024,11 @@ mod tests {
     #[test]
     fn the_lint_stream_is_its_own() {
         let first = |seed: u64| super::rng(seed).next_u64();
-        let seeds = [0, 1, super::LINT_STREAM, u64::MAX];
+        let seeds = [0, 1, super::LINT_STREAM, super::HEAD_CASES_STREAM, u64::MAX];
         for (index, seed) in seeds.iter().enumerate() {
             assert_ne!(first(*seed), crate::ratchet::corpus::rng(*seed).next_u64(), "{seed}");
+            let head_cases = super::Rng::new(*seed ^ super::HEAD_CASES_STREAM).next_u64();
+            assert_ne!(first(*seed), head_cases, "the head cases' stream, {seed}");
             for other in seeds.iter().skip(index + 1) {
                 assert_ne!(first(*seed), first(*other), "{seed} and {other}");
             }
@@ -1120,7 +1122,7 @@ mod tests {
         };
         link(&elsewhere.root().join("ui"), "lints/ui");
         let directory = cases(head.root(), "head").expect_err("lints/ui is a link");
-        assert!(directory.contains("the head's lints/ui goes through a symbolic link"));
+        assert!(directory.contains("the head's lints/ui is a symbolic link"), "{directory}");
         std::fs::remove_file(head.root().join("lints/ui")).expect("the link");
         head.write("lints/ui/other.rs", "fn main() {}\n");
         link(&elsewhere.root().join("ui/main.rs"), "lints/ui/main.rs");
@@ -1129,7 +1131,7 @@ mod tests {
         let linked = Scratch::new("ratchet-ui-linked-lints");
         std::os::unix::fs::symlink(elsewhere.root(), linked.root().join("lints")).expect("a link");
         let lints = cases(linked.root(), "head").expect_err("lints is a link");
-        assert!(lints.contains("the head's lints/ui goes through a symbolic link"), "{lints}");
+        assert!(lints.contains("the head's lints is a symbolic link"), "{lints}");
     }
 
     // Goal: cases are read in order with their expected output; `--test` makes a test harness,
