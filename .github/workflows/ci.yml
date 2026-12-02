@@ -2,7 +2,8 @@
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
 # three parallel jobs: the static checks, the tests, and the release-checked tests. The job
 # `gate`, the required check, passes only when all three passed. `gate (checks)` fails when
-# `just check-full` gains or loses a recipe, until the jobs here run the new list.
+# the recipe lines of `just check` or `just check-full` change, until the jobs here run the
+# new list and the list in its first step is updated.
 name: ci
 
 on:
@@ -68,7 +69,6 @@ jobs:
           fetch-depth: 2
       - uses: ./.github/actions/setup
         with:
-          nightly: 'false'
           cache: gate-tests
       - name: just test
         run: just test
@@ -123,14 +123,14 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
-          nightly: 'false'
           cache: gate-checked
       - name: just test-checked
         run: just test-checked
 
   # The required check. It runs after the other three jobs whatever they concluded, so that it
   # never counts as skipped, and passes only when all three passed: a failed, cancelled or
-  # skipped part fails it.
+  # skipped part fails it. A run cancelled by a newer push therefore shows `gate` failed, not
+  # cancelled; `!cancelled()` would skip it instead, and a skipped required check passes.
   gate:
     name: gate
     needs: [checks, tests, tests-checked]
@@ -140,20 +140,20 @@ jobs:
     steps:
       - name: Every part of the gate passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+          CHECKED: ${{ needs.tests-checked.result }}
         run: |
-          read -r -a results <<< "$RESULTS"
-          if [[ "${#results[@]}" -ne 3 ]]; then
-            echo "error: expected the results of 3 gate jobs, got: ${RESULTS}" >&2
-            exit 1
-          fi
-          for result in "${results[@]}"; do
-            if [[ "$result" != success ]]; then
-              echo "error: a gate job did not pass (results: ${RESULTS}); see its log" >&2
-              exit 1
+          failed=0
+          for part in "gate (checks)=${CHECKS}" "gate (tests)=${TESTS}" \
+            "gate (release-checked tests)=${CHECKED}"; do
+            echo "${part%=*}: ${part##*=}"
+            if [[ "${part##*=}" != success ]]; then
+              echo "error: the job ${part%=*} did not pass; read its log" >&2
+              failed=1
             fi
           done
-          echo "All gate jobs passed: ${RESULTS}"
+          exit "$failed"
 
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
@@ -162,7 +162,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      # Its own cache: this job builds only `lints/`, and finishes before most jobs that use
+      # the shared cache, which then build the root workspace from it.
       - uses: ./.github/actions/setup
+        with:
+          cache: lints
       - name: cargo test (lints/)
         working-directory: lints
         run: cargo test --locked

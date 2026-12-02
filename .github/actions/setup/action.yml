@@ -2,11 +2,6 @@ name: setup
 description: Install the pinned Rust toolchain and the pinned cargo tools, with caching.
 
 inputs:
-  nightly:
-    description: >-
-      Whether to install the dylint library's pinned nightly, which `just fmt-check`, `just
-      dylint` and the lints' UI tests need. A job that needs none of them saves about 16 s.
-    default: 'true'
   cache:
     description: >-
       A name for the job's own build cache, for jobs that build different things in parallel.
@@ -22,7 +17,6 @@ runs:
       run: rustup toolchain install
 
     - name: Install the dylint library's pinned nightly (lints/rust-toolchain.toml)
-      if: inputs.nightly == 'true'
       shell: bash
       working-directory: lints
       run: rustup toolchain install
