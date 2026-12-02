@@ -318,11 +318,17 @@ const PREAMBLE_KEYS: [&str; 5] = ["name", "on", "permissions", "concurrency", "e
 /// other, such as `JUST_DRY_RUN`, fails, as it would in a job ([`JOB_KEYS`]).
 const WORKFLOW_ENV: [&str; 1] = ["CARGO_TERM_COLOR"];
 
+/// The column of a variable under the workflow's top-level `env:`: two spaces deep, below
+/// `env:` at the margin.
+const ENV_KEY_COLUMN: usize = 2;
+
 /// Checks `preamble`, the workflow's text before `jobs:`: each line at the margin is a
 /// [`plain_entry`] whose key is one of [`PREAMBLE_KEYS`], each once; an indented line follows
-/// one; and `env:` is a block mapping whose lines are entries two spaces deep that each set one
-/// of [`WORKFLOW_ENV`], once. The lines below the other keys are not read: none of them can
-/// change how a job runs.
+/// one; and `env:` is a block mapping whose lines are entries [`ENV_KEY_COLUMN`] spaces deep
+/// that each set one of [`WORKFLOW_ENV`], once. The lines below the other keys are not read:
+/// they can make a job fail or be cancelled, as `concurrency:` and `permissions:` can, but none
+/// of them can let `gate` pass while a needed job's recipes do not run, as `gate` fails unless
+/// each needed job's result is `success`.
 fn check_preamble(preamble: &str) {
     let place = "the workflow's preamble";
     let mut keys: Vec<&str> = Vec::new();
@@ -336,11 +342,14 @@ fn check_preamble(preamble: &str) {
             let parent = keys.last().unwrap_or_else(|| panic!("a top-level key above: {line}"));
             if *parent == "env" {
                 let entry = plain_entry(place, line);
-                let listed = entry.column == 2 && WORKFLOW_ENV.contains(&entry.key);
                 assert!(
-                    listed && !variables.contains(&entry.key),
+                    entry.column == ENV_KEY_COLUMN && WORKFLOW_ENV.contains(&entry.key),
                     "the workflow's `env:` sets only WORKFLOW_ENV of \
-                     xtask/tests/ci_gate_recipes.rs, each once, two spaces deep: {line}"
+                     xtask/tests/ci_gate_recipes.rs, two spaces deep: {line}"
+                );
+                assert!(
+                    !variables.contains(&entry.key),
+                    "the workflow's `env:` sets each variable once: {line}"
                 );
                 variables.push(entry.key);
             }
@@ -379,11 +388,10 @@ struct Step {
 fn check_needed_job(job: &Job) {
     let key = &job.key;
     let place = format!("job `{key}`");
-    let first = job.body.lines().next().unwrap_or_else(|| panic!("job `{key}` has lines"));
-    assert!(
-        first.starts_with("    ") && !first.starts_with("     "),
-        "job `{key}`'s keys are four spaces deep: {first}"
-    );
+    let first_line = job.body.lines().next();
+    let first = first_line.unwrap_or_else(|| panic!("job `{key}` has keys under its header"));
+    let first_indent = first.len() - first.trim_start_matches(' ').len();
+    assert_eq!(first_indent, JOB_KEY_COLUMN, "job `{key}`'s keys are four spaces deep: {first}");
     let mut steps: Vec<Step> = Vec::new();
     let mut job_keys: Vec<&str> = Vec::new();
     let mut in_step = false;
@@ -752,7 +760,7 @@ fn needed_jobs_are_plain_yaml() {
     assert!(crlf_message.contains(line_break), "`\\r\\n` line ends: {crlf_message}");
 }
 
-/// The preamble of `ci.yml` in the shape it has, before the `name: ci` of [`workflow_with`].
+/// An abridged copy of `ci.yml`'s preamble, before the `name: ci` of [`workflow_with`].
 const PREAMBLE: &str = "# A comment.\non:\n  # Another.\n  push:\n    branches: [main]\n\
                         permissions:\n  contents: read\nconcurrency:\n  group: ci\n\
                         env:\n  CARGO_TERM_COLOR: always\n";
@@ -773,7 +781,8 @@ fn unlisted_keys_fail() {
     let variables = "`env:` sets only WORKFLOW_ENV";
     preamble_fails(&format!("{PREAMBLE}  JUST_DRY_RUN: true\n"), variables);
     preamble_fails("env:\n  CARGO_TERM_COLOR: always\n    X: y\n", variables);
-    preamble_fails("env:\n  CARGO_TERM_COLOR: a\n  CARGO_TERM_COLOR: b\n", variables);
+    let twice = "env:\n  CARGO_TERM_COLOR: a\n  CARGO_TERM_COLOR: b\n";
+    preamble_fails(twice, "`env:` sets each variable once");
     preamble_fails("defaults:\n  run:\n    shell: true {0}\n", "top-level keys are only");
     preamble_fails("env: {JUST_DRY_RUN: true}\n", "no quote, flow collection");
     preamble_fails("env: ${{ fromJSON('{}') }}\n", "`env:` is a block mapping");
@@ -791,7 +800,7 @@ fn unlisted_keys_fail() {
     let deep = "     env:\n       JUST_DRY_RUN: true\n     steps:\n      - name: just a\n        \
                 run: just a\n";
     job_fails(deep, "keys are four spaces deep");
-    job_fails("", "has lines");
+    job_fails("", "has keys under its header");
     let every_key = format!(
         "    name: a\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      \
          contents: read\n{STEP}"
