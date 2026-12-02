@@ -13,6 +13,10 @@
 //! come from `.github/CODEOWNERS` on `<remote>/main`; the remote is `$NAMI_TASK_REMOTE`, or
 //! `origin`. A claimed issue is a task with the ID `issue-<number>` (`cargo xtask task`).
 
+use std::{env, fs, ptr};
+
+use crate::queue::failure;
+
 pub mod decision;
 pub mod github;
 pub mod trust;
@@ -25,6 +29,7 @@ use decision::Record;
 use github::{Comment, Gh, GitHub, Issue, LabelEvent};
 use trust::{BOT_LOGIN, KINDS, NEEDS_DECISION, Trust};
 
+/// The usage line that the argument errors of `cargo xtask issue` end with.
 const USAGE: &str = "usage: cargo xtask issue file --kind <guardrail-gap|bug|docs> \
                      [--needs-decision] [--new] <file.md> | show <number> | decide <number> \
                      --by <login> --date <YYYY-MM-DD> --source <text> <decision.md>";
@@ -47,7 +52,7 @@ const COMMON_WORDS: [&str; 16] = [
 /// Runs one `cargo xtask issue` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let remote = std::env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
+    let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
     match execute(&root, &remote, &Gh::new(&root), arguments) {
         Ok(output) => {
             print!("{output}");
@@ -80,7 +85,7 @@ pub fn execute(
         }
         ["file", words @ ..] => {
             let options = FileOptions::parse(words)?;
-            let text = std::fs::read_to_string(options.path)
+            let text = fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let draft = Draft::parse(&text)?;
             file(&draft, &options, github, &trust::load(root, &main_of(remote))?)
@@ -88,7 +93,7 @@ pub fn execute(
         ["decide", argument, words @ ..] => {
             let number = parse_number(argument)?;
             let options = DecideOptions::parse(words)?;
-            let text = std::fs::read_to_string(options.path)
+            let text = fs::read_to_string(options.path)
                 .map_err(|error| format!("cannot read `{}`: {error}", options.path))?;
             let record = options.record(&text)?;
             decide(number, &record, github, &trust::load(root, &main_of(remote))?)
@@ -135,6 +140,7 @@ pub(crate) fn canonical_number(digits: &str) -> Option<u32> {
     number
 }
 
+/// The `main` branch of `remote`, as a ref that git resolves, such as `origin/main`.
 fn main_of(remote: &str) -> String {
     format!("{remote}/main")
 }
@@ -174,7 +180,7 @@ fn heading(comment: &Comment, answer: &Result<&Comment, String>) -> String {
         return format!("comment by {author}");
     }
     match answer {
-        Ok(counting) if std::ptr::eq(*counting, comment) => format!("decision record by {author}"),
+        Ok(counting) if ptr::eq(*counting, comment) => format!("decision record by {author}"),
         Ok(counting) => format!(
             "comment by {author}: a decision record that does not count: the record posted at \
              {} answers the last removal",
@@ -211,12 +217,14 @@ pub fn render(issue: &Issue, comments: &[Comment], events: &[LabelEvent], trust:
     pieces.concat()
 }
 
-/// The options of `issue file`.
+/// The command line of `cargo xtask issue file`: which finding to file, with which labels, and
+/// whether possible duplicates stop it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileOptions<'arguments> {
     /// One of [`KINDS`].
     pub kind: &'arguments str,
-    /// Adds the `needs-decision` label.
+    /// `--needs-decision`: the issue also gets that label, and waits for a code owner's
+    /// decision, which `issue decide` records.
     pub needs_decision: bool,
     /// Files even though possible duplicates exist.
     pub new: bool,
@@ -460,7 +468,7 @@ fn decidable(found: &Issue, trust: &Trust) -> Result<(), String> {
             found.author
         ));
     }
-    if crate::queue::failure::entry_of_title(&found.title).is_some() {
+    if failure::entry_of_title(&found.title).is_some() {
         return Err(format!(
             "#{number} is a merge-queue failure; who works on it follows ADR-0021, point 6, and \
              `decide` never lifts its `{NEEDS_DECISION}`"
@@ -604,7 +612,7 @@ mod tests {
         render, show,
     };
 
-    /// A finding with every part.
+    /// A finding that [`Draft::parse`] accepts: a title, a `Found in` line and both sections.
     const DRAFT: &str = "\n# Loop rule misses cycle()\n\n- Found in: task euler1d-hllc\n\n\
                          ## What happened\n\nIt passed.\n\n## Proposed fix\n\nTidy, rung 4.\n";
 
@@ -751,7 +759,7 @@ mod tests {
         vec![LabelEvent { created_at, ..addition(actor) }]
     }
 
-    /// The options of a decision by `by`.
+    /// Complete `issue decide` options for a decision that `by` made on 2026-11-26.
     fn decide_options(by: &'static str) -> DecideOptions<'static> {
         let arguments = ["d.md", "--by", by, "--date", "2026-11-26", "--source", "PR #64"];
         DecideOptions::parse(&arguments).expect("complete options")

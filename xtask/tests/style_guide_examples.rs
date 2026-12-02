@@ -40,10 +40,11 @@
 //! rules for `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint
 //! lints (`nami_recursion`, `nami_float_reduction`) do not run on the scratch crate.
 
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output};
+use std::{fs, panic, process};
 
+use xtask::fmt::{pinned_nightly, toolchain_argument};
 use xtask::json::{self, Value};
 use xtask::tidy::{self, AssertionStats};
 
@@ -430,7 +431,7 @@ fn hidden_code_is_rejected() {
         ("<CODE>fn a() {}</CODE>\n", 1, "raw HTML"),
     ];
     for (text, line, phrase) in hidden {
-        let payload = std::panic::catch_unwind(|| blocks(text)).expect_err(text);
+        let payload = panic::catch_unwind(|| blocks(text)).expect_err(text);
         let message = payload.downcast_ref::<String>().map_or("", String::as_str);
         let place = format!("docs/TIGER_STYLE.md:{line}: ");
         assert!(message.starts_with(&place), "{text}: {message}");
@@ -463,8 +464,7 @@ fn list_and_quote_prose_is_read() {
 
 /// A tree of two crates whose modules are reached, gated, renamed by `#[path]` or orphaned.
 fn planted_module_tree(root: &Path) -> Scratch {
-    let tree =
-        Scratch(root.join("target").join(format!("style-guide-modules-{}", std::process::id())));
+    let tree = Scratch(root.join("target").join(format!("style-guide-modules-{}", process::id())));
     let files = [
         (
             "crates/a/src/lib.rs",
@@ -1135,7 +1135,7 @@ fn tidy_problems(examples: &[&Block]) -> Vec<String> {
 
 /// Formats and lints the examples in a scratch crate, and returns what fails.
 fn compiler_problems(root: &Path, examples: &[&Block], label: &str) -> Vec<String> {
-    let name = format!("style-guide-{label}-{}", std::process::id());
+    let name = format!("style-guide-{label}-{}", process::id());
     let scratch = Scratch(root.join("target").join(name));
     write_crate(root, &scratch.0, examples);
     let mut problems = format_problems(root, &scratch.0, examples);
@@ -1162,8 +1162,8 @@ fn place(examples: &[&Block], file: &str, line: u32) -> String {
 /// unformatted and must be reported, so that a change in rustfmt's output cannot pass every
 /// example silently.
 fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<String> {
-    let nightly = xtask::fmt::pinned_nightly(root).expect("the checkout pins a nightly");
-    let toolchain = xtask::fmt::toolchain_argument(&nightly);
+    let nightly = pinned_nightly(root).expect("the checkout pins a nightly");
+    let toolchain = toolchain_argument(&nightly);
     let format = cargo(directory, &[toolchain.as_str(), "fmt", "--check"]);
     let stdout = String::from_utf8(format.stdout).expect("rustfmt writes UTF-8");
     let prefix = format!("Diff in {}/", directory.display());

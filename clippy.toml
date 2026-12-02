@@ -5,6 +5,10 @@
 too-many-lines-threshold = 60
 excessive-nesting-threshold = 4
 
+# A path from a crate root has at most two segments: `fs::read`, not `std::fs::read`
+# (ADR-0033, point 2). Clippy's default, written out so that a new default cannot loosen it.
+absolute-paths-max-segments = 2
+
 # Acronyms are written as words (HllcSolver), also on public items (TIGER_STYLE.md, Naming).
 upper-case-acronyms-aggressive = true
 avoid-breaking-exported-api = false

@@ -23,7 +23,8 @@ const TIME_DIGITS: usize = 4;
 /// The earliest year a stamp may name: ADR IDs became minutes in 2026.
 const YEAR_MIN: u32 = 2026;
 
-/// Seconds in a day.
+/// Seconds in a day, by which `from_unix_seconds` splits epoch seconds into days and the time
+/// of day.
 const SECONDS_PER_DAY: u64 = 86_400;
 
 /// Seconds from the Unix epoch to 10000-01-01, the first minute a stamp cannot name.
@@ -41,10 +42,15 @@ pub enum AdrId {
 /// A UTC minute, from 2026 on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Stamp {
+    /// The year, from [`YEAR_MIN`] to 9999.
     year: u32,
+    /// The month, from 1 to 12.
     month: u32,
+    /// The day of the month, from 1.
     day: u32,
+    /// The hour of the day, from 0 to 23.
     hour: u32,
+    /// The minute of the hour, from 0 to 59.
     minute: u32,
 }
 
@@ -84,7 +90,7 @@ impl Stamp {
         Self::new(year, month, day, hour, minute)
     }
 
-    /// The minute after this one.
+    /// The minute after this one, carried into the hour, day, month and year as needed.
     #[must_use]
     pub fn next_minute(self) -> Self {
         let Self { mut year, mut month, mut day, mut hour, mut minute } = self;
@@ -204,6 +210,7 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
     None
 }
 
+/// Whether `text` starts with an ASCII digit; after an ID, that makes the reference malformed.
 fn starts_with_digit(text: &str) -> bool {
     text.starts_with(|character: char| character.is_ascii_digit())
 }

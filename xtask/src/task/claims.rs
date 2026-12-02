@@ -14,11 +14,11 @@
 //! every claim commit carries a nonce, which makes "the remote holds our commit" mean "our push
 //! landed".
 
-use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::{fmt, io, process};
 
 /// The prefix of a claim branch: `task/<id>`.
 pub const PREFIX: &str = "task/";
@@ -234,8 +234,10 @@ pub fn claim(
     Err(ClaimError::AlreadyClaimed(read_claim(root, task, &tip, None)?.holder))
 }
 
-/// Releases the claim on `task`: deletes the branch `task/<task>` on the remote, if it is still
-/// at the tip read just before. The local branch of that name goes too when it is at that same
+/// Releases the claim on `task`: deletes its branch on the remote, and maybe the local one.
+///
+/// The branch `task/<task>` goes on the remote if it is still at the tip read just before. The
+/// local branch of that name goes too when it is at that same
 /// tip, the tip is the claim commit itself, and no worktree has it checked out: it holds no
 /// work. Any other local branch is kept. Returns whether the local branch went too.
 ///
@@ -357,7 +359,7 @@ fn unique_token() -> String {
     assert!(count < u32::MAX, "a process makes fewer than 2^32 tokens");
     // A fresh `RandomState` has keys from the operating system's random source.
     let random = RandomState::new().hash_one(count);
-    let token = format!("{}-{count}-{random:016x}", std::process::id());
+    let token = format!("{}-{count}-{random:016x}", process::id());
     let is_plain =
         token.chars().all(|character| character.is_ascii_alphanumeric() || character == '-');
     assert!(is_plain, "a token is safe in a commit message: {token}");
@@ -396,28 +398,31 @@ pub(crate) fn git(
     Err(ClaimError::Git(format!("git {}: {}", arguments.join(" "), stderr.trim())))
 }
 
-fn run(mut command: Command, stdin: Option<&str>) -> std::io::Result<Output> {
+/// Runs `command` with its output captured, writing `stdin` to it first if given.
+fn run(mut command: Command, stdin: Option<&str>) -> io::Result<Output> {
     let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
     if let Some(text) = stdin {
         let mut pipe = child.stdin.take().expect("stdin is piped");
-        std::io::Write::write_all(&mut pipe, text.as_bytes())?;
+        io::Write::write_all(&mut pipe, text.as_bytes())?;
     }
     child.wait_with_output()
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{env, fs, process};
+
     use super::{ClaimError, branch, git, nonce};
 
     // Goal: two claim commits of one task on one parent by one identity in one second differ,
     // so neither push can read as the other's (#32). Method: build two in a fresh repository.
     #[test]
     fn claim_commits_are_unique() {
-        let root = std::env::temp_dir().join(format!("nami-claim-unique-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-claim-unique-{}", process::id()));
         if root.exists() {
-            std::fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
+            fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
         }
-        std::fs::create_dir_all(&root).expect("temporary directory is writable");
+        fs::create_dir_all(&root).expect("temporary directory is writable");
         let _ = git(&root, &["init", "--quiet"], &[], None).expect("git init works");
         let bot = [
             ("GIT_AUTHOR_NAME", "nami-agent[bot]"),
@@ -434,7 +439,7 @@ mod tests {
             git(&root, &arguments, &bot, None).expect("the commit builds")
         };
         assert_ne!(build(), build(), "two claims on one parent differ");
-        std::fs::remove_dir_all(&root).expect("cleanup");
+        fs::remove_dir_all(&root).expect("cleanup");
     }
 
     // Goal: claim errors read as the CLI prints them, and a task's branch is `task/<id>`.

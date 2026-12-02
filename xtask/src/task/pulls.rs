@@ -5,6 +5,7 @@
 //! What GitHub's answers mean is decided by plain functions of its JSON, tested without gh.
 //! [`GhProcess`] only runs the program.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -12,7 +13,7 @@ use super::passes::{PullHead, Pulls};
 use crate::issue::github::string_at;
 use crate::json::{self, Value};
 
-/// Runs gh.
+/// The gh calls that [`GitHubPulls`] makes, so that tests can answer them with fixed JSON.
 pub trait Api {
     /// Runs `gh <arguments>` and returns what it printed.
     ///
@@ -25,6 +26,7 @@ pub trait Api {
 /// [`Api`] through the gh program, run in the checkout at `root`, which decides the repository.
 #[derive(Debug, Clone)]
 pub struct GhProcess {
+    /// The checkout that gh runs in, which decides the repository.
     root: PathBuf,
 }
 
@@ -68,15 +70,17 @@ pub fn printed(
     String::from_utf8(stdout).map_err(|_| "gh printed invalid UTF-8".to_owned())
 }
 
-/// [`Pulls`] through an [`Api`].
+/// [`Pulls`] that reads a pull request's head from GitHub's pulls API, with `gh api` through
+/// an [`Api`].
 #[derive(Clone, Copy)]
 pub struct GitHubPulls<'api> {
+    /// The API that every request goes through.
     api: &'api dyn Api,
 }
 
 /// The API is a trait object without `Debug`, so only the type is named.
-impl std::fmt::Debug for GitHubPulls<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for GitHubPulls<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("GitHubPulls").finish_non_exhaustive()
     }
 }
@@ -100,10 +104,11 @@ impl Pulls for GitHubPulls<'_> {
     }
 }
 
-/// Reads a pull request's head branch and author from GitHub's pulls API. A head in another
-/// repository is written `<owner>:<branch>`, and one in a deleted repository, which GitHub
-/// sends as `head.repo: null`, `(unknown):<branch>`. Anything else that does not name a
-/// repository as `<owner>/<name>` is an error, so that `check-pr` never takes an unreadable
+/// Reads a pull request's head branch and author from GitHub's pulls API.
+///
+/// A head in another repository is written `<owner>:<branch>`, and one in a deleted repository,
+/// which GitHub sends as `head.repo: null`, `(unknown):<branch>`. Anything else that does not name
+/// a repository as `<owner>/<name>` is an error, so that `check-pr` never takes an unreadable
 /// head for a fork's: a merge-queue entry whose PR GitHub cannot name fails
 /// (ADR-20261201-2013, point 2).
 ///

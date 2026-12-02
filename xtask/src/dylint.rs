@@ -10,7 +10,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::{fs, io};
+use std::{env, fs, io};
 
 /// Files of the lint library outside `lints/src` that decide what the lints do.
 const LINT_FILES: [&str; 3] = ["lints/Cargo.toml", "lints/Cargo.lock", "lints/rust-toolchain.toml"];
@@ -36,10 +36,10 @@ pub fn run(root: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let outcome = Command::new(cargo)
         .args(["dylint", "--all", "--", "--workspace", "--all-targets", "--locked"])
-        .env("DYLINT_RUSTFLAGS", rustflags(std::env::var("DYLINT_RUSTFLAGS").ok(), fingerprint))
+        .env("DYLINT_RUSTFLAGS", rustflags(env::var("DYLINT_RUSTFLAGS").ok(), fingerprint))
         .current_dir(root)
         .status();
     match outcome {
@@ -111,13 +111,13 @@ pub(crate) fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::path::{Path, PathBuf};
+    use std::{env, fs, process};
 
     use super::{FNV_OFFSET, fingerprint, fnv1a, rustflags};
 
     fn library(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("nami-dylint-{name}-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("nami-dylint-{name}-{}", process::id()));
         fs::create_dir_all(root.join("lints/src/nested")).unwrap();
         fs::write(root.join("lints/Cargo.toml"), "[package]\n").unwrap();
         fs::write(root.join("lints/Cargo.lock"), "version = 4\n").unwrap();

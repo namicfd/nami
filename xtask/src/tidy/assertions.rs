@@ -25,12 +25,13 @@ const ASSERTION_MACROS: [&str; 6] =
 pub struct AssertionStats {
     /// Number of non-trivial functions.
     pub functions: u32,
-    /// Number of assertions in those functions.
+    /// Uses of the assertion macros, `debug_` forms included, in those functions.
     pub assertions: u32,
 }
 
 impl AssertionStats {
-    /// No functions, no assertions.
+    /// The counts of nothing: where a sum starts, and what a file outside the nami crates, or
+    /// one that does not parse, counts as.
     #[must_use]
     pub const fn zero() -> Self {
         Self { functions: 0, assertions: 0 }
@@ -76,6 +77,7 @@ pub(crate) fn stats(text: &str, scope: Scope) -> AssertionStats {
 
 /// Counts assertion macros inside one function body.
 struct Counter {
+    /// The assertion macros seen so far.
     count: u32,
 }
 
@@ -93,10 +95,12 @@ impl<'ast> Visit<'ast> for Counter {
 struct Density {
     /// Depth of `#[cfg(test)]` modules around the current item.
     test_depth: u32,
+    /// The counts so far.
     stats: AssertionStats,
 }
 
 impl Density {
+    /// Counts one function with a body, unless it is test code or trivially short.
     fn function(&mut self, attributes: &[Attribute], fn_token: Span, block: &Block) {
         let is_test = attributes.iter().any(|attribute| attribute.path().is_ident("test"));
         if self.test_depth > 0 || is_test {
@@ -137,6 +141,7 @@ impl<'ast> Visit<'ast> for Density {
     }
 }
 
+/// True if `attributes` hold a `#[cfg(..)]` that names `test`.
 fn is_cfg_test(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
@@ -148,6 +153,7 @@ fn is_cfg_test(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// A 1-based line number from `proc_macro2`, as `u32`.
 fn line(line: usize) -> u32 {
     u32::try_from(line).expect("source files have fewer than 2^32 lines")
 }

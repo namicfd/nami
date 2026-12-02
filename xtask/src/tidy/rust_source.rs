@@ -9,6 +9,7 @@
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 
 use std::path::Path;
+use std::{cmp, mem};
 
 use proc_macro2::{Ident, Span, TokenTree};
 use syn::spanned::Spanned;
@@ -49,6 +50,7 @@ const TESTS_DIRECTORY: &str = "tests";
 
 /// The result of checking one file.
 pub(crate) struct Report {
+    /// The violations of the syntax rules, or one `parse` violation if the file does not parse.
     pub violations: Vec<Violation>,
 }
 
@@ -82,8 +84,11 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     Report { violations: visitor.violations }
 }
 
+/// Walks one file's syntax tree and collects the violations of the syntax rules.
 struct Visitor<'a> {
+    /// The file being checked.
     path: &'a Path,
+    /// Where the file lives, which decides the rules that apply to it.
     scope: Scope,
     /// Depth of `#[cfg(test)]` modules around the current item.
     test_depth: u32,
@@ -97,21 +102,29 @@ struct Visitor<'a> {
     const_depth: u32,
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
+    /// The violations found so far, in the order the walk finds them.
     violations: Vec<Violation>,
 }
 
 /// The parts of a function with a body that the rules look at.
 struct Function<'a> {
+    /// Its attributes, such as `#[test]`.
     attributes: &'a [Attribute],
+    /// Its signature: its name goes in messages, its `fn` token marks its first line and where
+    /// reports go, and its typed parameters seed the float-equality check.
     signature: &'a Signature,
+    /// Its body, whose closing brace is its last line, and in which assertions and float
+    /// comparisons are found.
     block: &'a Block,
 }
 
 impl Visitor<'_> {
+    /// Records a violation of `rule` on the line where `span` starts.
     fn report(&mut self, span: Span, rule: &'static str, message: impl Into<String>) {
         self.violations.push(Violation::new(self.path, line_of(span), rule, message));
     }
 
+    /// True inside a `#[cfg(test)]` module.
     fn in_tests(&self) -> bool {
         self.test_depth > 0
     }
@@ -121,6 +134,7 @@ impl Visitor<'_> {
         self.in_tests() || self.test_function_depth > 0 || self.is_test_file
     }
 
+    /// True where `usize` is banned: in nami crates, outside the index module (ADR-0002).
     fn usize_restricted(&self) -> bool {
         self.scope.is_nami() && self.scope != Scope::IndexModule
     }
@@ -167,6 +181,8 @@ impl Visitor<'_> {
         self.check_float_equality(function);
     }
 
+    /// Reports a function of `lines` lines, more than [`FUNCTION_LINES_UNASSERTED_MAX`], that
+    /// has no assertion.
     fn count_assertions(&mut self, function: &Function<'_>, lines: u32) {
         if lines > FUNCTION_LINES_UNASSERTED_MAX && assertions::count_in(function.block) == 0 {
             let message = format!(
@@ -178,6 +194,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports each derive of `Default` among `attributes` in nami crates.
     fn check_derives(&mut self, attributes: &[Attribute]) {
         if !self.scope.is_nami() {
             return;
@@ -189,6 +206,8 @@ impl Visitor<'_> {
         }
     }
 
+    /// Rules about the type of a field in nami crates: no `usize` outside the index module, and
+    /// no `Vec`.
     fn check_field_type(&mut self, field_type: &Type) {
         if self.usize_restricted() && type_mentions_usize(field_type) {
             let message = "`usize` in a field; use a typed index or count (ADR-0002)";
@@ -201,6 +220,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Rules about the type of a constant, static or type alias: no `usize` if it is public.
     fn check_public_item_type(&mut self, visibility: &Visibility, item_type: &Type) {
         if is_public(visibility) && self.usize_restricted() && type_mentions_usize(item_type) {
             let message = "`usize` in a public constant, static or alias; use a typed index or \
@@ -257,7 +277,7 @@ impl Visitor<'_> {
     /// Enters a `const` item. Returns the state to hand back to [`Self::leave_const`].
     fn enter_const(&mut self) -> bool {
         self.const_depth += 1;
-        std::mem::replace(&mut self.const_holds_tolerance, false)
+        mem::replace(&mut self.const_holds_tolerance, false)
     }
 
     /// Leaves a `const` item: a constant that holds a tolerance must say where it comes from.
@@ -291,6 +311,7 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports `unsafe` at `span`, unless the file lies in [`UNSAFE_ALLOWED_CRATE`].
     fn report_unsafe(&mut self, span: Span) {
         if !self.path.starts_with(UNSAFE_ALLOWED_CRATE) {
             let message = "`unsafe` outside crates/alloc-guard; nami has no other unsafe \
@@ -299,6 +320,8 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span` in kernels
+    /// code outside tests.
     fn report_kernel_indirection(&mut self, span: Span, what: &str) {
         if self.scope == Scope::Kernels && !self.in_tests() {
             let message = format!(
@@ -429,7 +452,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                            call site (TIGER_STYLE.md)";
             self.report(node.impl_token.span, "default", message);
         }
-        let outer = std::mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
+        let outer = mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
         visit::visit_item_impl(self, node);
         self.in_trait_impl = outer;
     }
@@ -527,7 +550,9 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
 
 /// Finds a path that satisfies `matches` anywhere inside a type or signature.
 struct PathFinder {
+    /// The test a path must pass.
     matches: fn(&syn::Path) -> bool,
+    /// True once a path passes it.
     found: bool,
 }
 
@@ -538,14 +563,17 @@ impl<'ast> Visit<'ast> for PathFinder {
     }
 }
 
+/// True for the bare path `usize`.
 fn is_usize(path: &syn::Path) -> bool {
     path.is_ident("usize")
 }
 
+/// True for a path that ends in `Vec`.
 fn is_vec(path: &syn::Path) -> bool {
     last_segment_is(path, "Vec")
 }
 
+/// True for `usize` anywhere inside the type.
 fn type_mentions_usize(node: &Type) -> bool {
     let mut finder = PathFinder { matches: is_usize, found: false };
     finder.visit_type(node);
@@ -583,9 +611,12 @@ enum Combine {
 enum Verdict<'ast> {
     /// The loop has an upper bound, or tidy cannot tell that it has none.
     Bounded,
-    /// The loop has no upper bound. `bare_source` is a source called by its bare name, such as
-    /// `from_fn`, which may be another function of that name imported from elsewhere.
-    Unbounded { bare_source: Option<&'ast Ident> },
+    /// The loop has no upper bound.
+    Unbounded {
+        /// A source called by its bare name, such as `from_fn`, which may be another function
+        /// of that name imported from elsewhere.
+        bare_source: Option<&'ast Ident>,
+    },
 }
 
 /// One step of the walk over an iterable.
@@ -602,7 +633,9 @@ enum Step<'ast> {
 
 /// Work left in [`iterates_without_bound`]: an expression to look at, or two results to combine.
 enum Pending<'ast> {
+    /// An expression whose boundedness is still to decide.
     Visit(&'ast Expr),
+    /// Combines the last two results in the way `zip` or `chain` does.
     Combine(Combine),
 }
 
@@ -678,7 +711,8 @@ fn step(expression: &Expr) -> Step<'_> {
     Step::Known(false)
 }
 
-/// [`step`] for `receiver.method(..)`.
+/// [`step`] for `receiver.method(..)`, judged by [`adaptor_step`] from the method's name and
+/// its first argument.
 fn method_step(call: &syn::ExprMethodCall) -> Step<'_> {
     adaptor_step(&call.method, &call.receiver, call.args.first())
 }
@@ -791,14 +825,17 @@ fn is_tolerance(value: f64) -> bool {
     value > 0.0 && value <= MAGIC_TOLERANCE_MAX
 }
 
+/// True for any visibility written out, `pub(crate)` and `pub(super)` among them.
 fn is_public(visibility: &Visibility) -> bool {
     !matches!(visibility, Visibility::Inherited)
 }
 
+/// True if the last segment of `path` is `name`, so `Vec` and `std::vec::Vec` both match.
 fn last_segment_is(path: &syn::Path, name: &str) -> bool {
     path.segments.last().is_some_and(|segment| segment.ident == name)
 }
 
+/// True if one of `attributes` has the single-segment path `name`, such as `test`.
 fn has_attribute(attributes: &[Attribute], name: &str) -> bool {
     attributes.iter().any(|attribute| attribute.path().is_ident(name))
 }
@@ -810,6 +847,7 @@ fn has_doc_comment(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// True if one of `attributes` is a `#[cfg(..)]` that names `test`.
 fn is_cfg_test(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
@@ -821,6 +859,7 @@ fn is_cfg_test(attributes: &[Attribute]) -> bool {
     })
 }
 
+/// True for a `#[derive(..)]` that names `Default`, by any path.
 fn derives_default(attribute: &Attribute) -> bool {
     if !attribute.path().is_ident("derive") {
         return false;
@@ -898,6 +937,8 @@ impl FloatEqualityFinder {
         }
     }
 
+    /// Binds a pattern with a type: its names stop being floats, and a single name becomes one
+    /// if the type is a float type as [`is_float_type`] reads it, arrays and slices included.
     fn bind_typed(&mut self, typed: &syn::PatType) {
         self.unbind(&typed.pat);
         if let syn::Pat::Ident(pattern) = &*typed.pat
@@ -940,6 +981,7 @@ impl FloatEqualityFinder {
 
 /// Collects every name that a pattern binds.
 struct BindingCollector {
+    /// The names bound, in the order the pattern binds them.
     names: Vec<Ident>,
 }
 
@@ -1094,6 +1136,7 @@ fn async_closures(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
 
 /// Collects the line of each `async` closure's `async` keyword.
 struct AsyncClosureFinder {
+    /// The lines found, in source order.
     lines: Vec<u32>,
 }
 
@@ -1133,12 +1176,16 @@ const LINT_DOC_ITEM: &str = "- `";
 
 /// One sorted list of the lint library: what it holds, and each entry's name and line.
 struct LintLibraryList {
+    /// What the list holds, in the plural that the messages use, such as `lint declarations`.
     holds: &'static str,
+    /// Each entry's name and line, in source order.
     entries: Vec<(String, u32)>,
 }
 
 /// What the lint library holds in the lists that [`lint_library_order`] keeps sorted.
 struct LintLibrary {
+    /// The documented lints, the lint declarations, the lint pass declarations, the lint pass
+    /// `impl`s, the registered lints and the registered lint passes, in that order.
     lists: [LintLibraryList; 6],
     /// The `register_lints` calls that name more than one lint: their first name and line.
     shared_registrations: Vec<(String, u32)>,
@@ -1167,13 +1214,13 @@ fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation>
             };
             let (before_key, key) = (sort_key(before), sort_key(name));
             let message = match before_key.cmp(&key) {
-                std::cmp::Ordering::Less => continue,
-                std::cmp::Ordering::Equal => format!(
+                cmp::Ordering::Less => continue,
+                cmp::Ordering::Equal => format!(
                     "`{name}` repeats `{before}` among the lint library's {}; remove one of \
                      them, so that each lint has one line in each list (ADR-0022)",
                     list.holds
                 ),
-                std::cmp::Ordering::Greater => format!(
+                cmp::Ordering::Greater => format!(
                     "`{name}` is out of order among the lint library's {}: it sorts before \
                      `{before}`; move it to its place by name, so that pull requests that add \
                      lints whose names sort apart edit different lines (ADR-0022)",
@@ -1363,6 +1410,7 @@ fn registered_pass(argument: &Expr) -> Option<(String, u32)> {
 
 /// Collects every path of one segment in an expression, such as the pass in a registration.
 struct SingleSegmentPaths {
+    /// The identifiers of those paths, in the order the visit meets them.
     found: Vec<Ident>,
 }
 
@@ -1375,10 +1423,12 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
     }
 }
 
+/// The line on which `span` starts, counted from 1.
 fn line_of(span: Span) -> u32 {
     u32::try_from(span.start().line).expect("source files have fewer than 2^32 lines")
 }
 
+/// The line on which `span` ends, counted from 1.
 fn line_of_end(span: Span) -> u32 {
     u32::try_from(span.end().line).expect("source files have fewer than 2^32 lines")
 }
