@@ -1,4 +1,4 @@
-//! Where a finding's thread goes on the pull request's diff (#59).
+//! Where a finding's thread goes on the pull request's diff.
 //!
 //! GitHub takes an inline review comment only on a line inside one of the pull request's
 //! hunks, on the side of the head (`RIGHT`). A finding on such a line stays where it is. A

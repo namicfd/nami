@@ -101,7 +101,7 @@ impl Timestamp {
     }
 }
 
-/// What the issue commands need from GitHub. Every error says what failed and how to fix it.
+/// What the issue commands need from GitHub. Every error says what failed.
 pub trait GitHub {
     /// The issue or pull request with this number.
     ///

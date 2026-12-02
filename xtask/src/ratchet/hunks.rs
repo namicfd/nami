@@ -1,4 +1,4 @@
-//! Mutant coverage per changed hunk of a rule-path Rust file (review of #57, round 3).
+//! Mutant coverage per changed hunk of a rule-path Rust file.
 //!
 //! A count of mutants per workspace proves nothing about a hunk that has none: a changed
 //! literal, a deleted line or a moved statement makes no mutant, and another function's mutant
@@ -8,10 +8,9 @@
 //! range of its side. The exempt ranges are the test module on both sides; in the head, the
 //! dispatch calls, which the new rule's case shows to run ([`super::class::dispatch`]), and the
 //! new declarations that hold no code a mutant could change (`Class::declarations`: lint
-//! macros, file `mod` lines, structs, enums and unions). So a hunk of two new
-//! declarations with a blank line between them needs no mutant (review of #57, round 8). The
-//! registry's tables are read as data, so their hunks need no mutant. Any other hunk, a pure
-//! deletion among them, is unproven.
+//! macros, file `mod` lines, structs, enums and unions). So a hunk of two new declarations with
+//! a blank line between them needs no mutant. The registry's tables are read as data, so their
+//! hunks need no mutant. Any other hunk, a pure deletion among them, is unproven.
 //!
 //! A mutant on a line says only that the head's tests pin the head's behaviour there: a test
 //! edited together with the code it tests pins the edit. So for an edit to existing rule code

@@ -1,4 +1,4 @@
-//! What the CI review's model returns, read as untrusted data (#59; ADR-0023, rule 4).
+//! What the CI review's model returns, read as untrusted data (ADR-0023, rule 4).
 //!
 //! The review job runs Claude Code on the pull request with read-only tools, and writes its
 //! JSON result to a file. The model read the pull request, so everything it wrote is the pull
@@ -413,7 +413,7 @@ mod tests {
     }
 
     // Goal: every mention is broken, also after an unmatched backtick, inside a
-    // double-backtick span and inside a code span (#98's review).
+    // double-backtick span and inside a code span.
     #[test]
     fn every_mention_is_broken() {
         let z = '\u{200B}';

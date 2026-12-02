@@ -16,12 +16,12 @@
 //! review by the app. An edit to existing rule code needs the app's latest decision to be an
 //! approval of the head commit ([`check`]). A review of an earlier commit does not
 //! count, not even when the later commits are fixes: the reviewer re-reviews the new head.
-//! Until the app exists (#59), a code owner's approval of the head stands in for an edit, as
-//! for everything else the ratchet cannot prove.
+//! Until the app exists, a code owner's approval of the head stands in for an edit, as for
+//! everything else the ratchet cannot prove.
 //!
 //! The gate counts the reviews that bot posts, whatever posts them. The review is meant to run
-//! in CI (pending #59), where no authoring session holds the app's key; the gate itself does
-//! not depend on where the review ran.
+//! in CI (once the app exists), where no authoring session holds the app's key; the gate itself
+//! does not depend on where the review ran.
 //!
 //! **Identity.** An app is matched by its exact login with `[bot]` and by its account type,
 //! never by a login alone: a user account named `nami-reviewer` is not the reviewer app. The
@@ -1026,12 +1026,11 @@ mod tests {
     }
 
     // Goal: the gate records each finding as it reads it, and what it cannot read fails it
-    // without dropping another (review of #57, round 13): a PR opened by the reviewer with
-    // unreadable reviews, a standing request for changes with unreadable dismissals, and an open
-    // thread on the first page with a second page that cannot be read are all findings. Threads
-    // are read page by page past the first hundred, and a dismissed review of unknown state
-    // without the dismissals is no finding, only the failure. More than 50 pages, or a cursor
-    // given twice, fails the gate.
+    // without dropping another: a PR opened by the reviewer with unreadable reviews, a standing
+    // request for changes with unreadable dismissals, and an open thread on the first page with a
+    // second page that cannot be read are all findings. Threads are read page by page past the
+    // first hundred, and a dismissed review of unknown state without the dismissals is no
+    // finding, only the failure. More than 50 pages, or a cursor given twice, fails the gate.
     #[test]
     fn the_gate_records_what_it_read_before_a_failure() {
         let resolved = (0..THREADS_PER_PAGE).map(|_| thread(Some(reviewer())));

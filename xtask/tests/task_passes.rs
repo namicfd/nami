@@ -197,8 +197,8 @@ fn check_pr_accepts_requested_work_but_no_flip_from_it() {
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
 }
 
-// Goal: a task that passes is never set back to false, from any branch, its own included
-// (#129 was refused); a new task that already passes is refused too.
+// Goal: a task that passes is never set back to false, from any branch, its own included; a
+// new task that already passes is refused too.
 #[test]
 fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
     let (root, clone, base) = setup("back", true);
