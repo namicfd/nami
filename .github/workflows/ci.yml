@@ -1,5 +1,9 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
-# `just check-full` runs exactly what developers and agents run locally.
+# The gate runs the recipes of `just check-full`, which developers and agents run locally, in
+# three parallel jobs: the static checks, the tests, and the release-checked tests. The job
+# `gate`, the required check, passes only when all three passed. Each job names its recipes on
+# a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check` runs, fails
+# unless those lines run every recipe of `just check-full`, each once.
 name: ci
 
 on:
@@ -22,8 +26,20 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  gate:
-    name: gate
+  checks:
+    name: gate (checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          cache: gate-checks
+      - name: just fmt-check tidy clippy deny dylint
+        run: just fmt-check tidy clippy deny dylint
+
+  tests:
+    name: gate (tests)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
@@ -38,8 +54,12 @@ jobs:
         with:
           fetch-depth: 2
       - uses: ./.github/actions/setup
-      - name: just check-full
-        run: just check-full
+        with:
+          cache: gate-tests
+      - name: just test
+        run: just test
+      # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
+      # which the tests' build makes fast.
       # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
       # false to true, and only when that task's acceptance tests pass in this run; no change
       # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
@@ -81,6 +101,47 @@ jobs:
             exit 1
           fi
 
+  release-checked:
+    name: gate (release-checked tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          cache: gate-checked
+      - name: just test-checked
+        run: just test-checked
+
+  # The required check. It runs after the other three jobs whatever they concluded, so that it
+  # never counts as skipped, and passes only when all three passed: a failed, cancelled or
+  # skipped part fails it. In a cancelled run, `gate` therefore shows failed, not cancelled;
+  # `!cancelled()` would skip it instead, and a skipped required check passes. `guardrails`'s
+  # required `ratchet` job works the same way.
+  gate:
+    name: gate
+    needs: [checks, tests, release-checked]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part of the gate passed
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+          RELEASE_CHECKED: ${{ needs.release-checked.result }}
+        run: |
+          failed=0
+          for part in "gate (checks)=${CHECKS}" "gate (tests)=${TESTS}" \
+            "gate (release-checked tests)=${RELEASE_CHECKED}"; do
+            echo "${part%=*}: ${part##*=}"
+            if [[ "${part##*=}" != success ]]; then
+              echo "error: the job ${part%=*} did not pass; read its log" >&2
+              failed=1
+            fi
+          done
+          exit "$failed"
+
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
     name: lints (UI tests)
@@ -88,7 +149,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+      # Its own cache, so that this job, which builds only `lints/`, never saves the shared
+      # key: after a lockfile change, that key would hold only the root build it had restored
+      # from an older cache.
       - uses: ./.github/actions/setup
+        with:
+          cache: lints
       - name: cargo test (lints/)
         working-directory: lints
         run: cargo test --locked
