@@ -16,7 +16,7 @@ A job on the home runner runs `main`'s code, build scripts and tests included, o
 - it holds no app key: not `nami-agent`'s (where it lives: [github-setup.md](github-setup.md), step 5), not the `nami-runners` key, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
 - it shares no folder or mount with the host, so neither the maintainer's home directory nor the agents' checkouts are in it;
 - it holds only its own one-time runner registration, which is good for that runner alone and ends with it;
-- it reaches only DHCP and DNS from the host's VM-network service, and public TCP ports 80 and 443; nothing else on the host or the local network;
+- it reaches only DHCP and DNS from the host's VM-network service, and public TCP ports 80 and 443; nothing else on the host, the local network or the tailnet;
 - it starts from the image and is thrown away after one job, so no job sees another's files.
 
 These hold by the maintainer's setup of the host, which nothing in this repository can check.

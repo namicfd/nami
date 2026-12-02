@@ -7,16 +7,17 @@
 - Summary: The `mutants (full)` shards of `post-merge.yml` run on the self-hosted `nami-home`
   runner while the repository variable `NAMI_NIGHTLY_RUNNER` names it, and on GitHub's runners
   otherwise. Its gatekeeper admits only `post-merge.yml` on `main`. Each job gets a fresh
-  virtual machine that holds no key and reaches only public HTTP(S). A fourth app,
-  `nami-runners`, registers the runners and nothing else.
+  virtual machine that holds no key and reaches only DHCP and DNS from the host's VM-network
+  service, and public TCP ports 80 and 443. A fourth app, `nami-runners`, registers the
+  runners and nothing else.
 
 ## Context
 
 The nightly full mutation run needs about 20 runner-hours a week (ADR-20261202-1025), 20 to
-26 by the estimate in `post-merge.yml`.
-On GitHub's runners it shares the pool with the pull requests' CI, which agents keep busy at
-all hours, so the rotation holds at most four runners a night. The maintainer set up a
-self-hosted runner on his own machine, live since 2026-12-02 19:51 UTC, to take that load.
+26 by the estimate in `post-merge.yml`. On GitHub's runners it shares the pool with the pull
+requests' CI, which agents keep busy at all hours, so the rotation holds at most four runners
+a night. The maintainer set up a self-hosted runner on his own machine, live since 2026-12-02
+19:51 UTC, to take that load.
 
 A self-hosted runner is a new place where CI code runs. On this repository it runs `main`'s
 code, including build scripts and tests that only the AI review read (ADR-0008), on the
@@ -48,10 +49,10 @@ for which jobs may run there, and what such a job can reach, are policy.
    `nami-agent`'s nor the `nami-runners` key. It holds only its own one-time runner
    registration, which is good for that runner alone and ends with it. It shares no folder or
    mount with the host, so neither the maintainer's home directory nor the agents' checkouts
-   are in it. It reaches only DHCP and DNS from the host's VM-network service, and public TCP
-   ports 80 and 443; nothing else on the host, the local network or the tailnet. The
-   maintainer's session checked these on the live machine on 2026-12-02, and he confirms them
-   by approving this ADR.
+   are in it. On the host it reaches two services, DHCP and DNS from the host's VM-network
+   service, and nothing else. Beyond the host it reaches only public TCP ports 80 and 443:
+   nothing on the local network or the tailnet. The maintainer confirms these by approving
+   this ADR.
 5. **No cache is restored there.** The setup action restores and saves its caches only on
    GitHub's runners (`runner.environment == 'github-hosted'`). The image holds the pinned tools,
    the crates and the RustSec database, and every job builds from scratch. A cache is code
@@ -63,14 +64,13 @@ for which jobs may run there, and what such a job can reach, are policy.
    |---|---|---|---|
    | `nami-runners` | none: it never acts on the repository | Registers the one-time runners. | The pool on the maintainer's machine, outside every runner's virtual machine. Readable only by the pool's own system user, not by the maintainer's user, so by no agent. Never CI, never an agent's sandbox. |
 
-   It is installed with only `nami` selected, like the other apps. Its only permission,
-   "Self-hosted runners: write", is an organisation permission, so its reach is the
-   organisation's runners and runner groups, not limited by the installation's repository
-   selection; that is the exception to ADR-0023's "each app is installed on `namicfd/nami`
-   only". It has no repository permission beyond `metadata: read`, which GitHub adds to every
-   app. The runners join
-   the organisation's Default runner group, which allows public repositories and has only
-   `nami` selected.
+   It is installed on the organisation account, with only `nami` selected, like the other
+   apps. Its only permission, "Self-hosted runners: write", is an organisation permission, so
+   its reach is the organisation's runners and runner groups, not limited by the
+   installation's repository selection; that is the exception to ADR-0023's "each app is
+   installed on `namicfd/nami` only". It has no repository permission beyond `metadata: read`,
+   which GitHub adds to every app. The runners join the organisation's Default runner group,
+   which allows public repositories and has only `nami` selected.
 7. **The shards still fit GitHub's runners.** Deleting the variable is the fallback, so the
    rotation's sizing (ADR-20261202-1025) keeps fitting a GitHub-hosted runner. A change that
    relies on the home runner's speed or time limit changes this ADR first.
@@ -93,25 +93,27 @@ for which jobs may run there, and what such a job can reach, are policy.
   while the `nami-runners` key stays secret: its holder can change the group.
 - **Not enforced in the repository:** the virtual machine's isolation and its network rule
   (point 4), and where the app's key lives and that the agents' sandbox cannot read it
-  (point 6). They live on the maintainer's machine and
-  rest on his setup.
+  (point 6). They live on the maintainer's machine and rest on his setup.
 
 ## Consequences
 
 - The nightly shards no longer use GitHub's runners while the variable is set, which leaves
   those to the pull requests.
 - Every job on the home runner builds from scratch, which adds a cold build to each shard's
-  time. The shard step's limit of 185 minutes includes it. At the slowest speed seen on
-  GitHub's runners, 43 seconds a mutant (ADR-20261202-1025), a full shard of 250 takes about
-  179 minutes, which leaves about 6 for the baseline and the cold build. The home runner has
-  no shard timings yet, so its first nights measure it. A shard that runs out of time says so; then lower `PER_SHARD`, or delete the
-  variable.
+  time. The shard step's limit of 185 minutes includes it. These are estimates from GitHub's
+  runners (ADR-20261202-1025, Evidence): the home runner has no shard timings yet, so its
+  first nights measure them. At 43 seconds a mutant, the slowest caught speed recorded there,
+  a full shard of 250 takes about 179 minutes, which leaves an estimated 6 for the baseline
+  and the cold build. A missed mutant took about 57 seconds there, so a shard with many
+  missed mutants can overrun 185 minutes. A shard that runs out of time says so; then lower
+  `PER_SHARD`, or delete the variable.
 - A change of a pinned toolchain or tool makes the jobs there install it until the maintainer
   rebuilds the image: slower, but correct.
 - When the pool is down, the shards wait for a runner; GitHub cancels a job that waits 24
   hours. Deleting the variable sends the next night to GitHub's runners.
 - Code merged to `main` runs on the maintainer's machine, inside the virtual machine. What it
-  can reach there is public HTTP(S); no key or file of the host is inside.
+  can reach there is DHCP and DNS from the host's VM-network service, and public TCP ports 80
+  and 443; no key or file of the host is inside.
 
 ## Alternatives considered
 
@@ -127,5 +129,7 @@ for which jobs may run there, and what such a job can reach, are policy.
 
 - The runner has been live since 2026-12-02 19:51 UTC, as the maintainer reported through his
   supervisor session.
+- The maintainer's session checked the host facts of points 4 and 6 on the live machine on
+  2026-12-02.
 - ADR-20261202-1025 counted about 4,700 mutants and estimated about 20 runner-hours for the
   full set; the comment in `post-merge.yml` estimates 20 to 26.
