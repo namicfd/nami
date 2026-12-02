@@ -2342,6 +2342,46 @@ mod tests {
         assert_edit(&sensitive, "names `env`");
     }
 
+    // Goal: #271: a `register_lints` statement is a dispatch call only when it names exactly
+    // one lint, a new one, the only form tidy's `lint-library-order` lets through. Two new
+    // lints, each in a statement of its own, are additive; one new statement that names both
+    // is an edit, and so is one that names an existing lint or none.
+    #[test]
+    fn a_registration_names_one_new_lint() {
+        let lib = "lints/src/lib.rs";
+        let base = real(lib);
+        let declare = |name: &str| {
+            format!(
+                "\ndylint_linting::declare_lint! {{\n    /// A new lint.\n    pub {name},\n    \
+                 Deny,\n    \"a new lint\"\n}}\n"
+            )
+        };
+        let declared =
+            format!("{base}{}{}", declare("NAMI_LOOSE_CAST"), declare("NAMI_LOOSE_SHIFT"));
+        let previous =
+            "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));\n";
+        let registered = |statements: &str| {
+            let head = replaced(&declared, previous, &format!("{previous}{statements}"));
+            class_of("class-lint-registration", &[(lib, Some(&base), Some(&head))])
+        };
+        let apart = registered(
+            "    lint_store.register_lints(&[NAMI_LOOSE_CAST]);\n    \
+             lint_store.register_lints(&[NAMI_LOOSE_SHIFT]);\n",
+        );
+        assert_eq!(apart.edits, Vec::<String>::new());
+        assert_eq!(apart.dispatch.get(lib).map(Vec::len), Some(2), "{:?}", apart.dispatch);
+        let shapes = [
+            "&[NAMI_LOOSE_CAST, NAMI_LOOSE_SHIFT]",
+            "&[NAMI_LOOSE_CAST, NAMI_RECURSION]",
+            "&[NAMI_RECURSION]",
+            "&[]",
+        ];
+        for shape in shapes {
+            let class = registered(&format!("    lint_store.register_lints({shape});\n"));
+            assert_edit(&class, "`register_lints` changed beyond a dispatch call");
+        }
+    }
+
     // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
     // a file module's declaration and a lint or pass declared by macro, are recorded with their
     // lines, doc comments included; a function, a trait and an `impl` are not. A new lint

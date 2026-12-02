@@ -10,7 +10,8 @@
 //!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
 //!   nothing else is. On any other place, such as an allow-list, it is an edit (review of #57,
 //!   round 6);
-//! - `place.register_lints(&[NEW, ..]);` with new lints only;
+//! - `place.register_lints(&[NEW]);`, naming exactly one lint, a new one: tidy's
+//!   `lint-library-order` refuses a call that names more (#271);
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
@@ -94,9 +95,8 @@ pub fn names(
         return (into_list && reports).then(|| vec![name]);
     }
     if method == LINT_REGISTRATION {
-        let names = lint_names(argument)?;
-        let all_new = !names.is_empty() && names.iter().all(|name| new.lints.contains(name));
-        return all_new.then_some(names);
+        let name = lint_name(argument)?;
+        return new.lints.contains(&name).then(|| vec![name]);
     }
     if PASS_REGISTRATIONS.contains(&method.as_str()) {
         return new_pass(argument, caller, new).map(|name| vec![name]);
@@ -200,8 +200,8 @@ fn is_place(expression: &Expr) -> bool {
     false
 }
 
-/// The names of `&[NAME, ..]`, if every element is a plain name.
-fn lint_names(argument: &Expr) -> Option<Vec<String>> {
+/// The name of `&[NAME]`, if the array holds exactly one element, a plain name.
+fn lint_name(argument: &Expr) -> Option<String> {
     let Expr::Reference(reference) = argument else {
         return None;
     };
@@ -211,17 +211,11 @@ fn lint_names(argument: &Expr) -> Option<Vec<String>> {
     if reference.mutability.is_some() || !reference.attrs.is_empty() || !array.attrs.is_empty() {
         return None;
     }
-    array
-        .elems
-        .iter()
-        .map(|element| {
-            let Expr::Path(path) = element else {
-                return None;
-            };
-            let plain = path.attrs.is_empty() && path.qself.is_none();
-            path.path.get_ident().filter(|_| plain).map(ToString::to_string)
-        })
-        .collect()
+    let [Expr::Path(path)] = array.elems.iter().collect::<Vec<_>>()[..] else {
+        return None;
+    };
+    let plain = path.attrs.is_empty() && path.qself.is_none();
+    path.path.get_ident().filter(|_| plain).map(ToString::to_string)
 }
 
 /// The argument of `expression` if it is a plain `Box::new(inner)` call, without attributes or
