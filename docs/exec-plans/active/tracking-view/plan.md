@@ -26,7 +26,7 @@ disjoint paths. Strict-rust is built in order before M0 (maintainer, 2026-11-28)
 2026-12-02 nothing of it or of M0 waited for this plan, and the scaffold waited for
 `determinism-hash`. On 2026-12-02 the maintainer moved taskui forward (start the scaffold as soon
 as possible), and the scaffold joined the strict-rust line after `lints-signatures-division`,
-with the maintainer's fallback (comment on #283): if the scaffold stalls, it is taken out of the
+with the maintainer's fallback (2026-12-02): if the scaffold stalls, it is taken out of the
 line, so that strict-rust and M0 continue. It stalled the same day, and the fallback was used on
 2026-12-02: no dylint nightly builds gpui with the lints' source unchanged (#288). So nothing of
 strict-rust, M0 or guardrails waits for this plan again, and the plan gains a first task,
@@ -37,8 +37,9 @@ strict-rust, M0 or guardrails waits for this plan again, and the plan gains a fi
   `recursion-cross-crate`. Tidy requires tasks that may run at the same time to own disjoint
   paths, and none of them may wait for this plan, so the port waits for the last of them,
   `recursion-cross-crate`, which follows the others.
-- `taskui-scaffold` waits for the port, and for `determinism-hash` as before 2026-12-02. The
-  scaffold shares `Cargo.lock` with M0's `m0-scaffold` and `ci.yml` with `determinism-hash`, and
+- `taskui-scaffold` waits for the port and for `determinism-matrix`. The scaffold shares
+  `Cargo.lock` with M0's `m0-scaffold`, `ci.yml` with `determinism-hash` and
+  `xtask/tests/workflows.rs` with `determinism-matrix`, which comes after `determinism-hash`;
   `determinism-hash` comes after `m0-scaffold` and after `rustdoc-gate`.
 - The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`. The
   strict-rust tasks whose rules check code own those paths too, up to `rustdoc-gate`, which the
@@ -95,8 +96,8 @@ on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden 
   changes no file.
 - The nightly must build gpui, which the acceptance tests below do not check, since the app
   comes only with the scaffold. Before the PR, run `cargo check -p taskui` on the branch
-  `spike/taskui` with the nightly, as #288 did, and quote its last lines of output in the PR,
-  which must show it finished without error.
+  `spike/taskui` with `nightly-2026-10-01`, the nightly the port pins, as #288 did, and quote
+  its last lines of output in the PR, which must show it finished with no error and no warning.
 - If no nightly that builds gpui lets the lints build with every UI case unchanged and leaves
   rustfmt changing no file, release the task and file an issue that names the nightly and what
   it breaks. The scaffold and the taskui tasks after it then stay blocked until a plan change.
@@ -145,10 +146,9 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
   thread (zed#67713). Then it builds the app and runs the binary, which renders on the main thread
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
-- **The acceptance tests read the workflows the scaffold changes,** as strict-rust's rule asks
-  of that plan's CI tasks. They live in `apps/taskui/tests/workflows.rs`, which the scaffold
-  owns, because `xtask/tests/workflows.rs` belongs to `determinism-matrix`, which may run at the
-  same time.
+- **The acceptance tests read the workflows the scaffold changes,** in
+  `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. That file's other open
+  owner is `determinism-matrix`, so the scaffold waits for it.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing

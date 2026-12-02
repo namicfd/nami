@@ -42,10 +42,8 @@ the owner.
 - **The lint tasks touch the core anyway** (`Cargo.toml`, `clippy.toml`), so they retag the style
   guide in the same PR.
 - **A CI task's acceptance test reads the workflow** it changes, in `xtask/tests/workflows.rs`,
-  which the first such task creates. A task of another plan that changes a workflow and cannot
-  own that file keeps its workflow test in a path it owns, and its PR declares that under Rule
-  changes. CI sets `passes` only from tests that exist and run, so a job name is never an
-  acceptance name.
+  which the first such task creates. CI sets `passes` only from tests that exist and run, so a
+  job name is never an acceptance name.
 - **A rule is stricter than the style guide's current wording only where ADR-0033 says so.**
   Anything else that a task finds it needs goes through a new ADR.
 
@@ -143,10 +141,10 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   - `retag-style-guide`, whose neighbours are ratchet tasks.
 - **`taskui-scaffold` joined this line on 2026-12-02 and left it the same day.** The maintainer
   moved the tracking-view plan's first task forward that day (start it as soon as possible),
-  between `lints-signatures-division` and `naming-rules`, and decided in a comment on #283 that if
-  the scaffold stalls, it is taken out of the line, so that this plan and M0 continue. That
-  fallback was used on 2026-12-02: the scaffold stalled because no dylint nightly builds gpui with
-  the lints' source unchanged (#288). `naming-rules` waits for `lints-signatures-division` again,
+  between `lints-signatures-division` and `naming-rules`, with the maintainer's fallback
+  (2026-12-02): if the scaffold stalls, it is taken out of the line, so that this plan and M0
+  continue. That fallback was used on 2026-12-02: the scaffold stalled because no dylint nightly
+  builds gpui with the lints' source unchanged (#288). `naming-rules` waits for `lints-signatures-division` again,
   and nothing in this plan, M0 or guardrails waits for the tracking-view plan.
   - The tracking-view plan's new `lints-nightly-port` moves the lints to a nightly that builds
     gpui. It owns `lints/src`, as do six open tasks of this plan and guardrails, so it waits for

@@ -23,10 +23,11 @@
       "title": "apps/taskui: a gpui app that renders a board headlessly, and the deny.toml split (ADR-20261201-2115)",
       "depends_on": [
         "lints-nightly-port",
-        "determinism-hash"
+        "determinism-matrix"
       ],
       "owner_paths": [
         "apps",
+        "xtask/tests/workflows.rs",
         "Cargo.toml",
         "Cargo.lock",
         "deny.toml",
@@ -39,8 +40,8 @@
         "taskui::headless::tests::a_shot_draws_every_label",
         "taskui::headless::tests::a_shot_has_the_window_size",
         "taskui::headless::tests::the_fixed_board_has_three_lanes",
-        "taskui::workflows::the_macos_job_runs_the_tests_and_the_binary",
-        "taskui::workflows::ci_installs_software_vulkan"
+        "xtask::workflows::the_macos_job_runs_the_tests_and_the_binary",
+        "xtask::workflows::ci_installs_software_vulkan"
       ],
       "passes": false
     },
