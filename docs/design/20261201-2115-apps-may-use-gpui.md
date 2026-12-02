@@ -33,14 +33,15 @@ drive headlessly would be built blind.
    `just check`. No nami crate depends on an app.
 2. **Apps may depend on gpui.** That is `gpui`, `gpui_platform` and, on Linux, `gpui_wgpu`,
    from `https://github.com/zed-industries/zed` at one revision pinned with `rev`, with their
-   transitive dependencies. Besides gpui, an app may depend directly on `image`, `anyhow`, which
-   gpui's API returns, and `xtask`, by path. Any other direct dependency of an app still needs
+   transitive dependencies. Besides gpui, an app may depend directly on `image`, to write PNGs;
+   `anyhow`, which gpui's API returns; and `xtask`, by path, to read the plans and claims with
+   the code that `cargo xtask task` uses. Any other direct dependency of an app still needs
    an ADR. No `[patch]` is added for gpui.
-3. **`cargo deny` checks two graphs.** `deny.toml` checks the workspace without `apps/`,
-   unchanged. `apps/deny.toml` checks the apps: the licences that gpui's tree uses at the
-   pinned revision, listed by name; crates.io and the git repositories that tree needs, listed
-   by URL; advisories denied; duplicate versions allowed. A licence or source that the list
-   does not name fails the check.
+3. **`cargo deny` checks two graphs.** `deny.toml` checks the workspace without `apps/`, unchanged.
+   `apps/deny.toml` checks the apps: the licences that gpui's tree and the trees of the other direct
+   dependencies of point 2 use at the pinned revision, listed by name; crates.io and the git
+   repositories those trees need, listed by URL; advisories denied; duplicate versions allowed. A
+   licence or source that the list does not name fails the check.
 4. **Moving the Zed revision is a manifest change.** The code owner approves it (ADR-0008), and
    its pull request reruns both `cargo deny` checks and the apps' tests and headless renders on
    Linux and macOS. The pinned stable toolchain and the dylint nightly must build that revision.
