@@ -96,7 +96,10 @@ logs, never for a real check failure or a conflict, with a PR comment that says 
   transient one is handled first, the PR is re-queued and its real failure is filed one queue
   run later. When the real one is handled first, its issue stops the re-queue.
 - When both workflows' jobs of one merge group are transient and run at once, both may comment;
-  the second enqueue is refused, the PR is then in the queue, and nothing is filed.
+  the second enqueue is refused, the PR is then in the queue, and nothing is filed. If the PR
+  leaves the queue again (a human removes it) before the re-queued group's runs exist, a late
+  job of the other workflow for the old group retries the pinned enqueue and puts it back once
+  more: a second re-queue of one head, in a narrow window.
 - **Known gaps:** the egress limit, on the ratchet's evidence download, is the only marker;
   other transient failures, such as a lost runner, are still filed until a workflow prints a
   fixed line for them and the line becomes a marker. The marker line is new in this PR, so
