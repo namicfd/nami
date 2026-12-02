@@ -5,8 +5,8 @@
 - Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
 - Summary: `#[cfg_attr(<predicate>, ignore)]` and `#[cfg_attr(<predicate>, should_panic)]` count
   as the bare attribute for the test-integrity check, whatever the predicate, Miri's included,
-  and so does any `cfg` predicate other than `test` that test code gains, and any gained
-  predicate that names `miri` elsewhere: each needs the `changes-tests` label from a code
+  and so does any `cfg` predicate other than `test` that an item of test code gains, and any
+  gained predicate that names `miri` elsewhere: each needs the `changes-tests` label from a code
   owner, and removing one never does. The `cfg_attr` form of `ignore` needs a reason.
 
 ## Context
@@ -54,22 +54,27 @@ one misses the next one.
    not. Removing an attribute never fails the check.
 3. **A `cfg` predicate gained in test code counts as an added ignore.** Rather than list the
    forms, the check compares predicates:
-   - *Test code* is a file under a `tests/` directory, and a module gated by `#[cfg(test)]`,
-     with everything in them. A function with `test` among its attributes, bare or inside a
-     `cfg_attr` at any depth, is a test.
+   - *A test* is a function with `test` among its attributes, bare or inside a `cfg_attr` at
+     any depth. *Test code* is every test, every module that encloses a test, every item in a
+     module whose predicate names `test`, and every file under a `tests/` directory, with the
+     attributes at the top of their files.
    - *A predicate* is the condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]` or of a
      `cfg!(...)`, also a `cfg` or `cfg_attr` nested inside a `cfg_attr`, wherever it stands: on
-     an item, a module, a statement or an expression. The bare predicate `test` is not counted,
-     since every unit test module has it.
-   - For each file, the check counts how often each predicate occurs in its test code, in the
-     base and in the head. A predicate that occurs more often in the head is gained. A test that
-     is new in the PR also gains each predicate, other than `test`, of the modules that enclose
-     it, so a new test in a module gated by `not(miri)` gains `not(miri)`, and a new test in an
-     unchanged `#[cfg(test)] mod tests` gains nothing.
-   - Outside test code, a predicate that names `miri` and occurs more often in the head than in
-     the base of its file is gained too, so that a helper or constant that reads `cfg!(miri)`
-     cannot skip a test from elsewhere. Nothing outside test code has a reason to ask whether it
-     runs under Miri.
+     an item, a module, a statement or an expression, and inside a macro invocation, read as
+     tokens (the identifier `cfg` or `cfg_attr`, an optional `!`, then a parenthesised group).
+     The bare predicate `test` is not counted, since every unit test module has it.
+   - Each occurrence belongs to the innermost item that holds it: a test, a function, a
+     constant, a module, or a file for the attributes at its top. Items are identified as the
+     removed-test check identifies a test, by crate, module path and name. A predicate is gained
+     when its item holds it more often in the head than in the base, an item new in the PR
+     holding nothing in the base. A test also gains each predicate, other than `test`, that a
+     module enclosing it holds in the head and did not hold for it in the base, so a new test in
+     a module gated by `not(miri)` gains `not(miri)`, and a new test in an unchanged
+     `#[cfg(test)] mod tests` gains nothing. Moving a gate from one test to another is a gain
+     for the second.
+   - Outside test code, a predicate that names `miri` and that its item gains is gained too, so
+     that a helper or constant that reads `cfg!(miri)` cannot be added to skip a test from
+     elsewhere. Nothing outside test code has a reason to ask whether it runs under Miri.
 
    A gained predicate needs the label, as point 1 does. Removing one never fails the check.
 4. **The `cfg_attr` form of `ignore` needs a reason.** Tidy's `ignore-reason` reports an
@@ -90,8 +95,9 @@ counts; that is #249.
   - `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(miri, ignore)` becoming
     `cfg_attr(any(miri, test), ignore)`, and becoming a bare `#[ignore]`;
   - `gained_cfg_predicate_needs_the_label`: fails for each form that Context lists, the helper
-    included; passes for a new test in an unchanged `#[cfg(test)] mod tests` and a removed
-    `#[cfg(not(miri))]`.
+    included, for a `#[cfg(not(miri))]` moved from one test to another in the same file, and
+    for a `cfg!(miri)` inside an assertion macro; passes for a new test in an unchanged
+    `#[cfg(test)] mod tests` and a removed `#[cfg(not(miri))]`.
 - Point 4: tidy rule `ignore-reason`, extended by the task `bans-and-file-rules`, with the
   acceptance test `ignore_reason_rule_fires_in_cfg_attr`, which covers a nested `cfg_attr`. That
   task owns `xtask/src/tidy/rust_source.rs`, where the rule lives; `test-integrity` cannot,
@@ -110,16 +116,23 @@ review until then, and `bans-and-file-rules` fixes any that tidy then reports.
 - **Every later Miri skip waits for a human.** A new test that Miri cannot run, or a test that
   a later change makes too slow for Miri, needs the label. The cost depends on how many tests
   Miri cannot run in three small crates, two of them `no_std`; time limits are the likely
-  cause, and a test can often be made smaller under Miri instead of skipped.
+  cause. Making a test smaller under Miri, with `cfg!(miri)` choosing a smaller size, adds a
+  predicate to test code and needs the label too.
 - **A skip under a predicate in test code is visible, whatever the predicate.** The check need
-  not understand predicates, only compare them, so `cfg_attr(any(miri, test), ignore)` and `cfg_attr(all(), ignore)`,
-  which skip a test in normal builds too, cannot pass as a Miri-only skip.
-- **Moving test code that holds a predicate into another file needs the label.** That is rare,
-  and renaming a test already does.
-- **What stays outside this rule:** a skip that uses no `cfg`, such as an early return on a
-  runtime condition, and a helper outside test code that skips under a predicate not naming
-  `miri`, such as `cfg!(debug_assertions)`. Such a helper is not specific to Miri: it skips the
-  test in some normal build too. Only review sees these.
+  not understand predicates, only compare them, so `cfg_attr(any(miri, test), ignore)` and
+  `cfg_attr(all(), ignore)`, which skip a test in normal builds too, cannot pass as a Miri-only
+  skip.
+- **Moving or renaming an item that holds a predicate needs the label,** since the item in the
+  head is new. That is rare, and renaming a test already does.
+- **What stays outside this rule,** seen only by review:
+  - a skip that uses no `cfg`, such as an early return on a runtime condition;
+  - a helper outside test code that skips under a predicate not naming `miri`, such as
+    `cfg!(debug_assertions)`. It is not specific to Miri: it skips the test in some normal
+    build too;
+  - a test that starts calling a helper that already reads `cfg!(miri)`. Adding that helper
+    needed the label, so a code owner saw it once;
+  - a predicate that a macro defined elsewhere emits. ADR-0033, point 5, bans `macro_rules!`
+    in the nami crates, so only tooling and the standard library's macros remain.
 
 ## Alternatives considered
 

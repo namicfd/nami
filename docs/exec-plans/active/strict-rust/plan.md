@@ -465,15 +465,16 @@ base and of the head with `syn` and fails if the head:
 - has fewer assertion macros in a test that exists in both;
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
   changes the predicate of one (ADR-20261202-1021, points 1 and 2);
-- gains a `cfg` predicate other than `test` in test code, or one that names `miri` anywhere
-  (ADR-20261202-1021, point 3);
+- gains, in an item of test code, a `cfg` predicate other than `test`, or, in any item, one
+  that names `miri` (ADR-20261202-1021, point 3);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
 ADR-20261202-1021 defines test code, predicates and what counts as gained: the check counts
-each predicate per file in the base and the head, rather than matching a list of forms, and
-removing a predicate or an attribute never fails. Its Enforcement section lists the three
-acceptance tests that pin points 1 to 3, `added_cfg_attr_ignore_needs_the_label`,
+each predicate per item (test, function, constant, module or file top, identified as tests
+are) in the base and the head, macro invocations read as tokens, rather than matching a list
+of forms, and removing a predicate or an attribute never fails. Its Enforcement section lists
+the three acceptance tests that pin points 1 to 3, `added_cfg_attr_ignore_needs_the_label`,
 `changed_ignore_predicate_needs_the_label` and `gained_cfg_predicate_needs_the_label`, with
 their failing and passing cases.
 
@@ -534,7 +535,8 @@ that Miri cannot run (time limits, I/O) are skipped with
 `#[cfg_attr(miri, ignore = "why Miri cannot run it")]`. Each such skip counts as an added ignore
 (ADR-20261202-1021), so the PR asks the code owner for the `changes-tests` label and lists the
 skipped tests with their reasons. Make a test smaller under Miri rather than skip it, where that
-keeps what the test checks. Tidy requires the reason only once `bans-and-file-rules` lands;
+keeps what the test checks; the `cfg!(miri)` that does it is a gained predicate and goes under
+the same label. Tidy requires the reason only once `bans-and-file-rules` lands;
 until then review checks it.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
@@ -549,15 +551,16 @@ build.
 
 ### bans-and-file-rules
 
-Three parts: bans with planted violations and workspace rules, the tasks `escape-and-float-bans`
-and `file-tree-rules` before 2026-12-02, then a small tidy extension. The first two fire a few
-times at most, and both wait for the owner. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing whitespace in two
-files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which the list allows),
-no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`, `.json`, `.lock`,
-`.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`, `justfile`,
-`LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns `crates/kernels`. The third
-part, [Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr), extends tidy's
-`ignore-reason`.
+Three parts. The first two, bans with planted violations and then workspace rules, were the
+tasks `escape-and-float-bans` and `file-tree-rules` before 2026-12-02. Both fire a few times at
+most, and both wait for the owner. The third part,
+[Ignore reasons in `cfg_attr`](#ignore-reasons-in-cfg_attr), is a small extension of tidy's
+`ignore-reason`. A scan on 2026-12-02 found, for the file-tree rules, tabs or trailing
+whitespace in two files of `docs/research/`, one executable file (`xtask/agent-token.sh`, which
+the list allows), no file over 256 KiB and no file kind outside `.rs`, `.md`, `.toml`, `.yml`,
+`.json`, `.lock`, `.fixture`, `.frozen`, `.stderr`, `.txt`, `.sh`, `.gitkeep`, `.gitignore`,
+`justfile`, `LICENSE` and `CODEOWNERS`. The task waits for `miri`, which also owns
+`crates/kernels`.
 
 #### Escape and float bans
 
