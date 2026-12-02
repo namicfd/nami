@@ -181,11 +181,11 @@ pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
     Ok(found)
 }
 
-/// Refuses an entry of `lints/ui` that the ratchet does not read: anything but a regular file
-/// named `<name>.rs` or `<name>.stderr`. The UI test (`compiletest_rs` 0.11, below
-/// `dylint_testing`) also compiles the `.rs` files in a subdirectory, following a symbolic link
-/// to one whatever its name, and runs no case at all when a file `compiletest-ignore-dir` is
-/// there, so such an entry would escape the ratchet's judgement.
+/// Refuses an entry of `lints/ui` that is anything but a regular file named `<name>.rs` or
+/// `<name>.stderr`; the ratchet reads only those. The UI test (`compiletest_rs` 0.11, below
+/// `dylint_testing`) also compiles the `.rs` files in a subdirectory other than `auxiliary`,
+/// following a symbolic link to one whatever its name, and runs no case at all when a file
+/// `compiletest-ignore-dir` is there, so such an entry would escape the ratchet's judgement.
 fn check_ui_entry(side: &str, name: &str, kind: fs::FileType) -> Result<(), String> {
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
     assert!(!name.is_empty() && !name.contains('/'), "an entry's name is one component: {name}");
@@ -194,7 +194,7 @@ fn check_ui_entry(side: &str, name: &str, kind: fs::FileType) -> Result<(), Stri
     let what = if kind.is_symlink() {
         "goes through a symbolic link, which the judge never follows"
     } else if kind.is_dir() {
-        "is a directory, whose cases the UI test compiles but the ratchet does not read"
+        "is a directory, whose cases the UI test may compile but the ratchet does not read"
     } else if kind.is_file() && is_read_name {
         return Ok(());
     } else {
@@ -1244,7 +1244,7 @@ mod tests {
 
     // Goal: an entry of lints/ui that is not a case or a case's expected output is an error
     // naming it, since the UI test compiles the cases in a subdirectory too, and skips them all
-    // when it finds `compiletest-ignore-dir` (#208).
+    // when it finds `compiletest-ignore-dir`.
     #[test]
     fn ui_entries_other_than_cases_are_refused() {
         let base = Scratch::new("ratchet-ui-entries");
@@ -1266,7 +1266,7 @@ mod tests {
 
     // Goal: a symbolic link in lints/ui is refused whatever its name, since the UI test follows
     // one to a directory and compiles the cases there, even when it is named like an expected
-    // output that no case reads (#208).
+    // output that no case reads.
     #[cfg(unix)]
     #[test]
     fn a_link_in_ui_is_refused_whatever_its_name() {
