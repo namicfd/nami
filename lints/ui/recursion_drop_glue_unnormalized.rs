@@ -35,8 +35,8 @@ struct Shallow {
 }
 
 // Reported: the crate compiles, but normalizing the field of `Wrap` with 130 `Grow`s overflows
-// the default recursion limit of 128, so the walk cannot finish, and the depth-cap line does not
-// exempt the type. It does not hold itself.
+// the default recursion limit of 128, so the walk cannot finish and the depth-cap line does not
+// exempt it. `Deep` does not hold itself: the case records what the lint does, not a policy.
 /// Nesting depth capped by `LEVELS_MAX`.
 struct Deep {
     wrap: Wrap<Grow64<Grow64<Grow<Grow<u8>>>>>,
