@@ -48,7 +48,9 @@
 //!   `Drop` impl of another crate around it may drop the `T`, as `array::IntoIter` does with the
 //!   `[MaybeUninit<T>; N]` it holds (`MaybeUninit<T>` holds a `ManuallyDrop<T>`). Unlike a
 //!   `PhantomData<T>`'s, its `T` sits inline in that impl's own storage, so the parts of the `T`
-//!   count as below the impl too. Elsewhere it holds nothing, and neither does `&T`;
+//!   count as below the impl too, through types of other crates, tuples and arrays. The walk stops
+//!   counting them so at a type of this crate and at a closure's captures, whose parts it walks as
+//!   values of their own. Elsewhere it holds nothing, and neither does `&T`;
 //! - a call through `FnOnce::call_once`, such as `f()` for `f: F` with `F: FnOnce()`, which
 //!   consumes the value it calls. A closure of kind `Fn` or `FnMut` called so runs in a shim that
 //!   the compiler generates, which drops the closure's captures after the call. So the call counts
@@ -117,6 +119,12 @@
 //!   though the impl may drop the value as a whole and drop nothing inside it.
 //!   `array::IntoIter<(ManuallyDrop<T>, String), 1>` is read as dropping a `T`. That is a false
 //!   positive, not a missed cycle.
+//! - The other way round, a `MaybeUninit` or a `ManuallyDrop` inside a type of this crate, or in a
+//!   closure's captures, that such an impl holds inline is not counted as dropping what it holds:
+//!   the walk stops counting parts as below the impl there. In `array::IntoIter<ManuallyDrop<Wrap>,
+//!   1>` with a local `struct Wrap(MaybeUninit<T>)`, the `T` is not reached. Safe drop glue never
+//!   drops what a `MaybeUninit` holds, so a cycle through it needs the foreign impl to reach into
+//!   the local type's storage.
 //! - Dropping an `async` block, an async closure's future or another coroutine does not drop what
 //!   it captured, as far as the lint sees. nami bans `async` (tidy's `async`), but that ban misses
 //!   async closures. (#163)
@@ -569,7 +577,9 @@ fn callee_instance<'tcx>(
 /// (`marker_holds`). The `T` of such a `ManuallyDrop<T>` sits inline in the impl's own storage,
 /// which the impl may reach into, so it is walked as below that impl too: a `ManuallyDrop` of a
 /// type of another crate that holds a `MaybeUninit<U>` still reaches the `U`. That
-/// over-approximates where the impl drops the `T` as a whole. The `T` of a `PhantomData<T>` is
+/// over-approximates where the impl drops the `T` as a whole. The flag passes on through types
+/// of other crates, tuples and arrays only: a type of this crate and a closure's captures are
+/// walked with it off, a known gap. The `T` of a `PhantomData<T>` is
 /// taken to be a value behind a pointer that the impl drops as a whole, so it is walked as a
 /// value of its own, and a `Vec<ManuallyDrop<U>>` holds no `U`. An impl that reaches into that
 /// value instead is a known gap. `Weak<T>` has neither, and holds no `T`.
@@ -581,7 +591,8 @@ fn callee_instance<'tcx>(
 /// body of this crate: when code assigns through `DerefMut`, or moves the `T` out with
 /// `into_inner` or the `unsafe` `take` and drops it there. It does not see a drop inside a
 /// function of another crate: the `unsafe` `ManuallyDrop::drop` drops the `T` inside `core`, and
-/// so does `drop(ManuallyDrop::into_inner(value))`. The module doc lists that gap.
+/// so does `drop(ManuallyDrop::into_inner(value))`, in the dev profile that `just dylint` uses;
+/// with the MIR inliner on, an inlined `drop` becomes visible. The module doc lists that gap.
 fn drop_callees<'tcx>(
     tcx: TyCtxt<'tcx>,
     graph: &Graph<'tcx>,
@@ -589,8 +600,8 @@ fn drop_callees<'tcx>(
     dropped: Ty<'tcx>,
     callees: &mut Vec<FunctionInstance<'tcx>>,
 ) -> Result<(), DropUnknown> {
-    // Every type that the value holds, in the order found, and whether it is a part of a type
-    // of another crate with a `Drop` impl. It is also the work list. A type without drop glue
+    // Every type that the value holds, in the order found, and whether it is still below a `Drop`
+    // impl of another crate (`marker_holds`). It is also the work list. A type without drop glue
     // is walked too: it holds no `Drop` impl, except behind the markers and pointers the walk
     // stops at, and asking the compiler about drop glue overflows on a type nested deeper than
     // its limit.
