@@ -28,6 +28,13 @@ debug-assertions = false
 inherits = "release"
 debug-assertions = true
 
+# Dependencies, not workspace crates, are optimised in dev and test builds: the xtask tests spend
+# most of their time in `syn` and run about twice as fast. `release` and `release-checked` do not
+# inherit it. It changes no result: rustc keeps IEEE float semantics at every opt-level, with no
+# fast-math and no contraction (ADR-0005), and debug assertions and overflow checks stay on.
+[profile.dev.package."*"]
+opt-level = 2
+
 # Lint table (ADR-0006, amended by ADR-0013). Every crate opts in with `[lints] workspace = true`.
 # Warnings are denied in `just` and CI through `-D warnings`, never in source.
 [workspace.lints.rust]

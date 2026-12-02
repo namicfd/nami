@@ -23,8 +23,8 @@ use xtask::ratchet::review::{
 };
 use xtask::ratchet::tree::Scratch;
 use xtask::ratchet::{
-    Check, Faults, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry, check,
-    check_all, judge, judge_all, judge_unobserved, observe, scope, settled, tree,
+    Check, Faults, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry,
+    check, check_all, judge, judge_all, judge_unobserved, observe, scope, settled, tree,
 };
 
 /// A head's xtask: runs the real one and drops every output line that matches `@DROP@`, for the
@@ -1564,16 +1564,23 @@ fn assert_accounted(raw: &Verdict, what: &str) {
     }
 }
 
-/// Asserts what a planted finding of `find` gives in `raw`, with the code owner's approval: the
-/// step kept it if it reached its body. With the finding the verdict fails. Without it, the
-/// step that dropped it says why; a planted failure of missing evidence stays no verdict, and
-/// one of a refused form, `refused`, which is all that is left, settles into a pass that lists
-/// it.
-fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: Step, refused: bool, what: &str) {
+/// Asserts what the planted findings of the steps `find` give in `raw`, with the code owner's
+/// approval: each step kept its own if it reached its body, and no other finding is planted.
+/// With a finding the verdict fails. Without one, a planted failure of missing evidence stays no
+/// verdict, and one of a refused form, `refused`, which is all that is left, settles into a pass
+/// that lists it. (The callers' `assert_accounted` checks that each step that did not reach its
+/// body says why.)
+fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: &[Step], refused: bool, what: &str) {
     let base = tools.work.parent().expect("the work directory is in the case").join("base");
-    let place = format!("injected/{}", find.name());
-    let kept = raw.findings.iter().any(|finding| finding.place == place);
-    assert_eq!(kept, raw.reached.contains(&find), "{what}: {}", raw.summary());
+    let planted = |finding: &&Finding| finding.place.starts_with("injected/");
+    let places: Vec<&str> =
+        raw.findings.iter().filter(planted).map(|finding| finding.place.as_str()).collect();
+    for step in STEPS {
+        let kept = places.contains(&format!("injected/{}", step.name()).as_str());
+        let expected = find.contains(&step) && raw.reached.contains(&step);
+        assert_eq!(kept, expected, "{what}: {}: {}", step.name(), raw.summary());
+    }
+    let kept = !places.is_empty();
     match settled(&base, tools, raw) {
         Ok(verdict) if kept => {
             assert!(verdict.line().starts_with("ratchet: fail"), "{what}: {}", verdict.summary());
@@ -1589,17 +1596,23 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, find: Step, refused: boo
 }
 
 // Goal: no failure drops a finding, and the owner's approval never turns a dropped one into a
-// pass. The faults act at the steps' real read and record
-// points. Every step reaches its body or says why, with observations, without them and with
-// carried evidence that cannot be read. For every pair of a step S that fails and a step T that
-// finds, S itself included (it finds, then fails), S's failure is listed, T's finding is kept
-// whenever T reached its body, and with the owner's approval the verdict fails or stays no
-// verdict. S fails once with missing evidence and once with a refused form, which settles into
-// a pass only when no finding is left. The same holds when a phase of `observe`
-// fails instead, also without a fixed seed, as in CI. A step added to the judge is in `STEPS`,
-// or the first check fails; once there, the matrix covers it.
+// pass. The faults act at the steps' real read and record points. Every step reaches its body
+// or says why, with observations, without them and with carried evidence that cannot be read.
+// For every step S that fails, S's failure is listed, and the judge runs three times: every
+// other step finds, each its own finding, on the same route as when nothing finds; S alone
+// finds, then fails; nothing finds (ADR-20261202-0814). So for every pair of S and a step T that
+// finds, S itself included, T's finding is kept whenever T reached its body, and with the
+// owner's approval the verdict fails or stays no verdict. S fails once
+// with missing evidence and once with a refused form, which settles into a pass only when no
+// finding is left. The same holds when a phase of `observe` fails instead, also without a fixed
+// seed, as in CI. A step added to the judge is in `STEPS`, or the first check fails; once
+// there, the matrix covers it.
 #[test]
 fn no_failed_step_drops_another_step_s_finding() {
+    // The finding steps of each failing step: declared first, since the tools borrow them.
+    let others: Vec<Vec<Step>> =
+        STEPS.iter().map(|fail| STEPS.into_iter().filter(|step| step != fail).collect()).collect();
+    let alone = STEPS.map(|step| [step]);
     let case = Case::new("faults");
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
@@ -1620,30 +1633,69 @@ fn no_failed_step_drops_another_step_s_finding() {
     tools.carried = Some(Err("the carried evidence cannot be read".to_owned()));
     assert_accounted(&judge_all(&base, &head, &observed, &tools), "unreadable carried evidence");
     tools.carried = Some(carry::Carried::read(&carried));
-    for (fail, find, fail_as) in STEPS
-        .into_iter()
-        .flat_map(|fail| STEPS.map(|find| (fail, find)))
-        .flat_map(|(fail, find)| [None, Some(Reason::Refused)].map(|kind| (fail, find, kind)))
-    {
-        tools.faults = Faults { fail: Some(fail), find: Some(find), fail_as, ..Faults::default() };
-        let pair = format!("{} fails as {fail_as:?}, {} finds", fail.name(), find.name());
-        let raw = judge_all(&base, &head, &observed, &tools);
-        assert_accounted(&raw, &pair);
-        // The step handles the planted failure as a real one, in its own words.
-        let step = format!("{}: ", fail.name());
-        let listed = |why: &String| why.starts_with(&step) && why.ends_with("injected failure");
-        assert!(raw.failed.iter().any(listed), "{pair}: {:?}", raw.failed);
-        assert_never_passes(&tools, raw, find, fail_as.is_some(), &pair);
-    }
+    assert_failures_keep_findings((&base, &head), &observed, &mut tools, (&others, &alone));
     tools.carried = None;
-    // The last phase runs as CI runs it, without a fixed seed.
+    assert_observe_failures_keep_findings(&base, &head, &mut tools);
+}
+
+/// The route a judge run took: the steps that reached their bodies, those that skipped them and
+/// why, and the failures, in order.
+type Route = (Vec<Step>, Vec<(Step, String)>, Vec<String>);
+
+/// The route that `raw` took.
+fn route_of(raw: &Verdict) -> Route {
+    (raw.reached.clone(), raw.skipped.clone(), raw.failed.clone())
+}
+
+/// Asserts, for each step S that fails, once with missing evidence and once with a refused form,
+/// that S's failure is listed and that no finding is dropped: with every other step finding,
+/// each its own finding; with S alone finding, then failing; and with nothing found. Planting the
+/// other steps' findings changes no step's route: the run with them takes the same route as the
+/// run with none (ADR-20261202-0814).
+fn assert_failures_keep_findings<'a>(
+    (base, head): (&Path, &Path),
+    observed: &Observations,
+    tools: &mut Tools<'a>,
+    (others, alone): (&'a [Vec<Step>], &'a [[Step; 1]]),
+) {
+    assert_eq!(others.len(), STEPS.len(), "one set of other steps per step");
+    assert_eq!(alone.len(), STEPS.len(), "one set of the step alone per step");
+    let cases = STEPS.into_iter().zip(others).zip(alone).flat_map(|((fail, rest), own)| {
+        [None, Some(Reason::Refused)].map(|fail_as| (fail, rest, own, fail_as))
+    });
+    for (fail, rest, own, fail_as) in cases {
+        let mut routes: Vec<Route> = Vec::new();
+        for find in [rest.as_slice(), own.as_slice(), &[]] {
+            tools.faults = Faults { fail: Some(fail), find, fail_as, ..Faults::default() };
+            let names: Vec<&str> = find.iter().map(|step| step.name()).collect();
+            let what = format!("{} fails as {fail_as:?}, {names:?} find", fail.name());
+            let raw = judge_all(base, head, observed, tools);
+            assert_accounted(&raw, &what);
+            // The step handles the planted failure as a real one, in its own words.
+            let step = format!("{}: ", fail.name());
+            let listed = |why: &String| why.starts_with(&step) && why.ends_with("injected failure");
+            assert!(raw.failed.iter().any(listed), "{what}: {:?}", raw.failed);
+            routes.push(route_of(&raw));
+            assert_never_passes(tools, raw, find, fail_as.is_some(), &what);
+        }
+        let what = format!("{} fails as {fail_as:?}", fail.name());
+        let planted = "planting the other steps' findings changes no route";
+        assert_eq!(routes.first(), routes.last(), "{what}: {planted}");
+    }
+}
+
+/// Asserts, for each phase of `observe` that fails, that the phase's step fails and that no
+/// finding is dropped: once with every step finding, each its own finding, and once with none.
+/// The last phase runs as CI runs it, without a fixed seed.
+fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut Tools<'_>) {
+    const ALL: &[Step] = &STEPS;
     let phases = [Step::Observations, Step::TidyCorpus, Step::LintLibrary, Step::LintCases];
     let seeded =
         phases.into_iter().chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
     for (phase, fixed) in seeded.chain([(Step::Observations, false)]) {
         tools.faults = Faults { fail_observing: Some(phase), ..Faults::default() };
         tools.seed = if fixed { Some(11) } else { None };
-        let partial = observe(&base, &head, &tools);
+        let partial = observe(base, head, tools);
         assert_eq!(
             partial.failures_of(phase).count(),
             1,
@@ -1651,14 +1703,18 @@ fn no_failed_step_drops_another_step_s_finding() {
             phase.name(),
             partial.failures
         );
-        for find in STEPS {
-            tools.faults = Faults { find: Some(find), ..Faults::default() };
-            let what = format!("observing {} fails, {} finds", phase.name(), find.name());
-            let raw = judge_all(&base, &head, &partial, &tools);
+        let mut routes: Vec<Route> = Vec::new();
+        for find in [ALL, &[]] {
+            tools.faults = Faults { find, ..Faults::default() };
+            let what = format!("observing {} fails, {} steps find", phase.name(), find.len());
+            let raw = judge_all(base, head, &partial, tools);
             assert_accounted(&raw, &what);
             assert!(raw.has_failed(phase), "{what}: the phase's step fails: {:?}", raw.failed);
-            assert_never_passes(&tools, raw, find, false, &what);
+            routes.push(route_of(&raw));
+            assert_never_passes(tools, raw, find, false, &what);
         }
+        let name = phase.name();
+        assert_eq!(routes.first(), routes.last(), "observing {name}: planting changes no route");
     }
 }
 

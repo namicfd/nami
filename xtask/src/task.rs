@@ -278,7 +278,9 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
     }
 }
 
-/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines, and
+/// The issues that agents may work on and nobody holds, oldest first, as `ready` lines: no
+/// claim holds them, and no open PR by the bot or a code owner closes them
+/// ([`fixing_pull_hold`]). Also
 /// the numbers of the issues left out because their state is unknown (a lookup failed) or
 /// cannot be checked (a CI app's issue without the scope to check it). Each of those is named
 /// on stderr; one failed lookup leaves out only its own issue.
@@ -315,7 +317,11 @@ fn ready_issues(
         }
         // The cheap checks first: label events cost one request per issue, and comments one
         // more when the bot removed `needs-decision` last.
-        if held.contains(id.as_str()) || trust::unworkable(found, &[], &[], &trust).is_some() {
+        let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
+        if held.contains(id.as_str())
+            || trust::unworkable(found, &[], &[], &trust).is_some()
+            || fixing.is_some()
+        {
             continue;
         }
         match is_workable(github, found, &trust, repository.as_deref(), &siblings) {
@@ -479,8 +485,17 @@ fn claim_issue(
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);
-    let siblings = queue_failures(&github.open_issues()?, &trust, &current);
+    let open = github.open_issues().map_err(|error| {
+        format!(
+            "cannot claim `{id}`: cannot list the open pull requests, so whether one fixes it is \
+             unknown: {error}"
+        )
+    })?;
+    let siblings = queue_failures(&open, &trust, &current);
     if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
+        return Err(format!("cannot claim `{id}`: {reason}"));
+    }
+    if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let claimed =
@@ -498,6 +513,39 @@ fn claim_issue(
         ),
     };
     Ok(format!("{claimed}read it with `cargo xtask issue show {number}`, {work}\n"))
+}
+
+/// Why agents may not take issue `found` now, or `None`: the description of an open pull
+/// request in `open` closes it (`Fixes #<n>`, `Closes #<n>` or another form that
+/// [`crate::pr::closes`] reads), so its fix is in flight, claimed or not. Work the maintainer
+/// requests directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629,
+/// point 5). The reason quotes none of the description's words, so it is the same whichever
+/// closing word or form the description uses.
+///
+/// Only the descriptions of pull requests that the bot or a code owner opened are checked:
+/// anyone can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
+/// `open` is [`GitHub::open_issues`], which lists the open pull requests with their
+/// descriptions, so this costs no request; when that listing fails, `ready` and `claim` fail.
+/// `repository` is this repository's `owner/name`, as [`crate::pr::closes`] takes it.
+fn fixing_pull_hold(
+    found: &Issue,
+    open: &[Issue],
+    trust: &trust::Trust,
+    repository: Option<&str>,
+) -> Option<String> {
+    assert!(!found.is_pull_request, "only an issue is held for a fix");
+    let number = found.number;
+    let pull = open
+        .iter()
+        .filter(|other| other.is_pull_request && trust.is_trusted(&other.author))
+        .find(|other| pr::closes(&other.body, number, repository))?;
+    assert!(pull.is_open, "#{} is in the listing of open issues, so it is open", pull.number);
+    assert_ne!(pull.number, number, "an issue is no pull request, so it never fixes itself");
+    let fix = pull.number;
+    Some(format!(
+        "#{fix}'s description closes issue #{number}: the fix is in flight and #{fix}'s merge \
+         closes the issue, so take other work"
+    ))
 }
 
 /// The PR that `found` reports as failed in the merge queue, if the bot or the CI app filed it
