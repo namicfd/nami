@@ -32,7 +32,10 @@ capped, on the condition that the exception is explicit and checked, never impli
    `Nesting depth capped by` and goes on with the name, in backticks, of an integer `const` item
    declared directly in the type's module, not inside a function. The code that links the values
    must refuse to nest deeper than that constant. The lint checks the line and the constant, not
-   the code that builds the values: that part is reviewed.
+   the code that builds the values: that part is reviewed. The exception applies only where the
+   lint's walk of the type finishes: a type whose fields hold more than `DROPPED_TYPES_MAX` types
+   (`TooLarge`), or hold a type that does not normalize (`Unnormalized`), is reported whatever its
+   doc says.
 3. **The marker is checked both ways.** A line with that start that names no such constant is
    reported, and so is one on a type that does not hold itself.
 4. **The exception covers only the drop glue.** A `Drop::drop` that reaches itself, and every
