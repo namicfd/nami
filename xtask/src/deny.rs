@@ -8,7 +8,7 @@
 //! download fails, the command fails: it never checks against a stale database on disk.
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Duration;
 use std::{env, thread};
@@ -22,6 +22,13 @@ const BACKOFF_STEP_SECONDS: u64 = 10;
 /// What cargo-deny 0.22 prints when the download itself fails. Any other failure of
 /// `cargo deny fetch db`, such as an unreadable `deny.toml`, is not retried.
 const DOWNLOAD_FAILED: &str = "failed to fetch advisory database";
+
+/// The arguments that download the advisory database, and only it. `--locked` keeps
+/// `Cargo.lock` unchanged, as on every cargo command (ADR-0001).
+const FETCH: [&str; 4] = ["deny", "--locked", "fetch", "db"];
+
+/// The arguments that run the four checks against the database on disk, with no network.
+const CHECK: [&str; 4] = ["deny", "--locked", "--offline", "check"];
 
 /// What to do after one run of `cargo deny fetch db`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +50,7 @@ pub enum Step {
 #[must_use]
 pub fn next_step(attempt: u32, succeeded: bool, stderr: &str) -> Step {
     assert!((1..=ATTEMPTS).contains(&attempt), "attempt {attempt} is within 1..={ATTEMPTS}");
-    let step = if succeeded {
+    if succeeded {
         Step::Check
     } else if !stderr.contains(DOWNLOAD_FAILED) {
         Step::Fail("`cargo deny fetch db` failed, and not in its download: not retried")
@@ -51,74 +58,178 @@ pub fn next_step(attempt: u32, succeeded: bool, stderr: &str) -> Step {
         Step::Fail("the RustSec advisory database was unreachable on every attempt")
     } else {
         Step::Retry(Duration::from_secs(BACKOFF_STEP_SECONDS * u64::from(attempt)))
-    };
-    assert!(
-        succeeded == (step == Step::Check),
-        "only a successful download leads to the checks: {step:?}"
-    );
-    step
+    }
 }
 
-/// Downloads the advisory database, then runs the four checks offline, in `root`.
-pub fn run(root: &Path) -> ExitCode {
-    let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
-    assert!(root.join("deny.toml").is_file(), "{} holds deny.toml", root.display());
-    if let Err(error) = fetch(&cargo, root) {
-        eprintln!("deny: {error}; see cargo-deny's errors above. Nothing was checked.");
-        return ExitCode::FAILURE;
+/// How one cargo command ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// Whether it exited with success.
+    pub succeeded: bool,
+    /// What it printed on stderr, which the runner has also passed on to this process's stderr.
+    pub stderr: String,
+}
+
+/// Runs cargo commands: the real cargo, or a test's script of outcomes.
+pub trait Runner {
+    /// Runs cargo with `arguments`.
+    ///
+    /// # Errors
+    ///
+    /// Returns why cargo could not be started.
+    fn run(&mut self, arguments: &[&str]) -> Result<Outcome, String>;
+}
+
+/// The real cargo, `program`, run in the workspace `root`.
+#[derive(Debug)]
+pub struct SystemCargo {
+    /// The cargo to run: `$CARGO`, or `cargo` on the `PATH`.
+    pub program: OsString,
+    /// The directory the commands run in.
+    pub root: PathBuf,
+}
+
+impl Runner for SystemCargo {
+    fn run(&mut self, arguments: &[&str]) -> Result<Outcome, String> {
+        assert!(!arguments.is_empty(), "a cargo command has a subcommand");
+        assert!(self.root.is_dir(), "{} is a directory", self.root.display());
+        let output = Command::new(&self.program)
+            .args(arguments)
+            .current_dir(&self.root)
+            .stdout(Stdio::inherit())
+            .output()
+            .map_err(|error| format!("cannot run `cargo {}`: {error}", arguments.join(" ")))?;
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        eprint!("{stderr}");
+        Ok(Outcome { succeeded: output.status.success(), stderr })
     }
-    let outcome = Command::new(&cargo)
-        .args(["deny", "--locked", "--offline", "check"])
-        .current_dir(root)
-        .status();
-    match outcome {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
-        Ok(_) => ExitCode::FAILURE,
+}
+
+/// The cargo that runs this command (`$CARGO`), or `cargo` on the `PATH`.
+#[must_use]
+pub fn cargo_program() -> OsString {
+    let program = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
+    assert!(!program.is_empty(), "a cargo to run");
+    program
+}
+
+/// Downloads the advisory database, then runs the four checks offline, with `program` in
+/// `root`.
+pub fn run(root: &Path, program: OsString) -> ExitCode {
+    assert!(root.join("deny.toml").is_file(), "{} holds deny.toml", root.display());
+    let mut cargo = SystemCargo { program, root: root.to_path_buf() };
+    match deny(&mut cargo, &mut thread::sleep) {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("deny: cannot run `cargo deny check`: {error}");
+            eprintln!("deny: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
+/// Downloads the advisory database with `cargo`, calling `sleep` between tries, then runs the
+/// four checks offline.
+///
+/// # Errors
+///
+/// Returns why the download or the checks failed, or why cargo could not be started.
+pub fn deny<R: Runner, S: FnMut(Duration)>(cargo: &mut R, sleep: &mut S) -> Result<(), String> {
+    fetch(cargo, sleep)?;
+    let outcome = cargo.run(&CHECK)?;
+    assert!(CHECK.contains(&"--offline"), "the checks never download");
+    if outcome.succeeded {
+        Ok(())
+    } else {
+        Err("the checks failed; see cargo-deny's report above".to_owned())
+    }
+}
+
 /// Runs `cargo deny fetch db` until it succeeds, `next_step` gives up, or `ATTEMPTS` runs fail.
-fn fetch(cargo: &OsString, root: &Path) -> Result<(), String> {
-    assert!(!cargo.is_empty(), "a cargo to run");
-    assert!(root.is_dir(), "{} is a directory", root.display());
+fn fetch<R: Runner, S: FnMut(Duration)>(cargo: &mut R, sleep: &mut S) -> Result<(), String> {
+    assert!(FETCH.contains(&"--locked"), "the download keeps Cargo.lock unchanged");
     for attempt in 1..=ATTEMPTS {
-        let output = Command::new(cargo)
-            .args(["deny", "--locked", "fetch", "db"])
-            .current_dir(root)
-            .stdout(Stdio::inherit())
-            .output()
-            .map_err(|error| {
-                format!("cannot run `cargo deny fetch db`: {error}; is cargo-deny installed?")
-            })?;
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        eprint!("{stderr}");
-        match next_step(attempt, output.status.success(), &stderr) {
+        let outcome = cargo
+            .run(&FETCH)
+            .map_err(|error| format!("{error}; is cargo-deny installed? Nothing was checked."))?;
+        match next_step(attempt, outcome.succeeded, &outcome.stderr) {
             Step::Check => return Ok(()),
-            Step::Fail(reason) => return Err(format!("{reason} (attempt {attempt}/{ATTEMPTS})")),
+            Step::Fail(reason) => {
+                return Err(format!(
+                    "{reason} (attempt {attempt}/{ATTEMPTS}); see cargo-deny's errors above. \
+                     Nothing was checked."
+                ));
+            }
             Step::Retry(wait) => {
                 eprintln!("deny: download {attempt}/{ATTEMPTS} failed; retrying in {wait:?}");
-                thread::sleep(wait);
+                assert!(!wait.is_zero(), "a retry waits");
+                sleep(wait);
             }
         }
     }
     // `next_step` fails the last attempt, so the loop always returns. Fail closed regardless.
-    Err(format!("no download succeeded in {ATTEMPTS} attempts"))
+    Err(format!("no download succeeded in {ATTEMPTS} attempts. Nothing was checked."))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
+    use std::process::ExitCode;
     use std::time::Duration;
 
-    use super::{ATTEMPTS, DOWNLOAD_FAILED, Step, next_step};
+    use super::{
+        ATTEMPTS, DOWNLOAD_FAILED, Outcome, Runner, Step, SystemCargo, cargo_program, deny,
+        next_step, run,
+    };
+    use crate::tidy::scratch::Scratch;
 
     /// What cargo-deny 0.22.1 printed when the download could not connect.
     const REFUSED: &str = "[ERROR] failed to fetch database: failed to fetch advisory database \
                            https://github.com/RustSec/advisory-db with cli: failed to fetch \
                            latest changes";
+
+    /// The hint that cargo-deny printed errors, which only a run of cargo-deny earns.
+    const ERRORS_ABOVE: &str = "see cargo-deny's errors above";
+
+    /// The download command, `--locked` included, as the runner receives it.
+    const FETCH_LINE: &str = "cargo deny --locked fetch db";
+
+    /// The check command, `--locked` and `--offline` included, as the runner receives it.
+    const CHECK_LINE: &str = "cargo deny --locked --offline check";
+
+    /// A runner that plays `outcomes` in order and records every command it is given.
+    struct Scripted {
+        outcomes: Vec<Result<Outcome, String>>,
+        commands: Vec<String>,
+    }
+
+    impl Runner for Scripted {
+        fn run(&mut self, arguments: &[&str]) -> Result<Outcome, String> {
+            assert!(!self.outcomes.is_empty(), "no outcome left for `{}`", arguments.join(" "));
+            self.commands.push(format!("cargo {}", arguments.join(" ")));
+            self.outcomes.remove(0)
+        }
+    }
+
+    /// What `deny` did with a scripted cargo: its result, the commands and the waits.
+    struct Played {
+        result: Result<(), String>,
+        commands: Vec<String>,
+        waits: Vec<Duration>,
+    }
+
+    /// Runs `deny` against `outcomes`, which must all be used.
+    fn play(outcomes: Vec<Result<Outcome, String>>) -> Played {
+        let mut cargo = Scripted { outcomes, commands: Vec::new() };
+        let mut waits = Vec::new();
+        let result = deny(&mut cargo, &mut |wait| waits.push(wait));
+        assert!(cargo.outcomes.is_empty(), "unused outcomes: {:?}", cargo.outcomes);
+        Played { result, commands: cargo.commands, waits }
+    }
+
+    /// An outcome of a cargo that started.
+    fn outcome(succeeded: bool, stderr: &str) -> Outcome {
+        Outcome { succeeded, stderr: stderr.to_owned() }
+    }
 
     // Goal: a successful download goes on to the checks, whichever attempt it was.
     #[test]
@@ -156,5 +267,82 @@ mod tests {
     fn an_attempt_past_the_limit_panics() {
         let step = next_step(ATTEMPTS + 1, false, REFUSED);
         assert!(matches!(step, Step::Fail(_)), "unreachable: next_step panicked: {step:?}");
+    }
+
+    // Goal: two failed downloads are retried after 10 s and 20 s, the third try succeeds, and
+    // only then do the checks run, offline. The exact commands, `--locked` included, are pinned.
+    #[test]
+    fn the_checks_run_after_a_retried_download() {
+        let refused = Ok(outcome(false, REFUSED));
+        let passed = Ok(outcome(true, ""));
+        let played = play(vec![refused.clone(), refused, passed.clone(), passed]);
+        assert_eq!(played.result, Ok(()), "a late download still checks");
+        assert_eq!(played.commands, [FETCH_LINE, FETCH_LINE, FETCH_LINE, CHECK_LINE]);
+        let backoff = [Duration::from_secs(10), Duration::from_secs(20)];
+        assert_eq!(played.waits, backoff, "a wait after each failed try");
+    }
+
+    // Goal: three failed downloads fail closed: no fourth try and no check, and the message
+    // points to cargo-deny's errors.
+    #[test]
+    fn three_failed_downloads_check_nothing() {
+        let played = play(vec![Ok(outcome(false, REFUSED)); 3]);
+        let error = played.result.expect_err("no database, no check");
+        assert_eq!(played.commands, [FETCH_LINE; 3], "three tries, then nothing");
+        assert_eq!(played.waits.len(), 2, "a wait between tries only");
+        assert!(error.contains("(attempt 3/3)") && error.contains(ERRORS_ABOVE), "{error}");
+    }
+
+    // Goal: a cargo that cannot start is not retried, and the message does not point to
+    // errors that cargo-deny never printed.
+    #[test]
+    fn a_cargo_that_cannot_start_fails_at_once() {
+        let played = play(vec![Err("cannot run `cargo deny`: not found".to_owned())]);
+        let error = played.result.expect_err("nothing ran");
+        assert_eq!(played.commands, [FETCH_LINE], "one try");
+        assert!(error.contains("is cargo-deny installed?"), "{error}");
+        assert!(!error.contains(ERRORS_ABOVE), "cargo-deny printed nothing: {error}");
+    }
+
+    // Goal: a failure other than the download, and a failed check, end the command.
+    #[test]
+    fn other_failures_end_the_command() {
+        let bad_config = play(vec![Ok(outcome(false, "[ERROR] failed to parse config"))]);
+        let error = bad_config.result.expect_err("a bad config fails");
+        assert_eq!(bad_config.commands, [FETCH_LINE], "not retried");
+        assert!(error.contains(ERRORS_ABOVE) && bad_config.waits.is_empty(), "{error}");
+        let failing = play(vec![Ok(outcome(true, "")), Ok(outcome(false, "error[banned]"))]);
+        let checks = failing.result.expect_err("a failed check fails");
+        assert_eq!(failing.commands, [FETCH_LINE, CHECK_LINE], "checked once");
+        assert!(checks.contains("the checks failed"), "{checks}");
+    }
+
+    // Goal: the real runner reports success, failure and stderr, and a program that cannot
+    // start is an error.
+    #[test]
+    fn the_system_runner_reports_what_ran() {
+        let scratch = Scratch::new("deny-system-runner");
+        let mut shell = SystemCargo { program: "sh".into(), root: scratch.root().to_path_buf() };
+        let failed = shell.run(&["-c", "echo boom >&2; exit 3"]).expect("sh starts");
+        assert_eq!(failed, outcome(false, "boom\n"), "a failure and its stderr");
+        let passed = shell.run(&["-c", "true"]).expect("sh starts");
+        assert_eq!(passed, outcome(true, ""), "a success");
+        let missing = scratch.root().join("no-such-cargo").into_os_string();
+        let mut absent = SystemCargo { program: missing, root: scratch.root().to_path_buf() };
+        let error = absent.run(&["deny"]).expect_err("nothing to start");
+        assert!(error.starts_with("cannot run `cargo deny`"), "{error}");
+    }
+
+    // Goal: `run` maps the outcome to the exit code, end to end with real programs: `true`
+    // stands for a cargo whose download and checks pass, `false` for one whose download fails.
+    #[test]
+    fn run_exits_with_the_outcome() {
+        let scratch = Scratch::new("deny-run");
+        scratch.write("deny.toml", "");
+        let passed = run(scratch.root(), OsString::from("true"));
+        assert_eq!(passed, ExitCode::SUCCESS, "everything passed");
+        let failed = run(scratch.root(), OsString::from("false"));
+        assert_eq!(failed, ExitCode::FAILURE, "the download failed");
+        assert!(!cargo_program().is_empty(), "a cargo to run");
     }
 }
