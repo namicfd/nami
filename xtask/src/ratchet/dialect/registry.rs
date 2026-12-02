@@ -12,11 +12,13 @@
 //! changes must be one that check compares ([`COMPARED`]) or one that only documents
 //! ([`DOCUMENTATION`]); any other makes the diff an edit ([`unproven_rows`]).
 
-use super::{is_doc, outside, parse};
-use proc_macro2::TokenStream;
 use std::collections::{BTreeMap, BTreeSet};
+
+use proc_macro2::TokenStream;
 use syn::spanned::Spanned;
 use syn::{Expr, Lit};
+
+use super::{is_doc, outside, parse};
 
 /// The registry, relative to the root.
 const REGISTRY: &str = super::super::source::REGISTRY;

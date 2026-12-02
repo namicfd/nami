@@ -7,12 +7,14 @@
 //! the macro's level and name then are. Nothing else may bind a declared name, so a
 //! registration names the declaration that was read.
 
-use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
-use crate::tidy::lints::DylintLint;
 use std::collections::BTreeSet;
 use std::path::Path;
+
 use syn::parse::{Parse, ParseStream};
 use syn::visit::{self, Visit};
+
+use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
+use crate::tidy::lints::DylintLint;
 
 /// The lint library's directory and root module.
 const SOURCES: &str = "lints/src/";

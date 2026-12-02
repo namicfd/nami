@@ -8,17 +8,17 @@
 //! dedups, or filters, the new reports can remove existing ones. So the place must be a list
 //! of reports, read from the base's source with `syn`, to which the base only adds:
 //!
-//! - `Violation` is the crate's own type: the file imports it without a rename, or declares it,
-//!   and no import renames anything to it;
+//! - `Violation` is the crate's own type: the file imports it without a rename, or declares it, and
+//!   no import renames anything to it;
 //! - the place is a parameter of type `&mut Vec<Violation>`; a field `self.name` declared
-//!   `Vec<Violation>` in the method's own type; a local declared `let name: Vec<Violation> =
-//!   ..`, or `let name = ..` in a function that returns `Vec<Violation>` and ends in `name`; or
-//!   a field `local.name` of that type, where `local` is a struct literal of a type of the file;
-//! - every other use of the place in the base function is the receiver of `push` or `extend`,
-//!   or the value returned, as the final expression or a field of a struct literal that is the
-//!   final expression (`Report { violations: visitor.violations }`); a local must be returned;
-//! - for a field, every field access (`Expr::Field`) of a field of that name anywhere in the
-//!   file outside its tests is such a use too;
+//!   `Vec<Violation>` in the method's own type; a local declared `let name: Vec<Violation> = ..`,
+//!   or `let name = ..` in a function that returns `Vec<Violation>` and ends in `name`; or a field
+//!   `local.name` of that type, where `local` is a struct literal of a type of the file;
+//! - every other use of the place in the base function is the receiver of `push` or `extend`, or
+//!   the value returned, as the final expression or a field of a struct literal that is the final
+//!   expression (`Report { violations: visitor.violations }`); a local must be returned;
+//! - for a field, every field access (`Expr::Field`) of a field of that name anywhere in the file
+//!   outside its tests is such a use too;
 //! - no macro in the base function, or for a field in the file, mentions the place.
 //!
 //! Any `retain`, `dedup`, `sort`, `clear`, `truncate`, `drain`, `filter`, indexing or `&mut`
@@ -34,8 +34,9 @@
 //! callers sort stably or filter by rule id. A base that starts to is a reviewed edit (review
 //! of #57, round 8).
 
-use proc_macro2::{TokenStream, TokenTree};
 use std::collections::BTreeSet;
+
+use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::Visit;
 
 /// The type of a report: a list of these is a report list.

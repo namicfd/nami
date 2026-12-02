@@ -11,16 +11,16 @@
 //!
 //! # Known gaps
 //!
-//! - Only a `let` whose whole pattern is one binding is seen: `let (_a, _b) = (fallible(), 1);`
-//!   and `let Wrapper(_inner) = ...;` are not.
-//! - A borrow of a temporary, `let _borrowed = &fallible();`, is not seen: the `Result` lives
-//!   to the end of the scope and is never read, but its type is a reference.
-//! - A binding outside a `let`, such as a match arm `Err(_error) => {}` or a parameter
-//!   `_result: Result<(), Error>`, is not seen.
+//! - Only a `let` whose whole pattern is one binding is seen: `let (_a, _b) = (fallible(), 1);` and
+//!   `let Wrapper(_inner) = ...;` are not.
+//! - A borrow of a temporary, `let _borrowed = &fallible();`, is not seen: the `Result` lives to
+//!   the end of the scope and is never read, but its type is a reference.
+//! - A binding outside a `let`, such as a match arm `Err(_error) => {}` or a parameter `_result:
+//!   Result<(), Error>`, is not seen.
 //! - A value dropped explicitly is not seen: `let result = fallible(); drop(result);` and
 //!   `drop(fallible())` hand the value to `drop`, so no check reports the error left unread.
-//! - A read that discards the value is not seen: `if fallible().is_ok() {}` reads the
-//!   `Result` and throws the answer away, and no check reports it.
+//! - A read that discards the value is not seen: `if fallible().is_ok() {}` reads the `Result` and
+//!   throws the answer away, and no check reports it.
 
 use clippy_utils::diagnostics::span_lint;
 use clippy_utils::is_must_use_func_call;

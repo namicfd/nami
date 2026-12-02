@@ -7,10 +7,11 @@
 //! visitor, so that the source rules in `rust_source.rs` cannot change which functions it
 //! counts. A test in `tidy.rs` keeps the two walks' test-code exemptions in step.
 
-use super::Scope;
 use proc_macro2::Span;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block};
+
+use super::Scope;
 
 /// Functions up to this many lines are trivial and excluded from the density average.
 const FUNCTION_LINES_TRIVIAL_MAX: u32 = 5;

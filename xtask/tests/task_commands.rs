@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
 use xtask::task::acceptance::Acceptance;
 use xtask::task::execute;
@@ -35,37 +36,45 @@ impl GitHub for Fake {
         let found = self.issues.iter().find(|issue| issue.number == number).cloned();
         found.filter(|_| !self.is_down).ok_or_else(|| format!("no issue #{number}"))
     }
+
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
         let open = self.issues.iter().filter(|issue| issue.is_open).cloned().collect();
         if self.is_down { Err("GitHub is down".to_owned()) } else { Ok(open) }
     }
+
     fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
         self.asked.borrow_mut().push(number);
         let comments = self.comments.iter().filter(|(of, _)| *of == number);
         Ok(comments.map(|(_, comment)| comment.clone()).collect())
     }
+
     fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String> {
         let events = self.events.iter().filter(|(of, _)| *of == number);
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("the task commands never file issues".to_owned())
     }
+
     fn comment(&self, number: u32, body: &str) -> Result<Comment, String> {
         self.posted.borrow_mut().push((number, body.to_owned()));
         let at = Timestamp::parse("2026-11-26T09:00:00Z")?;
         let author = "nami-agent[bot]".to_owned();
         Ok(Comment { author, body: body.to_owned(), created_at: at.clone(), updated_at: at })
     }
+
     fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
         self.removed.borrow_mut().push((number, label.to_owned()));
         Ok(())
     }
+
     fn repository_labels(&self) -> Result<Vec<String>, String> {
         let names = ["bug", "docs", "guardrail-gap", "needs-decision"];
         let kept = names.iter().filter(|name| !self.is_label_gone || **name != "needs-decision");
         Ok(kept.map(|name| (*name).to_owned()).collect())
     }
+
     fn is_queued(&self, number: u32) -> Result<bool, String> {
         if self.is_down {
             Err("GitHub is down".to_owned())
@@ -73,6 +82,7 @@ impl GitHub for Fake {
             Ok(self.queued.contains(&number))
         }
     }
+
     fn head_is_here(&self, number: u32) -> Result<bool, String> {
         if self.is_down || self.heads_down {
             Err(format!("cannot read #{number}'s head"))

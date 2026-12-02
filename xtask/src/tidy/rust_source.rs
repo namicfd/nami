@@ -8,14 +8,15 @@
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
 
-use super::registry::{self, MACRO_BANS, PATH_BANS};
-use super::tokens;
-use super::{Scope, Violation, assertions};
-use proc_macro2::{Ident, Span, TokenTree};
 use std::path::Path;
+
+use proc_macro2::{Ident, Span, TokenTree};
 use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
+
+use super::registry::{self, MACRO_BANS, PATH_BANS};
+use super::{Scope, Violation, assertions, tokens};
 
 /// Hard limit on physical lines per function, closures included (`TIGER_STYLE.md`).
 const FUNCTION_LINES_MAX: u32 = 70;
@@ -1006,8 +1007,8 @@ fn float_cmp_is_silent_in(name: &str) -> bool {
 
 /// True for `f32` or `f64` under references, parentheses, arrays and slices: `&[f64; NVAR]`,
 /// nami's state, is a float type here.
-fn is_float_type(declared: &Type) -> bool {
-    let mut declared = declared;
+fn is_float_type(written: &Type) -> bool {
+    let mut declared = written;
     for _ in 0..FLOAT_WRAPPERS_MAX {
         if let Type::Reference(reference) = declared {
             declared = &reference.elem;
@@ -1047,8 +1048,8 @@ fn is_float_path(path: &syn::Path, floats: &[Ident]) -> bool {
 /// True for an operand that is a float by its syntax: a float literal, a float constant, a cast
 /// to a float type, or a name in `floats`, under parentheses, references, negation,
 /// dereference and indexing.
-fn is_float_operand(operand: &Expr, floats: &[Ident]) -> bool {
-    let mut operand = operand;
+fn is_float_operand(written: &Expr, floats: &[Ident]) -> bool {
+    let mut operand = written;
     for _ in 0..FLOAT_WRAPPERS_MAX {
         if let Expr::Paren(paren) = operand {
             operand = &paren.expr;
@@ -1114,9 +1115,10 @@ fn line_of_end(span: Span) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::check;
     use crate::tidy::Scope;
-    use std::path::Path;
 
     const NONE: [&str; 0] = [];
 

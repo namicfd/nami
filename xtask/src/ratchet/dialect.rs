@@ -10,22 +10,21 @@
 //!
 //! In every rule-path Rust file, no raw identifier (`r#name`) appears anywhere. Beyond that:
 //!
-//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS` and
-//!   `PLANNED`, written as slices of struct literals or `planned(..)` calls whose arguments are
-//!   string literals, `&[..]` of string literals, or enum variants written with their full type
-//!   path (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
+//! - **The registry** ([`registry`]): the tables `RULES`, `PATH_BANS`, `MACRO_BANS` and `PLANNED`,
+//!   written as slices of struct literals or `planned(..)` calls whose arguments are string
+//!   literals, `&[..]` of string literals, or enum variants written with their full type path
+//!   (`BanScope::Everywhere`); doc comments only on the tables and nothing inside them.
 //! - **A rule module** ([`rules`]): the attributes `doc`, `derive`, `must_use`, `inline` and
-//!   `expect` on items, fields and variants only, and `#[cfg(test)]` only on an inline
-//!   `mod tests`, which the readers skip; no other module; no item macro and no macro but the
-//!   standard expression macros of [`rules::MACROS`]; no glob or renamed import; a table, or
-//!   the `registry` module, named only as the registry's own; and every `check_*` name either
-//!   the definition of a top-level function or of a method in an inherent `impl`, or a call
-//!   `self.check_*(..)` or `check_*(..)` that resolves to such a definition in the file.
-//! - **The lint library** ([`lints`]): exactly the files that `lib.rs` declares with `mod`;
-//!   no `#[path]`, no `include!` and no `macro_rules!`; `#[cfg(test)]` only on an inline
-//!   module; each lint declared at the top of a file with `declare_lint!` or
-//!   `declare_tool_lint!` in the form `pub NAME, Level, "description"`, and no other binding
-//!   of its name.
+//!   `expect` on items, fields and variants only, and `#[cfg(test)]` only on an inline `mod tests`,
+//!   which the readers skip; no other module; no item macro and no macro but the standard
+//!   expression macros of [`rules::MACROS`]; no glob or renamed import; a table, or the `registry`
+//!   module, named only as the registry's own; and every `check_*` name either the definition of a
+//!   top-level function or of a method in an inherent `impl`, or a call `self.check_*(..)` or
+//!   `check_*(..)` that resolves to such a definition in the file.
+//! - **The lint library** ([`lints`]): exactly the files that `lib.rs` declares with `mod`; no
+//!   `#[path]`, no `include!` and no `macro_rules!`; `#[cfg(test)]` only on an inline module; each
+//!   lint declared at the top of a file with `declare_lint!` or `declare_tool_lint!` in the form
+//!   `pub NAME, Level, "description"`, and no other binding of its name.
 //!
 //! The dialect makes the readings sound; it does not keep existing code as it was. Whether a
 //! diff changes existing rule code at all is the class's question ([`super::class`]): an edit
@@ -35,8 +34,9 @@ pub mod lints;
 pub mod registry;
 pub mod rules;
 
-use proc_macro2::{TokenStream, TokenTree};
 use std::path::Path;
+
+use proc_macro2::{TokenStream, TokenTree};
 
 /// The names of the registry's tables that the rule-set check reads.
 pub const TABLES: [&str; 3] = ["RULES", "PATH_BANS", "MACRO_BANS"];

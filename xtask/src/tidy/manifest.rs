@@ -4,10 +4,10 @@
 //! the way manifests are written here. Where a line is ambiguous the rule reports it, so that an
 //! unusual spelling cannot hide a dependency.
 
-use super::Violation;
-use std::fs;
-use std::io;
 use std::path::Path;
+use std::{fs, io};
+
+use super::Violation;
 
 /// The rule that the dependency tables are checked against.
 const RULE: &str = "runtime-dependency";
@@ -80,6 +80,9 @@ pub fn check_manifest(relative: &Path, text: &str, workspace_crates: &[String]) 
             && key_of(line).is_some_and(|key| key.first().is_some_and(|key| key == RENAME_KEY))
         {
             report(renamed(name));
+        } else {
+            // A line of a section that holds no dependency, or a dependency key other than its
+            // rename.
         }
     }
     violations
@@ -110,6 +113,9 @@ pub fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
             && key_of(line).is_some_and(|key| key.first().is_some_and(|key| key == RENAME_KEY))
         {
             report(renamed(name));
+        } else {
+            // A line of a section that holds no dependency, or a dependency key other than its
+            // rename.
         }
     }
     violations
@@ -200,6 +206,8 @@ pub fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
             {
                 lints.push(name.clone());
             }
+        } else {
+            // A line outside the table, a comment, or a line with no `=` sets no lint.
         }
     }
     lints
@@ -287,6 +295,8 @@ fn header_segments(header: &str) -> Vec<String> {
         } else if quote.is_none() && character == ']' {
             end = index;
             break;
+        } else {
+            // Any other character, or any character inside quotes, belongs to the key.
         }
     }
     key_segments(inner.get(..end).unwrap_or(inner))
@@ -309,7 +319,8 @@ fn key_segments(key: &str) -> Vec<String> {
             quote = Some(character);
         } else if quote.is_none() && character == '.' {
             segments.push(String::new());
-        } else if let Some(segment) = segments.last_mut() {
+        } else {
+            let segment = segments.last_mut().expect("the segments start with one and only grow");
             segment.push(character);
         }
     }
@@ -327,9 +338,12 @@ fn inline_table_keys(value: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Section, check_manifest, check_workspace_manifest, workspace_crates};
-    use super::{enforced_lints, header_segments, inline_table_keys, key_segments, section_of};
     use std::path::Path;
+
+    use super::{
+        Section, check_manifest, check_workspace_manifest, enforced_lints, header_segments,
+        inline_table_keys, key_segments, section_of, workspace_crates,
+    };
 
     /// No line is reported.
     const NONE: [u32; 0] = [];

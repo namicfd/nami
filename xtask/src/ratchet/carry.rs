@@ -21,10 +21,11 @@
 //! queued merge, so how the rules apply is shown there; the mutants only ever show that the
 //! head's tests pin its own rule code.
 
+use std::path::{Path, PathBuf};
+
 use super::Reason;
 use super::observations::Observations;
 use super::source::read_optional;
-use std::path::{Path, PathBuf};
 
 /// The name of the observations in a carried directory, as `ratchet (head)` uploads them.
 pub const OBSERVATIONS: &str = "observations.json";

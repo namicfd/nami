@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
 use xtask::task::claims::{self, ClaimError};
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
@@ -133,8 +134,8 @@ fn racing_claims_have_one_winner() {
             .enumerate()
             .map(|(index, clone)| {
                 let task = format!("own-{index}");
-                let main = &main;
-                scope.spawn(move || claim(clone, &task, "a", main))
+                let borrowed_main = &main;
+                scope.spawn(move || claim(clone, &task, "a", borrowed_main))
             })
             .collect();
         handles.into_iter().map(|handle| handle.join().expect("thread finishes")).collect()

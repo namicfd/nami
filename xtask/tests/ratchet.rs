@@ -13,6 +13,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
 use xtask::ratchet::observations::Observations;
 use xtask::ratchet::review::{
     AUTHOR_APP, Actor, Pull, REVIEWER_APP, Review, Reviews, Thread, ThreadPage,
@@ -52,26 +53,25 @@ exit "$code"
 "#;
 
 /// A stand-in for cargo.
-/// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build`
-///   exists.
+/// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
 ///   mutant on the first added line of each hunk of the diff; a run writes `outcomes.json`, with
 ///   each mutant's place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves
 ///   `missed.txt` out while `<dir>/src/no-missed-file` exists. The mutants listed in
-///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and
-///   the run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
+///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and the
+///   run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
-/// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports
-///   them in human form on the examples and benchmarks of the crates of the workspace it runs
-///   in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As
-///   `cargo check --all-targets` compiles an example without `--test`, it reports nothing in an
-///   example from its first `#[test]` line on; a benchmark is compiled with `--test` (#167).
+/// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
+///   human form on the examples and benchmarks of the crates of the workspace it runs in, in color
+///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them (#151). As `cargo check
+///   --all-targets` compiles an example without `--test`, it reports nothing in an example from its
+///   first `#[test]` line on; a benchmark is compiled with `--test` (#167).
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
-///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its
-///   size: a test that pins the source text.
+///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its size: a
+///   test that pins the source text.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 if [ "$1" = build ]; then
     if [ -e broken-build ]; then
@@ -348,6 +348,7 @@ impl Reviews for FakeReviews {
     fn pull(&self, _pull: u32) -> Result<Pull, String> {
         Ok(Pull { head: "head".to_owned(), author: Actor::app(AUTHOR_APP) })
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         let state = self.state.to_owned();
         let commit = self.commit.to_owned();
@@ -363,6 +364,7 @@ impl Reviews for FakeReviews {
         }
         Ok(reviews)
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         let resolved_by = self.resolved_by.map(actor);
         let path = "lints/src/lib.rs".to_owned();
@@ -370,6 +372,7 @@ impl Reviews for FakeReviews {
         let thread = Thread { path, author, resolved: resolved_by.is_some(), resolved_by };
         Ok(ThreadPage::last(vec![thread]))
     }
+
     fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
         Ok(BTreeMap::new())
     }
@@ -1118,12 +1121,15 @@ impl Reviews for BrokenThreads {
     fn pull(&self, pull: u32) -> Result<Pull, String> {
         self.0.pull(pull)
     }
+
     fn reviews(&self, pull: u32) -> Result<Vec<Review>, String> {
         self.0.reviews(pull)
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         Err("GitHub answered 502 for the review threads".to_owned())
     }
+
     fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
         self.0.dismissed(pull)
     }
@@ -1298,7 +1304,7 @@ fn findings_without_observations_still_fail() {
     let requested = other.tools(NOTHING, "any", NOTHING, &changes);
     let observed = observed_cleanly(&other.base(), &other.head(), &requested);
     write(&other.head(), "docs/later.md", "Written after the observation.\n");
-    let raw = xtask::ratchet::judge_all(&other.base(), &other.head(), &observed, &requested);
+    let raw = judge_all(&other.base(), &other.head(), &observed, &requested);
     let mismatched = settled(&other.base(), &requested, raw).expect("a verdict with a finding");
     assert!(mismatched.line().starts_with("ratchet: fail"), "{}", mismatched.summary());
     assert!(mismatched.findings.iter().any(|finding| finding.check == Check::Review));
@@ -1313,12 +1319,15 @@ impl Reviews for BrokenReviews {
     fn pull(&self, pull: u32) -> Result<Pull, String> {
         self.0.pull(pull)
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         Err("GitHub answered 502 for the reviews".to_owned())
     }
+
     fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
         self.0.threads(pull, after)
     }
+
     fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
         self.0.dismissed(pull)
     }
@@ -1658,8 +1667,7 @@ fn the_judge_draws_the_placements_again() {
     assert!(
         judge(&case.base(), &case.head(), &extra, &tools).unwrap_err().contains("does not draw")
     );
-    let reseeded =
-        xtask::ratchet::observations::Observations { seed: observed.seed ^ 1, ..observed.clone() };
+    let reseeded = Observations { seed: observed.seed ^ 1, ..observed.clone() };
     assert!(judge(&case.base(), &case.head(), &reseeded, &tools).unwrap_err().contains("seed"));
     tools.commits = Some(format!("{}..{}", "b".repeat(40), "c".repeat(40)));
     let other = judge(&case.base(), &case.head(), &observed, &tools).unwrap_err();
@@ -1867,12 +1875,15 @@ impl Reviews for Unreviewed {
     fn pull(&self, _pull: u32) -> Result<Pull, String> {
         Ok(Pull { head: "head".to_owned(), author: Actor::app(AUTHOR_APP) })
     }
+
     fn reviews(&self, _pull: u32) -> Result<Vec<Review>, String> {
         Ok(Vec::new())
     }
+
     fn threads(&self, _pull: u32, _after: Option<&str>) -> Result<ThreadPage, String> {
         Ok(ThreadPage::default())
     }
+
     fn dismissed(&self, _pull: u32) -> Result<BTreeMap<u64, String>, String> {
         Ok(BTreeMap::new())
     }

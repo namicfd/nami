@@ -14,12 +14,15 @@
 //! The extension is not `.rs` on purpose: rustfmt, the edit hook and tidy's own walk then leave
 //! the deliberate violations alone. Context such as the ADR index comes from the real workspace.
 
-use super::fixture_virtual_path as virtual_path;
-use super::registry::{self, RuleKind};
-use super::{FIXTURE_DIRECTORY, FIXTURE_PATH_MARKER as PATH_MARKER, check_single_file};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+use super::registry::{self, RuleKind};
+use super::{
+    FIXTURE_DIRECTORY, FIXTURE_PATH_MARKER as PATH_MARKER, check_single_file,
+    fixture_virtual_path as virtual_path,
+};
 
 /// Directory of tidy's fixtures, below [`FIXTURE_DIRECTORY`].
 const TIDY_FIXTURES: &str = "tidy";
