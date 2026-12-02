@@ -3,8 +3,11 @@
 //! automatically and once"; ADR-20261202-0658).
 //!
 //! The failure is transient only when every failed job's log has a line with one of the
-//! [`MARKERS`]: lines that `main`'s workflows print only when GitHub's infrastructure, not a
-//! check, failed the job, never a raw error that a job may print and then recover from. The
+//! [`MARKERS`]: lines that the workflows print only when GitHub's infrastructure, not a check,
+//! failed the job, never a raw error that a job may print and then recover from. A merge-queue
+//! run runs the tested commit's workflows, which carry the PR's own changes (ADR-0023), so a
+//! PR can print a marker in its own failing job: that buys it one more run at the same head,
+//! and no more. The
 //! re-queue is pinned to the head that the merge group tested: git's merge of the group's base
 //! with the PR's current head must give the tested tree exactly ([`merges_to`]), and the
 //! enqueue names that head, so a push in between refuses it. Each head is re-queued at most
