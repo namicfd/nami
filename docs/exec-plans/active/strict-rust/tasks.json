@@ -322,7 +322,7 @@
         "xtask::test_integrity::tests::changed_ignore_predicate_needs_the_label",
         "xtask::test_integrity::tests::gained_cfg_predicate_needs_the_label",
         "xtask::test_integrity::tests::undecidable_change_counts_as_gained",
-        "xtask::test_integrity::tests::miri_predicate_outside_test_code_fails",
+        "xtask::test_integrity::tests::miri_outside_the_allowed_attribute_fails",
         "xtask::workflows::ci_gate_runs_test_integrity",
         "xtask::hook::tests::stop_hook_block_names_the_way_out",
         "xtask::tidy::cli::tests::failure_summary_names_the_way_out"

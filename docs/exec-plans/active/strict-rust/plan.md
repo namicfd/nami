@@ -463,11 +463,13 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with any predicate, or
-  changes the predicate of one (ADR-20261202-1021, points 1 and 2);
-- gains a skip under a `cfg` predicate in test code (ADR-20261202-1021, points 3 and 4);
-- has, anywhere outside test code, a predicate that names `miri`, whether or not the PR added it;
-  no label lifts this (ADR-20261202-1021, point 6);
+- adds `#[cfg_attr(miri, ignore = "reason")]` to a test, the one allowed Miri skip
+  (ADR-20261202-1021, point 1);
+- has the identifier `miri` in a predicate or a macro invocation anywhere else in the tree,
+  whether or not the PR added it; no label lifts this (ADR-20261202-1021, point 2);
+- adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with another predicate, or
+  changes the predicate of one (ADR-20261202-1021, point 3);
+- gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -485,34 +487,25 @@ checks that the CI gate runs `cargo xtask test-integrity`.
 
 ##### Skips under a `cfg` predicate
 
-ADR-20261202-1021 states the principle, and that when in doubt a change counts. This list is
-how the check applies it; the task pins each entry with a fixture, and may add entries. Dropping
-an entry or making one count less needs a policy ADR (ADR-20261202-1021).
+ADR-20261202-1021 decides this, and that when in doubt a change counts. This list is how the
+check applies it; the task pins each entry with a fixture, and may add entries. Dropping an
+entry or making one count less needs a policy ADR (ADR-20261202-1021).
 
+- **Miri.** The check reads the tokens of every Rust source file in the tree, test code
+  included, and reports every identifier `miri` inside an attribute or a macro invocation,
+  except the predicate of `#[cfg_attr(miri, ignore = "reason")]` with exactly that one
+  attribute and a non-empty reason, directly on a test. Reading tokens means a macro
+  invocation, nested `cfg_attr` or unusual delimiter hides nothing. No label lifts these findings. The allowed attribute, when
+  the PR adds it to a test, is an added ignore and needs the label.
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
-  every item in a module whose predicate names `test`, and every file under `tests/`. A module
-  declared out of line (`#[cfg(...)] mod x;`) passes its predicates to the tests of its file.
-- **Predicates.** The condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]`, a `cfg` or
-  `cfg_attr` nested in one, or a `cfg!`, on an item, module, file top, statement or
-  expression. Inside a macro invocation the check reads tokens: the identifier `cfg` or
-  `cfg_attr`, an optional `!`, then a group with any of `()`, `[]` or `{}`, so `cfg![miri]` and
-  `cfg!{miri}` count like `cfg!(miri)`. The bare predicate `test` does not count.
-- **Gained.** Each predicate is keyed by the place it gates. An item's place is the item,
-  identified as tests are, by crate, module path and name, plus its own predicates, so
-  `#[cfg(miri)] fn f` and `#[cfg(not(miri))] fn f` are two. Inside a function, a statement's or
-  expression's place is its function plus its position there: the index of the statement among
-  the function's statements, then the path of child indices down to the expression. A predicate
-  is gained when its place has it in the head and the same place has no such predicate in the
-  base. So a gate added to the second of two identical assertions, or moved between identical
-  statements of one test or of two tests, is gained at its new place. When a change in the
-  same function shifts the positions, the places change too, and a shifted gate counts as
-  gained (when in doubt, it counts). A test new in the PR also gains the predicates, other than
-  `test`, of the modules that enclose it. A predicate in an `impl`, a `static` or a `use`
-  belongs to the innermost named item around it.
-- **Outside test code,** a predicate that names `miri` is always a finding, whether or not the
-  PR added it, and no label lifts it (ADR-20261202-1021, point 6).
-- **When the check cannot decide,** for example a node it cannot identify or a macro it cannot
+  every item in a module whose predicate names `test`, and every file under `tests/`.
+- **Other predicates.** The condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]`, a `cfg` or
+  `cfg_attr` nested in one, or a `cfg!`, in test code. The bare predicate `test` does not
+  count. Each occurrence belongs to the innermost item that holds it, identified as tests are;
+  a predicate is gained when its item holds it more often in the head than in the base, and a
+  test new in the PR also gains the predicates of the modules that enclose it.
+- **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
   the string of `ignore = "..."`.
@@ -522,25 +515,22 @@ label and passes with a code owner's, and each passing case passes without it:
 
 - `added_cfg_attr_ignore_needs_the_label`: fails for an added
   `#[cfg_attr(miri, ignore = "...")]` and a `should_panic` in a nested `cfg_attr`; passes for a
-  changed reason and a removed `cfg_attr(miri, ignore)`;
-- `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(miri, ignore)` becoming
-  `cfg_attr(any(miri, test), ignore)`, and becoming a bare `#[ignore]`;
-- `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(miri))]` on a test, on its module
-  and on an out-of-line module; `#[cfg(miri)] return;`; `if cfg!(miri) { return; }`;
-  `cfg![miri]` and `cfg!{miri}` inside an assertion; `#[cfg_attr(not(miri), test)]`;
-  `#[cfg_attr(miri, cfg(any()))]`; a new test in a module gated by `not(miri)`; a
-  `#[cfg(not(miri))]` moved from one test to another, and from one assertion to another in the
-  same test; a gate added to the second of two identical assertions in one test; and a gate
-  moved between identical statements, in one test and across two tests. It passes for a new
-  test in an unchanged `#[cfg(test)] mod tests`, an unchanged gate on a statement, and a
-  removed `#[cfg(not(miri))]`;
-- `undecidable_change_counts_as_gained`: fails for a predicate inside a macro invocation whose
-  tokens the check cannot split into a predicate, and for a gate whose place shifted because a
-  statement was inserted before it;
-- `miri_predicate_outside_test_code_fails`: fails, with and without the label, for
-  `fn under_miri() -> bool { cfg!(miri) }`, a `const` that reads `cfg!(miri)` and a
-  `#[cfg(miri)]` item outside test code, whether added by the PR or already in the base; passes
-  for the same forms inside test code.
+  changed reason and a removed Miri skip;
+- `changed_ignore_predicate_needs_the_label`: fails for `cfg_attr(feature = "slow", ignore)`
+  becoming `cfg_attr(any(feature = "slow", test), ignore)`, and becoming a bare `#[ignore]`;
+- `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(feature = "slow"))]` on a test
+  and on its module, `if cfg!(feature = "slow") { return; }` in a test, and a new test in a
+  module gated by `not(feature = "slow")`; passes for a new test in an unchanged
+  `#[cfg(test)] mod tests` and a removed gate;
+- `undecidable_change_counts_as_gained`: fails for a non-Miri predicate inside a macro
+  invocation whose tokens the check cannot split into a predicate;
+- `miri_outside_the_allowed_attribute_fails`: fails, with and without the label, whether added
+  by the PR or already in the base, for `#[cfg(not(miri))]` on a test and on its module,
+  `#[cfg(miri)] return;`, `if cfg!(miri) { return; }`, `cfg![miri]` and `cfg!{miri}` in an
+  assertion, `#[cfg_attr(not(miri), test)]`, `#[cfg_attr(miri, cfg(any()))]`,
+  `#[cfg_attr(any(miri, test), ignore)]`, `#[cfg_attr(miri, ignore)]` without a reason,
+  `fn under_miri() -> bool { cfg!(miri) }` inside `mod tests` and outside test code, and
+  `miri` inside a macro the check cannot parse; passes for the allowed attribute on a test.
 
 #### Way-out messages
 
@@ -586,10 +576,9 @@ nightly, with several seeds. `alloc-guard` holds the repository's only `unsafe` 
 that Miri cannot run (time limits, I/O) are skipped with
 `#[cfg_attr(miri, ignore = "why Miri cannot run it")]`. Each such skip counts as an added ignore
 (ADR-20261202-1021), so the PR asks the code owner for the `changes-tests` label and lists the
-skipped tests with their reasons. Make a test smaller under Miri rather than skip it, where that
-keeps what the test checks; the `cfg!(miri)` that does it is a gained predicate and goes under
-the same label. Tidy requires the reason only once `bans-and-file-rules` lands;
-until then review checks it.
+skipped tests with their reasons. It is the only allowed Miri skip: `cfg!(miri)`, a
+`#[cfg(miri)]` gate or any other mention of `miri` in a predicate fails `test-integrity`, and
+no label lifts it, so a test cannot be made smaller under Miri, only skipped.
 
 Out of scope: a canonical solver run under Miri. It belongs to `determinism-matrix`, once a
 solver exists.
@@ -626,7 +615,8 @@ Two parts, both bans in `clippy.toml` with planted violations.
 - Tidy, nami crates only: the types `Rc`, `Arc`, `Cell`, `RefCell` and `Mutex`. `PATH_BANS`
   matches only the leading path segment, so add a third declarative table that matches an
   identifier anywhere in a path or type, with the same row shape. `macro_rules!` is a new row
-  in `MACRO_BANS`, allowed outside `crates/` only.
+  in `MACRO_BANS`, allowed outside `crates/` only, and so is `include!`, so that no file that
+  `test-integrity` does not read becomes Rust source (ADR-20261202-1021, point 6).
 - `Cell` is allowed in `crates/alloc-guard`, whose counter is a thread-local `Cell` (ADR-0033,
   point 5). Nothing else in the nami crates uses these types today.
 - Add the new table to the ratchet's `TABLES` (`xtask/src/ratchet/dialect.rs`), so that the
