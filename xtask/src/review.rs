@@ -604,12 +604,11 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
             "- #{number}: not described: not opened by `nami-agent[bot]` or a code owner\n"
         );
     }
-    // Only an issue that `cargo xtask task ready` could list stays in the maintainer's sight, so
-    // the check is `ready`'s `trust::unworkable` (ADR-0021): open, one kind label, and no
-    // decision pending, from the label's history too. It leaves out `ready`'s holds: a claim,
-    // an open PR that fixes the issue, and ADR-0021's queue-failure hold. The history and the
-    // comments it reads never reach the model, and its reasons, for a trusted author's issue,
-    // quote none of its text.
+    // Only an issue that passes `trust::unworkable`, the workability test that `cargo xtask task
+    // ready` applies (ADR-0021), is described: open, one kind label, and no decision pending,
+    // from the label's history too. `ready`'s holds are left out: a claim, an open PR that fixes
+    // the issue, and ADR-0021's queue-failure hold. The history and the comments it reads never
+    // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
     let (events, comments) = match forge.issue_history(number) {
         Ok(history) => history,
         Err(error) => {
