@@ -52,6 +52,10 @@ shared line sits between `doc-example-sync` and `usize-alias`.
   through M0 (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two
   never run at once although both edit `.github/workflows/ci.yml` and
   `xtask/tests/workflows.rs`. Its `determinism-matrix` waits for `determinism-hash`.
+- **Two tracking-view tasks run inside that line** since 2026-12-02, `lints-nightly-port` and
+  then `taskui-scaffold`, right after `lints-signatures-division` (maintainer, #288). The
+  maintainer accepted that this chain slips by them: `usize-alias` and every task after it wait
+  for both. If either stalls, it is taken out of the line again.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 
