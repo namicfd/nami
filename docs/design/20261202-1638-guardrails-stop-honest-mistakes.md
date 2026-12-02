@@ -4,11 +4,13 @@
 - Deciders: maintainer
 - Amends: ADR-20261129-0635 (Decision 2: a thread open only for a deliberate-evasion finding
   settles without a fix, point 3 below), ADR-20261129-1954 (its list of what settles a thread
-  besides a fix gains that case)
+  besides a fix gains that case), ADR-0022 (point 6: on a rule-path PR, such a thread also settles
+  without a fix)
 - Summary: Guardrails catch an agent's honest mistakes, not a malicious agent. A finding whose
   route needs an act whose only purpose is to defeat a check is a non-blocking suggestion: close
-  the hole if it is cheap, else write it down as a known limit or file an issue. An
-  honest-mistake gap still blocks, and outsiders' text stays untrusted.
+  the hole if it is cheap, else write it down as a known limit or file an issue. It still blocks
+  where points 4 and 5 say: a PR that weakens, narrows, silences or removes a check, a PR that
+  takes such a route itself, and a route for outsiders' input. An honest-mistake gap still blocks.
 
 ## Context
 
@@ -70,7 +72,7 @@ exception: untrusted external input. This PR is the proposal; its merge is the d
 AGENTS.md allows for a short time during a migration, when its fix is filed and comes soon. This
 ADR is about a different kind of finding: outside the cases of points 4 and 5, a
 deliberate-evasion route does not block at all, needs no filed issue, and need not be closed
-soon. Neither widens the other.
+soon.
 
 ## Enforcement
 
@@ -93,6 +95,9 @@ soon. Neither widens the other.
 - A reviewer may misjudge a route as deliberate. Point 2's test, whether the route needs an act
   whose only purpose is to defeat the check, keeps the line narrow, and an honest-mistake gap
   to the same place is still its own blocking finding.
+- On a rule-path PR (ADR-0022), the reviewer app can now approve a rule-code edit after a thread
+  settled as deliberate evasion, without a fix, as ADR-20261129-1954 already allows for its two
+  cases. A PR that weakens a rule still blocks (point 4).
 - A known limit that the author does not write down is seen only in the review's suggestion.
 
 ## Alternatives considered

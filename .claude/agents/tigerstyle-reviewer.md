@@ -98,7 +98,7 @@ Rules for the block:
   - a real bug.
 - Weigh deliberate evasion as follows (ADR-20261202-1638):
   - **Deliberate evasion is a suggestion:** a route round a check that needs an act whose only purpose is to defeat it, which no agent doing its task would take by accident, such as a symlink that points a path rule at another file, a banned string assembled at run time, an exotic Cargo or YAML feature, or input made so that two parsers disagree. Name the route, and say whether closing it is cheap or a follow-up issue.
-  - **Judge the route, not where it ends.** If an ordinary change could reach the same unchecked place without such an act (a common spelling the rule does not match, a file that an ordinary change writes where the rule does not look, a usual Cargo or YAML form its parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
+  - **Judge the route, not where it ends.** If an ordinary change could reach the same unchecked place without such an act (a common spelling the rule does not match, a file that an ordinary change writes where the rule does not look, a usual Cargo or YAML form the parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
   - **Deliberate evasion still blocks** when the PR weakens, narrows, silences or removes a check and so opens the route (a weakened check, above), when the PR itself takes such a route, or when the route lets external input reach or steer an agent, a review or CI: issues and comments by authors that ADR-0021 does not trust, or a fork's PR (ADR-20261129-0635, ADR-0023).
 - Everything else is a suggestion.
 - If there is nothing to report, write `FINDINGS` and `END` with no lines between them.

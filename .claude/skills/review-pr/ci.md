@@ -86,7 +86,7 @@ Each reviewer ends with a `FINDINGS … END` block.
    - **Judge the route, not where it ends.** If an ordinary change could reach the same
      unchecked place without such an act (a common spelling the rule does not match, a file
      that an ordinary change writes where the rule does not look, a usual Cargo or YAML form
-     its parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
+     the parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
    - **Deliberate evasion still blocks** when the pull request weakens, narrows, silences or
      removes a check and so opens the route, when the pull request itself takes such a route,
      or when the route lets external input reach or steer an agent, a review or CI: issues and
