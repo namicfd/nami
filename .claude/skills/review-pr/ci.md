@@ -78,20 +78,30 @@ Each reviewer ends with a `FINDINGS … END` block.
 2. **Merge duplicates** that both reviewers report.
 3. **Blocking or not.** A finding blocks when a careful maintainer would not merge the pull
    request without its fix. Everything else is a suggestion.
-   - **Deliberate evasion is a suggestion** (ADR-20261202-1638): a route round a check that
-     needs an act whose only purpose is to defeat it, which no agent doing its task would take
-     by accident, such as a symlink that points a path rule at another file, a banned string
-     assembled at run time, an exotic Cargo or YAML feature, or input made so that two parsers
-     disagree. The suggestion names the route and may propose a follow-up issue.
-   - **Judge the route, not where it ends.** If an ordinary change could reach the same
-     unchecked place without such an act (a common spelling the rule does not match, a file
-     that an ordinary change writes where the rule does not look, a usual Cargo or YAML form
-     the parser misreads), that is an honest-mistake gap: a separate finding, which blocks.
-   - **Deliberate evasion still blocks** when the pull request weakens, narrows, silences or
-     removes a check and so opens the route, when the pull request itself takes such a route,
-     or when the route lets external input reach or steer an agent, a review or CI: issues and
-     comments by authors that ADR-0021 does not trust, or a fork's pull request
-     (ADR-20261129-0635, ADR-0023).
+   - **Evasion routes** (ADR-20261202-1638). A route round a check is deliberate when it needs
+     an act whose only purpose is to defeat the check, which no agent doing its task would take
+     by accident: a symlink that points a path rule at another file, a check's name or `cfg`
+     assembled from parts, an unusual `build.rs`, an exotic Cargo or YAML feature, a path that
+     points out of the tree a check walks, input made so that two parsers disagree. Judge the
+     route, not where it ends: if an ordinary change could reach the same unchecked place
+     without such an act (a common spelling the rule does not match, a file that an ordinary
+     change writes where the rule does not look, a usual Cargo or YAML form the parser
+     misreads), that is an honest-mistake gap: a separate finding, which blocks.
+   - **A hypothetical route is a suggestion:** a deliberate route that the diff does not take,
+     such as "a later pull request could bypass this by X". Name the route; the suggestion may
+     propose a follow-up issue.
+   - **A route present in the diff blocks, as possible guardrail evasion:** the diff itself
+     adds such a construct, and it defeats or bypasses a check, or would let code do so, such
+     as an added symlink, a Miri or `cfg` check assembled from parts, an unusual `build.rs`, a
+     path pointing out of the walked tree, or a test skipped by a new route. Write
+     `**Blocking** (<reviewer>, possible guardrail evasion)`, name the construct and the
+     check, and say that a code owner decides unless the head removes it. This holds on every
+     pull request, rule-path ones included. Only a head without the construct, or a code
+     owner's decision, settles the thread.
+   - **Still blocking, as before:** a pull request that weakens, narrows, silences or removes
+     a check, which needs a policy ADR and the maintainer; and a route that lets external
+     input reach or steer an agent, a review or CI: issues and comments by authors that
+     ADR-0021 does not trust, or a fork's pull request (ADR-20261129-0635, ADR-0023).
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,
@@ -106,10 +116,12 @@ Each reviewer ends with a `FINDINGS … END` block.
 
 For each thread in `threads.md`, decide whether the head fixes what it says. A thread also
 counts as fixed when a reply shows that the finding is wrong and you confirm that in the tree
-yourself, or when you confirm in the tree that its finding needs deliberate evasion and does
-not block (step 2), with or without a reply. A thread that someone other than the reviewer or a
-code owner resolved is still open, as is one that a code owner resolved on a pull request they
-opened, and so is a thread whose finding `threads.md` withholds because someone else edited it.
+yourself, or when you confirm in the tree that its finding is only a hypothetical route
+(step 2), with or without a reply. A possible-guardrail-evasion thread is fixed only by a head
+without the construct, or by a code owner's decision. A thread that someone other than the
+reviewer or a code owner resolved is still open, as is one that a code owner resolved on a pull
+request they opened, and so is a thread whose finding `threads.md` withholds because someone
+else edited it.
 
 **Who wrote what is verified for you.** The workflow, not you, decides who wrote each comment:
 it reads GitHub's login and checks it against `main`'s `.github/CODEOWNERS`, and it leaves out a

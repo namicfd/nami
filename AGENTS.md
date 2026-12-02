@@ -80,14 +80,15 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   filed as an issue or task and comes soon. Name that issue or task in the PR, and do not build a
   workaround to close the gap meanwhile. This is about the order in which safeguards are built
   or switched on. It never lets you silence a check that fires.
-- **Guardrails catch honest mistakes, not a malicious agent** (ADR-20261202-1638). A route round a
-  check that needs an act whose only purpose is to defeat it, such as a symlink that points a path
-  rule at another file or a banned string assembled at run time, does not block a PR: close it if
-  that is cheap, else write it down as a known limit in the check's module doc (or in its ADR if
-  your PR adds that ADR), or file an issue. Still blocking: an honest-mistake gap; a PR that
-  weakens, narrows, silences or removes a check and so opens such a route; taking such a route
-  yourself, which is working around a check; and any route that lets text from outsiders (issues,
-  comments, fork PRs) reach or steer an agent, a review or CI.
+- **Evasion routes: hypothetical ones are notes, ones in your diff go to the maintainer**
+  (ADR-20261202-1638). A deliberate route round a check needs an act whose only purpose is to
+  defeat it, such as a symlink that points a path rule at another file or a check assembled from
+  parts. A hypothetical one, which your diff does not take, does not block: close it if that is
+  cheap, else write it down as a known limit in the check's module doc (or in its ADR if your PR
+  adds that ADR), or file an issue. One that your diff takes blocks as possible guardrail
+  evasion, on every PR: remove it, or ask the code owner to decide. Also still blocking: an
+  honest-mistake gap, a PR that weakens, narrows, silences or removes a check, and any route that
+  lets text from outsiders (issues, comments, fork PRs) reach or steer an agent, a review or CI.
 - **Keep the maintainer's work small.** Their approval is for the PRs these rules send to a
   human: the protected paths, where a safeguard could loosen, and `changes-results`. A few extra
   easy approvals for a short while are fine if they make a change simpler, as long as they do
