@@ -1,5 +1,6 @@
 //! What `cargo xtask review` needs from GitHub: a pull request's facts, its changed files with
-//! their patches, the reviewer app's open threads and the issues its description lists; and,
+//! their patches, the reviewer app's open threads, its earlier reviews and the issues its
+//! description lists; and,
 //! as the reviewer app, resolving a thread and posting a review.
 //!
 //! [`Forge`] reads and [`Poster`] writes; [`Gh`] implements both with `gh api`, as whoever its
@@ -8,6 +9,7 @@
 //! Parsing is kept apart from the process calls, so that it is tested on JSON in the shape
 //! that GitHub returns.
 
+use super::scope::{EarlierReview, review_from_json};
 use crate::issue::github::{Comment, Gh, GitHub, Issue, LabelEvent, optional_string, string_at};
 use crate::json::{self, Value};
 
@@ -165,6 +167,14 @@ pub trait Forge {
     ///
     /// When GitHub cannot be asked, or answers in another shape.
     fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String>;
+
+    /// Every review on pull request `number`, oldest first, as REST lists them: what
+    /// [`super::scope`] finds the reviewer app's verdicts in.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or answers in another shape.
+    fn reviews(&self, number: u32) -> Result<Vec<EarlierReview>, String>;
 }
 
 /// What the review commands do as the reviewer app.
@@ -292,6 +302,11 @@ impl Forge for Gh {
         let mut found = conversation_from_json(&ask(conversation_query())?)?;
         found.extend(settled_replies_from_json(&ask(threads_query())?, reviewer)?);
         Ok(found)
+    }
+
+    fn reviews(&self, number: u32) -> Result<Vec<EarlierReview>, String> {
+        let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews?per_page=100");
+        self.list(&path)?.iter().map(review_from_json).collect()
     }
 }
 
