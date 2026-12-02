@@ -11,6 +11,15 @@ use xtask::task::execute;
 use xtask::task::passes::{self, PullHead, Pulls, Services};
 use xtask::task::plan::Task;
 
+/// A kind of request that fails alone.
+#[derive(PartialEq, Eq)]
+enum Partly {
+    /// The lookup of a pull request's head.
+    Heads,
+    /// The listing of the open issues and pull requests.
+    Listing,
+}
+
 /// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
 /// It records whose comments were asked for, the comments posted and the labels removed. The
 /// repository has the kind labels and `needs-decision`, unless `needs-decision` is gone.
@@ -22,8 +31,8 @@ struct Fake {
     queued: Vec<u32>,
     /// The pull requests whose head branch is in a fork.
     forks: Vec<u32>,
-    /// True if only the lookup of a pull request's head fails.
-    heads_down: bool,
+    /// The one kind of request that fails, if any, while the others work.
+    partly_down: Option<Partly>,
     is_down: bool,
     is_label_gone: bool,
     asked: RefCell<Vec<u32>>,
@@ -39,7 +48,11 @@ impl GitHub for Fake {
 
     fn open_issues(&self) -> Result<Vec<Issue>, String> {
         let open = self.issues.iter().filter(|issue| issue.is_open).cloned().collect();
-        if self.is_down { Err("GitHub is down".to_owned()) } else { Ok(open) }
+        if self.is_down || self.partly_down == Some(Partly::Listing) {
+            Err("GitHub is down".to_owned())
+        } else {
+            Ok(open)
+        }
     }
 
     fn comments(&self, number: u32) -> Result<Vec<Comment>, String> {
@@ -84,7 +97,7 @@ impl GitHub for Fake {
     }
 
     fn head_is_here(&self, number: u32) -> Result<bool, String> {
-        if self.is_down || self.heads_down {
+        if self.is_down || self.partly_down == Some(Partly::Heads) {
             Err(format!("cannot read #{number}'s head"))
         } else {
             Ok(!self.forks.contains(&number))
@@ -415,6 +428,70 @@ fn issues_are_claimed_like_tasks() {
     std::fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: an issue that an open PR by the bot or a code owner says it fixes is held, though no
+// claim holds it, as on a `req/<slug>` branch (ADR-20261202-0629, point 5): `ready` leaves it
+// out and `claim` says why, whatever closing word the PR uses. A stranger's PR, a closed PR,
+// an issue, a closing word in a comment or another issue's number holds nothing; when the
+// open PRs cannot be listed, both fail.
+#[test]
+fn an_issue_that_an_open_pull_request_fixes_is_held() {
+    let (root, clone) = setup("fixing-pulls");
+    push_code_owners(&clone);
+    let pull = |number: u32, author: &str, body: &str| Issue {
+        is_pull_request: true,
+        body: body.to_owned(),
+        ..issue(number, author, &[])
+    };
+    let mut github = Fake {
+        issues: vec![issue(3, "nami-agent[bot]", &["bug"]), pull(40, "outsider", "Fixes #3\n")],
+        ..Fake::default()
+    };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let listed = "a\tTask a\nissue-3\tIssue 3\n".to_owned();
+    let held = "a\tTask a\n".to_owned();
+    assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a stranger's PR holds nothing");
+    let claimed = task(&github, &["claim", "issue-3"]).expect("a stranger's PR holds nothing");
+    assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
+    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+
+    let reason = "cannot claim `issue-3`: #40's description closes issue #3: the fix is in \
+                  flight and #40's merge closes the issue, so take other work";
+    for author in ["nami-agent[bot]", "Owner"] {
+        github.issues[1].author = author.to_owned();
+        assert_eq!(task(&github, &["ready"]), Ok(held.clone()), "{author}'s PR holds it");
+        let refused = task(&github, &["claim", "issue-3"]).expect_err("held");
+        assert_eq!(refused, reason, "{author}");
+    }
+    for (body, why) in [
+        ("<!-- Fixes #3 -->\n", "a comment closes nothing"),
+        ("Fixes #30\n", "another issue"),
+        ("Refs #3\n", "no closing word"),
+    ] {
+        github.issues[1].body = body.to_owned();
+        assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "{why}");
+    }
+    github.issues[1].body = "Part of the request.\n\nCloses #3\n".to_owned();
+    assert_eq!(task(&github, &["ready"]), Ok(held), "any closing word");
+    let by_closes = task(&github, &["claim", "issue-3"]).expect_err("held by `Closes`");
+    assert_eq!(by_closes, reason, "the reason quotes none of the description's words");
+    github.issues[1].is_pull_request = false;
+    assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "an issue fixes nothing");
+    github.issues[1].is_pull_request = true;
+    github.issues[1].is_open = false;
+    assert_eq!(task(&github, &["ready"]), Ok(listed), "a closed PR is not listed as open");
+
+    github.issues[1].is_open = true;
+    github.partly_down = Some(Partly::Listing);
+    let unknown = task(&github, &["ready"]).expect_err("the open PRs are unknown");
+    let incomplete = "cannot list the issues, so this list is incomplete: GitHub is down";
+    assert!(unknown.starts_with(incomplete) && unknown.ends_with("\na\tTask a\n"), "{unknown}");
+    let refused = task(&github, &["claim", "issue-3"]).expect_err("the open PRs are unknown");
+    let unlisted = "cannot claim `issue-3`: cannot list the open pull requests, so whether one \
+                    fixes it is unknown: GitHub is down";
+    assert_eq!(refused, unlisted, "never claimed while a fix may be in flight");
+    std::fs::remove_dir_all(&root).expect("cleanup");
+}
+
 /// The bot's issue about failed run `run` of PR #45.
 fn queue_failure(number: u32, run: u64) -> Issue {
     Issue {
@@ -476,6 +553,10 @@ fn queue_failures_wait_for_their_fix() {
     assert!(no_pull.contains("#45, which issue #3 names, is not a pull request"), "{no_pull}");
     github.issues[1].is_pull_request = true;
     github.issues[0].author = "owner".to_owned();
+    let ordinary = task(&github, &["claim", "issue-3"]).expect_err("#45 still fixes it");
+    assert!(ordinary.ends_with("#45's merge closes the issue, so take other work"), "{ordinary}");
+    assert!(!ordinary.contains("ADR-0021, point 6"), "no queue failure's reason: {ordinary}");
+    github.issues[1].body = "Summary.\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(listed), "only the bot files queue failures");
     let plain = task(&github, &["claim", "issue-3"]).expect("an ordinary issue");
     assert!(plain.contains("work on the branch `task/issue-3`"), "{plain}");
@@ -648,7 +729,7 @@ fn an_unknown_head_holds_the_issue() {
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let claimed = task(&github, &["claim", "issue-3"]).expect("work while the head is known");
     assert!(claimed.contains("fix it on #45's own branch"), "{claimed}");
-    github.heads_down = true;
+    github.partly_down = Some(Partly::Heads);
     let status = task(&github, &["status"]).expect("status works");
     assert!(status.contains("its fix's state is unknown: cannot read #45's head"), "{status}");
     assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));

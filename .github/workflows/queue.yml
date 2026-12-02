@@ -64,6 +64,14 @@ jobs:
   # and `cargo xtask task` lets one session at a time work them. No concurrency group: a group
   # could cancel a pending job and lose a failure.
   #
+  # A transient failure is not filed the first time (ADR-20261202-0658, which carries out
+  # ADR-0009's "infrastructure failures ... are retried, automatically and once"): when every
+  # failed job's log has the line that guardrails.yml prints when the egress limit refused
+  # every download, and git merges the group's base with the PR's head into exactly the tested
+  # tree, the CI app puts the PR back in the queue at that head, once per head, and then
+  # comments on it. That needs `contents: write` on its token, and main's full history here,
+  # for the merge.
+  #
   # The job follows ADR-0023's rules for a job that holds a bot key:
   # - `workflow_run` runs main's version of this file and of xtask, never a PR's, and the
   #   checkout has no `ref:`, so the CI app's key never meets a PR's code (rule 4);
@@ -74,8 +82,9 @@ jobs:
   # - two tokens, each narrow (rule 2). Every read (the run, its jobs and logs, the PR, its
   #   merge-queue entry, the repository's contents and the open issues) uses the workflow's
   #   own token, GH_TOKEN, with the read permissions below: nami-ci has no Actions permission.
-  #   The CI app's token, NAMI_FILING_TOKEN, is narrowed to `issues: write` and only creates
-  #   the issue;
+  #   The CI app's token, NAMI_FILING_TOKEN, is narrowed to `issues: write`, to create the
+  #   issue or the re-queue's comment, and `contents: write`, which GitHub asks for to put a PR
+  #   in the merge queue; it does only those three things;
   # - no cache is restored (rule 5). Main's caches are written by jobs without a key, which run
   #   the build scripts and tests of code that no human may have read, so the job does not use
   #   ./.github/actions/setup. It builds xtask from a clean checkout, with the toolchain that
@@ -98,13 +107,15 @@ jobs:
       issues: read
       pull-requests: read
     steps:
+      # Main's full history: the re-queue's tree check merges the PR's head with an older base
+      # of main. `queue failed` fetches the PR's head and the tested commit as objects; nothing
+      # of theirs runs (rule 4).
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - name: Fetch main
-        run: git fetch --quiet --no-tags --depth=1 origin main:refs/remotes/origin/main
       - name: Build xtask
         run: cargo build --quiet --locked --package xtask
       # The secret is in this step's environment only. Later steps' processes never have it in
@@ -126,7 +137,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAMI_AGENT_APP: ci
           NAMI_CI_CLIENT_ID: ${{ vars.NAMI_CI_CLIENT_ID }}
-          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write","contents":"write"}'
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           key="${RUNNER_TEMP}/nami-ci.pem"
