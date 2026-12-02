@@ -279,9 +279,9 @@ const CARGO_LOCKED: &str = "cargo-locked";
 /// `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run without
 /// `--cargo-arg=--locked` (ADR-0001).
 ///
-/// Tidy has no shell or YAML parser (ADR-0001), so this reads words. A command is the words
-/// after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`, `--`,
-/// or a word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins.
+/// Tidy adds no crate for a shell or YAML parser (ADR-0001), so this reads words. A command is the
+/// words after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`,
+/// `--`, or a word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins.
 /// Comments and the values of YAML keys other than `run` are not code.
 pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
@@ -377,11 +377,12 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
     assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
     let mut arguments = Vec::new();
     for &(_, word) in rest {
-        if matches!(word, "|" | "||" | "&&" | "--") {
+        let argument = word.trim_end_matches([')', ';']);
+        if matches!(argument, "|" | "||" | "&&" | "--") {
             break;
         }
-        arguments.push(word.trim_end_matches([')', ';']));
-        if word.ends_with([')', ';']) {
+        arguments.push(argument);
+        if argument.len() < word.len() {
             break;
         }
     }
@@ -578,6 +579,7 @@ mod tests {
         assert_eq!(unlocked_lines("cargo build; x --locked\n"), [1]);
         assert_eq!(unlocked_lines("cargo run -- --locked\n"), [1], "the program's flag");
         assert_eq!(unlocked_lines("cargo run --locked -- -q\n"), none);
+        assert_eq!(unlocked_lines("x=$(cargo run --)\ny=$(cargo run --;\n"), [1, 2]);
         assert_eq!(unlocked_lines("a:\n  cargo test \\\n    --locked\n"), none);
         assert_eq!(unlocked_lines("echo a \\\n  && cargo test \\\n  -q\n"), [2]);
         assert_eq!(unlocked_lines("cargo test \\"), [1]);
