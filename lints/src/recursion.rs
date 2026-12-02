@@ -91,8 +91,8 @@
 //! dropped anywhere else still recurses. Store the values in one boxed slice and link them by
 //! `u32` index instead, as nami stores everything. A type that holds itself only through a
 //! `Weak`, a reference, a `ManuallyDrop` or a `PhantomData` holds no value of itself, and is not
-//! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or one that does not
-//! normalize, is reported too, whatever its doc says: the check fails closed.
+//! reported. A type whose fields hold more than `DROPPED_TYPES_MAX` types, or hold a type that
+//! does not normalize, is reported too, whatever its doc says: the check fails closed.
 //!
 //! One exception is written down on the type (ADR-20261202-0649): a type that holds itself is
 //! not reported if a line of its doc starts with `Nesting depth capped by` and then names, in
@@ -352,10 +352,12 @@ pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
                  ever larger versions of itself, and dropping one recurses (ADR-0006)"
             ),
             (Err(DropUnknown::Unnormalized), _) => format!(
-                "`{name}` cannot be shown not to hold itself: a type that its fields hold does \
-                 not normalize. If this is not a type that grows with its generic arguments, it \
-                 is a gap in the lint: file it with `cargo xtask issue file --kind bug \
-                 <file.md>` (ADR-0006)"
+                "`{name}` cannot be shown not to hold itself: a projection in a type that its \
+                 fields hold does not normalize, so the lint could not finish walking what they \
+                 hold, and it reports `{name}`. Most likely normalizing the projection grows \
+                 with generic arguments or nests deeper than the compiler's recursion limit. If \
+                 it does neither, file it with `cargo xtask issue file --kind bug <file.md>` \
+                 (ADR-0006)"
             ),
         };
         span_lint(cx, lint, tcx.def_span(item), message);

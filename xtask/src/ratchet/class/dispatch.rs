@@ -9,8 +9,7 @@
 //!   `Vec<Violation>`, and `place` is a report list of the function the call is in, such as
 //!   `self.violations` ([`super::sinks`]): a new rule's reports are added to the existing ones, and
 //!   nothing else is. On any other place, such as an allow-list, it is an edit;
-//! - `place.register_lints(&[NEW, ..]);` with new lints only, and the base's
-//!   `place.register_lints(&[..]);` with new lints appended;
+//! - `place.register_lints(&[NEW, ..]);` with new lints only;
 //! - `place.register_late_lint_pass(Box::new(|_| Box::new(NewPass)));`, and the same with
 //!   `register_early_lint_pass`, for a new lint pass.
 //!
@@ -29,7 +28,6 @@
 
 use std::collections::BTreeSet;
 
-use syn::spanned::Spanned;
 use syn::{Expr, Stmt};
 
 use super::NewNames;
@@ -46,15 +44,6 @@ const EXTEND: &str = "extend";
 
 /// Upper bound on the fields of one place expression.
 const FIELDS_MAX: u32 = 64;
-
-/// The texts of a file's two sides, which the spans point into.
-#[derive(Clone, Copy, Debug)]
-pub struct Sides<'a> {
-    /// The file's text on the base side, into which the base syntax's spans point.
-    pub base: &'a str,
-    /// The file's text on the head side, into which the head syntax's spans point.
-    pub head: &'a str,
-}
 
 /// What a dispatch call may name of the function it is in.
 #[derive(Debug, Default)]
@@ -110,39 +99,6 @@ pub fn names(
         return new_pass(argument, caller, new).map(|name| vec![name]);
     }
     None
-}
-
-/// The new lints that `after` appends to the base's registration `before`.
-///
-/// Both are `place.register_lints(&[..]);` on the same place, the base's lints come first in
-/// the same order, and every lint after them is new.
-#[must_use]
-pub fn appended_lints(
-    before: &Stmt,
-    after: &Stmt,
-    sides: Sides<'_>,
-    new: &NewNames,
-) -> Option<Vec<String>> {
-    let registration = |statement: &Stmt, text: &str| -> Option<(String, Vec<String>)> {
-        let Stmt::Expr(Expr::MethodCall(call), Some(_)) = statement else {
-            return None;
-        };
-        let [argument] = call.args.iter().collect::<Vec<_>>()[..] else {
-            return None;
-        };
-        if call.method != LINT_REGISTRATION || !call.attrs.is_empty() || call.turbofish.is_some() {
-            return None;
-        }
-        let receiver_text = text.get(call.receiver.span().byte_range())?;
-        let receiver: proc_macro2::TokenStream = receiver_text.parse().ok()?;
-        Some((receiver.to_string(), lint_names(argument)?))
-    };
-    let (base_place, base_names) = registration(before, sides.base)?;
-    let (head_place, head_names) = registration(after, sides.head)?;
-    let appended = head_names.get(base_names.len()..)?;
-    let prefix = head_names.get(..base_names.len())? == base_names.as_slice();
-    let all_new = !appended.is_empty() && appended.iter().all(|name| new.lints.contains(name));
-    (base_place == head_place && prefix && all_new).then(|| appended.to_vec())
 }
 
 /// The file of the module that the path `segments` names, seen from the file `caller`.

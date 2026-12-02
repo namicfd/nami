@@ -49,8 +49,11 @@ const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
 ///
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, so a
 /// reference that rustfmt wrapped over two lines is still found. Its prose is its text without
-/// code: the lines of a fenced code block, and each code span, read as Markdown reads them
-/// within each paragraph of the block (`without_code_spans`). So `#1` in backticks, such as a
+/// code: in a doc comment, the lines of a fenced code block that a matching fence closes
+/// (`fenced_lines`), and each code span, read as Markdown reads them within each paragraph of
+/// the block (`without_code_spans`). Unlike Markdown, a fence that nothing closes is plain text,
+/// and a `//` comment, which is not rendered, has no fences: either would hide the lines below
+/// it. So `#1` in backticks, such as a
 /// positional argument, is code and not history. A first line that names a fixture's virtual path
 /// is no comment of the file, and is skipped.
 fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
@@ -167,8 +170,9 @@ fn line_comment(body: &str, line: u32) -> LineComment<'_> {
     LineComment { line, marker, content, trailing: false }
 }
 
-/// The lexer's state after the code byte at `index` of `text`, and the index it resumes at: a
-/// literal or a block comment may start there, and a character literal is skipped whole.
+/// The lexer's state after the code byte at `index` of `text`, and the index it resumes at (one
+/// at or before `index` reads on from the next byte): a literal or a block comment may start
+/// there, and a character literal is skipped whole.
 fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     assert!(text.is_char_boundary(index) && index < text.len(), "a step starts at a character");
     let rest = &text[index..];
@@ -178,7 +182,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
         return (Lexer::Block(1), index + 2);
     }
     if rest.starts_with('"') {
-        return (Lexer::Quoted(false), index + 1);
+        return (Lexer::Quoted(false), index);
     }
     let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
         !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
@@ -206,7 +210,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
             return (Lexer::Code, index + 1 + close + 1);
         }
     }
-    (Lexer::Code, index + 1)
+    (Lexer::Code, index)
 }
 
 /// The lexer's state after the byte at `index` inside a block comment at `depth`, whose text
@@ -221,7 +225,7 @@ fn block_step(rest: &str, index: usize, depth: u32) -> (Lexer, usize) {
         let deeper = depth.checked_add(1).expect("a source file is shorter than 2^32 bytes");
         (Lexer::Block(deeper), index + 2)
     } else {
-        (Lexer::Block(depth), index + 1)
+        (Lexer::Block(depth), index)
     }
 }
 
@@ -247,30 +251,17 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let mut prose = String::new();
     let mut paragraph = String::new();
     let mut starts = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
-    for comment in block {
+    let fenced = fenced_lines(block);
+    for (comment, &is_code) in block.iter().zip(&fenced) {
         let content = comment.content.trim();
-        let run = fence_run(content);
-        match fence {
-            Some((open, length)) => {
-                // A line inside the fence is code, not prose, up to a closing fence: the same
-                // character, at least as long, with nothing after it.
-                let closes = run.is_some_and(|(close, count)| {
-                    close == open && count >= length && content[count..].trim().is_empty()
-                });
-                fence = if closes { None } else { fence };
-            }
-            None if run.is_some() || content.is_empty() => {
-                // A fence or a blank line ends the paragraph: a code span never crosses it.
-                prose.push_str(&without_code_spans(&paragraph));
-                paragraph.clear();
-                fence = run;
-            }
-            None => {
-                starts.push((prose.len() + paragraph.len(), comment.line));
-                paragraph.push_str(content);
-                paragraph.push(' ');
-            }
+        if is_code || content.is_empty() {
+            // A fenced block or a blank line ends the paragraph: a code span never crosses it.
+            prose.push_str(&without_code_spans(&paragraph));
+            paragraph.clear();
+        } else {
+            starts.push((prose.len() + paragraph.len(), comment.line));
+            paragraph.push_str(content);
+            paragraph.push(' ');
         }
     }
     prose.push_str(&without_code_spans(&paragraph));
@@ -279,6 +270,42 @@ fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
     let inside = starts.iter().all(|&(_, line)| (first..=last).contains(&line));
     assert!(inside, "each line of prose is a line of the block");
     (prose, starts)
+}
+
+/// For each line of a doc comment `block`, whether it belongs to a fenced code block, its two
+/// fence lines included. A fence closes at a line of the same character, at least as long, with
+/// nothing after it. A fence that nothing closes is plain text, as an unpaired backtick is, so it
+/// hides no line after it. A `//` comment is no Markdown, so none of its lines is fenced.
+fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
+    let mut fenced = vec![false; block.len()];
+    if block.first().is_none_or(|comment| comment.marker == "//") {
+        return fenced;
+    }
+    let mut resume = 0;
+    for (index, comment) in block.iter().enumerate() {
+        let Some((open, length)) = fence_run(comment.content.trim()).filter(|_| index >= resume)
+        else {
+            continue;
+        };
+        let mut later = block.iter().enumerate().skip(index + 1);
+        let closer = later.find(|(_, below)| {
+            let content = below.content.trim();
+            fence_run(content).is_some_and(|(close, count)| {
+                close == open && count >= length && content[count..].trim().is_empty()
+            })
+        });
+        if let Some((close, _)) = closer {
+            fenced.get_mut(index..=close).expect("the fence lies in the block").fill(true);
+            resume = close + 1;
+        }
+    }
+    let previous = [false].iter().chain(&fenced);
+    let mut lines = block.iter().zip(&fenced).zip(previous);
+    let opened = lines.all(|((comment, &is), &before)| {
+        !is || before || fence_run(comment.content.trim()).is_some()
+    });
+    assert!(opened, "every fenced run starts at a fence line");
+    fenced
 }
 
 /// The fence that `content` opens or closes, as its character and length: a run of at least
@@ -596,6 +623,139 @@ fn without_comment(value: &str) -> &str {
     code.trim()
 }
 
+/// The id of the rule that every cargo command in CI and `just` passes `--locked`.
+const CARGO_LOCKED: &str = "cargo-locked";
+
+/// Reports every cargo command in the workflow, composite action or justfile `text` that may
+/// rewrite `Cargo.lock` instead of failing: one without `--locked`, or a `cargo mutants` run
+/// without `--cargo-arg=--locked` (ADR-0001).
+///
+/// Tidy adds no crate for a shell or YAML parser (ADR-0001), so this reads words. A command is the
+/// words after a word `cargo`, alone or after `(` or `@`, outside quotes, up to `|`, `||`, `&&`,
+/// `--`, or a word that ends in `)` or `;`, on one line or on lines that a trailing `\` joins.
+/// Comments and the values of YAML keys other than `run` are not code.
+pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut violations = Vec::new();
+    let mut words: Vec<(usize, &str)> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let code = shell_code(line);
+        let joined = code.strip_suffix('\\');
+        words.extend(joined.unwrap_or(code).split_whitespace().map(|word| (index, word)));
+        if joined.is_none() || index + 1 == lines.len() {
+            for (at, message) in unlocked_commands(&words) {
+                violations.push(Violation::new(path, to_line_number(at), CARGO_LOCKED, message));
+            }
+            words.clear();
+        }
+    }
+    assert!(words.is_empty(), "the last line ends the last command");
+    let line_count = to_line_number(lines.len().saturating_sub(1));
+    assert!(
+        violations.iter().all(|violation| violation.line <= line_count),
+        "every violation is on a line of the file"
+    );
+    violations
+}
+
+/// The shell code on one line of a workflow, composite action or justfile: nothing for a comment
+/// or a YAML key other than `run`, the value of a `run:` key, and otherwise the line without its
+/// comment.
+fn shell_code(line: &str) -> &str {
+    let code = without_comment(line);
+    if code.starts_with('#') {
+        return "";
+    }
+    let entry = code.strip_prefix("- ").unwrap_or(code);
+    match entry.split_once(':') {
+        Some(("run", value)) => value,
+        Some((key, _)) if is_yaml_key(key) => "",
+        _ => code,
+    }
+}
+
+/// True if `key` is a plain YAML key, such as `name` or `timeout-minutes`.
+fn is_yaml_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+}
+
+/// The zero-based line and the message of each cargo command in `words` that may rewrite
+/// `Cargo.lock`. Each word comes with the line it is on.
+fn unlocked_commands(words: &[(usize, &str)]) -> Vec<(usize, &'static str)> {
+    let mut quote = None;
+    let mut unlocked = Vec::new();
+    for (position, &(index, word)) in words.iter().enumerate() {
+        let is_cargo = word.strip_suffix("cargo").is_some_and(|before| {
+            (before.is_empty() || before.ends_with(['(', '@']))
+                && quote_after(quote, before).is_none()
+        });
+        quote = quote_after(quote, word);
+        let rest = words.get(position + 1..).unwrap_or_default();
+        if is_cargo && let Some(message) = unlocked_message(rest) {
+            unlocked.push((index, message));
+        }
+    }
+    assert!(
+        unlocked.iter().all(|&(at, _)| words.iter().any(|&(index, _)| index == at)),
+        "every command is reported on a line that holds its words"
+    );
+    unlocked
+}
+
+/// The quote that is open after `text`, given the one open before it: `'` or `"`, or `None`.
+/// A backslash does not escape a quote here.
+fn quote_after(before: Option<char>, text: &str) -> Option<char> {
+    assert!(before.is_none_or(|open| open == '\'' || open == '"'), "only a quote can be open");
+    let mut quote = before;
+    for character in text.chars() {
+        quote = match quote {
+            None if character == '\'' || character == '"' => Some(character),
+            Some(open) if character == open => None,
+            unchanged => unchanged,
+        };
+    }
+    assert!(quote.is_none_or(|open| open == '\'' || open == '"'), "only quotes are open");
+    quote
+}
+
+/// Why the cargo command whose arguments start `rest` may rewrite `Cargo.lock`, or `None` if
+/// it cannot. `cargo xtask` is the alias in `.cargo/config.toml`, which passes `--locked`, and
+/// `cargo mutants --list` builds nothing. The words after `--` go to the program that cargo
+/// runs, not to cargo.
+fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
+    assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
+    let mut arguments = Vec::new();
+    for &(_, word) in rest {
+        let argument = word.trim_end_matches([')', ';']);
+        if matches!(argument, "|" | "||" | "&&" | "--") {
+            break;
+        }
+        arguments.push(argument);
+        if argument.len() < word.len() {
+            break;
+        }
+    }
+    assert!(!arguments.contains(&"--"), "the program's arguments are not cargo's");
+    let subcommand = arguments.iter().find(|argument| !argument.starts_with(['-', '+']));
+    match subcommand {
+        Some(&"xtask") => None,
+        Some(&"mutants") => (!arguments.contains(&"--list")
+            && !arguments.contains(&"--cargo-arg=--locked"))
+        .then_some(
+            "`cargo mutants` without `--cargo-arg=--locked` lets its builds and test runs \
+             rewrite `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it \
+             passes to each of them (ADR-0001)",
+        ),
+        _ => (!arguments.contains(&"--locked")).then_some(
+            "a cargo command without `--locked` may rewrite `Cargo.lock` instead of failing; \
+             add `--locked` (ADR-0001)",
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -678,6 +838,49 @@ mod tests {
         assert_eq!(history_lines("/// ````\n/// ```\n/// f(#1);\n/// ````\nfn a() {}\n"), none);
         assert_eq!(history_lines("/// ```x``` is code.\n/// Fixed in #12.\nfn a() {}\n"), [2]);
         assert_eq!(history_lines("// f64::round rounds 2.5 away from zero; Round 0.5 up.\n"), none);
+    }
+
+    // Goal: the lexer skips exactly each literal and block comment, no byte more or less, so a
+    // comment right after one is found and none is found inside one. Each case tells the lexer
+    // from one that resumes a byte or more early or late; some are token sequences that no
+    // compiler accepts, which the lexer reads all the same. An indented comment line joins the
+    // block above it, and `round` must be followed by white space.
+    #[test]
+    fn comment_history_lexer_resumes_exactly() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("    // In round\n    // 14.\n"), [1]);
+        assert_eq!(history_lines("fn a() {} /* x */ // #1\n"), [1]);
+        assert_eq!(history_lines("const A: &str = r##\"##// #1\"##;\n"), none);
+        assert_eq!(history_lines("const B: char = '\"'; // #1\n"), [1]);
+        assert_eq!(history_lines("'a'\"'// #1\n"), none);
+        assert_eq!(history_lines("/* a */*/ // #1\n"), [1]);
+        assert_eq!(history_lines("/* /*/ */ // #1 */\n"), none);
+        assert_eq!(history_lines("fn a() {} /* x /* y */ z */ // #1\n"), [1]);
+        assert_eq!(history_lines("// round14 and rounds2.\n"), none);
+    }
+
+    // Goal: a fence closes once, and its closer opens no new fence; a code span closes once,
+    // and its closing run opens no new span. So the text between two fenced blocks, or between
+    // two spans, is prose.
+    #[test]
+    fn comment_history_closers_open_nothing() {
+        let fences = "/// ```\n/// a\n/// ```\n/// Fixed in #12.\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(fences), [4]);
+        assert_eq!(history_lines("/// `a` #1 `b`.\nfn a() {}\n"), [1]);
+    }
+
+    // Goal: a fence that nothing closes is plain text and hides no line after it, in a doc
+    // comment or after code; a `//` comment has no fences at all, so a lone ``` hides nothing.
+    #[test]
+    fn comment_history_unclosed_fences_hide_nothing() {
+        assert_eq!(history_lines("// ```\n// Fixed in #12.\n"), [2]);
+        assert_eq!(history_lines("let a = 1; // ```\n// Fixed in #12.\n"), [2]);
+        assert_eq!(history_lines("/// ```\n/// Fixed in #12.\nfn a() {}\n"), [2]);
+        // A blank line splits the two ``` runs into two paragraphs, so no code span pairs them:
+        // only a fence would hide line 4, and a `//` comment has none.
+        assert_eq!(history_lines("// ```\n// a\n//\n// f(#1);\n// ```\n"), [4]);
+        let doc = "/// ```\n/// a\n///\n/// f(#1);\n/// ```\nfn a() {}\n";
+        assert_eq!(history_lines(doc), Vec::<u32>::new());
     }
 
     // Goal: a code span stays inside its paragraph, as in Markdown, so a stray backtick does not
@@ -807,5 +1010,100 @@ mod tests {
     fn only_the_top_level_on_key_counts() {
         let text = "on: push\njobs:\n  a:\n    on: nonsense\n";
         assert_eq!(workflow_lines(text), Vec::<u32>::new());
+    }
+
+    /// The lines on which `cargo-locked` reports in `text`, read as the justfile.
+    fn unlocked_lines(text: &str) -> Vec<u32> {
+        let violations = super::check_cargo_locked(Path::new("justfile"), text);
+        assert!(violations.iter().all(|violation| violation.rule == "cargo-locked"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    // Goal: a cargo command without `--locked` is reported on its line, alone, after
+    // `$(` or a justfile's `@`, and in a `run:` value; with `--locked` it is not.
+    #[test]
+    fn cargo_without_locked_is_reported() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("a:\n    cargo build --workspace\n"), [2]);
+        assert_eq!(unlocked_lines("a:\n    cargo build --workspace --locked\n"), none);
+        assert_eq!(unlocked_lines("@out=$(cargo test 2>&1) || exit 1\n"), [1]);
+        assert_eq!(unlocked_lines("@out=$(cargo test --locked 2>&1) || exit 1\n"), none);
+        assert_eq!(unlocked_lines("x=$(cargo metadata --locked)\n"), none);
+        assert_eq!(unlocked_lines("@cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("      - run: cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("        run: cargo test --locked\n"), none);
+        assert_eq!(unlocked_lines(": cargo test\n"), [1], "an empty key is no YAML key");
+        assert_eq!(unlocked_lines("echo a:b; cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("cargo +nightly xtask tidy\n"), none);
+    }
+
+    // Goal: the rule reads an action's layout as it reads a workflow's: the `run:` block of a
+    // step below `runs:` is code, and a step's `name: cargo build` is not. That
+    // tidy sends an action to this rule at all is tested with the file kinds, in `tidy.rs`.
+    #[test]
+    fn composite_action_steps_are_read() {
+        let action = |run: &str| {
+            let text = format!(
+                "name: setup\nruns:\n  using: composite\n  steps:\n    - name: cargo build\n      \
+                 shell: bash\n      run: |\n        {run}\n"
+            );
+            let violations =
+                super::check_cargo_locked(Path::new(".github/actions/setup/action.yml"), &text);
+            assert!(violations.iter().all(|violation| violation.rule == super::CARGO_LOCKED));
+            violations.iter().map(|violation| violation.line).collect::<Vec<u32>>()
+        };
+        assert_eq!(action("cargo install just@1.59.0"), [8]);
+        assert_eq!(action("cargo install --locked just@1.59.0"), Vec::<u32>::new());
+    }
+
+    // Goal: comments, YAML keys other than `run`, quoted text and words that only contain
+    // `cargo` are no commands.
+    #[test]
+    fn cargo_outside_commands_is_not_reported() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("# cargo test\n    # cargo test\n"), none);
+        assert_eq!(unlocked_lines("      - name: cargo test\n"), none);
+        assert_eq!(unlocked_lines("    timeout-minutes: cargo test\n  a_b: cargo test\n"), none);
+        assert_eq!(unlocked_lines("echo \"run cargo test\"\n"), none);
+        assert_eq!(unlocked_lines("echo 'run cargo test'\n"), none);
+        assert_eq!(unlocked_lines("echo \"it's\" && cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("echo 'a' && cargo test\n"), [1]);
+        assert_eq!(unlocked_lines("~/.cargo/bin/cargo-mutants test\nxcargo test\n"), none);
+        assert_eq!(unlocked_lines("cargo build # --locked\n"), [1], "a comment passes nothing");
+    }
+
+    // Goal: a command ends at `|`, `||`, `&&`, `)` or `;`, and cargo's own words end at `--`,
+    // so a later word does not lock it; a trailing `\` joins the next line, also at the end of
+    // the file.
+    #[test]
+    fn cargo_command_ends_where_the_shell_ends_it() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("cargo build | tee --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build || x --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build && cargo test --locked\n"), [1]);
+        assert_eq!(unlocked_lines("$(cargo build) --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo build; x --locked\n"), [1]);
+        assert_eq!(unlocked_lines("cargo run -- --locked\n"), [1], "the program's flag");
+        assert_eq!(unlocked_lines("cargo run --locked -- -q\n"), none);
+        assert_eq!(unlocked_lines("x=$(cargo run --)\ny=$(cargo run --;\n"), [1, 2]);
+        assert_eq!(unlocked_lines("a:\n  cargo test \\\n    --locked\n"), none);
+        assert_eq!(unlocked_lines("echo a \\\n  && cargo test \\\n  -q\n"), [2]);
+        assert_eq!(unlocked_lines("cargo test \\"), [1]);
+        assert_eq!(unlocked_lines("cargo test \\\n\ncargo b --locked\n"), [1]);
+    }
+
+    // Goal: `cargo xtask` and `cargo mutants --list` are exempt; any other `cargo mutants` run
+    // needs `--cargo-arg=--locked`, and is told so.
+    #[test]
+    fn cargo_xtask_and_mutants_listings_are_exempt() {
+        let none = Vec::<u32>::new();
+        assert_eq!(unlocked_lines("cargo xtask tidy\ncargo -q xtask tidy\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --in-diff pr.diff --list\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --cargo-arg=--locked\n"), none);
+        assert_eq!(unlocked_lines("cargo mutants --locked\n"), [1]);
+        let violations =
+            super::check_cargo_locked(Path::new("justfile"), "cargo mutants\ncargo nextest\n");
+        assert!(violations[0].message.contains("add `--cargo-arg=--locked`"));
+        assert!(violations[1].message.contains("add `--locked`"));
     }
 }

@@ -1,0 +1,10 @@
+error: `Deep` cannot be shown not to hold itself: a projection in a type that its fields hold does not normalize, so the lint could not finish walking what they hold, and it reports `Deep`. Most likely normalizing the projection grows with generic arguments or nests deeper than the compiler's recursion limit. If it does neither, file it with `cargo xtask issue file --kind bug <file.md>` (ADR-0006)
+  --> $DIR/recursion_drop_glue_unnormalized.rs:41:1
+   |
+LL | struct Deep {
+   | ^^^^^^^^^^^
+   |
+   = note: `#[deny(nami_recursion)]` on by default
+
+error: aborting due to 1 previous error
+

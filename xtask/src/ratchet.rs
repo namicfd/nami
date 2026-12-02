@@ -127,10 +127,10 @@ const FROZEN: &str = "xtask/fixtures/ratchet";
 /// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
 /// live file. The tests edit their inputs by exact text, so on the live files an additive change,
 /// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
-/// never vouch for it. Only the guard `the_rule_paths_are_in_the_dialect` reads the live rule
-/// files, and it anchors on no text. The canonical end-to-end tests copy the live tree on purpose,
-/// and are run by hand: they apply the diffs of [`canonical`] to the frozen copies, and stop with
-/// what to update if a live file they edit no longer equals its copy.
+/// never vouch for it. So a copy is not kept equal to its live file. Only the guard
+/// `the_rule_paths_are_in_the_dialect` reads the live rule files, and it anchors on no text. The
+/// canonical end-to-end tests copy the live tree on purpose, and run nightly in `post-merge.yml`:
+/// they apply the diffs of [`canonical`] to the live files, on anchors that both hold.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
@@ -202,6 +202,8 @@ pub enum Step {
     LintLibrary,
     /// The head's `xtask dylint` on each placed case.
     LintCases,
+    /// The head's lint library on the head's own cases, which must reproduce their `.stderr`.
+    LintHeadCases,
     /// The class of the rule-path diff.
     Classify,
     /// The carried mutation evidence of a merge group.
@@ -216,7 +218,7 @@ pub enum Step {
 }
 
 /// Every step, in the order the judge runs them.
-pub const STEPS: [Step; 13] = [
+pub const STEPS: [Step; 14] = [
     Step::Scope,
     Step::RuleSet,
     Step::OwnerApproval,
@@ -225,6 +227,7 @@ pub const STEPS: [Step; 13] = [
     Step::LintCorpus,
     Step::LintLibrary,
     Step::LintCases,
+    Step::LintHeadCases,
     Step::Classify,
     Step::Carry,
     Step::Mutants,
@@ -245,6 +248,7 @@ impl Step {
             Self::LintCorpus => "lint corpus",
             Self::LintLibrary => "lint library",
             Self::LintCases => "lint cases",
+            Self::LintHeadCases => "lint head cases",
             Self::Classify => "classify",
             Self::Carry => "carried evidence",
             Self::Mutants => "mutants",
@@ -807,13 +811,14 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
     Ok((now, after))
 }
 
-/// Runs the head's tools on the base's cases and records what they printed.
+/// Runs the head's tools on the base's cases, and its lint library on its own UI cases, and
+/// records what they printed.
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
 /// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
-/// the lint cases, and the mutation and null-mutant runs of each workspace. The judge's step for a
-/// phase fails on its recorded failure.
+/// the lint cases, the head's own lint cases, and the mutation and null-mutant runs of each
+/// workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -1448,7 +1453,10 @@ pub(crate) fn plain_tools() -> Tools<'static> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Check, Finding, Reason, Step, Tools, Verdict, same_commits, tail};
+    use std::path::Path;
+
+    use super::review::GhReviews;
+    use super::{Check, Finding, Reason, ReviewSource, Step, Tools, Verdict, same_commits, tail};
     use crate::ratchet::observations::Observations;
 
     fn tools(pr_head: Option<&str>, commits: Option<&str>) -> Tools<'static> {
@@ -1579,6 +1587,28 @@ mod tests {
         );
         let additive = Verdict { class: Some(Class::default()), ..Verdict::default() };
         assert_eq!(additive.line(), "ratchet: pass (additive)");
+    }
+
+    // Goal: the hand-written `Debug` shows the pull request, the head and the reviewer, and
+    // marks the source of the reviews, which has no `Debug`, as left out.
+    #[test]
+    fn review_sources_show_what_they_judge() {
+        let reviews = GhReviews::new(Path::new("checkout"));
+        let source = ReviewSource {
+            reviews: &reviews,
+            pull: 7,
+            head: "abc".to_owned(),
+            reviewer: Some("nami-reviewer[bot]".to_owned()),
+        };
+        assert_eq!(
+            format!("{source:?}"),
+            r#"ReviewSource { pull: 7, head: "abc", reviewer: Some("nami-reviewer[bot]"), .. }"#
+        );
+        let without = ReviewSource { reviewer: None, ..source };
+        assert_eq!(
+            format!("{without:?}"),
+            r#"ReviewSource { pull: 7, head: "abc", reviewer: None, .. }"#
+        );
     }
 
     // Goal: the tail keeps the last non-blank lines on one line.

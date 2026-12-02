@@ -13,9 +13,19 @@
 //!   and the head's own `cargo xtask dylint` must report every one of those locations. This catches
 //!   a head whose wrapper or workspace no longer lints a crate. A case is planted where cargo
 //!   compiles it as the UI test does: as an example, or as a benchmark if it is a test harness.
+//! - **head cases:** the head's library, run through this harness on the head's own cases, must
+//!   reproduce the head's `.stderr` files as the base's must reproduce the base's: each located
+//!   error there is a diagnostic of the run, and each diagnostic of a declared lint is located
+//!   there. A declared lint's diagnostics are judged at every level; notes, and the run's
+//!   diagnostics without a lint code, are left to the UI test. Otherwise a new or changed case that
+//!   the UI test and this harness compile differently would merge, and the base check above would
+//!   stop every later PR below `lints/` (ADR-20261202-1304). A mismatch is a finding on the PR; on
+//!   a case the PR left as in the base, its message says that the base may be broken, or that the
+//!   PR's change to the library changed the case's output.
 //!
-//! The head's library and xtask run in one job ([`observe`], under a random package name); the
-//! base's library runs in the judging job, on the base's own checkout ([`judge`]).
+//! The head's library and xtask run in one job ([`observe`]), each run of the library under a
+//! random package name of its own. The base's library runs in the judging job, on the base's
+//! own checkout ([`judge`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -48,9 +58,20 @@ const EXAMPLES: &str = "examples";
 /// linted. Not `tests/`, because the lints treat a whole integration test as test code.
 const BENCHES: &str = "benches";
 
-/// The edition the UI cases are compiled with: the lint library's, which `dylint_testing`
-/// passes on to its UI tests.
+/// The edition the UI cases are compiled with: nami's, which the lint library's UI test passes
+/// as `--edition=2024` in `lints/src/lib.rs`. `dylint_testing` passes no edition of its own for
+/// a directory of cases, which rustc then compiles as edition 2015. The head-cases check finds a
+/// head whose UI test and this harness disagree on a case (ADR-20261202-1304).
 const UI_EDITION: &str = "2024";
+
+/// What the random package name of the head's own cases mixes into the seed: "head" in ASCII.
+/// A stream of its own, so that drawing the name moves none of the placements the judge draws
+/// again ([`plan`]), and the head's library cannot tell this run from the base cases' run by
+/// the package name it compiles (ADR-0022, point 4).
+const HEAD_CASES_STREAM: u64 = 0x6865_6164;
+
+/// The mode of the run of the head's library on the head's own cases.
+const HEAD_CASES: &str = "head-cases";
 
 /// Lines of a failing tool's output that a finding quotes.
 const QUOTED_LINES: usize = 12;
@@ -100,17 +121,25 @@ pub(crate) struct Located {
     pub column: u32,
 }
 
-/// Every UI case of the base, sorted by name.
+/// Every UI case of the tree at `root`, sorted by name; `side` names the tree in errors.
 ///
 /// # Errors
 ///
-/// Returns what is wrong if a case cannot be read, has a name that is not a target name, or
-/// passes a compiler flag that the ratchet cannot reproduce.
-pub(crate) fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
-    let directory = base.join(UI_DIRECTORY);
+/// Returns what is wrong if `lints`, `lints/ui` or a case is a symbolic link, which the judge
+/// never follows (ADR-0022), or if a case cannot be read, has a name that is not a target name,
+/// or passes a compiler flag that the ratchet cannot reproduce.
+pub(crate) fn cases(root: &Path, side: &str) -> Result<Vec<UiCase>, String> {
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let directory = root.join(UI_DIRECTORY);
+    // The judge reads the head's cases too, and never follows a link (ADR-0022).
+    for linked in ["lints", UI_DIRECTORY] {
+        if fs::symlink_metadata(root.join(linked)).is_ok_and(|meta| meta.is_symlink()) {
+            return Err(format!("the {side}'s {linked} is a symbolic link"));
+        }
+    }
     let mut names: Vec<String> = Vec::new();
     let entries = fs::read_dir(&directory)
-        .map_err(|error| format!("cannot read the base's {UI_DIRECTORY}: {error}"))?;
+        .map_err(|error| format!("cannot read the {side}'s {UI_DIRECTORY}: {error}"))?;
     for listed in entries {
         let entry = listed.map_err(|error| format!("cannot read {UI_DIRECTORY}: {error}"))?;
         names.push(entry.file_name().to_string_lossy().into_owned());
@@ -121,12 +150,13 @@ pub(crate) fn cases(base: &Path) -> Result<Vec<UiCase>, String> {
         let is_target_name =
             stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
         if stem.is_empty() || !is_target_name {
-            return Err(format!("the base's {UI_DIRECTORY}/{stem}.rs is not a target name"));
+            return Err(format!("the {side}'s {UI_DIRECTORY}/{stem}.rs is not a target name"));
         }
-        let text = fs::read_to_string(directory.join(format!("{stem}.rs")))
-            .map_err(|error| format!("cannot read {UI_DIRECTORY}/{stem}.rs: {error}"))?;
+        let source = format!("{UI_DIRECTORY}/{stem}.rs");
+        let text = super::source::read_optional(root, &source)?
+            .ok_or_else(|| format!("{source} is gone while it is read"))?;
         let expected = format!("{UI_DIRECTORY}/{stem}.stderr");
-        let stderr = super::source::read_optional(base, &expected)?.unwrap_or_default();
+        let stderr = super::source::read_optional(root, &expected)?.unwrap_or_default();
         let is_test = is_test_case(&text).map_err(|flags| {
             format!(
                 "{UI_DIRECTORY}/{stem}.rs passes `{flags}`; the ratchet knows only `{TEST_FLAG}`"
@@ -285,15 +315,16 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
     Some((path.to_owned(), line.parse().ok()?, column.parse().ok()?))
 }
 
-/// The phases of `observe` for [`Step::LintLibrary`] and [`Step::LintCases`]: runs the head's
-/// lint library on the base's UI cases, and the head's `cargo xtask dylint` on each case
-/// planted in a crate drawn from the head tree, into `observed`. Runs head code;
-/// judges nothing. What fails is recorded as its phase's failure, and the other phase, and the
-/// runs gathered, are kept.
+/// The phases of `observe` for [`Step::LintHeadCases`], [`Step::LintLibrary`] and
+/// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
+/// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
+/// the head tree, into `observed`. Runs head code; judges nothing. What fails is recorded as
+/// its phase's failure, and the other phases, and the runs gathered, are kept.
 pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
     let Compared { base, head, tools } = *compared;
     let Readied { copied, built } = readied;
-    let cases = match cases(base) {
+    observe_head_cases(head, tools, observed);
+    let cases = match cases(base, "base") {
         Ok(cases) => cases,
         Err(reason) => {
             observed.fail(Step::LintLibrary, &reason);
@@ -321,8 +352,10 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
         }),
         Err(reason) => observed.fail(Step::LintLibrary, reason),
     }
-    let ready =
-        drawn.and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))));
+    // The head's `xtask dylint` builds the head's library without `--locked` too.
+    let ready = drawn
+        .and_then(|placed| copied.and_then(|copy| built.map(|xtask| (placed, copy, xtask))))
+        .and_then(|parts| check_lock(tools, head, "head").map(|()| parts));
     let (placements, scratch, head_xtask) = match super::observing(tools, Step::LintCases, ready) {
         Ok(parts) => parts,
         Err(reason) => return observed.fail(Step::LintCases, reason),
@@ -333,6 +366,39 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
             Ok(run) => observed.runs.push(run),
             Err(reason) => observed.fail(Step::LintCases, reason),
         }
+    }
+}
+
+/// The phase of `observe` for [`Step::LintHeadCases`]: runs the head's lint library on the
+/// head's own UI cases, as the judge's [`HEAD_CASES`] run. A head without cases, or whose cases
+/// cannot be read, records nothing: the judge reads the same tree, expects no run then, and
+/// reports cases it cannot read as a finding.
+fn observe_head_cases(head: &Path, tools: &Tools<'_>, observed: &mut Observations) {
+    assert!(head.is_absolute(), "the head tree has an absolute path");
+    let package = tools.work.join("ui-head-cases");
+    let name = Rng::new(observed.seed ^ HEAD_CASES_STREAM).stem();
+    let ran = cases(head, "head").map_or(Ok(None), |cases| {
+        if cases.is_empty() {
+            return Ok(None);
+        }
+        write_package(&package, &name, &cases)
+            .map_err(|error| format!("cannot write {}: {error}", package.display()))?;
+        // The same target directory as the run on the base's cases, so that the library is
+        // built once; the two packages differ in name and path.
+        run_library(tools, head, "head", &package).map(Some)
+    });
+    match super::observing(tools, Step::LintHeadCases, ran) {
+        Ok(None) => {}
+        Ok(Some((output, other))) => observed.runs.push(Run {
+            subject: UI_DIRECTORY.to_owned(),
+            placement: String::new(),
+            mode: HEAD_CASES.to_owned(),
+            exit: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: other,
+            files: BTreeMap::new(),
+        }),
+        Err(reason) => observed.fail(Step::LintHeadCases, reason),
     }
 }
 
@@ -442,12 +508,14 @@ struct Setup {
 /// Why the lint steps skip when the lint corpus could not be read.
 const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus step says why";
 
-/// Judges the recorded lint runs in three steps: [`Step::LintCorpus`] reads the base's cases and
+/// Judges the recorded lint runs in four steps: [`Step::LintCorpus`] reads the base's cases and
 /// runs the base's library here on them, which gives what must be reported; then
-/// [`Step::LintLibrary`] judges the head's library on them, and [`Step::LintCases`] the head's
-/// `xtask dylint` on each placed case. Each records its findings as it finds them, and a broken
-/// library run leaves the placed cases to be judged. `changed` is false when nothing below
-/// `lints/` changed, which skips them; without `observations` of these trees, they find nothing.
+/// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
+/// `xtask dylint` on each placed case, and [`Step::LintHeadCases`] the head's library on the
+/// head's own cases. Each records its findings as it finds them, and a broken library run
+/// leaves the placed cases to be judged. `lint_tooling` says whether
+/// anything below `lints/` changed: if nothing did, they skip; without `observations` of these
+/// trees, they find nothing.
 pub(crate) fn judge(
     compared: &Compared<'_>,
     observations: Option<&Observations>,
@@ -462,6 +530,7 @@ pub(crate) fn judge(
     }
     library_step(observations, setup.as_ref(), tools, verdict);
     cases_step(observations, setup.as_ref(), tools, verdict);
+    head_cases_step(compared, observations, lint_tooling, verdict);
     assert!(setup.is_none() || changed, "the lint corpus is read only when lints changed");
 }
 
@@ -494,7 +563,7 @@ fn corpus_step(
         return None;
     };
     verdict.reach(Step::LintCorpus, tools);
-    let cases = match verdict.inject(Step::LintCorpus, tools, cases(base)) {
+    let cases = match verdict.inject(Step::LintCorpus, tools, cases(base, "base")) {
         Ok(cases) if cases.is_empty() => {
             let reason = format!("the base has no UI cases in {UI_DIRECTORY}");
             verdict.fail(Step::LintCorpus, reason);
@@ -594,6 +663,126 @@ fn cases_step(
     }
 }
 
+/// The step [`Step::LintHeadCases`]: the head's library, run through this harness on the head's
+/// own cases, reproduces the head's `.stderr` files as the base's must reproduce the base's
+/// ([`mismatches`]: the located errors, and the declared lints' diagnostics). Each place where
+/// it does not is a finding: the `.stderr` is stale,
+/// or the UI test and the ratchet compile that case differently, and once it merged, the base
+/// check would give every PR below `lints/` no verdict (ADR-20261202-1304). The head's cases and
+/// lint declarations are read as data.
+fn head_cases_step(
+    compared: &Compared<'_>,
+    observed: Option<&Observations>,
+    lint_tooling: LintTooling,
+    verdict: &mut Verdict,
+) {
+    let Compared { base, head, tools } = *compared;
+    assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
+    verdict.enter(Step::LintHeadCases);
+    if lint_tooling == LintTooling::Unchanged {
+        return verdict.skip(Step::LintHeadCases, "nothing below `lints/` changed");
+    }
+    let Some(observations) = observed else {
+        return verdict.skip(Step::LintHeadCases, super::NO_OBSERVATIONS);
+    };
+    verdict.reach(Step::LintHeadCases, tools);
+    for reason in observations.failures_of(Step::LintHeadCases) {
+        verdict.fail(Step::LintHeadCases, format!("observing failed: {reason}"));
+    }
+    let cases = match cases(head, "head") {
+        Ok(cases) if cases.is_empty() => {
+            // As the base's corpus step: no case means nothing could be judged, and once merged
+            // the base check would stop every later PR below `lints/`.
+            let reason = format!("the head has no UI cases in {UI_DIRECTORY}");
+            return verdict.fail(Step::LintHeadCases, reason);
+        }
+        Ok(cases) => cases,
+        Err(reason) => {
+            let message = format!("{reason}; the ratchet cannot compile the head's cases");
+            return verdict.record(Finding::new(UI_DIRECTORY, Check::LintCorpus, message));
+        }
+    };
+    let run = observations.runs_of(UI_DIRECTORY, HEAD_CASES).next();
+    let missing = "the observations hold no run of the head's lint library on the head's cases";
+    let library = match verdict.inject(Step::LintHeadCases, tools, run.ok_or(missing)) {
+        Ok(library) => library,
+        Err(reason) => return verdict.fail(Step::LintHeadCases, reason),
+    };
+    let all = parse_json(&library.stdout);
+    let errors = all.iter().filter(|diagnostic| diagnostic.level == "error").count();
+    let what = "the head's lint library on the head's cases";
+    if let Err(reason) = exits_agree(what, library.exit, errors) {
+        return verdict.fail(Step::LintHeadCases, reason);
+    }
+    // Without the declarations, the errors the `.stderr` files expect are still judged, before
+    // the step fails (ADR-0022, point 3: findings first).
+    let declared = lints::declared(head);
+    let names: BTreeSet<&str> = declared.iter().flatten().map(|lint| lint.name.as_str()).collect();
+    let lints: Vec<Diagnostic> =
+        all.iter().filter(|diagnostic| names.contains(diagnostic.lint.as_str())).cloned().collect();
+    let as_in_base = unchanged_places(base, &cases);
+    verdict.ran(Check::LintCorpus);
+    for mismatch in mismatches(&cases, &all, &lints, "head") {
+        let is_unchanged = as_in_base.iter().any(|case| mismatch.place.starts_with(case));
+        let case = if is_unchanged { HeadCase::AsInBase } else { HeadCase::Changed };
+        let message = head_case_message(&mismatch, case);
+        verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
+    }
+    if let Err(error) = declared {
+        let reason = format!("cannot read the head's lint declarations: {error}");
+        verdict.fail(Step::LintHeadCases, reason);
+    }
+}
+
+/// The places' prefix `lints/ui/<case>.rs:` of each of the head's `cases` whose source and
+/// `.stderr` are as in the base; none if the base's cases cannot be read.
+fn unchanged_places(base: &Path, cases: &[UiCase]) -> Vec<String> {
+    assert!(!cases.is_empty(), "the head's cases are judged only when there are some");
+    // A base whose cases cannot be read has none in common; the lint-corpus step says why.
+    let base_cases = self::cases(base, "base").unwrap_or_default();
+    cases
+        .iter()
+        .filter(|case| base_cases.contains(case))
+        .map(|case| format!("{UI_DIRECTORY}/{}.rs:", case.stem))
+        .collect()
+}
+
+/// Whether one of the head's own UI cases, with its `.stderr`, is as in the base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadCase {
+    /// The case and its `.stderr` are as in the base: the PR did not bring them.
+    AsInBase,
+    /// The PR brought or changed the case, or its `.stderr`.
+    Changed,
+}
+
+/// The finding's message for a `mismatch` of the head's own case, which `case` says the PR
+/// brought or not.
+fn head_case_message(mismatch: &Mismatch, case: HeadCase) -> String {
+    let unchanged = case == HeadCase::AsInBase;
+    let problem = &mismatch.problem;
+    let cause = if unchanged && mismatch.missing {
+        "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
+         fails too, the base is broken, and a code owner decides how it is repaired; otherwise \
+         the PR's lint library no longer reports what the base's does: restore the diagnostic; \
+         the lint-library step reports a missing lint diagnostic too"
+    } else if unchanged {
+        "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
+         fails too, the base is broken, and a code owner decides how it is repaired; otherwise \
+         the PR's change to the lint library adds this diagnostic: bless the case's `.stderr` \
+         again"
+    } else {
+        "Either the `.stderr` is stale, and the UI test fails too: bless it again; or the UI \
+         test and the ratchet compile this case differently: make it compile alike in both, \
+         or make the UI test's flags in `lints/src/lib.rs` match the ratchet's"
+    };
+    format!(
+        "{problem}, compiled in edition {UI_EDITION} as the ratchet compiles the cases. Once \
+         merged, this would give every PR below `lints/` no verdict (ADR-20261202-1304). \
+         {cause}"
+    )
+}
+
 /// The lint diagnostics of the base's own library on its cases, after checking that they
 /// reproduce the base's `.stderr` files.
 fn base_expectations(
@@ -685,7 +874,7 @@ fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<(
     }
     fs::create_dir_all(directory)?;
     let mut manifest: Vec<String> = vec![format!(
-        "# Written by `cargo xtask ratchet`: the base's lint UI cases as targets.\n[package]\n\
+        "# Written by `cargo xtask ratchet`: lint UI cases as targets.\n[package]\n\
          name = \"{name}\"\nversion = \"0.0.0\"\nedition = \"{UI_EDITION}\"\n\
          publish = false\nautobins = false\nautotests = false\nautoexamples = false\n\
          autobenches = false\n"
@@ -701,8 +890,8 @@ fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<(
     fs::write(directory.join("Cargo.toml"), manifest.concat())
 }
 
-/// Compiles the package with the lint library of the tree at `root`. Returns cargo's output,
-/// and its non-JSON output for the findings.
+/// Compiles the package with the lint library of the tree at `root`, once [`check_lock`] has
+/// passed. Returns cargo's output, and its non-JSON output for the findings.
 ///
 /// Each side builds in its own target directory: the two libraries have the same file name, and
 /// cargo would take one for the other. The library's fingerprint goes into `DYLINT_RUSTFLAGS`,
@@ -714,6 +903,7 @@ fn run_library(
     side: &str,
     package: &Path,
 ) -> Result<(Output, String), String> {
+    check_lock(tools, root, side)?;
     let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
     let mut command = super::command(&tools.cargo, package);
@@ -735,14 +925,76 @@ fn run_library(
     Ok((output, other))
 }
 
+/// Fails unless the lint library of the tree at `root` builds from the `lints/Cargo.lock` that
+/// the tree holds. `cargo dylint` has no `--locked`, and the arguments after its `--` go to the
+/// UI-case package, so it would rewrite a stale lock as it builds the library, and the verdict
+/// would rest on a lock the tree does not hold (ADR-0001). `cargo metadata --locked` fails on a
+/// lock that would change or is missing, and writes none. It runs in `lints/`, so that the
+/// library's own toolchain reads the lock, as it does when `cargo dylint` builds the library. A
+/// tree without a `lints/` directory fails too.
+fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> {
+    assert!(root.is_absolute(), "the {side} tree has an absolute path");
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let library = root.join("lints");
+    if !fs::symlink_metadata(&library).is_ok_and(|metadata| metadata.is_dir()) {
+        return Err(format!("the {side} has no `lints/` directory, so it has no lint library"));
+    }
+    let mut command = super::command(&tools.cargo, &library);
+    let _command = command
+        .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
+        .arg(library.join("Cargo.toml"));
+    let output = super::output(&mut command, "`cargo metadata --locked` on the lint library")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "`cargo metadata --locked` failed in the {side}'s `lints/`, so its library is not built \
+         (ADR-0001). If cargo's error below says it cannot update or create the lock file, the \
+         {side}'s `lints/Cargo.lock` is stale or missing: run `cargo metadata --format-version 1` \
+         in `lints/` and commit the lock it writes; otherwise cargo could not fetch a dependency \
+         or find the toolchain: {}",
+        super::tail(&String::from_utf8_lossy(&output.stderr), QUOTED_LINES)
+    ))
+}
+
 /// Checks that the base's library, run through this harness, gives what the base's `.stderr`
-/// files say: each located error there is a diagnostic here, and each lint diagnostic here
-/// is located there. Otherwise the harness and the UI test disagree, and nothing can be judged.
+/// files say ([`mismatches`]). Otherwise the harness and the UI test disagree, and nothing can
+/// be judged: the first mismatch is the error.
 fn reproduces_expectations(
     cases: &[UiCase],
     all: &[Diagnostic],
     lints: &[Diagnostic],
 ) -> Result<(), String> {
+    match mismatches(cases, all, lints, "base").into_iter().next() {
+        Some(mismatch) => Err(mismatch.problem),
+        None => Ok(()),
+    }
+}
+
+/// A place where a library's run and the `.stderr` files disagree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mismatch {
+    /// `lints/ui/<case>.rs:line:column`.
+    place: String,
+    /// What is wrong there.
+    problem: String,
+    /// True if the `.stderr` expects an error that the run lacks; false if the run reports a
+    /// lint diagnostic that the `.stderr` does not hold.
+    missing: bool,
+}
+
+/// Where the `side`'s library, run through this harness, disagrees with the `side`'s `.stderr`
+/// files, as each place and what is wrong there, case by case: each located error there that
+/// is not a diagnostic here, then each lint diagnostic here that is not located there. `all` is
+/// every diagnostic of the run, and `lints` those of the `side`'s own lints.
+fn mismatches(
+    cases: &[UiCase],
+    all: &[Diagnostic],
+    lints: &[Diagnostic],
+    side: &str,
+) -> Vec<Mismatch> {
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let mut found = Vec::new();
     for case in cases {
         let file = format!("{}.rs", case.stem);
         let written: BTreeSet<(String, u32, u32)> = parse_located(&case.stderr)
@@ -754,27 +1006,34 @@ fn reproduces_expectations(
             .filter(|diagnostic| diagnostic.file == file)
             .map(|diagnostic| (diagnostic.level.clone(), diagnostic.line, diagnostic.column))
             .collect();
-        let unreproduced =
-            written.iter().find(|entry| entry.0 == "error" && !compiled.contains(*entry));
-        let unwritten =
-            lints.iter().filter(|diagnostic| diagnostic.file == file).find(|diagnostic| {
-                !written.contains(&(diagnostic.level.clone(), diagnostic.line, diagnostic.column))
-            });
-        if let Some((_, line, column)) = unreproduced {
-            return Err(format!(
-                "the base's library does not report {UI_DIRECTORY}/{file}:{line}:{column}, \
-                 which the base's .stderr expects"
-            ));
+        for (_, line, column) in
+            written.iter().filter(|entry| entry.0 == "error" && !compiled.contains(*entry))
+        {
+            let place = format!("{UI_DIRECTORY}/{file}:{line}:{column}");
+            let problem = format!(
+                "the {side}'s library does not report {place}, which the {side}'s .stderr expects"
+            );
+            found.push(Mismatch { place, problem, missing: true });
         }
-        if let Some(diagnostic) = unwritten {
-            return Err(format!(
-                "the base's library reports `{}` at {UI_DIRECTORY}/{file}:{}:{}, which the \
-                 base's .stderr does not expect",
-                diagnostic.lint, diagnostic.line, diagnostic.column
-            ));
+        let unwritten = lints
+            .iter()
+            .filter(|diagnostic| diagnostic.file == file)
+            .filter(|lint| !written.contains(&(lint.level.clone(), lint.line, lint.column)));
+        for diagnostic in unwritten {
+            let place = format!("{UI_DIRECTORY}/{file}:{}:{}", diagnostic.line, diagnostic.column);
+            let problem = format!(
+                "the {side}'s library reports `{}` at {place}, which the {side}'s .stderr does \
+                 not expect",
+                diagnostic.lint
+            );
+            found.push(Mismatch { place, problem, missing: false });
         }
     }
-    Ok(())
+    assert!(
+        cases.windows(2).all(|pair| matches!(pair, [first, second] if first.stem < second.stem)),
+        "the cases are sorted by name, each once, so the mismatches are in their order"
+    );
+    found
 }
 
 /// One finding for each base diagnostic that the head's library does not report.
@@ -813,7 +1072,10 @@ fn missing_diagnostics(
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::slice;
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    use std::path::Path;
+    use std::{fs, slice};
 
     use super::{
         Diagnostic, Located, UiCase, cases, is_test_case, judge_dylint, missing_diagnostics,
@@ -823,10 +1085,10 @@ mod tests {
     use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
-    /// A diagnostic in `main.rs`.
-    fn diagnostic(line: u32, column: u32, lint: &str, level: &str) -> Diagnostic {
+    /// A diagnostic in `file` at `(line, column)`.
+    fn diagnostic(file: &str, (line, column): (u32, u32), lint: &str, level: &str) -> Diagnostic {
         Diagnostic {
-            file: "main.rs".to_owned(),
+            file: file.to_owned(),
             line,
             column,
             lint: lint.to_owned(),
@@ -839,9 +1101,11 @@ mod tests {
     #[test]
     fn the_lint_stream_is_its_own() {
         let first = |seed: u64| super::rng(seed).next_u64();
-        let seeds = [0, 1, super::LINT_STREAM, u64::MAX];
+        let seeds = [0, 1, super::LINT_STREAM, super::HEAD_CASES_STREAM, u64::MAX];
         for (index, seed) in seeds.iter().enumerate() {
             assert_ne!(first(*seed), corpus::rng(*seed).next_u64(), "{seed}");
+            let head_cases = super::Rng::new(*seed ^ super::HEAD_CASES_STREAM).next_u64();
+            assert_ne!(first(*seed), head_cases, "the head cases' stream, {seed}");
             for other in seeds.iter().skip(index + 1) {
                 assert_ne!(first(*seed), first(*other), "{seed} and {other}");
             }
@@ -873,7 +1137,7 @@ mod tests {
             "   Compiling nami".to_owned(),
         ]
         .join("\n");
-        assert_eq!(parse_json(&text), [diagnostic(4, 9, "nami_recursion", "error")]);
+        assert_eq!(parse_json(&text), [diagnostic("main.rs", (4, 9), "nami_recursion", "error")]);
     }
 
     // Goal: colored human output, as rustc 1.100 prints it with `--color always`, gives the
@@ -921,6 +1185,32 @@ mod tests {
         );
     }
 
+    // Goal: the judge reads the head's cases without following a link: `lints/ui`, `lints` or a
+    // case that is a symbolic link is an error; the first two name the side, a case its path.
+    #[cfg(unix)]
+    #[test]
+    fn ui_cases_are_never_read_through_a_link() {
+        let elsewhere = Scratch::new("ratchet-ui-elsewhere");
+        elsewhere.write("ui/main.rs", "fn main() {}\n");
+        let head = Scratch::new("ratchet-ui-linked");
+        head.write("lints/src/lib.rs", "\n");
+        let link = |from: &Path, to: &str| {
+            symlink(from, head.root().join(to)).expect("a link");
+        };
+        link(&elsewhere.root().join("ui"), "lints/ui");
+        let directory = cases(head.root(), "head").expect_err("lints/ui is a link");
+        assert!(directory.contains("the head's lints/ui is a symbolic link"), "{directory}");
+        fs::remove_file(head.root().join("lints/ui")).expect("the link");
+        head.write("lints/ui/other.rs", "fn main() {}\n");
+        link(&elsewhere.root().join("ui/main.rs"), "lints/ui/main.rs");
+        let case = cases(head.root(), "head").expect_err("a case is a link");
+        assert!(case.contains("lints/ui/main.rs goes through a symbolic link"), "{case}");
+        let linked = Scratch::new("ratchet-ui-linked-lints");
+        symlink(elsewhere.root(), linked.root().join("lints")).expect("a link");
+        let lints = cases(linked.root(), "head").expect_err("lints is a link");
+        assert!(lints.contains("the head's lints is a symbolic link"), "{lints}");
+    }
+
     // Goal: cases are read in order with their expected output; `--test` makes a test harness,
     // and any other compiler flag or a name that is not a target name is an error.
     #[test]
@@ -929,7 +1219,7 @@ mod tests {
         base.write("lints/ui/main.rs", "fn main() {}\n");
         base.write("lints/ui/main.stderr", "error: x\n");
         base.write("lints/ui/sums.rs", "// compile-flags: --test\n");
-        let found = cases(base.root()).unwrap();
+        let found = cases(base.root(), "base").unwrap();
         let summary: Vec<(&str, bool, &str)> = found
             .iter()
             .map(|case| (case.stem.as_str(), case.is_test, case.stderr.as_str()))
@@ -940,7 +1230,10 @@ mod tests {
             Err("--edition 2021".to_owned())
         );
         base.write("lints/ui/Bad-Name.rs", "");
-        assert!(cases(base.root()).is_err(), "not a target name");
+        assert!(
+            cases(base.root(), "base").unwrap_err().contains("the base's"),
+            "not a target name"
+        );
     }
 
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
@@ -980,28 +1273,59 @@ mod tests {
                      warning: other\n  --> $DIR/main.rs:9:1\n"
                 .to_owned(),
         };
-        let lint = diagnostic(4, 1, "nami_recursion", "error");
-        let all = [lint.clone(), diagnostic(9, 1, "unconditional_recursion", "warning")];
+        let lint = diagnostic("main.rs", (4, 1), "nami_recursion", "error");
+        let all =
+            [lint.clone(), diagnostic("main.rs", (9, 1), "unconditional_recursion", "warning")];
         let one = slice::from_ref(&case);
         assert_eq!(reproduces_expectations(one, &all, slice::from_ref(&lint)), Ok(()));
         let error = reproduces_expectations(one, &[], &[]).expect_err("nothing compiled");
         assert!(error.contains("does not report lints/ui/main.rs:4:1"), "{error}");
-        let extra = diagnostic(7, 1, "nami_recursion", "error");
+        let extra = diagnostic("main.rs", (7, 1), "nami_recursion", "error");
         let unwritten = reproduces_expectations(one, &all, &[lint, extra]).expect_err("unwritten");
         assert!(unwritten.contains("reports `nami_recursion` at lints/ui/main.rs:7:1"), "{error}");
+    }
+
+    // Goal: every mismatch between a run and the `.stderr` files is listed, case by case, at
+    // its place and naming the side: the head's new case whose error the run lacks, as a case
+    // written for edition 2015 can in edition 2024, and a lint diagnostic that no `.stderr` holds.
+    #[test]
+    fn every_mismatch_of_the_head_s_cases_is_listed() {
+        let case = |stem: &str, stderr: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: stderr.to_owned(),
+        };
+        let cases = [
+            case("drop", "error: `holder` is recursive\n  --> $DIR/drop.rs:20:5\n"),
+            case("loops", "error: a loop\n  --> $DIR/loops.rs:3:1\n"),
+        ];
+        let unwritten = diagnostic("loops.rs", (8, 2), "nami_unbounded_for", "error");
+        let all =
+            [diagnostic("loops.rs", (3, 1), "nami_unbounded_for", "error"), unwritten.clone()];
+        let found = super::mismatches(&cases, &all, &all, "head");
+        let places: Vec<&str> = found.iter().map(|mismatch| mismatch.place.as_str()).collect();
+        assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
+        assert!(found[0].problem.contains("the head's library does not report"), "{found:?}");
+        assert!(found[0].missing, "an expected error that the run lacks: {found:?}");
+        let not_written = &found[1];
+        assert!(not_written.problem.contains("which the head's .stderr does not expect"));
+        assert!(!not_written.missing, "a diagnostic that no .stderr holds: {found:?}");
+        let reproduced = super::mismatches(&cases[1..], &all[..1], &all[..1], "head");
+        assert_eq!(reproduced, Vec::new(), "a run that reproduces the `.stderr` has none");
     }
 
     // Goal: a missing diagnostic is a finding at its place; a head that reports nothing at all
     // gets one more finding that quotes its output, and nothing expected means no finding.
     #[test]
     fn missing_diagnostics_are_findings() {
-        let expected = [diagnostic(4, 1, "nami_recursion", "error")];
+        let expected = [diagnostic("main.rs", (4, 1), "nami_recursion", "error")];
         let places = |actual: &[Diagnostic]| -> Vec<String> {
             let findings = missing_diagnostics(&expected, actual, "error: cannot build");
             findings.into_iter().map(|finding| finding.place).collect()
         };
         assert_eq!(places(&[]), ["lints/ui/main.rs:4:1", "lints/ui"]);
-        let other = diagnostic(9, 1, "nami_recursion", "error");
+        let other = diagnostic("main.rs", (9, 1), "nami_recursion", "error");
         assert_eq!(places(slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
         assert_eq!(places(&expected), Vec::<String>::new());
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
@@ -1024,7 +1348,7 @@ mod tests {
             stderr: stderr.to_owned(),
             files: BTreeMap::new(),
         };
-        let expected = diagnostic(4, 1, "nami_recursion", "error");
+        let expected = diagnostic("main.rs", (4, 1), "nami_recursion", "error");
         let at = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";
         assert_eq!(judge_dylint(&run(at, Some(101), printed), &[&expected]), Ok(Vec::new()));

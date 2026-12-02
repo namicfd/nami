@@ -960,7 +960,7 @@ fn commands_follow_a_task_through_its_life() {
     let again = run(&clone, &["claim", "a"]).expect_err("a held task cannot be claimed");
     assert!(again.contains("claimed by agent: "), "{again}");
     assert_eq!(run(&clone, &["ready"]), Ok(String::new()), "nothing is ready while a is held");
-    let holder = env::var("NAMI_AGENT_ID").unwrap_or_else(|_| "tester".to_owned());
+    let holder = expected_agent();
     let held = run(&clone, &["status"]).expect("status works");
     assert!(held.contains(&format!("by agent: {holder}, session: ")), "{held}");
     assert!(held.contains("blocked on a; can stack on task/a"), "{held}");
@@ -1003,6 +1003,20 @@ fn commands_follow_a_task_through_its_life() {
     }
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "a is still free");
     fs::remove_dir_all(&root).expect("cleanup");
+}
+
+/// The agent a claim in a [`setup`] clone records: claims run in this process's environment, so
+/// its `NAMI_AGENT_ID`, else git's author, which is `GIT_AUTHOR_NAME` in an agent session and the
+/// clone's `user.name`, `tester`, in CI.
+fn expected_agent() -> String {
+    let agent = ["NAMI_AGENT_ID", "GIT_AUTHOR_NAME"]
+        .into_iter()
+        .filter_map(|variable| env::var(variable).ok())
+        .map(|name| name.trim().to_owned())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| "tester".to_owned());
+    assert!(!agent.contains(char::is_control), "a claim refuses such a name");
+    agent
 }
 
 // Goal: check-pr refuses a change that sets `passes` from a branch that is not the task's,

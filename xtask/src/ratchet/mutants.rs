@@ -69,14 +69,14 @@ const WORKSPACES: [Workspace; 2] = [
         sources: "xtask/src/",
         directory: "",
         arguments: &["--package", "xtask", "--test-tool", "nextest"],
-        tests: &["nextest", "run", "--package", "xtask", "--no-tests=pass"],
+        tests: &["nextest", "run", "--package", "xtask", "--locked", "--no-tests=pass"],
     },
     Workspace {
         name: "lints",
         sources: "lints/src/",
         directory: "lints",
         arguments: &[],
-        tests: &["test"],
+        tests: &["test", "--locked"],
     },
 ];
 
@@ -493,8 +493,8 @@ fn mutation_run(
     verdict.notes.push(format!("Mutants in {}: {count}, missed: {missed_count}.", workspace.name));
     // The registry's tables are data, which the rule-set check reads, so a data-only change
     // passes with no mutant. Every other hunk needs one of its own, unless each of its lines is
-    // exempt (`hunks::is_exempt`): a comment or blank, test code, a dispatch call, a new
-    // declaration, or a registration that a dispatch call appended lints to.
+    // exempt (`hunks::is_exempt`): a comment or blank, test code, a dispatch call, or a new
+    // declaration.
     let placed =
         if count == 0 { Ok(BTreeMap::new()) } else { mutant_starts(run, workspace.directory) };
     let here = match placed {
@@ -614,9 +614,8 @@ pub(crate) struct Covered<'a> {
     pub(crate) path: &'a str,
     /// The first lines of the mutants, by file.
     pub(crate) starts: &'a BTreeMap<String, Vec<u32>>,
-    /// Besides the test module, the lines that need no mutant: in the head, the dispatch calls
-    /// and the new declarations; in the base, the statements that a dispatch call appended
-    /// lints to.
+    /// Besides the test module on both sides, the head lines that need no mutant: the dispatch
+    /// calls and the new declarations.
     pub(crate) class: &'a super::class::Class,
 }
 
@@ -640,10 +639,9 @@ pub(crate) fn uncovered_hunks(
         }
     };
     let of = |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
-    let (mut base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
+    let (base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
     head_ranges.extend(of(&class.dispatch));
     head_ranges.extend(of(&class.declarations));
-    base_ranges.extend(of(&class.replaced));
     let lines = starts.get(path).map_or(&[][..], Vec::as_slice);
     let mut unproven = Vec::new();
     for hunk in super::hunks::hunks(base, head, path, work)? {
@@ -814,6 +812,7 @@ fn run_mutants(
             let _list = command.arg("--list");
         } else {
             let _run = command.arg("--output").arg(&output_directory).args([
+                "--cargo-arg=--locked",
                 "--no-shuffle",
                 "--timeout",
                 TEST_SECONDS_MAX,

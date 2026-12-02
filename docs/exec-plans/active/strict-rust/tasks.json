@@ -120,7 +120,7 @@
       "id": "naming-rules",
       "title": "Names: min_ident_chars and the forbidden abbreviations in clippy.toml, and tidy rules for qualifiers last, abbreviated segments and closures last (ADR-0033)",
       "depends_on": [
-        "lints-signatures-division"
+        "taskui-scaffold"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -134,7 +134,9 @@
         "xtask/fixtures/tidy",
         "xtask/src",
         "xtask/tests",
-        "lints/src"
+        "lints/src",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::clippy_fixtures::every_configured_lint_fires",
@@ -158,7 +160,9 @@
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md",
-        "crates/kernels/src"
+        "crates/kernels/src",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -177,7 +181,9 @@
         "docs/RULES.md",
         "xtask/fixtures/tidy",
         "xtask/src",
-        "xtask/tests"
+        "xtask/tests",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -198,7 +204,9 @@
         "xtask/src/tidy/tokens.rs",
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
@@ -221,7 +229,9 @@
         "lints/ui/same_type_params.stderr",
         "xtask/src/tidy/lints.rs",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -245,7 +255,9 @@
         "lints/ui/constant_eq.stderr",
         "xtask/src/tidy/lints.rs",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -274,7 +286,9 @@
         "xtask/src/tidy/rust_source.rs",
         "xtask/src/tidy/workspace.rs",
         "xtask/src/tidy/registry.rs",
-        "xtask/src/ratchet/dialect.rs"
+        "xtask/src/ratchet/dialect.rs",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::clippy_fixtures::every_configured_lint_fires",
@@ -283,6 +297,7 @@
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",
         "xtask::tidy::fixtures::every_source_rule_passes_on_its_fixture",
         "xtask::tidy::rust_source::tests::shared_state_type_rule_fires",
+        "xtask::tidy::rust_source::tests::ignore_reason_rule_fires_in_cfg_attr",
         "kernels::math::tests::max_of_equal_zeros_is_the_first_argument",
         "xtask::tidy::tests::file_kind_rule_fires",
         "xtask::tidy::tests::executable_rule_fires",
@@ -316,6 +331,11 @@
         "xtask::test_integrity::tests::removed_test_fails",
         "xtask::test_integrity::tests::weakened_tolerance_fails",
         "xtask::test_integrity::tests::label_by_a_code_owner_lifts_the_check",
+        "xtask::test_integrity::tests::added_cfg_attr_ignore_needs_the_label",
+        "xtask::test_integrity::tests::changed_ignore_predicate_needs_the_label",
+        "xtask::test_integrity::tests::gained_cfg_predicate_needs_the_label",
+        "xtask::test_integrity::tests::undecidable_change_counts_as_gained",
+        "xtask::test_integrity::tests::miri_outside_the_allowed_attribute_fails",
         "xtask::workflows::ci_gate_runs_test_integrity",
         "xtask::hook::tests::stop_hook_block_names_the_way_out",
         "xtask::tidy::cli::tests::failure_summary_names_the_way_out"
@@ -372,7 +392,9 @@
         "crates",
         "xtask/fixtures/tidy",
         "xtask/src/tidy/registry.rs",
-        "docs/RULES.md"
+        "docs/RULES.md",
+        "apps/taskui/src",
+        "apps/taskui/tests"
       ],
       "acceptance": [
         "xtask::tidy::fixtures::every_source_rule_fires_on_its_fixture",

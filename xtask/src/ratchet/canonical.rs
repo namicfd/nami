@@ -1,13 +1,15 @@
 //! The two canonical additive diffs that ADR-0022 exists for: a new line rule dispatched from
 //! `text::check`, and a new lint with its registration and a UI case.
 //!
-//! Each diff is written against the frozen copies of the files it edits
-//! ([`super::frozen`]), so that its anchors never drift. The unit tests here run both diffs
-//! through the classifier and the mutant coverage on those copies, so that a change to the
-//! ratchet that would stop them from passing fails in CI. The end-to-end tests in
-//! `xtask/tests/ratchet.rs` apply the same diffs to a copy of the live tree and run the whole
-//! ratchet with the real tools. They first check that each live file still equals its frozen
-//! copy, and tell how to update the copy when it does not.
+//! Each diff anchors its edits on text that both the frozen copies of the files it edits
+//! ([`super::frozen`]) and the live files hold once: the places by name where a new rule or
+//! lint goes, which other rules added beside them leave whole. The unit tests here run both
+//! diffs through the classifier and the mutant coverage on the frozen copies, so that a change
+//! to the ratchet that would stop them from passing fails in CI. The end-to-end tests in
+//! `xtask/tests/ratchet.rs` apply the same diffs to the live files in a copy of the tree and
+//! run the whole ratchet with the real tools, nightly in `post-merge.yml`; an anchor that the
+//! live file no longer holds once stops them, and is named. The frozen copies stay as they
+//! are: the other unit tests anchor on their text.
 
 use std::collections::BTreeMap;
 
@@ -33,8 +35,12 @@ pub struct Diff {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-/// The tail of `text::check`, after which the new rule's dispatch call goes.
-const TEXT_TAIL: &str = "    }\n    violations\n}\n\n/// True if the first line above";
+/// The tail of `text::check`, before which the new rule's dispatch call goes. It starts at the
+/// returned `violations`, so that a rule dispatched there earlier leaves it whole.
+const TEXT_TAIL: &str = "    violations\n}\n\n/// True if the first line above";
+
+/// The registry row that `trailing-space` sorts just before, by id.
+const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
@@ -46,7 +52,7 @@ pub const TEXT_RULE: Diff = Diff {
         Edit {
             path: "xtask/src/tidy/text.rs",
             from: TEXT_TAIL,
-            to: "    }\n    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
+            to: "    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
                  /// True if the first line above",
         },
         Edit {
@@ -70,16 +76,16 @@ fn to_line_number(",
         },
         Edit {
             path: "xtask/src/tidy/registry.rs",
-            from: "        reference: \"TIGER_STYLE.md, Comments, docs and commits\",\n    },\n",
-            to: "        reference: \"TIGER_STYLE.md, Comments, docs and commits\",
-    },
-    Rule {
+            from: NEXT_ROW,
+            to: "    Rule {
         id: \"trailing-space\",
         kind: RuleKind::Source,
         summary: \"No line ends in white space.\",
         detail: \"\",
         reference: \"TIGER_STYLE.md, Style by the numbers\",
     },
+    Rule {
+        id: \"unasserted-function\",
 ",
         },
     ],
@@ -98,16 +104,24 @@ fn to_line_number(",
 /// The lint library, which the new lint's edits change.
 const LIB: &str = "lints/src/lib.rs";
 
-/// The registration of the base's last lint pass, after which the new one goes.
-const LAST_PASS: &str =
-    "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));\n";
+/// The base's first lint registration, before which the new lint's two statements go, since
+/// `nami_empty_match` sorts first by name (tidy's `lint-library-order`).
+const FIRST_REGISTRATION: &str = "    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);\n";
 
-/// A new lint, `nami_empty_match`, at `Deny`: its module, its declaration and pass, the lint
-/// appended to the registration, the pass registered and implemented, and a UI case with the
-/// output it expects.
+/// A new lint, `nami_empty_match`, at `Deny`, with a UI case and the output it expects.
+///
+/// It is in the layout that tidy's `lint-library-order` keeps, each line at its place by name:
+/// its module, its line in the docs' lint list, its declaration, pass and `impl` as one block
+/// before the base's first, and its own `register_lints(&[NAMI_EMPTY_MATCH]);` and its pass's
+/// registration between two of the base's statements.
 pub const LINT: Diff = Diff {
     name: "lint",
     edits: &[
+        Edit {
+            path: LIB,
+            from: "//! - `nami_float_reduction`",
+            to: "//! - `nami_empty_match`: no `match` without arms.\n//! - `nami_float_reduction`",
+        },
         Edit {
             path: LIB,
             from: "mod float_reduction;\n",
@@ -115,9 +129,8 @@ pub const LINT: Diff = Diff {
         },
         Edit {
             path: LIB,
-            from: "dylint_linting::declare_lint_pass!(NamiFloatReduction => \
-                   [NAMI_FLOAT_REDUCTION]);\n",
-            to: "dylint_linting::declare_lint_pass!(NamiFloatReduction => [NAMI_FLOAT_REDUCTION]);
+            from: "dylint_linting::dylint_library!();\n",
+            to: "dylint_linting::dylint_library!();
 
 dylint_linting::declare_lint! {
     /// Reports a `match` without arms.
@@ -127,32 +140,21 @@ dylint_linting::declare_lint! {
 }
 
 dylint_linting::declare_lint_pass!(NamiEmptyMatch => [NAMI_EMPTY_MATCH]);
-",
-        },
-        Edit {
-            path: LIB,
-            from: "NAMI_RECURSION, NAMI_FLOAT_REDUCTION]);\n",
-            to: "NAMI_RECURSION, NAMI_FLOAT_REDUCTION, NAMI_EMPTY_MATCH]);\n",
-        },
-        Edit {
-            path: LIB,
-            from: LAST_PASS,
-            to:
-                "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));
-    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
-",
-        },
-        Edit {
-            path: LIB,
-            from: "\n// Goal: each lint fires exactly",
-            to: "
+
 impl<'tcx> LateLintPass<'tcx> for NamiEmptyMatch {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expression: &'tcx Expr<'tcx>) {
         empty_match::check_expr(cx, NAMI_EMPTY_MATCH, expression);
     }
 }
-
-// Goal: each lint fires exactly",
+",
+        },
+        Edit {
+            path: LIB,
+            from: FIRST_REGISTRATION,
+            to: "    lint_store.register_lints(&[NAMI_EMPTY_MATCH]);
+    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
+    lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
+",
         },
     ],
     files: &[
@@ -224,17 +226,33 @@ impl Diff {
     ///
     /// Names the anchor that does not occur exactly once in its frozen copy.
     pub fn changes(&self) -> Result<Vec<(String, Option<String>, String)>, String> {
+        self.changes_on("its frozen copy", super::frozen)
+    }
+
+    /// Every file the diff changes, as [`Self::changes`] gives them, with the base text of an
+    /// edited file read by `read` from its path relative to the root. `origin` names that text
+    /// in the error, such as "the live file".
+    ///
+    /// # Errors
+    ///
+    /// Names the anchor that does not occur exactly once in the base text, and where to fix it.
+    pub fn changes_on<Read: Fn(&str) -> String>(
+        &self,
+        origin: &str,
+        read: Read,
+    ) -> Result<Vec<(String, Option<String>, String)>, String> {
+        assert!(!origin.is_empty(), "the error names where the base text comes from");
         let mut heads: BTreeMap<&str, (String, String)> = BTreeMap::new();
         for edit in self.edits {
             let (_, head) = heads.entry(edit.path).or_insert_with(|| {
-                let frozen = super::frozen(edit.path);
-                (frozen.clone(), frozen)
+                let base = read(edit.path);
+                (base.clone(), base)
             });
             let found = head.matches(edit.from).count();
             if found != 1 {
                 return Err(format!(
-                    "the canonical diff `{}` anchors on `{}` in {}, which its frozen copy holds \
-                     {found} times; fix the anchor",
+                    "the canonical diff `{}` anchors on `{}` in {}, which {origin} holds \
+                     {found} times; fix the anchor in xtask/src/ratchet/canonical.rs",
                     self.name, edit.from, edit.path
                 ));
             }
@@ -277,9 +295,9 @@ mod tests {
 
     // Goal: both canonical diffs stay additive and fully covered as the ratchet changes. On the
     // frozen copies, the classifier calls each additive with no edit, and with a mutant in each
-    // new function's body, no hunk of a changed source is left without one: the dispatch calls,
-    // the declarations and the appended registration are exempt. A diff that broke either fails
-    // here in CI, not only in the ignored end-to-end runs.
+    // new function's body, no hunk of a changed source is left without one: the dispatch calls
+    // and the declarations are exempt. A diff that broke either fails here in CI, not only in
+    // the ignored end-to-end runs.
     #[test]
     fn the_canonical_diffs_are_additive_and_covered() {
         for diff in DIFFS {
@@ -330,6 +348,57 @@ mod tests {
         };
         let error = diff.changes().unwrap_err();
         assert!(error.contains("anchors on `no such text`"), "{error}");
-        assert!(error.contains("0 times; fix the anchor"), "{error}");
+        assert!(error.contains("0 times; fix the anchor in xtask/src/ratchet/canonical.rs"));
+        let live = diff.changes_on("the live file", |_| "other text".to_owned()).unwrap_err();
+        assert!(live.contains("which the live file holds 0 times"), "{live}");
+    }
+
+    // Goal: the anchors survive what a rule pull request adds beside them, so that the nightly
+    // end-to-end runs on the live files stop only when an anchor itself changed. On frozen
+    // copies grown by another text rule and another lint, made the way the canonical diffs
+    // make theirs, both diffs still apply, and add every line they add on the frozen copies.
+    #[test]
+    fn the_anchors_survive_a_neighbouring_rule() {
+        for diff in DIFFS {
+            let on_frozen = diff.changes().unwrap();
+            let on_grown = diff.changes_on("the live file", grown).unwrap();
+            assert_eq!(on_grown.len(), on_frozen.len(), "{}: the same files", diff.name);
+            for (frozen, grown) in on_frozen.iter().zip(&on_grown) {
+                let (path, frozen_base, frozen_head) = frozen;
+                assert_eq!(*path, grown.0, "{}: the same order", diff.name);
+                let base_lines: Vec<&str> = frozen_base.iter().flat_map(|b| b.lines()).collect();
+                let mut added = frozen_head.lines().filter(|line| !base_lines.contains(line));
+                let grown_lines: Vec<&str> = grown.2.lines().collect();
+                let missing = added.find(|line| !grown_lines.contains(line));
+                assert_eq!(missing, None, "{}: {path} gets every added line", diff.name);
+            }
+        }
+    }
+
+    /// How the neighbouring rule and lint of [`grown`] rename the canonical ones: to names that
+    /// sort before theirs, so that each lands where a rule pull request would put it.
+    const RENAMES: [(&str, &str); 6] = [
+        ("trailing_space", "tab_space"),
+        ("trailing-space", "tab-space"),
+        ("white space", "a tab"),
+        ("empty_match", "dead_match"),
+        ("EMPTY_MATCH", "DEAD_MATCH"),
+        ("EmptyMatch", "DeadMatch"),
+    ];
+
+    /// The frozen copy of `path`, grown by the canonical diffs' edits with their names renamed:
+    /// another text rule with its dispatch call, function and registry row, and another lint
+    /// with its line in the docs, module, declaration and registration.
+    fn grown(path: &str) -> String {
+        let frozen = super::super::frozen(path);
+        let edits = DIFFS.iter().flat_map(|diff| diff.edits).filter(|edit| edit.path == path);
+        let text = edits.fold(frozen.clone(), |text, edit| {
+            let renamed =
+                RENAMES.iter().fold(edit.to.to_owned(), |to, (old, new)| to.replace(old, new));
+            assert_eq!(text.matches(edit.from).count(), 1, "{path} holds `{}` once", edit.from);
+            text.replacen(edit.from, &renamed, 1)
+        });
+        assert_ne!(text, frozen, "{path} grows a neighbour");
+        text
     }
 }

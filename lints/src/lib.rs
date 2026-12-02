@@ -74,13 +74,14 @@ dylint_linting::declare_lint! {
     /// ``/// Nesting depth capped by `DEPTH_MAX`.`` (ADR-20261202-0649). Such a line that names
     /// no integer `const` of the type's module, or that sits on a type that does not hold
     /// itself, is reported. The exemption applies only where the lint's walk of the type finishes:
-    /// a type whose fields hold too many types, or that does not normalize, is reported whatever
-    /// its doc says. It misses, among others, types that hold themselves only through an
-    /// associated type or a `dyn Trait`, calls through `dyn Trait` into impls, calls through
-    /// stored function pointers, and drops inside functions of other crates (`Vec::clear`,
-    /// `drop`); the module doc of `lints/src/recursion.rs` lists every known gap. Drops are read
-    /// from optimized MIR, so its verdict holds for the dev profile that `just dylint` uses: the
-    /// MIR inliner (opt-level 2 or more) makes some drops inside other crates visible.
+    /// a type whose fields hold too many types, or whose fields hold a type that does not
+    /// normalize, is reported whatever its doc says. It misses, among others, types that hold
+    /// themselves only through an associated type or a `dyn Trait`, calls through `dyn Trait`
+    /// into impls, calls through stored function pointers, and drops inside functions of other
+    /// crates (`Vec::clear`, `drop`); the module doc of `lints/src/recursion.rs` lists every known
+    /// gap. Drops are read from optimized MIR, so its verdict holds for the dev profile that
+    /// `just dylint` uses: the MIR inliner (opt-level 2 or more) makes some drops inside other
+    /// crates visible.
     ///
     /// ### Why is this bad?
     ///

@@ -1,10 +1,11 @@
-//! The stop gate, the session-start hook and `protected`, run against real git checkouts.
+//! The stop gate, the session-start hook, `protected`, and the command-line dispatch of `adr`
+//! and `fmt`, run against real git checkouts.
 //!
 //! Each test builds a throwaway checkout that looks like nami to the hooks: it has a
 //! `rust-toolchain.toml` and an `xtask/` directory, and git ignores its `target/`.
 #![cfg(unix)]
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -113,8 +114,8 @@ enum StopHook {
     Active,
 }
 
-/// What one run of the stop hook did.
-struct Stopped {
+/// What one run of the built `xtask` did: its exit code and its stderr.
+struct Ran {
     code: Option<i32>,
     stderr: String,
 }
@@ -227,7 +228,7 @@ impl Scratch {
 
     /// Stops the agent of the session `id`, if any, in the checkout, with the payload's
     /// `stop_hook_active` as `stop_hook` says.
-    fn stop(&self, id: Option<&str>, stop_hook: StopHook) -> Stopped {
+    fn stop(&self, id: Option<&str>, stop_hook: StopHook) -> Ran {
         let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();
         let stop_hook_active = stop_hook == StopHook::Active;
@@ -237,7 +238,7 @@ impl Scratch {
         );
         let output = self.hook("stop", &payload, &[]);
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-        Stopped { code: output.status.code(), stderr }
+        Ran { code: output.status.code(), stderr }
     }
 
     /// How often the gate ran: the fake `just` writes one line per call.
@@ -364,7 +365,7 @@ fn stop_blocks_a_committed_violation_then_gives_up() {
     scratch.commit("violation");
     for attempt in 1..=3 {
         let stop_hook = if attempt > 1 { StopHook::Active } else { StopHook::Inactive };
-        let Stopped { code, stderr } = scratch.stop(Some("s1"), stop_hook);
+        let Ran { code, stderr } = scratch.stop(Some("s1"), stop_hook);
         assert_eq!(code, Some(2), "a failing gate blocks: {stderr}");
         assert!(stderr.contains(&format!("blocked stop {attempt} of 3")), "{stderr}");
         assert!(stderr.contains("violation.txt must not exist"), "the gate's output: {stderr}");
@@ -526,7 +527,26 @@ fn claim_under_claude_code_needs_a_session_id() {
 // workspace with a one-task plan and a bare remote, then read the claim commit on `task/a`.
 #[test]
 fn a_claim_under_claude_code_records_its_session() {
-    let scratch = Scratch::new("claim-records-session");
+    let scratch = claim_scratch("claim-records-session");
+    scratch.git(&["config", "user.name", "nami-test"]);
+    let message = claim_a(&scratch, Some("bot"), "nami-test");
+    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
+}
+
+// Goal: without `NAMI_AGENT_ID`, a claim names git's author, which agent sessions set through
+// `GIT_AUTHOR_NAME` alone, with no `user.name`. Method: as above, with no `user.name` in any
+// git configuration the binary reads, and a committer of another name.
+#[test]
+fn a_claim_names_the_author_from_the_environment() {
+    let scratch = claim_scratch("claim-names-author");
+    let message = claim_a(&scratch, None, "x");
+    assert!(message.starts_with("Claim a\n\nagent: x\nsession: s1\n\n"), "{message}");
+}
+
+/// A scratch workspace with a one-task plan, task `a`, pushed to `main` of a bare remote
+/// `origin`, and no `user.name` in its git configuration.
+fn claim_scratch(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
     scratch.write("Cargo.toml", "[workspace]\n");
     scratch.write("xtask/Cargo.toml", "[package]\n");
     scratch.write("docs/exec-plans/active/p/plan.md", "# Plan\n### a\n");
@@ -537,28 +557,36 @@ fn a_claim_under_claude_code_records_its_session() {
     let remote_path = scratch.directory.join("remote.git");
     let remote = remote_path.to_str().expect("the path is UTF-8");
     git(&scratch.directory, &["init", "--quiet", "--bare", remote]);
-    for config in [["user.name", "nami-test"], ["commit.gpgsign", "false"]] {
-        scratch.git(&["config", config[0], config[1]]);
-    }
+    scratch.git(&["config", "commit.gpgsign", "false"]);
     scratch.git(&["remote", "add", "origin", remote]);
     scratch.git(&["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    scratch
+}
 
+/// Claims task `a` of a [`claim_scratch`] workspace with the built binary, under Claude Code
+/// with session `s1`, and returns the claim commit's message. The binary runs with
+/// `NAMI_AGENT_ID` set to `agent` or else unset, `GIT_AUTHOR_NAME` set to `author`, a committer
+/// `nami-test`, and none of the user's git configuration.
+fn claim_a(scratch: &Scratch, agent: Option<&str>, author: &str) -> String {
+    assert!(!author.is_empty(), "git refuses an empty author name");
     let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
-    let output = Command::new(&xtask)
+    let mut command = Command::new(&xtask);
+    let _: &mut Command = command
         .args(["task", "claim", "a"])
         .current_dir(scratch.root())
         .env_remove("NAMI_TASK_REMOTE")
-        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1"), ("NAMI_AGENT_ID", "bot")])
-        .envs([("GIT_AUTHOR_NAME", "nami-test"), ("GIT_COMMITTER_NAME", "nami-test")])
+        .env_remove("NAMI_AGENT_ID")
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
+        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1")])
+        .envs([("GIT_AUTHOR_NAME", author), ("GIT_COMMITTER_NAME", "nami-test")])
         .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
-        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")])
-        .output()
-        .expect("xtask runs");
+        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")]);
+    let _: Option<&mut Command> = agent.map(|name| command.env("NAMI_AGENT_ID", name));
+    let output = command.output().expect("xtask runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
-    let message = git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"]);
-    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
+    git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"])
 }
 
 /// The calls the fake `cargo` recorded in `checkout`:
@@ -1094,4 +1122,157 @@ fn pr_body_is_checked_against_the_checkout() {
     assert!(no_owners[0].contains("cannot read .github/CODEOWNERS on main"), "{no_owners:?}");
     let none = check(&on_main, follow_ups_only, "work");
     assert!(none.iter().all(|problem| !problem.contains("CODEOWNERS on")), "{none:?}");
+}
+
+/// A scratch checkout that `xtask` takes for a workspace root: it has a `Cargo.toml` that
+/// declares `[workspace]` and an `xtask/Cargo.toml`.
+fn scratch_workspace(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.write("Cargo.toml", "[workspace]\n");
+    scratch.write("xtask/Cargo.toml", "[package]\n");
+    scratch
+}
+
+/// Runs the built `xtask` with `arguments` in `root`, with `environment` added and nothing on
+/// stdin.
+fn run_xtask(root: &Path, arguments: &[&str], environment: &[(&str, &Path)]) -> Ran {
+    let xtask = env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    assert!(!arguments.is_empty(), "xtask runs a command");
+    let output = Command::new(&xtask)
+        .args(arguments)
+        .current_dir(root)
+        .envs(environment.iter().copied())
+        .stdin(Stdio::null())
+        .output()
+        .expect("xtask runs");
+    let stderr = String::from_utf8(output.stderr).expect("xtask prints UTF-8");
+    Ran { code: output.status.code(), stderr }
+}
+
+/// The names of the files in `directory`, sorted.
+fn file_names(directory: &Path) -> Vec<String> {
+    let entries = fs::read_dir(directory).expect("the directory is readable");
+    let mut names: Vec<String> = entries
+        .map(|entry| entry.expect("the entry is readable").file_name().to_string_lossy().into())
+        .collect();
+    names.sort();
+    names
+}
+
+// Goal: `adr new` writes a policy ADR into `docs/design/` and a technical one into
+// `docs/decisions/`, the kind picked by the flag alone; a new ADR without a known kind and
+// `adr index --write` are refused with exit code 1, never a panic, and their own reason comes
+// first. The two `adr new` refusals then end with the usage line; `adr index --write` prints
+// none. Method: run the binary in a scratch workspace whose ADR directories hold only their
+// `README.md`, then check each refusal's exit code, the start of its stderr, whether that holds
+// the usage line, and that no ADR was written.
+#[test]
+fn adr_new_writes_the_kind_its_flag_names() {
+    let scratch = scratch_workspace("adr-dispatch");
+    let root = scratch.root();
+    scratch.write("docs/design/README.md", "# Policy\n");
+    scratch.write("docs/decisions/README.md", "# Technical\n");
+    let kinds =
+        [("--policy", "rules-a", "docs/design"), ("--technical", "data-b", "docs/decisions")];
+    for (flag, slug, directory) in kinds {
+        let ran = run_xtask(&root, &["adr", "new", flag, slug], &[]);
+        assert_eq!(ran.code, Some(0), "adr new {flag} succeeds: {}", ran.stderr);
+        let names = file_names(&root.join(directory));
+        assert_eq!(names.len(), 2, "{directory} gets one ADR beside its README: {names:?}");
+        assert_eq!(names[1], "README.md", "{names:?}");
+        assert!(names[0].ends_with(&format!("-{slug}.md")), "the ADR {slug}: {names:?}");
+    }
+    let new_kind = "adr: say which kind of ADR: `--policy`";
+    let refusals = [
+        (&["adr", "new", "--strategic", "a-slug"][..], new_kind, true),
+        (&["adr", "new", "a-slug"][..], new_kind, true),
+        (&["adr", "index", "--write"][..], "adr: the ADR index is no longer written", false),
+    ];
+    for (arguments, reason, with_usage) in refusals {
+        let ran = run_xtask(&root, arguments, &[]);
+        assert_eq!(ran.code, Some(1), "{arguments:?} is refused: {}", ran.stderr);
+        assert!(ran.stderr.starts_with(reason), "{arguments:?}: {}", ran.stderr);
+        let usage = ran.stderr.trim_end().ends_with("new --technical <slug> | index");
+        assert_eq!(usage, with_usage, "{arguments:?} and the usage line: {}", ran.stderr);
+    }
+    assert_eq!(file_names(&root.join("docs/design")).len(), 2, "a refusal writes nothing");
+    assert_eq!(file_names(&root.join("docs/decisions")).len(), 2, "a refusal writes nothing");
+}
+
+/// A stand-in for `cargo` and `rustfmt` under `cargo xtask fmt`: it records its name, the last
+/// component of the directory it runs in, and its arguments in the file that `NAMI_TEST_CALLS`
+/// names, and fails if `NAMI_TEST_FAILING` is its name.
+const FAKE_FORMATTER: &str = r#"#!/bin/sh
+echo "${0##*/}|${PWD##*/}|$*" >> "$NAMI_TEST_CALLS"
+if [ "${0##*/}" = "$NAMI_TEST_FAILING" ]; then
+    exit 1
+fi
+"#;
+
+// Goal: `cargo xtask fmt` and `fmt --check` run every formatter with the pinned nightly, pass
+// `--check` only when asked, and exit 0 only if every formatter does; any other argument is
+// refused before a formatter runs. Method: run the binary in a scratch workspace with the fake
+// formatter as both `cargo` and `rustfmt`, first on `PATH`. Run it three times per mode: with
+// none failing (`NAMI_TEST_FAILING=none`), with the two `cargo` runs failing (`cargo`), and
+// with the `rustfmt` run failing (`rustfmt`). Each time, compare the exit code, and the calls
+// recorded, in order: `cargo fmt --all` in the root, `cargo fmt` in `lints/`, then `rustfmt`
+// on the UI cases in `lints/`.
+#[test]
+fn fmt_exits_as_its_formatters_do() {
+    let scratch = scratch_workspace("fmt-dispatch");
+    let root = scratch.root();
+    scratch.write("lints/ui/main.rs", "fn main() {}\n");
+    let formatters = scratch.directory.join("formatters");
+    fs::create_dir_all(&formatters).expect("the scratch directory is writable");
+    for tool_name in ["cargo", "rustfmt"] {
+        let tool = formatters.join(tool_name);
+        fs::write(&tool, FAKE_FORMATTER).expect("the scratch directory is writable");
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).expect("it is ours");
+    }
+    let system_path = env::var_os("PATH").expect("PATH is set");
+    let entries = iter::once(formatters).chain(env::split_paths(&system_path));
+    let path = env::join_paths(entries).expect("the scratch path holds no separator");
+    let calls = scratch.directory.join("formatter-calls");
+    let fmt = |arguments: &[&str], failing: &str| -> (Ran, Vec<String>) {
+        if calls.exists() {
+            fs::remove_file(&calls).expect("the scratch directory is writable");
+        }
+        let environment = [
+            ("PATH", Path::new(&path)),
+            ("NAMI_TEST_CALLS", calls.as_path()),
+            ("NAMI_TEST_FAILING", Path::new(failing)),
+        ];
+        let command: Vec<&str> = iter::once("fmt").chain(arguments.iter().copied()).collect();
+        let ran = run_xtask(&root, &command, &environment);
+        let recorded = match fs::read_to_string(&calls) {
+            Ok(recorded) => recorded,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("cannot read the formatter calls: {error}"),
+        };
+        (ran, recorded.lines().map(str::to_owned).collect())
+    };
+    let nightly = format!("+{SCRATCH_NIGHTLY}");
+    let expected = |check: &str| {
+        vec![
+            format!("cargo|checkout|{nightly} fmt --all{check}"),
+            format!("cargo|lints|{nightly} fmt{check}"),
+            format!("rustfmt|lints|{nightly} --edition 2024{check} ui/main.rs"),
+        ]
+    };
+    for (arguments, check) in [(&[][..], ""), (&["--check"][..], " --check")] {
+        let (passed, passed_calls) = fmt(arguments, "none");
+        assert_eq!(passed.code, Some(0), "fmt {arguments:?} passes: {}", passed.stderr);
+        assert_eq!(passed_calls, expected(check), "fmt {arguments:?} runs every formatter");
+        for failing in ["cargo", "rustfmt"] {
+            let (failed, failed_calls) = fmt(arguments, failing);
+            assert_eq!(failed.code, Some(1), "fmt {arguments:?} fails with {failing}");
+            assert!(failed.stderr.contains("fmt: a formatter run failed"), "{}", failed.stderr);
+            assert_eq!(failed_calls, expected(check), "a failed run does not stop the others");
+        }
+    }
+    let (refused, refused_calls) = fmt(&["--write"], "none");
+    assert_eq!(refused.code, Some(1), "an unknown argument is refused: {}", refused.stderr);
+    assert!(refused.stderr.starts_with("usage: cargo xtask fmt [--check]"), "{}", refused.stderr);
+    assert_eq!(refused_calls, Vec::<String>::new(), "and no formatter runs");
 }

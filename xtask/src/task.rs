@@ -17,9 +17,10 @@
 //!   sets it, plus advisory lines on such a branch ([`passes`]).
 //!
 //! The remote is `origin`, or `$NAMI_TASK_REMOTE`. A claim records `$NAMI_AGENT_ID` (default:
-//! git's `user.name`) and `$NAMI_SESSION_ID`, which the session-start hook exports. Under
-//! Claude Code (`$CLAUDECODE` set), `claim` refuses to run without a session ID. Issues come
-//! from GitHub through `gh` (`crate::issue`).
+//! git's author name as `git var GIT_AUTHOR_IDENT` resolves it: `$GIT_AUTHOR_NAME`, then git's
+//! configuration) and `$NAMI_SESSION_ID`, which the
+//! session-start hook exports. Under Claude Code (`$CLAUDECODE` set), `claim` refuses to run
+//! without a session ID. Issues come from GitHub through `gh` (`crate::issue`).
 
 use std::{env, iter};
 
@@ -745,13 +746,30 @@ fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
 /// Fails as [`holder_of`] does.
 fn holder(root: &Path) -> Result<String, String> {
     let agent = env::var("NAMI_AGENT_ID").ok();
-    let user_name = claims::git(root, &["config", "user.name"], &[], None).ok();
+    // Agent sessions name git's author only through `GIT_AUTHOR_NAME`, with no `user.name`;
+    // `git var` resolves the author as the claim commit does. It fails without an identity,
+    // which leaves no author.
+    let ident = claims::git(root, &["var", "GIT_AUTHOR_IDENT"], &[], None).ok();
+    let author = ident.as_deref().and_then(ident_name);
     // `run` has already refused a claim under Claude Code without a session.
-    holder_of(agent.as_deref(), user_name.as_deref(), session_variable().as_deref())
+    holder_of(agent.as_deref(), author, session_variable().as_deref())
+}
+
+/// The name in `ident`, an identity line as `git var GIT_AUTHOR_IDENT` prints it:
+/// `<name> <<email>> <time> <zone>`. None if the line has no `<email>`: git strips `<`, `>`
+/// and line breaks from a name and an email, so the first `<` opens the email and the first
+/// `>` closes it.
+fn ident_name(ident: &str) -> Option<&str> {
+    let (name, rest) = ident.split_once('<')?;
+    let (email, _when) = rest.split_once('>')?;
+    assert!(!name.contains(['>', '\n']), "git strips `>` and line breaks from a name");
+    assert!(!email.contains('\n'), "git strips line breaks from an email");
+    Some(name.trim())
 }
 
 /// The holder paragraph of a claim commit, `agent: <agent>` and `session: <session>` on a line
-/// each. The agent is `agent` (`NAMI_AGENT_ID`), else `user_name` (git's `user.name`), else
+/// each. The agent is `agent` (`NAMI_AGENT_ID`), else `author` (git's author name as
+/// `git var GIT_AUTHOR_IDENT` resolves it: `GIT_AUTHOR_NAME`, then git's configuration), else
 /// `unknown`; the session is `session` (`NAMI_SESSION_ID`) as [`claim_session`] takes it.
 ///
 /// # Errors
@@ -760,17 +778,17 @@ fn holder(root: &Path) -> Result<String, String> {
 /// `session` is set but not a session ID.
 fn holder_of(
     agent: Option<&str>,
-    user_name: Option<&str>,
+    author: Option<&str>,
     session: Option<&str>,
 ) -> Result<String, String> {
-    let name = [agent, user_name]
+    let name = [agent, author]
         .into_iter()
         .flatten()
         .map(str::trim)
         .find(|given| !given.is_empty())
         .unwrap_or("unknown");
     if name.contains(char::is_control) {
-        return Err("cannot claim: the agent's name (NAMI_AGENT_ID, or else git's user.name) \
+        return Err("cannot claim: the agent's name (NAMI_AGENT_ID, or else git's author name) \
                     holds a control character, such as a line break"
             .to_owned());
     }
@@ -938,8 +956,8 @@ mod tests {
     use std::slice;
 
     use super::{
-        Harness, Stage, State, claim_session, claims, holder_of, outside_owner_paths, plan_stage,
-        states,
+        Harness, Stage, State, claim_session, claims, holder_of, ident_name, outside_owner_paths,
+        plan_stage, states,
     };
     use crate::task::claims::{Claim, ClaimCommit};
     use crate::task::plan::Task;
@@ -1081,6 +1099,19 @@ mod tests {
         assert_eq!(in_claude_code(Some("s1")), Ok("s1".to_owned()), "with one it claims");
         let elsewhere = claim_session(None, Harness::Elsewhere);
         assert_eq!(elsewhere, Ok("-".to_owned()), "outside Claude Code");
+    }
+
+    // Goal: the holder's fallback name is the name in git's author identity line, as
+    // `git var GIT_AUTHOR_IDENT` prints it, spaces and brackets in the name included; a line
+    // without a whole `<email>` names no one.
+    #[test]
+    fn the_author_name_comes_from_the_ident_line() {
+        let bot = "nami-agent[bot] <1+nami-agent[bot]@users.noreply.github.com> 1796246337 +0200";
+        assert_eq!(ident_name(bot), Some("nami-agent[bot]"), "an app's name");
+        assert_eq!(ident_name("A B <a@b> 0 +0000\n"), Some("A B"), "a name with a space");
+        assert_eq!(ident_name("x <x@example.invalid> 0 +0000"), Some("x"));
+        assert_eq!(ident_name("no email"), None, "a line without `<` names no one");
+        assert_eq!(ident_name("x <x@example.invalid"), None, "an email that is not closed");
     }
 
     // Goal: only the plan files that `plan::load` reads count at the base, each with its stage;

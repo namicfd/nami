@@ -466,10 +466,12 @@ pub fn flip_problems(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
-    use super::{flips, only_passes_set, reopened, task_of_branch};
+    use super::{Services, flips, only_passes_set, reopened, task_of_branch};
+    use crate::task::acceptance::Nextest;
     use crate::task::plan::Task;
+    use crate::task::pulls::{GhProcess, GitHubPulls};
 
     /// Task `id`, which does not pass yet.
     fn task(id: &str) -> Task {
@@ -512,6 +514,19 @@ mod tests {
         let other = base.replace("\"a\"", "\"b\"");
         assert!(only_passes_set("t", base, &other).is_err(), "another field changed");
         assert!(only_passes_set("t", base, "").is_err(), "lines removed");
+    }
+
+    // Goal: the hand-written `Debug` names the type and marks both services, which have no
+    // `Debug`, as left out.
+    #[test]
+    fn services_debug_names_the_type() {
+        let root = Path::new("checkout");
+        let gh = GhProcess::new(root);
+        let pulls = GitHubPulls::new(&gh);
+        let tests = Nextest::new(root);
+        let services = Services { pulls: &pulls, tests: &tests };
+        assert_eq!(format!("{services:?}"), "Services { .. }");
+        assert_eq!(format!("{services:#?}"), "Services { .. }", "with no field, `#` adds no lines");
     }
 
     // Goal: `task/<id>` names its task; issues, other branches and forks name none.

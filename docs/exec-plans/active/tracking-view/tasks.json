@@ -1,0 +1,120 @@
+{
+  "tasks": [
+    {
+      "id": "lints-nightly-port",
+      "title": "Move the dylint lints to the newest nightly that builds gpui and port their source to its compiler API, with every UI case unchanged (#288)",
+      "depends_on": [
+        "lints-signatures-division"
+      ],
+      "owner_paths": [
+        "lints/rust-toolchain.toml",
+        "lints/Cargo.toml",
+        "lints/Cargo.lock",
+        "lints/src"
+      ],
+      "acceptance": [
+        "nami_lints::ui",
+        "nami_lints::the_nightly_has_str_trim_prefix"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-scaffold",
+      "title": "apps/taskui: a gpui app that renders a board headlessly, and the deny.toml split (ADR-20261201-2115)",
+      "depends_on": [
+        "lints-nightly-port"
+      ],
+      "owner_paths": [
+        "apps",
+        "xtask/tests/workflows.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "deny.toml",
+        "justfile",
+        ".github/workflows/ci.yml",
+        ".github/workflows/taskui.yml",
+        ".github/CODEOWNERS"
+      ],
+      "acceptance": [
+        "taskui::headless::tests::a_shot_draws_every_label",
+        "taskui::headless::tests::a_shot_has_the_window_size",
+        "taskui::headless::tests::the_fixed_board_has_three_lanes",
+        "xtask::workflows::the_macos_job_runs_the_tests_and_the_binary",
+        "xtask::workflows::ci_installs_software_vulkan"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-model",
+      "title": "taskui: the board model from plans and claims, its JSON state, and a deterministic layered layout of the dependency graph",
+      "depends_on": [
+        "taskui-scaffold",
+        "rustdoc-gate"
+      ],
+      "owner_paths": [
+        "apps/taskui/src",
+        "apps/taskui/tests"
+      ],
+      "acceptance": [
+        "taskui::model::tests::states_match_a_hand_written_fixture",
+        "taskui::model::tests::the_state_round_trips_through_json",
+        "taskui::layout::tests::every_dependency_sits_in_an_earlier_layer",
+        "taskui::layout::tests::the_layout_is_deterministic"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-agent-driver",
+      "title": "taskui shot and taskui script: agents render any state, run actions, and read a text snapshot of the board",
+      "depends_on": [
+        "taskui-model"
+      ],
+      "owner_paths": [
+        "apps/taskui/src",
+        "apps/taskui/tests"
+      ],
+      "acceptance": [
+        "taskui::script::tests::a_script_runs_its_actions_in_order",
+        "taskui::script::tests::an_unknown_action_names_the_known_ones",
+        "taskui::snapshot::tests::the_text_snapshot_names_every_visible_card",
+        "taskui::golden::the_board_matches_its_golden_image"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-board",
+      "title": "taskui: the interactive board: plan lanes, dependency edges, pan and zoom, and a click that focuses a task's chain and opens its details",
+      "depends_on": [
+        "taskui-agent-driver"
+      ],
+      "owner_paths": [
+        "apps/taskui/src",
+        "apps/taskui/tests"
+      ],
+      "acceptance": [
+        "taskui::board::tests::selecting_a_card_focuses_its_chain",
+        "taskui::board::tests::the_details_show_the_plan_section_and_the_claim",
+        "taskui::board::tests::zoom_keeps_the_point_under_the_cursor"
+      ],
+      "passes": false
+    },
+    {
+      "id": "taskui-live",
+      "title": "taskui: live refresh of claims and passes, a now view that folds finished work, search, and the critical path",
+      "depends_on": [
+        "taskui-board"
+      ],
+      "owner_paths": [
+        "apps/taskui/src",
+        "apps/taskui/tests"
+      ],
+      "acceptance": [
+        "taskui::live::tests::a_new_claim_appears_after_a_refresh",
+        "taskui::board::tests::finished_tasks_fold_into_a_count_per_plan",
+        "taskui::board::tests::search_dims_the_cards_that_do_not_match",
+        "taskui::model::tests::the_critical_path_is_the_longest_unfinished_chain"
+      ],
+      "passes": false
+    }
+  ]
+}

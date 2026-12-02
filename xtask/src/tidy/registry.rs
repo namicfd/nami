@@ -179,24 +179,62 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "cargo-locked",
+        kind: RuleKind::Source,
+        summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
+                  in `.github/actions/` and in the `justfile` passes `--locked`, and every \
+                  `cargo mutants` run passes `--cargo-arg=--locked`, so that no build in CI or \
+                  `just` rewrites `Cargo.lock`.",
+        detail: "Reads every `.yml` or `.yaml` file directly in `.github/workflows/`, every \
+                 `action.yml` or `action.yaml` below `.github/actions/` (the walk enters an \
+                 action's directories whatever their names), and the root file named \
+                 `justfile` (not `Justfile` or `.justfile`), as words, without a shell or YAML \
+                 parser. A command is the words after a word `cargo`, \
+                 alone or after `(` or `@`, outside quotes, up to a pipe, an or-list, `&&`, \
+                 `--` (the program's arguments follow it), or a word that ends in `)` or `;`, \
+                 on one line or on lines that a trailing `\\` joins. Comments, from the first \
+                 ` #` on, and every line that starts with a YAML key other than `run`, are \
+                 skipped. Exempt: \
+                 `cargo xtask`, whose alias in `.cargo/config.toml` passes `--locked` (the rule \
+                 does not read the alias, and the alias locks only xtask's own build, not the \
+                 cargo commands xtask runs: #270), and `cargo mutants --list`, which builds \
+                 nothing. It misses a command inside quotes, as in `\"$(cargo ..)\"` or \
+                 `bash -c 'cargo ..'`, after a backtick or a `;` with no space, after a ` #` \
+                 inside quotes, a YAML-quoted value such as `run: \"cargo ..\"`, an operator \
+                 glued to a word, as in `cargo build&&x --locked`, a shell line in a literal \
+                 `run` block that starts like a YAML key, such as `foo:cargo test`, a local \
+                 action outside `.github/actions/`, such as a root `action.yml`, and an action \
+                 inside a nested checkout below `.github/actions/`, which the walk skips. It \
+                 reports a command that builds nothing and takes no `--locked`, such as \
+                 `cargo fmt`, the first line of a command that a YAML folded block (`>-`) \
+                 continues on the next, even when `--locked` is there, and a word `cargo` on a \
+                 continuation line of a block scalar under another key, such as a multi-line \
+                 `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
+                 its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
+                 `src/cargo.rs`).",
+        reference: "ADR-0001",
+    },
+    Rule {
         id: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
                   round (`round <n>`): comments describe the code as it is.",
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
-                 is wrapped over two lines is found. Code is not read: a code span, which \
-                 Markdown ends with its paragraph, and the lines of a ``` or ~~~ fence. \
+                 is wrapped over two lines is found. Code is not read: in a doc comment, the \
+                 lines of a ``` or ~~~ fence that a matching fence closes (one that nothing \
+                 closes is plain text, and `//` comments have no fences), and each code span, \
+                 which opens at a run of backticks and closes at the next run of the same \
+                 length in its paragraph, as in Markdown; a backtick that \
+                 nothing closes is plain text, so a number after it is reported. \
                  `lints/ui/` is exempt, because its files are compiler test input, and so is a \
                  fixture's virtual-path line. Not reported, and left to review: history \
                  without a number, such as \"used to\" or \"review of the head\", whose words \
                  also describe the review code itself; a number written without `#`, such as \
-                 \"PR 51\", which tests use for their own data; a backtick escaped with a \
-                 backslash, which still opens a span here; a number after an unpaired backtick, \
-                 which pairs with the next backtick of its paragraph, as in Markdown; a number in \
-                 an indented code block, which is read as prose and so is reported. \
-                 \"round 2 places\" is reported as a review round: write \"round to 2 \
-                 places\".",
+                 \"PR 51\", which tests use for their own data; a number inside a span that a \
+                 stray backtick opens and a later one closes, or that a backslash-escaped \
+                 backtick opens. Reported though it may be meant as prose or code: a number in \
+                 an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
