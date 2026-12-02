@@ -60,7 +60,8 @@ pub struct Vocabulary {
     pub names: BTreeSet<String>,
     /// Tidy's rule IDs.
     pub rules: BTreeSet<String>,
-    /// The names of the dylint lints that `main`'s `lints/` declares.
+    /// The names of the dylint lints that `root`'s `lints/` declares, which is main's in CI
+    /// (see [`Vocabulary::load`]).
     pub lints: BTreeSet<String>,
 }
 

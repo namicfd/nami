@@ -26,7 +26,7 @@ use id::{AdrId, Stamp, is_slug};
 
 use crate::tidy::{ADR_DIRECTORIES, Violation};
 
-/// The usage line that every argument error of `cargo xtask adr` ends with.
+/// The usage line that ends `cargo xtask adr`'s errors for unknown or malformed arguments.
 const USAGE: &str = "usage: cargo xtask adr new --policy <slug> | new --technical <slug> | index";
 
 /// Minutes that [`new_adr`] tries after the current one when that one is taken.

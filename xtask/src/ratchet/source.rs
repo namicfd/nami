@@ -287,9 +287,9 @@ pub fn check_calls(relative: &str, text: &str) -> Result<BTreeSet<(String, Strin
 /// each rule module, and the lints declared and registered. Each reading holds its own files of the
 /// head to the dialect, as [`dialect::check_head`] does for all of them, and fails alone: a file
 /// that cannot be read, or that is outside the dialect, leaves out only the readings of that file,
-/// and the others' findings are recorded (review of #57, round 13). A head file that cannot be read
-/// so is a form the ratchet refuses ([`Reason::Refused`]); a base file that cannot be read is
-/// missing evidence ([`Reason::Evidence`]).
+/// and the others' findings are recorded. A head file that cannot be read so is a form the ratchet
+/// refuses ([`Reason::Refused`]); a base file that cannot be read is missing evidence
+/// ([`Reason::Evidence`]).
 pub fn check(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     let readings = [registry_findings(base, head)]
         .into_iter()
@@ -472,7 +472,7 @@ pub fn rules_without_cases(base: &Path, tree: &Path) -> Result<Vec<String>, Stri
 ///
 /// A new rule is registered in the head and not in the base, and its code sits in a rule path of
 /// the head. A new rule's case comes with the head, which the canonical new rule shows; without
-/// one, nothing but the head's own tests would say that it fires (review of #55, thread 2).
+/// one, nothing but the head's own tests would say that it fires.
 ///
 /// # Errors
 ///

@@ -340,7 +340,7 @@ impl Code {
 /// The new items of the diff that a dispatch call or an `impl` may name.
 ///
 /// They are keyed by the file that defines them: a name alone would let a new type in one file
-/// vouch for an `impl` of an existing type of the same name in another (review of #57, round 5).
+/// vouch for an `impl` of an existing type of the same name in another.
 #[derive(Debug, Default)]
 pub struct NewNames {
     /// `(file, function)`: new top-level functions.
@@ -522,13 +522,12 @@ fn reads_outside(tokens: TokenStream, named: &BTreeSet<String>) -> Option<String
 
 /// The names that reach the compiler's shared state from lint code.
 ///
-/// They are the diagnostic context and the session, and the calls that reset, steal or flush
-/// what other lints reported. A name is refused if it equals one of them or starts with one
-/// followed by `_` (`steal_*`, `emit_stashed_*`); `sessions` or `dcxs` pass, as names that
-/// reach nothing. A new lint pass shares the `LateContext` with the existing ones, so
-/// `cx.tcx.dcx().reset_err_count()` in its `check_crate_post` would make the reports of
-/// `nami_recursion` exit 0 (review of #57, round 7). `lint::exits_agree` turns such a run into
-/// no verdict; this refuses it earlier.
+/// They are the diagnostic context and the session, and the calls that reset, steal or flush what
+/// other lints reported. A name is refused if it equals one of them or starts with one followed by
+/// `_` (`steal_*`, `emit_stashed_*`); `sessions` or `dcxs` pass, as names that reach nothing. A new
+/// lint pass shares the `LateContext` with the existing ones, so `cx.tcx.dcx().reset_err_count()`
+/// in its `check_crate_post` would make the reports of `nami_recursion` exit 0. `lint::exits_agree`
+/// turns such a run into no verdict; this refuses it earlier.
 pub const COMPILER_STATE: [&str; 7] =
     ["dcx", "sess", "session", "reset_err_count", "steal", "abort_if_errors", "emit_stashed"];
 
@@ -552,8 +551,8 @@ fn compiler_state(path: &str, named: &BTreeSet<String>) -> Option<String> {
 
 /// The macros that read the source tree or the environment as code compiles.
 ///
-/// A new item, a test among them, may not use them: a test that pins `include_str!(file!())`
-/// kills every mutant of the file without testing a rule (review of #57, round 5).
+/// A new item, a test among them, may not use them: a test that pins `include_str!(file!())` kills
+/// every mutant of the file without testing a rule.
 pub const INPUT_MACROS: [&str; 6] =
     ["include", "include_str", "include_bytes", "file", "env", "option_env"];
 

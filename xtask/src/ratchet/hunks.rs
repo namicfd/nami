@@ -145,7 +145,7 @@ fn covered(first: u32, lines: &[String], ranges: &[(u32, u32)]) -> bool {
 ///
 /// Each of its lines, on both sides, is a comment or blank, or lies inside an exempt range of its
 /// side. Line by line, so that a hunk of two new declarations with a blank line between them is
-/// exempt (review of #57, round 8).
+/// exempt.
 #[must_use]
 pub fn is_exempt(hunk: &Hunk, head_ranges: &[(u32, u32)], base_ranges: &[(u32, u32)]) -> bool {
     covered(hunk.head_first, &hunk.added, head_ranges)

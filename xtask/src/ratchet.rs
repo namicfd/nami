@@ -127,10 +127,10 @@ const FROZEN: &str = "xtask/fixtures/ratchet";
 /// It is `xtask/fixtures/ratchet/<relative>.frozen`, a snapshot that the tests read instead of the
 /// live file. The tests edit their inputs by exact text, so on the live files an additive change,
 /// such as a dispatch call at the tail of `text::check`, would break them, and the ratchet could
-/// never vouch for it (review of #57, round 8). Only the guard `the_rule_paths_are_in_the_dialect`
-/// reads the live rule files, and it anchors on no text. The canonical end-to-end tests copy the
-/// live tree on purpose, and are run by hand: they apply the diffs of [`canonical`] to the frozen
-/// copies, and stop with what to update if a live file they edit no longer equals its copy.
+/// never vouch for it. Only the guard `the_rule_paths_are_in_the_dialect` reads the live rule
+/// files, and it anchors on no text. The canonical end-to-end tests copy the live tree on purpose,
+/// and are run by hand: they apply the diffs of [`canonical`] to the frozen copies, and stop with
+/// what to update if a live file they edit no longer equals its copy.
 #[must_use]
 pub fn frozen(relative: &str) -> String {
     assert!(!relative.starts_with('/'), "a frozen copy is named by a relative path");
@@ -176,12 +176,12 @@ impl Check {
 
 /// A step of the judge, and the phase of `observe` that gathers its evidence.
 ///
-/// Every step has the form `fn step(.., verdict: &mut Verdict)` and returns nothing: it records
-/// each finding into the verdict the moment it is known, and a failure as [`Verdict::fail`], so
-/// that no `?` can cross a step and drop what another step found (review of #57, round 13). Each
-/// phase of `observe` records its failure in the observations and the others go on, and the judge's
-/// step fails on it (round 14). The fault-injection test plants failures and findings at the steps'
-/// real read and record points ([`Faults`]).
+/// Every step has the form `fn step(., verdict: &mut Verdict)` and returns nothing: it records each
+/// finding into the verdict the moment it is known, and a failure as [`Verdict::fail`], so that no
+/// `?` can cross a step and drop what another step found. Each phase of `observe` records its
+/// failure in the observations and the others go on, and the judge's step fails on it. The
+/// fault-injection test plants failures and findings at the steps' real read and record points
+/// ([`Faults`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
     /// The changed paths, CODEOWNERS and the head tree's fingerprint.
@@ -284,7 +284,7 @@ pub struct Faults {
 ///
 /// Each reason says whether a code owner's approval of the head settles it. Only what is unprovable
 /// though the evidence is complete is settled; evidence that is missing, unreadable or mismatched,
-/// or a tool that failed, never is: the PR is fixed or the job re-run (review of #57, round 14).
+/// or a tool that failed, never is: the PR is fixed or the job re-run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reason {
     /// Evidence that is missing, unreadable or mismatched, a check that was skipped, or a tool
@@ -780,9 +780,9 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
-/// what was already observed (review of #57, round 14): the fingerprints, the tidy corpus with end
-/// to end, the lint library, the lint cases, and the mutation and null-mutant runs of each
-/// workspace. The judge's step for a phase fails on its recorded failure.
+/// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
+/// the lint cases, and the mutation and null-mutant runs of each workspace. The judge's step for a
+/// phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -894,12 +894,11 @@ pub fn judge_unobserved(base: &Path, head: &Path, tools: &Tools<'_>, reason: &st
 
 /// Judges `observed`, or the reason there are none, into one accumulator.
 ///
-/// Every step of [`STEPS`] has the form `fn step(.., verdict: &mut Verdict)` and returns nothing:
-/// it records each finding the moment it is known, and a failure as [`Verdict::fail`], and the
-/// judge goes on to the next step whatever failed. So no failure drops a finding (review of #57,
-/// rounds 11 to 13), and the fault-injection test checks that for every pair of steps. A step whose
-/// inputs a failed step did not give, such as the corpus without observations of these trees, is
-/// entered and finds nothing.
+/// Every step of [`STEPS`] has the form `fn step(., verdict: &mut Verdict)` and returns nothing: it
+/// records each finding the moment it is known, and a failure as [`Verdict::fail`], and the judge
+/// goes on to the next step whatever failed. So no failure drops a finding, and the fault-injection
+/// test checks that for every pair of steps. A step whose inputs a failed step did not give, such
+/// as the corpus without observations of these trees, is entered and finds nothing.
 #[must_use]
 pub fn judge_with(
     base: &Path,
@@ -1293,9 +1292,9 @@ pub fn check_all(base: &Path, head: &Path, tools: &Tools<'_>) -> Verdict {
 /// such as a file outside the dialect, a symbolic link or a name the walk refuses ([`tree`]). Each
 /// becomes a note, and so does each unproven item, and the verdict passes. Evidence that is
 /// missing, unreadable or mismatched, a tool that failed, and a merge group whose rule-path diff is
-/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run
-/// (review of #57, rounds 14 and 15). A verdict with any finding is never settled: it fails, and
-/// its summary lists what was not judged as well (round 11).
+/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run.
+/// A verdict with any finding is never settled: it fails, and its summary lists what was not judged
+/// as well.
 ///
 /// # Errors
 ///

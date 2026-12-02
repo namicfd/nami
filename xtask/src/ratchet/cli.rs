@@ -77,7 +77,8 @@ struct Arguments {
     pull: Option<u32>,
     /// `--pr-head`: the pull request's head commit that is judged.
     pull_head: Option<String>,
-    /// `--reviewer`: the reviewer app's login; `None` until the app exists.
+    /// `--reviewer`: the reviewer app's login, or `None` when the option is absent or empty, as
+    /// it is when the repository variable is unset.
     reviewer: Option<String>,
     /// `--commits`: the commits judged, as `<base>..<head>`, for the summary.
     commits: Option<String>,

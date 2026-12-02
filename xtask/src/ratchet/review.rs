@@ -344,10 +344,10 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
 /// too, except on a pull request they opened. It records the finding that the reviewer opened the
 /// PR, then those of its requests for changes, then those of its threads, page by page, each as
 /// soon as it is read. Whatever cannot be read fails the step without dropping a finding read
-/// before or after it (review of #57, round 13): GitHub cannot be asked, the head has moved on from
-/// `judged`, or `reviewer` is not an app other than the agents' own. It records the app's approval,
-/// which an edit needs, only when the reviewer's latest decision approves the head and the gate
-/// read everything and found nothing.
+/// before or after it: GitHub cannot be asked, the head has moved on from `judged`, or `reviewer`
+/// is not an app other than the agents' own. It records the app's approval, which an edit needs,
+/// only when the reviewer's latest decision approves the head and the gate read everything and
+/// found nothing.
 pub fn check(
     reviews: &dyn Reviews,
     pull: u32,

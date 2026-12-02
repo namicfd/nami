@@ -181,7 +181,7 @@ pub fn refused(root: &Path) -> io::Result<Vec<(String, String)>> {
 ///
 /// They are sorted. Refused paths are never among them: no reader can open them by their key. A key
 /// that either tree refuses is dropped from both, so that a file the other tree holds under it is
-/// not compared against nothing (review of #57, round 16); the judge refuses the head instead.
+/// not compared against nothing; the judge refuses the head instead.
 ///
 /// # Errors
 ///
