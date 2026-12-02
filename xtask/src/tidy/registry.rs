@@ -192,7 +192,11 @@ pub const RULES: &[Rule] = &[
                  without a number, such as \"used to\" or \"review of the head\", whose words \
                  also describe the review code itself; a number written without `#`, such as \
                  \"PR 51\", which tests use for their own data; a backtick escaped with a \
-                 backslash, which still opens a span here.",
+                 backslash, which still opens a span here; a number after an unpaired backtick, \
+                 which pairs with the next backtick of its paragraph, as in Markdown; a number in \
+                 an indented code block, which is read as prose and so is reported. \
+                 \"round 2 places\" is reported as a review round: write \"round to 2 \
+                 places\".",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {

@@ -435,12 +435,11 @@ mod tests {
         );
         let nested = format!("gh-readonly-queue/release/1.x/pr-7-{SHA}");
         assert_eq!(queue_entry(&nested), Some(entry("release/1.x", 7, SHA)));
-        // Real refs, from runs 46132237802 and 46132239140, as a record of GitHub's format: the
-        // trailing SHA is the group's base commit, never the PR head. PR 55's group sat on main
-        // at 3706935 (its head was 2a7af8d), and PR 85's, queued behind it, on PR 55's group
-        // commit 200bf9e. The parser only splits the ref, so these cases cannot tell a base from
-        // a head; what reads the SHA as the base is the code that uses `base_sha`, and the
-        // workflow's own check that the ref ends in `merge_group.base_sha`.
+        // Refs in the form GitHub gives them: the trailing SHA is the group's base commit, never
+        // the PR head. The first group sits on a commit of `main`, and the second, queued behind
+        // it, on the first group's commit. The parser only splits the ref, so these cases cannot
+        // tell a base from a head; what reads the SHA as the base is the code that uses
+        // `base_sha`, and the workflow's own check that the ref ends in `merge_group.base_sha`.
         let main_base_sha = "3706935606fcb8052da5d8c59450d166e62b5194";
         let group_ahead_sha = "200bf9ef7b7055db037ca0e77dbee2578bebeec7";
         assert_eq!(

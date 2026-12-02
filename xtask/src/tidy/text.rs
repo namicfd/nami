@@ -50,9 +50,9 @@ const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, so a
 /// reference that rustfmt wrapped over two lines is still found. Its prose is its text without
 /// code: the lines of a fenced code block, and each code span, read as Markdown reads them
-/// across the whole block (`without_code_spans`). So `#1` in backticks, such as a positional
-/// argument, is code and not history. A first line that names a fixture's virtual path is no
-/// comment of the file, and is skipped.
+/// within each paragraph of the block (`without_code_spans`). So `#1` in backticks, such as a
+/// positional argument, is code and not history. A first line that names a fixture's virtual path
+/// is no comment of the file, and is skipped.
 fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
     if path.starts_with(COMMENT_HISTORY_EXEMPT) {
         return Vec::new();
