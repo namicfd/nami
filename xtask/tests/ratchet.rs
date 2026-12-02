@@ -63,6 +63,8 @@ exit "$code"
 ///   `missed.txt` out while `<dir>/src/no-missed-file` exists. The mutants listed in
 ///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and the
 ///   run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
+/// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
+///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked` it is unexpected.
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
 ///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
@@ -145,6 +147,13 @@ if [ "$1" = nextest ] || [ "$1" = test ]; then
                 exit 101
             fi
         done < fake-pins.txt
+    fi
+    exit 0
+fi
+if [ "$1 $2" = "metadata --locked" ]; then
+    if [ -e stale-lock ]; then
+        echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed" >&2
+        exit 101
     fi
     exit 0
 fi
@@ -797,6 +806,29 @@ fn a_dylint_exit_that_disagrees_is_no_verdict() {
     }
     let end_to_end = judge(&case.base(), &case.head(), &library_agrees, &tools).unwrap_err();
     assert!(end_to_end.contains("`xtask dylint` on lints/ui/main.rs exited 0"), "{end_to_end}");
+}
+
+// Goal: a lint library is built only from the `lints/Cargo.lock` its tree holds (ADR-0001).
+// `cargo dylint` has no `--locked`, so a side whose lock cargo would rewrite is no verdict, says
+// which side and why, and runs no library: the head's runs are not observed, and the base's
+// expectations are not read.
+#[test]
+fn a_stale_lint_lock_is_no_verdict() {
+    let case = Case::new("stale-lock");
+    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    write(&case.head(), "lints/stale-lock", "");
+    let head = check(&case.base(), &case.head(), &tools).expect_err("the head's lock is stale");
+    assert!(head.contains("the head's `lints/Cargo.lock` is stale"), "{head}");
+    assert!(head.contains("because --locked was passed"), "{head}");
+    let observed = observe(&case.base(), &case.head(), &tools);
+    assert_eq!(observed.failures_of(Step::LintLibrary).count(), 1, "{:?}", observed.failures);
+    let library_runs = observed.runs.iter().filter(|run| run.subject == "lints/ui");
+    assert_eq!(library_runs.count(), 0, "no library is run from a stale lock");
+    fs::remove_file(case.head().join("lints/stale-lock")).unwrap();
+    let _fresh = observed_cleanly(&case.base(), &case.head(), &tools);
+    write(&case.base(), "lints/stale-lock", "");
+    let base = check(&case.base(), &case.head(), &tools).expect_err("the base's lock is stale");
+    assert!(base.contains("the base's `lints/Cargo.lock` is stale"), "{base}");
 }
 
 // Goal: the head's own UI cases go through the ratchet's harness before they merge

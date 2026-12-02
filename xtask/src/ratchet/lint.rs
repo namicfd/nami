@@ -861,8 +861,8 @@ fn write_package(directory: &Path, name: &str, cases: &[UiCase]) -> io::Result<(
     fs::write(directory.join("Cargo.toml"), manifest.concat())
 }
 
-/// Compiles the package with the lint library of the tree at `root`. Returns cargo's output,
-/// and its non-JSON output for the findings.
+/// Compiles the package with the lint library of the tree at `root`, once [`check_lock`] has
+/// passed. Returns cargo's output, and its non-JSON output for the findings.
 ///
 /// Each side builds in its own target directory: the two libraries have the same file name, and
 /// cargo would take one for the other. The library's fingerprint goes into `DYLINT_RUSTFLAGS`,
@@ -874,6 +874,7 @@ fn run_library(
     side: &str,
     package: &Path,
 ) -> Result<(Output, String), String> {
+    check_lock(tools, root, side)?;
     let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
     let mut command = super::command(&tools.cargo, package);
@@ -893,6 +894,32 @@ fn run_library(
         stdout.lines().filter(|line| !line.starts_with('{')).collect::<Vec<_>>().join("\n")
     );
     Ok((output, other))
+}
+
+/// Fails unless the lint library of the tree at `root` builds from the `lints/Cargo.lock` that
+/// the tree holds. `cargo dylint` has no `--locked`, and the arguments after its `--` go to the
+/// UI-case package, so it would rewrite a stale lock as it builds the library, and the verdict
+/// would rest on a lock the tree does not hold (ADR-0001). `cargo metadata --locked` fails on a
+/// lock that would change, and writes none. It runs in `lints/`, so that the library's own
+/// toolchain reads the lock, as it does when `cargo dylint` builds the library.
+fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> {
+    assert!(root.is_absolute(), "the {side} tree has an absolute path");
+    assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
+    let library = root.join("lints");
+    let mut command = super::command(&tools.cargo, &library);
+    let _command = command
+        .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
+        .arg(library.join("Cargo.toml"));
+    let output = super::output(&mut command, "`cargo metadata --locked` on the lint library")?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "the {side}'s `lints/Cargo.lock` is stale or unreadable: `cargo metadata --locked` failed \
+         in `lints/`, so `cargo dylint` would build the library from another lock; run `cargo \
+         metadata --format-version 1` in `lints/` and commit the lock it writes (ADR-0001): {}",
+        super::tail(&String::from_utf8_lossy(&output.stderr), QUOTED_LINES)
+    ))
 }
 
 /// Checks that the base's library, run through this harness, gives what the base's `.stderr`
