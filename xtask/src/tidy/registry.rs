@@ -169,6 +169,20 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "comment-history",
+        kind: RuleKind::Source,
+        summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
+                  round (`round <n>`): comments describe the code as it is.",
+        detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
+                 each block of one kind on consecutive lines as one text, so a reference that \
+                 is wrapped over two lines is found. Text inside backticks and inside ``` \
+                 fences is code and is not read. `lints/ui/` is exempt, because its files are \
+                 compiler test input, and so is a fixture's virtual-path line. History without \
+                 a number, such as \"used to\" or \"review of the head\", is not reported: the \
+                 words also describe the review code itself, so review finds that kind.",
+        reference: "TIGER_STYLE.md, Comments, docs and commits",
+    },
+    Rule {
         id: "debt-marker",
         kind: RuleKind::Source,
         summary: "No unfinished-work markers in Rust sources; unfinished work is a task.",

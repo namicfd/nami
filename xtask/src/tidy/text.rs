@@ -34,7 +34,299 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(path, line_number, "test-goal", message));
         }
     }
+    violations.extend(comment_history(path, text));
     violations
+}
+
+/// The id of the rule that comments hold no history.
+const COMMENT_HISTORY: &str = "comment-history";
+
+/// Files that `comment-history` skips: compiler test input, whose comments are part of the case.
+const COMMENT_HISTORY_EXEMPT: &str = "lints/ui";
+
+/// Upper bound on the nesting of block comments, which Rust allows to nest.
+const BLOCK_COMMENT_DEPTH_MAX: u32 = 1_000;
+
+/// Reports every line of a comment block whose prose names an issue or pull request number
+/// (`#<digits>`) or a review round (`round <n>`, `rounds <n>`).
+///
+/// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, so a
+/// reference that rustfmt wrapped over two lines is still found. Its prose is its text without
+/// code: the lines of a fenced code block, and each code span, read as Markdown reads them
+/// across the whole block (`without_code_spans`). So `#1` in backticks, such as a positional
+/// argument, is code and not history. A first line that names a fixture's virtual path is no
+/// comment of the file, and is skipped.
+fn comment_history(path: &Path, text: &str) -> Vec<Violation> {
+    if path.starts_with(COMMENT_HISTORY_EXEMPT) {
+        return Vec::new();
+    }
+    let comments = line_comments(text);
+    let mut lines: Vec<u32> = Vec::new();
+    for block in comment_blocks(&comments) {
+        let (prose, starts) = block_prose(block);
+        for offset in history_offsets(&prose) {
+            let at = starts.partition_point(|&(start, _)| start <= offset);
+            let (_, line) = starts[at.checked_sub(1).expect("a match lies in a line of prose")];
+            lines.push(line);
+        }
+    }
+    lines.dedup();
+    let line_count = u32::try_from(text.lines().count()).expect("fewer than 2^32 lines");
+    assert!(lines.iter().all(|&line| line >= 1 && line <= line_count), "lines are in the file");
+    let message = "history in a comment: an issue or pull request number, or a review round; \
+                   drop the reference and keep the reason. History goes in the commit message, \
+                   a reason that outlives the change cites an ADR, and open work is a task \
+                   (TIGER_STYLE.md, Comments, docs and commits)";
+    let first = text.lines().next().unwrap_or_default();
+    let skipped = (super::fixture_virtual_path(first).is_some()).then_some(1);
+    let reported = lines.into_iter().filter(|&line| Some(line) != skipped);
+    reported.map(|line| Violation::new(path, line, COMMENT_HISTORY, message)).collect()
+}
+
+/// One `//`, `///` or `//!` comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LineComment<'text> {
+    /// The 1-based line it is on.
+    line: u32,
+    /// The marker that opens it, which sets the block it can join: `//`, `///` or `//!`.
+    marker: &'static str,
+    /// Its text after the marker.
+    content: &'text str,
+    /// True if code comes before it on its line: such a comment starts a block of its own.
+    trailing: bool,
+}
+
+/// Where the comment lexer is in the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lexer {
+    /// Code, where a comment or a literal can start.
+    Code,
+    /// Inside a string literal; `true` right after a backslash.
+    Quoted(bool),
+    /// Inside a raw string literal closed by a quote and this many `#`.
+    Raw(usize),
+    /// Inside a block comment at this depth.
+    Block(u32),
+}
+
+/// Every line comment of the Rust source `text`, in order. String, character and raw string
+/// literals and block comments are skipped, so `"//"` in a string starts no comment.
+fn line_comments(text: &str) -> Vec<LineComment<'_>> {
+    let bytes = text.as_bytes();
+    let mut comments = Vec::new();
+    let (mut state, mut line, mut line_has_code, mut resume) = (Lexer::Code, 1, false, 0);
+    for (index, &byte) in bytes.iter().enumerate() {
+        if index > 0 && bytes[index - 1] == b'\n' {
+            (line, line_has_code) = (line + 1, false);
+        }
+        // No delimiter is inside a multi-byte character, so only character starts are read.
+        if index < resume || !text.is_char_boundary(index) {
+            continue;
+        }
+        let rest = &text[index..];
+        (state, resume) = match state {
+            Lexer::Code if rest.starts_with("//") => {
+                let end = rest.find('\n').unwrap_or(rest.len());
+                comments.push(line_comment(&rest[..end], line, line_has_code));
+                (Lexer::Code, index + end)
+            }
+            Lexer::Code => {
+                line_has_code |= !byte.is_ascii_whitespace();
+                code_step(text, index)
+            }
+            Lexer::Quoted(escaped) => match byte {
+                _ if escaped => (Lexer::Quoted(false), index),
+                b'\\' => (Lexer::Quoted(true), index),
+                b'"' => (Lexer::Code, index),
+                _ => (Lexer::Quoted(false), index),
+            },
+            Lexer::Raw(hashes) => {
+                let closes = rest.strip_prefix('"').is_some_and(|after| {
+                    after.bytes().take(hashes).filter(|&next| next == b'#').count() == hashes
+                });
+                if closes { (Lexer::Code, index + 1 + hashes) } else { (Lexer::Raw(hashes), index) }
+            }
+            Lexer::Block(depth) => block_step(rest, index, depth),
+        };
+    }
+    let mut pairs = comments.array_windows::<2>();
+    assert!(pairs.all(|[a, b]| a.line < b.line), "at most one line comment per line, in order");
+    comments
+}
+
+/// The line comment `body`, which starts with `//`, on `line`.
+fn line_comment(body: &str, line: u32, trailing: bool) -> LineComment<'_> {
+    assert!(body.starts_with("//") && !body.contains('\n'), "a line comment is one line");
+    let (marker, content) = if body.starts_with("///") && !body.starts_with("////") {
+        ("///", &body[3..])
+    } else if let Some(content) = body.strip_prefix("//!") {
+        ("//!", content)
+    } else {
+        ("//", &body[2..])
+    };
+    LineComment { line, marker, content, trailing }
+}
+
+/// The lexer's state after the code byte at `index` of `text`, and the index it resumes at: a
+/// literal or a block comment may start there, and a character literal is skipped whole.
+fn code_step(text: &str, index: usize) -> (Lexer, usize) {
+    let rest = &text[index..];
+    let follows_word =
+        text[..index].ends_with(|previous: char| previous.is_alphanumeric() || previous == '_');
+    if rest.starts_with("/*") {
+        return (Lexer::Block(1), index + 2);
+    }
+    if rest.starts_with('"') {
+        return (Lexer::Quoted(false), index + 1);
+    }
+    let raw_start = text[..index].strip_suffix(['b', 'c']).map_or(!follows_word, |before| {
+        !before.ends_with(|previous: char| previous.is_alphanumeric() || previous == '_')
+    });
+    if let Some(after) = rest.strip_prefix('r')
+        && raw_start
+    {
+        let hashes = after.len() - after.trim_start_matches('#').len();
+        if after[hashes..].starts_with('"') {
+            return (Lexer::Raw(hashes), index + 2 + hashes);
+        }
+    }
+    if let Some(after) = rest.strip_prefix('\'') {
+        // A character literal, not a lifetime: `'x'`, or an escape such as `'\''` or `'\u{7f}'`.
+        let close = if after.starts_with('\\') {
+            after.get(2..).and_then(|tail| tail.find('\'')).map(|at| at + 2)
+        } else {
+            after
+                .chars()
+                .next()
+                .map(char::len_utf8)
+                .filter(|&width| after[width..].starts_with('\''))
+        };
+        if let Some(close) = close {
+            return (Lexer::Code, index + 1 + close + 1);
+        }
+    }
+    (Lexer::Code, index + 1)
+}
+
+/// The lexer's state after the byte at `index` inside a block comment at `depth`, whose text
+/// from there on is `rest`, and the index it resumes at.
+fn block_step(rest: &str, index: usize, depth: u32) -> (Lexer, usize) {
+    assert!(depth >= 1, "a block comment is open");
+    if rest.starts_with("*/") {
+        let state = if depth == 1 { Lexer::Code } else { Lexer::Block(depth - 1) };
+        (state, index + 2)
+    } else if rest.starts_with("/*") {
+        assert!(depth < BLOCK_COMMENT_DEPTH_MAX, "block comments nest at most 1000 deep");
+        (Lexer::Block(depth + 1), index + 2)
+    } else {
+        (Lexer::Block(depth), index + 1)
+    }
+}
+
+/// The blocks of `comments`: runs of one marker on consecutive lines, each line after the first
+/// holding nothing but its comment.
+fn comment_blocks<'list, 'text>(
+    comments: &'list [LineComment<'text>],
+) -> Vec<&'list [LineComment<'text>]> {
+    let mut blocks = Vec::new();
+    let mut start = 0;
+    for (index, pair) in comments.array_windows::<2>().enumerate() {
+        let [above, below] = pair;
+        let joins = below.marker == above.marker && below.line == above.line + 1 && !below.trailing;
+        if !joins {
+            blocks.push(&comments[start..=index]);
+            start = index + 1;
+        }
+    }
+    if start < comments.len() {
+        blocks.push(&comments[start..]);
+    }
+    assert_eq!(blocks.iter().map(|block| block.len()).sum::<usize>(), comments.len());
+    blocks
+}
+
+/// The prose of a comment `block`: its lines joined by spaces, with fenced lines left out and
+/// every code span blanked, and the byte offset in the prose where each line starts.
+fn block_prose(block: &[LineComment<'_>]) -> (String, Vec<(usize, u32)>) {
+    assert!(!block.is_empty(), "a block has a comment");
+    let mut prose = String::new();
+    let mut starts = Vec::new();
+    let mut fenced = false;
+    for comment in block {
+        let content = comment.content.trim();
+        if content.starts_with("```") {
+            fenced = !fenced;
+        } else if !fenced {
+            starts.push((prose.len(), comment.line));
+            prose.push_str(content);
+            prose.push(' ');
+        } else {
+            // A line of a fenced code block is code, not prose.
+        }
+    }
+    let blanked = without_code_spans(&prose);
+    assert_eq!(blanked.len(), prose.len(), "blanking keeps every offset");
+    (blanked, starts)
+}
+
+/// `prose` with every code span, its backticks included, turned into one space per byte, so
+/// that each offset keeps its place. As in Markdown, a span opens at a run of backticks and
+/// closes at the next run of the same length; a run that nothing closes is plain text.
+fn without_code_spans(prose: &str) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for (offset, byte) in prose.bytes().enumerate() {
+        match runs.last_mut() {
+            Some((start, length)) if byte == b'`' && *start + *length == offset => *length += 1,
+            _ if byte == b'`' => runs.push((offset, 1)),
+            _ => {}
+        }
+    }
+    let mut bytes = prose.as_bytes().to_vec();
+    let mut next = 0;
+    for (index, &(start, length)) in runs.iter().enumerate() {
+        let closer = runs[index + 1..].iter().position(|&(_, other)| other == length);
+        if let Some(close) = closer.map(|offset| index + 1 + offset)
+            && index >= next
+        {
+            let (close_start, close_length) = runs[close];
+            bytes[start..close_start + close_length].fill(b' ');
+            next = close + 1;
+        }
+    }
+    // Every blanked range runs from one backtick to another, so it cuts no character apart.
+    String::from_utf8(bytes).expect("blanking whole characters keeps the text UTF-8")
+}
+
+/// The byte offsets in `prose` where history starts: `#` before a digit, or the word `round`
+/// or `rounds`, in any case, before white space and a digit.
+fn history_offsets(prose: &str) -> Vec<usize> {
+    let mut offsets = Vec::new();
+    for (offset, character) in prose.char_indices() {
+        let rest = &prose[offset..];
+        let after = &rest[character.len_utf8()..];
+        let is_number = character == '#' && after.starts_with(|next: char| next.is_ascii_digit());
+        let starts_word = !prose[..offset].ends_with(char::is_alphanumeric);
+        if is_number || (starts_word && starts_with_round(rest)) {
+            offsets.push(offset);
+        }
+    }
+    assert!(offsets.iter().all(|&offset| offset < prose.len()), "offsets lie in the prose");
+    offsets
+}
+
+/// True if `text` starts with `round` or `rounds`, in any case, then white space and a digit:
+/// `round 14` or `Rounds 3`, but not `round-trip` or `rounded`.
+fn starts_with_round(text: &str) -> bool {
+    let Some(tail) = text.get(..5).filter(|head| head.eq_ignore_ascii_case("round")).map(|_| {
+        let tail = &text[5..];
+        tail.strip_prefix(['s', 'S']).unwrap_or(tail)
+    }) else {
+        return false;
+    };
+    let number = tail.trim_start();
+    let spaced = number.len() < tail.len();
+    assert!(number.len() <= tail.len(), "trimming only removes text");
+    spaced && number.starts_with(|next: char| next.is_ascii_digit())
 }
 
 /// True if the first line above the test's attributes is a comment.
@@ -103,7 +395,7 @@ type Trigger<'text> = (usize, Result<&'text str, &'static str>);
 ///
 /// GitHub rejects a whole workflow file that names an event it cannot trigger on, and the
 /// workflow then never runs: each push shows a failed run without jobs, and no check reports
-/// it (#140). Tidy has no YAML parser (ADR-0001), so this reads the shapes of `on:` that
+/// it. Tidy has no YAML parser (ADR-0001), so this reads the shapes of `on:` that
 /// workflows use, and reports any other shape instead of guessing: one event, a one-line
 /// `[a, b]` list, or a block of `event:` keys or `- event` items at the indentation of the
 /// first.
@@ -306,6 +598,83 @@ mod tests {
         assert_eq!(rules("// Goal: x.\n#[cfg(miri)]\n#[test]\nfn a() {}\n"), Vec::<&str>::new());
     }
 
+    /// The lines on which `comment-history` reports in the Rust source `text` at `path`.
+    fn history_lines_at(path: &str, text: &str) -> Vec<u32> {
+        let violations = check(Path::new(path), text);
+        let history = violations.iter().filter(|violation| violation.rule == "comment-history");
+        history.map(|violation| violation.line).collect()
+    }
+
+    /// The lines on which `comment-history` reports in the Rust source `text`.
+    fn history_lines(text: &str) -> Vec<u32> {
+        history_lines_at("crates/solver/src/example.rs", text)
+    }
+
+    // Goal: an issue number and a review round are reported in every kind of line comment, on
+    // the line where they start, also when rustfmt wrapped "round" and its number apart, and in
+    // a comment after code.
+    #[test]
+    fn comment_history_rule_fires() {
+        assert_eq!(history_lines("// Ghost cells first (#57).\nfn a() {}\n"), [1]);
+        assert_eq!(history_lines("fn a() {}\n/// See issue #3.\nfn b() {}\n"), [2]);
+        assert_eq!(history_lines("//! Read once (review of #57, round 14).\n"), [1]);
+        assert_eq!(history_lines("// The bound (#98's review) holds.\n"), [1]);
+        assert_eq!(history_lines("/// Kept, as asked in\n/// round\n/// 14.\nfn a() {}\n"), [2]);
+        assert_eq!(history_lines("// Asked in Rounds 2 and 3.\n"), [1]);
+        assert_eq!(history_lines("fn a() {} // see #12\n"), [1]);
+        assert_eq!(history_lines("// One.\n// Two, #5.\n// Three, #6.\n"), [2, 3]);
+        let message = &check(Path::new("a.rs"), "// #1\n")[0].message;
+        assert!(message.contains("drop the reference and keep the reason"), "{message}");
+    }
+
+    // Goal: code is not prose: a number inside a code span of any backtick length, even one
+    // that spans two lines of a block, or inside a fenced block, passes; so do the words
+    // "round-trip" and "rounded", a `#` before a letter, and an unclosed backtick's text is
+    // read as prose.
+    #[test]
+    fn comment_history_reads_only_prose() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("/// Pass `#1` as `round 2`.\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// Write ``a `#1` b`` here.\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// The span `a\n/// #1` ends here.\nfn a() {}\n"), none);
+        assert_eq!(history_lines("/// ```\n/// f(#1);\n/// ```\nfn a() {}\n"), none);
+        assert_eq!(history_lines("// Values round-trip; sums are rounded to 2 places.\n"), none);
+        assert_eq!(history_lines("// The round of 2025 is over; see #[test] and #a.\n"), none);
+        assert_eq!(history_lines("/// An odd ` tick, then #4.\nfn a() {}\n"), [1]);
+        assert_eq!(history_lines("/// ```\n/// f();\n/// ```\n/// Then #4.\nfn a() {}\n"), [4]);
+    }
+
+    // Goal: `//` inside string, raw string and character literals and block comments opens no
+    // comment, and a lifetime is no character literal. Comments of different kinds, or one
+    // after code, start blocks of their own; comment lines below one after code continue it.
+    #[test]
+    fn comment_history_reads_only_comments() {
+        let none = Vec::<u32>::new();
+        assert_eq!(history_lines("const A: &str = \"// #1 \\\" // #2\";\n"), none);
+        assert_eq!(history_lines("const A: &str = r##\"// \"#1\n// #2\"##;\n"), none);
+        assert_eq!(history_lines("const A: &str = r#\"a\"#; // #1\n"), [1]);
+        assert_eq!(history_lines("const A: &[u8] = br\"// #1\";\nconst B: char = '\"';\n"), none);
+        assert_eq!(history_lines("const C: char = '\\'';\n// #3\n"), [2]);
+        assert_eq!(history_lines("/* a /* // #1 */ // #2 */\nfn a() {}\n"), none);
+        assert_eq!(history_lines("fn f<'a>(x: &'a str) {} // #1\n"), [1]);
+        assert_eq!(history_lines("const S: &str = \"é\"; // #1 é\n"), [1]);
+        assert_eq!(history_lines("// round\n/// 14 is kept.\nfn a() {}\n"), none);
+        assert_eq!(history_lines("// In round\nfn a() {} // 14.\n"), none);
+        assert_eq!(history_lines("fn a() {} // In round\n// 14.\n"), [1]);
+    }
+
+    // Goal: compiler test input under `lints/ui/` is exempt, and so is a fixture's virtual-path
+    // line, but not the rest of the fixture.
+    #[test]
+    fn comment_history_exemptions_hold() {
+        assert_eq!(
+            history_lines_at("lints/ui/recursion.rs", "// Issue #160.\n"),
+            Vec::<u32>::new()
+        );
+        let fixture = "// path: crates/solver/src/x#1.rs\n// Issue #2.\n";
+        assert_eq!(history_lines(fixture), [2]);
+    }
+
     /// The lines on which `workflow-event` reports in the workflow `text`.
     fn workflow_lines(text: &str) -> Vec<u32> {
         let violations = super::check_workflow(Path::new(".github/workflows/demo.yml"), text);
@@ -328,7 +697,7 @@ mod tests {
         assert!(pairs.all(|[first, second]| first < second), "the events are sorted and unique");
     }
 
-    // Goal: issue #140: an unsupported event in a block of keys is reported on its own line,
+    // Goal: an unsupported event in a block of keys is reported on its own line,
     // whatever its activity types, and the supported events around it are not.
     #[test]
     fn unsupported_block_event_is_reported() {
