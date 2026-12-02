@@ -465,8 +465,9 @@ base and of the head with `syn` and fails if the head:
 - has fewer assertion macros in a test that exists in both;
 - adds `#[cfg_attr(miri, ignore = "reason")]` to a test, the one allowed Miri skip
   (ADR-20261202-1021, point 1);
-- has the identifier `miri` in a predicate or a macro invocation anywhere else in the tree,
-  whether or not the PR added it; no label lifts this (ADR-20261202-1021, point 2);
+- has the identifier `miri` in an attribute or a macro invocation anywhere else, or an
+  `include!` or a `#[path]`, in any Rust source file of the tree, whether or not the PR added
+  it; no label lifts this (ADR-20261202-1021, points 2 and 6);
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with another predicate, or
   changes the predicate of one (ADR-20261202-1021, point 3);
 - gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
@@ -491,21 +492,32 @@ ADR-20261202-1021 decides this, and that when in doubt a change counts. This lis
 check applies it; the task pins each entry with a fixture, and may add entries. Dropping an
 entry or making one count less needs a policy ADR (ADR-20261202-1021).
 
-- **Miri.** The check reads the tokens of every Rust source file in the tree, test code
-  included, and reports every identifier `miri` inside an attribute or a macro invocation,
-  except the predicate of `#[cfg_attr(miri, ignore = "reason")]` with exactly that one
-  attribute and a non-empty reason, directly on a test. Reading tokens means a macro
-  invocation, nested `cfg_attr` or unusual delimiter hides nothing. No label lifts these
-  findings. The allowed attribute, when the PR adds it to a test, is an added ignore and needs
-  the label.
+- **Which files.** Every `.rs` file below the repository root except under `target/` and
+  `.git/`, with a walk of its own: tidy's walk skips every directory named `docs`, and Cargo
+  compiles `tests/docs/main.rs`. The task's own fixtures that hold forbidden forms are not
+  `.rs` files, or hold the forms in string literals.
+- **Miri.** The check reads the tokens of each of those files, test code included, and reports
+  every identifier `miri` inside an attribute or a macro invocation, except the predicate of
+  `#[cfg_attr(miri, ignore = "reason")]` with exactly that one attribute and a non-empty
+  reason, directly on a test. Reading tokens means a macro invocation, nested `cfg_attr` or
+  unusual delimiter hides nothing. No label lifts these findings. The allowed attribute, when
+  the PR adds it to a test, is an added ignore and needs the label.
+- **`include!` and `#[path]`** are reported in each of those files the same way, with no label,
+  so that every file the build compiles is one the check reads.
 - **Tests and test code.** A test is a function with `test` among its attributes, bare or
   inside a `cfg_attr` at any depth. Test code is every test, every module that encloses a test,
   every item in a module whose predicate names `test`, and every file under `tests/`.
 - **Other predicates.** The condition of a `#[cfg(...)]`, of a `#[cfg_attr(...)]`, a `cfg` or
   `cfg_attr` nested in one, or a `cfg!`, in test code. The bare predicate `test` does not
-  count. Each occurrence belongs to the innermost item that holds it, identified as tests are;
-  a predicate is gained when its item holds it more often in the head than in the base, and a
-  test new in the PR also gains the predicates of the modules that enclose it.
+  count. Each predicate is keyed by the place it gates. An item's place is the item,
+  identified as tests are, plus its own predicates. Inside a function, a statement's or
+  expression's place is its function, its position there (the statement's index, then the
+  path of child indices down to the expression) and the tokens of the node it gates. A
+  predicate is gained when its place has it in the head and the same place has no such
+  predicate in the base. So a gate moved to another test, statement or assertion, added to the
+  second of two identical assertions, or kept at its index over a replaced statement, is
+  gained; a gate whose position shifts because of an edit above it counts too (when in doubt,
+  it counts). A test new in the PR also gains the predicates of the modules that enclose it.
 - **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
@@ -521,17 +533,22 @@ label and passes with a code owner's, and each passing case passes without it:
   becoming `cfg_attr(any(feature = "slow", test), ignore)`, and becoming a bare `#[ignore]`;
 - `gained_cfg_predicate_needs_the_label`: fails for `#[cfg(not(feature = "slow"))]` on a test
   and on its module, `if cfg!(feature = "slow") { return; }` in a test, and a new test in a
-  module gated by `not(feature = "slow")`; passes for a new test in an unchanged
-  `#[cfg(test)] mod tests` and a removed gate;
+  module gated by `not(feature = "slow")`, the same gate moved from one test to another, from
+  one assertion to another in one test, and kept at its index over a replaced assertion, and a
+  gate added to the second of two identical assertions; passes for a new test in an unchanged
+  `#[cfg(test)] mod tests`, an unchanged gate on a statement and a removed gate;
 - `undecidable_change_counts_as_gained`: fails for a non-Miri predicate inside a macro
-  invocation whose tokens the check cannot split into a predicate;
+  invocation whose tokens the check cannot split into a predicate, and for a gate whose
+  position shifted because a statement was inserted above it;
 - `miri_outside_the_allowed_attribute_fails`: fails, with and without the label, whether added
   by the PR or already in the base, for `#[cfg(not(miri))]` on a test and on its module,
   `#[cfg(miri)] return;`, `if cfg!(miri) { return; }`, `cfg![miri]` and `cfg!{miri}` in an
   assertion, `#[cfg_attr(not(miri), test)]`, `#[cfg_attr(miri, cfg(any()))]`,
   `#[cfg_attr(any(miri, test), ignore)]`, `#[cfg_attr(miri, ignore)]` without a reason,
-  `fn under_miri() -> bool { cfg!(miri) }` inside `mod tests` and outside test code, and
-  `miri` inside a macro the check cannot parse; passes for the allowed attribute on a test.
+  `fn under_miri() -> bool { cfg!(miri) }` inside `mod tests`, in a module that encloses a
+  test, in an `any(test, miri)` module and outside test code, `miri` inside a macro the check
+  cannot parse, a `#[cfg(miri)]` gate in a file at `crates/<crate>/tests/docs/main.rs`, and an
+  `include!` and a `#[path]` anywhere; passes for the allowed attribute on a test.
 
 #### Way-out messages
 
@@ -616,8 +633,7 @@ Two parts, both bans in `clippy.toml` with planted violations.
 - Tidy, nami crates only: the types `Rc`, `Arc`, `Cell`, `RefCell` and `Mutex`. `PATH_BANS`
   matches only the leading path segment, so add a third declarative table that matches an
   identifier anywhere in a path or type, with the same row shape. `macro_rules!` is a new row
-  in `MACRO_BANS`, allowed outside `crates/` only, and so is `include!`, so that no file that
-  `test-integrity` does not read becomes Rust source (ADR-20261202-1021, point 6).
+  in `MACRO_BANS`, allowed outside `crates/` only.
 - `Cell` is allowed in `crates/alloc-guard`, whose counter is a thread-local `Cell` (ADR-0033,
   point 5). Nothing else in the nami crates uses these types today.
 - Add the new table to the ratchet's `TABLES` (`xtask/src/ratchet/dialect.rs`), so that the
