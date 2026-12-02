@@ -44,9 +44,10 @@ test-checked:
 dylint:
     cargo xtask dylint
 
-# Licenses, advisories, bans and sources (ADR-0001).
+# Licenses, advisories, bans and sources (ADR-0001). Downloads the advisory database, retrying,
+# then checks offline; fails if every download fails (ADR-20261202-1842).
 deny:
-    cargo deny --locked check
+    cargo xtask deny
 
 # Check that the installed tools are the versions that CI pins.
 doctor:
