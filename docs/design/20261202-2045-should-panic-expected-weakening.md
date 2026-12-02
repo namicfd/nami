@@ -5,8 +5,9 @@
 - Amends: ADR-0033 (point 7, "adds `#[ignore]` or `#[should_panic]`")
 - Summary: A `should_panic` that a test keeps must keep its `expected` string, or change it only
   to a longer string that contains the old one. Removing `expected`, or changing it to anything
-  else, is a weakened test and needs the `changes-tests` label from a code owner; when in doubt,
-  it counts.
+  else, is a weakened test and needs the `changes-tests` label from a code owner, and so is
+  removing a `should_panic` from a test whose body then names `catch_unwind`; when in doubt, it
+  counts.
 
 ## Context
 
@@ -53,9 +54,9 @@ asking for changes.
    is an added `should_panic` already (ADR-20261202-1021, point 3).
 2. **A narrowing that the check can read never fails.** Adding `expected` to a `should_panic`
    that had none, and changing it to a longer string that contains the old one, only narrow the
-   set of panics that pass the test, and need no label. Removing the `should_panic` itself never
-   fails this rule either; a test whose body lets the panic through then fails, and one whose
-   body catches it is point 5's limit.
+   set of panics that pass the test, and need no label. Removing the `should_panic` itself needs
+   no label either, since a test whose body lets the panic through then fails, unless the body
+   catches the panic instead (point 5).
 3. **The string is compared by its value.** `#[should_panic(expected = "x")]` and
    `#[should_panic = "x"]` are the same attribute, and escapes and raw strings are read as the
    string they denote, so switching between spellings of the same string is no change. The
@@ -63,28 +64,35 @@ asking for changes.
 4. **When in doubt, it counts.** An `expected` whose value the check cannot read as a string
    literal counts as weakened, unless its tokens are the same as the base's, and so does a
    `should_panic` that the check cannot pair with exactly one of the base's.
-5. **What the attribute cannot show is a known limit.** The rule compares the attribute only. A
-   change to the code under test, or to the test's body, that makes a different panic carry a
-   message containing the same `expected` string is not seen by it, and neither is a
-   non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere, such
-   as a reworded macro that `#[should_panic = msg!()]` names. Nor is a `should_panic` removed
-   from a test whose body now catches the panic itself, for example with
-   `assert!(std::panic::catch_unwind(|| update(0.0)).is_err())`, which passes on any panic.
-   Removing an assertion from the body is still seen by point 7's assertion count; the rest is
-   left to review.
+5. **A panic caught in the body counts too.** Removing a `should_panic` from a test that the
+   base and the head both have counts as weakened when the test's body in the head names the
+   identifier `catch_unwind`, at any path and inside a macro invocation too, read as tokens. A
+   body such as `assert!(std::panic::catch_unwind(|| update(0.0)).is_err())` passes on any
+   panic, as a bare `should_panic` does. The other way for a test to catch a panic, joining a
+   spawned thread, is closed by ADR-0033, point 5, which bans `std::thread::spawn`.
+6. **The rest is a known limit, left to review.** The rule reads the attribute and, for point
+   5, the test's own body. It does not see:
+   - a change to the code under test, or to the test's body, that makes a different panic carry
+     a message containing the same `expected` string;
+   - a non-literal `expected` whose tokens are unchanged but whose expansion changes elsewhere,
+     such as a reworded macro that `#[should_panic = msg!()]` names;
+   - a body that catches the panic without naming `catch_unwind`, through a helper outside the
+     test or an import under another name.
+
+   Removing an assertion from the body is still seen by point 7's assertion count.
 
 ## Enforcement
 
-- Points 1 to 4: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`,
+- Points 1 to 5: `cargo xtask test-integrity`, built by the strict-rust task `test-integrity`,
   with the acceptance test `weakened_should_panic_expected_needs_the_label`. It fails without
-  the label and passes with a code owner's for each weakening of point 1 and each doubtful case
-  of point 4, and passes without the label for each case of points 2 and 3 and for an unchanged
-  non-literal `expected`. The cases are listed in the `test-integrity` section of
-  `docs/exec-plans/active/strict-rust/plan.md`.
+  the label and passes with a code owner's for each weakening of point 1, each doubtful case
+  of point 4 and a caught panic of point 5, and passes without the label for each case of
+  points 2 and 3 and for an unchanged non-literal `expected`. The cases are listed in the
+  `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`.
 - Clippy's `should_panic_without_expect` (`pedantic`, denied by `just check`) also rejects a
   bare `#[should_panic]` in the configuration it builds. It is a second net, not the mechanism:
   it does not see a changed string or a `cfg_attr` whose predicate is off.
-- Point 5: no mechanism; review only.
+- Point 6: no mechanism; review only.
 
 One known gap, closed by a planned task: until `test-integrity` merges, nothing but that clippy
 lint enforces these points.
@@ -95,7 +103,11 @@ lint enforces these points.
   `should_panic` test matches, the test's `expected` changes to a string that does not contain
   the old one, and the PR needs the label, even though the test is as strict as before. The
   check cannot tell a reworded message from a loosened one, and a human can, in one click.
-- **Narrowing stays free.** An agent may always make `expected` more precise.
+- **Narrowing stays free.** An agent may make `expected` more precise when the new value is a
+  string literal the check reads.
+- **A test that moves from `should_panic` to `catch_unwind` waits for a human,** even when its
+  new body checks the panic's message as strictly as `expected` did. The check cannot read the
+  body's checks, and a human can.
 - **Nothing in the tree changes.** All 15 `should_panic` attributes in the tree carry an
   `expected` string today.
 
@@ -105,6 +117,9 @@ lint enforces these points.
   reads today. Rejected: removing or shortening `expected` makes a test pass on another panic,
   which is the cheat point 7 guards against, and the clippy lint catches only the removal, and
   only where its configuration builds the test.
+- **Leave a panic caught in the body to review.** Rejected: swapping `should_panic` for a
+  `catch_unwind` that accepts any panic is the same weakening as dropping `expected`, and the
+  identifier is cheap to read from the body's tokens.
 - **Every change to `expected` counts, narrowing included.** Simpler to state, but it charges a
   label for making a test stricter, which point 7 never asks for. Rejected.
 - **Compare the panic, not the string.** Run the test on the base and the head and check that
