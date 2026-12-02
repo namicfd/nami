@@ -123,7 +123,7 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
 }
 
 /// Whether the header item `item` has the key `Amends` in any case: `- amends:` amends as
-/// surely as `- Amends:` does, so `adr-kind` and the index read both (#136).
+/// surely as `- Amends:` does, so `adr-kind` and the index read both.
 fn is_amends(item: &str) -> bool {
     const KEY: &str = "amends";
     item.get(..KEY.len()).is_some_and(|start| start.eq_ignore_ascii_case(KEY))
