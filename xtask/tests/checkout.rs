@@ -505,7 +505,26 @@ fn claim_under_claude_code_needs_a_session_id() {
 // workspace with a one-task plan and a bare remote, then read the claim commit on `task/a`.
 #[test]
 fn a_claim_under_claude_code_records_its_session() {
-    let scratch = Scratch::new("claim-records-session");
+    let scratch = claim_scratch("claim-records-session");
+    scratch.git(&["config", "user.name", "nami-test"]);
+    let message = claim_a(&scratch, Some("bot"), "nami-test");
+    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
+}
+
+// Goal: without `NAMI_AGENT_ID`, a claim names git's author, which agent sessions set through
+// `GIT_AUTHOR_NAME` alone, with no `user.name`. Method: as above, with no `user.name` in any
+// git configuration the binary reads, and a committer of another name.
+#[test]
+fn a_claim_names_the_author_from_the_environment() {
+    let scratch = claim_scratch("claim-names-author");
+    let message = claim_a(&scratch, None, "x");
+    assert!(message.starts_with("Claim a\n\nagent: x\nsession: s1\n\n"), "{message}");
+}
+
+/// A scratch workspace with a one-task plan, task `a`, pushed to `main` of a bare remote
+/// `origin`, and no `user.name` in its git configuration.
+fn claim_scratch(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
     scratch.write("Cargo.toml", "[workspace]\n");
     scratch.write("xtask/Cargo.toml", "[package]\n");
     scratch.write("docs/exec-plans/active/p/plan.md", "# Plan\n### a\n");
@@ -516,28 +535,36 @@ fn a_claim_under_claude_code_records_its_session() {
     let remote_path = scratch.directory.join("remote.git");
     let remote = remote_path.to_str().expect("the path is UTF-8");
     git(&scratch.directory, &["init", "--quiet", "--bare", remote]);
-    for config in [["user.name", "nami-test"], ["commit.gpgsign", "false"]] {
-        scratch.git(&["config", config[0], config[1]]);
-    }
+    scratch.git(&["config", "commit.gpgsign", "false"]);
     scratch.git(&["remote", "add", "origin", remote]);
     scratch.git(&["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    scratch
+}
 
+/// Claims task `a` of a [`claim_scratch`] workspace with the built binary, under Claude Code
+/// with session `s1`, and returns the claim commit's message. The binary runs with
+/// `NAMI_AGENT_ID` set to `agent` or else unset, `GIT_AUTHOR_NAME` set to `author`, a committer
+/// `nami-test`, and none of the user's git configuration.
+fn claim_a(scratch: &Scratch, agent: Option<&str>, author: &str) -> String {
+    assert!(!author.is_empty(), "git refuses an empty author name");
     let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
-    let output = Command::new(&xtask)
+    let mut command = Command::new(&xtask);
+    let _ = command
         .args(["task", "claim", "a"])
         .current_dir(scratch.root())
         .env_remove("NAMI_TASK_REMOTE")
-        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1"), ("NAMI_AGENT_ID", "bot")])
-        .envs([("GIT_AUTHOR_NAME", "nami-test"), ("GIT_COMMITTER_NAME", "nami-test")])
+        .env_remove("NAMI_AGENT_ID")
+        .envs([("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")])
+        .envs([("CLAUDECODE", "1"), ("NAMI_SESSION_ID", "s1")])
+        .envs([("GIT_AUTHOR_NAME", author), ("GIT_COMMITTER_NAME", "nami-test")])
         .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
-        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")])
-        .output()
-        .expect("xtask runs");
+        .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")]);
+    let _ = agent.map(|name| command.env("NAMI_AGENT_ID", name));
+    let output = command.output().expect("xtask runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
-    let message = git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"]);
-    assert!(message.starts_with("Claim a\n\nagent: bot\nsession: s1\n\n"), "{message}");
+    git_output(&scratch.root(), &["log", "-1", "--format=%B", "task/a"])
 }
 
 /// The calls the fake `cargo` recorded in `checkout`:
