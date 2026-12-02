@@ -1417,7 +1417,10 @@ pub(crate) fn plain_tools() -> Tools<'static> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Check, Finding, Reason, Step, Tools, Verdict, same_commits, tail};
+    use std::path::Path;
+
+    use super::review::GhReviews;
+    use super::{Check, Finding, Reason, ReviewSource, Step, Tools, Verdict, same_commits, tail};
     use crate::ratchet::observations::Observations;
 
     fn tools(pr_head: Option<&str>, commits: Option<&str>) -> Tools<'static> {
@@ -1548,6 +1551,28 @@ mod tests {
         );
         let additive = Verdict { class: Some(Class::default()), ..Verdict::default() };
         assert_eq!(additive.line(), "ratchet: pass (additive)");
+    }
+
+    // Goal: the hand-written `Debug` shows the pull request, the head and the reviewer, and
+    // marks the source of the reviews, which has no `Debug`, as left out (issue #196).
+    #[test]
+    fn review_sources_show_what_they_judge() {
+        let reviews = GhReviews::new(Path::new("checkout"));
+        let source = ReviewSource {
+            reviews: &reviews,
+            pull: 7,
+            head: "abc".to_owned(),
+            reviewer: Some("nami-reviewer[bot]".to_owned()),
+        };
+        assert_eq!(
+            format!("{source:?}"),
+            r#"ReviewSource { pull: 7, head: "abc", reviewer: Some("nami-reviewer[bot]"), .. }"#
+        );
+        let without = ReviewSource { reviewer: None, ..source };
+        assert_eq!(
+            format!("{without:?}"),
+            r#"ReviewSource { pull: 7, head: "abc", reviewer: None, .. }"#
+        );
     }
 
     // Goal: the tail keeps the last non-blank lines on one line.

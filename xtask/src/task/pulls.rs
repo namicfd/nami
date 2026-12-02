@@ -238,6 +238,17 @@ mod tests {
         assert!(error.contains("as `base.repo.full_name`, not"), "{error}");
     }
 
+    // Goal: the hand-written `Debug` names the type and marks the API, which has no `Debug`, as
+    // left out, without asking GitHub anything (issue #196).
+    #[test]
+    fn pulls_debug_names_the_type() {
+        let gh = Fake { answer: String::new(), calls: RefCell::new(Vec::new()) };
+        let pulls = GitHubPulls::new(&gh);
+        assert_eq!(format!("{pulls:?}"), "GitHubPulls { .. }");
+        assert_eq!(format!("{pulls:#?}"), "GitHubPulls { .. }", "with no field, `#` adds no lines");
+        assert!(gh.calls.borrow().is_empty(), "formatting calls no API");
+    }
+
     // Goal: gh's output is returned only when it succeeded; a failure names the command and
     // what gh said, and output that is not UTF-8 is an error.
     #[test]
