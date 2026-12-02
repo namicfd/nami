@@ -56,11 +56,12 @@ review.
 2. **Every other mention of `miri` is forbidden.** The identifier `miri`, raw (`r#miri`) or not,
    anywhere else in the tree is a finding that no label lifts: inside any attribute or macro
    invocation of a Rust source file (a `cfg`, a `cfg_attr`, a `cfg!`), in test code or not, and
-   in any `cfg` of a `Cargo.toml`, a `.cargo/config.toml` or a legacy `.cargo/config`, a
-   `--cfg miri` in any `rustflags` included, whether the PR added it or not. In the nami crates (`crates/`), any other token that contains `miri`
-   in any case, a string literal or a doc comment included, is forbidden too, so that the plain
-   way to read Miri's environment at run time (`MIRI_SYSROOT`, for example) fails; only the
-   allowed attribute's `miri` and its reason string are exempt. A doc comment there that names
+   in any `cfg` of a `Cargo.toml`, a `.cargo/config.toml` or a legacy `.cargo/config`, and
+   any `miri` in a `rustflags` entry (`--cfg miri`, `--cfg=miri`), whether the PR added it or
+   not. In the nami crates (`crates/`), any other token that contains `miri` in any case, a
+   string literal or a doc comment included, is forbidden too, so that the plain way to read
+   Miri's environment at run time (`MIRI_SYSROOT`, for example) fails; only the allowed
+   attribute's `miri` and its reason string are exempt. A doc comment there that names
    Miri fails as well. The check reads tokens, so a macro it cannot parse does not hide it. If
    any code ever needs another form, that is a change to this rule, through the code owner.
 3. **The `cfg_attr` form counts as the bare form for every other predicate.** An `ignore` or
@@ -84,20 +85,28 @@ review.
    bare `#[path]` or inside a `cfg_attr` at any depth, are forbidden in every Rust source file,
    and so is a Cargo target `path` (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
    `[[example]]`) or `[package] build` that is not a `.rs` file. Every Cargo `path` (targets,
-   `build`, dependencies of every kind and every `[target.*]` table, `[workspace]` members and
+   `build`, dependencies of every kind, inline or in the long `[dependencies.<name>]` form, in
+   every `[target.*]` table and in `[workspace.dependencies]`, `[workspace]` members and
    `[patch]` entries) is resolved against its manifest's directory, with `..` normalized, and
-   refused if it leaves the walked tree or lies under an excluded directory. No label lifts
-   these, so no file the check does not read becomes Rust source.
-   Points 2 and 6 read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config`
-   below the repository root, in any directory, `docs` included, except under the root's
-   `target/`, `lints/target/` and `.git/`.
+   refused if it is absolute, leaves the walked tree or lies under an excluded directory. A
+   symbolic link anywhere in the walked tree is refused. No label lifts these. Points 2 and 6
+   read every `.rs` file, `Cargo.toml`, `.cargo/config.toml` and `.cargo/config` below the
+   repository root, in any directory, `docs` included, except under the root's `target/`,
+   `lints/target/` and `.git/`.
 7. **Runtime detection of Miri is a known limit.** A test that detects Miri at run time without
    naming it in a token, for example by building the variable name with `concat!`, a string
    escape or a scan of `std::env::vars()`, is not caught by these rules, and no check asks for
    the label on it. It is left to review, by the maintainer's decision on #248.
+8. **Other routes through Cargo manifests and Cargo config are a known limit.** Point 6 covers
+   the paths it names. Other ways for Cargo to compile a file the check does not read, such as
+   a workspace member glob, source replacement (`[source.*] directory`, `local-registry`) or a
+   `paths` override, are not checked. They are covered by the maintainer's review of every
+   change to a `Cargo.toml` or under the root's `.cargo/`, which `.github/CODEOWNERS` already
+   requires, by his decision on #248. These rules guard against honest mistakes, not against
+   an agent that sets out to evade them.
 
-Points 1 and 2's predicate rule, and point 7, are the maintainer's decisions on #248, in his
-comments on that PR. The token rule in `crates/`, points 3 to 6 and the walk are this ADR's
+Points 1 and 2's predicate rule, and points 7 and 8, are the maintainer's decisions on #248, in
+his comments on that PR. The token rule in `crates/`, points 3 to 6 and the walk are this ADR's
 own, written to make those decisions hold. The forms that point 4 matches are listed in the
 `test-integrity` section of `docs/exec-plans/active/strict-rust/plan.md`, and that task pins them
 down with fixtures. A form is added there without a new ADR; narrowing points 1, 2 or 4, or the
@@ -123,6 +132,8 @@ counts; that is #249.
   because it runs beside `literal-and-cfg-forms`, which owns the same file. Point 2 already
   rejects a Miri skip without a reason. For point 4's other forms, review checks the reasons.
 - Point 7: no mechanism, by the maintainer's decision; review only.
+- Point 8: the code owner's review of every change to a `Cargo.toml` or the root's `.cargo/`
+  (`.github/CODEOWNERS`).
 
 One known gap, closed by a planned task: until `test-integrity` merges, nothing enforces these
 points; it comes before `miri`, the first task that adds a Miri skip.
@@ -138,14 +149,16 @@ points; it comes before `miri`, the first task that adds a Miri skip.
   under Miri, or it is skipped with the attribute and the label.
 - **No `cfg`-based Miri helper can exist** (see point 7 for runtime detection), in the tests or
   outside them, so no test reaches a `cfg`-based Miri skip through a call.
-- **`include!` and `#[path]` are gone from Rust source,** Cargo targets are `.rs` files, and no
-  Cargo `path` points outside the walked tree or into an excluded directory. No
-  file uses either today, outside string literals and comments, which the check does not read
-  as tokens.
+- **`include!` and `#[path]` are gone from Rust source.** No file uses either today, outside
+  string literals and comments, which the check does not read as tokens.
+- **Cargo targets are `.rs` files, and no Cargo `path` that point 6 names leaves the walked
+  tree.** The only Cargo `path` today is `[workspace.metadata.dylint] libraries`, `lints`,
+  inside the tree. No symbolic link is tracked.
 - **A doc comment in `crates/` cannot name Miri.** The reason for a Miri skip goes in the
   attribute's reason string, the one exempt place.
 - **What stays outside these rules,** seen only by review:
   - runtime detection of Miri without the token, point 7;
+  - routes through Cargo manifests and Cargo config beyond point 6, point 8;
   - a skip on a runtime condition that does not name Miri, such as an early return when a
     computation takes too long. It is not specific to Miri;
   - a helper that skips under a predicate not naming `miri`, such as `cfg!(debug_assertions)`.
