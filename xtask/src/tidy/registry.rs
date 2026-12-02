@@ -185,18 +185,18 @@ pub const RULES: &[Rule] = &[
                   round (`round <n>`): comments describe the code as it is.",
         detail: "It reads every `//`, `///` and `//!` comment, not block comments, and matches \
                  each block of one kind on consecutive lines as one text, so a reference that \
-                 is wrapped over two lines is found. Code is not read: a code span, which \
-                 Markdown ends with its paragraph, and the lines of a ``` or ~~~ fence. \
+                 is wrapped over two lines is found. Code is not read: the lines of a ``` or ~~~ \
+                 fence, and each code span, which opens at a run of backticks and closes at the \
+                 next run of the same length in its paragraph, as in Markdown; a backtick that \
+                 nothing closes is plain text, so a number after it is reported. \
                  `lints/ui/` is exempt, because its files are compiler test input, and so is a \
                  fixture's virtual-path line. Not reported, and left to review: history \
                  without a number, such as \"used to\" or \"review of the head\", whose words \
                  also describe the review code itself; a number written without `#`, such as \
-                 \"PR 51\", which tests use for their own data; a backtick escaped with a \
-                 backslash, which still opens a span here; a number after an unpaired backtick, \
-                 which pairs with the next backtick of its paragraph, as in Markdown; a number in \
-                 an indented code block, which is read as prose and so is reported. \
-                 \"round 2 places\" is reported as a review round: write \"round to 2 \
-                 places\".",
+                 \"PR 51\", which tests use for their own data; a number inside a span that a \
+                 stray backtick opens and a later one closes, or that a backslash-escaped \
+                 backtick opens. Reported though it may be meant as prose or code: a number in \
+                 an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
