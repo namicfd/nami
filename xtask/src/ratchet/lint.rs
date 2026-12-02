@@ -316,8 +316,7 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// [`Step::LintCases`]: runs the head's lint library on the head's own UI cases and on the
 /// base's, and the head's `cargo xtask dylint` on each base case planted in a crate drawn from
 /// the head tree, into `observed`. Runs head code; judges nothing. What fails is recorded as
-/// its phase's failure, and the other phases, and the runs gathered, are kept (review of #57,
-/// round 14).
+/// its phase's failure, and the other phases, and the runs gathered, are kept.
 pub(crate) fn observe(
     base: &Path,
     head: &Path,
@@ -503,7 +502,7 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
 /// `xtask dylint` on each placed case, and [`Step::LintHeadCases`] the head's library on the
 /// head's own cases. Each records its findings as it finds them, and a broken library run
-/// leaves the placed cases to be judged (review of #57, round 13). `changed` is false when
+/// leaves the placed cases to be judged. `changed` is false when
 /// nothing below `lints/` changed, which skips them; without `observations` of these trees,
 /// they find nothing.
 pub(crate) fn judge(
@@ -729,8 +728,8 @@ fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
     let cause = if unchanged && mismatch.missing {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
          fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
-         the PR's lint library no longer reports what the base's does: restore the diagnostic, \
-         which the lint-library step reports too"
+         the PR's lint library no longer reports what the base's does: restore the diagnostic; \
+         the lint-library step reports a missing lint diagnostic too"
     } else if unchanged {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
          fails too, the base is broken and is repaired first (ADR-20261201-2011); otherwise \
