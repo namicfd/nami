@@ -97,7 +97,7 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
 }
 
 /// The rule `adr-in-force`: an ADR has at most one status line, anywhere in the file and in any
-/// case or form (#132), and that one is `- Status: Superseded by ADR-<id>` in the header,
+/// case or form, and that one is `- Status: Superseded by ADR-<id>` in the header,
 /// naming an ADR. The pull request is the proposal and its merge the decision, so an ADR on
 /// `main` is in force, and a `Proposed` or `Accepted` line would mislead (ADR-20261129-1613).
 /// `adr-kind` and the index read the header's status alone, so a status anywhere else is
@@ -129,7 +129,7 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     const SUCCESSOR: &str = "superseded";
     let status = super::index::status_value(line).expect("each status line has a value");
     // A status whose first word, without punctuation, is `superseded` is a successor in any
-    // wording, so that the message asks to rewrite it rather than to drop it.
+    // wording, so that the message for a first status line asks to rewrite it, not drop it.
     let first_word = status
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| c.is_ascii_punctuation()))
@@ -395,7 +395,7 @@ mod tests {
     }
 
     // Goal: a status line in another form, which the index and `adr-kind` do not read, is
-    // reported too (#132): another status is deleted, and a successor in another form, which
+    // reported too: another status is deleted, and a successor in another form, which
     // `adr-kind` would miss, is written in the one form they read.
     #[test]
     fn status_lines_in_other_forms_are_reported() {

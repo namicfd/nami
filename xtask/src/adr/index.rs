@@ -145,7 +145,7 @@ pub fn status_lines(text: &str) -> Vec<(u32, String)> {
 /// whose key is `status` in any case, with or without emphasis (`**`, `__`, `*`, `_`) and
 /// spacing around it, followed by a colon. So `- **Status:** Accepted`, `* Status: Accepted`,
 /// `- **Status **: Accepted` and `  - Status : Accepted` all have the value `Accepted`, and
-/// `adr-in-force` and `adr-status` see every one of them (#132).
+/// `adr-in-force` and `adr-status` see every one of them.
 #[must_use]
 pub fn status_value(line: &str) -> Option<&str> {
     const KEY: &str = "status";
@@ -405,8 +405,9 @@ mod tests {
         assert_eq!(super::status_lines("- Stat"), Vec::new(), "a short line is no status");
     }
 
-    // Goal: a status line in any of the forms of #132 has its value, without the emphasis
-    // and spacing around it; a line that is no status line has none.
+    // Goal: a status line in any form (bullet, nesting, case, emphasis, spacing) has its
+    // value, without the emphasis and spacing around it; a line that is no status line has
+    // none.
     #[test]
     fn status_values_are_read_in_any_form() {
         let forms = [

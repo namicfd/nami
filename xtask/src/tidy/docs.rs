@@ -21,7 +21,7 @@ const ADR_SECTIONS: [&str; 6] = [
 /// in force, and the workspace rule `adr-in-force` allows only `Superseded by` in the tree
 /// (ADR-20261129-1613). The other statuses stay well-formed here so that this per-file rule
 /// judges the form alone. A status line in any other form, such as `- **Status:** Accepted`,
-/// `* Status:` or an indented one, is malformed (#132).
+/// `* Status:` or an indented one, is malformed.
 const ADR_STATUSES: [&str; 4] = [
     "- Status: Proposed",
     "- Status: Accepted",
