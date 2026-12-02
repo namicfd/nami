@@ -79,7 +79,8 @@ fn is_workflow(relative: &Path) -> bool {
     is_yaml && relative.parent() == Some(Path::new(WORKFLOW_DIRECTORY))
 }
 
-/// The directory that holds the repository's own composite actions, one directory each.
+/// The directory that holds the repository's own composite actions, each in a directory of its
+/// own at any depth below it.
 const ACTION_DIRECTORY: &str = ".github/actions";
 
 /// True for a composite action's metadata, relative to the root: a file named `action.yml` or
