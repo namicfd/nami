@@ -1,0 +1,20 @@
+# path: .github/workflows/example.yml
+# Every cargo command that may build passes `--locked`; the alias and the listing need none.
+name: example
+
+on: push
+
+jobs:
+  example:
+    runs-on: ubuntu-latest
+    steps:
+      - name: cargo build
+        run: cargo build --workspace --locked
+      - run: cargo xtask tidy
+      - name: Mutants
+        run: |
+          # cargo test, in a comment, is not a command.
+          cargo mutants --list > mutants.list
+          cargo mutants --test-tool nextest \
+            --cargo-arg=--locked --no-shuffle
+          echo "run 'cargo test' to see it"
