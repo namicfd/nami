@@ -303,11 +303,10 @@ fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String
             failure::QUEUE_WORKFLOWS.join(" or ")
         )));
     }
-    // Only a run that concludes `failure` is filed. A cancelled run concludes `cancelled`
-    // although an `if: always()` job in it failed: `ci` run 46854885400, whose `gate` failed
-    // after its parts were cancelled, and `guardrails` run 46841043332, whose `ratchet` failed.
-    // A job that hits its `timeout-minutes` concludes `cancelled` too, and so does its run
-    // (`mutants` run 46375691696, job 141702563517), so a job's conclusion cannot tell a
+    // Only a run that concludes `failure` is filed. A cancelled run concludes `cancelled`,
+    // even when an `if: always()` job in it, such as `ci`'s `gate` or `guardrails`' `ratchet`,
+    // failed. A job that hits its `timeout-minutes` concludes `cancelled` too, and so does its
+    // run (`.github/workflows/mutants.yml` says the same), so a job's conclusion cannot tell a
     // timeout from a cancellation, and neither run is filed here.
     if details.event != "merge_group" || details.conclusion.as_deref() != Some("failure") {
         return Ok(Some(format!("run {run} is not a failed merge-queue run; nothing to file\n")));
@@ -1114,8 +1113,8 @@ mod tests {
 
     // Goal: a merge-queue run that concludes `cancelled` files nothing, although its jobs, as
     // in [`JOBS`], include a failed `gate` and a cancelled job: GitHub gives a cancelled run,
-    // or one whose job timed out, the conclusion `cancelled` (runs 46854885400 and
-    // 46375691696), and only `failure` is filed. The same run concluding `failure` is filed.
+    // or one whose job timed out, the conclusion `cancelled`, and only `failure` is filed. The
+    // same run concluding `failure` is filed.
     #[test]
     fn a_cancelled_merge_queue_run_files_nothing() {
         let cancelled = Fake { run: RUN.replace("\"failure\"", "\"cancelled\""), ..dropped() };
