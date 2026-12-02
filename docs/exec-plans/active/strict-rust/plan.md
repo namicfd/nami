@@ -133,7 +133,7 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   - `lints-signatures-division` and `naming-rules`, because a scan on 2026-12-02 found about 330
     and 285 firings, each already the size of `lints-shadowing-visibility` (206 firings, a diff of
     about 1,500 lines);
-  - `assertion-comment-shape`, a sweep of about 145 assertions, and `test-integrity` after it, a
+  - `assertion-comment-shape`, a sweep of about 140 assertions, and `test-integrity` after it, a
     new command and gate: two different kinds of change;
   - `test-integrity`, `miri`, `bans-and-file-rules` and `rustdoc-gate`, which follow each other
     and share files: after the three merges above, merging any two of them would no longer read
@@ -171,10 +171,11 @@ their files to the PR, and asks for the owner; it never narrows the rule.
 | 18 | `review-tag-ratchet` | | tidy rule | ratchet |
 | 19 | `determinism-matrix` | | CI (after `determinism-hash`) | owner |
 
-`miri` first measures whether `mutants (diff)` fits the time budget. If it does, or if a narrower
-`--in-diff` makes it fit, making it required is a short change, and so are the Miri and
-bare-metal parts. If it needs shards, that is a task of its own size: split it out of `miri`
-into a task before it, in a plan change, and let `miri` keep the rest.
+`miri` first measures whether `mutants (diff)` fits the time budget. If it does, making it
+required is a short change, and so are the Miri and bare-metal parts. If it does not, making it
+fit is a task of its own size: split the sharding out of `miri` into a task before it, in a plan
+change, and let `miri` keep the rest. Narrowing `--in-diff` is not a way to make it fit: ADR-0009
+runs it on the pull request's changes, and a narrower gate needs an amendment of ADR-0009 first.
 
 ## Tasks
 
@@ -462,7 +463,9 @@ base and of the head with `syn` and fails if the head:
 
 - removes a `#[test]` function, or a file under a `tests/` directory;
 - has fewer assertion macros in a test that exists in both;
-- adds `#[ignore]` or `#[should_panic]`;
+- adds `#[ignore]` or `#[should_panic]` (an `ignore` inside `cfg_attr(miri, ...)`, which `miri`
+  adds for tests that Miri cannot run, is not an added ignore: the test still runs everywhere
+  else);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -492,7 +495,7 @@ decision for after the sentence has been measured.
 
 Two parts, in this order: `mutants (diff)` becomes a required check (the task `mutants-required`
 before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and both wait for the
-owner. The first also extends the queue tooling and ADR-0023's vocabulary; the second adds the
+owner. The first also extends the queue tooling; the second adds the
 toolchain's target and may mark crate tests that Miri cannot run. If the first needs shards,
 split it out first, as the note after the table says.
 
@@ -504,9 +507,11 @@ the 95th percentile fits, drop `continue-on-error`, rename the job, give `mutant
 `merge_group:` trigger, and update the runbook step that lists the required checks. The job is
 in its own workflow so that a cancelled run cannot cancel `ci` and stop the review (#108); keep
 it there, out of `ci.yml`. A required check that fails in the merge queue needs an issue, so
-`cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and
-ADR-0023's vocabulary of job and step names must include its names. If it does not fit, make it
-fit first: narrow `--in-diff` to the crates in `crates/` and `xtask/src/tidy`, or shard it.
+`cargo xtask queue failed` and `queue.yml`'s trigger must cover `mutants.yml` too, and the
+vocabulary of job and step names that an issue may quote (ADR-0023; `Vocabulary::load` reads it
+from `QUEUE_WORKFLOWS` in `xtask/src/queue/failure.rs`) must include its names. ADR-0023's text
+stays as it is. If it does not fit, sharding it is a task of its own, before `miri`, as the
+note after the table says.
 
 #### Miri and the bare-metal build
 
