@@ -133,6 +133,18 @@ struct Elsewhere {
     children: Vec<Elsewhere>,
 }
 
+// Reported: the line names an integer constant declared inside a function of the type's module,
+// not directly in the module.
+fn local_cap() -> u32 {
+    const STEPS_MAX: u32 = 2;
+    STEPS_MAX
+}
+
+/// Nesting depth capped by `STEPS_MAX`.
+struct Hidden {
+    children: Vec<Hidden>,
+}
+
 // Reported, the `Drop` impl: the depth cap exempts the drop glue of the type, not a `Drop::drop`
 // that reaches itself. The type itself is not reported.
 /// Nesting depth capped by `LEVELS_MAX`.
@@ -151,6 +163,8 @@ fn main() {
     let _scale = SCALE;
     let _rounds = caps::ROUNDS_MAX;
     let _elsewhere = Elsewhere { children: Vec::new() };
+    let _steps = local_cap();
+    let _hidden = Hidden { children: Vec::new() };
     let _capped_link = CappedLink { next: None };
     let _capped = Capped { children: Vec::new() };
     let _unnamed = Unnamed { children: Vec::new() };

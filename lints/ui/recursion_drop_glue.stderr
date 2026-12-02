@@ -1,5 +1,5 @@
 error: `<CappedLink as std::ops::Drop>::drop` is recursive: <CappedLink as std::ops::Drop>::drop -> <CappedLink as std::ops::Drop>::drop. Rewrite it as a bounded loop (ADR-0006)
-  --> $DIR/recursion_drop_glue.rs:144:5
+  --> $DIR/recursion_drop_glue.rs:156:5
    |
 LL |     fn drop(&mut self) {
    |     ^^^^^^^^^^^^^^^^^^
@@ -72,5 +72,11 @@ error: `Elsewhere` holds values of its own type, and the doc line that starts `N
 LL | struct Elsewhere {
    | ^^^^^^^^^^^^^^^^
 
-error: aborting due to 12 previous errors
+error: `Hidden` holds values of its own type, and the doc line that starts `Nesting depth capped by` does not go on with the name of an integer `const` item of the type's module in backticks. Write ``Nesting depth capped by `NAME`.``, naming the constant that caps how deep the values nest (ADR-20261202-0649)
+  --> $DIR/recursion_drop_glue.rs:144:1
+   |
+LL | struct Hidden {
+   | ^^^^^^^^^^^^^
+
+error: aborting due to 13 previous errors
 

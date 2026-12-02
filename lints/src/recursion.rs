@@ -90,7 +90,7 @@
 //!
 //! One exception is written down on the type (ADR-20261202-0649): a type that holds itself is
 //! not reported if a line of its doc starts with `Nesting depth capped by` and then names, in
-//! backticks, an integer `const` item of the type's own module, such as
+//! backticks, an integer `const` item declared directly in the type's module, such as
 //! ``/// Nesting depth capped by `DEPTH_MAX`.``. The constant caps how deep the values nest, so
 //! it bounds the drop's stack depth too; the code that links the values must check it, which the
 //! lint does not verify. A line with that start that names no such constant is reported, and so
@@ -289,8 +289,9 @@ pub fn check_crate(cx: &LateContext<'_>, lint: &'static Lint) {
 /// Reports the structs and enums of the crate that hold themselves, as far as `holds_itself`
 /// sees. Dropping a value of such a type drops the values of its own type that it holds, through
 /// drop glue that the compiler generates, so the drop recurses as deep as the values are linked,
-/// whatever `Drop` impls say. The type is not checked for a value that it never drops: a
-/// `ManuallyDrop` or a `PhantomData` of itself, a reference, or a `Weak`. A type whose doc names
+/// whatever `Drop` impls say. Every struct and enum is checked, but a field that holds a value
+/// of the type without ever dropping it, through a `ManuallyDrop` or a `PhantomData` of itself,
+/// a reference or a `Weak`, does not count as holding it. A type whose doc names
 /// the constant that caps how deep its values nest (see `DEPTH_CAP_MARKER`) is not reported, and
 /// a doc line that names no such constant, or sits on a type that does not hold itself, is.
 pub fn check_types(cx: &LateContext<'_>, lint: &'static Lint) {
@@ -362,21 +363,27 @@ fn depth_cap(tcx: TyCtxt<'_>, item: LocalDefId) -> Option<DepthCap> {
 
 /// What a doc line that starts with `DEPTH_CAP_MARKER` names.
 enum DepthCap {
-    /// An integer `const` item of the type's module, in backticks right after the marker.
+    /// An integer `const` item declared directly in the type's module, in backticks right after
+    /// the marker.
     Named,
     /// Nothing else counts as naming the cap.
     Unnamed,
 }
 
-/// Whether `name` is the name of a `const` item in the module of the type `item` whose type is
-/// an integer. A constant of another module does not count, so that renaming or deleting the
-/// cap next to the type cannot leave the line naming an unrelated constant elsewhere.
+/// Whether `name` is the name of a `const` item declared directly in the module that declares
+/// the type `item`, whose type is an integer. A constant of another module, or one declared
+/// inside a function or a block of the same module, does not count, so that renaming or
+/// deleting the cap next to the type cannot leave the line naming an unrelated constant. A type
+/// declared inside a function has no module of its own to hold a cap, so it never counts.
 fn is_integer_constant(tcx: TyCtxt<'_>, item: LocalDefId, name: &str) -> bool {
-    assert!(!name.contains('`'), "the name is read from between backticks");
-    let module = tcx.parent_module_from_def_id(item);
+    let module = tcx.local_parent(item);
+    if tcx.def_kind(module) != DefKind::Mod {
+        return false;
+    }
+    // The type of a `const` item is written out in full, so it needs no normalizing.
     tcx.hir_crate_items(()).definitions().any(|constant| {
         matches!(tcx.def_kind(constant), DefKind::Const { .. })
-            && tcx.parent_module_from_def_id(constant) == module
+            && tcx.local_parent(constant) == module
             && tcx.item_name(constant.to_def_id()).as_str() == name
             && tcx.type_of(constant).instantiate_identity().skip_norm_wip().is_integral()
     })
