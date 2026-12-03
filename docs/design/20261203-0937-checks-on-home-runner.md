@@ -2,14 +2,16 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-20261202-2031 (points 1, 2, 3, 7 and 8: which jobs run on `nami-home`, what its
-  gatekeeper admits, and the fallback)
+- Amends: ADR-20261202-2031 (points 1 and 2, which jobs run on `nami-home` and what its
+  gatekeeper admits; points 3 to 5, extended to the checks; points 7 and 8, the fallback and
+  the new ADR that point 8 asked for)
 - Summary: While the repository variable `NAMI_CHECKS_RUNNER` names the `nami-home` runner,
   the jobs behind the required checks `gate`, `lints (UI tests)` and `ratchet`, and `base
-  gate`, run there for pull requests from `namicfd/nami`, the merge queue and pushes to
-  `main`, each in a throwaway virtual machine; a fork's pull request, the aggregator `gate`,
-  `ratchet (pull request head)` and every job that holds a key stay on GitHub's runners.
-  Deleting the variable is the fallback, so the checks keep fitting GitHub's runners.
+  gate`, run there, each in a throwaway virtual machine, for the events their workflows run
+  on: pull requests from `namicfd/nami`, merge groups, and (`ci.yml` only) pushes to `main`.
+  A fork's pull request, the aggregator `gate`, `ratchet (pull request head)` and every job
+  that holds a key stay on GitHub's runners. Deleting the variable is the fallback, so the
+  checks keep fitting GitHub's runners.
 
 ## Context
 
@@ -17,8 +19,8 @@ ADR-20261202-2031 put the nightly mutants shards on the maintainer's self-hosted
 `nami-home`, and deferred "every CI job at home", because it would make the runner a required
 part of merging. The pull requests' checks are now the slow part of the agents' loop: on
 GitHub's runners, `ci` takes about 4.6 minutes at the median and the ratchet's chain about 7.1,
-and most of that is setup and building with 4 vCPUs (Evidence). The host has room for 6 jobs at
-once, each with more CPUs than a GitHub runner.
+as the maintainer's session reported (Evidence). The host has room for 6 jobs at once, each
+with more CPUs than a GitHub runner.
 
 The difference from the nightly shards is whose code runs. The shards run `main`'s code. The
 checks run a pull request's code before any review has read it, and the merge queue's code
@@ -26,8 +28,8 @@ before it reaches `main`. On this repository only those who can push a branch to
 `namicfd/nami` open a pull request from it: the maintainer and the agents, as `nami-agent[bot]`.
 The agents already run the same code on the same machine, in their sandboxes (ADR-0032), which
 isolate less than a virtual machine and have the `nami-agent` key in reach by design. A
-pull request from a fork is code from anyone, and must never run there. The maintainer decided
-to run the checks at home on these terms.
+pull request from a fork is code from anyone, and must not run there before the code owner has
+approved it (point 4). The maintainer decided to run the checks at home on these terms.
 
 ## Decision
 
@@ -70,6 +72,14 @@ to run the checks at home on these terms.
    agents never approve one (ADR-0023). The expression's fork guard only keeps an honest
    fork's checks from failing on a refusal. A pull request whose head repository was deleted
    has no `head.repo`, so it asks for the runner and is refused: it fails closed.
+
+   **The exception is the merge queue.** A `merge_group` event names no pull request, so the
+   fork guard does not apply, and the gatekeeper admits every merge group on
+   `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only after
+   the code owner approved its last push (the ruleset on `main`, ADR-0009); `queue.yml` never
+   queues one. Its merge group's code then runs at home, as it would after the merge anyway,
+   through `ci.yml`'s `push` run on `main` and the nightly shards (ADR-20261202-2031). So fork
+   code runs at home only once the code owner has approved it for `main`.
 5. **No job that holds a key runs there**, as ADR-20261202-2031's point 3 says. The jobs that
    run there hold only the workflow's own `GITHUB_TOKEN`, with the read-only permissions their
    `permissions:` blocks grant, as on GitHub's runners.
@@ -99,7 +109,9 @@ to run the checks at home on these terms.
 - **The test `xtask/tests/workflow_runners.rs`**, which `just check` runs, pins points 1 and 2:
   each listed job's `runs-on` is exactly the line above, fork guard included; the nightly
   shards' is theirs; every other job of every workflow asks for `ubuntu-latest` or
-  `macos-latest`. A job that moves home, or a guard that is dropped, fails it.
+  `macos-latest`. A job that moves home, or a guard that is dropped, fails it. It stops such a
+  change from merging, not from running: a same-repository pull request runs its own workflow
+  files once, so the gatekeeper's list of workflows and events is the control at run time.
 - **CODEOWNERS on `.github/`** (ADR-0015): every change to a workflow, the setup action or the
   test waits for the code owner.
 - **The variable** (points 1 and 8): only the maintainer can set or delete repository
@@ -123,7 +135,8 @@ to run the checks at home on these terms.
   the host's slot memory must be raised, or the variable deleted meanwhile; it is not a flaky
   test (ADR-0009).
 - **Faster checks, by estimate:** `ci` in about 1 to 1.5 minutes instead of 4.6 at the median,
-  and the ratchet's chain in about 1 to 1.5 instead of 7.1 (Evidence). Every job builds from
+  and the ratchet's chain, for a typical pull request, in about 1 to 1.5 instead of 7.1
+  (Evidence); a lint pull request's observation alone took 163 s at home. Every job builds from
   scratch at home, and the judge still installs `cargo-dylint` into `RUNNER_TEMP` on a lint
   pull request, never from a cache.
 - **Two runner pools at once.** The aggregator `gate` and `ratchet (pull request head)` run on
@@ -147,7 +160,11 @@ to run the checks at home on these terms.
 - **Only `ci` at home, the ratchet on GitHub's runners.** Not chosen: the ratchet's chain is the
   slower of the two, and its jobs run the same kind of code (the pull request's tools, built and
   run by the base's `observe`).
-- **Fork pull requests at home too.** Rejected: their code is anyone's.
+- **Fork pull requests' own runs at home too.** Rejected: their code is anyone's until the code
+  owner approves it. Their merge groups run at home (point 4), once approved.
+- **A gatekeeper that also refuses a fork's merge group.** Not chosen: the event does not name
+  the pull request's head repository, so the hook would have to ask GitHub, and the code it
+  would keep out is already approved for `main`, where it runs at home after the merge.
 - **A persistent runner with a warm `target/`, or GitHub's caches at home.** Rejected, as in
   ADR-20261202-2031: a job's files would reach the next job, and a cache is code another job
   wrote.
@@ -165,11 +182,14 @@ Measured by the maintainer's session on the host, and on GitHub's runners:
 | `ratchet (head)` observe, a lint pull request | 163 s | 400 s |
 | the judge | 19 to 22 s | about 300 s |
 
-The judge is faster at home because GitHub's runners build `cargo-dylint` from source on every
-lint pull request. The end-to-end figures, `ci` at about 1 to 1.5 minutes against 4.6 at the
-median and the ratchet's chain at about 1 to 1.5 against 7.1, are estimates.
+On a pull request that changes `lints/`, the judge builds `cargo-dylint` from source into
+`RUNNER_TEMP` on both pools; the figures above do not say which kind of pull request each judge
+time was measured on. The medians on GitHub's runners, `ci` at 4.6 minutes and the ratchet's
+chain at 7.1, are as the maintainer's session reported them, without a stated sample. The
+end-to-end figures at home, `ci` at about 1 to 1.5 minutes and the ratchet's chain at about 1
+to 1.5 for a typical pull request, are estimates.
 
 **Sizing.** The pool has 6 slots, each a virtual machine with 6 vCPUs and 12 GB; GitHub's
-runners have 4 vCPUs and 16 GB. Replaying the busiest 4 hours of 2026-12-02 (341 jobs), the
-estimated wait for a runner at 6 slots is 0 s at the median, 23 s at p90 and 53 s at p99. At
+runners have 4 vCPUs and 16 GB. The maintainer's session replayed the busiest 4 hours of
+2026-12-02 (341 jobs) against the pool; the estimated wait for a runner at 6 slots is 0 s at the median, 23 s at p90 and 53 s at p99. At
 4 slots p90 would be 114 s, and at 8 slots 0 s.

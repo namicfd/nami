@@ -51,7 +51,7 @@ A gatekeeper runs as the runner's job-started hook, before the job's first step.
 - `merge_group`, on a ref `refs/heads/gh-readonly-queue/main/*`;
 - `push`, `schedule` and `workflow_dispatch`, on `refs/heads/main`.
 
-It refuses everything else: forks, `pull_request_target`, `workflow_run`, other branches, and every other workflow, `queue.yml` and `review.yml` among them. A workflow's `env:` does not reach the hook, so a workflow cannot change its decision.
+It refuses everything else: a fork's `pull_request` runs, `pull_request_target`, `workflow_run`, other branches, and every other workflow, `queue.yml` and `review.yml` among them. A workflow's `env:` does not reach the hook, so a workflow cannot change its decision.
 
 A refused job fails in its step "Set up runner", with the line:
 
@@ -59,7 +59,9 @@ A refused job fails in its step "Set up runner", with the line:
 nami-home runner refused this job: <reason>
 ```
 
-So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run at home, and neither does a pull request from a fork. A fork's pull request runs its own workflow files, so it could ask for the runner's labels; the gatekeeper refuses it, and before that its workflows wait for the maintainer's approval (github-setup.md, step 1). The fork guard in `runs-on` only spares an honest fork that refusal.
+So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run at home, and neither do a fork's pull request's own runs. A fork's pull request runs its own workflow files, so it could ask for the runner's labels; the gatekeeper refuses it, and before that its workflows wait for the maintainer's approval (github-setup.md, step 1). The fork guard in `runs-on` only spares an honest fork that refusal.
+
+The merge queue is the exception: a `merge_group` event names no pull request, so a fork's pull request that the code owner approved and queued runs its merge group at home. That is code approved for `main`, which runs at home after the merge anyway (ADR-20261203-0937, point 4).
 
 ## Registration: the `nami-runners` app
 

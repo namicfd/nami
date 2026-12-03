@@ -449,7 +449,7 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 3. **The switches.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
    - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
    - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937). Set it only once the host's gatekeeper admits `ci.yml` and `guardrails.yml` as [self-hosted-runners.md](self-hosted-runners.md) says, and its pool has the 6 slots that ADR sizes; otherwise the checks fail on a refusal, or wait.
-4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's job that asks for the runner (ADR-20261203-0937, point 4).
+4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's `pull_request` job that asks for the runner; its merge group, once you approved and queued it, runs at home (ADR-20261203-0937, point 4).
 
 With `gh`, as the maintainer, for points 2 and 3 (`<id>` is the Default group's ID, which the first command prints):
 
