@@ -28,8 +28,9 @@
 # The mutants of the changed rule paths (ADR-0022) are left out, with `--exclude`: the required
 # `ratchet` check already runs `cargo mutants --in-diff` on the rule-path Rust sources, and
 # fails on a missed one, so testing them here again would only hold runners. `shards` lists them
-# with `cargo xtask ratchet rule-paths` and says in its summary which it left out. Every other
-# changed Rust file of the workspace is tested here.
+# with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs the base's xtask and
+# so mutates the base's rule paths, and says in its summary which it left out. Every other
+# changed Rust file of the workspace is tested here, a path that the PR makes a rule path too.
 name: mutants
 
 on:
@@ -73,12 +74,31 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
+      - name: Check out the base next to the PR
+        run: |
+          # A PR is checked out as GitHub's test merge, whose first parent is the base branch:
+          # the commit whose xtask the ratchet runs (guardrails.yml, `ratchet (head)`).
+          git worktree add --detach "${RUNNER_TEMP}/base" "$(git rev-parse HEAD^1)"
       - name: List the changed rule paths, whose mutants the ratchet tests
+        # The base's xtask, as the ratchet runs it: a PR that adds a rule path gets no mutants
+        # from the base's ratchet for it, so its mutants stay here. The same range as the diff.
+        # A failure fails the job: an empty list would only test more mutants, but a list that
+        # cannot be made means something is broken.
+        working-directory: ${{ runner.temp }}/base
         env:
           BASE_REF: ${{ github.base_ref }}
-        # The same range as the diff. A failure fails the job: an empty list would only test
-        # more mutants, but a list that cannot be made means something is broken.
-        run: cargo xtask ratchet rule-paths --base "origin/${BASE_REF}" > rule-paths.txt
+          # The base's binary is built outside every cached path, as in guardrails.yml.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/base-target
+        run: |
+          list="${GITHUB_WORKSPACE}/rule-paths.txt"
+          if ! grep --quiet '"rule-paths"' xtask/src/ratchet/cli.rs; then
+            echo "The base's xtask has no \`ratchet rule-paths\`: no mutants are left out." \
+              | tee -a "${GITHUB_STEP_SUMMARY}"
+            : > "${list}"
+            exit 0
+          fi
+          cargo xtask ratchet rule-paths --base "origin/${BASE_REF}" \
+            --head "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" > "${list}"
       - name: Count the mutants and split them into shards
         id: count
         run: |
@@ -103,7 +123,8 @@ jobs:
             if [ -s rule-paths.txt ]; then
               echo
               echo "Left out: the mutants of these changed rule paths, which the required" \
-                "\`ratchet\` check tests (ADR-0022):"
+                "\`ratchet\` check tests (ADR-0022). Only Rust sources below \`xtask/src/\`" \
+                "have mutants here:"
               echo
               sed 's/^/- /' rule-paths.txt
             fi
