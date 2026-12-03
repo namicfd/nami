@@ -1,5 +1,5 @@
 //! What the CI workflows run, read from their files: a CI change comes with a test that reads
-//! the workflow it changes.
+//! the workflow it changes. Also the configuration that `just deny` runs with, which CI runs.
 //!
 //! The workflows are read as lines, without a YAML parser, in the shapes they use: a job starts
 //! at a key indented by two spaces under `jobs:`, and a step's command is a `run:` line or the
@@ -57,6 +57,16 @@ fn jobs(workflow: &str) -> Vec<Job> {
     found
 }
 
+/// Fails if a line of `job` starts with one of `keys`, such as `continue-on-error:`, which
+/// would let a step fail or be skipped while the job passes.
+fn assert_unconditional(job: &Job, keys: &[&str]) {
+    for line in &job.lines {
+        let step = line.strip_prefix("- ").unwrap_or(line);
+        let found = keys.iter().find(|key| step.starts_with(*key));
+        assert!(found.is_none(), "job `{}` has no `{line}`", job.key);
+    }
+}
+
 /// The job of `workflow` whose `name:` is `name`, or fails.
 fn job_named(workflow: &str, name: &str) -> Job {
     let all = jobs(workflow);
@@ -69,11 +79,13 @@ fn job_named(workflow: &str, name: &str) -> Job {
 // Goal: the macOS job builds and tests taskui as ADR-20261201-2115, point 5, says: on
 // `macos-latest`, the tests that do not render through nextest (failing when it finds none),
 // then the binary, which renders on the main thread, and a check that its PNG was written. The
-// binary exits non-zero when the render is one colour. Each step comes after the one it needs.
+// binary exits non-zero when the render is one colour. Each step comes after the one it needs,
+// and none may fail or be skipped while the job passes.
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
     let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
+    assert_unconditional(&job, &["continue-on-error:", "if:"]);
     let tests = job.position("run: cargo nextest run --locked --no-tests=fail -p taskui");
     let build = job.position("run: cargo build --locked -p taskui");
     let render = job.position("target/debug/taskui \"$png\"");
@@ -89,21 +101,24 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
 // installs Mesa's software Vulkan driver (lavapipe) and the loader when the runner lacks them:
-// GitHub's runners have no GPU, and the renders fail without a driver.
+// GitHub's runners have no GPU, and the renders fail without a driver. A job counts as testing
+// the workspace by its command, whether through `just` or cargo directly.
 #[test]
 fn ci_installs_software_vulkan() {
     let workflow = read(".github/workflows/ci.yml");
     let testing: Vec<Job> = jobs(&workflow)
         .into_iter()
         .filter(|job| {
-            job.lines
-                .iter()
-                .any(|line| line == "run: just test" || line == "run: just test-checked")
+            job.lines.iter().any(|line| {
+                let cargo_test = line.contains("cargo test") || line.contains("cargo nextest run");
+                line.contains("just test") || (cargo_test && line.contains("--workspace"))
+            })
         })
         .collect();
     let keys: Vec<&str> = testing.iter().map(|job| job.key.as_str()).collect();
     assert_eq!(keys, ["tests", "release-checked"], "the jobs that run the workspace's tests");
     for job in &testing {
+        assert_unconditional(job, &["continue-on-error:"]);
         let check = "compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\";
         let driver = job.position(check);
         assert_eq!(
@@ -121,4 +136,56 @@ fn ci_installs_software_vulkan() {
         assert!(job.position(install) < tests, "job `{}` installs before testing", job.key);
         assert!(driver < job.position(install), "job `{}` checks, then installs", job.key);
     }
+}
+
+/// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
+fn app_names() -> Vec<String> {
+    let apps = xtask::workspace_root().join("apps");
+    let mut names: Vec<String> = Vec::new();
+    for entry in fs::read_dir(&apps).unwrap_or_else(|error| panic!("{}: {error}", apps.display())) {
+        let manifest = entry.expect("a directory entry").path().join("Cargo.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let text = fs::read_to_string(&manifest).expect("an app's manifest reads");
+        let quoted = text.lines().find_map(|line| line.strip_prefix("name = \""));
+        let name = quoted.and_then(|rest| rest.strip_suffix('"'));
+        names.push(
+            name.unwrap_or_else(|| panic!("{} names its package", manifest.display())).into(),
+        );
+    }
+    names.sort();
+    names
+}
+
+// Goal: the root `deny.toml` leaves out of its graph exactly the apps, by package name, and
+// `just deny` checks every app under `apps/` with `apps/deny.toml`. So an app is never checked
+// by neither: a new app either fails the root check, or is excluded there and checked by the
+// apps' check (ADR-20261201-2115, point 3).
+#[test]
+fn deny_excludes_exactly_the_apps() {
+    let deny = read("deny.toml");
+    let (_, graph) = deny.split_once("\n[graph]\n").expect("deny.toml has a [graph] table");
+    let table = graph.split("\n[").next().expect("the [graph] table's lines");
+    let line = table.lines().find_map(|line| line.strip_prefix("exclude = ["));
+    let list = line.and_then(|rest| rest.strip_suffix(']')).expect("one line `exclude = [..]`");
+    let mut excluded: Vec<String> =
+        list.split(',').map(|name| name.trim().trim_matches('"').to_owned()).collect();
+    excluded.sort();
+    let apps = app_names();
+    assert!(apps.contains(&"taskui".to_owned()), "taskui is an app: {apps:?}");
+    assert_eq!(excluded, apps, "deny.toml excludes exactly the apps");
+    let justfile = read("justfile");
+    let recipe = justfile.split("\ndeny:\n").nth(1).expect("a `deny` recipe");
+    let body: Vec<&str> = recipe.lines().take_while(|text| text.starts_with(' ')).collect();
+    assert_eq!(
+        body.get(2..).expect("the apps' check follows the fetch and the root check"),
+        [
+            "    for manifest in apps/*/Cargo.toml; do \\",
+            "      cargo deny --locked --offline --manifest-path \"$manifest\" --config \
+             apps/deny.toml check; \\",
+            "    done",
+        ],
+        "`just deny` checks every app with apps/deny.toml"
+    );
 }

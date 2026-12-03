@@ -2,9 +2,11 @@
 # rest of the workspace; this job checks the macOS build, its tests and its headless render.
 #
 # On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
-# on a worker thread (https://github.com/zed-industries/zed/issues/67713). So the tests that
-# render are compiled only off macOS, and this job renders through the app's binary instead,
-# which renders on its main thread and exits non-zero on a failure or a render of one colour.
+# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
+# compiled only off macOS, and this job renders through the app's binary instead, which renders
+# on its main thread and exits non-zero on a failure or a render of one colour. That is all this
+# job checks of the render: that every label is drawn and that the image has the window's size
+# are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
 #
 # It runs when something the app builds from changes, and is not a required check.
 name: taskui
@@ -19,6 +21,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - '.cargo/**'
+      - '.config/**'
       - '.github/actions/setup/**'
       - '.github/workflows/taskui.yml'
   push:
@@ -30,6 +33,7 @@ on:
       - 'Cargo.lock'
       - 'rust-toolchain.toml'
       - '.cargo/**'
+      - '.config/**'
       - '.github/actions/setup/**'
       - '.github/workflows/taskui.yml'
 

@@ -58,7 +58,9 @@ unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # Zed itself, at the revision the app's manifest pins, and what Zed's workspace pins by revision:
-# wgpu upstream, and Zed's forks of font-kit and oo7.
+# wgpu upstream, and Zed's forks of font-kit and oo7. `Cargo.lock` also holds Zed's fork of scap,
+# for gpui's `screen-capture` feature, which the app does not turn on: it is outside the graph,
+# and a manifest change that turned it on would fail here (`unknown-git`).
 allow-git = [
   "https://github.com/gfx-rs/wgpu",
   "https://github.com/zed-industries/font-kit",
