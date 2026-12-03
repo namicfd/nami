@@ -27,6 +27,9 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
   from `origin/main` with no plan task, issue or claim, and its PR's Summary says what was
   asked and what it touches (ADR-20261202-0629). An issue that such a request includes stays
   listed by `task ready` until the request's PR is open: brief no other agent on it.
+- **A `needs-decision` issue can't be claimed** (ADR-0021). When requested work includes one,
+  use a `req/` branch whose PR says `Fixes #<n>`, once the maintainer's decision is posted on
+  the issue.
 - **Before you brief an agent on an issue,** read the issue's decision record. A brief that
   contradicts a decision the maintainer recorded costs review rounds and an ADR.
 
@@ -34,7 +37,13 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 
 - **Send follow-ups to the agent that wrote the PR,** with `mcp__paseo__send_agent_prompt`. It
   keeps its context and its worktree. Start the message with "Supervisor:".
-  - When you relay a decision, quote the maintainer's words.
+  - When you relay a decision, quote the maintainer's words. A decision relayed by the
+    maintainer's delegate session is not on GitHub unless someone posted it: never brief an
+    agent to cite "the maintainer's comment on #N" without checking that the comment exists.
+    Cite it as relayed, or have it posted. Verify on GitHub every claim a delegate session
+    makes before you act on it.
+  - Never ask an agent to read PR or issue comment bodies through raw API calls. Quote the
+    text it needs into the brief, or point it at `cargo xtask issue show <n>`.
   - If an agent's safety checks refuse a risky step, such as a push over an approved head,
     take it back to the maintainer, who decides, naming the exact head. Never re-send their
     words to get past a refusal.
@@ -73,8 +82,8 @@ ADR-20261201-2148.
 - **Decide yourself whether one more round is worth it.** Each round is a push and a paid
   review. Don't promise the maintainer "the last round" more than once. Leftover blocking
   findings go to the maintainer. Only a gap that AGENTS.md's "Be pragmatic" allows may go
-  to a filed issue instead (ADR-20261129-1954). Non-blocking suggestions may always go to an
-  issue.
+  to a filed issue instead (ADR-20261129-1954). A non-blocking suggestion needs no round; one
+  about something outside the task may be filed as an issue (AGENTS.md).
 - **To park a PR:**
   1. Stop its agent.
   2. Turn the PR back into a draft, so no paid review runs.
@@ -99,7 +108,8 @@ Every brief has the parts below. Every rule in the template comes from AGENTS.md
 The fix-round cap, stack depth, parking, queueing and the working rules are recorded in
 ADR-20261201-2148, and the sandbox's limits in ADR-0032.
 A new rule for agents goes into AGENTS.md or a policy ADR through its own PR, before any
-brief uses it. The "Rules" block comes from real failures: copy it whole.
+brief uses it. The "Rules" block comes from real failures: copy it whole, and add to it the
+machine-specific environment prefixes for cargo and just from your memory.
 
 ```markdown
 ## Task
@@ -124,8 +134,9 @@ technical ADR if one is needed. What done looks like.>
 3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate
    session that did not write it: report to the supervisor, who starts a Paseo review agent,
    or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
-4. `gh pr ready <n>`, so that one paid CI review runs. To fix a ready PR: `gh pr ready --undo
-   <n>`, push everything, `gh pr ready <n>` again.
+4. `gh pr ready <n>`, so that one paid CI review runs. Check that `ci` starts; if not,
+   `gh pr ready --undo <n>`, wait about 90 s, and `gh pr ready <n>` again. To fix a ready PR:
+   `gh pr ready --undo <n>`, push everything, wait about 90 s, `gh pr ready <n>`.
 5. Wait for `nami-reviewer[bot]` in the FOREGROUND with a blocking command, and never end your
    turn while waiting. At most two more fix rounds. Then report instead of looping.
 6. Before reporting, check: mergeable, required checks green, `nami-reviewer[bot]` approved
@@ -136,7 +147,8 @@ technical ADR if one is needed. What done looks like.>
    it to no human when it touches none of AGENTS.md's "Protected paths" except rule paths
    that merge on the `ratchet` and `nami-reviewer[bot]`'s approval (never a manifest),
    nothing in it could loosen a safeguard, and it changes no output bits
-   (`changes-results`).
+   (`changes-results`). "A PR that also touches a path outside the rule paths waits for the
+   owner as before" (AGENTS.md).
 
    In doubt, or otherwise, report and stop: the supervisor wakes you to queue once the
    maintainer has approved. Don't wait or poll for a human.
@@ -149,11 +161,11 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
 - Push with `git push origin <branch>`, never `-u` (`.git/config` is read-only).
 - Prefix every gh and `cargo xtask issue`/`task` command with `GH_TOKEN=$(xtask/agent-token.sh)`,
   one command at a time. Never print the token.
-- (Supervisor: add here the machine-specific environment prefixes for cargo and just from
-  your memory, or delete this line.)
 - Write files with Write or Edit, never with a heredoc. Commit messages and PR bodies go in
   files (`-F`, `--body-file`).
 - Never use git stash.
+- Merge `main` with `git -c rerere.enabled=false merge origin/main`: a stored resolution once
+  silently dropped an agent's changes.
 - Rewrite a pushed branch only where the rules call for it, and push it with
   `--force-with-lease`. A stacked PR's branch is rebased onto `main` once the PR below
   merges (`docs/exec-plans/README.md`). A merge-queue failure is fixed by a rebase or
