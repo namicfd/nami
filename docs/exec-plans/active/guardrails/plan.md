@@ -56,7 +56,8 @@ shared line sits between `doc-example-sync` and `usize-alias`.
   `lints-signatures-division`. On 2026-12-02 the maintainer put `lints-nightly-port` and then
   the scaffold there (#288), with a fallback: if either stalls, it is taken out again. The port
   stalled on 2026-12-02 (#309), so both left it. On 2026-12-03 the maintainer decided on #309
-  that the lints stay on their nightly and `just dylint` skips `apps/`, so the scaffold went back
+  that the lints stay on their nightly and `just dylint` skips `apps/` (the scaffold skips its
+  one app, `taskui`, by name, under a policy ADR), so the scaffold went back
   in without the port: `usize-alias` and every task after it wait for the scaffold, and this
   chain slips by that one task. The port stays out of the line and nothing here waits for it.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept

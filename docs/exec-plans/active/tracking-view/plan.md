@@ -144,13 +144,15 @@ build gpui (`str::trim_prefix` is unstable there), so dylint skips `taskui` unti
 
 #### dylint skips `taskui`, by a policy ADR
 
-- **A policy ADR comes first,** in a commit of its own (`cargo xtask adr new --policy`). It
-  records the maintainer's decision on #309 (2026-12-03) and amends ADR-20261201-2115 for the
-  time until `lints-nightly-port` merges: point 1 and its Enforcement line (`just dylint` covers
-  every app), point 4 (the dylint nightly builds the pinned Zed revision) and the Consequences
-  line on the nightly. It names the skipped members, says the skip ends when the port lands,
-  and lists the checks that still cover them. The PR lists it under `Rule changes`, as a
-  loosening.
+- **A policy ADR comes first,** in a commit of its own in the scaffold's PR
+  (`cargo xtask adr new --policy`), so the skip never lands without it. It records the
+  maintainer's decision on #309 (2026-12-03) and amends ADR-20261201-2115 for the time until
+  `lints-nightly-port` merges: point 1 and its Enforcement line (`just dylint` covers every
+  app), point 4 (the dylint nightly builds the pinned Zed revision) and the Consequences line on
+  the nightly. It names the skipped members, says the skip ends when the port lands, and, if
+  the port is released instead, that the skip stays until the maintainer decides again on #309.
+  It lists the checks that still cover the skipped members. The PR lists it under
+  `Rule changes`, as a loosening.
 - `cargo xtask dylint`, which `just dylint` runs, leaves out the members the ADR names, by
   name: `taskui`, so neither the lints' nightly nor the dylint driver builds gpui. A member it
   does not name, under `apps/` or not, is linted, so a later app is skipped only by a change to
@@ -313,7 +315,8 @@ expected outputs". #309 stays open as this task's tracking issue, and records wh
   scaffold's ADR says its amendment ends here, so the port leaves it as it is.
 - The nightly's rustfmt (ADR-0033, point 6) changes no file.
 - If the lints cannot keep a report on any nightly that builds gpui, release the task and say
-  why on #309: dropping a report needs the maintainer's decision there.
+  why on #309: dropping a report needs the maintainer's decision there. Until then dylint keeps
+  skipping `taskui`, as the scaffold's ADR says.
 
 Acceptance: `nami_lints::ui` passes with the cases as above. `the_nightly_has_str_trim_prefix`
 calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that

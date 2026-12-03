@@ -262,7 +262,8 @@ line, so `m0-scaffold` waited for it through `naming-rules`. The scaffold stalle
 go into strict-rust's line right after `lints-signatures-division`, accepting that M0 slips by
 these two tasks, with the same fallback. The port stalled on 2026-12-02 (#309), and by that
 fallback both left the line again. The maintainer then decided on #309 (2026-12-03) that the
-lints stay on their nightly and `just dylint` skips `apps/`, so the scaffold goes back into
+lints stay on their nightly and `just dylint` skips `apps/` (the scaffold skips its one app,
+`taskui`, by name, under a policy ADR), so the scaffold goes back into
 strict-rust's line after `lints-signatures-division` without the port: `m0-scaffold` waits for it
 through `naming-rules`, and M0 slips by that one task. The port stays out of the line, and M0
 does not wait for it, as both plans record.
