@@ -31,8 +31,8 @@ clippy:
     cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
 
 # Unit and property tests, then doctests (nextest skips doctests). The xtask unit tests run once
-# more as threads of one process, as `cargo test` and `cargo mutants` run them, so that state
-# that two tests share fails here and not only there (ADR-0009).
+# more as threads of one process, as a plain `cargo test` runs them, so that state that two
+# tests share fails here and not only there (ADR-0009).
 test:
     cargo nextest run --workspace --locked --no-tests=pass
     @out=$(cargo test --workspace --doc --locked --quiet 2>&1) || { echo "$out"; exit 1; }

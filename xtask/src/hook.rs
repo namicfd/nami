@@ -6,7 +6,8 @@
 //!
 //! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just fmt`
 //!   does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that file:
-//!   Rust sources, manifests, ADRs and the style guide.
+//!   Rust sources, manifests, ADRs and the style guide. A file that `cargo xtask tidy` does not
+//!   read, such as a fixture, is only formatted.
 //! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
 //!   state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
@@ -1209,14 +1210,13 @@ mod tests {
     fn edit_hook_only_formats_a_file_that_tidy_skips() {
         let scratch = checkout_scratch("hook-skipped-fixture");
         let root = scratch.root();
-        let unsafe_block = ["un", "safe { 1 }"].concat();
-        let text = format!("fn a( )->u32{{ {unsafe_block} }}\n");
-        let formatted = format!("fn a() -> u32 {{\n    {unsafe_block}\n}}\n");
+        let text = "fn a( )->u32{ unsafe { 1 } }\n";
+        let formatted = "fn a() -> u32 {\n    unsafe { 1 }\n}\n";
         let feedback = ExitCode::from(EXIT_FEEDBACK);
         for (name, expected) in
             [("xtask/fixtures/clippy/a.rs", ExitCode::SUCCESS), ("src/a.rs", feedback)]
         {
-            scratch.write(name, &text);
+            scratch.write(name, text);
             let file = root.join(name);
             let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
             let exit = super::check_edit(root, &payload, None);
