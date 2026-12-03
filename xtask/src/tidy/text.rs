@@ -54,16 +54,17 @@ const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
 /// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
 /// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
 /// ones, and rulers such as `// -----`, made of one character repeated. The compiler test
-/// input in `lints/ui/` and a fixture's virtual-path line are exempt, as in `comment-history`.
+/// input in `lints/ui/` is exempt, as in `comment-history`, and so is a `//` comment on the
+/// first line of a file, which is a header: a fixture's virtual path, or the random name that
+/// the ratchet puts in its place (ADR-0022).
 fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
     if path.starts_with(COMMENT_HISTORY_EXEMPT) {
         return Vec::new();
     }
-    let first = text.lines().next().unwrap_or_default();
-    let skipped = (super::fixture_virtual_path(first).is_some()).then_some(1);
+    let is_header = |comment: &LineComment<'_>| comment.line == 1 && comment.marker == "//";
     let comments: Vec<LineComment<'_>> = line_comments(text)
         .into_iter()
-        .filter(|comment| !comment.trailing && Some(comment.line) != skipped)
+        .filter(|comment| !comment.trailing && !is_header(comment))
         .collect();
     let mut violations = Vec::new();
     for block in comment_blocks(&comments) {
@@ -2028,12 +2029,12 @@ mod tests {
     #[test]
     fn comment_sentence_rule_fires() {
         let none: [u32; 0] = [];
-        assert_eq!(sentence_lines("// fills the cells.\nfn a() {}\n"), [1]);
+        assert_eq!(sentence_lines("fn a() {}\n// fills the cells.\n"), [2]);
         assert_eq!(sentence_lines("/// Fills the cells\nfn a() {}\n"), [1]);
         assert_eq!(sentence_lines("//! fills\n//!\n//! the cells\n"), [1, 3], "both ends");
         assert_eq!(sentence_lines("fn a() {\n    // é cells.\n}\n"), [2], "lower case");
-        assert_eq!(sentence_lines("// 71 lines.\n// ----\n//\nfn a() {}\n"), none, "a numeral");
-        assert_eq!(sentence_lines("// # Cells.\nfn a() {}\n"), [1], "a heading only in docs");
+        assert_eq!(sentence_lines("\n// 71 lines.\n// ----\n//\nfn a() {}\n"), none, "a numeral");
+        assert_eq!(sentence_lines("fn a() {}\n// # Cells.\n"), [2], "a heading only in docs");
         assert_eq!(sentence_lines("/// Fills.\n// the cells\nfn a() {}\n"), [2, 2], "two kinds");
         assert_eq!(sentence_lines("/// ```\n/// a\n/// ```\n/// Then\nfn a() {}\n"), [4]);
         assert_eq!(sentence_lines("/// Fills the cells.\n///\nfn a() {}\n"), none, "blank end");
@@ -2043,8 +2044,9 @@ mod tests {
         assert_eq!(sentence_lines("//\nfn a() {}\n"), none, "an empty comment");
     }
 
-    // Goal: end-of-line comments, `lints/ui/` and a fixture's virtual-path line are exempt, and
-    // an end-of-line comment joins no block below it.
+    // Goal: end-of-line comments, `lints/ui/` and a `//` header on a file's first line, such
+    // as a fixture's virtual path or the ratchet's random name for it, are exempt, and an
+    // end-of-line comment joins no block below it.
     #[test]
     fn comment_sentence_exemptions_hold() {
         let none: [u32; 0] = [];
@@ -2053,6 +2055,10 @@ mod tests {
         assert_eq!(sentence_lines("fn a() {} // a phrase\n// then\n"), [2, 2], "both ends");
         assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
         assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
+        assert_eq!(sentence_lines("// r1a2b3c4d\n//! A fixture.\n"), none, "a disguised path");
+        assert_eq!(sentence_lines("// a header\n// then\n"), [2, 2], "only the first line");
+        assert_eq!(sentence_lines("/// a doc\nfn a() {}\n"), [1, 1], "a doc comment is read");
+        assert_eq!(sentence_lines("fn a() {}\n// a header\n"), [2, 2], "only on line 1");
     }
 
     /// The lines on which `workflow-event` reports in the workflow `text`.
