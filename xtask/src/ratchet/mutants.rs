@@ -133,12 +133,9 @@ pub(crate) fn jobs(threads: usize) -> usize {
 #[must_use]
 fn run_flags(jobs: usize) -> [String; 6] {
     assert!((1..=JOBS_MAX).contains(&jobs), "1 to {JOBS_MAX} jobs");
-    let count = jobs.to_string();
-    let run =
-        ["--cargo-arg=--locked", "--no-shuffle", "--timeout", TEST_SECONDS_MAX, "--jobs", &count]
-            .map(str::to_owned);
-    assert!(run.ends_with(&[count]), "the job count is the last flag");
-    run
+    let job_count = jobs.to_string();
+    ["--cargo-arg=--locked", "--no-shuffle", "--timeout", TEST_SECONDS_MAX, "--jobs", &job_count]
+        .map(str::to_owned)
 }
 
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
@@ -880,7 +877,7 @@ fn run_mutants(
     }
     let directory = head.join(workspace.directory);
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let run_flags = run_flags(jobs(threads));
+    let flags = run_flags(jobs(threads));
     let mutants = |list: bool| {
         let mut command = super::command(&tools.cargo, &directory);
         let _command = command
@@ -892,7 +889,7 @@ fn run_mutants(
         if list {
             let _list = command.arg("--list");
         } else {
-            let _run = command.arg("--output").arg(&output_directory).args(&run_flags);
+            let _run = command.arg("--output").arg(&output_directory).args(&flags);
         }
         super::output(&mut command, "`cargo mutants`")
     };
@@ -1091,7 +1088,8 @@ mod tests {
     }
 
     // Goal: cargo-mutants runs one job per three threads, at least one and at most two, so a
-    // 4-thread GitHub runner runs one mutant at a time and a 6-thread one runs two.
+    // 4-thread GitHub runner runs one mutant at a time and a 6-thread one runs two; a mutation
+    // run's flags carry that job count after the same `--timeout` as every run.
     #[test]
     fn jobs_follow_the_threads() {
         let by_threads: Vec<usize> = (1..=8).map(super::jobs).collect();
