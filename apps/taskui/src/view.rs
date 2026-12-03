@@ -31,10 +31,7 @@ impl BoardView {
     /// A view that draws `board`.
     #[must_use]
     pub fn new(board: Board) -> Self {
-        let lanes = board.lanes.len();
-        let view = Self { board };
-        assert_eq!(view.board.lanes.len(), lanes, "the view draws the board it is given");
-        view
+        Self { board }
     }
 }
 
@@ -82,12 +79,10 @@ fn placed(rect: Rect) -> Div {
 
 /// The colour of a card's edge for `state`.
 fn state_colour(state: &State) -> u32 {
-    let colour = match state {
+    match state {
         State::Done => 0x002F_7D4F,
         State::Claimed(_) => 0x00B7_791F,
         State::Ready => 0x002B_6CB0,
         State::Blocked(_) => 0x004A_5568,
-    };
-    assert!(colour <= 0x00FF_FFFF, "a colour is 0xRRGGBB");
-    colour
+    }
 }

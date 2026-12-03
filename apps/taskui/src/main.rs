@@ -15,7 +15,10 @@ fn main() -> ExitCode {
         eprintln!("usage: taskui <png>: renders the fixed board to that PNG file");
         return ExitCode::FAILURE;
     };
-    assert!(!output.is_empty(), "the output path is not empty");
+    if output.is_empty() {
+        eprintln!("usage: taskui <png>: the PNG path is empty");
+        return ExitCode::FAILURE;
+    }
     let shot = match render(&board::fixed(), WINDOW) {
         Ok(shot) => shot,
         Err(error) => {

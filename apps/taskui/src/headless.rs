@@ -64,7 +64,13 @@ pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
         .context("read the window's scale factor")?;
     let image = cx.capture_screenshot(handle.into()).context("capture the window")?;
     assert!(scale > 0.0, "a window has a positive scale factor, not {scale}");
-    assert!(image.width() > 0 && image.height() > 0, "a capture is not empty");
+    let device = bounds.to_device_pixels(scale);
+    let expected = (u32::try_from(device.width.0), u32::try_from(device.height.0));
+    assert_eq!(
+        (Ok(image.width()), Ok(image.height())),
+        expected,
+        "the capture is the window's size in device pixels, at scale {scale}"
+    );
     Ok(Shot { image, scale })
 }
 
@@ -75,28 +81,21 @@ pub fn is_one_colour(image: &RgbaImage) -> bool {
     let Some(first) = pixels.next() else {
         return true;
     };
-    let one = pixels.all(|pixel| pixel == first);
-    assert!(one || image.len() >= 2 * 4, "two colours need two pixels");
-    one
+    pixels.all(|pixel| pixel == first)
 }
 
 /// The text system: cosmic-text on Linux, where the headless platform draws no glyphs, and the
 /// platform's own elsewhere.
 #[cfg(target_os = "linux")]
 fn text_system() -> Arc<dyn PlatformTextSystem> {
-    assert!(!FALLBACK_FONT.is_empty(), "a fallback font is named");
-    let system: Arc<dyn PlatformTextSystem> =
-        Arc::new(gpui_wgpu::CosmicTextSystem::new(FALLBACK_FONT));
-    system
+    Arc::new(gpui_wgpu::CosmicTextSystem::new(FALLBACK_FONT))
 }
 
 /// The text system: cosmic-text on Linux, where the headless platform draws no glyphs, and the
 /// platform's own elsewhere.
 #[cfg(not(target_os = "linux"))]
 fn text_system() -> Arc<dyn PlatformTextSystem> {
-    let system = gpui_platform::current_platform(true).text_system();
-    assert!(Arc::strong_count(&system) >= 1, "the platform holds a text system");
-    system
+    gpui_platform::current_platform(true).text_system()
 }
 
 #[cfg(test)]
@@ -112,6 +111,12 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     use crate::board::{Board, Rect};
 
+    /// What a render needs on Linux, for the message when it fails.
+    #[cfg(not(target_os = "macos"))]
+    const RENDERS: &str = "the board renders; on Linux that needs a Vulkan driver (Mesa's \
+                           lavapipe: mesa-vulkan-drivers and libvulkan1) and DejaVu Sans \
+                           (fonts-dejavu-core)";
+
     // Goal: an image is one colour exactly when no pixel differs from the first, so the
     // binary refuses a blank render, and an empty image counts as blank.
     #[test]
@@ -125,7 +130,7 @@ mod tests {
 
     // Goal: the board the binary draws has three lanes, each with a heading and a card, cards
     // in all four states, and every label inside the binary's window. It renders nothing, so
-    // it runs on macOS too, where the macOS job's test run would otherwise run no test.
+    // it runs on macOS too, where the tests that render are not compiled.
     #[test]
     fn the_fixed_board_has_three_lanes() {
         let fixed = board::fixed();
@@ -161,8 +166,8 @@ mod tests {
     #[test]
     fn a_shot_draws_every_label() {
         let fixed = board::fixed();
-        let labelled = render(&fixed, WINDOW).expect("the board renders");
-        let blank = render(&fixed.without_labels(), WINDOW).expect("the blank board renders");
+        let labelled = render(&fixed, WINDOW).expect(RENDERS);
+        let blank = render(&fixed.without_labels(), WINDOW).expect(RENDERS);
         assert_eq!(labelled.image.dimensions(), blank.image.dimensions(), "the same window");
         let areas = fixed.label_areas();
         assert_eq!(areas.len(), 3 + 5, "three headings and five cards");
@@ -177,7 +182,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_shot_has_the_window_size() {
-        let shot = render(&Board { lanes: Vec::new() }, WINDOW).expect("an empty board renders");
+        let shot = render(&Board { lanes: Vec::new() }, WINDOW).expect(RENDERS);
         let logical = size(px(f32::from(WINDOW.width)), px(f32::from(WINDOW.height)));
         let device = logical.to_device_pixels(shot.scale);
         let expected =
