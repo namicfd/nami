@@ -196,11 +196,11 @@ fn split_code_spans(line: &str) -> (String, Vec<&str>) {
     let mut prose = String::with_capacity(line.len());
     let mut spans = Vec::new();
     for (index, piece) in line.split('`').enumerate() {
-        if index % 2 == 1 {
+        if index.is_multiple_of(2) {
+            prose.push_str(piece);
+        } else {
             spans.push(piece);
             prose.push(' ');
-        } else {
-            prose.push_str(piece);
         }
     }
     (prose, spans)

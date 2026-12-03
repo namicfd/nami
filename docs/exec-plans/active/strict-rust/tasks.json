@@ -114,7 +114,7 @@
         "xtask::clippy_fixtures::integer_division_lints_fire",
         "base::index::tests::div_exact_rejects_a_remainder"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "naming-rules",

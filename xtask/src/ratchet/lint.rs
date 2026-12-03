@@ -39,7 +39,7 @@ use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
-use super::{Check, Finding, Step, Tools, Verdict};
+use super::{Check, Compared, Finding, Readied, Step, Tools, Verdict};
 use crate::dylint;
 use crate::json::{self, Value};
 use crate::tidy::lints;
@@ -340,14 +340,9 @@ fn split_location(location: &str) -> Option<(String, u32, u32)> {
 /// the head tree, and on the probe planted in a crate's `tests/`, into `observed`. Runs head code;
 /// judges nothing. What fails is recorded as its phase's failure, and the other phases, and the
 /// runs gathered, are kept.
-pub(crate) fn observe(
-    base: &Path,
-    head: &Path,
-    copied: Result<&Scratch, String>,
-    built: Result<&Path, String>,
-    tools: &Tools<'_>,
-    observed: &mut Observations,
-) {
+pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
+    let Compared { base, head, tools } = *compared;
+    let Readied { copied, built } = readied;
     observe_head_cases(head, tools, observed);
     let cases = match cases(base, "base") {
         Ok(cases) => cases,
@@ -390,8 +385,9 @@ pub(crate) fn observe(
         .map(|case| (format!("{UI_DIRECTORY}/{}.rs", case.stem), case.text.as_str()))
         .chain([(PROBE_SUBJECT.to_owned(), PROBE)]);
     let at = placements.cases.iter().chain([&placements.probe]);
+    let dylint = Dylint { scratch, head_xtask, tools };
     for ((subject, text), placement) in planted.zip(at) {
-        match run_dylint(&subject, text, placement, scratch, head_xtask, tools) {
+        match dylint.run(&subject, text, placement) {
             Ok(run) => observed.runs.push(run),
             Err(reason) => observed.fail(Step::LintCases, reason),
         }
@@ -487,37 +483,43 @@ fn plant_crates(root: &Path) -> Result<Vec<String>, String> {
     Ok(crates)
 }
 
-/// Plants `text`, a case or the probe that `subject` names, and runs the head's
-/// `cargo xtask dylint` on the scratch tree.
-fn run_dylint(
-    subject: &str,
-    text: &str,
-    placement: &str,
-    scratch: &Scratch,
-    head_xtask: &Path,
-    tools: &Tools<'_>,
-) -> Result<Run, String> {
-    assert!(!subject.is_empty(), "a run names what it plants");
-    let planted = scratch
-        .plant(&PathBuf::from(placement), text)
-        .map_err(|error| format!("cannot plant {placement}: {error}"))?;
-    let mut command = super::command(head_xtask, scratch.root());
-    let _command = command
-        .arg("dylint")
-        .env("CARGO", &tools.cargo)
-        .env("CARGO_TARGET_DIR", tools.work.join("end-to-end-target"));
-    let launched = command.output();
-    planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
-    let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
-    Ok(Run {
-        subject: subject.to_owned(),
-        placement: placement.to_owned(),
-        mode: "dylint".to_owned(),
-        exit: output.status.code(),
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-        files: BTreeMap::new(),
-    })
+/// The head's `cargo xtask dylint`, run on a scratch copy of the head tree.
+struct Dylint<'a> {
+    /// The scratch copy of the head tree, where each case is planted in turn.
+    scratch: &'a Scratch,
+    /// The head's xtask binary.
+    head_xtask: &'a Path,
+    /// The cargo to run, and the work directory for the build.
+    tools: &'a Tools<'a>,
+}
+
+impl Dylint<'_> {
+    /// Plants `text`, a case or the probe that `subject` names, at `placement`, and runs the
+    /// head's `cargo xtask dylint` on the scratch tree.
+    fn run(&self, subject: &str, text: &str, placement: &str) -> Result<Run, String> {
+        let Self { scratch, head_xtask, tools } = *self;
+        assert!(!subject.is_empty(), "a run names what it plants");
+        let planted = scratch
+            .plant(&PathBuf::from(placement), text)
+            .map_err(|error| format!("cannot plant {placement}: {error}"))?;
+        let mut command = super::command(head_xtask, scratch.root());
+        let _command = command
+            .arg("dylint")
+            .env("CARGO", &tools.cargo)
+            .env("CARGO_TARGET_DIR", tools.work.join("end-to-end-target"));
+        let launched = command.output();
+        planted.remove().map_err(|error| format!("cannot restore the scratch tree: {error}"))?;
+        let output = launched.map_err(|error| format!("cannot run the head's xtask: {error}"))?;
+        Ok(Run {
+            subject: subject.to_owned(),
+            placement: placement.to_owned(),
+            mode: "dylint".to_owned(),
+            exit: output.status.code(),
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            files: BTreeMap::new(),
+        })
+    }
 }
 
 /// The random stream of the lint corpus's placements, from the observed seed: a stream of its
@@ -550,60 +552,75 @@ const NO_CORPUS: &str = "the base's lint corpus is not known; the lint-corpus st
 /// [`Step::LintLibrary`] judges the head's library on them, [`Step::LintCases`] the head's
 /// `xtask dylint` on each placed case and on the probe, and [`Step::LintHeadCases`] the head's
 /// library on the head's own cases. Each records its findings as it finds them, and a broken
-/// library run leaves the placed cases to be judged. `changed` is false when
-/// nothing below `lints/` changed, which skips them; without `observations` of these trees,
-/// they find nothing.
+/// library run leaves the placed cases to be judged. `lint_tooling` says whether anything below
+/// `lints/` changed: if nothing did, they skip; without `observations` of these trees, they
+/// find nothing.
 pub(crate) fn judge(
-    base: &Path,
-    head: &Path,
+    compared: &Compared<'_>,
     observations: Option<&Observations>,
-    tools: &Tools<'_>,
-    changed: bool,
+    lint_tooling: LintTooling,
     verdict: &mut Verdict,
 ) {
-    let mut setup = None;
-    corpus_step(base, head, observations, tools, changed, &mut setup, verdict);
+    let tools = compared.tools;
+    let changed = lint_tooling == LintTooling::Changed;
+    let setup = corpus_step(compared, observations, lint_tooling, verdict);
     if !changed {
         verdict.notes.push("Lint checks skipped: nothing below `lints/` changed.".to_owned());
     }
     library_step(observations, setup.as_ref(), tools, verdict);
     cases_step(observations, setup.as_ref(), tools, verdict);
-    head_cases_step(base, head, observations, tools, changed, verdict);
+    head_cases_step(compared, observations, lint_tooling, verdict);
     assert!(setup.is_none() || changed, "the lint corpus is read only when lints changed");
 }
 
+/// Whether anything below `lints/` changed, which the lint steps check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LintTooling {
+    /// Something below `lints/` changed, or the scope is not known.
+    Changed,
+    /// Nothing below `lints/` changed: the lint steps skip.
+    Unchanged,
+}
+
 /// The step [`Step::LintCorpus`]: the base's cases, their placements drawn again, and the
-/// base library's diagnostics, into `setup`. Placements that cannot be drawn leave the library
-/// to be judged; only the placed cases need them.
+/// base library's diagnostics, or `None` if they are not known. Placements that cannot be
+/// drawn leave the library to be judged; only the placed cases need them.
 fn corpus_step(
-    base: &Path,
-    head: &Path,
+    compared: &Compared<'_>,
     observed: Option<&Observations>,
-    tools: &Tools<'_>,
-    changed: bool,
-    setup: &mut Option<Setup>,
+    lint_tooling: LintTooling,
     verdict: &mut Verdict,
-) {
+) -> Option<Setup> {
+    let Compared { base, head, tools } = *compared;
     verdict.enter(Step::LintCorpus);
-    if !changed {
-        return verdict.skip(Step::LintCorpus, "nothing below `lints/` changed");
+    if lint_tooling == LintTooling::Unchanged {
+        verdict.skip(Step::LintCorpus, "nothing below `lints/` changed");
+        return None;
     }
     let Some(observations) = observed else {
-        return verdict.skip(Step::LintCorpus, super::NO_OBSERVATIONS);
+        verdict.skip(Step::LintCorpus, super::NO_OBSERVATIONS);
+        return None;
     };
     verdict.reach(Step::LintCorpus, tools);
     let cases = match verdict.inject(Step::LintCorpus, tools, cases(base, "base")) {
         Ok(cases) if cases.is_empty() => {
             let reason = format!("the base has no UI cases in {UI_DIRECTORY}");
-            return verdict.fail(Step::LintCorpus, reason);
+            verdict.fail(Step::LintCorpus, reason);
+            return None;
         }
         Ok(cases) => cases,
-        Err(reason) => return verdict.fail(Step::LintCorpus, reason),
+        Err(reason) => {
+            verdict.fail(Step::LintCorpus, reason);
+            return None;
+        }
     };
     let placements = plan(&cases, plant_crates(head), &mut rng(observations.seed)).1;
     match base_expectations(base, &cases, tools) {
-        Ok((expected, probe)) => *setup = Some(Setup { cases, placements, expected, probe }),
-        Err(reason) => verdict.fail(Step::LintCorpus, reason),
+        Ok((expected, probe)) => Some(Setup { cases, placements, expected, probe }),
+        Err(reason) => {
+            verdict.fail(Step::LintCorpus, reason);
+            None
+        }
     }
 }
 
@@ -697,16 +714,15 @@ fn cases_step(
 /// check would give every PR below `lints/` no verdict (ADR-20261202-1304). The head's cases and
 /// lint declarations are read as data.
 fn head_cases_step(
-    base: &Path,
-    head: &Path,
+    compared: &Compared<'_>,
     observed: Option<&Observations>,
-    tools: &Tools<'_>,
-    changed: bool,
+    lint_tooling: LintTooling,
     verdict: &mut Verdict,
 ) {
+    let Compared { base, head, tools } = *compared;
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
     verdict.enter(Step::LintHeadCases);
-    if !changed {
+    if lint_tooling == LintTooling::Unchanged {
         return verdict.skip(Step::LintHeadCases, "nothing below `lints/` changed");
     }
     let Some(observations) = observed else {
@@ -750,8 +766,9 @@ fn head_cases_step(
     let as_in_base = unchanged_places(base, &cases);
     verdict.ran(Check::LintCorpus);
     for mismatch in mismatches(&cases, &all, &lints, "head") {
-        let unchanged = as_in_base.iter().any(|case| mismatch.place.starts_with(case));
-        let message = head_case_message(&mismatch, unchanged);
+        let is_unchanged = as_in_base.iter().any(|case| mismatch.place.starts_with(case));
+        let case = if is_unchanged { HeadCase::AsInBase } else { HeadCase::Changed };
+        let message = head_case_message(&mismatch, case);
         verdict.record(Finding::new(&mismatch.place, Check::LintCorpus, message));
     }
     if let Err(error) = declared {
@@ -773,9 +790,19 @@ fn unchanged_places(base: &Path, cases: &[UiCase]) -> Vec<String> {
         .collect()
 }
 
-/// The finding's message for a `mismatch` of the head's own case: `unchanged` if the case and
-/// its `.stderr` are as in the base, where the PR did not bring the case.
-fn head_case_message(mismatch: &Mismatch, unchanged: bool) -> String {
+/// Whether one of the head's own UI cases, with its `.stderr`, is as in the base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeadCase {
+    /// The case and its `.stderr` are as in the base: the PR did not bring them.
+    AsInBase,
+    /// The PR brought or changed the case, or its `.stderr`.
+    Changed,
+}
+
+/// The finding's message for a `mismatch` of the head's own case, which `case` says the PR
+/// brought or not.
+fn head_case_message(mismatch: &Mismatch, case: HeadCase) -> String {
+    let unchanged = case == HeadCase::AsInBase;
     let problem = &mismatch.problem;
     let cause = if unchanged && mismatch.missing {
         "This case and its `.stderr` are as in the base. If the base's own lint-corpus check \
@@ -1137,9 +1164,16 @@ mod tests {
     use crate::ratchet::observations::Run;
     use crate::tidy::scratch::Scratch;
 
-    fn diagnostic(file: &str, line: u32, column: u32, lint: &str, level: &str) -> Diagnostic {
+    /// A diagnostic of `lint` at `level`, at `place`, written `file:line:column`.
+    fn diagnostic(place: &str, lint: &str, level: &str) -> Diagnostic {
+        let parts: Vec<&str> = place.split(':').collect();
+        let [file, line_text, column_text] = parts.as_slice() else {
+            panic!("`{place}` is not `file:line:column`");
+        };
+        let line = line_text.parse().expect("a line number");
+        let column = column_text.parse().expect("a column number");
         Diagnostic {
-            file: file.to_owned(),
+            file: (*file).to_owned(),
             line,
             column,
             lint: lint.to_owned(),
@@ -1188,7 +1222,7 @@ mod tests {
             "   Compiling nami".to_owned(),
         ]
         .join("\n");
-        assert_eq!(parse_json(&text), [diagnostic("main.rs", 4, 9, "nami_recursion", "error")]);
+        assert_eq!(parse_json(&text), [diagnostic("main.rs:4:9", "nami_recursion", "error")]);
     }
 
     // Goal: colored human output, as rustc 1.100 prints it with `--color always`, gives the
@@ -1406,13 +1440,13 @@ mod tests {
                      warning: other\n  --> $DIR/main.rs:9:1\n"
                 .to_owned(),
         };
-        let lint = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
-        let all = [lint.clone(), diagnostic("main.rs", 9, 1, "unconditional_recursion", "warning")];
+        let lint = diagnostic("main.rs:4:1", "nami_recursion", "error");
+        let all = [lint.clone(), diagnostic("main.rs:9:1", "unconditional_recursion", "warning")];
         let one = slice::from_ref(&case);
         assert_eq!(reproduces_expectations(one, &all, slice::from_ref(&lint)), Ok(()));
         let error = reproduces_expectations(one, &[], &[]).expect_err("nothing compiled");
         assert!(error.contains("does not report lints/ui/main.rs:4:1"), "{error}");
-        let extra = diagnostic("main.rs", 7, 1, "nami_recursion", "error");
+        let extra = diagnostic("main.rs:7:1", "nami_recursion", "error");
         let unwritten = reproduces_expectations(one, &all, &[lint, extra]).expect_err("unwritten");
         assert!(unwritten.contains("reports `nami_recursion` at lints/ui/main.rs:7:1"), "{error}");
     }
@@ -1432,8 +1466,8 @@ mod tests {
             case("drop", "error: `holder` is recursive\n  --> $DIR/drop.rs:20:5\n"),
             case("loops", "error: a loop\n  --> $DIR/loops.rs:3:1\n"),
         ];
-        let unwritten = diagnostic("loops.rs", 8, 2, "nami_unbounded_for", "error");
-        let all = [diagnostic("loops.rs", 3, 1, "nami_unbounded_for", "error"), unwritten.clone()];
+        let unwritten = diagnostic("loops.rs:8:2", "nami_unbounded_for", "error");
+        let all = [diagnostic("loops.rs:3:1", "nami_unbounded_for", "error"), unwritten.clone()];
         let found = super::mismatches(&cases, &all, &all, "head");
         let places: Vec<&str> = found.iter().map(|mismatch| mismatch.place.as_str()).collect();
         assert_eq!(places, ["lints/ui/drop.rs:20:5", "lints/ui/loops.rs:8:2"]);
@@ -1450,13 +1484,13 @@ mod tests {
     // gets one more finding that quotes its output, and nothing expected means no finding.
     #[test]
     fn missing_diagnostics_are_findings() {
-        let expected = [diagnostic("main.rs", 4, 1, "nami_recursion", "error")];
+        let expected = [diagnostic("main.rs:4:1", "nami_recursion", "error")];
         let places = |actual: &[Diagnostic]| -> Vec<String> {
             let findings = missing_diagnostics(&expected, actual, "error: cannot build");
             findings.into_iter().map(|finding| finding.place).collect()
         };
         assert_eq!(places(&[]), ["lints/ui/main.rs:4:1", "lints/ui"]);
-        let other = diagnostic("main.rs", 9, 1, "nami_recursion", "error");
+        let other = diagnostic("main.rs:9:1", "nami_recursion", "error");
         assert_eq!(places(slice::from_ref(&other)), ["lints/ui/main.rs:4:1"]);
         assert_eq!(places(&expected), Vec::<String>::new());
         assert!(missing_diagnostics(&[], &[], "").is_empty(), "nothing expected");
@@ -1479,7 +1513,7 @@ mod tests {
             stderr: stderr.to_owned(),
             files: BTreeMap::new(),
         };
-        let expected = diagnostic("main.rs", 4, 1, "nami_recursion", "error");
+        let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
         let at = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";
         assert_eq!(judge_dylint(&run(at, Some(101), printed), &[&expected]), Ok(Vec::new()));
@@ -1521,7 +1555,7 @@ mod tests {
             stderr: stderr.to_owned(),
             files: BTreeMap::new(),
         };
-        let expected = diagnostic("tests/probe.rs", 3, 1, "nami_recursion", "error");
+        let expected = diagnostic("tests/probe.rs:3:1", "nami_recursion", "error");
         let at = "crates/a/tests/r1.rs";
         let printed = "error: recursive\n  --> crates/a/tests/r1.rs:3:1\n";
         let judge = |probe: &Run| judge_dylint(probe, "tests", &[&expected]);

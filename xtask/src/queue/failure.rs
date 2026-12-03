@@ -289,7 +289,7 @@ pub fn finding(failure: &Failure, vocabulary: &Vocabulary) -> String {
          details.\n"
             .to_owned(),
     );
-    pieces.push(proposed_fix(pull, failure.author == BOT_LOGIN));
+    pieces.push(proposed_fix(pull, &failure.author));
     let text = pieces.concat();
     assert!(!text.contains('@'), "nothing in the finding can mention anyone");
     text
@@ -332,14 +332,14 @@ fn job_line(failed: &FailedJob, run_url: &str, vocabulary: &Vocabulary) -> Strin
         }
     };
     let line = format!("- {name} failed{at} ([log]({run_url}/job/{})). {codes}\n", job.id);
-    assert!(line.matches('`').count() % 2 == 0, "every code span is closed");
+    assert!(line.matches('`').count().is_multiple_of(2), "every code span is closed");
     line
 }
 
-/// The section `## Proposed fix`. Agents fix the bot's own PRs on the PR's branch (ADR-0021,
-/// point 6); anyone else's PR needs a human.
-fn proposed_fix(pull: u32, by_bot: bool) -> String {
-    if !by_bot {
+/// The section `## Proposed fix` for PR `pull`, opened by `author`. Agents fix the bot's own
+/// PRs on the PR's branch (ADR-0021, point 6); anyone else's PR needs a human.
+fn proposed_fix(pull: u32, author: &str) -> String {
+    if author != BOT_LOGIN {
         return format!(
             "\n## Proposed fix\n\n#{pull} was not opened by the bot, so agents do not push to its \
              branch: a human rebases it or moves its ADR, then re-queues it, and closes this \

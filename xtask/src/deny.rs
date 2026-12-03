@@ -41,16 +41,16 @@ pub enum Step {
     Fail(&'static str),
 }
 
-/// What to do after try `attempt` (one-based) of the download, which succeeded or failed with
-/// `stderr`.
+/// What to do after try `attempt` (one-based) of the download, which ended in `outcome`.
 ///
 /// # Panics
 ///
 /// Panics if `attempt` is not between 1 and `ATTEMPTS`.
 #[must_use]
-pub fn next_step(attempt: u32, succeeded: bool, stderr: &str) -> Step {
+pub fn next_step(attempt: u32, outcome: &Outcome) -> Step {
+    let Outcome { succeeded, stderr } = outcome;
     assert!((1..=ATTEMPTS).contains(&attempt), "attempt {attempt} is within 1..={ATTEMPTS}");
-    if succeeded {
+    if *succeeded {
         Step::Check
     } else if !stderr.contains(DOWNLOAD_FAILED) {
         Step::Fail("`cargo deny fetch db` failed, and not in its download: not retried")
@@ -151,7 +151,7 @@ fn fetch<R: Runner, S: FnMut(Duration)>(cargo: &mut R, sleep: &mut S) -> Result<
         let outcome = cargo
             .run(&FETCH)
             .map_err(|error| format!("{error}; is cargo-deny installed? Nothing was checked."))?;
-        match next_step(attempt, outcome.succeeded, &outcome.stderr) {
+        match next_step(attempt, &outcome) {
             Step::Check => return Ok(()),
             Step::Fail(reason) => {
                 return Err(format!(
@@ -226,16 +226,21 @@ mod tests {
         Played { result, commands: cargo.commands, waits }
     }
 
-    /// An outcome of a cargo that started.
-    fn outcome(succeeded: bool, stderr: &str) -> Outcome {
-        Outcome { succeeded, stderr: stderr.to_owned() }
+    /// The outcome of a cargo that succeeded and printed nothing on stderr.
+    fn success() -> Outcome {
+        Outcome { succeeded: true, stderr: String::new() }
+    }
+
+    /// The outcome of a cargo that failed and printed `stderr`.
+    fn failure(stderr: &str) -> Outcome {
+        Outcome { succeeded: false, stderr: stderr.to_owned() }
     }
 
     // Goal: a successful download goes on to the checks, whichever attempt it was.
     #[test]
     fn a_download_leads_to_the_checks() {
         for attempt in 1..=ATTEMPTS {
-            assert_eq!(next_step(attempt, true, ""), Step::Check, "attempt {attempt}");
+            assert_eq!(next_step(attempt, &success()), Step::Check, "attempt {attempt}");
         }
         assert!(REFUSED.contains(DOWNLOAD_FAILED), "the sample is a download failure");
     }
@@ -244,9 +249,9 @@ mod tests {
     // and never the checks.
     #[test]
     fn a_failed_download_backs_off_then_fails() {
-        assert_eq!(next_step(1, false, REFUSED), Step::Retry(Duration::from_secs(10)));
-        assert_eq!(next_step(2, false, REFUSED), Step::Retry(Duration::from_secs(20)));
-        assert!(matches!(next_step(ATTEMPTS, false, REFUSED), Step::Fail(_)), "the last one");
+        assert_eq!(next_step(1, &failure(REFUSED)), Step::Retry(Duration::from_secs(10)));
+        assert_eq!(next_step(2, &failure(REFUSED)), Step::Retry(Duration::from_secs(20)));
+        assert!(matches!(next_step(ATTEMPTS, &failure(REFUSED)), Step::Fail(_)), "the last one");
         assert_eq!(ATTEMPTS, 3, "ADR-20261202-1842 allows three attempts");
     }
 
@@ -255,17 +260,17 @@ mod tests {
     fn another_failure_is_not_retried() {
         let bad_config = "[ERROR] failed to deserialize config from 'deny.toml'";
         for attempt in 1..=ATTEMPTS {
-            let step = next_step(attempt, false, bad_config);
+            let step = next_step(attempt, &failure(bad_config));
             assert!(matches!(step, Step::Fail(_)), "attempt {attempt}: {step:?}");
         }
-        assert!(matches!(next_step(1, false, ""), Step::Fail(_)), "no output at all");
+        assert!(matches!(next_step(1, &failure("")), Step::Fail(_)), "no output at all");
     }
 
     // Goal: an attempt outside 1..=ATTEMPTS is a programmer error.
     #[test]
     #[should_panic(expected = "within 1..=3")]
     fn an_attempt_past_the_limit_panics() {
-        let step = next_step(ATTEMPTS + 1, false, REFUSED);
+        let step = next_step(ATTEMPTS + 1, &failure(REFUSED));
         assert!(matches!(step, Step::Fail(_)), "unreachable: next_step panicked: {step:?}");
     }
 
@@ -273,8 +278,8 @@ mod tests {
     // only then do the checks run, offline. The exact commands, `--locked` included, are pinned.
     #[test]
     fn the_checks_run_after_a_retried_download() {
-        let refused = Ok(outcome(false, REFUSED));
-        let passed = Ok(outcome(true, ""));
+        let refused = Ok(failure(REFUSED));
+        let passed = Ok(success());
         let played = play(vec![refused.clone(), refused, passed.clone(), passed]);
         assert_eq!(played.result, Ok(()), "a late download still checks");
         assert_eq!(played.commands, [FETCH_LINE, FETCH_LINE, FETCH_LINE, CHECK_LINE]);
@@ -286,7 +291,7 @@ mod tests {
     // points to cargo-deny's errors.
     #[test]
     fn three_failed_downloads_check_nothing() {
-        let played = play(vec![Ok(outcome(false, REFUSED)); 3]);
+        let played = play(vec![Ok(failure(REFUSED)); 3]);
         let error = played.result.expect_err("no database, no check");
         assert_eq!(played.commands, [FETCH_LINE; 3], "three tries, then nothing");
         assert_eq!(played.waits.len(), 2, "a wait between tries only");
@@ -307,11 +312,11 @@ mod tests {
     // Goal: a failure other than the download, and a failed check, end the command.
     #[test]
     fn other_failures_end_the_command() {
-        let bad_config = play(vec![Ok(outcome(false, "[ERROR] failed to parse config"))]);
+        let bad_config = play(vec![Ok(failure("[ERROR] failed to parse config"))]);
         let error = bad_config.result.expect_err("a bad config fails");
         assert_eq!(bad_config.commands, [FETCH_LINE], "not retried");
         assert!(error.contains(ERRORS_ABOVE) && bad_config.waits.is_empty(), "{error}");
-        let failing = play(vec![Ok(outcome(true, "")), Ok(outcome(false, "error[banned]"))]);
+        let failing = play(vec![Ok(success()), Ok(failure("error[banned]"))]);
         let checks = failing.result.expect_err("a failed check fails");
         assert_eq!(failing.commands, [FETCH_LINE, CHECK_LINE], "checked once");
         assert!(checks.contains("the checks failed"), "{checks}");
@@ -324,9 +329,9 @@ mod tests {
         let scratch = Scratch::new("deny-system-runner");
         let mut shell = SystemCargo { program: "sh".into(), root: scratch.root().to_path_buf() };
         let failed = shell.run(&["-c", "echo boom >&2; exit 3"]).expect("sh starts");
-        assert_eq!(failed, outcome(false, "boom\n"), "a failure and its stderr");
+        assert_eq!(failed, failure("boom\n"), "a failure and its stderr");
         let passed = shell.run(&["-c", "true"]).expect("sh starts");
-        assert_eq!(passed, outcome(true, ""), "a success");
+        assert_eq!(passed, success(), "a success");
         let missing = scratch.root().join("no-such-cargo").into_os_string();
         let mut absent = SystemCargo { program: missing, root: scratch.root().to_path_buf() };
         let error = absent.run(&["deny"]).expect_err("nothing to start");

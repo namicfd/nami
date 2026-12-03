@@ -28,8 +28,8 @@
 //! read-only token and `NAMI_FILING_TOKEN` the CI app's, narrowed to `issues: write` and
 //! `contents: write`, which the merge queue asks for (ADR-0023, rule 2; ADR-20261202-0658).
 
-use std::env;
 use std::path::Path;
+use std::{env, fmt};
 
 pub mod clashes;
 pub mod failure;
@@ -47,7 +47,7 @@ use forge::{Forge, PullState, Run};
 use crate::adr::id::AdrId;
 use crate::issue::github::{Gh, GitHub};
 use crate::issue::trust::{self, BOT_LOGIN, Trust};
-use crate::issue::{self, Draft, FileOptions};
+use crate::issue::{self, Draft, FileOptions, OpenIssues};
 
 /// The usage line that the argument errors of `cargo xtask queue` end with.
 const USAGE: &str =
@@ -76,7 +76,9 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     let main = format!("{remote}/{MAIN}");
     let vocabulary = || Vocabulary::load(&root, &main);
     let result = trust::load(&root, &main).and_then(|trust| {
-        let clients = clients(&root, env::var_os(FILING_TOKEN).is_some());
+        let filing =
+            if env::var_os(FILING_TOKEN).is_some() { Filing::Separate } else { Filing::Shared };
+        let clients = clients(&root, filing);
         execute_wired(&clients, &trust, &vocabulary, arguments)
     });
     match result {
@@ -91,14 +93,24 @@ pub fn run(arguments: &[&str]) -> ExitCode {
     }
 }
 
+/// Which token the client that writes as the CI app acts with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Filing {
+    /// Both clients act as `GH_TOKEN`: [`FILING_TOKEN`] is not set.
+    Shared,
+    /// The writing client acts as [`FILING_TOKEN`], and the reading one never sees it.
+    Separate,
+}
+
 /// The client for every read, and the one that writes as the CI app: it creates issues, and
-/// re-queues a PR with its comment. With `separate_filing`, the second acts as [`FILING_TOKEN`]
-/// and the first never sees it; otherwise both act as `GH_TOKEN`.
-fn clients(root: &Path, separate_filing: bool) -> (Gh, Gh) {
-    if !separate_filing {
-        return (Gh::new(root), Gh::new(root));
+/// re-queues a PR with its comment. `filing` says which token the second acts with.
+fn clients(root: &Path, filing: Filing) -> (Gh, Gh) {
+    match filing {
+        Filing::Shared => (Gh::new(root), Gh::new(root)),
+        Filing::Separate => {
+            (Gh::new(root).hiding(FILING_TOKEN), Gh::with_token_from(root, FILING_TOKEN))
+        }
     }
-    (Gh::new(root).hiding(FILING_TOKEN), Gh::with_token_from(root, FILING_TOKEN))
 }
 
 /// Runs one command with `clients` as [`clients`] returns them, wired as in production: the
@@ -110,33 +122,59 @@ fn execute_wired<Client: Forge + GitHub>(
     vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
     arguments: &[&str],
 ) -> Result<String, String> {
-    execute(workflow, workflow, filer, trust, vocabulary, arguments)
+    let wiring = Wiring { forge: workflow, issues: workflow, filer, trust, vocabulary };
+    execute(&wiring, arguments)
 }
 
-/// Runs one command against `forge`, and returns what it prints or the error to report.
+/// What a command reads from and writes to: the forge, the issues and the client that files
+/// them, the trusted authors, and how to load the vocabulary.
+pub struct Wiring<'a> {
+    /// Answers about pull requests, runs and the merge queue.
+    pub forge: &'a dyn Forge,
+    /// Where issues are read from.
+    pub issues: &'a dyn GitHub,
+    /// The only client that creates an issue, or re-queues a PR.
+    pub filer: &'a dyn Writer,
+    /// The authors whose pull requests and issues count.
+    pub trust: &'a Trust,
+    /// Loads the only words that a filed issue may quote.
+    pub vocabulary: &'a dyn Fn() -> Result<Vocabulary, String>,
+}
+
+impl fmt::Debug for Wiring<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Wiring").finish_non_exhaustive()
+    }
+}
+
+/// Whether `queue clashes` only prints the clashes, or also posts them on the PR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Report {
+    /// Print the clashes.
+    Print,
+    /// Print the clashes and post them as a comment on the PR.
+    PrintAndComment,
+}
+
+/// Runs one command against `wiring.forge`, and returns what it prints or the error to report.
 ///
-/// It reads issues from `issues` and creates them through `filer` only, which also re-queues a
-/// PR, trusts the authors in `trust`, and quotes only what `vocabulary` returns.
+/// It reads issues from `wiring.issues` and creates them through `wiring.filer` only, which also
+/// re-queues a PR, trusts the authors in `wiring.trust`, and quotes only what
+/// `wiring.vocabulary` returns.
 ///
 /// # Errors
 ///
 /// Bad options, or a failure to reach GitHub or to load the vocabulary.
-pub fn execute(
-    forge: &dyn Forge,
-    issues: &dyn GitHub,
-    filer: &dyn Writer,
-    trust: &Trust,
-    vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
-    arguments: &[&str],
-) -> Result<String, String> {
+pub fn execute(wiring: &Wiring<'_>, arguments: &[&str]) -> Result<String, String> {
+    let (forge, trust) = (wiring.forge, wiring.trust);
     match arguments {
-        ["clashes", "--pr", number] => check_clashes(forge, trust, parse_pull(number)?, false),
+        ["clashes", "--pr", number] => {
+            check_clashes(forge, trust, parse_pull(number)?, Report::Print)
+        }
         ["clashes", "--pr", number, "--comment"] | ["clashes", "--comment", "--pr", number] => {
-            check_clashes(forge, trust, parse_pull(number)?, true)
+            check_clashes(forge, trust, parse_pull(number)?, Report::PrintAndComment)
         }
-        ["failed", "--run", id] => {
-            file_failure(forge, issues, filer, trust, vocabulary, parse_run(id)?)
-        }
+        ["failed", "--run", id] => file_failure(wiring, parse_run(id)?),
         _ => Err(USAGE.to_owned()),
     }
 }
@@ -153,12 +191,12 @@ fn parse_run(text: &str) -> Result<u64, String> {
     id.ok_or_else(|| format!("`{text}` is not a workflow run ID; {USAGE}"))
 }
 
-/// The ADR clashes of PR `pull`, printed, and with `comment` also posted on the PR.
+/// The ADR clashes of PR `pull`, printed, and also posted on the PR if `report` says so.
 fn check_clashes(
     forge: &dyn Forge,
     trust: &Trust,
     pull: u32,
-    comment: bool,
+    report: Report,
 ) -> Result<String, String> {
     let files = forge.pull_files(pull)?;
     let own = clashes::added_adrs(&files)?;
@@ -176,7 +214,7 @@ fn check_clashes(
         main.iter().chain(own.iter()).chain(others.iter().flat_map(|(_, names)| names.iter())),
     );
     let mut output = summary(pull, &found, &taken);
-    if comment {
+    if report == Report::PrintAndComment {
         output.push_str(&publish(forge, pull, &found, &taken)?);
     }
     if found.iter().any(|clash| clash.moves(pull)) {
@@ -244,16 +282,10 @@ fn publish(
 
 /// Files the issue for failed merge-queue run `run`, unless it is not one, the PR is still in
 /// play, or a trusted open issue already records this run's failure or its merge group's.
-/// Issues are read from `issues`, and `filer` only creates the new one, or re-queues the PR
-/// once after a transient failure ([`requeue_once`]).
-fn file_failure(
-    forge: &dyn Forge,
-    issues: &dyn GitHub,
-    filer: &dyn Writer,
-    trust: &Trust,
-    load_vocabulary: &dyn Fn() -> Result<Vocabulary, String>,
-    run: u64,
-) -> Result<String, String> {
+/// Issues are read from `wiring.issues`, and `wiring.filer` only creates the new one, or
+/// re-queues the PR once after a transient failure ([`requeue_once`]).
+fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
+    let Wiring { forge, issues, filer, trust, vocabulary: load_vocabulary } = *wiring;
     let details = forge.run(run)?;
     if let Some(reason) = not_a_queue_failure(&details, run)? {
         return Ok(reason);
@@ -285,7 +317,8 @@ fn file_failure(
              failed; not filed\n"
         ));
     }
-    if let Some(done) = requeued(forge, filer, (&details, &entry, &state)) {
+    let failed = Failed { details: &details, entry: &entry, state: &state };
+    if let Some(done) = requeued(forge, filer, &failed) {
         return Ok(done);
     }
     let vocabulary = load_vocabulary()?;
@@ -302,7 +335,7 @@ fn file_failure(
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
     let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
-    let number = issue::file_number(&draft, &options, &open, filer, trust)?;
+    let number = issue::file_number(&draft, &options, &OpenIssues { issues: &open, trust }, filer)?;
     Ok(format!("filed #{number}: {title}\n"))
 }
 
@@ -334,14 +367,21 @@ fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String
     Ok(None)
 }
 
+/// A failed merge-queue run, and the PR it tested, as [`file_failure`] read them.
+struct Failed<'a> {
+    /// The run.
+    details: &'a Run,
+    /// The merge-queue entry that the run tested: the PR and its merge group.
+    entry: &'a QueueEntry,
+    /// The PR as it is now.
+    state: &'a PullState,
+}
+
 /// What [`requeue_once`] did, if it re-queued the PR or found it re-queued. An error leaves
 /// the failure to the issue, as if there were no re-queue: the error goes to the job's log.
-fn requeued(
-    forge: &dyn Forge,
-    writer: &dyn Writer,
-    (details, entry, state): (&Run, &QueueEntry, &PullState),
-) -> Option<String> {
-    let done = requeue_once(forge, writer, details, entry, state);
+fn requeued(forge: &dyn Forge, writer: &dyn Writer, failed: &Failed<'_>) -> Option<String> {
+    let entry = failed.entry;
+    let done = requeue_once(forge, writer, failed);
     done.unwrap_or_else(|error| {
         eprintln!("queue: #{} is not re-queued: {error}", entry.pull);
         None
@@ -360,10 +400,9 @@ fn requeued(
 fn requeue_once(
     forge: &dyn Forge,
     writer: &dyn Writer,
-    details: &Run,
-    entry: &QueueEntry,
-    state: &PullState,
+    failed: &Failed<'_>,
 ) -> Result<Option<String>, String> {
+    let Failed { details, entry, state } = *failed;
     let (pull, head, group) = (entry.pull, state.head_sha.as_str(), details.head_sha.as_str());
     if !requeue::is_sha(head) || !requeue::is_sha(group) || state.node_id.is_empty() {
         return Ok(None);
@@ -543,13 +582,13 @@ mod tests {
     use std::path::Path;
     use std::{fs, slice};
 
-    use super::execute;
     use super::failure::Vocabulary;
     use super::forge::{
         Forge, Job, Pull, PullComment, PullFile, PullState, Run, jobs_from_json,
         pull_comment_from_json, pull_file_from_json, pull_from_json, pull_state_from_json,
         repository_from_text, run_from_json, strings_from_json,
     };
+    use super::{Wiring, execute};
     use crate::issue::github::{
         Comment, Gh, GitHub, Issue, LabelEvent, Timestamp, issue_from_json, parse_lines, string_at,
     };
@@ -633,7 +672,7 @@ mod tests {
     /// [`dropped`], with a transient failure, the PR's head and node ID, and that head merging
     /// into the tested tree: what a re-queue needs.
     fn transient() -> Fake {
-        let (plain, graphql) = pull_state("open", false, "nami-agent[bot]", "null");
+        let (plain, graphql) = pull_state("open", "nami-agent[bot]", "null");
         let rest = plain.replacen(
             '{',
             &format!("{{\"node_id\": \"PR_51\", \"head\": {{\"sha\": \"{PR_HEAD}\"}}, "),
@@ -644,17 +683,24 @@ mod tests {
 
     /// One line of `gh api --jq '.[]' repos/o/r/issues?state=open`.
     fn issue_line(number: u32, title: &str, author: &str, state: &str) -> String {
-        issue_line_with_body(number, title, author, state, "")
+        issue_line_with_body(&Listed { number, title, author, state }, "")
     }
 
-    /// Like [`issue_line`], with the description `body`, quoted as JSON.
-    fn issue_line_with_body(
+    /// An issue as `gh api` lists it, but for its description.
+    struct Listed<'a> {
+        /// The issue's number.
         number: u32,
-        title: &str,
-        author: &str,
-        state: &str,
-        body: &str,
-    ) -> String {
+        /// Its title.
+        title: &'a str,
+        /// Its author's login.
+        author: &'a str,
+        /// `open` or `closed`.
+        state: &'a str,
+    }
+
+    /// Like [`issue_line`], for the issue `listed` with the description `body`, quoted as JSON.
+    fn issue_line_with_body(listed: &Listed<'_>, body: &str) -> String {
+        let Listed { number, title, author, state } = *listed;
         format!(
             "{{\"number\": {number}, \"title\": \"{title}\", \"user\": {{\"login\": \
              \"{author}\"}}, \"state\": \"{state}\", \"labels\": [{{\"name\": \"bug\"}}], \
@@ -666,7 +712,8 @@ mod tests {
     /// The CI app's open issue #`number` for run `run` of PR 51, as `queue failed` writes it.
     fn ci_issue_line(number: u32, run: u64) -> String {
         let (title, body) = super::shape::tests::queue_failure(51, run, &[]);
-        issue_line_with_body(number, &title, CI_LOGIN, "open", &body)
+        let listed = Listed { number, title: &title, author: CI_LOGIN, state: "open" };
+        issue_line_with_body(&listed, &body)
     }
 
     /// The open issues: an outsider's issue with the title of PR 51's failure, and the bot's
@@ -681,11 +728,13 @@ mod tests {
             )
     }
 
-    /// `gh api repos/o/r/pulls/51` and the GraphQL answer about its queue entry.
-    fn pull_state(state: &str, merged: bool, author: &str, entry: &str) -> (String, String) {
+    /// `gh api repos/o/r/pulls/51` and the GraphQL answer about its queue entry. A `state` of
+    /// `merged` is a closed PR that merged.
+    fn pull_state(state: &str, author: &str, entry: &str) -> (String, String) {
+        let (shown, merged) = if state == "merged" { ("closed", true) } else { (state, false) };
         (
             format!(
-                "{{\"state\": \"{state}\", \"merged\": {merged}, \"user\": {{\"login\": \
+                "{{\"state\": \"{shown}\", \"merged\": {merged}, \"user\": {{\"login\": \
                  \"{author}\"}}}}"
             ),
             format!(
@@ -995,7 +1044,15 @@ mod tests {
     }
 
     fn run(fake: &Fake, arguments: &[&str]) -> Result<String, String> {
-        execute(fake, fake, fake, &trust(), &|| Ok(vocabulary()), arguments)
+        let trusted = trust();
+        let wiring = Wiring {
+            forge: fake,
+            issues: fake,
+            filer: fake,
+            trust: &trusted,
+            vocabulary: &|| Ok(vocabulary()),
+        };
+        execute(&wiring, arguments)
     }
 
     // Goal: an ID that an older trusted open PR also adds fails the newer PR and says where to
@@ -1090,7 +1147,7 @@ mod tests {
         Fake {
             run: RUN.to_owned(),
             messages: r#"["Ratchet (#51)", "Architecture ADRs (#45)\n\nbody"]"#,
-            state: pull_state("open", false, "nami-agent[bot]", "null"),
+            state: pull_state("open", "nami-agent[bot]", "null"),
             queue_runs: queue_run(900, 42, "2026-11-26T08:24:28Z", 51),
             issues: issues(),
             ..Fake::default()
@@ -1135,7 +1192,7 @@ mod tests {
     // not take it, and the issue leaves the rebase to a human.
     #[test]
     fn a_humans_pull_request_is_left_to_a_human() {
-        let fake = Fake { state: pull_state("open", false, "owner", "null"), ..dropped() };
+        let fake = Fake { state: pull_state("open", "owner", "null"), ..dropped() };
         let output = run(&fake, &["failed", "--run", "900"]).expect("filed");
         assert!(output.starts_with("filed #70"), "{output}");
         let filed = fake.filed.borrow();
@@ -1148,12 +1205,12 @@ mod tests {
     // workflow or of another PR, the run itself and older runs do not count.
     #[test]
     fn a_pull_request_still_in_play_gets_no_issue() {
-        let open = || pull_state("open", false, "nami-agent[bot]", "null");
+        let open = || pull_state("open", "nami-agent[bot]", "null");
         let cases = [
-            (pull_state("closed", true, "nami-agent[bot]", "null"), "", "#51 has merged"),
-            (pull_state("closed", false, "nami-agent[bot]", "null"), "", "#51 is closed"),
+            (pull_state("merged", "nami-agent[bot]", "null"), "", "#51 has merged"),
+            (pull_state("closed", "nami-agent[bot]", "null"), "", "#51 is closed"),
             (
-                pull_state("open", false, "nami-agent[bot]", r#"{"state": "QUEUED"}"#),
+                pull_state("open", "nami-agent[bot]", r#"{"state": "QUEUED"}"#),
                 "",
                 "#51 is in the merge queue",
             ),
@@ -1445,7 +1502,8 @@ mod tests {
             .zip(80..)
             .map(|(body, number)| {
                 let title = super::failure::title(51, 9);
-                issue_line_with_body(number, &title, CI_LOGIN, "open", body)
+                let listed = Listed { number, title: &title, author: CI_LOGIN, state: "open" };
+                issue_line_with_body(&listed, body)
             })
             .collect();
         let fake = Fake { issues: issues() + &hostile, ..dropped() };
@@ -1481,11 +1539,11 @@ mod tests {
             command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
         };
         let removed = (super::FILING_TOKEN.to_owned(), None);
-        let (reads, writes) = super::clients(root, true);
+        let (reads, writes) = super::clients(root, super::Filing::Separate);
         assert_eq!(environment(&reads), slice::from_ref(&removed), "GH_TOKEN is inherited");
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
-        let (shared_reads, shared_writes) = super::clients(root, false);
+        let (shared_reads, shared_writes) = super::clients(root, super::Filing::Shared);
         assert!(environment(&shared_reads).is_empty() && environment(&shared_writes).is_empty());
     }
 
@@ -1554,7 +1612,7 @@ mod tests {
             Fake { egress_jobs: vec![11], ..transient() },
             Fake { jobs: none_failed, ..transient() },
             Fake { merges: false, ..transient() },
-            Fake { state: pull_state("open", false, "nami-agent[bot]", "null"), ..transient() },
+            Fake { state: pull_state("open", "nami-agent[bot]", "null"), ..transient() },
             Fake { comments: recorded(CI_LOGIN, OTHER_SHA), ..transient() },
         ];
         for (case, fake) in filed.iter().enumerate() {

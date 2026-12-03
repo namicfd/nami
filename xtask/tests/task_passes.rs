@@ -43,7 +43,7 @@ impl Acceptance for FakeTests {
         });
         let mut verdicts: Vec<Result<(), String>> = checked.collect();
         if self.short {
-            let _ = verdicts.pop();
+            let _: Option<Result<(), String>> = verdicts.pop();
         }
         Ok(verdicts)
     }
@@ -59,9 +59,19 @@ fn git(directory: &Path, arguments: &[&str]) -> String {
 
 const TASKS: &str = "docs/exec-plans/active/p/tasks.json";
 
+/// Whether a task of the plan passes: its `passes` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    /// `passes` is false.
+    Open,
+    /// `passes` is true.
+    Passing,
+}
+
 /// The plan, one field per line as the plans write it: `a`, and `b`, which depends on `a`.
-fn tasks_json(a_passes: bool, b_passes: bool) -> String {
-    let task = |id: &str, depends: &str, passes: bool| {
+fn tasks_json(a_status: Status, b_status: Status) -> String {
+    let task = |id: &str, depends: &str, status: Status| {
+        let passes = status == Status::Passing;
         format!(
             "    {{\n      \"id\": \"{id}\",\n      \"title\": \"Task {id}\",\n      \
              \"depends_on\": [{depends}],\n      \"owner_paths\": [\"src/{id}\"],\n      \
@@ -70,28 +80,28 @@ fn tasks_json(a_passes: bool, b_passes: bool) -> String {
     };
     format!(
         "{{\n  \"tasks\": [\n{},\n{}\n  ]\n}}\n",
-        task("a", "", a_passes),
-        task("b", "\"a\"", b_passes)
+        task("a", "", a_status),
+        task("b", "\"a\"", b_status)
     )
 }
 
-/// A clone holding the committed plan, with `a` passing or not. Returns the scratch directory,
-/// the clone and the plan's commit.
-fn setup(name: &str, a_passes: bool) -> (PathBuf, PathBuf, String) {
+/// A clone holding the committed plan, with `a` passing or not, as `a_status` says. Returns the
+/// scratch directory, the clone and the plan's commit.
+fn setup(name: &str, a_status: Status) -> (PathBuf, PathBuf, String) {
     let root = env::temp_dir().join(format!("nami-passes-{name}-{}", process::id()));
     if root.exists() {
         fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
     }
     let clone = root.join("clone");
     fs::create_dir_all(clone.join("docs/exec-plans/active/p")).expect("writable");
-    let _ = git(&clone, &["init", "--quiet"]);
+    let _: String = git(&clone, &["init", "--quiet"]);
     for (key, value) in [("user.name", "tester"), ("user.email", "t@example.invalid")] {
-        let _ = git(&clone, &["config", key, value]);
+        let _: String = git(&clone, &["config", key, value]);
     }
-    let _ = git(&clone, &["config", "commit.gpgsign", "false"]);
+    let _: String = git(&clone, &["config", "commit.gpgsign", "false"]);
     let plan = "docs/exec-plans/active/p/plan.md";
     fs::write(clone.join(plan), "# Plan\n### a\n### b\n").expect("plan.md is written");
-    fs::write(clone.join(TASKS), tasks_json(a_passes, false)).expect("written");
+    fs::write(clone.join(TASKS), tasks_json(a_status, Status::Open)).expect("written");
     let base = commit(&clone, "plan");
     (root, clone, base)
 }
@@ -110,8 +120,8 @@ impl Drop for Cleanup {
 }
 
 fn commit(clone: &Path, message: &str) -> String {
-    let _ = git(clone, &["add", "--all"]);
-    let _ = git(clone, &["commit", "--quiet", "--allow-empty", "-m", message]);
+    let _: String = git(clone, &["add", "--all"]);
+    let _: String = git(clone, &["commit", "--quiet", "--allow-empty", "-m", message]);
     git(clone, &["rev-parse", "HEAD"])
 }
 
@@ -119,7 +129,7 @@ fn commit(clone: &Path, message: &str) -> String {
 fn finish_a(clone: &Path, message: &str) -> String {
     fs::create_dir_all(clone.join("src/a")).expect("writable");
     fs::write(clone.join("src/a/lib.rs"), "// a\n").expect("written");
-    fs::write(clone.join(TASKS), tasks_json(true, false)).expect("written");
+    fs::write(clone.join(TASKS), tasks_json(Status::Passing, Status::Open)).expect("written");
     commit(clone, message)
 }
 
@@ -140,9 +150,9 @@ fn check(clone: &Path, pulls: &FakePulls, tests: &FakeTests, arguments: &[&str])
 // the rest holds. The flip in the task's own tasks.json is no owner-path warning.
 #[test]
 fn check_pr_lets_a_task_set_only_its_own_passes() {
-    let (root, clone, base) = setup("own", false);
+    let (root, clone, base) = setup("own", Status::Open);
     let _cleanup = Cleanup(root);
-    let _ = finish_a(&clone, "Do a");
+    let _: String = finish_a(&clone, "Do a");
     let offline = FakePulls::default();
     let tests = FakeTests::default();
     let accepted = check(&clone, &offline, &tests, &["check-pr", &base, "task/a"]);
@@ -163,12 +173,12 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
     let failing = FakeTests { failing: vec!["a".to_owned()], ..FakeTests::default() };
     rejected(&failing, "task/a", "`a` does not pass: a test failed");
 
-    fs::write(clone.join(TASKS), tasks_json(true, true)).expect("written");
-    let _ = commit(&clone, "Do a and b");
+    fs::write(clone.join(TASKS), tasks_json(Status::Passing, Status::Passing)).expect("written");
+    let _: String = commit(&clone, "Do a and b");
     rejected(&tests, "task/a", "sets `passes` on `b`, but comes from `task/a`");
-    let weakened = tasks_json(true, false).replace("a::works", "a::nothing");
+    let weakened = tasks_json(Status::Passing, Status::Open).replace("a::works", "a::nothing");
     fs::write(clone.join(TASKS), weakened).expect("written");
-    let _ = commit(&clone, "Do a with weaker tests");
+    let _: String = commit(&clone, "Do a with weaker tests");
     let own = check(&clone, &offline, &tests, &["check-pr", &base, "task/a"]);
     assert!(own.starts_with("ok: "), "{own}");
     assert_eq!(tests.ran.borrow().last().map(String::as_str), Some("a=a::works"), "base's tests");
@@ -182,16 +192,16 @@ fn check_pr_lets_a_task_set_only_its_own_passes() {
 // and runs no test; it sets no task's `passes` either, since only a task's own branch may.
 #[test]
 fn check_pr_accepts_requested_work_but_no_flip_from_it() {
-    let (root, clone, base) = setup("requested", false);
+    let (root, clone, base) = setup("requested", Status::Open);
     let _cleanup = Cleanup(root);
     fs::create_dir_all(clone.join("src/x")).expect("writable");
     fs::write(clone.join("src/x/lib.rs"), "// x\n").expect("written");
-    let _ = commit(&clone, "Requested change");
+    let _: String = commit(&clone, "Requested change");
     let tests = FakeTests::default();
     let requested = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "req/x"]);
     assert_eq!(requested, "ok: ", "no warning, no refusal");
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
-    let _ = finish_a(&clone, "Do a from a requested branch");
+    let _: String = finish_a(&clone, "Do a from a requested branch");
     let flip = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "req/a"]);
     assert!(flip.starts_with("error: ") && flip.contains("comes from `req/a`"), "{flip}");
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
@@ -201,10 +211,10 @@ fn check_pr_accepts_requested_work_but_no_flip_from_it() {
 // new task that already passes is refused too.
 #[test]
 fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
-    let (root, clone, base) = setup("back", true);
+    let (root, clone, base) = setup("back", Status::Passing);
     let _cleanup = Cleanup(root);
-    fs::write(clone.join(TASKS), tasks_json(false, false)).expect("written");
-    let _ = commit(&clone, "Reopen a");
+    fs::write(clone.join(TASKS), tasks_json(Status::Open, Status::Open)).expect("written");
+    let _: String = commit(&clone, "Reopen a");
     let tests = FakeTests::default();
     for branch in ["task/a", "feature"] {
         let output = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, branch]);
@@ -213,9 +223,9 @@ fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
     let task_c = ",\n    {\n      \"id\": \"c\",\n      \"title\": \"Task c\",\n      \
                   \"depends_on\": [],\n      \"owner_paths\": [\"src/c\"],\n      \
                   \"acceptance\": [\"c::works\"],\n      \"passes\": true\n    }\n  ]";
-    let text = tasks_json(true, false).replace("\n  ]", task_c);
+    let text = tasks_json(Status::Passing, Status::Open).replace("\n  ]", task_c);
     fs::write(clone.join(TASKS), text).expect("written");
-    let _ = commit(&clone, "Add c, done");
+    let _: String = commit(&clone, "Add c, done");
     let new = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/c"]);
     assert!(new.contains("error: `c` is new in this change"), "{new}");
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
@@ -225,9 +235,9 @@ fn check_pr_never_sets_passes_back_or_starts_a_task_done() {
 // moving its plan from `active/` to `completed/` keeps the task, and passes.
 #[test]
 fn check_pr_refuses_removing_or_renaming_a_done_task_but_not_completing_its_plan() {
-    let (root, clone, _) = setup("removed", true);
+    let (root, clone, _) = setup("removed", Status::Passing);
     let _cleanup = Cleanup(root);
-    fs::write(clone.join(TASKS), tasks_json(true, true)).expect("written");
+    fs::write(clone.join(TASKS), tasks_json(Status::Passing, Status::Passing)).expect("written");
     let base = commit(&clone, "b is done too");
     let tests = FakeTests::default();
     let refused = |reason: &str| {
@@ -241,18 +251,20 @@ fn check_pr_refuses_removing_or_renaming_a_done_task_but_not_completing_its_plan
                   \"owner_paths\": [\"src/b\"], \"acceptance\": [\"b::works\"], \
                   \"passes\": true}]}\n";
     fs::write(clone.join(TASKS), only_b).expect("written");
-    let _ = commit(&clone, "Remove a");
+    let _: String = commit(&clone, "Remove a");
     refused("removed");
-    let renamed = tasks_json(true, true).replacen("true", "false", 1).replace("\"a\"", "\"a2\"");
+    let renamed = tasks_json(Status::Passing, Status::Passing)
+        .replacen("true", "false", 1)
+        .replace("\"a\"", "\"a2\"");
     fs::write(clone.join(TASKS), renamed).expect("written");
-    let _ = commit(&clone, "Rename a to a2");
+    let _: String = commit(&clone, "Rename a to a2");
     refused("renamed");
 
-    fs::write(clone.join(TASKS), tasks_json(true, true)).expect("written");
-    let _ = commit(&clone, "Undo");
+    fs::write(clone.join(TASKS), tasks_json(Status::Passing, Status::Passing)).expect("written");
+    let _: String = commit(&clone, "Undo");
     fs::create_dir_all(clone.join("docs/exec-plans/completed")).expect("writable");
-    let _ = git(&clone, &["mv", "docs/exec-plans/active/p", "docs/exec-plans/completed/p"]);
-    let _ = commit(&clone, "Complete plan p");
+    let _: String = git(&clone, &["mv", "docs/exec-plans/active/p", "docs/exec-plans/completed/p"]);
+    let _: String = commit(&clone, "Complete plan p");
     let moved = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "feature"]);
     assert_eq!(moved, "ok: ", "completing a plan keeps its tasks");
     assert!(tests.ran.borrow().is_empty(), "nothing ran");
@@ -262,11 +274,11 @@ fn check_pr_refuses_removing_or_renaming_a_done_task_but_not_completing_its_plan
 // dropping them from its own `depends_on`; no test runs then.
 #[test]
 fn check_pr_keeps_the_bases_dependencies() {
-    let (root, clone, base) = setup("dependencies", false);
+    let (root, clone, base) = setup("dependencies", Status::Open);
     let _cleanup = Cleanup(root);
-    let dropped = tasks_json(false, true).replace("[\"a\"]", "[]");
+    let dropped = tasks_json(Status::Open, Status::Passing).replace("[\"a\"]", "[]");
     fs::write(clone.join(TASKS), dropped).expect("written");
-    let _ = commit(&clone, "Do b without a");
+    let _: String = commit(&clone, "Do b without a");
     let tests = FakeTests::default();
     let output = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/b"]);
     assert!(
@@ -281,18 +293,21 @@ fn check_pr_keeps_the_bases_dependencies() {
 // flip is judged on the new plan, as ADR-20261129-1827's known gap says.
 #[test]
 fn check_pr_warns_when_a_plan_change_drops_an_open_dependency() {
-    let (root, clone, base) = setup("dropped", false);
+    let (root, clone, base) = setup("dropped", Status::Open);
     let _cleanup = Cleanup(root);
-    let dropped = tasks_json(false, false).replace("[\"a\"]", "[]");
+    let dropped = tasks_json(Status::Open, Status::Open).replace("[\"a\"]", "[]");
     fs::write(clone.join(TASKS), &dropped).expect("written");
     let replanned = commit(&clone, "Re-plan: b no longer needs a");
     let tests = FakeTests::default();
     let plan = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "plan/x"]);
     let warning = "ok: warning: `b` no longer depends on `a`, which does not pass";
     assert!(plan.starts_with(warning), "{plan}");
-    fs::write(clone.join(TASKS), tasks_json(false, true).replace("[\"a\"]", "[]"))
-        .expect("written");
-    let _ = commit(&clone, "Do b");
+    fs::write(
+        clone.join(TASKS),
+        tasks_json(Status::Open, Status::Passing).replace("[\"a\"]", "[]"),
+    )
+    .expect("written");
+    let _: String = commit(&clone, "Do b");
     let flip = check(&clone, &FakePulls::default(), &tests, &["check-pr", &replanned, "task/b"]);
     assert!(flip.starts_with("ok: `b` sets its own"), "judged on the new plan: {flip}");
 }
@@ -301,13 +316,16 @@ fn check_pr_warns_when_a_plan_change_drops_an_open_dependency() {
 // marks the task as passing does not make its real flip look done: its tests still run.
 #[test]
 fn check_pr_ignores_a_stray_tasks_file_at_the_base() {
-    let (root, clone, _) = setup("stray", false);
+    let (root, clone, _) = setup("stray", Status::Open);
     let _cleanup = Cleanup(root);
     fs::create_dir_all(clone.join("docs/exec-plans/stray")).expect("writable");
-    fs::write(clone.join("docs/exec-plans/stray/tasks.json"), tasks_json(true, false))
-        .expect("written");
+    fs::write(
+        clone.join("docs/exec-plans/stray/tasks.json"),
+        tasks_json(Status::Passing, Status::Open),
+    )
+    .expect("written");
     let base = commit(&clone, "A stray plan file");
-    let _ = finish_a(&clone, "Do a");
+    let _: String = finish_a(&clone, "Do a");
     let tests = FakeTests::default();
     let failing = FakeTests { failing: vec!["a".to_owned()], ..FakeTests::default() };
     let own = check(&clone, &FakePulls::default(), &tests, &["check-pr", &base, "task/a"]);
@@ -322,9 +340,9 @@ fn check_pr_ignores_a_stray_tasks_file_at_the_base() {
 #[test]
 #[should_panic(expected = "one verdict for the one flipped task")]
 fn check_pr_panics_on_too_few_verdicts() {
-    let (root, clone, base) = setup("short", false);
+    let (root, clone, base) = setup("short", Status::Open);
     let _cleanup = Cleanup(root);
-    let _ = finish_a(&clone, "Do a");
+    let _: String = finish_a(&clone, "Do a");
     let short = FakeTests { short: true, ..FakeTests::default() };
     let output = check(&clone, &FakePulls::default(), &short, &["check-pr", &base, "task/a"]);
     assert!(output.is_empty(), "check-pr returned instead of panicking: {output}");
@@ -336,11 +354,11 @@ fn check_pr_panics_on_too_few_verdicts() {
 // own `passes` false is refused.
 #[test]
 fn check_pr_judges_each_queue_entry_on_its_own_commit() {
-    let (root, clone, group_base) = setup("queue", false);
+    let (root, clone, group_base) = setup("queue", Status::Open);
     let _cleanup = Cleanup(root);
     fs::write(clone.join("other.txt"), "x").expect("written");
-    let _ = commit(&clone, "Another PR (#6)");
-    let _ = finish_a(&clone, "Do a (#7)");
+    let _: String = commit(&clone, "Another PR (#6)");
+    let _: String = finish_a(&clone, "Do a (#7)");
     let tests = FakeTests::default();
     let listed = [(6, head("feature")), (7, head("task/a")), (8, head("docs/x"))];
     let heads = listed.into_iter().chain([(10, head("task/b"))]);
@@ -354,7 +372,7 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
     assert!(unknown.contains("cannot read pull request #9"), "{unknown}");
 
     fs::write(clone.join("later.txt"), "y").expect("written");
-    let _ = commit(&clone, "A later PR (#8)");
+    let _: String = commit(&clone, "A later PR (#8)");
     github.asked.borrow_mut().clear();
     let later = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(8), ""]);
     assert_eq!(later, "ok: ", "the flip ahead of #8 is not #8's");
@@ -362,11 +380,11 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
 
     fs::create_dir_all(clone.join("src/b")).expect("writable");
     fs::write(clone.join("src/b/lib.rs"), "// b\n").expect("written");
-    let _ = commit(&clone, "Part of b (#10)");
+    let _: String = commit(&clone, "Part of b (#10)");
     let unset = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(10), ""]);
     let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
     assert!(unset.starts_with(refusal), "a's flip ahead of #10 is not b's: {unset}");
-    let _ = commit(&clone, "A PR that GitHub cannot name (#11)");
+    let _: String = commit(&clone, "A PR that GitHub cannot name (#11)");
     let lost = check(&clone, &github, &tests, &["check-pr", &group_base, &queue(11), ""]);
     assert!(lost.contains("cannot read pull request #11"), "sets no passes, still fails: {lost}");
     let error = check(&clone, &github, &tests, &["check-pr", &group_base, "task/a", "x"]);
@@ -378,9 +396,9 @@ fn check_pr_judges_each_queue_entry_on_its_own_commit() {
 // not, and an event without its fields is refused.
 #[test]
 fn check_pr_takes_the_head_from_the_event() {
-    let (root, clone, base) = setup("event", false);
+    let (root, clone, base) = setup("event", Status::Open);
     let _cleanup = Cleanup(root);
-    let _ = finish_a(&clone, "Do a");
+    let _: String = finish_a(&clone, "Do a");
     let offline = FakePulls::default();
     let tests = FakeTests::default();
     let event = |branch: &str, author: &str, head_repository: &str, pull: &str| {
@@ -418,11 +436,11 @@ fn check_pr_takes_the_head_from_the_event() {
 // plans set no `passes` and pass.
 #[test]
 fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
-    let (root, clone, base) = setup("unset", true);
+    let (root, clone, base) = setup("unset", Status::Passing);
     let _cleanup = Cleanup(root);
     fs::create_dir_all(clone.join("src/b")).expect("writable");
     fs::write(clone.join("src/b/lib.rs"), "// b\n").expect("written");
-    let _ = commit(&clone, "Part of b");
+    let _: String = commit(&clone, "Part of b");
     let offline = FakePulls::default();
     let tests = FakeTests::default();
     let refusal = "error: error: this PR from `task/b` leaves `passes` of `b` false";
@@ -452,7 +470,7 @@ fn check_pr_refuses_a_task_pr_that_leaves_its_passes_unset() {
 // `passes`; an unknown task is an error.
 #[test]
 fn test_runs_one_tasks_acceptance_tests() {
-    let (root, clone, _) = setup("test", false);
+    let (root, clone, _) = setup("test", Status::Open);
     let _cleanup = Cleanup(root);
     let tests = FakeTests::default();
     let passing = check(&clone, &FakePulls::default(), &tests, &["test", "a"]);
@@ -471,7 +489,7 @@ fn fixture_workspace(root: &Path) -> PathBuf {
     fs::create_dir_all(workspace.join("src")).expect("writable");
     fs::create_dir_all(workspace.join("tests")).expect("writable");
     let toolchain = xtask::workspace_root().join("rust-toolchain.toml");
-    let _ = fs::copy(toolchain, workspace.join("rust-toolchain.toml")).expect("copied");
+    let _: u64 = fs::copy(toolchain, workspace.join("rust-toolchain.toml")).expect("copied");
     let files = [
         (
             "Cargo.toml",

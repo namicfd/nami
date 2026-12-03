@@ -127,7 +127,8 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
         (state, resume) = match state {
             Lexer::Code if rest.starts_with("//") => {
                 let end = rest.find('\n').unwrap_or(rest.len());
-                comments.push(line_comment(&rest[..end], line, line_has_code));
+                let comment = line_comment(&rest[..end], line);
+                comments.push(LineComment { trailing: line_has_code, ..comment });
                 (Lexer::Code, index + end)
             }
             Lexer::Code => {
@@ -155,8 +156,9 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
     comments
 }
 
-/// The line comment `body`, which starts with `//`, on `line`.
-fn line_comment(body: &str, line: u32, trailing: bool) -> LineComment<'_> {
+/// The line comment `body`, which starts with `//`, on `line`, as if it stood on a line of its
+/// own: the caller says whether code precedes it.
+fn line_comment(body: &str, line: u32) -> LineComment<'_> {
     assert!(body.starts_with("//") && !body.contains('\n'), "a line comment is one line");
     let (marker, content) = if body.starts_with("///") && !body.starts_with("////") {
         ("///", &body[3..])
@@ -165,7 +167,7 @@ fn line_comment(body: &str, line: u32, trailing: bool) -> LineComment<'_> {
     } else {
         ("//", &body[2..])
     };
-    LineComment { line, marker, content, trailing }
+    LineComment { line, marker, content, trailing: false }
 }
 
 /// The lexer's state after the code byte at `index` of `text`, and the index it resumes at (one

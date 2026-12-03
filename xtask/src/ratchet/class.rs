@@ -482,7 +482,8 @@ impl NewItem<'_> {
         if let Some(nested) = nested_item(self.item) {
             return Some(nested);
         }
-        if let Some(problem) = kind_problem(self.item, self.path, shadowed.is_some(), new) {
+        let file = if shadowed.is_some() { FileAge::Existing } else { FileAge::New };
+        if let Some(problem) = kind_problem(self.item, self.path, file, new) {
             return Some(problem);
         }
         let defined = defined_name(self.item)?;
@@ -872,13 +873,18 @@ fn lint_level_problem(mac: &syn::Macro) -> Option<String> {
     }
 }
 
-/// What makes a new item of this kind in the file `path` an edit, if anything.
-fn kind_problem(
-    item: &syn::Item,
-    path: &str,
-    existing_file: bool,
-    new: &NewNames,
-) -> Option<String> {
+/// Whether a file that holds a new item is new too, or exists on the base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FileAge {
+    /// The file is new.
+    New,
+    /// The file exists on the base.
+    Existing,
+}
+
+/// What makes a new item of this kind in the file `path`, of age `file`, an edit, if anything.
+fn kind_problem(item: &syn::Item, path: &str, file: FileAge, new: &NewNames) -> Option<String> {
+    let existing_file = file == FileAge::Existing;
     match item {
         syn::Item::Fn(_)
         | syn::Item::Struct(_)
@@ -1178,6 +1184,15 @@ struct Function<'a> {
     block: &'a syn::Block,
 }
 
+/// The base's and the head's version of one function.
+#[derive(Clone, Copy)]
+struct Versions<'a> {
+    /// The base's.
+    before: Function<'a>,
+    /// The head's.
+    after: Function<'a>,
+}
+
 /// The comparison of an existing file's two sides.
 struct Existing<'a> {
     /// The changed file, whose path begins each edit recorded.
@@ -1252,8 +1267,14 @@ impl Existing<'_> {
             (syn::Item::Fn(base), syn::Item::Fn(head)) => self.compare_function(
                 &base.sig.ident.to_string(),
                 None,
-                Function { span: base.span(), signature: &base.sig, block: &base.block },
-                Function { span: head.span(), signature: &head.sig, block: &head.block },
+                Versions {
+                    before: Function {
+                        span: base.span(),
+                        signature: &base.sig,
+                        block: &base.block,
+                    },
+                    after: Function { span: head.span(), signature: &head.sig, block: &head.block },
+                },
             ),
             (syn::Item::Impl(base), syn::Item::Impl(head)) => self.compare_impl(base, head),
             (syn::Item::Mod(base), syn::Item::Mod(head)) if dialect::is_test_module(base) => {
@@ -1291,11 +1312,17 @@ impl Existing<'_> {
                 self.compare_function(
                     &format!("{name}::{}", old.sig.ident),
                     owner.as_deref(),
-                    Function { span: old.span(), signature: &old.sig, block: &old.block },
-                    Function {
-                        span: changed.span(),
-                        signature: &changed.sig,
-                        block: &changed.block,
+                    Versions {
+                        before: Function {
+                            span: old.span(),
+                            signature: &old.sig,
+                            block: &old.block,
+                        },
+                        after: Function {
+                            span: changed.span(),
+                            signature: &changed.sig,
+                            block: &changed.block,
+                        },
                     },
                 )?;
             } else {
@@ -1351,15 +1378,16 @@ impl Existing<'_> {
         Ok(())
     }
 
-    /// The head's body must be the base's with dispatch calls inserted at its top level. `owner`
-    /// is the type of a method, whose report fields its dispatch calls may extend.
+    /// The head's body, `versions.after`, must be the base's, `versions.before`, with dispatch
+    /// calls inserted at its top level. `owner` is the type of a method, whose report fields its
+    /// dispatch calls may extend.
     fn compare_function(
         &mut self,
         name: &str,
         owner: Option<&str>,
-        before: Function<'_>,
-        after: Function<'_>,
+        versions: Versions<'_>,
     ) -> Result<(), String> {
+        let Versions { before, after } = versions;
         let places = dispatch::Places {
             lists: sinks::report_lists(before.signature, before.block, owner, &self.base.file),
             shared: sinks::shared_parameters(before.signature, before.block),

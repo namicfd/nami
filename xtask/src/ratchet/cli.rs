@@ -111,7 +111,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
     };
     let mut rest = options.iter();
     let (mut base, mut head, mut pull, mut reviewer, mut no_review) =
-        (None, None, None, None, false);
+        (None, None, None, None, NoReview::Absent);
     let (mut pull_head, mut commits, mut commit, mut carried) = (None, None, None, None);
     let (mut mutants, mut head_xtask, mut seed, mut work, mut file) =
         (true, None, None, None, None);
@@ -128,7 +128,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--commits" => commits = Some(value()?.to_owned()),
             "--commit" => commit = Some(value()?.to_owned()),
             "--reviewer" => reviewer = Some(value()?.to_owned()).filter(|login| !login.is_empty()),
-            "--no-review" => no_review = true,
+            "--no-review" => no_review = NoReview::Given,
             "--no-mutants" => mutants = false,
             "--head-xtask" => head_xtask = Some(PathBuf::from(value()?)),
             "--seed" => seed = Some(number::<u64>("--seed", value()?)?),
@@ -139,8 +139,8 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             other => return Err(format!("unknown option `{other}`; {USAGE}")),
         }
     }
-    let mode = mode_of(subcommand, file, pull.is_some(), no_review)?;
-    check_commits(pull.is_some(), pull_head.as_deref(), commits.as_deref())?;
+    let mode = mode_of(subcommand, file, pull, no_review)?;
+    check_commits(pull, pull_head.as_deref(), commits.as_deref())?;
     if !commit.as_deref().is_none_or(is_commit) {
         return Err(format!("`--commit` takes a full commit; {USAGE}"));
     }
@@ -164,36 +164,47 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
     })
 }
 
-/// The mode, from the subcommand and its file, checked against the review options.
+/// Whether the command line gives `--no-review`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoReview {
+    /// It does not.
+    Absent,
+    /// It does.
+    Given,
+}
+
+/// The mode, from the subcommand and its file, checked against the review options `--pr`
+/// (`pull`) and `--no-review`.
 fn mode_of(
     subcommand: &str,
     file: Option<PathBuf>,
-    has_pull: bool,
-    no_review: bool,
+    pull: Option<u32>,
+    no_review: NoReview,
 ) -> Result<Mode, String> {
+    let (has_pull, skips_review) = (pull.is_some(), no_review == NoReview::Given);
     let mode = match (subcommand, file) {
         ("observe", Some(out)) => Mode::Observe(out),
         ("judge", Some(observations)) => Mode::Judge(observations),
         ("", None) => Mode::Both,
         _ => return Err(format!("`observe` needs `--out` and `judge` `--observations`; {USAGE}")),
     };
-    if matches!(mode, Mode::Observe(_)) && (has_pull || no_review) {
+    if matches!(mode, Mode::Observe(_)) && (has_pull || skips_review) {
         return Err(format!("`observe` reads no reviews; {USAGE}"));
     }
-    if !matches!(mode, Mode::Observe(_)) && has_pull == no_review {
+    if !matches!(mode, Mode::Observe(_)) && has_pull == skips_review {
         return Err(format!("pass exactly one of `--pr <number>` and `--no-review`; {USAGE}"));
     }
     Ok(mode)
 }
 
-/// Checks the commits given: `--pr-head` with `--pr`, a full commit, and `--commits` two full
-/// commits.
+/// Checks the commits given: `--pr-head` with `--pr` (`pull`), a full commit, and `--commits`
+/// two full commits.
 fn check_commits(
-    has_pull: bool,
+    pull: Option<u32>,
     pull_head: Option<&str>,
     commits: Option<&str>,
 ) -> Result<(), String> {
-    if (has_pull && pull_head.is_none()) || !pull_head.is_none_or(is_commit) {
+    if (pull.is_some() && pull_head.is_none()) || !pull_head.is_none_or(is_commit) {
         return Err(format!("`--pr` needs `--pr-head` with the full head commit; {USAGE}"));
     }
     let is_range = |range: &str| {
