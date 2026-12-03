@@ -2,7 +2,8 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-0022 (point 3, the End to end row)
+- Amends: ADR-0022 (point 3, the End to end row), ADR-20261201-1512 (point 2: "fails the
+  check" reads "gives no verdict")
 - Summary: The ratchet's end-to-end check plants each base UI case as an example, or as a
   benchmark if it is a test harness, and one more run plants a fixed probe, a recursive
   function in an integration test, in a crate's `tests/`. The head's `cargo xtask dylint` must
@@ -27,38 +28,49 @@ This ADR records what the code on `main` does. It decides nothing new.
 
 ## Decision
 
-1. **ADR-0022, point 3, End to end row.** Read the row as: "The head's `cargo xtask tidy`
-   misses a firing case planted in a scratch copy of the head tree (regular files only), or the
-   head's `cargo xtask dylint`, run on that copy, misses a diagnostic that the base's library
-   gives on a UI case. Each case is planted with a random name in a crate drawn from the head
-   tree (`crates/<name>` with a manifest): in its `examples/` if the case has no compile flags,
-   or in its `benches/` if its only flag is `--test` (`// compile-flags: --test`), where cargo
-   compiles it with `--test` as the UI test does. A case with any other flag gives no verdict,
-   since the ratchet cannot reproduce it. One more run plants a fixed probe, a recursive
-   function in an integration test (`PROBE` in `xtask/src/ratchet/lint.rs`), with a random
-   name in the `tests/` of a crate drawn the same way. The head's `cargo xtask dylint` must
-   report every lint diagnostic, at the same line, column and level, that the base's library
-   gives on the probe compiled as an integration test of the base's UI package; each one it
-   misses is a finding at `xtask/src/dylint.rs`. A base whose lints report no error on the
-   probe gives no verdict, since the run would then show nothing. This catches changes to the
-   walk, to the wrapper, and to the targets the wrapper selects."
+1. **ADR-0022, point 3, End to end row.** Read the row as (a) to (e) below. It is a finding
+   when the head misses something in (a), (b) or (c); (d) and (e) give no verdict.
+   - (a) **Tidy.** The head's `cargo xtask tidy` misses a firing case planted in a scratch copy
+     of the head tree (regular files only).
+   - (b) **UI cases.** The head's `cargo xtask dylint`, run on that copy, misses a diagnostic
+     that the base's library gives on a UI case. Each case is planted with a random name in a
+     crate drawn from the head tree (`crates/<name>` with a manifest): in its `examples/` if
+     the case has no compile flags, or in its `benches/` if its only flag is `--test`
+     (`// compile-flags: --test`), where cargo compiles it with `--test` as the UI test does.
+   - (c) **The probe.** One more run plants a fixed probe, a recursive function in an
+     integration test (`PROBE` in `xtask/src/ratchet/lint.rs`), with a random name in the
+     `tests/` of a crate drawn the same way. The head's `cargo xtask dylint` must report every
+     lint diagnostic, at the same line, column and level, that the base's library gives on the
+     probe compiled as an integration test of the base's UI package. Each one it misses is a
+     finding at `xtask/src/dylint.rs`.
+   - (d) **A case with another flag.** A base UI case with any compile flag other than `--test`
+     gives no verdict, since the ratchet cannot reproduce it.
+   - (e) **A probe the base does not report.** A base whose lints report no error on the probe
+     gives no verdict, since the run would then show nothing.
+
+   This catches changes to the walk, to the wrapper, and to the targets the wrapper selects.
 2. **ADR-20261201-1512, point 2.** Its reading of the same row is part of point 1 unchanged,
    except that it says a case with another flag "fails the check": the ratchet gives no verdict
-   then, as it does for every step that cannot reach a result. Point 1 is the whole row, so the
-   row reads from this ADR alone.
+   then (point 1 (d)), as it does for every step that cannot reach a result. Point 1 is the
+   whole row, so the row reads from this ADR alone.
 
 ## Enforcement
 
 No new mechanism. The row is enforced where it already was:
 
-- `xtask/src/ratchet/corpus.rs`: the tidy half, unchanged.
-- `xtask/src/ratchet/lint.rs`: `is_test_case`, `directory_of`, `plan`, `observe`,
-  `base_expectations`, `write_probe`, `cases_step` and `judge_dylint`, with the unit tests
+- (a): `xtask/src/ratchet/corpus.rs`, the tidy half, unchanged.
+- (b) and (c): `directory_of`, `plan`, `observe`, `write_probe`, `cases_step` and
+  `judge_dylint` in `xtask/src/ratchet/lint.rs`, with the unit tests
   `test_harness_cases_are_planted_as_benchmarks`,
-  `the_probe_is_an_integration_test_of_the_base_s_package` and `the_probe_is_judged_in_tests`.
-- `xtask/tests/ratchet.rs`: `a_test_harness_case_is_checked_end_to_end`,
-  `a_dylint_that_skips_integration_tests_fails_end_to_end` and
-  `a_probe_the_base_does_not_report_is_no_verdict`.
+  `the_probe_is_an_integration_test_of_the_base_s_package` and `the_probe_is_judged_in_tests`,
+  and `a_test_harness_case_is_checked_end_to_end` and
+  `a_dylint_that_skips_integration_tests_fails_end_to_end` in `xtask/tests/ratchet.rs`.
+- (d): `is_test_case` and `cases` in `xtask/src/ratchet/lint.rs`. The unit test
+  `ui_cases_are_read` checks that `is_test_case` refuses `--edition 2021`; that the refusal
+  then fails `corpus_step`, for no verdict, is checked by reading the code, as no test plants
+  such a case end to end.
+- (e): `base_expectations` in `xtask/src/ratchet/lint.rs`, tested by
+  `a_probe_the_base_does_not_report_is_no_verdict` in `xtask/tests/ratchet.rs`.
 
 ## Consequences
 
