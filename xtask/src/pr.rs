@@ -24,7 +24,7 @@ use crate::task::claims;
 const CODEOWNERS_FILE: &str = ".github/CODEOWNERS";
 
 /// The ref that a PR is compared with unless `--base` names another.
-const BASE_DEFAULT: &str = "origin/main";
+pub(crate) const BASE_DEFAULT: &str = "origin/main";
 
 /// The section of a PR description that lists the protected files the PR changes.
 const HEADING_PROTECTED: &str = "## Protected files";
@@ -564,31 +564,31 @@ fn base_of<'a>(options: &[&'a str]) -> Result<&'a str, String> {
 /// compare the two commits, or if the CODEOWNERS file is unreadable or has an unsupported
 /// pattern.
 pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
-    // The options are checked before the CODEOWNERS file is read, so that a wrong option is
-    // reported even when that file is missing too.
-    let _: &str = base_of(options)?;
+    let base = base_of(options)?;
     let codeowners = fs::read_to_string(root.join(CODEOWNERS_FILE))
         .map_err(|error| format!("cannot read {CODEOWNERS_FILE}: {error}; restore the file"))?;
     let lines = parse_codeowners(&codeowners)?;
-    let changed = changed_paths(root, options)?;
+    let changed = changed_paths(root, base, "HEAD")?;
     let protected = protected_paths(&lines, &changed);
     assert!(protected.len() <= changed.len(), "the protected paths are some of the changed ones");
     Ok(protected)
 }
 
-/// The paths that differ between the merge base with the base ref and `HEAD` in the checkout
-/// at `root`, in git's order, which is sorted. A file moved counts at its old and its new path.
+/// The paths that `head` changed since its merge base with `base`, in git's order.
 ///
-/// `options` are nothing, for `origin/main`, or `--base <ref>`.
+/// `base` and `head` are refs in the repository of the checkout at `root`. git sorts the
+/// paths. A file moved counts at its old and its new path.
 ///
 /// # Errors
 ///
-/// Returns what failed and how to fix it if the options are not understood or if git cannot
-/// compare the two commits.
-pub fn changed_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
-    let base = base_of(options)?;
-    assert!(!base.is_empty() && !base.starts_with('-'), "git must read the base as a ref");
-    let range = format!("{base}...HEAD");
+/// Returns what failed and how to fix it if git cannot compare the two commits.
+pub fn changed_paths(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    // A ref that starts with a dash would reach git as an option.
+    assert!(!base.is_empty(), "the base is a ref");
+    assert!(!base.starts_with('-'), "git must read the base as a ref, not as an option");
+    assert!(!head.is_empty(), "the head is a ref");
+    assert!(!head.starts_with('-'), "git must read the head as a ref, not as an option");
+    let range = format!("{base}...{head}");
     // Without rename detection a file moved out of a protected directory still shows its old
     // path. `-z` keeps unusual file names unquoted.
     let output = Command::new("git")

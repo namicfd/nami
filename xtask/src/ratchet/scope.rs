@@ -85,10 +85,12 @@ pub fn is_rule_path(path: &str) -> bool {
 
 /// The changed rule paths of the checkout at `root`, in git's order.
 ///
-/// They are the rule paths among the paths that differ between the merge base with the base
-/// ref and `HEAD`. `options` are nothing, for `origin/main`, or `--base <ref>`.
+/// They are the rule paths, as this build's [`RULE_PATHS`] name them, among the paths that
+/// differ between the merge base of the base and head refs and the head. `options` are
+/// `[--base <ref>] [--head <ref>]`, by default `origin/main` and `HEAD`.
 /// `cargo xtask ratchet rule-paths` prints them, so that `mutants.yml` leaves out the mutants
-/// that the ratchet tests already.
+/// that the ratchet tests already. The ratchet runs the base's xtask, so `mutants.yml` runs the
+/// base's too, with `--head` naming the pull request's commit.
 ///
 /// # Errors
 ///
@@ -97,24 +99,52 @@ pub fn is_rule_path(path: &str) -> bool {
 /// cannot print.
 pub fn changed_rule_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
     assert!(root.is_absolute(), "the checkout is named by an absolute path");
-    let changed = pr::changed_paths(root, options)?;
+    let (base, head) = refs_of(options)?;
+    let changed = pr::changed_paths(root, base, head)?;
     let rules = rule_paths_among(&changed);
-    assert!(rules.iter().all(|path| is_rule_path(path)), "only rule paths are kept");
     if let Some(broken) = rules.iter().find(|path| path.contains(['\n', '\r'])) {
         return Err(format!(
             "the rule path {broken:?} holds a line break, which one path a line cannot print; \
              rename it"
         ));
     }
+    assert!(rules.iter().all(|path| !path.contains('\n')), "one path a line");
     Ok(rules)
+}
+
+/// The base and head refs from the options of `ratchet rule-paths`:
+/// `[--base <ref>] [--head <ref>]`, by default `origin/main` and `HEAD`.
+fn refs_of<'a>(options: &[&'a str]) -> Result<(&'a str, &'a str), String> {
+    let (mut base, mut head) = (pr::BASE_DEFAULT, "HEAD");
+    let mut rest = options.iter();
+    for _ in 0..options.len() {
+        let Some(option) = rest.next() else {
+            break;
+        };
+        // A ref that starts with a dash would reach git as an option.
+        let value =
+            rest.next().copied().filter(|value| !value.is_empty() && !value.starts_with('-'));
+        match (*option, value) {
+            ("--base", Some(given)) => base = given,
+            ("--head", Some(given)) => head = given,
+            _ => {
+                return Err(format!(
+                    "cannot read the options `{}`; the options are `--base <ref>` and \
+                     `--head <ref>`",
+                    options.join(" ")
+                ));
+            }
+        }
+    }
+    assert!(!base.starts_with('-'), "the base is a ref, not an option");
+    assert!(!head.starts_with('-'), "the head is a ref, not an option");
+    Ok((base, head))
 }
 
 /// The rule paths among `changed`, relative to the root with `/` separators, in their order.
 fn rule_paths_among(changed: &[String]) -> Vec<String> {
-    let rules: Vec<String> = changed.iter().filter(|path| is_rule_path(path)).cloned().collect();
-    assert!(rules.len() <= changed.len(), "the rule paths are some of the changed paths");
-    assert!(rules.iter().all(|path| changed.contains(path)), "and only changed ones");
-    rules
+    assert!(changed.iter().all(|path| !path.starts_with('/')), "paths are relative to the root");
+    changed.iter().filter(|path| is_rule_path(path)).cloned().collect()
 }
 
 /// True if a change to `path` can change what tidy or dylint reports.

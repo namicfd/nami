@@ -15,12 +15,13 @@
 //!   [--no-mutants] [--work <dir>]                             all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
 //!
-//! cargo xtask ratchet rule-paths [--base <ref>]
+//! cargo xtask ratchet rule-paths [--base <ref>] [--head <ref>]
 //! ```
 //!
-//! `rule-paths` prints the rule paths that differ between the merge base with `<ref>`, by
-//! default `origin/main`, and `HEAD`, one a line. `mutants.yml` leaves their mutants out,
-//! because the ratchet tests them already.
+//! `rule-paths` prints the rule paths, as this build names them, that differ between the merge
+//! base of the two refs and the head ref, one a line; by default the refs are `origin/main`
+//! and `HEAD`. `mutants.yml` leaves their mutants out, because the ratchet tests them already;
+//! it runs the base's xtask, as the ratchet does, so that both agree on what a rule path is.
 //!
 //! `--base` must be the checkout whose ratchet runs, because the base's tidy judges in-process.
 //! `--pr-head` is the pull request's head commit that was judged: reviews count only on it,
@@ -53,7 +54,7 @@ const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
                      [--commit <sha>] [--carried <dir>] \
                      [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>] \
-                     | rule-paths [--base <ref>]";
+                     | rule-paths [--base <ref>] [--head <ref>]";
 
 /// True for a full commit hash.
 fn is_commit(text: &str) -> bool {
