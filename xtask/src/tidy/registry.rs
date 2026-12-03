@@ -13,7 +13,9 @@
 //!
 //! [`PLANNED`] lists the mechanisms that the documents promise and nobody has built. The style
 //! guide tags a rule `[planned:<id>]` instead of claiming a check that does not exist, and each
-//! entry has a task, so the backlog is visible and cannot be forgotten.
+//! entry has a task, so the backlog is visible and cannot be forgotten. [`BUILT`] lists the
+//! built mechanisms that are neither tidy rules nor dylint lints, tests and CI jobs, with what
+//! each sees and misses, so that a planned row that is built has a place to go.
 //!
 //! The tables are plain Rust constants, so that adding a rule needs no parser and the compiler
 //! checks the rows. `cargo xtask rules` prints the rules document from them.
@@ -625,6 +627,8 @@ const fn planned(
 
 /// Mechanisms that are promised but not built. Keep the rows sorted by id. When one is built,
 /// delete its row, retag the style guide and move its task to `docs/exec-plans/completed/`.
+///
+/// A built test or CI job also gets a row in [`BUILT`], which says what it sees and misses.
 pub const PLANNED: &[Planned] = &[
     planned(
         "alloc-after-init",
@@ -689,6 +693,80 @@ pub const PLANNED: &[Planned] = &[
     ),
 ];
 
+/// A built mechanism that is neither a tidy rule nor a dylint lint: a test or a CI job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Built {
+    /// Identifier, the same as the `PLANNED` row and the task that built it, if there were any.
+    pub id: &'static str,
+    /// The mechanism: `test` or `ci`.
+    pub mechanism: &'static str,
+    /// What the mechanism checks, and where it lives.
+    pub description: &'static str,
+    /// What the mechanism sees and what it misses: its exact reach and its known gaps.
+    pub detail: &'static str,
+    /// Where the reason is written down: an ADR, a `TIGER_STYLE.md` section or a document.
+    pub reference: &'static str,
+}
+
+/// One row of [`BUILT`], with its fields in order, so that the table reads as rows.
+const fn built(
+    id: &'static str,
+    mechanism: &'static str,
+    description: &'static str,
+    detail: &'static str,
+    reference: &'static str,
+) -> Built {
+    Built { id, mechanism, description, detail, reference }
+}
+
+/// The built tests and CI jobs, with what each sees and misses. Keep the rows sorted by id.
+/// When a planned test or CI job is built, its row moves here from [`PLANNED`].
+pub const BUILT: &[Built] = &[
+    built(
+        "clippy-fixtures",
+        "test",
+        "`xtask/tests/clippy_fixtures.rs` plants a violation in `xtask/fixtures/clippy/` for every \
+         lint that the workspace lint tables switch on and every path that `clippy.toml` bans, \
+         runs clippy on them under the root's lint tables and `clippy.toml`, and fails when one \
+         does not fire.",
+        "It sees the lints that `[workspace.lints.rust]` and `[workspace.lints.clippy]` set to \
+         `warn`, `deny` or `forbid`, each of which needs a fixture, while a fixture for any other \
+         lint fails; the `[clippy:..]` and `[rustc:..]` tags of the style guide, each of which \
+         must name such a lint; and every entry of `disallowed-macros`, `disallowed-methods` and \
+         `disallowed-types`, which must be reported by its path. The lints of ADR-0033, point 2, \
+         are also listed by name in the test, so dropping one from the lint tables fails even with \
+         its fixture deleted. It misses: a group, \
+         such as `pedantic`, is proven by one planted member, not lint by lint; each lint is \
+         proven on one planted form, not on every form it should catch; the level is not \
+         checked, since clippy runs with `--cap-lints=warn` and `-D warnings` in `just` and CI is \
+         what makes a `warn` gate; a lint left at its default level, or set in a crate's own \
+         source, such as `#![warn(..)]` in `lints/src/lib.rs`, is not planted.",
+        "ADR-0018",
+    ),
+    built(
+        "doc-example-sync",
+        "test",
+        "`xtask/tests/style_guide_examples.rs` holds every code block of `docs/TIGER_STYLE.md` to \
+         the gate of a nami source file: a `rust` block must be formatted, compile with no clippy \
+         diagnostic under the workspace lint tables, pass tidy's source rules and average two \
+         assertions per non-trivial function; a `rust excerpt=<path>` block must equal \
+         consecutive lines of a compiled source file under `crates/`.",
+        "It rejects any other info string, another language among them, and any Markdown outside \
+         the subset on which it and `CommonMark` agree, so that no code hides from it. It rejects \
+         the attributes `expect`, `cfg` other than a whole `cfg(test)`, `rustfmt`, `rustfmt_skip` \
+         and `path`, the macros `macro_rules!`, `include!`, `include_str!` and `include_bytes!`, \
+         and code blocks in doc comments. Planted canaries prove that the output of clippy and \
+         rustfmt is read. It misses: test functions are not counted for the assertion density; \
+         no example is run, so its tests and runtime assertions are compiled and linted, never \
+         executed; an excerpt is not compiled on its own, only its file is, and an excerpt of an \
+         item under a `cfg` is not compiled when its file is; a copy of real code that is not \
+         marked as an excerpt is checked as an example, not against its source; the rules for \
+         `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints \
+         do not run on the scratch crate.",
+        "ADR-0013",
+    ),
+];
+
 /// The tidy rules that compare the tree's documents with this binary's own registry.
 ///
 /// A tree from another revision, whose registry differs, fails them by construction, so they
@@ -734,7 +812,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind,
+        BUILT, BanScope, MACRO_BANS, PATH_BANS, PLANNED, REGISTRY_BOUND_RULES, RULES, RuleKind,
         is_allowed, is_planned, is_registered, rule_ids, rule_ids_of,
     };
     use crate::tidy::Scope;
@@ -820,6 +898,28 @@ mod tests {
         }
         assert!(!is_planned("line-length"), "a built rule is not planned");
         assert!(!is_planned(""), "the empty id is not planned");
+    }
+
+    // Goal: built tests and CI jobs are sorted and complete, with what each sees and misses, and
+    // each is neither planned nor a tidy rule: a planned row that is built moves here.
+    #[test]
+    fn built_rows_are_complete() {
+        let ids: Vec<&str> = BUILT.iter().map(|built| built.id).collect();
+        assert!(is_sorted_and_unique(&ids), "BUILT must be sorted by id, without duplicates");
+        assert!(ids.contains(&"clippy-fixtures"), "the built clippy fixtures have a row");
+        for built in BUILT {
+            assert!(is_dashed(built.id), "id `{}` must be lowercase-dashed", built.id);
+            assert!(!is_planned(built.id), "`{}` is both planned and built", built.id);
+            assert!(!is_registered(built.id), "`{}` is a tidy rule, not a test", built.id);
+            let is_test_or_job = ["test", "ci"].contains(&built.mechanism);
+            assert!(is_test_or_job, "mechanism of `{}` must be `test` or `ci`", built.id);
+            assert!(built.description.ends_with('.'), "`{}` needs a sentence", built.id);
+            assert!(built.detail.ends_with('.'), "`{}` must say what it misses", built.id);
+            let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
+                .iter()
+                .any(|prefix| built.reference.starts_with(prefix));
+            assert!(cites, "reference of `{}` must be an ADR, a section or a document", built.id);
+        }
     }
 
     // Goal: the rules skipped by a foreign gate exist, so the list cannot go stale silently.
