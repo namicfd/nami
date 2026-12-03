@@ -11,7 +11,7 @@ use crate::board::{Board, Rect, state_name};
 /// The window's background colour.
 const BACKGROUND: u32 = 0x000D_1017;
 
-/// A card's and a heading's background colour.
+/// A card's background colour.
 const CARD: u32 = 0x001F_2430;
 
 /// The colour of a heading and a card's task ID.

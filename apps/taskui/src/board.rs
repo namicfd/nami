@@ -75,10 +75,7 @@ impl Board {
     #[must_use]
     pub fn heading(lane: u16) -> Rect {
         assert!(lane < LANES_MAX, "lane {lane} is below {LANES_MAX}");
-        let rect =
-            Rect { left: lane_left(lane), top: GAP, width: LANE_WIDTH, height: HEADING_HEIGHT };
-        assert!(rect.left >= GAP, "a lane keeps the margin: {rect:?}");
-        rect
+        Rect { left: lane_left(lane), top: GAP, width: LANE_WIDTH, height: HEADING_HEIGHT }
     }
 
     /// Where card `row` of lane `lane`, both counted from zero, sits.

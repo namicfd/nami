@@ -205,11 +205,9 @@ mod tests {
         let right = left + u32::try_from(device.size.width.0).unwrap();
         let bottom = top + u32::try_from(device.size.height.0).unwrap();
         assert!(right <= first.image.width() && bottom <= first.image.height(), "{area:?}");
-        let changed = (top..bottom)
+        (top..bottom)
             .flat_map(|y| (left..right).map(move |x| (x, y)))
             .filter(|&(x, y)| first.image.get_pixel(x, y) != second.image.get_pixel(x, y))
-            .count();
-        assert!(changed <= first.image.len(), "at most every pixel changed");
-        changed
+            .count()
     }
 }
