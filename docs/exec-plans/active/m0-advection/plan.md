@@ -261,8 +261,12 @@ line, so `m0-scaffold` waited for it through `naming-rules`. The scaffold stalle
 #288 (2026-12-02) that the tracking-view plan's `lints-nightly-port` and then `taskui-scaffold`
 go into strict-rust's line right after `lints-signatures-division`, accepting that M0 slips by
 these two tasks, with the same fallback. The port stalled on 2026-12-02 (#309), and by that
-fallback both left the line again: M0 waits for nothing of the tracking-view plan and no longer
-slips by them, as both plans record.
+fallback both left the line again. The maintainer then decided on #309 (2026-12-03) that the
+lints stay on their nightly and `just dylint` skips `apps/` (the scaffold skips its one app,
+`taskui`, by name, under a policy ADR), so the scaffold goes back into
+strict-rust's line after `lints-signatures-division` without the port: `m0-scaffold` waits for it
+through `naming-rules`, and M0 slips by that one task. The port stays out of the line, and M0
+does not wait for it, as both plans record.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
 also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
