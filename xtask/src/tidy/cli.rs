@@ -38,7 +38,8 @@ pub const EXIT_VIOLATIONS: u8 = 2;
 /// Checks one file, named by an absolute path, with every tidy rule that needs only that file.
 ///
 /// The rules are those of the nami checkout around the file. This is the check the post-edit
-/// hook runs in another worktree, so that the worktree's own rules apply.
+/// hook runs in another worktree, so that the worktree's own rules apply. A file that plain
+/// `cargo xtask tidy` does not read, such as one below `xtask/fixtures/`, breaks no rule.
 pub fn tidy_file(argument: &str) -> ExitCode {
     let file = Path::new(argument);
     if !file.is_absolute() {
@@ -50,8 +51,10 @@ pub fn tidy_file(argument: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let relative = file.strip_prefix(&root).expect("the checkout is found above the file");
-    let result =
-        fs::read_to_string(file).and_then(|text| super::check_single_file(&root, relative, &text));
+    let is_checked = hook::is_checked_after_edit(&root, relative);
+    let result = fs::read_to_string(file).and_then(|text| {
+        if is_checked { super::check_single_file(&root, relative, &text) } else { Ok(Vec::new()) }
+    });
     match result {
         Ok(violations) if violations.is_empty() => ExitCode::SUCCESS,
         Ok(violations) => {
@@ -128,7 +131,9 @@ mod tests {
     }
 
     // Goal: `tidy --file` passes a clean file, exits `EXIT_VIOLATIONS` only for a file that
-    // breaks a rule, and 1 for anything it cannot check, so that the hook can tell them apart.
+    // breaks a rule, and 1 for anything it cannot check, so that the hook can tell them apart. A
+    // file that the walk of `cargo xtask tidy` skips breaks no rule, unless its path climbs out
+    // of the skipped directory with `..` (ADR-20261203-2203).
     #[test]
     fn tidy_file_tells_violations_from_failures() {
         use super::{EXIT_VIOLATIONS, tidy_file};
@@ -137,10 +142,17 @@ mod tests {
         scratch.write("xtask/README", "tooling\n");
         scratch.write("notes.md", "notes\n");
         scratch.write("a.snap.new", "draft\n");
+        scratch.write("xtask/fixtures/a.snap.new", "draft\n");
         let file = |name: &str| scratch.root().join(name).display().to_string();
         assert!(is(tidy_file(&file("notes.md")), ExitCode::SUCCESS), "a clean file");
         let violations = ExitCode::from(EXIT_VIOLATIONS);
         assert!(is(tidy_file(&file("a.snap.new")), violations), "a file that breaks a rule");
+        let skipped = tidy_file(&file("xtask/fixtures/a.snap.new"));
+        assert!(is(skipped, ExitCode::SUCCESS), "the same file where tidy does not read it");
+        let climbing = tidy_file(&file("xtask/fixtures/../../a.snap.new"));
+        assert!(is(climbing, violations), "the first file, named through the skipped directory");
+        let missing = tidy_file(&file("xtask/fixtures/missing.md"));
+        assert!(is(missing, ExitCode::FAILURE), "a missing file there still fails");
         assert!(is(tidy_file("notes.md"), ExitCode::FAILURE), "a relative path");
         assert!(is(tidy_file(&file("missing.md")), ExitCode::FAILURE), "a file that is missing");
         assert!(is(tidy_file("/notes.md"), ExitCode::FAILURE), "a file outside a checkout");

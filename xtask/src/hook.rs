@@ -6,7 +6,8 @@
 //!
 //! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just fmt`
 //!   does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that file:
-//!   Rust sources, manifests, ADRs and the style guide.
+//!   Rust sources, manifests, ADRs and the style guide. A file that `cargo xtask tidy` does not
+//!   read, such as a fixture, is only formatted.
 //! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
 //!   state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
@@ -492,7 +493,9 @@ struct WorktreeWork<'a> {
 }
 
 /// Formats and checks the file that a `PostToolUse` payload names, in the checkout at `root`:
-/// with `work`, by that worktree's own rustfmt and rules first, else by this process.
+/// with `work`, by that worktree's own rustfmt and rules first, else by this process. A file
+/// that `cargo xtask tidy` does not read is only formatted, so the hook reports nothing that the
+/// gate would pass.
 fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) -> ExitCode {
     let Some(named) = json_string_field(payload, "file_path").map(PathBuf::from) else {
         return ExitCode::SUCCESS;
@@ -526,6 +529,11 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
                 root.display()
             ),
         }
+    }
+    // A file that `cargo xtask tidy` does not read, such as a fixture that breaks a rule on
+    // purpose, has no violations to report: the gate would pass it.
+    if !is_checked_after_edit(root, relative) {
+        return ExitCode::SUCCESS;
     }
     let violations = match tidy::check_single_file(root, relative, &text) {
         Ok(violations) => violations,
@@ -1072,6 +1080,18 @@ pub fn gate_state(root: &Path) -> PathBuf {
     root.join(GATE_STATE_DIRECTORY)
 }
 
+/// True if the single-file tidy rules apply to an edited file at `relative` below `root`.
+///
+/// They apply if `cargo xtask tidy` reads it (ADR-20261203-2203). A path that climbs with `..`
+/// always counts as read, because the walk is decided on the path as written, and climbing out of a
+/// skipped directory must not skip a file that tidy reads.
+#[must_use]
+pub fn is_checked_after_edit(root: &Path, relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the edited file's path is relative to the checkout");
+    let climbs = relative.components().any(|component| component == path::Component::ParentDir);
+    climbs || tidy::is_walked(root, relative)
+}
+
 /// The nami checkout or worktree that holds `start`.
 ///
 /// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
@@ -1180,6 +1200,46 @@ mod tests {
         super::WorktreeWork { budget, rustfmt: "rustfmt", cargo: "cargo" }
     }
 
+    /// A scratch checkout of its own for one test, with this workspace's toolchains and
+    /// formatting. A test that runs the hook with the workspace as its root would share the
+    /// workspace's log files, named for the process, with every other test thread.
+    fn checkout_scratch(name: &str) -> Scratch {
+        let workspace = crate::workspace_root();
+        let scratch = Scratch::new(name);
+        for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
+            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
+        }
+        scratch.write("xtask/README", "tooling\n");
+        let found = super::checkout_around(scratch.root());
+        assert_eq!(found.as_deref(), Some(scratch.root()), "the scratch tree is a checkout");
+        scratch
+    }
+
+    // Goal: an edited Rust file that `cargo xtask tidy` does not read, such as a fixture below
+    // `xtask/fixtures/` that breaks a rule on purpose, is formatted and draws no report.
+    // Method: the same text at a path that tidy reads is reported, so the test tells them apart,
+    // and so is a path that climbs out of the skipped directory with `..`.
+    #[test]
+    fn edit_hook_only_formats_a_file_that_tidy_skips() {
+        let scratch = checkout_scratch("hook-skipped-fixture");
+        let root = scratch.root();
+        let text = "fn a( )->u32{ unsafe { 1 } }\n";
+        let formatted = "fn a() -> u32 {\n    unsafe { 1 }\n}\n";
+        let feedback = ExitCode::from(EXIT_FEEDBACK);
+        for (name, expected) in [
+            ("xtask/fixtures/clippy/a.rs", ExitCode::SUCCESS),
+            ("src/a.rs", feedback),
+            ("xtask/fixtures/../../src/b.rs", feedback),
+        ] {
+            scratch.write(name, text);
+            let file = root.join(name);
+            let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
+            let exit = super::check_edit(root, &payload, None);
+            assert!(is(exit, expected), "{name}: expected {expected:?}, got {exit:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), formatted, "{name}: formatted");
+        }
+    }
+
     // Goal: an unformatted Rust file is rewritten in its formatted form, and the formatted text
     // is what the tidy rules then see.
     #[test]
@@ -1197,14 +1257,9 @@ mod tests {
     // file it has no reason to change. A path that cannot be written proves it: a write fails.
     #[test]
     fn format_in_place_leaves_a_formatted_file_alone() {
-        let scratch = Scratch::new("hook-format-alone");
+        let scratch = checkout_scratch("hook-format-alone");
         let unwritable = scratch.root();
-        let text = format_in_place(
-            &crate::workspace_root(),
-            unwritable,
-            FORMATTED,
-            Some(&mut edit_work()),
-        );
+        let text = format_in_place(scratch.root(), unwritable, FORMATTED, Some(&mut edit_work()));
         assert_eq!(text.ok().as_deref(), Some(FORMATTED), "nothing to write, nothing fails");
     }
 
@@ -1212,18 +1267,14 @@ mod tests {
     // is a failure of the hook itself (exit 1). Neither is silently passed.
     #[test]
     fn format_in_place_reports_syntax_errors_and_write_failures() {
-        let scratch = Scratch::new("hook-format-errors");
-        let root = crate::workspace_root();
+        let scratch = checkout_scratch("hook-format-errors");
+        let root = scratch.root();
         scratch.write("broken.rs", "fn a( {\n");
-        let broken = format_in_place(
-            &root,
-            &scratch.root().join("broken.rs"),
-            "fn a( {\n",
-            Some(&mut edit_work()),
-        )
-        .expect_err("a syntax error cannot be formatted");
+        let broken =
+            format_in_place(root, &root.join("broken.rs"), "fn a( {\n", Some(&mut edit_work()))
+                .expect_err("a syntax error cannot be formatted");
         assert!(is(broken, ExitCode::from(EXIT_FEEDBACK)), "feedback, got {broken:?}");
-        let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None)
+        let unwritable = format_in_place(root, root, UNFORMATTED, None)
             .expect_err("a directory cannot be written as a file");
         assert!(is(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
     }
@@ -1235,12 +1286,7 @@ mod tests {
     // `rust-toolchain.toml` pins passes them as they are, so the test tells the two apart.
     #[test]
     fn edit_hook_formats_with_the_pinned_nightly() {
-        let workspace = crate::workspace_root();
-        let scratch = Scratch::new("hook-pinned-nightly");
-        for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
-            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
-        }
-        scratch.write("xtask/README", "tooling\n");
+        let scratch = checkout_scratch("hook-pinned-nightly");
         let root = scratch.root();
         let apart = "//! A file.\n\nuse std::fs::read;\nuse std::fs::write;\n";
         let merged = "//! A file.\n\nuse std::fs::{read, write};\n";
