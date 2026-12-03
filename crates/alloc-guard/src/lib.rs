@@ -35,7 +35,7 @@ pub struct CountingAllocator;
 /// destructor. The `else` is defensive, for a target where the key lives in OS storage: there
 /// it fails only while the thread shuts down, after its last `assert_no_allocations` call has
 /// returned, and the allocation goes uncounted, because an allocator must not panic.
-fn count_allocation() {
+fn record_allocation() {
     let Ok(()) = ALLOCATIONS.try_with(|count| count.set(count.get() + 1)) else {
         return;
     };
@@ -47,19 +47,19 @@ fn count_allocation() {
 // thread-local `Cell` and never allocates.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc`'s contract.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        count_allocation();
+        record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::alloc_zeroed`'s contract.
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        count_allocation();
+        record_allocation();
         // SAFETY: forwarded unchanged; the caller upholds `GlobalAlloc::realloc`'s contract.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
