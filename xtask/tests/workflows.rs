@@ -202,7 +202,9 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
         return Err(format!("job `{key}` installs Mesa's driver when it is missing"));
     }
     let found = (
-        line_of("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
+        line_of(
+            "/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)",
+        ),
         line_of(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
