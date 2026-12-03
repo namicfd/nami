@@ -108,7 +108,7 @@ pub fn parse_codeowners(text: &str) -> Result<Vec<Line>, String> {
         let Some(parsed) = parse_pattern(pattern) else {
             return Err(format!(
                 "{CODEOWNERS_FILE}:{line_number}: unsupported pattern `{pattern}`; use \
-                 `/path/file`, `/dir/` or `**/name`, or teach xtask/src/pr.rs the new form"
+                 `/path/file`, `/dir/` or `**/name`, or teach xtask/src/pull_request.rs the new form"
             ));
         };
         let is_owned = words.next().is_some();

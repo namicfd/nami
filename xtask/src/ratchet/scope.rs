@@ -7,7 +7,7 @@
 //! is the code of the workspace rules, which the corpus does not cover.
 //!
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
-//! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+//! `pull_request.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
 
 use crate::pull_request;
 use crate::pull_request::Pattern;

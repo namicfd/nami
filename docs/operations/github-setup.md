@@ -348,7 +348,7 @@ The list must contain `gate`, `lints (UI tests)` and `ratchet`.
 
 **A deliberate loosening.** The ratchet cannot pass a PR that loosens a rule on purpose, approved through an ADR. Merge such a PR with the admin bypass (step 3, Bypass), as for reopening a task (ADR-20261129-1827).
 
-**Turning it off.** Remove the owner-less lines from `.github/CODEOWNERS` first, in a PR of its own, and only then the required check. That PR must change the two tests of `xtask/src/pr.rs` that hold the file to the flip, `real_codeowners_unowns_exactly_the_rule_paths` and `the_real_codeowners_is_the_ratchets_flip`, in the same PR.
+**Turning it off.** Remove the owner-less lines from `.github/CODEOWNERS` first, in a PR of its own, and only then the required check. That PR must change the two tests of `xtask/src/pull_request.rs` that hold the file to the flip, `real_codeowners_unowns_exactly_the_rule_paths` and `the_real_codeowners_is_the_ratchets_flip`, in the same PR.
 
 ## 11. The reviewer app, `nami-reviewer`
 
