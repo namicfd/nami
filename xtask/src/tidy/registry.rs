@@ -723,15 +723,20 @@ pub const BUILT: &[Built] = &[
                  for any other lint fails; the `[clippy:..]` and `[rustc:..]` tags of the style \
                  guide, each of which must name such a lint; and every entry of \
                  `disallowed-macros`, `disallowed-methods` and `disallowed-types`, which must be \
-                 reported by its path. The lints of ADR-0033, point 2, are also listed by name in \
-                 the test, so dropping one from the lint tables fails even with its fixture \
-                 deleted. It misses: a group, such as `pedantic`, is proven by one planted member, \
-                 not lint by lint; each lint is proven on one planted form, not on every form it \
+                 reported by its path. The lints of ADR-0033, point 2, that the lint tables switch \
+                 on so far are also listed by name in the test, so dropping one of them fails \
+                 even with its fixture deleted; the ones still to be switched on are not listed. \
+                 It misses: a group, such as `pedantic`, is proven by one planted member, not \
+                 lint by lint; each lint is proven on one planted form, not on every form it \
                  should catch; the level is not checked, since clippy runs with \
                  `--cap-lints=warn` and `-D warnings` in `just` and CI is what makes a `warn` \
                  gate; a lint left at its default level, or set in a crate's own source, such as \
-                 `#![warn(..)]` in `lints/src/lib.rs`, is not planted.",
-        reference: "ADR-0018",
+                 `#![warn(..)]` in `lints/src/lib.rs`, is not planted; the settings of \
+                 `clippy.toml` other than the ban lists, such as the thresholds, the \
+                 `allow-*-in-tests` switches and `doc-valid-idents`, are not read: a threshold is \
+                 held only as far as its fixture lies past it, and a loosened switch or list goes \
+                 unseen.",
+        reference: "ADR-0006",
     },
     Built {
         id: "doc-example-sync",
@@ -745,12 +750,12 @@ pub const BUILT: &[Built] = &[
         detail: "It rejects any other info string, another language among them, and any Markdown \
                  outside the subset on which it and `CommonMark` agree, so that no code hides \
                  from it. It rejects the attributes `expect`, `cfg` other than a whole \
-                 `cfg(test)`, `rustfmt`, `rustfmt_skip` and `path`, the macros `macro_rules!`, \
-                 `include!`, `include_str!` and `include_bytes!`, and code blocks in doc \
-                 comments. Planted canaries prove that the output of clippy and rustfmt is read. \
-                 It misses: test functions are not counted for the assertion density; no example \
-                 is run, so its tests and runtime assertions are compiled and linted, never \
-                 executed; an excerpt is not compiled on its own, only its file is, and an \
+                 `cfg(test)`, `rustfmt`, `rustfmt_skip`, `path` and `concat`, the macros \
+                 `macro_rules!`, `include!`, `include_str!` and `include_bytes!`, and code blocks \
+                 in doc comments. Planted canaries prove that the output of clippy and rustfmt \
+                 is read. It misses: test functions are not counted for the assertion density; \
+                 no example is run, so its tests and runtime assertions are compiled and linted, \
+                 never executed; an excerpt is not compiled on its own, only its file is, and an \
                  excerpt of an item under a `cfg` is not compiled when its file is; a copy of \
                  real code that is not marked as an excerpt is checked as an example, not against \
                  its source; the rules for `crates/kernels` alone do not apply, and the scratch \
@@ -892,7 +897,7 @@ mod tests {
         assert!(!is_planned(""), "the empty id is not planned");
     }
 
-    // Goal: built tests and CI jobs are sorted and complete, with what each sees and misses, and
+    // Goal: built tests and CI jobs are sorted and complete, each detail with an `It misses:`, and
     // each is neither planned nor a tidy rule: a planned row that is built moves here.
     #[test]
     fn built_rows_are_complete() {
@@ -906,7 +911,8 @@ mod tests {
             let is_test_or_job = ["test", "ci"].contains(&built.mechanism);
             assert!(is_test_or_job, "mechanism of `{}` must be `test` or `ci`", built.id);
             assert!(built.description.ends_with('.'), "`{}` needs a sentence", built.id);
-            assert!(built.detail.ends_with('.'), "`{}` must say what it misses", built.id);
+            let says_misses = built.detail.contains("It misses: ") && built.detail.ends_with('.');
+            assert!(says_misses, "detail of `{}` must say `It misses: ...`", built.id);
             let cites = ["ADR-", "TIGER_STYLE.md, ", "docs/"]
                 .iter()
                 .any(|prefix| built.reference.starts_with(prefix));
