@@ -51,9 +51,9 @@ pub fn tidy_file(argument: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let relative = file.strip_prefix(&root).expect("the checkout is found above the file");
-    let is_walked = super::is_walked(&root, relative);
+    let is_checked = hook::is_checked_after_edit(&root, relative);
     let result = fs::read_to_string(file).and_then(|text| {
-        if is_walked { super::check_single_file(&root, relative, &text) } else { Ok(Vec::new()) }
+        if is_checked { super::check_single_file(&root, relative, &text) } else { Ok(Vec::new()) }
     });
     match result {
         Ok(violations) if violations.is_empty() => ExitCode::SUCCESS,
@@ -131,7 +131,9 @@ mod tests {
     }
 
     // Goal: `tidy --file` passes a clean file, exits `EXIT_VIOLATIONS` only for a file that
-    // breaks a rule, and 1 for anything it cannot check, so that the hook can tell them apart.
+    // breaks a rule, and 1 for anything it cannot check, so that the hook can tell them apart. A
+    // file that the walk of `cargo xtask tidy` skips breaks no rule, unless its path climbs out
+    // of the skipped directory with `..` (ADR-20261203-2203).
     #[test]
     fn tidy_file_tells_violations_from_failures() {
         use super::{EXIT_VIOLATIONS, tidy_file};
@@ -147,6 +149,8 @@ mod tests {
         assert!(is(tidy_file(&file("a.snap.new")), violations), "a file that breaks a rule");
         let skipped = tidy_file(&file("xtask/fixtures/a.snap.new"));
         assert!(is(skipped, ExitCode::SUCCESS), "the same file where tidy does not read it");
+        let climbing = tidy_file(&file("xtask/fixtures/../../a.snap.new"));
+        assert!(is(climbing, violations), "the first file, named through the skipped directory");
         let missing = tidy_file(&file("xtask/fixtures/missing.md"));
         assert!(is(missing, ExitCode::FAILURE), "a missing file there still fails");
         assert!(is(tidy_file("notes.md"), ExitCode::FAILURE), "a relative path");

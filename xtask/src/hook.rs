@@ -532,7 +532,7 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
     }
     // A file that `cargo xtask tidy` does not read, such as a fixture that breaks a rule on
     // purpose, has no violations to report: the gate would pass it.
-    if !tidy::is_walked(root, relative) {
+    if !is_checked_after_edit(root, relative) {
         return ExitCode::SUCCESS;
     }
     let violations = match tidy::check_single_file(root, relative, &text) {
@@ -1080,6 +1080,18 @@ pub fn gate_state(root: &Path) -> PathBuf {
     root.join(GATE_STATE_DIRECTORY)
 }
 
+/// True if the single-file tidy rules apply to an edited file at `relative` below `root`.
+///
+/// They apply if `cargo xtask tidy` reads it (ADR-20261203-2203). A path that climbs with `..`
+/// always counts as read, because the walk is decided on the path as written, and climbing out of a
+/// skipped directory must not skip a file that tidy reads.
+#[must_use]
+pub fn is_checked_after_edit(root: &Path, relative: &Path) -> bool {
+    assert!(relative.is_relative(), "the edited file's path is relative to the checkout");
+    let climbs = relative.components().any(|component| component == path::Component::ParentDir);
+    climbs || tidy::is_walked(root, relative)
+}
+
 /// The nami checkout or worktree that holds `start`.
 ///
 /// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
@@ -1205,7 +1217,8 @@ mod tests {
 
     // Goal: an edited Rust file that `cargo xtask tidy` does not read, such as a fixture below
     // `xtask/fixtures/` that breaks a rule on purpose, is formatted and draws no report.
-    // Method: the same text at a path that tidy reads is reported, so the test tells them apart.
+    // Method: the same text at a path that tidy reads is reported, so the test tells them apart,
+    // and so is a path that climbs out of the skipped directory with `..`.
     #[test]
     fn edit_hook_only_formats_a_file_that_tidy_skips() {
         let scratch = checkout_scratch("hook-skipped-fixture");
@@ -1213,9 +1226,11 @@ mod tests {
         let text = "fn a( )->u32{ unsafe { 1 } }\n";
         let formatted = "fn a() -> u32 {\n    unsafe { 1 }\n}\n";
         let feedback = ExitCode::from(EXIT_FEEDBACK);
-        for (name, expected) in
-            [("xtask/fixtures/clippy/a.rs", ExitCode::SUCCESS), ("src/a.rs", feedback)]
-        {
+        for (name, expected) in [
+            ("xtask/fixtures/clippy/a.rs", ExitCode::SUCCESS),
+            ("src/a.rs", feedback),
+            ("xtask/fixtures/../../src/b.rs", feedback),
+        ] {
             scratch.write(name, text);
             let file = root.join(name);
             let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
