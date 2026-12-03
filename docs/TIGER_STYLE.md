@@ -18,7 +18,8 @@ is behind the tags.
 
 A rule here states the rule, its reason and its tags, with an example where one helps. What a
 mechanism sees and misses, its exemptions and its known gaps, is in what `cargo xtask rules`
-prints, generated from each rule's registry row and each lint's doc comment. Tightening a check
+prints, generated from each rule's registry row, each built test's or CI job's row and each
+lint's doc comment. Tightening a check
 then leaves this file alone. Tidy rejects rule prose that names a checking tool (rule
 `doc-tool-name`).
 
