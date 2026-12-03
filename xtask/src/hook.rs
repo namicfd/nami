@@ -14,7 +14,9 @@
 //!   one.
 //! - `pre-bash`: refuses a Bash command that holds a heredoc ([`heredoc`]) and tells the agent to
 //!   write the text with the Write tool and pass the file. It needs no checkout. A payload it
-//!   cannot read lets the command run, so that a broken payload never blocks every command.
+//!   cannot read is refused only if it holds `<<`, so that a broken payload never blocks every
+//!   command. Like the other hooks, it lets the command run when xtask cannot build or the hook
+//!   times out: failing closed would also block the commands that repair xtask.
 //!   `.claude/settings.json` builds it in its own target directory, `target/pre-bash-hook`: in the
 //!   shared one, every Bash command would wait for cargo's build lock while a build runs in the
 //!   project checkout.
@@ -733,31 +735,50 @@ fn pre_bash(payload: &str) -> ExitCode {
 /// Characters of the command, from its heredoc operator on, that a refusal quotes.
 const QUOTED_CHARACTERS_MAX: usize = 40;
 
+/// What every refusal tells the agent to do instead.
+const WRITE_INSTEAD: &str = "A heredoc that ends early makes bash run the rest of its text as \
+     commands (AGENTS.md, Workflow). Write the text to a file with the Write tool, then pass the \
+     file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh api -F \
+     body=@<file>`, `cmd < <file>`. Here-strings (`<<<`) and a `<<` inside quotes or `$((..))` \
+     are allowed; if this `<<` is not a heredoc, quote it.";
+
 /// Checks the Bash command in a `PreToolUse` `payload` for a heredoc ([`heredoc::operator`]).
 ///
-/// A payload that is not JSON or holds no command passes: the hook fails open, so that it can
-/// never block every command.
+/// A command nested too deep to check is refused too. A payload that is not JSON or holds no
+/// command is refused only if its raw text holds `<<` (JSON leaves `<` unescaped), and passes
+/// otherwise, so that a payload the hook cannot read never blocks every command.
 ///
 /// # Errors
 ///
-/// Returns the message for the agent when the command holds a heredoc.
+/// Returns the message for the agent when the command is refused.
 pub fn bash_refusal(payload: &str) -> Result<(), String> {
-    let Ok(event) = json::parse(payload) else { return Ok(()) };
-    let input = event.get("tool_input").and_then(|input| input.get("command"));
-    let Some(command) = input.and_then(json::Value::as_str) else { return Ok(()) };
-    let Some(offset) = heredoc::operator(command) else { return Ok(()) };
-    let operator = command.get(offset..).expect("the operator starts at a character boundary");
-    let line = operator.lines().next().unwrap_or_default();
-    let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
-    assert!(quoted.starts_with("<<"), "the quote starts at the operator: {quoted:?}");
-    Err(format!(
-        "hook pre-bash: this command holds a heredoc (`{quoted}`), so it was not run. A heredoc \
-         that ends early makes bash run the rest of its text as commands (AGENTS.md, Workflow). \
-         Write the text to a file with the Write tool, then pass the file: `git commit -F \
-         <file>`, `gh pr create --body-file <file>`, `gh api -F body=@<file>`, `cmd < <file>`. \
-         Here-strings (`<<<`) and a `<<` inside quotes or `$((..))` are allowed; if this `<<` \
-         is not a heredoc, quote it."
-    ))
+    let event = json::parse(payload).ok();
+    let input = event.as_ref().and_then(|parsed| parsed.get("tool_input")?.get("command"));
+    let Some(command) = input.and_then(json::Value::as_str) else {
+        if payload.contains("<<") {
+            return Err(format!(
+                "hook pre-bash: the hook cannot read the command in its payload, which holds \
+                 `<<`, so it was not run. {WRITE_INSTEAD}"
+            ));
+        }
+        return Ok(());
+    };
+    let what = match heredoc::operator(command) {
+        None => return Ok(()),
+        Some(heredoc::Finding::Heredoc(offset)) => {
+            let operator = command.get(offset..).expect("the operator is at a character boundary");
+            let line = operator.lines().next().unwrap_or_default();
+            let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
+            assert!(quoted.starts_with("<<"), "the quote starts at the operator: {quoted:?}");
+            format!("holds a heredoc (`{quoted}`)")
+        }
+        Some(heredoc::Finding::TooDeep(_)) => format!(
+            "nests quotes, substitutions or arithmetic more than {} levels deep, too deep to \
+             check for a heredoc",
+            heredoc::DEPTH_MAX
+        ),
+    };
+    Err(format!("hook pre-bash: this command {what}, so it was not run. {WRITE_INSTEAD}"))
 }
 
 /// Handles `SessionStart`: exports the session ID and cargo's bin directory, then runs the doctor.

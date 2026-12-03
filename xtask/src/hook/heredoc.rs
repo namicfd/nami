@@ -1,8 +1,9 @@
 //! Finds a heredoc operator in a shell command, for the `pre-bash` hook.
 //!
 //! A heredoc that ends early makes bash run the rest of its text as commands, so agents write
-//! text to a file with the Write tool and pass the file instead (AGENTS.md, Workflow). The hook
-//! refuses a command in which [`operator`] finds a heredoc.
+//! text to a file with the Write tool and pass the file instead (AGENTS.md, Workflow; ADR-0032).
+//! The hook refuses a command in which [`operator`] finds a heredoc, or nesting too deep to
+//! follow.
 //!
 //! The scan is a conservative tokenizer, not a shell parser. A heredoc operator is `<<`, an
 //! optional `-`, optional blanks, then the start of a word, which may be quoted (`<<EOF`,
@@ -13,14 +14,18 @@
 //! - a here-string, `<<<`;
 //! - text in single quotes, `$'..'` or double quotes, such as a `--jq` filter;
 //! - `$((..))` and `((..))` arithmetic, such as `$((1 << 3))`;
-//! - a comment, from a `#` that starts a word to the end of its line;
+//! - a comment, from a `#` that starts a word to the end of its line (a `#` after an escaped blank,
+//!   as in `a\ #b`, is inside its word);
 //! - a backslash-escaped `<`.
+//!
+//! Nesting deeper than [`DEPTH_MAX`] is refused too, since the scan cannot tell what it holds.
 //!
 //! Known limits, which are notes rather than gaps (a false refusal costs one retry, and the
 //! hook stops honest mistakes, not a command built to dodge it):
 //!
-//! - A command run by another interpreter from a quoted string, as in `bash -c '..'` or `eval
-//!   "$text"`, is not looked into, nor is a script file.
+//! - A command run by another interpreter from a quoted string, as in `bash -c '..'`, `sh -c ".."`,
+//!   `ssh host '..'` or `eval "$text"`, is not looked into, nor is a script file that the agent
+//!   writes with the Write tool and then runs.
 //! - `case` patterns end in `)`, which closes a `$(` early. Unquoted, the scan reads on in shell
 //!   words and still finds a later heredoc; inside double quotes, as in `"$(case $y in a) ..;;
 //!   esac; cat <<EOF ..)"`, it reads on as quoted text and misses it.
@@ -28,10 +33,18 @@
 //!   as in `${x//<<EOF/}`, is refused.
 //! - `$((` and `((` always open arithmetic, even where bash would read a subshell in a subshell, as
 //!   in `((cd a; cat <<EOF) )`.
-//! - Nesting deeper than [`DEPTH_MAX`] ends the scan with no finding, so the hook fails open.
 
 /// Deepest nesting of substitutions, quotes and arithmetic that the scan follows.
-const DEPTH_MAX: usize = 64;
+pub const DEPTH_MAX: usize = 64;
+
+/// What the scan found that makes the hook refuse a command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Finding {
+    /// A heredoc operator, at this byte offset of the command.
+    Heredoc(usize),
+    /// Nesting deeper than [`DEPTH_MAX`], opened at this byte offset.
+    TooDeep(usize),
+}
 
 /// The bytes that end a shell word outside quotes, besides blanks and newlines.
 const METACHARACTERS: &[u8] = b";&|()<>";
@@ -51,11 +64,12 @@ enum Context {
     Arithmetic(u32),
 }
 
-/// The byte offset in `command` of its first heredoc operator, as the module doc defines it, or
-/// `None` if there is none.
+/// The first heredoc operator in `command`, as the module doc defines it, or the first nesting
+/// too deep to follow, whichever comes first; `None` if there is neither.
 #[must_use]
-pub fn operator(command: &str) -> Option<usize> {
-    let mut scan = Scan { bytes: command.as_bytes(), position: 0, stack: vec![Context::Words] };
+pub fn operator(command: &str) -> Option<Finding> {
+    let mut scan =
+        Scan { bytes: command.as_bytes(), position: 0, stack: vec![Context::Words], escaped: 0 };
     // Every step moves past at least one byte, so the scan ends within this bound.
     for _ in 0..=command.len() {
         let before = scan.position;
@@ -73,9 +87,12 @@ pub fn operator(command: &str) -> Option<usize> {
             Step::Heredoc => {
                 let rest = command.get(before..).unwrap_or_default();
                 assert!(rest.starts_with("<<"), "a heredoc starts with `<<`: {rest:?}");
-                return Some(before);
+                return Some(Finding::Heredoc(before));
             }
-            Step::TooDeep => return None,
+            Step::TooDeep => {
+                assert_eq!(scan.stack.len(), DEPTH_MAX, "the scan stopped at the limit");
+                return Some(Finding::TooDeep(before));
+            }
         }
     }
     unreachable!("the scan of {} bytes took more steps than bytes", command.len())
@@ -88,7 +105,7 @@ enum Step {
     Next,
     /// A heredoc operator starts at the current position.
     Heredoc,
-    /// The nesting went past [`DEPTH_MAX`]; stop with no finding.
+    /// The nesting went past [`DEPTH_MAX`] at the current position.
     TooDeep,
 }
 
@@ -101,6 +118,8 @@ struct Scan<'a> {
     position: usize,
     /// The open constructs, outermost first; the first is always [`Context::Words`].
     stack: Vec<Context>,
+    /// The offset just past the last byte that a backslash escaped, or 0.
+    escaped: usize,
 }
 
 impl Scan<'_> {
@@ -159,7 +178,7 @@ impl Scan<'_> {
         assert!(matches!(context, Context::Words | Context::Backquoted), "{context:?} is words");
         let byte = self.at(0).expect("the caller checked the end");
         match byte {
-            b'\\' => self.advance(2),
+            b'\\' => self.skip_escaped(),
             b'\'' => self.skip_single_quoted(),
             b'"' => self.open(Context::DoubleQuoted, 1),
             b'`' if context == Context::Backquoted => self.close(1),
@@ -201,6 +220,7 @@ impl Scan<'_> {
                 self.set_innermost(Context::Arithmetic(open - 1));
                 self.advance(1)
             }
+            b'`' => self.open(Context::Backquoted, 1),
             b'$' => self.dollar(Context::Arithmetic(open)),
             _ => self.advance(1),
         }
@@ -262,10 +282,23 @@ impl Scan<'_> {
         step
     }
 
+    /// Moves past a backslash in shell words and the byte it escapes, and remembers where that
+    /// byte ends, so that an escaped blank does not start a word.
+    fn skip_escaped(&mut self) -> Step {
+        assert_eq!(self.at(0), Some(b'\\'), "the scan is at a backslash");
+        let step = self.advance(2);
+        self.escaped = self.position;
+        assert!(self.escaped > 0, "an escape ends past the start");
+        step
+    }
+
     /// True if the byte at the position starts a word: it is first, or follows a blank, a
-    /// newline or a metacharacter.
+    /// newline or a metacharacter that no backslash escaped.
     fn starts_word(&self) -> bool {
         let Some(before) = self.position.checked_sub(1) else { return true };
+        if self.escaped == self.position {
+            return false;
+        }
         let previous = self.bytes.get(before).copied().expect("the position is within the command");
         previous.is_ascii_whitespace() || METACHARACTERS.contains(&previous)
     }
@@ -290,7 +323,7 @@ impl Scan<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::operator;
+    use super::{DEPTH_MAX, Finding, operator};
 
     // Goal: every common way to write a heredoc is found, at the offset of its `<<`, also
     // inside a command substitution in double quotes, in backquotes and in a subshell.
@@ -315,7 +348,7 @@ mod tests {
             ("echo é <<EOF\nx\nEOF", 8),
         ];
         for (command, offset) in cases {
-            assert_eq!(operator(command), Some(offset), "{command:?}");
+            assert_eq!(operator(command), Some(Finding::Heredoc(offset)), "{command:?}");
         }
     }
 
@@ -340,9 +373,12 @@ mod tests {
             ("echo $'a' && cat <<EOF\nx\nEOF", true),
             ("echo $'a\\'b' && cat <<EOF\nx\nEOF", true),
             ("cat $'ab'<<EOF\nx\nEOF", true),
+            ("echo $(( `cat <<EOF\n1\nEOF\n` + 1 ))", true),
+            ("echo a\\ #b; cat <<EOF\nx\nEOF", true),
+            ("echo a\\\\ #b; cat <<EOF", false),
         ];
         for (command, found) in cases {
-            let expected = if found { command.rfind("<<") } else { None };
+            let expected = if found { command.rfind("<<").map(Finding::Heredoc) } else { None };
             assert_eq!(operator(command), expected, "{command:?}");
         }
     }
@@ -378,13 +414,20 @@ mod tests {
         }
     }
 
-    // Goal: nesting past the depth limit ends the scan with no finding, so the hook fails open
-    // rather than refusing every deep command; within the limit the heredoc is found.
+    // Goal: nesting past the depth limit is a finding of its own, at the construct that passes
+    // the limit, so that deep nesting cannot hide a heredoc; within the limit the heredoc is
+    // found, and deep nesting with no heredoc in it is refused all the same.
     #[test]
-    fn nesting_past_the_limit_fails_open() {
-        let deep = |depth: usize| format!("{}cat <<EOF\nx\nEOF\n{}", "$(".repeat(depth), ")");
-        let within = super::DEPTH_MAX - 1;
-        assert_eq!(operator(&deep(within)), Some(2 * within + 4), "found within the limit");
-        assert_eq!(operator(&deep(super::DEPTH_MAX)), None, "past the limit");
+    fn nesting_past_the_limit_is_refused() {
+        let deep = |depth: usize, body: &str| format!("{}{body}{}", "$(".repeat(depth), ")");
+        let within = DEPTH_MAX - 1;
+        let heredoc = "cat <<EOF\nx\nEOF\n";
+        let found = operator(&deep(within, heredoc));
+        assert_eq!(found, Some(Finding::Heredoc(2 * within + 4)), "found within the limit");
+        for body in [heredoc, "ls"] {
+            let too_deep = operator(&deep(DEPTH_MAX, body));
+            assert_eq!(too_deep, Some(Finding::TooDeep(2 * within)), "past the limit: {body:?}");
+        }
+        assert_eq!(operator(&deep(within, "ls")), None, "deep but within the limit");
     }
 }

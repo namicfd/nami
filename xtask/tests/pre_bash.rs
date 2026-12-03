@@ -61,20 +61,41 @@ fn a_heredoc_is_refused_and_the_rest_runs() {
     }
 }
 
-// Goal: the hook fails open. A payload that is not JSON, or holds no command, lets the command
-// run, so a change in Claude Code's payload can never block every Bash command.
+// Goal: a payload that is not JSON, or holds no command, is refused if its raw text holds `<<`,
+// so that an unreadable payload cannot hide a heredoc, and otherwise lets the command run, so
+// that a change in Claude Code's payload can never block every Bash command. A lone surrogate,
+// which the JSON reader rejects, is one way to make a payload unreadable.
 #[test]
-fn an_unreadable_payload_lets_the_command_run() {
-    for payload in [
-        "",
-        "not json <<EOF",
-        "{\"tool_input\": {\"command\": \"cat <<EOF\"",
-        r#"{"tool_name":"Bash"}"#,
-        r#"{"tool_input":{"command":42}}"#,
-        r#"{"tool_input":"cat <<EOF"}"#,
-    ] {
+fn an_unreadable_payload_is_refused_only_with_a_heredoc_sign() {
+    for payload in ["", "not json", r#"{"tool_name":"Bash"}"#, r#"{"tool_input":{"command":42}}"#] {
         let output = pre_bash(payload);
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(0), "{payload:?} lets it run: {stderr}");
     }
+    for payload in [
+        "not json <<EOF",
+        "{\"tool_input\": {\"command\": \"cat <<EOF\"",
+        r#"{"tool_input":"cat <<EOF"}"#,
+        r#"{"tool_input":{"command":"x\ud800; cat <<EOF\nx\nEOF"}}"#,
+    ] {
+        let output = pre_bash(payload);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{payload:?} is refused: {stderr}");
+        let why =
+            "hook pre-bash: the hook cannot read the command in its payload, which holds `<<`";
+        assert!(stderr.starts_with(why), "{stderr}");
+        assert!(stderr.contains("the Write tool"), "names the Write tool: {stderr}");
+    }
+}
+
+// Goal: a command nested deeper than the scan follows is refused with a message of its own,
+// since a heredoc could hide in it.
+#[test]
+fn a_command_nested_too_deep_is_refused() {
+    let command = format!("echo {}x{}", "$(".repeat(80), ")".repeat(80));
+    let output = pre_bash(&bash_payload(&command));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "refused: {stderr}");
+    assert!(stderr.contains("more than 64 levels deep"), "says why: {stderr}");
+    assert!(stderr.contains("the Write tool"), "names the Write tool: {stderr}");
 }
