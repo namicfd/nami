@@ -2,8 +2,8 @@
 //!
 //! A tree is a directory of files, compared by content. Version control is not consulted for
 //! the files: the base is a `git worktree` in CI, the head a checkout, and the tests use plain
-//! directories. The walk does not enter the directories that `.gitignore` ignores at the root
-//! (build output, mutation-testing output) or nested checkouts, so a file committed anywhere
+//! directories. The walk does not enter `.git`, the directories that `.gitignore` ignores at the
+//! root (build output, mutation-testing output) or nested checkouts, so a file committed anywhere
 //! else is seen. Git is asked only about a symbolic link at one of those root names: one that
 //! the tree's own index holds, or that git cannot show to be untracked, is listed, and one that
 //! git reports untracked is skipped.
@@ -26,7 +26,8 @@ use crate::dylint;
 use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or reads as files: version control, build
-/// output and cargo-mutants' output. `.gitignore` ignores them at the root as directories. A
+/// output and cargo-mutants' output. Git ignores them at the root: `.git` by design, and the
+/// others through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`is_tracked`]), and
 /// skipped otherwise; a scratch copy never holds either.
 const SKIPPED_AT_ROOT: [&str; 5] =
@@ -291,32 +292,37 @@ const GIT_VARIABLES: [&str; 7] = [
 
 /// True if git's index at `root` holds `relative` or a path below it, or git cannot say: a
 /// link that cannot be shown to be untracked is listed, never skipped unseen. Git is asked only
-/// when `root` holds a `.git`, so it answers from the tree's own repository and never from one
-/// above it; for any other tree, or when git fails, it cannot say. Run only for a symbolic link
-/// at a name of [`SKIPPED_AT_ROOT`], so a walk with none runs no git. Every tree the ratchet
-/// judges in CI is a fresh git checkout, whose index is its commit, so only a committed link
-/// can sit at such a name.
+/// when `root` holds a `.git`, and is given that `.git` and `root` as its repository and work
+/// tree, so it never searches for a repository: it answers from the tree's own one, never from
+/// one above it. For any other tree, or when git fails (a `.git` that is no repository), it
+/// cannot say. Run only for a symbolic link at a name of [`SKIPPED_AT_ROOT`], so a walk with
+/// none runs no git. Every tree the ratchet judges in CI is a fresh git checkout, whose index
+/// is its commit, so only a committed link can sit at such a name.
 ///
 /// # Errors
 ///
-/// Returns an error if git cannot be started.
+/// Returns an error if `root/.git` cannot be examined or git cannot be started.
 fn is_tracked(root: &Path, relative: &Path) -> io::Result<bool> {
     assert!(is_plain_relative(relative), "git is asked about a path inside the tree");
-    if !root.join(".git").exists() {
+    if !root.join(".git").try_exists()? {
         return Ok(true);
     }
     let mut command = super::command("git", root);
     for variable in GIT_VARIABLES {
         let _withheld = command.env_remove(variable);
     }
-    let _command = command.args(["ls-files", "-z", "--"]).arg(relative);
+    let _command =
+        command.args(["--git-dir=.git", "--work-tree=.", "ls-files", "-z", "--"]).arg(relative);
     let output = command.output()?;
     if !output.status.success() {
         return Ok(true);
     }
+    let first = output.stdout.split(|byte| *byte == 0).next().unwrap_or_default();
     assert!(
-        output.stdout.is_empty() || output.stdout.ends_with(&[0]),
-        "git ends every path it lists with NUL: {}",
+        output.stdout.is_empty()
+            || (output.stdout.ends_with(&[0])
+                && first.starts_with(relative.as_os_str().as_encoded_bytes())),
+        "git lists only the path it is asked about, or paths below it: {}",
         relative.display()
     );
     Ok(!output.stdout.is_empty())
@@ -508,19 +514,25 @@ mod tests {
         assert_eq!(links, ["lints/target", "target"], "the fingerprint lists them");
     }
 
-    // Goal: a tree without its own `.git` is one git cannot answer for, so a link at a skipped
-    // name in it is listed, even inside another repository whose index does not hold it.
+    // Goal: a tree without its own `.git`, or whose `.git` is no repository, is one git cannot
+    // answer for, so a link at a skipped name in it is listed, even inside another repository
+    // whose index does not hold it.
     #[test]
     fn a_link_git_cannot_answer_for_is_listed() {
         let outer = Temporary::new("ratchet-skipped-links-outer");
         git(outer.root(), &["init", "--quiet"]);
-        outer.write("plain/xtask/src/a.rs", "a");
-        let plain = outer.root().join("plain");
-        unix::fs::symlink("/elsewhere", plain.join("target")).unwrap();
-        let found = entries(&plain).unwrap();
-        let paths: Vec<&str> = found.keys().map(String::as_str).collect();
-        assert_eq!(paths, ["target", "xtask/src/a.rs"]);
-        assert_eq!(found.get("target"), Some(&Entry::Link("/elsewhere".into())));
+        for tree in ["plain", "broken"] {
+            outer.write(&format!("{tree}/xtask/src/a.rs"), "a");
+            let root = outer.root().join(tree);
+            unix::fs::symlink("/elsewhere", root.join("target")).unwrap();
+            if tree == "broken" {
+                fs::create_dir(root.join(".git")).unwrap();
+            }
+            let found = entries(&root).unwrap();
+            let paths: Vec<&str> = found.keys().map(String::as_str).collect();
+            assert_eq!(paths, ["target", "xtask/src/a.rs"], "in {tree}");
+            assert_eq!(found.get("target"), Some(&Entry::Link("/elsewhere".into())));
+        }
     }
 
     /// Darwin's `EILSEQ` (`errno.h`): APFS keeps names in UTF-8 and refuses any other name.
