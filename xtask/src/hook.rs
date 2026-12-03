@@ -103,7 +103,7 @@ const FEEDBACK_LINES_MAX: usize = 60;
 /// check the agent cannot fix does not trap it. CI still runs every check.
 pub const STOP_BLOCKS_MAX: u32 = 3;
 
-/// The `just` recipes of the stop gate: the fast gate and the recursion lint (ADR-0006).
+/// The `just` recipes of the stop gate: the fast gate and the dylint lints (ADR-0006).
 const GATE_RECIPES: [&str; 2] = ["check", "dylint"];
 
 /// Where the stop gate keeps its state, below the checkout root.
