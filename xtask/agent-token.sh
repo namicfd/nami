@@ -212,10 +212,11 @@ env_exports() {
 export GH_TOKEN='$gh_token'
 export GIT_AUTHOR_NAME='$bot_name' GIT_COMMITTER_NAME='$bot_name'
 export GIT_AUTHOR_EMAIL='$bot_email' GIT_COMMITTER_EMAIL='$bot_email'
-export GIT_CONFIG_COUNT=3
+export GIT_CONFIG_COUNT=4
 export GIT_CONFIG_KEY_0='credential.helper' GIT_CONFIG_VALUE_0=''
 export GIT_CONFIG_KEY_1='credential.helper' GIT_CONFIG_VALUE_1='!"$self" git-credential'
 export GIT_CONFIG_KEY_2='url.https://github.com/.insteadOf' GIT_CONFIG_VALUE_2='git@github.com:'
+export GIT_CONFIG_KEY_3='rerere.enabled' GIT_CONFIG_VALUE_3='false'
 EOF
 }
 

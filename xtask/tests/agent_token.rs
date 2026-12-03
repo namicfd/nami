@@ -473,6 +473,9 @@ fn git_credential_and_env_never_skip_a_refusal() {
     assert_eq!(credential, "username=x-access-token\npassword=ghs_fake\n");
     let (exported, exports, failure) = run_script(&["env"], &environment);
     assert!(exported && exports.starts_with("export GH_TOKEN='ghs_fake'\n"), "{failure}");
+    let rerere = "export GIT_CONFIG_KEY_3='rerere.enabled' GIT_CONFIG_VALUE_3='false'\n";
+    assert!(exports.contains("export GIT_CONFIG_COUNT=4\n"), "four config entries: {exports}");
+    assert!(exports.ends_with(rerere), "the shell turns rerere off, as the settings do: {exports}");
     assert_eq!(recorded_requests(&directory).matches("access_tokens").count(), 2, "two mints");
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
