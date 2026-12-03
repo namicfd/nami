@@ -304,13 +304,10 @@ pub fn follow_up_numbers(body: &str) -> Vec<u32> {
 /// it.
 #[must_use]
 pub fn closing_numbers(body: &str, repository: Option<&str>) -> Vec<u32> {
+    assert!(repository.is_none_or(|name| name.contains('/')), "an `owner/name`: {repository:?}");
     // An issue URL's number follows `/issues/`; writing that as `#` makes it a candidate too.
     let candidates = issue_numbers(&body.replace("/issues/", "#"));
-    let closed: Vec<u32> =
-        candidates.iter().copied().filter(|&number| closes(body, number, repository)).collect();
-    assert!(closed.len() <= candidates.len(), "only candidates are closed");
-    assert!(closed.is_sorted(), "sorted, as the candidates are");
-    closed
+    candidates.into_iter().filter(|&number| closes(body, number, repository)).collect()
 }
 
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
@@ -345,7 +342,7 @@ fn closing_problem(body: &str, branch: &str, repository: Option<&str>) -> Option
 const EMPHASIS: [char; 2] = ['*', '_'];
 
 /// Punctuation that may follow the issue reference.
-const TRAILING: [char; 4] = ['.', ',', ';', ')'];
+const TRAILING: [char; 5] = ['.', ',', ';', ':', ')'];
 
 /// True if the PR description `body` closes issue `number` on merge: a closing word such as
 /// `Fixes`, then a reference to the issue, outside HTML comments and fenced code blocks.
@@ -410,20 +407,31 @@ fn paired_across<'text>(word: &'text str, next: &'text str) -> Option<(&'text st
     Some((word.strip_prefix(marker)?, inner_next))
 }
 
-/// Removes fenced code blocks, opened and closed by a line that starts with three backticks or
-/// three tildes. A block that is never closed runs to the end of the text.
+/// Removes fenced code blocks, as the Markdown spec reads them: a line that starts with three or
+/// more backticks or tildes opens one, and only a line of the same character, at least as long
+/// and with nothing after it, closes it. A block that is never closed runs to the end of the
+/// text.
 fn without_fences(text: &str) -> String {
-    let mut open: Option<&str> = None;
+    let mut open: Option<(char, usize)> = None;
     let mut kept = Vec::new();
     for line in text.lines() {
-        let found = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
-        match (open, found) {
-            (None, Some(fence)) => open = Some(fence),
-            (Some(opened), Some(fence)) if opened == fence => open = None,
+        let trimmed = line.trim_start();
+        let fence = ['`', '~'].into_iter().find(|&mark| trimmed.starts_with([mark; 3]));
+        let run = fence.map(|mark| (mark, trimmed.len() - trimmed.trim_start_matches(mark).len()));
+        match (open, run) {
+            (None, Some(opening)) => open = Some(opening),
+            (Some((mark, length)), Some((found, count)))
+                if found == mark
+                    && count >= length
+                    && trimmed.trim_start_matches(mark).trim().is_empty() =>
+            {
+                open = None;
+            }
             (None, None) => kept.push(line),
             _ => {}
         }
     }
+    assert!(kept.len() <= text.lines().count(), "only whole lines are removed");
     kept.join("\n")
 }
 
@@ -1080,6 +1088,8 @@ mod tests {
             "Fixes https://github.com/NamiCFD/Nami/issues/3.",
             "```\ncode\n```\nFixes #3",
             "~~~\nFixes #2\n~~~\n\nFixes #3",
+            "Fixes #3: the gate",
+            "````\n```\nFixes #2\n```\n````\nFixes #3",
         ] {
             assert!(super::closes(text, 3, here), "`{text}` closes #3");
         }
@@ -1089,6 +1099,8 @@ mod tests {
             "  ```rust\nFixes #3\n  ```",
             "~~~\nFixes #3\n```\nstill code\n",
             "~~~\n```\nFixes #3, still inside the tilde block\n",
+            "````\n```\n```\nFixes #3, still inside the four-backtick block\n````",
+            "```\n```rust\nFixes #3, a fence with an info string closes nothing\n",
             "**Fixes #3",
             "Fixes #3**",
             "*Fixes** #3",

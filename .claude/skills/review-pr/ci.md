@@ -15,8 +15,8 @@ whether the reviewer app approves the pull request's head, so a finding you miss
 - The issues that the description lists under `## Follow-up issues`, as GitHub has them:
   `{context}/issues.md`. Only issues opened by `nami-agent[bot]` or a code owner are described,
   with their number, state, author and title, never their text.
-- The issues that the description closes on merge (`Fixes #<n>` and the like), described the
-  same way: `{context}/fixes.md`.
+- The issues that the title or description closes on merge (`Fixes #<n>` and the like),
+  described the same way: `{context}/fixes.md`.
 - The code owners' comments anywhere else on the pull request: its conversation, its reviews'
   bodies, and the replies on your resolved threads: `{context}/owners.md`. Nobody else's
   comments are in it.

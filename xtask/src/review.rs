@@ -17,12 +17,13 @@
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
 //!   `<dir>`, beside `scope`'s files: the PR's description and changed files, the reviewer app's
 //!   open threads, the facts of the trusted issues that the description lists as follow-ups and of
-//!   those that it closes (never an issue's body or comments; ADR-20261129-1954,
-//!   ADR-20261203-1940), the code owners' comments anywhere else on the PR, with no one else's, the
-//!   two reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema and the lead's
-//!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`. An issue
-//!   that cannot be read is reported to the job's log and described as not found: the thread that
-//!   cites it stays open, so the review fails closed. Without `scope.md` in `<dir>` it fails.
+//!   those that the title or description closes (never an issue's body or comments;
+//!   ADR-20261129-1954, ADR-20261203-1940), the code owners' comments anywhere else on the PR, with
+//!   no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the answer's
+//!   schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is
+//!   at `<tree>`. An issue that cannot be read is reported to the job's log and described as not
+//!   found: the thread that cites it stays open, so the review fails closed. Without `scope.md` in
+//!   `<dir>` it fails.
 //! - `post --pr <n> --head <sha> --result <file> [--since <sha>]` reads the model's answer as
 //!   untrusted data ([`findings`]), opens again the reviewer's threads that someone else resolved
 //!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
@@ -373,7 +374,7 @@ fn context(
         ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
-        ("fixes.md", describe_fixes(forge, &trust, &pull.body, &pull.base_repository)),
+        ("fixes.md", describe_fixes(forge, &trust, &pull)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
@@ -598,7 +599,7 @@ fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
 
 /// Most issues of one listing (follow-ups, or the issues it closes) looked up for one pull
 /// request; the rest are counted, not read.
-const FOLLOW_UPS_MAX: usize = 20;
+const ISSUES_MAX: usize = 20;
 
 /// Most characters of a described issue's title that the model reads.
 const TITLE_MAX: usize = 120;
@@ -611,29 +612,28 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
-    let text = describe_issues(forge, trust, &numbers, "lists under `## Follow-up issues`");
-    assert!(text.starts_with("The issues that"), "the file says what it lists");
-    text
+    describe_issues(forge, trust, &numbers, "the description lists under `## Follow-up issues`")
 }
 
-/// The issues that the description closes on merge, as GitHub has them.
+/// The issues that the pull request closes on merge, as GitHub has them.
 ///
-/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads. With them the
+/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads, in its title
+/// or its description `body`: the squash commit carries both onto `main`. With them the
 /// lead can check that each issue a pull request fixes is one that agents may act on: trusted
 /// and workable, never a merge-queue failure or an issue that waits for a decision
 /// (ADR-20261203-1940, point 7). `repository` is this repository's `owner/name`.
-fn describe_fixes(forge: &dyn Forge, trust: &Trust, body: &str, repository: &str) -> String {
+fn describe_fixes(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
+    let repository = pull.base_repository.as_str();
     assert!(repository.contains('/'), "an `owner/name`: {repository}");
-    let numbers = pr::closing_numbers(body, Some(repository));
+    let text = format!("{}\n\n{}", pull.title, pull.body);
+    let numbers = pr::closing_numbers(&text, Some(repository));
     if numbers.is_empty() {
-        return "The description closes no issue.\n".to_owned();
+        return "The title and description close no issue.\n".to_owned();
     }
-    let text = describe_issues(forge, trust, &numbers, "closes on merge");
-    assert!(text.starts_with("The issues that"), "the file says what it lists");
-    text
+    describe_issues(forge, trust, &numbers, "the title or description closes on merge")
 }
 
-/// The issues `numbers`, which the description `what`s, as GitHub has them.
+/// The issues `numbers`, which are those that `what`, as GitHub has them.
 ///
 /// An issue by `nami-agent[bot]` or a code owner gets its number, state, author and title, the
 /// title cut to one line of at most [`TITLE_MAX`] characters; any other gets only its number and
@@ -644,25 +644,25 @@ fn describe_fixes(forge: &dyn Forge, trust: &Trust, body: &str, repository: &str
 fn describe_issues(forge: &dyn Forge, trust: &Trust, numbers: &[u32], what: &str) -> String {
     assert!(!numbers.is_empty(), "the callers say when the description lists none");
     let mut parts = vec![format!(
-        "The issues that the description {what} ({}), as GitHub has them now. Only an issue \
+        "The issues that {what} ({}), as GitHub has them now. Only an issue \
          opened by `nami-agent[bot]` or a code owner is described.\n\n",
         numbers.len()
     )];
-    for &number in numbers.iter().take(FOLLOW_UPS_MAX) {
-        parts.push(follow_up(forge, trust, number));
+    for &number in numbers.iter().take(ISSUES_MAX) {
+        parts.push(issue_line(forge, trust, number));
     }
-    let left_out = numbers.len().saturating_sub(FOLLOW_UPS_MAX);
+    let left_out = numbers.len().saturating_sub(ISSUES_MAX);
     if left_out > 0 {
         parts.push(format!("- {left_out} more numbers were not looked up.\n"));
     }
     let text = parts.concat();
     let described = text.lines().filter(|line| line.starts_with("- #")).count();
-    assert_eq!(described, numbers.len().min(FOLLOW_UPS_MAX), "one line per issue looked up");
+    assert_eq!(described, numbers.len().min(ISSUES_MAX), "one line per issue looked up");
     text
 }
 
 /// One line on issue `number` (see [`describe_issues`]).
-fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
+fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     // GitHub's error goes to the job's log, not to the model: a missing `issues: read` or an
     // outage then shows there, and the model sees only that the issue was not confirmed.
     let issue = match forge.issue(number) {

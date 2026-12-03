@@ -116,7 +116,8 @@ Four things limit throughput today:
   by the bot or a code owner closes, whatever else it closes, and `cargo xtask pr-body`
   checks on `task/issue-<a>` only that the body says `Fixes #<a>`; GitHub closes every issue
   the merged description names. The reviewer is the gate for the rest. `cargo xtask review
-  context` writes `fixes.md`, which describes every issue the description closes as
+  context` writes `fixes.md`, which describes every issue the PR's title or description
+  closes (the squash commit carries both onto `main`) as
   `issues.md` describes the follow-ups: number, state, author and title for an open, workable
   issue by the bot or a code owner, and "not described" for any other, a merge-queue failure
   and an issue that waits for a decision included (`describe_fixes` in `xtask/src/review.rs`,
