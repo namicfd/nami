@@ -297,6 +297,22 @@ pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     issue_numbers(&lines.join("\n"))
 }
 
+/// The issues that the description `body` closes on merge, sorted and without duplicates.
+///
+/// Each is a `#<number>`, `<owner>/<name>#<number>` or issue URL that a closing word precedes,
+/// as [`closes`] reads it. `repository` is this repository's `owner/name`, as [`closes`] takes
+/// it.
+#[must_use]
+pub fn closing_numbers(body: &str, repository: Option<&str>) -> Vec<u32> {
+    // An issue URL's number follows `/issues/`; writing that as `#` makes it a candidate too.
+    let candidates = issue_numbers(&body.replace("/issues/", "#"));
+    let closed: Vec<u32> =
+        candidates.iter().copied().filter(|&number| closes(body, number, repository)).collect();
+    assert!(closed.len() <= candidates.len(), "only candidates are closed");
+    assert!(closed.is_sorted(), "sorted, as the candidates are");
+    closed
+}
+
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
 fn issue_numbers(text: &str) -> Vec<u32> {
     let mut numbers: Vec<u32> = text

@@ -16,13 +16,13 @@
 //!   `$GITHUB_OUTPUT`. It runs git in this checkout, which must hold both heads.
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
 //!   `<dir>`, beside `scope`'s files: the PR's description and changed files, the reviewer app's
-//!   open threads, the facts of the trusted issues that the description lists as follow-ups (never
-//!   an issue's body or comments; ADR-20261129-1954), the code owners' comments anywhere else on
-//!   the PR, with no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`,
-//!   the answer's schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The
-//!   PR's tree is at `<tree>`. A follow-up issue that cannot be read is reported to the job's log
-//!   and described as not found: the thread that cites it stays open, so the review fails closed.
-//!   Without `scope.md` in `<dir>` it fails.
+//!   open threads, the facts of the trusted issues that the description lists as follow-ups and of
+//!   those that it closes (never an issue's body or comments; ADR-20261129-1954,
+//!   ADR-20261203-1940), the code owners' comments anywhere else on the PR, with no one else's, the
+//!   two reviewers' definitions from `main`'s `.claude/agents/`, the answer's schema and the lead's
+//!   prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is at `<tree>`. An issue
+//!   that cannot be read is reported to the job's log and described as not found: the thread that
+//!   cites it stays open, so the review fails closed. Without `scope.md` in `<dir>` it fails.
 //! - `post --pr <n> --head <sha> --result <file> [--since <sha>]` reads the model's answer as
 //!   untrusted data ([`findings`]), opens again the reviewer's threads that someone else resolved
 //!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
@@ -373,6 +373,7 @@ fn context(
         ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
+        ("fixes.md", describe_fixes(forge, &trust, &pull.body, &pull.base_repository)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
@@ -595,27 +596,56 @@ fn describe_owner_comments(comments: &[PullComment], trust: &Trust) -> String {
     parts.concat()
 }
 
-/// Most follow-up issues looked up for one pull request; the rest are counted, not read.
+/// Most issues of one listing (follow-ups, or the issues it closes) looked up for one pull
+/// request; the rest are counted, not read.
 const FOLLOW_UPS_MAX: usize = 20;
 
-/// Most characters of a follow-up issue's title that the model reads.
+/// Most characters of a described issue's title that the model reads.
 const TITLE_MAX: usize = 120;
 
-/// The issues that the description lists under `## Follow-up issues`, as GitHub has them, so
-/// that the lead can close a thread whose fix is a filed issue. An issue by `nami-agent[bot]`
-/// or a code owner gets its number, state, author and title, the title cut to one line of at
-/// most [`TITLE_MAX`] characters; any other gets only its number and why it is not described,
-/// in fixed words. The CI app's issues are not described either: they are queue failures,
-/// never follow-ups. No body, no comment and no untrusted login is ever written: the
-/// repository is public, and a stranger's text must not reach the model.
+/// The issues that the description lists under `## Follow-up issues`, as GitHub has them.
+///
+/// With them the lead can close a thread whose fix is a filed issue (see [`describe_issues`]).
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     let numbers = pr::follow_up_numbers(body);
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
+    let text = describe_issues(forge, trust, &numbers, "lists under `## Follow-up issues`");
+    assert!(text.starts_with("The issues that"), "the file says what it lists");
+    text
+}
+
+/// The issues that the description closes on merge, as GitHub has them.
+///
+/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads. With them the
+/// lead can check that each issue a pull request fixes is one that agents may act on: trusted
+/// and workable, never a merge-queue failure or an issue that waits for a decision
+/// (ADR-20261203-1940, point 7). `repository` is this repository's `owner/name`.
+fn describe_fixes(forge: &dyn Forge, trust: &Trust, body: &str, repository: &str) -> String {
+    assert!(repository.contains('/'), "an `owner/name`: {repository}");
+    let numbers = pr::closing_numbers(body, Some(repository));
+    if numbers.is_empty() {
+        return "The description closes no issue.\n".to_owned();
+    }
+    let text = describe_issues(forge, trust, &numbers, "closes on merge");
+    assert!(text.starts_with("The issues that"), "the file says what it lists");
+    text
+}
+
+/// The issues `numbers`, which the description `what`s, as GitHub has them.
+///
+/// An issue by `nami-agent[bot]` or a code owner gets its number, state, author and title, the
+/// title cut to one line of at most [`TITLE_MAX`] characters; any other gets only its number and
+/// why it is not described, in fixed words. The CI app's issues are not described either: they
+/// are queue failures, never follow-ups, and fixed only on the failing pull request's branch.
+/// No body, no comment and no untrusted login is ever written: the repository is public, and a
+/// stranger's text must not reach the model.
+fn describe_issues(forge: &dyn Forge, trust: &Trust, numbers: &[u32], what: &str) -> String {
+    assert!(!numbers.is_empty(), "the callers say when the description lists none");
     let mut parts = vec![format!(
-        "The issues that the description lists under `## Follow-up issues` ({}), as GitHub has \
-         them now. Only an issue opened by `nami-agent[bot]` or a code owner is described.\n\n",
+        "The issues that the description {what} ({}), as GitHub has them now. Only an issue \
+         opened by `nami-agent[bot]` or a code owner is described.\n\n",
         numbers.len()
     )];
     for &number in numbers.iter().take(FOLLOW_UPS_MAX) {
@@ -631,18 +661,18 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     text
 }
 
-/// One line on follow-up issue `number` (see [`describe_follow_ups`]).
+/// One line on issue `number` (see [`describe_issues`]).
 fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     // GitHub's error goes to the job's log, not to the model: a missing `issues: read` or an
     // outage then shows there, and the model sees only that the issue was not confirmed.
     let issue = match forge.issue(number) {
         Ok(issue) if issue.number == number => issue,
         Ok(other) => {
-            eprintln!("review: GitHub answered #{} for follow-up issue #{number}", other.number);
+            eprintln!("review: GitHub answered #{} for issue #{number}", other.number);
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
         Err(error) => {
-            eprintln!("review: cannot look up follow-up issue #{number}: {error}");
+            eprintln!("review: cannot look up issue #{number}: {error}");
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
@@ -665,7 +695,7 @@ fn follow_up(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     let (events, comments) = match forge.issue_history(number) {
         Ok(history) => history,
         Err(error) => {
-            eprintln!("review: cannot read the history of follow-up issue #{number}: {error}");
+            eprintln!("review: cannot read the history of issue #{number}: {error}");
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };

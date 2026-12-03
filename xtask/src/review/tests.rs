@@ -11,8 +11,8 @@ use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFact
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
-    App, Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
-    describe_threads, execute, select, unsettled,
+    App, Diff, Selection, decide, definition, describe_fixes, describe_follow_ups,
+    describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -356,6 +356,28 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     for title in ["Waits for", "No kind", "Two kinds", "Label lifted", "Already fixed"] {
         assert!(!text.contains(title), "{title}: {text}");
     }
+}
+
+// Goal: each issue that the description closes is described as a follow-up is, whatever
+// closing form it uses; an issue it only mentions is not looked up, and a description that
+// closes nothing says so. A queue failure, an issue that waits for a decision and a stranger's
+// issue are not described, so the lead cannot take them for workable issues.
+#[test]
+fn issues_that_the_description_closes_are_described() {
+    let fake = follow_up_fake();
+    let body = "## Summary\n\nFixes #11, **closes #17**. Resolves \
+                https://github.com/o/n/issues/14, fixes o/n#13. See #12.\n\n```\nFixes #21\n```\n";
+    let text = describe_fixes(&fake, &owners(), body, "o/n");
+    assert!(text.starts_with("The issues that the description closes on merge (4)"), "{text}");
+    assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
+    for number in [13, 14] {
+        assert!(text.contains(&format!("- #{number}: not described: ")), "{text}");
+    }
+    assert!(text.contains("- #17: not described: #17 waits for the maintainer's decision"));
+    assert!(!text.contains("#12") && !text.contains("#21"), "{text}");
+    assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
+    let none = describe_fixes(&fake, &owners(), "See #11.\n", "o/n");
+    assert_eq!(none, "The description closes no issue.\n");
 }
 
 // Goal: past `FOLLOW_UPS_MAX` numbers, the rest are only counted; `None` lists no issue.
@@ -881,6 +903,8 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
+    assert!(read("fixes.md").starts_with("The description closes no issue."));
+    assert!(prompt.contains(&format!("`{out_text}/fixes.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));
     assert!(prompt.contains(&format!("`{out_text}/scope.md`")));

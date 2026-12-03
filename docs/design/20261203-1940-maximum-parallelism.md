@@ -88,8 +88,10 @@ Four things limit throughput today:
    stay a PR that a reviewer reads in one sitting; unrelated or large issues keep their own.
    A plan task's PR may also fix a small issue related to it, within the task's
    `owner_paths`, in the same way.
-   - **Claims.** The agent claims every issue (`cargo xtask task claim issue-<n>`), works on
-     the branch of the first, `task/issue-<a>`, and opens the PR from it as a draft. Once
+   - **Claims.** The agent claims every issue (`cargo xtask task claim issue-<n>`), each from
+     a checkout of `main` (`git switch --detach origin/main` first: a claim refuses a `HEAD`
+     with commits that are not on `main`), then works on the branch of the first,
+     `task/issue-<a>`, and opens the PR from it as a draft. Once
      that PR is open, it releases the other claims (`cargo xtask task release issue-<b>`):
      from then on the open PR holds those issues, since `ready` and `claim` leave out an
      issue that an open PR by the bot or a code owner says it fixes.
@@ -113,9 +115,16 @@ Four things limit throughput today:
 - **Point 7:** `cargo xtask task ready` and `claim` already hold every issue that an open PR
   by the bot or a code owner closes, whatever else it closes, and `cargo xtask pr-body`
   checks on `task/issue-<a>` only that the body says `Fixes #<a>`; GitHub closes every issue
-  the merged description names. Whether issues are small and related is review only: the
-  reviewer's prompt (`.claude/skills/review-pr/`) reads a PR's extra issues against its
-  Summary.
+  the merged description names. The reviewer is the gate for the rest. `cargo xtask review
+  context` writes `fixes.md`, which describes every issue the description closes as
+  `issues.md` describes the follow-ups: number, state, author and title for an open, workable
+  issue by the bot or a code owner, and "not described" for any other, a merge-queue failure
+  and an issue that waits for a decision included (`describe_fixes` in `xtask/src/review.rs`,
+  tested by `issues_that_the_description_closes_are_described`). The reviewer's prompt
+  (`.claude/skills/review-pr/ci.md`) blocks an extra issue that `fixes.md` does not describe,
+  that the Summary does not name, that is unrelated or large, or, on a plan task's branch,
+  whose fix leaves the task's `owner_paths`. Whether issues are small and related stays a
+  judgement.
 
 ## Consequences
 
@@ -148,5 +157,6 @@ Four things limit throughput today:
 
 - The maintainer's decision of 2026-12-03, as relayed by their supervisor session, quoted in
   Context.
-- ADR-20261201-2148's own Context: the cap was new there, not practice, and its cost was the
-  rebases that point 2 hands to agents.
+- ADR-20261201-2148's own Context: the cap was new there, not practice, and the cost it
+  named was "a rebase at each level when a lower PR changes", which this ADR's point 2 hands
+  to agents. That ADR's point 6 already allowed the rebase onto `main`.
