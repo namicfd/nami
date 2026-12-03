@@ -104,20 +104,22 @@ const NULL_COMMENT: &str = "// The ratchet's null mutant: a change that alters n
 /// Seconds a test run may take under one mutant before it counts as timed out.
 const TEST_SECONDS_MAX: &str = "300";
 
-/// Threads of the machine per cargo-mutants job. Jobs that run at once slow each other's tests,
-/// and a test that nextest kills at its per-test limit (`.config/nextest.toml`) counts as a
-/// caught mutant, so each job keeps enough threads that no test comes near it
-/// (ADR-20261203-1958).
+/// Threads the machine must have for each cargo-mutants job. Jobs that run at once slow each
+/// other's tests, and a test that nextest kills at its per-test limit (`.config/nextest.toml`)
+/// counts as a caught mutant, so the machine has this many threads per job for the tests that
+/// the other jobs slow to stay far from that limit (ADR-20261203-1958).
 const THREADS_PER_JOB: usize = 3;
 
-/// The most mutants that cargo-mutants builds and tests at once (ADR-20261203-1958). Each job
-/// builds in its own copy of the tree, with a target directory of its own.
-const JOBS_MAX: usize = 4;
+/// The most mutants that cargo-mutants builds and tests at once: the most that was measured
+/// (ADR-20261203-1958). Each job builds in its own copy of the tree, with a target directory of
+/// its own.
+const JOBS_MAX: usize = 2;
 
 /// How many mutants cargo-mutants builds and tests at once on a machine with `threads` threads:
 /// one per [`THREADS_PER_JOB`] threads, at least one and at most [`JOBS_MAX`]. A 4-thread
-/// GitHub runner gets 1, the one at a time of before, and a 6-thread one gets 2. Which mutants
-/// run and how each is judged do not depend on it.
+/// GitHub runner gets 1 and a 6-thread one gets 2. Which mutants run does not depend on it; a
+/// mutant whose test comes near nextest's per-test limit can be judged differently under the
+/// contention of other jobs (ADR-20261203-1958).
 #[must_use]
 pub(crate) fn jobs(threads: usize) -> usize {
     assert!(threads > 0, "a machine has at least one thread");
@@ -1082,15 +1084,15 @@ mod tests {
         assert_eq!(with_headers("Binary files differ\n", "src/a.rs", Change::Modified), "");
     }
 
-    // Goal: cargo-mutants runs one job per three threads, at least one and at most four, so a
-    // 4-thread GitHub runner keeps running one mutant at a time and a 6-thread one runs two.
+    // Goal: cargo-mutants runs one job per three threads, at least one and at most two, so a
+    // 4-thread GitHub runner runs one mutant at a time and a 6-thread one runs two.
     #[test]
     fn jobs_follow_the_threads() {
-        let by_threads: Vec<usize> = (1..=16).map(super::jobs).collect();
-        assert_eq!(by_threads, [1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4]);
-        assert_eq!(super::jobs(4), 1, "a GitHub runner, as before");
+        let by_threads: Vec<usize> = (1..=8).map(super::jobs).collect();
+        assert_eq!(by_threads, [1, 1, 1, 1, 1, 2, 2, 2]);
+        assert_eq!(super::jobs(4), 1, "a GitHub runner runs one at a time");
         assert_eq!(super::jobs(6), 2, "a home runner");
-        assert_eq!(super::jobs(32), 4, "capped");
+        assert_eq!(super::jobs(32), 2, "capped");
     }
 
     // Goal: each missed mutant becomes a finding at its place, below the workspace directory.
