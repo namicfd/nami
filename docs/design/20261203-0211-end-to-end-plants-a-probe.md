@@ -7,8 +7,8 @@
 - Summary: The ratchet's end-to-end check plants each base UI case as an example, or as a
   benchmark if it is a test harness, and one more run plants a fixed probe, a recursive
   function in an integration test, in a crate's `tests/`. The head's `cargo xtask dylint` must
-  report what the base's library reports on each. A base whose lints report no error on the
-  probe leaves the lint steps unjudged, so the ratchet cannot pass.
+  report what the base's lints report on each, at the same places. A base whose lints report
+  no error on the probe leaves the lint steps unjudged, so the ratchet cannot pass.
 
 ## Context
 
@@ -34,19 +34,21 @@ This ADR records what the code on `main` does. It decides nothing new.
    or fails if another check has a finding.
    - (a) **Tidy.** The head's `cargo xtask tidy` misses a firing case planted in a scratch copy
      of the head tree (regular files only).
-   - (b) **Base UI cases.** The head's `cargo xtask dylint`, run on that copy, misses a
-     diagnostic of a lint that the base's `lints/` declares, at the same line, column and
-     level, that the base's library gives on a base UI case. Each base case is planted with a
-     random name in a crate drawn from the head tree (`crates/<name>` with a manifest): in its
-     `examples/` if the case has no compile flags, or in its `benches/` if its only flag is
-     `--test` (`// compile-flags: --test`), where cargo compiles it with `--test` as the UI
+   - (b) **Base UI cases.** The head's `cargo xtask dylint`, run on that copy, reports nothing
+     at the line, column and level of a diagnostic that the base's library gives, for a lint
+     that the base's `lints/` declares, on a base UI case. The head's diagnostic there may be
+     of any lint: the Lint corpus row compares the lints themselves. Each base case is planted
+     with a random name in a crate drawn from the head tree (`crates/<name>` with a manifest):
+     in its `examples/` if the case has no compile flags, or in its `benches/` if its only flag
+     is `--test` (`// compile-flags: --test`), where cargo compiles it with `--test` as the UI
      test does. The head's own cases are not planted (ADR-20261202-1304).
    - (c) **The probe.** One more run plants a fixed probe, a recursive function in an
      integration test (`PROBE` in `xtask/src/ratchet/lint.rs`), with a random name in the
-     `tests/` of a crate drawn the same way. The head's `cargo xtask dylint` must report every
-     diagnostic of a lint that the base's `lints/` declares, at the same line, column and
-     level, that the base's library gives on the probe compiled as an integration test of the
-     base's UI package. Each one it misses is a finding at `xtask/src/dylint.rs`.
+     `tests/` of a crate drawn the same way. The head's `cargo xtask dylint` must report a
+     diagnostic, of any lint, at the line, column and level of each diagnostic that the base's
+     library gives, for a lint that the base's `lints/` declares, on the probe compiled as an
+     integration test of the base's UI package. Each one it misses is a finding at
+     `xtask/src/dylint.rs`.
    - (d) **A base case with another flag.** A base UI case with any compile flag other than
      `--test` cannot be judged, since the ratchet cannot reproduce it.
    - (e) **A probe the base does not report.** A base whose lints report no error on the probe
