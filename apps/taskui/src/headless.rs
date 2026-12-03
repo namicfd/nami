@@ -207,8 +207,10 @@ mod tests {
         let bottom = top + u32::try_from(device.size.height.0).unwrap();
         assert!(right <= first.image.width() && bottom <= first.image.height(), "{area:?}");
         (top..bottom)
-            .flat_map(|y| (left..right).map(move |x| (x, y)))
-            .filter(|&(x, y)| first.image.get_pixel(x, y) != second.image.get_pixel(x, y))
+            .flat_map(|row| (left..right).map(move |column| (column, row)))
+            .filter(|&(column, row)| {
+                first.image.get_pixel(column, row) != second.image.get_pixel(column, row)
+            })
             .count()
     }
 }

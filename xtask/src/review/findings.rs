@@ -418,10 +418,10 @@ mod tests {
     // double-backtick span and inside a code span.
     #[test]
     fn every_mention_is_broken() {
-        let z = '\u{200B}';
-        assert_eq!(unmention("@a and `x @ 1`"), format!("@{z}a and `x @{z} 1`"));
-        assert_eq!(unmention("x ` @someone"), format!("x ` @{z}someone"));
-        assert_eq!(unmention("``a ` b`` @org/team"), format!("``a ` b`` @{z}org/team"));
+        let zero_width = '\u{200B}';
+        assert_eq!(unmention("@a and `x @ 1`"), format!("@{zero_width}a and `x @{zero_width} 1`"));
+        assert_eq!(unmention("x ` @someone"), format!("x ` @{zero_width}someone"));
+        assert_eq!(unmention("``a ` b`` @org/team"), format!("``a ` b`` @{zero_width}org/team"));
         assert_eq!(unmention("no mention"), "no mention");
     }
 }

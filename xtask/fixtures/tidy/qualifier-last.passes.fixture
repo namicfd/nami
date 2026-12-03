@@ -1,8 +1,5 @@
 // path: crates/solver/src/example.rs
-//! Qualifiers last. A test function's name is a sentence, a type is not read, and a trait
-//! dictates the names of its implementations.
-
-use other::Limits;
+//! Qualifiers last. A test function's name is a sentence, and a type is not read.
 
 const STEPS_MAX: u32 = 100;
 
@@ -10,9 +7,9 @@ struct MaxNorm {
     cells_count: u32,
 }
 
-impl Limits for MaxNorm {
-    fn max_steps(&self, n_cells: u32) -> u32 {
-        n_cells + STEPS_MAX
+impl MaxNorm {
+    fn steps_max(&self) -> u32 {
+        self.cells_count + STEPS_MAX
     }
 }
 

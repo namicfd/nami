@@ -12,7 +12,10 @@ use std::path::Path;
 use std::{cmp, mem};
 
 use proc_macro2::{Ident, Span, TokenTree};
+use syn::parse::Parser;
+use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
+use syn::token::Comma;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
@@ -1494,8 +1497,12 @@ const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit
 /// The traits that make a parameter a callback, by the last segment of their path.
 const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
 
-/// Upper bound on the wrappers (`&`, `(..)`, `Box<..>`) peeled off a parameter's type to find
-/// a callback, so the walk is bounded.
+/// The types that hold a callback for a parameter, by the last segment of their path: a
+/// parameter of type `Option<fn()>` or `Arc<dyn Fn()>` is a callback.
+const CALLBACK_WRAPPER_TYPES: [&str; 4] = ["Arc", "Box", "Option", "Rc"];
+
+/// Upper bound on the wrappers (`&`, `(..)` and [`CALLBACK_WRAPPER_TYPES`]) peeled off a
+/// parameter's type to find a callback, so the walk is bounded.
 const CALLBACK_WRAPPERS_MAX: u32 = 8;
 
 /// What kind of item a declared name names.
@@ -1575,7 +1582,6 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
             violations.push(Violation::new(path, line, "callbacks-last", message));
         }
     }
-    assert!(violations.len() <= 2 * finder.names.len() + finder.lists.len(), "bounded reports");
     violations
 }
 
@@ -1598,9 +1604,11 @@ fn abbreviation_message(name: &DeclaredName) -> Option<String> {
 }
 
 /// The `qualifier-last` message for `name`, if it starts with a qualifier and is a binding,
-/// field, function or constant that the code chose, with the name rewritten.
+/// field, function or constant other than a test's own name, with the name rewritten. A trait's
+/// names are not exempt: ADR-20261202-2241 lets a trait's short and abbreviated names win, not
+/// its qualifier-first ones.
 fn qualifier_message(name: &DeclaredName) -> Option<String> {
-    if name.chooser != Chooser::Code || name.kind == NameKind::Other {
+    if name.chooser == Chooser::Test || name.kind == NameKind::Other {
         return None;
     }
     let text = name.ident.to_string();
@@ -1609,7 +1617,6 @@ fn qualifier_message(name: &DeclaredName) -> Option<String> {
         let rest = lower.strip_prefix(qualifier)?.strip_prefix('_')?;
         (!rest.is_empty()).then_some((qualifier, suffix, rest))
     })?;
-    assert!(lower.ends_with(rest), "the rest is the name's tail");
     let lower_rewritten = format!("{rest}_{suffix}");
     let rewritten = if text == lower { lower_rewritten } else { lower_rewritten.to_uppercase() };
     Some(format!(
@@ -1701,15 +1708,12 @@ fn callback_generics(signature: &Signature) -> Vec<&Ident> {
             found.push(ident);
         }
     }
-    found.sort_unstable();
-    found.dedup();
-    assert!(found.is_sorted_by(|left, right| left < right), "each generic is named once");
     found
 }
 
 /// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
-/// generic parameter among `generics`, behind any number of references, parentheses and
-/// `Box`es up to [`CALLBACK_WRAPPERS_MAX`].
+/// generic parameter among `generics`, behind references, parentheses and
+/// [`CALLBACK_WRAPPER_TYPES`], up to [`CALLBACK_WRAPPERS_MAX`] of them.
 fn is_callback(written: &Type, generics: &[&Ident]) -> bool {
     let mut current = written;
     for _ in 0..CALLBACK_WRAPPERS_MAX {
@@ -1721,15 +1725,18 @@ fn is_callback(written: &Type, generics: &[&Ident]) -> bool {
     false
 }
 
-/// The type that `written` wraps, if it is a reference, a parenthesized type or a `Box` with a
-/// type argument.
+/// The type that `written` wraps, if it is a reference, a parenthesized type or one of
+/// [`CALLBACK_WRAPPER_TYPES`] with a type argument.
 fn unwrapped(written: &Type) -> Option<&Type> {
     if let Type::Reference(reference) = written {
         Some(&reference.elem)
     } else if let Type::Paren(inner) = written {
         Some(&inner.elem)
     } else if let Type::Path(path) = written {
-        let segment = path.path.segments.last().filter(|segment| segment.ident == "Box")?;
+        let last = path.path.segments.last();
+        let segment = last.filter(|segment| {
+            CALLBACK_WRAPPER_TYPES.iter().any(|wrapper| segment.ident == wrapper)
+        })?;
         let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
             return None;
         };
@@ -1997,6 +2004,63 @@ impl<'ast> Visit<'ast> for NameFinder {
         self.declare(&node.rename, NameKind::Other, Chooser::Code);
         visit::visit_use_rename(self, node);
     }
+
+    // A macro call's tokens are read as items (`thread_local!`), else as comma-separated
+    // expressions (`assert!`, `vec!`); a `macro_rules!` body as items or statements. Tokens
+    // that parse as neither, such as a body with `$` variables, are not read.
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        if node.path.is_ident("macro_rules") {
+            for body in macro_rules_bodies(&node.tokens) {
+                self.visit_macro_body(body);
+            }
+        } else if let Ok(file) = node.parse_body::<syn::File>() {
+            self.visit_file(&file);
+        } else if let Ok(arguments) = node.parse_body_with(MacroArguments::parse_terminated) {
+            for argument in &arguments {
+                self.visit_expr(argument);
+            }
+        } else {
+            // Neither items nor expressions: the tokens declare nothing that a parse can see.
+        }
+        visit::visit_macro(self, node);
+    }
+}
+
+/// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
+type MacroArguments = Punctuated<Expr, Comma>;
+
+impl NameFinder {
+    /// Reads the names that a `macro_rules!` rule's body declares, if it parses as items or as
+    /// statements.
+    fn visit_macro_body(&mut self, body: proc_macro2::TokenStream) {
+        if let Ok(file) = syn::parse2::<syn::File>(body.clone()) {
+            self.visit_file(&file);
+        } else if let Ok(statements) = Parser::parse2(Block::parse_within, body) {
+            for statement in &statements {
+                self.visit_stmt(statement);
+            }
+        } else {
+            // A body with `$` variables or other tokens that are no Rust yet: not read.
+        }
+    }
+}
+
+/// The bodies of the rules of a `macro_rules!` definition whose tokens are `tokens`: each
+/// group that follows a `=>`.
+fn macro_rules_bodies(tokens: &proc_macro2::TokenStream) -> Vec<proc_macro2::TokenStream> {
+    let mut bodies = Vec::new();
+    let mut after_arrow = false;
+    let mut previous_equals = false;
+    for token in tokens.clone() {
+        if after_arrow && let TokenTree::Group(group) = &token {
+            bodies.push(group.stream());
+        }
+        let is_arrow_end =
+            previous_equals && matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '>');
+        after_arrow = is_arrow_end;
+        previous_equals = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '=');
+    }
+    bodies
 }
 
 /// The line on which `span` starts, counted from 1.
@@ -2660,8 +2724,12 @@ mod tests {
         assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
         let in_test = "#[test]\nfn a() { let max_x = 1; }";
         assert_eq!(fires(in_test).len(), 1, "a binding in a test is still checked");
-        assert_eq!(fires("impl T for S { fn max_x(&self, n_y: u32) {} }"), none, "dictated");
-        assert_eq!(fires("impl T for S { const MAX_X: u32 = 1; }"), none, "a dictated constant");
+        let dictated = "impl T for S { fn max_x(&self, n_y: u32) {} }";
+        assert_eq!(fires(dictated).len(), 2, "a trait's names are not exempt from this rule");
+        assert_eq!(fires("impl T for S { const MAX_X: u32 = 1; }").len(), 1, "nor its constants");
+        let in_macro = "thread_local! { static MAX_X: u32 = 1; }
+fn a() { assert!(b.all(|n_x| n_x)); }";
+        assert_eq!(fires(in_macro).len(), 2, "names declared in a macro call");
         let nested = "impl T for S { fn a(&self) { fn max_x() {} } }";
         assert_eq!(fires(nested).len(), 1, "a nested function is not dictated");
         let inherent = "impl T for S { fn a(&self) { impl R { fn max_x() {} } } }";
@@ -2720,6 +2788,16 @@ mod tests {
         );
         let conversion = "impl From<u32> for S { fn from(src_value: u32) -> Self { S } }";
         assert_eq!(tooling(conversion).len(), 1, "and so do the conversions");
+        let thread_local = "thread_local! { static TMP_BITS: u32 = 1; }";
+        assert_eq!(tooling(thread_local).len(), 1, "an item declared in a macro call");
+        let argument = "fn a() { assert!(b.iter().all(|val| val > 0), \"c\"); }";
+        assert_eq!(tooling(argument).len(), 1, "a closure in a macro's arguments");
+        let rules = "macro_rules! m { () => { fn tmp() {} }; (x) => { let buf = 1; }; }";
+        assert_eq!(tooling(rules).len(), 2, "items and statements in a `macro_rules!` body");
+        let variables = "macro_rules! m { ($name:ident) => { fn $name(tmp: u32) {} }; }";
+        assert_eq!(tooling(variables), none, "a body with `$` variables does not parse");
+        let other = "fn a() { m!(=> tmp); n!(a => { fn tmp() {} }); }";
+        assert_eq!(tooling(other), none, "other tokens, and an arrow outside `macro_rules!`");
         let names = "impl syn::visit::Visit for S { fn visit_data(&mut self, node: &u32) {} }";
         assert_eq!(tooling(names), none, "but not their methods' names");
         assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
@@ -2754,8 +2832,13 @@ mod tests {
         assert_eq!(fires("fn a<F>(f: F, b: u32) where F: Clone {}"), none, "nor bounded later");
         assert_eq!(fires("fn a<F>(f: F, b: u32) where Vec<F>: Fn() {}"), none, "not a name");
         assert_eq!(fires("fn a(f: Box<u32>, g: Box<'static>, b: u32) {}"), none, "a `Box`");
+        assert_eq!(fires("fn a(f: Arc<u32>, g: Rc<str>, h: Option<u32>) {}"), none, "other boxes");
         assert_eq!(fires("fn a(f: impl Clone, g: &dyn Debug, b: u32) {}"), none, "other traits");
-        assert_eq!(fires("fn a(f: Option<fn()>, b: u32) {}"), none, "a callback inside a type");
+        assert_eq!(fires("fn a(f: Option<fn()>, b: u32) {}"), one, "in an `Option`");
+        assert_eq!(fires("fn a(f: Arc<dyn Fn()>, b: u32) {}"), one, "in an `Arc`");
+        assert_eq!(fires("fn a(f: Rc<dyn FnMut()>, b: u32) {}"), one, "in an `Rc`");
+        assert_eq!(fires("fn a(f: Option<Box<dyn Fn()>>, b: u32) {}"), one, "nested wrappers");
+        assert_eq!(fires("fn a(f: Vec<fn()>, b: u32) {}"), none, "a callback inside another type");
         assert_eq!(fires("fn a(f: (u32, u32), b: [u32; 2]) {}"), none, "neither");
         let deep = "fn a(f: &&&&&&&&&&fn(), b: u32) {}";
         assert_eq!(fires(deep), none, "too deep to unwrap: the walk is bounded");

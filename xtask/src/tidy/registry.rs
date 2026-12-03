@@ -81,7 +81,11 @@ pub const RULES: &[Rule] = &[
                  implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
                  traits leave their names to the code. A pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
-                 binding. Does not see names declared inside a macro call.",
+                 binding. Reads a macro call's tokens as items, else as comma-separated \
+                 expressions, and a `macro_rules!` rule's body as items or statements; tokens \
+                 that parse as neither, such as a body with `$` variables, are not read. An \
+                 acronym in capitals before an abbreviation stays one segment (`IOCtx`), which \
+                 `upper_case_acronyms` reports in type names.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -213,12 +217,13 @@ pub const RULES: &[Rule] = &[
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
                  `Fn`, `FnMut` or `FnOnce`, or a generic parameter that one of those bounds \
-                 inline or in the `where` clause, behind references, parentheses and `Box`es. \
+                 inline or in the `where` clause, behind references, parentheses, `Box`, \
+                 `Arc`, `Rc` and `Option`. \
                  Reads free functions, inherent methods and a trait's own methods, in every \
                  crate and in tests, outside `lints/ui/`, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
                  callback that a parameter follows. Does not see a callback inside another type \
-                 (`Option<fn()>`), behind a type alias or a trait other than the three, or a \
+                 (`Vec<fn()>`), behind a type alias or a trait other than the three, or a \
                  generic parameter of the `impl` block that a callback trait bounds.",
         reference: "TIGER_STYLE.md, Naming",
     },
@@ -464,10 +469,11 @@ pub const RULES: &[Rule] = &[
                   `first_`, `last_`.",
         detail: "Compares in lower case, so `MAX_STEPS` is reported too. The message gives the \
                  name with the qualifier last (`wave_speed_max`; `num_` and `n_` become \
-                 `_count`). Exempt: a `#[test]` function's own name, which is a sentence, and \
-                 the names that a trait dictates in an `impl Trait for Type` block \
-                 (ADR-20261202-2241). Does not read types, which a qualifier does not start, \
-                 nor names declared inside a macro call.",
+                 `_count`). Exempt: a `#[test]` function's own name, which is a sentence. A \
+                 trait's names are not exempt: ADR-20261202-2241 lets only its short and \
+                 abbreviated names win. Does not read types, which a qualifier does not start, \
+                 nor `apps/`, which is outside the nami crates. Reads the names declared in a \
+                 macro call as `abbreviation` does.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

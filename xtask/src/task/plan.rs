@@ -269,7 +269,10 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
             let found = match index.get(dependency.as_str()) {
                 None => Some(format!("depends on `{dependency}`, which does not exist")),
                 Some(_) if *dependency == task.identifier => Some("depends on itself".to_owned()),
-                Some(&other) if task.passes && !tasks.get(other).is_some_and(|t| t.passes) => {
+                Some(&other)
+                    if task.passes
+                        && !tasks.get(other).is_some_and(|other_task| other_task.passes) =>
+                {
                     Some(format!("passes, but its dependency `{dependency}` does not"))
                 }
                 Some(_) => None,

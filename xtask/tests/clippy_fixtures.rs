@@ -84,7 +84,7 @@ const SIGNATURE_LINTS: [&str; 4] = [
 const INTEGER_DIVISION_LINTS: [&str; 1] = ["integer_division_remainder_used"];
 
 /// The lints that keep names whole: no name shorter than three characters but the equation
-/// symbols and coordinates, and none of the abbreviations that `clippy.toml` forbids (ADR-0033,
+/// symbols, and none of the abbreviations that `clippy.toml` forbids (ADR-0033,
 /// point 3; strict-rust task `naming-rules`).
 const IDENTIFIER_LINTS: [&str; 2] = ["min_ident_chars", "disallowed_names"];
 
