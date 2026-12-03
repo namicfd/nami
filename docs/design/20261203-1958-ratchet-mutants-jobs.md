@@ -80,17 +80,18 @@ So the number of jobs must leave the tests far inside 120 s.
   the second test suite that was measured.
 - **The same route, for a test that depends on time.** A test that fails when it is slowed, by
   its own window rather than nextest's limit, fails more often under contention, and a failure
-  under a mutant counts as caught. `ratchet::mutants::tests::the_null_run_has_a_time_limit`
-  reads a file that a shell writes within the 1 s it is given. Such a test is a bug in the test
-  (ADR-0009: no retries for test failures), but no check finds it. Issue #365 tracks this one.
+  under a mutant counts as caught. Such a test is a bug in the test (ADR-0009: no retries for
+  test failures), but no check finds it. The one known, `the_null_run_has_a_time_limit` in
+  `ratchet::mutants`, which read a file that a shell had to write within 1 s, is fixed in this
+  ADR's PR (#365): it now finds the process by a marker in its command line, so a slow host can
+  make it check less, never fail.
 - **Reproducibility.** ADR-20261202-0854 keeps the corpus's observations reproducible from the
   seed. The mutation run never was, fully: under one job its outcomes already depend on the
   machine's speed, through cargo-mutants' timeout and nextest's limit. Two jobs add a dependence
   on the thread count and on the other job's load, in the window above.
 - **Merging.** This is a deliberate loosening, approved with this ADR, so the code owner's
-  approval of its PR is the decision on it, and the code owner merges it as ADR-0022's
-  Consequences say for such a loosening: with the ruleset's admin bypass, or through the queue
-  if every check passes there.
+  approval of its PR is the decision on it, and the maintainer merges it with the ruleset's
+  admin bypass (ADR-0022, point 8).
 - Each job builds in its own copy of the tree, with its own target directory: about 0.7 GB of
   disk and 0.7 GB of memory at peak more for the second job.
 - A local `cargo xtask ratchet` on a large machine runs 2 jobs as well, like the home runner.
