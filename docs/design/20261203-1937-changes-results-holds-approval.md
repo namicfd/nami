@@ -46,7 +46,8 @@ reviewer's half before M0's tasks that change solver output.
 
 - `cargo xtask review` (`xtask/src/review.rs`, `HOLD_LABEL`): `select` reports a labelled pull
   request as held, `post` judges the labels again, and `decide` posts a held review as a
-  `COMMENT`. An assertion in `decide` refuses to approve a held one.
+  `COMMENT`. An assertion in `post`, on the event it is about to post, refuses to approve
+  a held one on any path.
 - The tests in `xtask/src/review/tests.rs`: a labelled pull request is selected as held and
   never approved, by `decide` and end to end through `post`, while the same pull request
   without the label is approved; and in `xtask/src/review/forge.rs`, a pull request whose

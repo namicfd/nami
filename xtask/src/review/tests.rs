@@ -798,7 +798,9 @@ fn select_holds_a_pull_request_that_changes_results() {
     assert!(matches!(selected(stranger), Selection::None(_)));
     let output = Selection::Held.output();
     assert!(output.starts_with("kind=ai\nreason="), "{output}");
-    assert!(output.contains("`changes-results`") && output.contains("approves nothing"));
+    // The messages name the label that is matched, so renaming it cannot leave them stale.
+    let label = format!("`{}`", super::HOLD_LABEL);
+    assert!(output.contains(&label) && output.contains("approves nothing"), "{output}");
 }
 
 // Goal: a held review never approves. Clean, it is a "Not approved" verdict on the head that
@@ -814,7 +816,8 @@ fn a_held_review_posts_its_findings_and_never_approves() {
     assert_eq!((clean.event, clean.resolve.clone()), ("COMMENT", vec!["T1".to_owned()]));
     let verdict = format!("**Not approved** `{HEAD}`: the CI review found nothing blocking.");
     assert!(clean.body.starts_with(&verdict), "{}", clean.body);
-    assert!(clean.body.contains("labelled `changes-results`"), "{}", clean.body);
+    let label = format!("labelled `{}`", super::HOLD_LABEL);
+    assert!(clean.body.contains(&label), "{}", clean.body);
     let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &held, "1");
     assert_eq!((found.event, found.comments.len()), ("COMMENT", 1));
     assert!(found.body.contains("labelled `changes-results`"), "{}", found.body);

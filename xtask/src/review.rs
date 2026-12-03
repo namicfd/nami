@@ -763,23 +763,13 @@ fn post(
     }
     let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, trust);
     let threads = unsettled(owner_edited, trust, &pull.author);
-    let files = forge.files(number)?;
-    let commentable: Vec<Commentable> = files
-        .iter()
-        .map(|file| Commentable {
-            path: file.path.clone(),
-            lines: file.patch.as_deref().map_or_else(Vec::new, placement::head_lines),
-        })
-        .collect();
-    let needs_numerics =
-        files.iter().any(|file| NUMERICAL_PATHS.iter().any(|prefix| file.path.starts_with(prefix)));
+    let (commentable, needs_numerics) = commentable(&forge.files(number)?);
     // A delta stands on the verdict on `since`: the post job checks that there is one, and
     // takes no other job's word for it (ADR-20261202-0631).
     let unfounded = match since {
-        Some(base) => {
-            let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
-            !heads.iter().any(|earlier| earlier == base)
-        }
+        Some(base) => !scope::reviewed_heads(&forge.reviews(number)?, reviewer)
+            .iter()
+            .any(|earlier| earlier == base),
         None => false,
     };
     let decision = match &answer.outcome {
@@ -802,6 +792,13 @@ fn post(
     for id in &decision.resolve {
         poster.resolve(id)?;
     }
+    // Every path above, verdict or not, must leave a held pull request unapproved.
+    if held {
+        assert_eq!(
+            decision.event, "COMMENT",
+            "a pull request labelled `{HOLD_LABEL}` is never approved"
+        );
+    }
     let request = forge::review_request(head, decision.event, &decision.body, &decision.comments);
     let url = poster.review(number, &request)?;
     assert!(!url.is_empty(), "GitHub names the review it posted");
@@ -816,6 +813,22 @@ fn post(
         Err(error) => format!("; the head could not be read again: {error}"),
     };
     Ok(format!("{} on #{number} at {head}: {url}{note}\n", decision.event))
+}
+
+/// The lines of `files` that a thread can go on, and whether one of them is under one of
+/// [`NUMERICAL_PATHS`], so that `numerics-verifier` must have run.
+fn commentable(files: &[ChangedFile]) -> (Vec<Commentable>, bool) {
+    let lines: Vec<Commentable> = files
+        .iter()
+        .map(|file| Commentable {
+            path: file.path.clone(),
+            lines: file.patch.as_deref().map_or_else(Vec::new, placement::head_lines),
+        })
+        .collect();
+    let needs_numerics =
+        files.iter().any(|file| NUMERICAL_PATHS.iter().any(|prefix| file.path.starts_with(prefix)));
+    assert_eq!(lines.len(), files.len(), "one entry per changed file");
+    (lines, needs_numerics)
 }
 
 /// The reviewer's `threads` without those that a code owner resolved, which are settled: only
@@ -969,7 +982,6 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
     }
     let body = review_body(&verdict, found, (ignored, diff.since), cost);
     assert!(!approve || comments.is_empty(), "an approval opens no thread");
-    assert!(!(approve && diff.held), "a pull request labelled `{HOLD_LABEL}` is never approved");
     let event = if approve { "APPROVE" } else { "COMMENT" };
     Decision { event, body, comments, reopen, resolve }
 }
