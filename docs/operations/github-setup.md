@@ -446,12 +446,13 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 
 1. **The GitHub App `nami-runners`.** Create it as in step 5: webhooks off, only on this account. **Organisation** permission: Self-hosted runners, read and write. **No repository permission**, beyond `metadata: read`, which GitHub adds to every app. Install it on the organisation, with **Only select repositories** and only `nami`; its organisation permission still reaches all of the organisation's runners and runner groups. Give it no bypass in any ruleset. Generate a private key and give it to the pool on the maintainer's machine, outside every runner's virtual machine, readable only by the pool's own system user; it never goes into a GitHub secret, a runner or an agent's sandbox.
 2. **The runner group.** Settings of the organisation → Actions → Runner groups → **Default**: allow public repositories, and under repository access choose **Selected repositories** with only `nami`.
-3. **The switches.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
-   - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
-   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937). Set it only once the host's gatekeeper admits `ci.yml` and `guardrails.yml` as [self-hosted-runners.md](self-hosted-runners.md) says, and its pool has the 6 slots that ADR sizes; otherwise the checks fail on a refusal, or wait.
+3. **The host side, before either switch.** From the maintainer's local runbook: for the required checks, install the host side's configuration, rebuild the image with the gatekeeper's policy that admits `ci.yml` and `guardrails.yml` as [self-hosted-runners.md](self-hosted-runners.md) says, and restart the pool with the 6 slots that ADR-20261203-0937 sizes.
 4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's `pull_request` job that asks for the runner; its merge group, once you approved and queued it, runs at home (ADR-20261203-0937, point 4).
+5. **The switches, last.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
+   - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
+   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937, point 10). Set it only after point 3 is done. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, it sends every same-repository pull request's required checks home, the gatekeeper refuses them all, and every pull request's CI fails. Merging the workflows before this point is harmless: with the variable unset, no check asks for the runner.
 
-With `gh`, as the maintainer, for points 2 and 3 (`<id>` is the Default group's ID, which the first command prints):
+With `gh`, as the maintainer, for points 2 and 5 (`<id>` is the Default group's ID, which the first command prints):
 
 ```sh
 ORG=namicfd
@@ -485,7 +486,7 @@ Expect:
 - `NAMI_NIGHTLY_RUNNER` among the variables while the shards should run at home, and `NAMI_CHECKS_RUNNER` while the checks should;
 - the fork approval policy `all_external_contributors`.
 
-Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-to-end test of the shards: the log of each `mutants (full)` job starts with `Runner name: nami-home-…`, and "Set up runner" shows the gatekeeper's verdict. For the checks, the next pull request from `namicfd/nami` is the test: the logs of `gate (checks)`, `gate (tests)`, `gate (release-checked tests)`, `lints (UI tests)`, `base gate`, `ratchet (head)` and `ratchet` start with `Runner name: nami-home-…`, those of `gate` and `ratchet (pull request head)` do not, and the required checks pass. Its run in the merge queue tests the `merge_group` rule.
+Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-to-end test of the shards: the log of each `mutants (full)` job starts with `Runner name: nami-home-…`, and "Set up runner" shows the gatekeeper's verdict. For the checks, the first pull request by `nami-agent[bot]` after `NAMI_CHECKS_RUNNER` is set is the live test: the logs of `gate (checks)`, `gate (tests)`, `gate (release-checked tests)`, `lints (UI tests)`, `base gate`, `ratchet (head)` and `ratchet` start with `Runner name: nami-home-…`, those of `gate` and `ratchet (pull request head)` do not, and the required checks pass. Its run in the merge queue tests the `merge_group` rule.
 
 ### Rotate or revoke
 

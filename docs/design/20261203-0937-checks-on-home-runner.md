@@ -76,8 +76,10 @@ approved it (point 4). The maintainer decided to run the checks at home on these
    **The exception is the merge queue.** A `merge_group` event names no pull request, so the
    fork guard does not apply, and the gatekeeper admits every merge group on
    `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only after
-   the code owner approved its last push (the ruleset on `main`, ADR-0009); `queue.yml` never
-   queues one. Its merge group's code then runs at home, as it would after the merge anyway,
+   the code owner's own approval: the ruleset on `main` requires an approval of the last push
+   by someone other than its pusher (ADR-0009), the reviewer app reviews only the pull requests
+   of `nami-agent[bot]` and the code owners, and `queue.yml` never queues one. Its merge
+   group's code then runs at home, as it would after the merge anyway,
    through `ci.yml`'s `push` run on `main` and the nightly shards (ADR-20261202-2031). So fork
    code runs at home only once the code owner has approved it for `main`.
 5. **No job that holds a key runs there**, as ADR-20261202-2031's point 3 says. The jobs that
@@ -101,6 +103,15 @@ approved it (point 4). The maintainer decided to run the checks at home on these
    this ADR first.
 9. **The infrastructure is the maintainer's**, as ADR-20261202-2031's point 8 says. Its last
    sentence, "required checks on the home runner would need a new ADR", is this ADR.
+10. **The host side comes first, and `NAMI_CHECKS_RUNNER` is set last.** The maintainer first
+    deploys the host side of this ADR: its configuration installed, the image rebuilt with the
+    gatekeeper's policy of point 3, and the pool restarted with its 6 slots (Evidence). Only
+    then is the variable set. Set while the pool still runs an image whose gatekeeper admits
+    only `post-merge.yml` (ADR-20261202-2031, point 2), it would send every same-repository
+    pull request's required checks home, the gatekeeper would refuse them all, and every pull
+    request's CI would fail. Merging this ADR and its workflow changes first is harmless: with
+    the variable unset, no check asks for the runner. The first pull request by
+    `nami-agent[bot]` with its checks at home is the live test.
 
 ## Enforcement
 
@@ -119,7 +130,8 @@ approved it (point 4). The maintainer decided to run the checks at home on these
 - **GitHub's fork approval** (point 4): the repository's setting makes every external
   contributor's workflow wait for approval.
 - **Not enforced in the repository:** the virtual machine's isolation and network rule
-  (point 6), the host's slot count and sizes. They rest on the maintainer's setup.
+  (point 6), the host's slot count and sizes, and the order of point 10. They rest on the
+  maintainer's setup.
 
 ## Consequences
 
@@ -180,11 +192,13 @@ Measured by the maintainer's session on the host, and on GitHub's runners:
 | `base gate` | 10 s | about 60 s |
 | `ratchet (head)` observe, a typical pull request | 14 s | 63 s |
 | `ratchet (head)` observe, a lint pull request | 163 s | 400 s |
-| the judge | 19 to 22 s | about 300 s |
+| the judge's judging step, a lint or rule pull request | about 20 s | 131 to 135 s |
 
-On a pull request that changes `lints/`, the judge builds `cargo-dylint` from source into
-`RUNNER_TEMP` on both pools; the figures above do not say which kind of pull request each judge
-time was measured on. The medians on GitHub's runners, `ci` at 4.6 minutes and the ratchet's
+The judge's figures come from the runs of #222 and #237, both lint or rule pull requests: its
+judging step was about 6 to 7 times faster at home. They leave out the judge's build of
+`cargo-dylint` from source into `RUNNER_TEMP`, which such a pull request runs on both pools and
+which was not measured at home. The judge of a typical pull request, one that does not change
+the rules, was not measured at home. The medians on GitHub's runners, `ci` at 4.6 minutes and the ratchet's
 chain at 7.1, are as the maintainer's session reported them, without a stated sample. The
 end-to-end figures at home, `ci` at about 1 to 1.5 minutes and the ratchet's chain at about 1
 to 1.5 for a typical pull request, are estimates.
