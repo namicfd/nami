@@ -121,8 +121,9 @@ fn ci_installs_software_vulkan() {
 // Mesa's software Vulkan driver and the loader when the runner lacks them, as the test jobs do
 // (`ci_installs_software_vulkan`): a shard whose mutants include taskui's runs its renders,
 // in the baseline and for each mutant. The jobs are found by their command, in any shape
-// (`mutation_jobs_are_found_in_every_shape`), and none of them may skip the install
-// (`a_skipped_mutation_step_is_rejected`).
+// (`mutation_jobs_are_found_in_every_shape`), and none of them may skip the install or the
+// mutants (`a_skipped_mutation_step_is_rejected`). Only `mutants (diff, advisory)` may fail
+// while it passes, through its job-level `continue-on-error:` (ADR-0009).
 #[test]
 fn mutation_jobs_install_software_vulkan() {
     let directory = xtask::workspace_root().join(".github/workflows");
@@ -143,6 +144,9 @@ fn mutation_jobs_install_software_vulkan() {
     for file in &files {
         for job in mutation_jobs(&read(&format!(".github/workflows/{file}"))) {
             assert_eq!(check_vulkan(&job, runs_mutants), Ok(()), "{file}: job `{}`", job.key);
+            let advisory = file == "mutants.yml" && job.key == "mutants-diff";
+            let failing = at_job_level(&job, "continue-on-error:");
+            assert!(advisory || !failing, "{file}: job `{}` fails when it fails", job.key);
             found.push(format!("{file}: {}", job.key));
         }
     }
@@ -226,7 +230,7 @@ fn a_skipped_or_failing_test_step_is_rejected() {
 // `continue-on-error:` at the job's level, which `mutants (diff, advisory)` has (ADR-0009). It
 // rejects the same job with an `if:` at the job's level, on the install step or on the mutants
 // step, with `continue-on-error:` on a step, or with the install after the mutants step: each
-// would let the mutants run without the driver.
+// would let the mutants run without the driver, be skipped, or fail while the job passes.
 #[test]
 fn a_skipped_mutation_step_is_rejected() {
     let command = "cargo mutants --shard \"$SHARD\" --test-tool nextest";
@@ -258,16 +262,40 @@ fn a_skipped_mutation_step_is_rejected() {
     assert!(error.contains("installs, runs"), "rejected for its order: {error}");
 }
 
+// Goal: a step's `continue-on-error:` is rejected also where the steps are written at the
+// indentation of `steps:`, so that `- continue-on-error: true` opens a step at the job's own
+// indentation: a step there is not mistaken for a key of the job.
+#[test]
+fn a_failing_step_at_the_jobs_indentation_is_rejected() {
+    let workflow = |command: &str| {
+        format!(
+            "name: x\njobs:\n  tests:\n    steps:\n    - continue-on-error: true\n      \
+             name: m\n      run: |\n{MESA}    - name: t\n      run: {command}\n"
+        )
+    };
+    let tests = test_jobs(&workflow("just test"));
+    assert_eq!(tests.len(), 1, "one test job");
+    let mutants = mutation_jobs(&workflow("cargo mutants --shard 0/2"));
+    assert_eq!(mutants.len(), 1, "one mutation job");
+    let outcomes = [check_test_job(&tests[0]), check_vulkan(&mutants[0], runs_mutants)];
+    for outcome in outcomes {
+        let error = outcome.expect_err("a failing step is rejected");
+        assert!(error.contains("step `continue-on-error:`"), "rejected for its step: {error}");
+    }
+}
+
 /// A workflow with one job, `tests`, whose first step installs Mesa's driver and whose second
 /// runs `command`. `head` goes at the job's level, `install` on the first step and `run` on
 /// the second after its `run:`; a later step follows.
 fn one_job(head: &str, install: &str, command: &str, run: &str) -> String {
+    for lines in [head, install, run] {
+        assert!(lines.is_empty() || lines.ends_with('\n'), "whole lines: {lines:?}");
+    }
     let workflow = format!(
         "name: x\njobs:\n  tests:\n{head}    runs-on: ubuntu-latest\n    steps:\n\
          \x20     - name: m\n{install}        run: |\n{MESA}      - name: t\n\
          \x20       run: {command}\n{run}{LATER}"
     );
-    assert!(workflow.contains(command), "the job runs {command}");
     workflow
 }
 
@@ -295,24 +323,26 @@ fn mutation_jobs(workflow: &str) -> Vec<Job> {
 
 /// The jobs of `workflow` with a line that `runs` matches.
 fn jobs_running(workflow: &str, runs: fn(&str) -> bool) -> Vec<Job> {
-    let all = jobs(workflow);
-    let total = all.len();
-    let matched: Vec<Job> =
-        all.into_iter().filter(|job| job.lines.iter().any(|line| runs(line))).collect();
-    assert!(matched.len() <= total, "a subset of the workflow's jobs");
-    matched
+    jobs(workflow).into_iter().filter(|job| job.lines.iter().any(|line| runs(line))).collect()
+}
+
+/// Whether a line of `job` is one of the job's own keys and starts with `key`, such as `if:`:
+/// it is indented by four spaces and does not open a step (`- `), which a step written at the
+/// indentation of `steps:` does.
+fn at_job_level(job: &Job, key: &str) -> bool {
+    assert!(key.ends_with(':'), "a key ends in `:`: {key}");
+    let own = |line: &str, indent: usize| indent == 4 && !line.starts_with("- ");
+    job.lines
+        .iter()
+        .zip(&job.indents)
+        .any(|(line, &indent)| own(line, indent) && line.starts_with(key))
 }
 
 /// Whether `job`, a test job, passes [`check_vulkan`] and also has no `continue-on-error:` at
 /// the job's level, which would let its tests fail while the job passes.
 fn check_test_job(job: &Job) -> Result<(), String> {
     check_vulkan(job, runs_the_tests)?;
-    let job_level = job
-        .lines
-        .iter()
-        .zip(&job.indents)
-        .any(|(line, &indent)| indent == 4 && line.starts_with("continue-on-error:"));
-    if job_level {
+    if at_job_level(job, "continue-on-error:") {
         return Err(format!("job `{}` has no job-level `continue-on-error:`", job.key));
     }
     Ok(())
@@ -353,13 +383,10 @@ fn check_vulkan(job: &Job, runs: fn(&str) -> bool) -> Result<(), String> {
         }
         assert!(indent >= 4, "a job's lines are indented under its key");
     }
-    let job_level = job
-        .lines
-        .iter()
-        .zip(&job.indents)
-        .any(|(line, &indent)| indent == 4 && line.starts_with("if:"));
+    let job_level = at_job_level(job, "if:");
     let failing = job.lines.iter().zip(&job.indents).any(|(line, &indent)| {
-        indent > 4 && line.strip_prefix("- ").unwrap_or(line).starts_with("continue-on-error:")
+        let step = indent != 4 || line.starts_with("- ");
+        step && line.strip_prefix("- ").unwrap_or(line).starts_with("continue-on-error:")
     });
     if job_level || failing {
         return Err(format!("job `{key}` has no job-level `if:` and no step `continue-on-error:`"));
@@ -387,31 +414,33 @@ fn runs_the_tests(line: &str) -> bool {
     command.contains("just test") || (cargo && command.contains("--workspace"))
 }
 
-/// True if `line`, a job's trimmed line, tests mutants with cargo-mutants, in the shapes of
-/// [`runs_the_tests`]: the command contains `cargo mutants` and not `--list`, which only lists
-/// the mutants and runs no test.
+/// True if `line`, a job's trimmed line, tests mutants with cargo-mutants: its command
+/// ([`command`]) contains `cargo mutants` and not `--list`, which only lists the mutants and
+/// runs no test.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all: `cargo +<toolchain> mutants`, `cargo-mutants`, and `cargo` and `mutants` on lines of
-/// their own. Such a job's baseline still fails on a runner without a Vulkan driver once its
-/// shard holds a taskui mutant, so a missing install shows as a red run. A `--list` on a later
-/// line of the same command is not seen, so that command counts as a run: its job must then
-/// install the driver although it needs none, which errs on the strict side.
+/// at all: `cargo +<toolchain> mutants`, `cargo-mutants`, `cargo` and `mutants` on lines of
+/// their own, and a line that both lists and runs, such as
+/// `cargo mutants --list > all && cargo mutants --shard 0/2`. Such a job's baseline still fails on
+/// a runner without a Vulkan driver once its shard holds a taskui mutant, so a missing install
+/// shows as a red run. A `--list` on a later line of the same command is not seen, so that command
+/// counts as a run: its job must then install the driver although it needs none, which errs on the
+/// strict side.
 fn runs_mutants(line: &str) -> bool {
     command(line)
         .is_some_and(|command| command.contains("cargo mutants") && !command.contains("--list"))
 }
 
-/// The command on `line`, a job's trimmed line, in the shapes [`runs_the_tests`] names, or
-/// `None` for a step's `name:`, which runs nothing.
+/// What `line`, a job's trimmed line, is read as a command: the text after `run:` on a `run:`
+/// or `- run:` line, and any other line as it is (the lines of a `run: |` or `run: >-` block,
+/// but also keys such as `env:` or `uses:`, which errs on the strict side), or `None` for a
+/// step's `name:`, which runs nothing.
 fn command(line: &str) -> Option<&str> {
     let step = line.strip_prefix("- ").unwrap_or(line);
     if step.starts_with("name:") {
         return None;
     }
-    let command = step.strip_prefix("run:").map_or(step, str::trim_start);
-    assert!(command.len() <= line.len(), "the command is part of the line");
-    Some(command)
+    Some(step.strip_prefix("run:").map_or(step, str::trim_start))
 }
 
 /// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
