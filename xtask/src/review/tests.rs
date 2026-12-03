@@ -112,6 +112,7 @@ fn pull(author: &str, account: Account, head_ref: &str) -> PullFacts {
         base_sha: "f".repeat(40),
         title: "A change".to_owned(),
         body: "Why".to_owned(),
+        labels: Vec::new(),
     }
 }
 
@@ -173,7 +174,7 @@ fn owners() -> Trust {
 
 /// A diff of `files` that needs no numerics review.
 fn diff(files: &[Commentable]) -> Diff<'_> {
-    Diff { files, needs_numerics: false, head: HEAD, since: None }
+    Diff { files, needs_numerics: false, head: HEAD, since: None, held: false }
 }
 
 // Goal: a thread whose finding was withheld, because someone else edited it, is never resolved,
@@ -548,7 +549,8 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
 #[test]
 fn numerical_changes_need_numerics_verifier() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let numerical =
+        Diff { files: &files, needs_numerics: true, head: HEAD, since: None, held: false };
     let skipped = decide(&findings(vec![], &[]), &[], &numerical, "1");
     assert_eq!(skipped.event, "COMMENT");
     assert!(skipped.body.starts_with("**No verdict**"), "{}", skipped.body);
@@ -772,6 +774,71 @@ fn post_resolves_then_reviews_the_head() {
     let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
     assert!(post(&over, budget).starts_with("COMMENT on #1"));
     assert!(over.writes.borrow()[0].contains("ran over its budget"));
+}
+
+/// A pull request by the agents' app with the labels `labels`.
+fn labelled(labels: &[&str]) -> PullFacts {
+    let mut facts = pull("nami-agent[bot]", Account::App, "fix");
+    facts.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+    facts
+}
+
+// Goal: a trusted author's PR labelled `changes-results`, in any case, is selected as held: the
+// model reviews it (`kind=ai`), and the reason says that nothing is approved. Another label
+// changes nothing, and the label does not make an untrusted author's PR reviewed
+// (ADR-20261203-1937).
+#[test]
+fn select_holds_a_pull_request_that_changes_results() {
+    let selected = |facts: PullFacts| select(&fake(facts, vec![]), &owners(), 1, HEAD).unwrap();
+    assert_eq!(selected(labelled(&["docs", "changes-results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["Changes-Results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["docs", "changes-results-later"])), Selection::Ai);
+    let mut stranger = pull("someone", Account::User, "fix");
+    stranger.labels = vec!["changes-results".to_owned()];
+    assert!(matches!(selected(stranger), Selection::None(_)));
+    let output = Selection::Held.output();
+    assert!(output.starts_with("kind=ai\nreason="), "{output}");
+    assert!(output.contains("`changes-results`") && output.contains("approves nothing"));
+}
+
+// Goal: a held review never approves. Clean, it is a "Not approved" verdict on the head that
+// says nothing blocked and that the label waits for a human, and it still resolves the fixed
+// threads; with a blocking finding, it posts the thread as usual and says the same
+// (ADR-20261203-1937).
+#[test]
+fn a_held_review_posts_its_findings_and_never_approves() {
+    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
+    let held = Diff { held: true, ..diff(&files) };
+    let open = [thread("T1")];
+    let clean = decide(&findings(vec![], &["T1"]), &open, &held, "1");
+    assert_eq!((clean.event, clean.resolve.clone()), ("COMMENT", vec!["T1".to_owned()]));
+    let verdict = format!("**Not approved** `{HEAD}`: the CI review found nothing blocking.");
+    assert!(clean.body.starts_with(&verdict), "{}", clean.body);
+    assert!(clean.body.contains("labelled `changes-results`"), "{}", clean.body);
+    let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &held, "1");
+    assert_eq!((found.event, found.comments.len()), ("COMMENT", 1));
+    assert!(found.body.contains("labelled `changes-results`"), "{}", found.body);
+    let review = earlier(REVIEWER, HEAD, &clean.body);
+    assert_eq!(super::scope::reviewed_heads(&[review], REVIEWER), [HEAD], "a verdict");
+    let unheld = decide(&findings(vec![], &[]), &[], &diff(&files), "1");
+    assert!(!unheld.body.contains("changes-results"), "{}", unheld.body);
+}
+
+// Goal: `post` reads the labels itself: a clean answer for a PR labelled `changes-results`
+// resolves the fixed thread and posts a `COMMENT`, never an `APPROVE`; the same answer for the
+// same PR without the label approves (ADR-20261203-1937).
+#[test]
+fn post_holds_the_approval_of_a_labelled_pull_request() {
+    let held = fake(labelled(&["changes-results"]), vec![thread("T1")]);
+    let printed = post(&held, &answer(r#""T1""#));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = held.writes.borrow();
+    assert_eq!(writes[0], "resolve T1");
+    assert!(writes[1].contains(r#""event": "COMMENT""#), "{}", writes[1]);
+    assert!(writes[1].contains("labelled `changes-results`"), "{}", writes[1]);
+    assert!(!writes[1].contains("APPROVE"), "{}", writes[1]);
+    let unlabelled = fake(labelled(&[]), vec![thread("T1")]);
+    assert!(post(&unlabelled, &answer(r#""T1""#)).starts_with("APPROVE on #1"));
 }
 
 // Goal: options are checked: a short SHA, a bad number and a reviewer login that is not an
