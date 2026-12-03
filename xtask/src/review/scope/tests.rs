@@ -26,8 +26,8 @@ fn commit(scratch: &Scratch, files: &[(&str, &str)], message: &str) -> String {
     for (path, text) in files {
         scratch.write(path, text);
     }
-    let _ = git(scratch.root(), &["add", "--all"]);
-    let _ = git(scratch.root(), &["commit", "--quiet", "--no-gpg-sign", "-m", message]);
+    let _: String = git(scratch.root(), &["add", "--all"]);
+    let _: String = git(scratch.root(), &["commit", "--quiet", "--no-gpg-sign", "-m", message]);
     git(scratch.root(), &["rev-parse", "HEAD"])
 }
 
@@ -53,9 +53,9 @@ fn merge(scratch: &Scratch, other: &str, resolved: &[(&str, &str)]) -> String {
 fn a_push_on_a_reviewed_head_is_a_delta() {
     let scratch = Scratch::new("review-scope-push");
     let root = scratch.root();
-    let _ = git(root, &["init", "--quiet", "--initial-branch", "main"]);
+    let _: String = git(root, &["init", "--quiet", "--initial-branch", "main"]);
     let base = commit(&scratch, &[("a.txt", "a\n")], "main");
-    let _ = git(root, &["checkout", "--quiet", "-b", "pr"]);
+    let _: String = git(root, &["checkout", "--quiet", "-b", "pr"]);
     let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
     let head = commit(&scratch, &[("b.txt", "new\n")], "second");
 
@@ -76,7 +76,7 @@ fn a_push_on_a_reviewed_head_is_a_delta() {
     let unknown = scope(root, Some(&"7".repeat(40)), &head, &base);
     let not_here = matches!(&unknown, Ok(Scope::Full(reason)) if reason.contains("not in this"));
     assert!(not_here, "{unknown:?}");
-    let _ = git(root, &["checkout", "--quiet", "-b", "rewritten", &base]);
+    let _: String = git(root, &["checkout", "--quiet", "-b", "rewritten", &base]);
     let rewritten = commit(&scratch, &[("a.txt", "a\nrewritten\n")], "force-pushed");
     let pushed = scope(root, Some(&reviewed), &rewritten, &base);
     let full = matches!(&pushed, Ok(Scope::Full(reason)) if reason.contains("not an ancestor"));
@@ -90,17 +90,18 @@ fn a_push_on_a_reviewed_head_is_a_delta() {
 fn a_merge_of_main_leaves_main_s_changes_out() {
     let scratch = Scratch::new("review-scope-merge");
     let root = scratch.root();
-    let _ = git(root, &["init", "--quiet", "--initial-branch", "main"]);
-    let _ = commit(&scratch, &[("a.txt", "a\n"), ("c.txt", "c\n")], "main");
-    let _ = git(root, &["checkout", "--quiet", "-b", "pr"]);
+    let _: String = git(root, &["init", "--quiet", "--initial-branch", "main"]);
+    let _: String = commit(&scratch, &[("a.txt", "a\n"), ("c.txt", "c\n")], "main");
+    let _: String = git(root, &["checkout", "--quiet", "-b", "pr"]);
     let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
-    let _ = git(root, &["checkout", "--quiet", "main"]);
+    let _: String = git(root, &["checkout", "--quiet", "main"]);
     let moved = commit(&scratch, &[("c.txt", "c\nfrom main\n")], "main moves");
-    let _ = git(root, &["checkout", "--quiet", "pr"]);
-    let _ = merge(&scratch, "main", &[]);
+    let _: String = git(root, &["checkout", "--quiet", "pr"]);
+    let _: String = merge(&scratch, "main", &[]);
     // The merge commit itself also edits the file that `main` changed: the author's edit.
     scratch.write("c.txt", "c\nfrom main\nin the merge\n");
-    let _ = git(root, &["commit", "--quiet", "--no-gpg-sign", "--all", "--amend", "--no-edit"]);
+    let _: String =
+        git(root, &["commit", "--quiet", "--no-gpg-sign", "--all", "--amend", "--no-edit"]);
     let head = commit(&scratch, &[("b.txt", "new\n")], "after the merge");
 
     let found = scope(root, Some(&reviewed), &head, &moved);
@@ -112,9 +113,9 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
     assert!(patch.contains("+in the merge"), "an edit inside the merge is reviewed: {patch}");
     assert!(!patch.contains("+reviewed"), "{patch}");
 
-    let _ = git(root, &["checkout", "--quiet", "main"]);
+    let _: String = git(root, &["checkout", "--quiet", "main"]);
     let clash = commit(&scratch, &[("a.txt", "a\nfrom main\n")], "main edits a.txt");
-    let _ = git(root, &["checkout", "--quiet", "pr"]);
+    let _: String = git(root, &["checkout", "--quiet", "pr"]);
     let resolved = merge(&scratch, "main", &[("a.txt", "a\nreviewed\nfrom main\n")]);
     let conflicted = scope(root, Some(&head), &resolved, &clash);
     let full = matches!(&conflicted, Ok(Scope::Full(reason)) if reason.contains("conflicts"));
@@ -128,9 +129,9 @@ fn a_merge_of_main_leaves_main_s_changes_out() {
 fn a_delta_that_is_not_utf8_is_a_full_review() {
     let scratch = Scratch::new("review-scope-latin1");
     let root = scratch.root();
-    let _ = git(root, &["init", "--quiet", "--initial-branch", "main"]);
+    let _: String = git(root, &["init", "--quiet", "--initial-branch", "main"]);
     let base = commit(&scratch, &[("a.txt", "a\n")], "main");
-    let _ = git(root, &["checkout", "--quiet", "-b", "pr"]);
+    let _: String = git(root, &["checkout", "--quiet", "-b", "pr"]);
     let reviewed = commit(&scratch, &[("a.txt", "a\nreviewed\n")], "first");
     // "café" in Latin-1: git diffs it as text, and its 0xE9 is no UTF-8.
     fs::write(root.join("latin1.txt"), b"caf\xe9\n").expect("the scratch is writable");

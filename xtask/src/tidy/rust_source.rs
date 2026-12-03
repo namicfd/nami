@@ -106,6 +106,23 @@ struct Visitor<'a> {
     violations: Vec<Violation>,
 }
 
+/// Who chose the parameter types of a function.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ParameterTypes {
+    /// The function's author: a free function, an inherent method or a trait's own method.
+    Chosen,
+    /// A trait: the function is a method of an `impl Trait for Type` block.
+    DictatedByTrait,
+}
+
+/// The state of the `const` item around a `const` item that the walk enters, handed back when
+/// it leaves.
+#[derive(Clone, Copy, Debug)]
+struct OuterConst {
+    /// True if the outer `const` item already holds a tolerance.
+    holds_tolerance: bool,
+}
+
 /// The parts of a function with a body that the rules look at.
 struct Function<'a> {
     /// Its attributes, such as `#[test]`.
@@ -139,9 +156,8 @@ impl Visitor<'_> {
         self.scope.is_nami() && self.scope != Scope::IndexModule
     }
 
-    /// Rules about a signature. `dictated_by_trait` is true for a method of an
-    /// `impl Trait for Type` block, whose parameter types the trait decides.
-    fn check_signature(&mut self, signature: &Signature, dictated_by_trait: bool) {
+    /// Rules about a signature, whose parameter types `types` says who chose.
+    fn check_signature(&mut self, signature: &Signature, types: ParameterTypes) {
         let name = &signature.ident;
         if let syn::Safety::Unsafe(unsafety) = &signature.safety {
             self.report_unsafe(unsafety.span);
@@ -151,7 +167,8 @@ impl Visitor<'_> {
                 "async functions are banned; functions run to completion (TIGER_STYLE.md)";
             self.report(asyncness.span, "async", message);
         }
-        if self.usize_restricted() && !dictated_by_trait && signature_mentions_usize(signature) {
+        let is_chosen = types == ParameterTypes::Chosen;
+        if self.usize_restricted() && is_chosen && signature_mentions_usize(signature) {
             let message = format!(
                 "`usize` in the signature of function `{name}`; use a typed index or count such \
                  as `CellIndex` or `CellCount` (ADR-0002)"
@@ -275,13 +292,14 @@ impl Visitor<'_> {
     }
 
     /// Enters a `const` item. Returns the state to hand back to [`Self::leave_const`].
-    fn enter_const(&mut self) -> bool {
+    fn enter_const(&mut self) -> OuterConst {
         self.const_depth += 1;
-        mem::replace(&mut self.const_holds_tolerance, false)
+        OuterConst { holds_tolerance: mem::replace(&mut self.const_holds_tolerance, false) }
     }
 
     /// Leaves a `const` item: a constant that holds a tolerance must say where it comes from.
-    fn leave_const(&mut self, outer_holds_tolerance: bool, name: &Ident, attributes: &[Attribute]) {
+    /// `outer` is what [`Self::enter_const`] returned for it.
+    fn leave_const(&mut self, outer: OuterConst, name: &Ident, attributes: &[Attribute]) {
         assert!(self.const_depth > 0, "a constant is left only after it was entered");
         self.const_depth -= 1;
         if self.const_holds_tolerance && !has_doc_comment(attributes) {
@@ -291,7 +309,7 @@ impl Visitor<'_> {
             );
             self.report(name.span(), "magic-tolerance", message);
         }
-        self.const_holds_tolerance = outer_holds_tolerance;
+        self.const_holds_tolerance = outer.holds_tolerance;
     }
 
     /// Applies the rules that can be decided on tokens to one token sequence of a macro body.
@@ -342,7 +360,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
-        self.check_signature(&node.sig, false);
+        self.check_signature(&node.sig, ParameterTypes::Chosen);
         self.check_body(&Function {
             attributes: &node.attrs,
             signature: &node.sig,
@@ -355,7 +373,12 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-        self.check_signature(&node.sig, self.in_trait_impl);
+        let types = if self.in_trait_impl {
+            ParameterTypes::DictatedByTrait
+        } else {
+            ParameterTypes::Chosen
+        };
+        self.check_signature(&node.sig, types);
         self.check_body(&Function {
             attributes: &node.attrs,
             signature: &node.sig,
@@ -365,7 +388,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
-        self.check_signature(&node.sig, false);
+        self.check_signature(&node.sig, ParameterTypes::Chosen);
         if let Some(block) = &node.default {
             self.check_body(&Function { attributes: &node.attrs, signature: &node.sig, block });
         }
@@ -1203,8 +1226,7 @@ fn lint_library_order(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation>
     if !path.starts_with(LINT_LIBRARY) {
         return violations;
     }
-    let is_root = path.file_name().is_some_and(|name| name == LINT_LIBRARY_ROOT);
-    let library = lint_library(file, is_root);
+    let library = lint_library(file, path);
     for list in &library.lists {
         let in_source_order = list.entries.is_sorted_by_key(|(_, line)| *line);
         assert!(in_source_order, "the {} are read in source order", list.holds);
@@ -1252,8 +1274,10 @@ fn sort_key(name: &str) -> String {
     key
 }
 
-/// The lists of the lint library that [`lint_library_order`] keeps sorted, read from `file`.
-fn lint_library(file: &syn::File, is_root: bool) -> LintLibrary {
+/// The lists of the lint library that [`lint_library_order`] keeps sorted, read from `file`,
+/// which lies at `location`.
+fn lint_library(file: &syn::File, location: &Path) -> LintLibrary {
+    let is_root = location.file_name().is_some_and(|name| name == LINT_LIBRARY_ROOT);
     let list = |holds| LintLibraryList { holds, entries: Vec::new() };
     let [mut documented, mut lints, mut passes, mut impls, mut registered, mut pass_registered] = [
         list("documented lints"),

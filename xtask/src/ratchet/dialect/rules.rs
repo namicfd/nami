@@ -69,7 +69,7 @@ pub fn call_sites(relative: &str, text: &str) -> Result<BTreeSet<CallSite>, Stri
         problem: None,
     };
     for attribute in &file.attrs {
-        reader.approve_if(attribute, is_doc(attribute), "a file attribute");
+        reader.approve_if(attribute, "a file attribute", is_doc);
     }
     for item in &items {
         reader.visit_item(item);
@@ -173,10 +173,15 @@ impl Reader<'_> {
         }
     }
 
-    /// Approves `attribute` when `allowed`, so the visit accepts it; otherwise flags it on
-    /// `position`.
-    fn approve_if(&mut self, attribute: &syn::Attribute, allowed: bool, position: &str) {
-        if allowed {
+    /// Approves `attribute` when `is_allowed` says so, so the visit accepts it; otherwise flags
+    /// it on `position`.
+    fn approve_if(
+        &mut self,
+        attribute: &syn::Attribute,
+        position: &str,
+        is_allowed: fn(&syn::Attribute) -> bool,
+    ) {
+        if is_allowed(attribute) {
             let _new = self.approved.insert(ptr::from_ref(attribute).addr());
         } else {
             let name = path_text(attribute.path());
@@ -186,9 +191,11 @@ impl Reader<'_> {
 
     /// Approves each of `attributes` that [`ITEM_ATTRIBUTES`] allows, and flags the others.
     fn item_attributes(&mut self, attributes: &[syn::Attribute], position: &str) {
+        let is_item_attribute = |attribute: &syn::Attribute| {
+            ITEM_ATTRIBUTES.iter().any(|name| attribute.path().is_ident(name))
+        };
         for attribute in attributes {
-            let allowed = ITEM_ATTRIBUTES.iter().any(|name| attribute.path().is_ident(name));
-            self.approve_if(attribute, allowed, position);
+            self.approve_if(attribute, position, is_item_attribute);
         }
     }
 

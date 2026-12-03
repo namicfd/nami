@@ -26,9 +26,9 @@ use std::{fs, io, panic, thread};
 
 use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
-use super::plant::{self, Rng};
+use super::plant::{self, Case, Ground, Rng};
 use super::tree::{Scratch, is_plain_relative};
-use super::{Check, Finding, NO_OBSERVATIONS, Step, Tools, Verdict};
+use super::{Check, Compared, Finding, NO_OBSERVATIONS, Readied, Step, Verdict};
 use crate::tidy;
 
 /// Where the tidy fixtures live, relative to the root.
@@ -147,36 +147,26 @@ pub(crate) struct Planting {
     pub text: String,
 }
 
-/// Where every base fixture goes in the head tree at `tree`, whose files are `files`: its
-/// virtual path and paths drawn from `rng`, each with a disguised header. The observer plants
-/// these; the judge draws them again from the same seed and requires a run of each.
+/// Where every base fixture goes on `ground`, the head tree: its virtual path and paths drawn
+/// from `rng`, each with a disguised header. The observer plants these; the judge draws them
+/// again from the same seed and requires a run of each.
 ///
 /// # Errors
 ///
 /// Returns what failed if a base fixture is broken.
 pub(crate) fn plan(
-    base: &Path,
+    ground: &Ground<'_>,
     fixtures: &[Fixture],
-    tree: &Path,
-    files: &[String],
     rng: &mut Rng,
 ) -> Result<Vec<Planting>, String> {
     let mut plantings = Vec::new();
     for (index, fixture) in fixtures.iter().enumerate() {
         let text = plant::disguise(&fixture.text, rng);
-        let expected = base_reports(base, fixture, &text)?;
-        let mut placements =
-            plant::placements(base, tree, &fixture.virtual_path, &text, &expected, files, rng);
+        let expected = base_reports(ground.base, fixture, &text)?;
+        let case = Case { virtual_path: &fixture.virtual_path, text: &text, expected: &expected };
+        let mut placements = plant::placements(ground, &case, rng);
         if fixture.fires {
-            let more = plant::scope_placements(
-                base,
-                tree,
-                &fixture.virtual_path,
-                &text,
-                &expected,
-                files,
-                rng,
-            );
+            let more = plant::scope_placements(ground, &case, rng);
             let new: Vec<PathBuf> =
                 more.into_iter().filter(|path| !placements.contains(path)).collect();
             placements.extend(new);
@@ -214,13 +204,9 @@ fn files_of(root: &Path) -> Result<Vec<String>, String> {
 /// nothing. What fails is recorded as the phase's failure, and the runs gathered are kept.
 /// The plantings run on several threads ([`run_plantings`]), each in a copy of the scratch
 /// tree of its own, which itself stays as it was copied; they are recorded in their order.
-pub(crate) fn observe(
-    base: &Path,
-    copied: Result<&Scratch, String>,
-    built: Result<&Path, String>,
-    tools: &Tools<'_>,
-    observed: &mut Observations,
-) {
+pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
+    let Compared { base, tools, .. } = *compared;
+    let Readied { copied, built } = readied;
     let inputs = copied.and_then(|copy| built.map(|xtask| (copy, xtask)));
     let (scratch, head_xtask) = match super::observing(tools, Step::TidyCorpus, inputs) {
         Ok(ready) => ready,
@@ -228,7 +214,8 @@ pub(crate) fn observe(
     };
     let drawing = fixtures(base).and_then(|fixtures| {
         let files = files_of(scratch.root())?;
-        let plantings = plan(base, &fixtures, scratch.root(), &files, &mut rng(observed.seed))?;
+        let ground = Ground { base, tree: scratch.root(), files: &files };
+        let plantings = plan(&ground, &fixtures, &mut rng(observed.seed))?;
         Ok((fixtures, plantings))
     });
     let (fixtures, plantings) = match drawing {
@@ -366,11 +353,9 @@ fn plant_and_run(corpus: &Corpus<'_>, planting: &Planting, tree: &Path) -> Outco
         }
     };
     let file = copy.root().join(&planting.placement);
-    let at = &planting.placement;
-    let mut runs = vec![run_tidy(corpus.head_xtask, copy.root(), fixture, at, "--file", &file)];
+    let mut runs = vec![run_tidy(corpus, planting, copy.root(), Target::File(&file))];
     if fixture.fires {
-        let root = copy.root().to_path_buf();
-        runs.push(run_tidy(corpus.head_xtask, &root, fixture, at, "--root", &root));
+        runs.push(run_tidy(corpus, planting, copy.root(), Target::Tree));
     }
     assert_eq!(runs.len(), if fixture.fires { 2 } else { 1 }, "a firing fixture runs twice");
     match planted.remove() {
@@ -394,18 +379,26 @@ fn record(outcomes: Vec<Outcome>, observed: &mut Observations) {
         }
     }
 }
-/// Runs the head's `xtask tidy <option> <argument>` and records it.
-fn run_tidy(
-    head_xtask: &Path,
-    root: &Path,
-    fixture: &Fixture,
-    placement: &Path,
-    option: &str,
-    argument: &Path,
-) -> Run {
-    let mut command = super::command(head_xtask, root);
+/// What a run of the head's tidy checks.
+#[derive(Clone, Copy, Debug)]
+enum Target<'a> {
+    /// One file, `tidy --file <file>`.
+    File(&'a Path),
+    /// The whole tree, `tidy --root <root>`.
+    Tree,
+}
+
+/// Runs the head's `xtask tidy` on `target` in the tree at `root`, where `planting` is planted,
+/// and records it.
+fn run_tidy(corpus: &Corpus<'_>, planting: &Planting, root: &Path, target: Target<'_>) -> Run {
+    let fixture = corpus.fixtures.get(planting.fixture).expect("a planting names a fixture");
+    let placement = &planting.placement;
+    let mut command = super::command(corpus.head_xtask, root);
+    let (option, argument, mode) = match target {
+        Target::File(file) => ("--file", file, "file"),
+        Target::Tree => ("--root", root, "tree"),
+    };
     let _command = command.arg("tidy").arg(option).arg(argument);
-    let mode = if option == "--file" { "file" } else { "tree" };
     let output = command.output();
     Run {
         subject: fixture.file.clone(),
@@ -457,12 +450,11 @@ pub(crate) fn rng(seed: u64) -> Rng {
 /// each fail the step, and none of them drops a finding of another planting. Without
 /// `observations` of these trees, it finds nothing.
 pub(crate) fn judge(
-    base: &Path,
-    head: &Path,
+    compared: &Compared<'_>,
     observations: Option<&Observations>,
-    tools: &Tools<'_>,
     verdict: &mut Verdict,
 ) {
+    let Compared { base, head, tools } = *compared;
     verdict.enter(Step::TidyCorpus);
     let Some(observed) = observations else {
         return verdict.skip(Step::TidyCorpus, NO_OBSERVATIONS);
@@ -480,8 +472,9 @@ pub(crate) fn judge(
         Ok(fixtures) => fixtures,
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
     };
-    let drawn = files_of(head)
-        .and_then(|files| plan(base, &fixtures, head, &files, &mut rng(observed.seed)));
+    let drawn = files_of(head).and_then(|files| {
+        plan(&Ground { base, tree: head, files: &files }, &fixtures, &mut rng(observed.seed))
+    });
     let plantings = match drawn {
         Ok(plantings) => plantings,
         Err(reason) => return verdict.fail(Step::TidyCorpus, reason),
@@ -505,7 +498,7 @@ pub(crate) fn judge(
                 continue;
             };
             found_runs += 1;
-            let judged = judge_run(base, head, fixture, &planting.text, run);
+            let judged = judge_run(compared, fixture, &planting.text, run);
             match verdict.inject(Step::TidyCorpus, tools, judged) {
                 Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
                 Err(problem) => verdict.fail(Step::TidyCorpus, problem),
@@ -526,12 +519,12 @@ pub(crate) fn judge(
 /// Judges one run of a case with the text `text`: the base's reports at the placement, against
 /// what the head printed.
 fn judge_run(
-    base: &Path,
-    head: &Path,
+    compared: &Compared<'_>,
     fixture: &Fixture,
     text: &str,
     run: &Run,
 ) -> Result<Vec<Finding>, String> {
+    let Compared { base, head, .. } = *compared;
     let placement = Path::new(&run.placement);
     let plain = is_plain_relative(placement) && tidy::is_walked(head, placement);
     // The judge drew the placement itself; a path in another scope class is drawn on purpose.
@@ -685,14 +678,20 @@ mod tests {
         path
     }
 
-    fn fixture(fires: bool) -> Fixture {
+    /// A fixture of rule `a` that passes.
+    fn passing() -> Fixture {
         Fixture {
             id: "a".to_owned(),
-            fires,
-            file: (if fires { "a.fires.fixture" } else { "a.passes.fixture" }).to_owned(),
+            fires: false,
+            file: "a.passes.fixture".to_owned(),
             virtual_path: "a.rs".into(),
             text: "fn a() {}\n".to_owned(),
         }
+    }
+
+    /// A fixture of rule `a` that fires.
+    fn firing() -> Fixture {
+        Fixture { fires: true, file: "a.fires.fixture".to_owned(), ..passing() }
     }
 
     fn planting(fixture: usize, placement: &str) -> Planting {
@@ -709,10 +708,10 @@ mod tests {
         head.write("kept.rs", "fn kept() {}\n");
         let bin = Scratch::new("ratchet-corpus-threads-bin");
         let head_xtask = stand_in(&bin, "");
-        let fixtures = [fixture(true), fixture(false)];
+        let fixtures = [firing(), passing()];
         let corpus = Corpus { pristine: head.root(), head_xtask: &head_xtask, fixtures: &fixtures };
         let plantings: Vec<Planting> = (0..24_usize)
-            .map(|index| planting(index % 2, &format!("d{index}/p{index}.rs")))
+            .map(|index| planting(index.rem_euclid(2), &format!("d{index}/p{index}.rs")))
             .collect();
         let work = Scratch::new("ratchet-corpus-threads-work");
         let alone = run_plantings(&corpus, &plantings, work.root(), 1);
@@ -760,7 +759,7 @@ mod tests {
         head.write("blocker", "a file where a directory must go\n");
         let bin = Scratch::new("ratchet-corpus-unplanted-bin");
         let head_xtask = stand_in(&bin, "");
-        let fixtures = [fixture(false)];
+        let fixtures = [passing()];
         let corpus = Corpus { pristine: head.root(), head_xtask: &head_xtask, fixtures: &fixtures };
         let plantings =
             [planting(0, "d0/p0.rs"), planting(0, "blocker/p1.rs"), planting(0, "d2/p2.rs")];
@@ -792,7 +791,7 @@ mod tests {
         head.write("kept.rs", "fn kept() {}\n");
         let bin = Scratch::new("ratchet-corpus-unrestored-bin");
         let head_xtask = stand_in(&bin, "touch \"$(dirname \"$3\")/left-behind\"");
-        let fixtures = [fixture(false)];
+        let fixtures = [passing()];
         let corpus = Corpus { pristine: head.root(), head_xtask: &head_xtask, fixtures: &fixtures };
         let plantings = [planting(0, "d0/p0.rs"), planting(0, "p1.rs")];
         let work = Scratch::new("ratchet-corpus-unrestored-work");

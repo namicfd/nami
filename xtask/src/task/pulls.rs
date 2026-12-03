@@ -43,31 +43,29 @@ impl Api for GhProcess {
     fn call(&self, arguments: &[&str]) -> Result<String, String> {
         assert!(!arguments.is_empty(), "gh runs a command");
         let mut command = Command::new("gh");
-        let _ = command.args(arguments).current_dir(&self.root).stdin(Stdio::null());
+        let _: &mut Command = command.args(arguments).current_dir(&self.root).stdin(Stdio::null());
         let output = command
             .output()
             .map_err(|error| format!("cannot run gh: {error}; install the GitHub CLI"))?;
-        printed(arguments, output.status.success(), output.stdout, &output.stderr)
+        let ran = if output.status.success() { Ok(output.stdout) } else { Err(&output.stderr[..]) };
+        printed(arguments, ran)
     }
 }
 
-/// What gh printed when it succeeded, or why `gh <arguments>` failed, with what it printed
-/// on stderr.
+/// What gh printed when it succeeded, or why `gh <arguments>` failed. `ran` is gh's stdout if
+/// it succeeded, and its stderr if it failed.
 ///
 /// # Errors
 ///
 /// When gh failed, or printed something that is not UTF-8.
-pub fn printed(
-    arguments: &[&str],
-    success: bool,
-    stdout: Vec<u8>,
-    stderr: &[u8],
-) -> Result<String, String> {
-    if !success {
-        let reason = String::from_utf8_lossy(stderr);
-        return Err(format!("`gh {}` failed: {}", arguments.join(" "), reason.trim()));
+pub fn printed(arguments: &[&str], ran: Result<Vec<u8>, &[u8]>) -> Result<String, String> {
+    match ran {
+        Ok(stdout) => String::from_utf8(stdout).map_err(|_| "gh printed invalid UTF-8".to_owned()),
+        Err(stderr) => {
+            let reason = String::from_utf8_lossy(stderr);
+            Err(format!("`gh {}` failed: {}", arguments.join(" "), reason.trim()))
+        }
     }
-    String::from_utf8(stdout).map_err(|_| "gh printed invalid UTF-8".to_owned())
 }
 
 /// [`Pulls`] that reads a pull request's head from GitHub's pulls API, with `gh api` through
@@ -80,8 +78,8 @@ pub struct GitHubPulls<'api> {
 
 /// The API is a trait object without `Debug`, so only the type is named.
 impl fmt::Debug for GitHubPulls<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("GitHubPulls").finish_non_exhaustive()
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("GitHubPulls").finish_non_exhaustive()
     }
 }
 
@@ -253,9 +251,9 @@ mod tests {
     // what gh said, and output that is not UTF-8 is an error.
     #[test]
     fn gh_output_counts_only_on_success() {
-        assert_eq!(printed(&["api", "x"], true, b"ok".to_vec(), b""), Ok("ok".to_owned()));
-        let failed = printed(&["api", "x"], false, b"ok".to_vec(), b" HTTP 404 \n");
+        assert_eq!(printed(&["api", "x"], Ok(b"ok".to_vec())), Ok("ok".to_owned()));
+        let failed = printed(&["api", "x"], Err(b" HTTP 404 \n"));
         assert_eq!(failed, Err("`gh api x` failed: HTTP 404".to_owned()));
-        assert!(printed(&["x"], true, vec![0xFF], b"").is_err(), "not UTF-8");
+        assert!(printed(&["x"], Ok(vec![0xFF])).is_err(), "not UTF-8");
     }
 }

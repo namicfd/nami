@@ -54,6 +54,26 @@ pub struct Stamp {
     minute: u32,
 }
 
+/// A calendar date, as written, not yet checked: [`Stamp::new`] checks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Date {
+    /// The year.
+    pub year: u32,
+    /// The month, from 1.
+    pub month: u32,
+    /// The day of the month, from 1.
+    pub day: u32,
+}
+
+/// A time of day to the minute, as written, not yet checked: [`Stamp::new`] checks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeOfDay {
+    /// The hour, from 0.
+    pub hour: u32,
+    /// The minute of the hour, from 0.
+    pub minute: u32,
+}
+
 /// What an `ADR-` reference names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reference {
@@ -67,7 +87,9 @@ impl Stamp {
     /// The stamp for this calendar minute, or `None` if no such minute exists or it lies
     /// outside the years [`YEAR_MIN`] to 9999, the last that four digits can write.
     #[must_use]
-    pub fn new(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Option<Self> {
+    pub fn new(date: Date, time: TimeOfDay) -> Option<Self> {
+        let Date { year, month, day } = date;
+        let TimeOfDay { hour, minute } = time;
         let is_valid = (YEAR_MIN..=9999).contains(&year)
             && (1..=12).contains(&month)
             && (1..=days_in_month(year, month)).contains(&day)
@@ -83,11 +105,12 @@ impl Stamp {
         if seconds >= SECONDS_BEFORE_YEAR_10000 {
             return None;
         }
-        let (year, month, day) = civil_from_days(seconds / SECONDS_PER_DAY);
-        let of_day = seconds % SECONDS_PER_DAY;
-        let hour = u32::try_from(of_day / 3600).expect("an hour of the day fits in u32");
-        let minute = u32::try_from(of_day % 3600 / 60).expect("a minute fits in u32");
-        Self::new(year, month, day, hour, minute)
+        let (year, month, day) = civil_from_days(seconds.div_euclid(SECONDS_PER_DAY));
+        let of_day = seconds.rem_euclid(SECONDS_PER_DAY);
+        let hour = u32::try_from(of_day.div_euclid(3600)).expect("an hour of the day fits in u32");
+        let minute =
+            u32::try_from(of_day.rem_euclid(3600).div_euclid(60)).expect("a minute fits in u32");
+        Self::new(Date { year, month, day }, TimeOfDay { hour, minute })
     }
 
     /// The minute after this one, carried into the hour, day, month and year as needed.
@@ -107,7 +130,8 @@ impl Stamp {
         if month == 13 {
             (month, year) = (1, year + 1);
         }
-        let next = Self::new(year, month, day, hour, minute).expect("the next minute exists");
+        let next = Self::new(Date { year, month, day }, TimeOfDay { hour, minute })
+            .expect("the next minute exists");
         assert!(next > self, "the next minute is later");
         next
     }
@@ -149,11 +173,11 @@ impl AdrId {
 }
 
 impl fmt::Display for AdrId {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Legacy(number) => write!(formatter, "{number:04}"),
+            Self::Legacy(number) => write!(f, "{number:04}"),
             Self::Stamp(stamp) => write!(
-                formatter,
+                f,
                 "{:04}{:02}{:02}-{:02}{:02}",
                 stamp.year, stamp.month, stamp.day, stamp.hour, stamp.minute
             ),
@@ -195,11 +219,8 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
         let (time, after) = time_text.split_at(TIME_DIGITS);
         let field = |part: &str, from: usize, to: usize| part.get(from..to)?.parse::<u32>().ok();
         let stamp = Stamp::new(
-            field(date, 0, 4)?,
-            field(date, 4, 6)?,
-            field(date, 6, 8)?,
-            field(time, 0, 2)?,
-            field(time, 2, 4)?,
+            Date { year: field(date, 0, 4)?, month: field(date, 4, 6)?, day: field(date, 6, 8)? },
+            TimeOfDay { hour: field(time, 0, 2)?, minute: field(time, 2, 4)? },
         )?;
         return Some((AdrId::Stamp(stamp), after));
     }
@@ -230,13 +251,15 @@ fn days_in_month(year: u32, month: u32) -> u32 {
 /// for days on or after the epoch).
 fn civil_from_days(days: u64) -> (u32, u32, u32) {
     let shifted = days + 719_468;
-    let era = shifted / 146_097;
+    let era = shifted.div_euclid(146_097);
     let day_of_era = shifted - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let year_of_era = (day_of_era - day_of_era.div_euclid(1460) + day_of_era.div_euclid(36_524)
+        - day_of_era.div_euclid(146_096))
+    .div_euclid(365);
+    let day_of_year =
+        day_of_era - (365 * year_of_era + year_of_era.div_euclid(4) - year_of_era.div_euclid(100));
+    let month_from_march = (5 * day_of_year + 2).div_euclid(153);
+    let day = day_of_year - (153 * month_from_march + 2).div_euclid(5) + 1;
     let month = if month_from_march < 10 { month_from_march + 3 } else { month_from_march - 9 };
     let year = year_of_era + era * 400 + u64::from(month <= 2);
     let narrow = |value: u64| u32::try_from(value).expect("calendar fields fit in u32");
@@ -247,10 +270,18 @@ fn civil_from_days(days: u64) -> (u32, u32, u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::{AdrId, Reference, Stamp, is_slug, reference_after};
+    use super::{AdrId, Date, Reference, Stamp, TimeOfDay, is_slug, reference_after};
 
-    fn stamp(year: u32, month: u32, day: u32, hour: u32, minute: u32) -> Stamp {
-        Stamp::new(year, month, day, hour, minute).expect("a valid minute")
+    /// The stamp of `[year, month, day]` at `[hour, minute]`, if that minute exists.
+    fn stamp_if_valid(date: [u32; 3], time: [u32; 2]) -> Option<Stamp> {
+        let [year, month, day] = date;
+        let [hour, minute] = time;
+        Stamp::new(Date { year, month, day }, TimeOfDay { hour, minute })
+    }
+
+    /// As [`stamp_if_valid`], for a minute that exists.
+    fn stamp(date: [u32; 3], time: [u32; 2]) -> Stamp {
+        stamp_if_valid(date, time).expect("a valid minute")
     }
 
     // Goal: both forms of file name give their ID and slug; anything else gives none.
@@ -258,7 +289,10 @@ mod tests {
     fn file_names_give_their_id() {
         let of = AdrId::of_file_name;
         assert_eq!(of("0013-lint-table-refinements.md"), Some(AdrId::Legacy(13)));
-        assert_eq!(of("20261128-1903-adr-ids.md"), Some(AdrId::Stamp(stamp(2026, 11, 28, 19, 3))));
+        assert_eq!(
+            of("20261128-1903-adr-ids.md"),
+            Some(AdrId::Stamp(stamp([2026, 11, 28], [19, 3])))
+        );
         assert_eq!(AdrId::slug_of_file_name("20261128-1903-adr-ids.md"), Some("adr-ids"));
         assert_eq!(AdrId::slug_of_file_name("0013-x.md"), Some("x"));
         for name in ["README.md", "13-x.md", "0013_x.md", "abcd-x.md", "0013-x.txt", "00013-x.md"] {
@@ -278,8 +312,8 @@ mod tests {
     // time.
     #[test]
     fn ids_print_and_sort() {
-        let early = AdrId::Stamp(stamp(2026, 11, 28, 19, 3));
-        let late = AdrId::Stamp(stamp(2027, 1, 1, 0, 0));
+        let early = AdrId::Stamp(stamp([2026, 11, 28], [19, 3]));
+        let late = AdrId::Stamp(stamp([2027, 1, 1], [0, 0]));
         assert_eq!(AdrId::Legacy(7).to_string(), "0007");
         assert_eq!(early.to_string(), "20261128-1903");
         assert_eq!(late.to_string(), "20270101-0000");
@@ -297,22 +331,22 @@ mod tests {
         for number in [16, 24, 31, 44, 9999] {
             assert!(!AdrId::Legacy(number).is_assignable(), "{number}");
         }
-        assert!(AdrId::Stamp(stamp(2026, 11, 28, 19, 3)).is_assignable());
+        assert!(AdrId::Stamp(stamp([2026, 11, 28], [19, 3])).is_assignable());
     }
 
     // Goal: a minute rolls over into the next hour, day, month and year, and February knows leap
     // years.
     #[test]
     fn the_next_minute_rolls_over() {
-        assert_eq!(stamp(2026, 11, 28, 19, 3).next_minute(), stamp(2026, 11, 28, 19, 4));
-        assert_eq!(stamp(2026, 11, 28, 19, 59).next_minute(), stamp(2026, 11, 28, 20, 0));
-        assert_eq!(stamp(2026, 11, 28, 23, 59).next_minute(), stamp(2026, 11, 29, 0, 0));
-        assert_eq!(stamp(2026, 11, 30, 23, 59).next_minute(), stamp(2026, 12, 1, 0, 0));
-        assert_eq!(stamp(2026, 12, 31, 23, 59).next_minute(), stamp(2027, 1, 1, 0, 0));
-        assert_eq!(stamp(2028, 2, 28, 23, 59).next_minute(), stamp(2028, 2, 29, 0, 0));
-        assert_eq!(stamp(2027, 2, 28, 23, 59).next_minute(), stamp(2027, 3, 1, 0, 0));
-        assert_eq!(Stamp::new(2100, 2, 29, 0, 0), None, "2100 is no leap year");
-        assert!(Stamp::new(2400, 2, 29, 0, 0).is_some(), "2400 is one");
+        assert_eq!(stamp([2026, 11, 28], [19, 3]).next_minute(), stamp([2026, 11, 28], [19, 4]));
+        assert_eq!(stamp([2026, 11, 28], [19, 59]).next_minute(), stamp([2026, 11, 28], [20, 0]));
+        assert_eq!(stamp([2026, 11, 28], [23, 59]).next_minute(), stamp([2026, 11, 29], [0, 0]));
+        assert_eq!(stamp([2026, 11, 30], [23, 59]).next_minute(), stamp([2026, 12, 1], [0, 0]));
+        assert_eq!(stamp([2026, 12, 31], [23, 59]).next_minute(), stamp([2027, 1, 1], [0, 0]));
+        assert_eq!(stamp([2028, 2, 28], [23, 59]).next_minute(), stamp([2028, 2, 29], [0, 0]));
+        assert_eq!(stamp([2027, 2, 28], [23, 59]).next_minute(), stamp([2027, 3, 1], [0, 0]));
+        assert_eq!(stamp_if_valid([2100, 2, 29], [0, 0]), None, "2100 is no leap year");
+        assert!(stamp_if_valid([2400, 2, 29], [0, 0]).is_some(), "2400 is one");
     }
 
     // Goal: Unix time converts to the UTC minute, across days, months and leap days, and a clock
@@ -320,16 +354,16 @@ mod tests {
     #[test]
     fn unix_seconds_give_the_utc_minute() {
         let of = Stamp::from_unix_seconds;
-        assert_eq!(of(1_795_892_580), Some(stamp(2026, 11, 28, 19, 3)));
-        assert_eq!(of(1_795_892_639), Some(stamp(2026, 11, 28, 19, 3)));
-        assert_eq!(of(1_767_225_600), Some(stamp(2026, 1, 1, 0, 0)));
-        assert_eq!(of(1_835_395_200), Some(stamp(2028, 2, 29, 0, 0)));
-        assert_eq!(of(253_402_300_799), Some(stamp(9999, 12, 31, 23, 59)));
+        assert_eq!(of(1_795_892_580), Some(stamp([2026, 11, 28], [19, 3])));
+        assert_eq!(of(1_795_892_639), Some(stamp([2026, 11, 28], [19, 3])));
+        assert_eq!(of(1_767_225_600), Some(stamp([2026, 1, 1], [0, 0])));
+        assert_eq!(of(1_835_395_200), Some(stamp([2028, 2, 29], [0, 0])));
+        assert_eq!(of(253_402_300_799), Some(stamp([9999, 12, 31], [23, 59])));
         assert_eq!(of(1_767_225_599), None, "2025");
         assert_eq!(of(0), None, "1970");
         assert_eq!(of(253_402_300_800), None, "10000");
         assert_eq!(of(u64::MAX), None, "far past 9999");
-        assert_eq!(stamp(2026, 3, 9, 1, 2).date(), "2026-03-09");
+        assert_eq!(stamp([2026, 3, 9], [1, 2]).date(), "2026-03-09");
     }
 
     // Goal: the text after `ADR-` is a reference only if it starts with a digit, and digits that
@@ -339,7 +373,7 @@ mod tests {
         let id = |text: &str| reference_after(text);
         assert_eq!(id("0022's rule"), Some(Reference::Id(AdrId::Legacy(22))));
         assert_eq!(id("0022"), Some(Reference::Id(AdrId::Legacy(22))));
-        let stamped = AdrId::Stamp(stamp(2026, 11, 28, 19, 3));
+        let stamped = AdrId::Stamp(stamp([2026, 11, 28], [19, 3]));
         assert_eq!(id("20261128-1903, point 2"), Some(Reference::Id(stamped)));
         assert_eq!(id("NNNN"), None, "a placeholder");
         assert_eq!(id("YYYYMMDD-HHMM"), None, "a placeholder");

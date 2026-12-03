@@ -435,14 +435,14 @@ impl Forge for Gh {
 
     fn post_comment(&self, number: u32, body: &str) -> Result<(), String> {
         let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/comments");
-        let _ =
+        let _: Value =
             self.one(&["--method", "POST", &path, "--input", "-"], Some(&body_request(body)))?;
         Ok(())
     }
 
     fn edit_comment(&self, id: u64, body: &str) -> Result<(), String> {
         let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
-        let _ =
+        let _: Value =
             self.one(&["--method", "PATCH", &path, "--input", "-"], Some(&body_request(body)))?;
         Ok(())
     }

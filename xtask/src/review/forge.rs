@@ -245,14 +245,40 @@ fn conversation_query() -> String {
     )
 }
 
-/// The GraphQL mutation that resolves the thread whose node ID is `$id`; a review runs it for each
-/// of its earlier threads that the new head fixes.
-const RESOLVE_MUTATION: &str =
-    "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
+/// A GraphQL mutation on the review thread whose node ID is `$id`, the field it answers in, and
+/// whether the thread is resolved after it.
+struct ThreadMutation {
+    /// The mutation.
+    query: &'static str,
+    /// The field that the mutation answers in.
+    field: &'static str,
+    /// True if the mutation leaves the thread resolved.
+    resolves: bool,
+}
+
+/// Resolves one thread; a review runs it for each of its earlier threads that the new head
+/// fixes.
+const RESOLVE: ThreadMutation = ThreadMutation {
+    query: "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}",
+    field: "resolveReviewThread",
+    resolves: true,
+};
 
 /// Opens one thread again.
-const UNRESOLVE_MUTATION: &str =
-    "mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}";
+const UNRESOLVE: ThreadMutation = ThreadMutation {
+    query: "mutation($id:ID!){unresolveReviewThread(input:{threadId:$id}){thread{isResolved}}}",
+    field: "unresolveReviewThread",
+    resolves: false,
+};
+
+/// Which of the reviewer app's threads [`reviewer_thread`] keeps, by who resolved them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResolvedBy {
+    /// The threads that the app did not resolve itself: open, or resolved by someone else.
+    Other,
+    /// The threads that the app resolved itself.
+    Reviewer,
+}
 
 impl Forge for Gh {
     fn pull(&self, number: u32) -> Result<PullFacts, String> {
@@ -320,11 +346,11 @@ impl Forge for Gh {
 
 impl Poster for Gh {
     fn resolve(&self, id: &str) -> Result<(), String> {
-        self.set_resolved(id, RESOLVE_MUTATION, "resolveReviewThread", true)
+        self.set_resolved(id, &RESOLVE)
     }
 
     fn unresolve(&self, id: &str) -> Result<(), String> {
-        self.set_resolved(id, UNRESOLVE_MUTATION, "unresolveReviewThread", false)
+        self.set_resolved(id, &UNRESOLVE)
     }
 
     fn review(&self, number: u32, request: &str) -> Result<String, String> {
@@ -335,17 +361,12 @@ impl Poster for Gh {
 }
 
 impl Gh {
-    /// Runs `mutation`, whose field is `field`, on thread `id`, and checks that the thread's
-    /// `isResolved` is then `resolved`.
-    fn set_resolved(
-        &self,
-        id: &str,
-        mutation: &str,
-        field: &str,
-        resolved: bool,
-    ) -> Result<(), String> {
-        assert!(mutation.contains(field), "the mutation names its field");
-        let query = format!("query={mutation}");
+    /// Runs `mutation` on thread `id`, and checks that the thread's `isResolved` is then what
+    /// the mutation leaves.
+    fn set_resolved(&self, id: &str, mutation: &ThreadMutation) -> Result<(), String> {
+        let ThreadMutation { query: text, field, resolves: resolved } = *mutation;
+        assert!(text.contains(field), "the mutation names its field");
+        let query = format!("query={text}");
         let id_field = format!("id={id}");
         let answer = self.one(&["graphql", "-f", &query, "-f", &id_field], None)?;
         let path = ["data", field, "thread", "isResolved"];
@@ -419,7 +440,9 @@ pub fn file_from_json(value: &Value) -> Result<ChangedFile, String> {
 /// When the answer has another shape, or more threads than one page holds. A thread with
 /// more comments than one page is not an error: [`OpenThread::more_replies`] says so.
 pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThread>, String> {
-    let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
+    if !reviewer.ends_with("[bot]") {
+        return Err("the reviewer is an app's login with [bot]".to_owned());
+    }
     let path = ["data", "repository", "pullRequest", "reviewThreads"];
     let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
     let threads = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
@@ -430,7 +453,7 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
     let nodes = threads.get("nodes").and_then(Value::as_array).ok_or("GitHub sent no threads")?;
     let mut open = Vec::new();
     for node in nodes {
-        if let Some(thread) = reviewer_thread(node, bare, reviewer, false)? {
+        if let Some(thread) = reviewer_thread(node, reviewer, ResolvedBy::Other)? {
             open.push(thread);
         }
     }
@@ -448,13 +471,16 @@ pub fn settled_replies_from_json(
     answer: &Value,
     reviewer: &str,
 ) -> Result<Vec<PullComment>, String> {
-    let bare = reviewer.strip_suffix("[bot]").ok_or("the reviewer is an app's login with [bot]")?;
+    if !reviewer.ends_with("[bot]") {
+        return Err("the reviewer is an app's login with [bot]".to_owned());
+    }
     let path = ["data", "repository", "pullRequest", "reviewThreads", "nodes"];
     let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
     let nodes = reached.and_then(Value::as_array).ok_or("GitHub sent no threads")?;
     let mut replies = Vec::new();
     for node in nodes {
-        let Some(thread) = reviewer_thread(node, bare, reviewer, true)? else { continue };
+        let found = reviewer_thread(node, reviewer, ResolvedBy::Reviewer)?;
+        let Some(thread) = found else { continue };
         let listed = node.get("comments").and_then(|listing| listing.get("nodes"));
         let comments = listed.and_then(Value::as_array).unwrap_or_default();
         for comment in comments.iter().skip(1) {
@@ -529,14 +555,15 @@ fn actor(node: &Value, key: &str) -> Option<String> {
     Some(if is_app { format!("{login}[bot]") } else { login.to_owned() })
 }
 
-/// The thread `node` if the app (`bare` login, `reviewer` with `[bot]`) opened it, and the app
-/// resolved it itself exactly when `resolved_by_reviewer`.
+/// The thread `node` if the app `reviewer`, a login with `[bot]`, opened it, and the app
+/// resolved it itself exactly when `kept` is [`ResolvedBy::Reviewer`].
 fn reviewer_thread(
     node: &Value,
-    bare: &str,
     reviewer: &str,
-    resolved_by_reviewer: bool,
+    kept: ResolvedBy,
 ) -> Result<Option<OpenThread>, String> {
+    let bare =
+        reviewer.strip_suffix("[bot]").expect("the callers checked that it is an app's login");
     let listed = node.get("comments").and_then(|comments| comments.get("nodes"));
     let comments = listed.and_then(Value::as_array).unwrap_or_default();
     let Some((first, later)) = comments.split_first() else { return Ok(None) };
@@ -563,7 +590,7 @@ fn reviewer_thread(
         }
     });
     let resolved_by_it = resolver.as_deref() == Some(reviewer);
-    if resolved_by_it != resolved_by_reviewer {
+    if resolved_by_it != (kept == ResolvedBy::Reviewer) {
         return Ok(None);
     }
     let more = node.get("comments").and_then(|listing| listing.get("pageInfo"));

@@ -75,8 +75,8 @@ fn git(scratch: &Scratch, arguments: &[&str]) -> String {
 /// Writes `path` with `text` in `scratch`, commits it and returns the commit.
 fn commit(scratch: &Scratch, path: &str, text: &str) -> String {
     scratch.write(path, text);
-    let _ = git(scratch, &["add", "--all"]);
-    let _ = git(scratch, &["commit", "--quiet", "--no-gpg-sign", "-m", path]);
+    let _: String = git(scratch, &["add", "--all"]);
+    let _: String = git(scratch, &["commit", "--quiet", "--no-gpg-sign", "-m", path]);
     git(scratch, &["rev-parse", "HEAD"])
 }
 
@@ -85,25 +85,25 @@ fn commit(scratch: &Scratch, path: &str, text: &str) -> String {
 #[test]
 fn the_tested_head_merges_into_the_group_s_tree() {
     let scratch = Scratch::new("queue-requeue-merges");
-    let _ = git(&scratch, &["init", "--quiet", "--initial-branch", "main"]);
+    let _: String = git(&scratch, &["init", "--quiet", "--initial-branch", "main"]);
     let origin = scratch.root().display().to_string();
-    let _ = git(&scratch, &["remote", "add", "origin", &origin]);
-    let _ = commit(&scratch, "a.txt", "a\n");
-    let _ = git(&scratch, &["checkout", "--quiet", "-b", "pr"]);
+    let _: String = git(&scratch, &["remote", "add", "origin", &origin]);
+    let _: String = commit(&scratch, "a.txt", "a\n");
+    let _: String = git(&scratch, &["checkout", "--quiet", "-b", "pr"]);
     let head = commit(&scratch, "b.txt", "pr\n");
-    let _ = git(&scratch, &["checkout", "--quiet", "main"]);
+    let _: String = git(&scratch, &["checkout", "--quiet", "main"]);
     let base = commit(&scratch, "c.txt", "main\n");
     // The queue squashes: one commit on the base with the merge's tree.
-    let _ = git(&scratch, &["merge", "--quiet", "--squash", "pr"]);
-    let _ = git(&scratch, &["commit", "--quiet", "--no-gpg-sign", "-m", "squash (#51)"]);
+    let _: String = git(&scratch, &["merge", "--quiet", "--squash", "pr"]);
+    let _: String = git(&scratch, &["commit", "--quiet", "--no-gpg-sign", "-m", "squash (#51)"]);
     let tested = git(&scratch, &["rev-parse", "HEAD"]);
     let root = scratch.root();
     assert_eq!(merges_to(root, &base, &head, &tested), Ok(true));
 
-    let _ = git(&scratch, &["checkout", "--quiet", "pr"]);
+    let _: String = git(&scratch, &["checkout", "--quiet", "pr"]);
     let pushed = commit(&scratch, "b.txt", "pr, pushed since\n");
     assert_eq!(merges_to(root, &base, &pushed, &tested), Ok(false));
-    let _ = git(&scratch, &["checkout", "--quiet", "main"]);
+    let _: String = git(&scratch, &["checkout", "--quiet", "main"]);
     let clash = commit(&scratch, "b.txt", "main's own b\n");
     assert_eq!(merges_to(root, &clash, &head, &tested), Ok(false), "a conflict");
     assert!(merges_to(root, "abc", &head, &tested).is_err(), "a short SHA is refused");

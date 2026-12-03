@@ -141,7 +141,7 @@ pub fn clashes(
         };
         let clashes_here = own.iter().any(|mine| adr_id(mine) == Some(id) && mine != name);
         if clashes_here {
-            let _ = found.insert(Clash { id, holder });
+            let _: bool = found.insert(Clash { id, holder });
         }
     }
     assert!(
@@ -193,13 +193,13 @@ pub fn destinations(
         }
         let text = match free_after(clash.id, &handed) {
             Some(free) => {
-                let _ = handed.insert(free);
+                let _: bool = handed.insert(free);
                 chosen.push(free);
                 format!("ADR-{free}, the next free minute")
             }
             None => "a new ID from `cargo xtask adr new <slug>`".to_owned(),
         };
-        let _ = found.insert(clash.id, text);
+        let _: Option<String> = found.insert(clash.id, text);
     }
     let distinct: BTreeSet<&AdrId> = chosen.iter().collect();
     assert!(
@@ -264,7 +264,7 @@ mod tests {
         Clash, Holder, MARKER, added_adrs, adr_id, clashes, destinations, free_after, ids_of,
         removed_adrs, render, resolved,
     };
-    use crate::adr::id::{AdrId, Stamp};
+    use crate::adr::id::{AdrId, Date, Stamp, TimeOfDay};
     use crate::queue::forge::PullFile;
 
     fn file(path: &str, status: &str, previous: Option<&str>) -> PullFile {
@@ -280,7 +280,10 @@ mod tests {
     }
 
     fn stamp(hour: u32, minute: u32) -> AdrId {
-        AdrId::Stamp(Stamp::new(2026, 11, 28, hour, minute).expect("a valid minute"))
+        AdrId::Stamp(
+            Stamp::new(Date { year: 2026, month: 11, day: 28 }, TimeOfDay { hour, minute })
+                .expect("a valid minute"),
+        )
     }
 
     // Goal: both forms of ADR file name carry an ID, and other files none.

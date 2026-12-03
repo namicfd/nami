@@ -5,6 +5,16 @@
 too-many-lines-threshold = 60
 excessive-nesting-threshold = 4
 
+# Signatures (ADR-0033, point 2): no `bool` parameter, an enum with two named variants instead,
+# and at most four parameters, a parameter struct beyond.
+max-fn-params-bools = 0
+too-many-arguments-threshold = 4
+
+# A trait method's implementation keeps the trait's parameter names (`renamed_function_params`),
+# except clippy's defaults (`..`) and syn's visitor: syn names every visitor parameter `i`, a
+# one-letter name that `TIGER_STYLE.md`, Naming, does not allow (ADR-20261202-2241).
+allow-renamed-params-for = ["..", "syn::visit::Visit"]
+
 # A path from a crate root has at most two segments: `fs::read`, not `std::fs::read`
 # (ADR-0033, point 2). Clippy's default, written out so that a new default cannot loosen it.
 absolute-paths-max-segments = 2

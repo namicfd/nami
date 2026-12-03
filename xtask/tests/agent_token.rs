@@ -66,7 +66,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// A throwaway RSA key at `path`.
 fn generate_key(path: &Path) {
-    let _ = run(Command::new("openssl").args(["genrsa", "-out"]).arg(path).arg("2048"));
+    let _: String = run(Command::new("openssl").args(["genrsa", "-out"]).arg(path).arg("2048"));
 }
 
 /// The header, payload and verdict of `jwt`, verified against `directory/key.pem`.
