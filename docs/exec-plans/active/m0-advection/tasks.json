@@ -5,7 +5,8 @@
       "title": "Crate structure for M0: the mesh crate, empty modules, dependencies, and a test over the crate graph (ADR-0038)",
       "depends_on": [
         "rustdoc-gate",
-        "miri"
+        "miri",
+        "test-cheat-lints"
       ],
       "owner_paths": [
         "Cargo.lock",
