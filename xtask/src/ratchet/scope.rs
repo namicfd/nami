@@ -83,10 +83,12 @@ pub fn is_rule_path(path: &str) -> bool {
     rule_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
-/// The rule paths among the paths that differ between the merge base with the base ref and
-/// `HEAD` in the checkout at `root`, in git's order. `options` are nothing, for `origin/main`, or
-/// `--base <ref>`. `cargo xtask ratchet rule-paths` prints them, so that `mutants.yml` leaves
-/// out the mutants that the ratchet tests already.
+/// The changed rule paths of the checkout at `root`, in git's order.
+///
+/// They are the rule paths among the paths that differ between the merge base with the base
+/// ref and `HEAD`. `options` are nothing, for `origin/main`, or `--base <ref>`.
+/// `cargo xtask ratchet rule-paths` prints them, so that `mutants.yml` leaves out the mutants
+/// that the ratchet tests already.
 ///
 /// # Errors
 ///
