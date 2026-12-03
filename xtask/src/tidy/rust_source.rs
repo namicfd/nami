@@ -2655,6 +2655,7 @@ mod tests {
         assert_eq!(tooling("fn a() { b.map(|ret| ret); }").len(), 1, "a closure parameter");
         assert_eq!(tooling("trait T { fn a(&self, cnt: u32); type Temp; }").len(), 2, "trait");
         assert_eq!(tooling("impl S { fn a(&self, cnt: u32) {} }").len(), 1, "an inherent method");
+        assert_eq!(tooling("impl S { type Temp = u32; }").len(), 1, "an inherent associated type");
         let test = "#[test]\nfn reads_data() {}";
         assert_eq!(tooling(test).len(), 1, "a test's name is still checked");
         let used = "use std::io::BufReader;\n#[cfg_attr(test, derive(Debug))]\nstruct Reader;";
