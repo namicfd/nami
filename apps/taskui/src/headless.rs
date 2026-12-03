@@ -1,0 +1,210 @@
+//! Headless rendering: a board drawn to an image, with no display (ADR-20261201-2115, point 5).
+//!
+//! On Linux the renderer is gpui's wgpu renderer, which in CI runs on Mesa's software Vulkan.
+//! The generic headless platform there lays text out but draws no glyphs, so the text system
+//! is gpui's cosmic-text system, with the system's fonts. On macOS the renderer is Metal, which
+//! renders headlessly only on the main thread: a test runs on a worker thread there, so the
+//! tests that render are compiled only off macOS, and the binary renders instead.
+
+use std::sync::Arc;
+
+use anyhow::Context as _;
+use gpui::{AppContext as _, HeadlessAppContext, PlatformTextSystem, px, size};
+use image::RgbaImage;
+
+use crate::board::Board;
+use crate::view::BoardView;
+
+/// The font that the Linux text system falls back to when a style names none it has.
+#[cfg(target_os = "linux")]
+const FALLBACK_FONT: &str = "DejaVu Sans";
+
+/// The size of the window the binary renders the fixed board in, in logical pixels.
+pub const WINDOW: WindowSize = WindowSize { width: 860, height: 180 };
+
+/// A window's size in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowSize {
+    /// The width.
+    pub width: u16,
+    /// The height.
+    pub height: u16,
+}
+
+/// A rendered board: the image, in device pixels, and the window's scale factor.
+#[derive(Debug)]
+pub struct Shot {
+    /// The window's pixels.
+    pub image: RgbaImage,
+    /// Device pixels per logical pixel.
+    pub scale: f32,
+}
+
+/// Renders `board` in a headless window of `window`'s size.
+///
+/// On macOS, call it on the main thread only.
+///
+/// # Errors
+///
+/// When gpui cannot open the window, has no headless renderer for this platform, or cannot
+/// capture the frame.
+pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
+    assert!(window.width > 0 && window.height > 0, "a window is not empty: {window:?}");
+    let mut cx = HeadlessAppContext::with_platform(
+        text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    );
+    let view = BoardView::new(board.clone());
+    let bounds = size(px(f32::from(window.width)), px(f32::from(window.height)));
+    let handle = cx.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
+    cx.run_until_parked();
+    let scale = cx
+        .update_window(handle.into(), |_, drawn, _| drawn.scale_factor())
+        .context("read the window's scale factor")?;
+    let image = cx.capture_screenshot(handle.into()).context("capture the window")?;
+    assert!(scale > 0.0, "a window has a positive scale factor, not {scale}");
+    assert!(image.width() > 0 && image.height() > 0, "a capture is not empty");
+    Ok(Shot { image, scale })
+}
+
+/// True if every pixel of `image` has the same colour, as when nothing was drawn.
+#[must_use]
+pub fn is_one_colour(image: &RgbaImage) -> bool {
+    let mut pixels = image.pixels();
+    let Some(first) = pixels.next() else {
+        return true;
+    };
+    let one = pixels.all(|pixel| pixel == first);
+    assert!(one || image.len() >= 2 * 4, "two colours need two pixels");
+    one
+}
+
+/// The text system: cosmic-text on Linux, where the headless platform draws no glyphs, and the
+/// platform's own elsewhere.
+#[cfg(target_os = "linux")]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    assert!(!FALLBACK_FONT.is_empty(), "a fallback font is named");
+    let system: Arc<dyn PlatformTextSystem> =
+        Arc::new(gpui_wgpu::CosmicTextSystem::new(FALLBACK_FONT));
+    system
+}
+
+/// The text system: cosmic-text on Linux, where the headless platform draws no glyphs, and the
+/// platform's own elsewhere.
+#[cfg(not(target_os = "linux"))]
+fn text_system() -> Arc<dyn PlatformTextSystem> {
+    let system = gpui_platform::current_platform(true).text_system();
+    assert!(Arc::strong_count(&system) >= 1, "the platform holds a text system");
+    system
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(not(target_os = "macos"))]
+    use gpui::{Bounds, point, px, size};
+    use image::{Rgba, RgbaImage};
+
+    #[cfg(not(target_os = "macos"))]
+    use super::{Shot, render};
+    use super::{WINDOW, is_one_colour};
+    use crate::board;
+    #[cfg(not(target_os = "macos"))]
+    use crate::board::{Board, Rect};
+
+    // Goal: an image is one colour exactly when no pixel differs from the first, so the
+    // binary refuses a blank render, and an empty image counts as blank.
+    #[test]
+    fn one_colour_means_nothing_was_drawn() {
+        let mut image = RgbaImage::from_pixel(3, 2, Rgba([13, 16, 23, 255]));
+        assert!(is_one_colour(&image), "a blank image");
+        image.put_pixel(2, 1, Rgba([13, 16, 23, 254]));
+        assert!(!is_one_colour(&image), "one pixel differs, in alpha only");
+        assert!(is_one_colour(&RgbaImage::new(0, 0)), "an empty image");
+    }
+
+    // Goal: the board the binary draws has three lanes, each with a heading and a card, cards
+    // in all four states, and every label inside the binary's window. It renders nothing, so
+    // it runs on macOS too, where the macOS job's test run would otherwise run no test.
+    #[test]
+    fn the_fixed_board_has_three_lanes() {
+        let fixed = board::fixed();
+        assert_eq!(fixed.lanes.len(), 3, "three lanes: {fixed:?}");
+        for lane in &fixed.lanes {
+            assert!(!lane.plan.is_empty() && !lane.cards.is_empty(), "{lane:?}");
+        }
+        let mut states: Vec<&str> = fixed
+            .lanes
+            .iter()
+            .flat_map(|lane| &lane.cards)
+            .map(|card| board::state_name(&card.state))
+            .collect();
+        states.sort_unstable();
+        states.dedup();
+        assert_eq!(states, ["blocked", "claimed", "done", "ready"], "every state is shown");
+        for area in fixed.label_areas() {
+            assert!(
+                u32::from(area.left) + u32::from(area.width) <= u32::from(WINDOW.width),
+                "{area:?}"
+            );
+            assert!(
+                u32::from(area.top) + u32::from(area.height) <= u32::from(WINDOW.height),
+                "{area:?}"
+            );
+        }
+    }
+
+    // Goal: every label is drawn. The same board with empty labels must differ inside every
+    // heading's and card's area, so a text system that lays text out but draws no glyphs
+    // fails here.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_shot_draws_every_label() {
+        let fixed = board::fixed();
+        let labelled = render(&fixed, WINDOW).expect("the board renders");
+        let blank = render(&fixed.without_labels(), WINDOW).expect("the blank board renders");
+        assert_eq!(labelled.image.dimensions(), blank.image.dimensions(), "the same window");
+        let areas = fixed.label_areas();
+        assert_eq!(areas.len(), 3 + 5, "three headings and five cards");
+        for area in areas {
+            let changed = changed_pixels(&labelled, &blank, area);
+            assert!(changed > 0, "no glyph drawn in {area:?}");
+        }
+    }
+
+    // Goal: the image is the window's size in device pixels: its logical size times its
+    // scale factor, as gpui rounds it.
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_shot_has_the_window_size() {
+        let shot = render(&Board { lanes: Vec::new() }, WINDOW).expect("an empty board renders");
+        let logical = size(px(f32::from(WINDOW.width)), px(f32::from(WINDOW.height)));
+        let device = logical.to_device_pixels(shot.scale);
+        let expected =
+            (u32::try_from(device.width.0).unwrap(), u32::try_from(device.height.0).unwrap());
+        assert_eq!(shot.image.dimensions(), expected, "scale factor {}", shot.scale);
+        assert!(expected.0 >= u32::from(WINDOW.width), "a scale factor of at least one");
+    }
+
+    /// How many pixels inside `area` differ between two shots of the same window.
+    #[cfg(not(target_os = "macos"))]
+    fn changed_pixels(first: &Shot, second: &Shot, area: Rect) -> usize {
+        assert!(first.scale.total_cmp(&second.scale).is_eq(), "the same scale factor");
+        let logical = Bounds::new(
+            point(px(f32::from(area.left)), px(f32::from(area.top))),
+            size(px(f32::from(area.width)), px(f32::from(area.height))),
+        );
+        let device = logical.to_device_pixels(first.scale);
+        let left = u32::try_from(device.origin.x.0).unwrap();
+        let top = u32::try_from(device.origin.y.0).unwrap();
+        let right = left + u32::try_from(device.size.width.0).unwrap();
+        let bottom = top + u32::try_from(device.size.height.0).unwrap();
+        assert!(right <= first.image.width() && bottom <= first.image.height(), "{area:?}");
+        let changed = (top..bottom)
+            .flat_map(|y| (left..right).map(move |x| (x, y)))
+            .filter(|&(x, y)| first.image.get_pixel(x, y) != second.image.get_pixel(x, y))
+            .count();
+        assert!(changed <= first.image.len(), "at most every pixel changed");
+        changed
+    }
+}
