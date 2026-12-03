@@ -25,12 +25,13 @@
 #   than one job's budget. `shards` counts the mutants and splits them into slices of at most
 #   `PER_SHARD`, each tested by its own job, which may take 17 minutes.
 #
-# The mutants of the changed rule paths (ADR-0022) are left out, with `--exclude`: the required
-# `ratchet` check already runs `cargo mutants --in-diff` on the rule-path Rust sources, and
-# fails on a missed one, so testing them here again would only hold runners. `shards` lists them
-# with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs the base's xtask and
-# so mutates the base's rule paths, and says in its summary which it left out. Every other
-# changed Rust file of the workspace is tested here, a path that the PR makes a rule path too.
+# The changed rule-path Rust sources that the required `ratchet` check mutates (ADR-0022) are
+# left out, with `--exclude` (ADR-20261203-2351): the ratchet runs `cargo mutants --in-diff` on
+# them and fails on a missed mutant, so testing them here again would only hold runners.
+# `shards` lists them with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs
+# the base's xtask and so mutates what the base calls a rule path, and says in its summary which
+# it left out. Every other changed Rust file is tested here. That includes a file that the PR
+# itself makes a rule path: the base's ratchet does not mutate it.
 name: mutants
 
 on:
@@ -122,9 +123,8 @@ jobs:
             echo "${count} mutants in ${shards} shard(s)."
             if [ -s rule-paths.txt ]; then
               echo
-              echo "Left out: the mutants of these changed rule paths, which the required" \
-                "\`ratchet\` check tests (ADR-0022). Only Rust sources below \`xtask/src/\`" \
-                "have mutants here:"
+              echo "Left out: the mutants of these changed rule-path Rust sources, which the" \
+                "required \`ratchet\` check tests (ADR-0022, ADR-20261203-2351):"
               echo
               sed 's/^/- /' rule-paths.txt
             fi
