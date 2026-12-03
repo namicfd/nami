@@ -21,8 +21,8 @@ absolute-paths-max-segments = 2
 
 # Names (ADR-0033, point 3): no name shorter than three characters but the single-letter
 # equation symbols that `TIGER_STYLE.md`, Naming, lists, and none of the abbreviations it
-# forbids. A trait's own parameter names win (ADR-20261202-2241): `f` in `fmt` is an equation
-# symbol.
+# forbids. `f` is allowed as the flux symbol, which also lets `fmt` implementations keep their
+# trait's `f` (ADR-20261202-2241); clippy exempts no other name a trait chose.
 min-ident-chars-threshold = 2
 allowed-idents-below-min-chars = ["u", "p", "e", "c", "q", "f"]
 disallowed-names = [

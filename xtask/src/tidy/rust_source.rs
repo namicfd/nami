@@ -11,7 +11,7 @@
 use std::path::Path;
 use std::{cmp, mem};
 
-use proc_macro2::{Ident, Span, TokenTree};
+use proc_macro2::{Ident, Span, TokenTree, token_stream};
 use syn::parse::Parser;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -1554,9 +1554,10 @@ struct ParameterList {
 
 /// Reports the names that `file` declares and that break `abbreviation` (anywhere) or
 /// `qualifier-last` (in nami crates), and the parameter lists that break `callbacks-last`. Names
-/// and signatures that a trait dictates are exempt (ADR-20261202-2241), and so is everything
-/// below [`NAMING_EXEMPT`]. `syn` does not parse macro arguments, so names declared inside a
-/// macro call are not seen.
+/// and parameter lists that a trait dictates are exempt from `abbreviation` and `callbacks-last`
+/// (ADR-20261202-2241), a test's own name from `qualifier-last`, and everything below
+/// [`NAMING_EXEMPT`] from all three. Names declared inside a macro call are read where its
+/// tokens parse ([`NameFinder::visit_tokens`]).
 fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
     if path.starts_with(NAMING_EXEMPT) {
@@ -2005,22 +2006,22 @@ impl<'ast> Visit<'ast> for NameFinder {
         visit::visit_use_rename(self, node);
     }
 
-    // A macro call's tokens are read as items (`thread_local!`), else as comma-separated
-    // expressions (`assert!`, `vec!`); a `macro_rules!` body as items or statements. Tokens
-    // that parse as neither, such as a body with `$` variables, are not read.
+    fn visit_item_macro(&mut self, node: &'ast syn::ItemMacro) {
+        if let Some(ident) = &node.ident {
+            self.declare(ident, NameKind::Other, Chooser::Code);
+        }
+        visit::visit_item_macro(self, node);
+    }
+
+    // A macro call's tokens are read as items (`thread_local!`), comma-separated expressions
+    // (`assert!`) or statements. Failing those, and always for `macro_rules!`, each group after
+    // a `=>` is read so, with `$name` read as `name` and `$( .. )*` as what it repeats.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        if node.path.is_ident("macro_rules") {
-            for body in macro_rules_bodies(&node.tokens) {
-                self.visit_macro_body(body);
+        let is_definition = node.path.is_ident("macro_rules");
+        if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            for body in arrow_bodies(&node.tokens) {
+                let _: bool = self.visit_tokens(without_metavariables(body));
             }
-        } else if let Ok(file) = node.parse_body::<syn::File>() {
-            self.visit_file(&file);
-        } else if let Ok(arguments) = node.parse_body_with(MacroArguments::parse_terminated) {
-            for argument in &arguments {
-                self.visit_expr(argument);
-            }
-        } else {
-            // Neither items nor expressions: the tokens declare nothing that a parse can see.
         }
         visit::visit_macro(self, node);
     }
@@ -2030,24 +2031,102 @@ impl<'ast> Visit<'ast> for NameFinder {
 type MacroArguments = Punctuated<Expr, Comma>;
 
 impl NameFinder {
-    /// Reads the names that a `macro_rules!` rule's body declares, if it parses as items or as
-    /// statements.
-    fn visit_macro_body(&mut self, body: proc_macro2::TokenStream) {
-        if let Ok(file) = syn::parse2::<syn::File>(body.clone()) {
+    /// Reads the names that `tokens` declare, if they parse as items, comma-separated
+    /// expressions or statements, and returns whether they did.
+    fn visit_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
+        if let Ok(file) = syn::parse2::<syn::File>(tokens.clone()) {
             self.visit_file(&file);
-        } else if let Ok(statements) = Parser::parse2(Block::parse_within, body) {
+        } else if let Ok(arguments) =
+            Parser::parse2(MacroArguments::parse_terminated, tokens.clone())
+        {
+            for argument in &arguments {
+                self.visit_expr(argument);
+            }
+        } else if let Ok(statements) = Parser::parse2(Block::parse_within, tokens) {
             for statement in &statements {
                 self.visit_stmt(statement);
             }
         } else {
-            // A body with `$` variables or other tokens that are no Rust yet: not read.
+            return false;
         }
+        true
     }
 }
 
-/// The bodies of the rules of a `macro_rules!` definition whose tokens are `tokens`: each
-/// group that follows a `=>`.
-fn macro_rules_bodies(tokens: &proc_macro2::TokenStream) -> Vec<proc_macro2::TokenStream> {
+/// Upper bound on the tokens that [`without_metavariables`] reads, so the walk is bounded.
+const MACRO_TOKENS_MAX: u32 = 1_000_000;
+
+/// A group of tokens that [`without_metavariables`] is rebuilding.
+struct TokenFrame {
+    /// The group's tokens still to read.
+    rest: token_stream::IntoIter,
+    /// The tokens written so far.
+    written: Vec<TokenTree>,
+    /// The group's delimiter and span; `None` for the outermost tokens and for a `$( .. )`
+    /// repetition, whose tokens go into the enclosing group.
+    group: Option<(proc_macro2::Delimiter, Span)>,
+    /// True after a repetition closed in this group: its separator and its operator (`*`, `+`
+    /// or `?`) are dropped.
+    after_repetition: bool,
+}
+
+impl TokenFrame {
+    /// A frame that reads `tokens` into `group`.
+    fn new(
+        tokens: proc_macro2::TokenStream,
+        group: Option<(proc_macro2::Delimiter, Span)>,
+    ) -> Self {
+        Self { rest: tokens.into_iter(), written: Vec::new(), group, after_repetition: false }
+    }
+}
+
+/// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, and `$( .. ) sep op`
+/// becomes what it repeats, once. Walks the nested groups with a stack, so it is bounded by
+/// [`MACRO_TOKENS_MAX`]; beyond that it gives no tokens.
+fn without_metavariables(tokens: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+    let mut stack = vec![TokenFrame::new(tokens, None)];
+    for _ in 0..MACRO_TOKENS_MAX {
+        let Some(frame) = stack.last_mut() else {
+            break;
+        };
+        let after_repetition = frame.after_repetition;
+        match frame.rest.next() {
+            None => {
+                let done = stack.pop().expect("the frame that ended is on the stack");
+                let Some(parent) = stack.last_mut() else {
+                    return done.written.into_iter().collect();
+                };
+                if let Some((delimiter, span)) = done.group {
+                    let mut group =
+                        proc_macro2::Group::new(delimiter, done.written.into_iter().collect());
+                    group.set_span(span);
+                    parent.written.push(TokenTree::Group(group));
+                } else {
+                    parent.written.extend(done.written);
+                    parent.after_repetition = true;
+                }
+            }
+            Some(TokenTree::Punct(punct)) if after_repetition => {
+                frame.after_repetition = !matches!(punct.as_char(), '*' | '+' | '?');
+            }
+            Some(TokenTree::Punct(punct)) if punct.as_char() == '$' => match frame.rest.next() {
+                Some(TokenTree::Group(group)) => stack.push(TokenFrame::new(group.stream(), None)),
+                Some(named) => frame.written.push(named),
+                None => frame.written.push(TokenTree::Punct(punct)),
+            },
+            Some(TokenTree::Group(group)) => {
+                let delimited = Some((group.delimiter(), group.span()));
+                stack.push(TokenFrame::new(group.stream(), delimited));
+            }
+            Some(other) => frame.written.push(other),
+        }
+    }
+    proc_macro2::TokenStream::new()
+}
+
+/// The groups that follow a `=>` in `tokens`: the bodies of a `macro_rules!` definition's
+/// rules, or the arms of a call such as `select!(a => { .. })`.
+fn arrow_bodies(tokens: &proc_macro2::TokenStream) -> Vec<proc_macro2::TokenStream> {
     let mut bodies = Vec::new();
     let mut after_arrow = false;
     let mut previous_equals = false;
@@ -2695,8 +2774,9 @@ mod tests {
     }
 
     // Goal: a binding, parameter, field, function or constant that a nami crate names with a
-    // qualifier first is reported, with the name rewritten; a test function's name, a type and
-    // the names a trait dictates are not, and nor is anything outside nami crates.
+    // qualifier first is reported, with the name rewritten, also where a trait chose it or a
+    // macro call declares it; a test function's name and a type are not, and nor is anything
+    // outside nami crates.
     #[test]
     fn qualifier_last_rule_fires() {
         let crate_file = "crates/solver/src/example.rs";
@@ -2788,16 +2868,6 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         );
         let conversion = "impl From<u32> for S { fn from(src_value: u32) -> Self { S } }";
         assert_eq!(tooling(conversion).len(), 1, "and so do the conversions");
-        let thread_local = "thread_local! { static TMP_BITS: u32 = 1; }";
-        assert_eq!(tooling(thread_local).len(), 1, "an item declared in a macro call");
-        let argument = "fn a() { assert!(b.iter().all(|val| val > 0), \"c\"); }";
-        assert_eq!(tooling(argument).len(), 1, "a closure in a macro's arguments");
-        let rules = "macro_rules! m { () => { fn tmp() {} }; (x) => { let buf = 1; }; }";
-        assert_eq!(tooling(rules).len(), 2, "items and statements in a `macro_rules!` body");
-        let variables = "macro_rules! m { ($name:ident) => { fn $name(tmp: u32) {} }; }";
-        assert_eq!(tooling(variables), none, "a body with `$` variables does not parse");
-        let other = "fn a() { m!(=> tmp); n!(a => { fn tmp() {} }); }";
-        assert_eq!(tooling(other), none, "other tokens, and an arrow outside `macro_rules!`");
         let names = "impl syn::visit::Visit for S { fn visit_data(&mut self, node: &u32) {} }";
         assert_eq!(tooling(names), none, "but not their methods' names");
         assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
@@ -2807,10 +2877,39 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert!(messages[1].contains("a noun for what it holds"), "{messages:?}");
     }
 
+    // Goal: the names that a macro call declares are read where its tokens parse: as items,
+    // expressions or statements, else each group after a `=>`, with a `macro_rules!` body's
+    // `$` variables and repetitions read as plain Rust.
+    #[test]
+    fn abbreviation_reads_macro_calls() {
+        let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
+        let none: [(&str, u32); 0] = [];
+        let thread_local = "thread_local! { static TMP_BITS: u32 = 1; }";
+        assert_eq!(tooling(thread_local).len(), 1, "an item declared in a macro call");
+        let argument = "fn a() { assert!(b.iter().all(|val| val > 0), \"c\"); }";
+        assert_eq!(tooling(argument).len(), 1, "a closure in a macro's arguments");
+        let rules = "macro_rules! m { () => { fn tmp() {} }; (x) => { let buf = 1; }; }";
+        assert_eq!(tooling(rules).len(), 2, "items and statements in a `macro_rules!` body");
+        let variables = "macro_rules! m { ($name:ident) => { fn $name(tmp: u32) {} }; }";
+        assert_eq!(tooling(variables).len(), 1, "a body with `$` variables");
+        let repeated = "macro_rules! m { ($($x:ident),*) => { $( fn $x(buf: u32) {} )* }; }";
+        assert_eq!(tooling(repeated).len(), 1, "a repetition, read once");
+        let separated = "macro_rules! m { () => { $( let a = 1; )+ $( fn tmp() {} );? }; }";
+        assert_eq!(tooling(separated).len(), 1, "separators and operators dropped");
+        let bare = "macro_rules! m { () => { fn val() -> u32 { $ } }; }";
+        assert_eq!(tooling(bare), none, "a lone `$` stays, and the body does not parse");
+        assert_eq!(tooling("macro_rules! tmp_rules { () => {}; }").len(), 1, "the macro's name");
+        assert_eq!(tooling("fn a() { m!(let tmp = 1;); }").len(), 1, "statements in a call");
+        let arms = "fn a() { m!(=> tmp); n!(a => { fn tmp() {} }); }";
+        assert_eq!(tooling(arms).len(), 1, "a call's arms; an arrow before no group reads nothing");
+        let mixed = "fn a() { n!(x, { let tmp = 1; } => { let buf = 2; }); }";
+        assert_eq!(tooling(mixed).len(), 1, "what precedes an arrow is not read");
+    }
+
     // Goal: a parameter that is not a callback may not follow one; a callback is a function
     // pointer, an `impl` or `dyn` `Fn`, `FnMut` or `FnOnce`, or a generic parameter that one of
-    // them bounds, behind references, parentheses and `Box`es. A trait's implementation keeps
-    // the trait's order.
+    // them bounds, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. A trait's
+    // implementation keeps the trait's order.
     #[test]
     fn callbacks_last_rule_fires() {
         let fires = |text: &str| naming_at("xtask/src/example.rs", text);
