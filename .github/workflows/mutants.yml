@@ -98,6 +98,20 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
+      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
+      # shard that tests a taskui mutant runs them, its baseline first.
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
       - name: Diff against the base branch
         env:
           BASE_REF: ${{ github.base_ref }}
