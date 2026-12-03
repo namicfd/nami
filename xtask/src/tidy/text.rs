@@ -1821,6 +1821,9 @@ mod tests {
         assert_eq!(key_job_lines(&with_if(&format!("a | b && {event}"))), none);
         assert_eq!(key_job_lines(&with_if(&format!("a) && {event}"))), none);
         assert_eq!(key_job_lines(&with_if(&format!("{event} || a"))), [3]);
+        assert_eq!(key_job_lines(&with_if(&format!("a || b && {event}"))), [3]);
+        assert_eq!(key_job_lines(&with_if(&format!("x == '(' && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("(x == ')' || a) && {event}"))), none);
         assert_eq!(key_job_lines(&with_if(&format!("({event} && a)"))), [3]);
         assert_eq!(key_job_lines(&with_if(&format!("a & {event}"))), [3]);
         assert_eq!(key_job_lines(&with_if("github.event_name != 'workflow_run'")), [3]);
