@@ -118,7 +118,7 @@ Tidy, in `unbounded-loop`: report a `for` whose iterable is a range without an e
 2. `cargo xtask issue show <n>`, and fix it on the branch `task/issue-<n>`.
 3. Open one small PR whose description says `Fixes #<n>`. `cargo xtask pr-body` checks this. The merge closes the issue, and `status` then shows it as done.
 
-**Small, related issues may share one PR** (ADR-20261203-1940, point 7): issues that touch the same files or the same part of the code, which a reviewer reads together in one sitting. Claim each, work on the first one's branch `task/issue-<a>`, and open the PR as a draft whose description says `Fixes #<n>` for each and whose Summary names each. Then release the other claims: the open PR holds those issues. A plan task's PR may fix a small, related issue the same way, within its `owner_paths`. Never bundle a merge-queue failure (below).
+**Small, related issues may share one PR** (ADR-20261203-1940, point 7): issues that touch the same files or the same part of the code, which a reviewer reads together in one sitting. Claim each from a checkout of `main` (`git switch --detach origin/main` before each claim: a claim refuses a `HEAD` with commits that are not on `main`), work on the first one's branch `task/issue-<a>`, and open the PR as a draft whose description says `Fixes #<n>` for each and whose Summary names each. Then release the other claims: the open PR holds those issues. A plan task's PR may fix a small, related issue the same way, within its `owner_paths`. Never bundle a merge-queue failure (below).
 
 If it needs more than one small PR, release the claim, comment why, and add `needs-decision`. The planner turns it into a plan. If it duplicates another issue, close it with a link to the one you keep.
 
