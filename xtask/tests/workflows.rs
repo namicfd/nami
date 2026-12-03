@@ -102,18 +102,14 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
 // installs Mesa's software Vulkan driver (lavapipe) and the loader when the runner lacks them:
 // GitHub's runners have no GPU, and the renders fail without a driver. A job counts as testing
-// the workspace by its command, whether through `just` or cargo directly.
+// the workspace by its command, whether through `just` or cargo directly. Nothing up to that
+// command may be skipped (`if:`), and no step may fail while the job passes.
 #[test]
 fn ci_installs_software_vulkan() {
     let workflow = read(".github/workflows/ci.yml");
     let testing: Vec<Job> = jobs(&workflow)
         .into_iter()
-        .filter(|job| {
-            job.lines.iter().any(|line| {
-                let cargo_test = line.contains("cargo test") || line.contains("cargo nextest run");
-                line.contains("just test") || (cargo_test && line.contains("--workspace"))
-            })
-        })
+        .filter(|job| job.lines.iter().any(|line| runs_the_tests(line)))
         .collect();
     let keys: Vec<&str> = testing.iter().map(|job| job.key.as_str()).collect();
     assert_eq!(keys, ["tests", "release-checked"], "the jobs that run the workspace's tests");
@@ -130,12 +126,25 @@ fn ci_installs_software_vulkan() {
         let loader =
             "ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)";
         let install = r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#;
-        let found = job.lines.iter().position(|line| line.starts_with("run: just test"));
+        let found = job.lines.iter().position(|line| runs_the_tests(line));
         let tests = found.expect("the job runs the tests");
+        let before = job.lines.get(..tests).expect("the lines before the tests");
+        let skipped = before.iter().find(|line| line.trim_start_matches("- ").starts_with("if:"));
+        assert!(skipped.is_none(), "job `{}` skips nothing up to its tests: {skipped:?}", job.key);
         assert!(job.position(loader) < tests, "job `{}` installs the loader first", job.key);
         assert!(job.position(install) < tests, "job `{}` installs before testing", job.key);
         assert!(driver < job.position(install), "job `{}` checks, then installs", job.key);
     }
+}
+
+/// True if `line` is a `run:` line that runs the workspace's tests: `just test`,
+/// `just test-checked`, or cargo's `test` or `nextest run` with `--workspace`.
+fn runs_the_tests(line: &str) -> bool {
+    let Some(command) = line.strip_prefix("run: ") else {
+        return false;
+    };
+    let cargo = command.contains("cargo test") || command.contains("cargo nextest run");
+    command.starts_with("just test") || (cargo && command.contains("--workspace"))
 }
 
 /// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
@@ -143,8 +152,12 @@ fn app_names() -> Vec<String> {
     let apps = xtask::workspace_root().join("apps");
     let mut names: Vec<String> = Vec::new();
     for entry in fs::read_dir(&apps).unwrap_or_else(|error| panic!("{}: {error}", apps.display())) {
-        let manifest = entry.expect("a directory entry").path().join("Cargo.toml");
-        if !manifest.is_file() {
+        let directory = entry.expect("a directory entry").path();
+        let manifest = directory.join("Cargo.toml");
+        // The shell's `apps/*/Cargo.toml` in `just deny` skips hidden directories, so this does.
+        let hidden =
+            directory.file_name().is_some_and(|name| name.as_encoded_bytes().starts_with(b"."));
+        if hidden || !manifest.is_file() {
             continue;
         }
         let text = fs::read_to_string(&manifest).expect("an app's manifest reads");
