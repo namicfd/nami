@@ -172,6 +172,7 @@ The `env` block in `.claude/settings.json` makes every Claude Code session in th
 - the bot as author and committer of every commit;
 - an empty `credential.helper` first, which switches off the user's own helpers such as the macOS keychain, then `xtask/agent-token.sh git-credential`, found at run time through `git rev-parse --show-toplevel`, which hands git a fresh token for each operation;
 - a rewrite of `git@github.com:` remotes to HTTPS, so a clone made over SSH pushes as the bot too;
+- `rerere.enabled=false`, because every worktree shares the common `.git/rr-cache`, and while it exists git turns rerere on: a resolution recorded in one session would replay silently in another's merge (#332);
 - `GIT_TERMINAL_PROMPT=0`, so a missing key fails at once instead of waiting for a password.
 
 Agents therefore run plain commands: `git push origin <branch>`. Claude Code refuses git commands that inject configuration, such as `git -c credential.helper=...`, in worktree-isolated sessions, and plain commands are what it accepts. For gh, which reads no git configuration, agents prefix each command: `GH_TOKEN=$(xtask/agent-token.sh) gh ...`.
