@@ -4,7 +4,7 @@
       "id": "lints-nightly-port",
       "title": "Move the dylint lints to the newest nightly that builds gpui and port their source to its compiler API, with every UI case unchanged (#288)",
       "depends_on": [
-        "lints-signatures-division"
+        "recursion-cross-crate"
       ],
       "owner_paths": [
         "lints/rust-toolchain.toml",
@@ -22,7 +22,8 @@
       "id": "taskui-scaffold",
       "title": "apps/taskui: a gpui app that renders a board headlessly, and the deny.toml split (ADR-20261201-2115)",
       "depends_on": [
-        "lints-nightly-port"
+        "lints-nightly-port",
+        "determinism-matrix"
       ],
       "owner_paths": [
         "apps",
@@ -48,8 +49,7 @@
       "id": "taskui-model",
       "title": "taskui: the board model from plans and claims, its JSON state, and a deterministic layered layout of the dependency graph",
       "depends_on": [
-        "taskui-scaffold",
-        "rustdoc-gate"
+        "taskui-scaffold"
       ],
       "owner_paths": [
         "apps/taskui/src",

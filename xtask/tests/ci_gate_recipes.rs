@@ -265,7 +265,8 @@ fn loop_variables(parts: &str) -> Vec<String> {
     names
 }
 
-/// A line of a job that `gate` needs, outside a script, as [`plain_entry`] reads it.
+/// A line of a job that `gate` needs, outside a script, or of the workflow's preamble, as
+/// [`plain_entry`] reads it.
 struct Entry<'line> {
     /// Its key.
     key: &'line str,
@@ -275,16 +276,16 @@ struct Entry<'line> {
     column: usize,
 }
 
-/// Reads `line`, a line of job `job` outside a script, after checking that it is plain block
-/// YAML: spaces, an optional `- `, a key of letters, digits, `_` and `-`, a colon, and either
-/// nothing or one space and a value that starts with no space, tab, quote, flow collection,
-/// tag, anchor or alias. Anything else fails, so that no key can hide from [`check_needed_job`]: a
-/// tab, a second space after the dash, a quoted or escaped key, an explicit key, a merge key or an
-/// alias.
-fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
+/// Reads `line`, a line of `place` (a job outside a script, or the preamble), after checking
+/// that it is plain block YAML: spaces, an optional `- `, a key of letters, digits, `_` and `-`,
+/// a colon, and either nothing or one space and a value that starts with no space, tab, quote,
+/// flow collection, tag, anchor or alias. Anything else fails, so that no key can hide from
+/// [`check_needed_job`] or [`check_preamble`]: a tab, a second space after the dash, a quoted or
+/// escaped key, an explicit key, a merge key or an alias.
+fn plain_entry<'line>(place: &str, line: &'line str) -> Entry<'line> {
     let text = line.trim_start_matches(' ');
     let item = text.strip_prefix("- ").unwrap_or(text);
-    let plain = format!("job `{job}` is plain block YAML");
+    let plain = format!("{place} is plain block YAML");
     let (key, rest) =
         item.split_once(':').unwrap_or_else(|| panic!("{plain}, `[- ]<key>: <value>`: {line}"));
     let key_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
@@ -303,6 +304,70 @@ fn plain_entry<'line>(job: &str, line: &'line str) -> Entry<'line> {
 /// header at two.
 const JOB_KEY_COLUMN: usize = 4;
 
+/// The only keys that a job `gate` needs may have, the ones `ci.yml`'s needed jobs use. A
+/// job-level `env:` (`JUST_DRY_RUN: true` makes `just` print a recipe and exit 0 without
+/// running it), `defaults:` (`run: shell:` replaces every step's shell), `container:` or any
+/// other key fails, as each could keep the recipes from running while the job passes.
+const JOB_KEYS: [&str; 5] = ["name", "runs-on", "timeout-minutes", "permissions", "steps"];
+
+/// The only top-level keys that the workflow may have before `jobs:`, the ones `ci.yml` uses.
+/// A top-level `defaults:` fails, as it would in a job ([`JOB_KEYS`]).
+const PREAMBLE_KEYS: [&str; 5] = ["name", "on", "permissions", "concurrency", "env"];
+
+/// The only variables that the workflow's top-level `env:` may set, the ones `ci.yml` sets. Any
+/// other, such as `JUST_DRY_RUN`, fails, as it would in a job ([`JOB_KEYS`]).
+const WORKFLOW_ENV: [&str; 1] = ["CARGO_TERM_COLOR"];
+
+/// The column of a variable under the workflow's top-level `env:`: two spaces deep, below
+/// `env:` at the margin.
+const ENV_KEY_COLUMN: usize = 2;
+
+/// Checks `preamble`, the workflow's text before `jobs:`: each line at the margin is a
+/// [`plain_entry`] whose key is one of [`PREAMBLE_KEYS`], each once; an indented line follows
+/// one; and `env:` is a block mapping whose lines are entries [`ENV_KEY_COLUMN`] spaces deep
+/// that each set one of [`WORKFLOW_ENV`], once. The lines below the other keys are not read:
+/// they can make a job fail or be cancelled, as `concurrency:` and `permissions:` can, but none
+/// of them can let `gate` pass while a needed job's recipes do not run, as `gate` fails unless
+/// each needed job's result is `success`.
+fn check_preamble(preamble: &str) {
+    let place = "the workflow's preamble";
+    let mut keys: Vec<&str> = Vec::new();
+    let mut variables: Vec<&str> = Vec::new();
+    for line in preamble.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if line.starts_with(' ') {
+            let parent = keys.last().unwrap_or_else(|| panic!("a top-level key above: {line}"));
+            if *parent == "env" {
+                let entry = plain_entry(place, line);
+                assert!(
+                    entry.column == ENV_KEY_COLUMN && WORKFLOW_ENV.contains(&entry.key),
+                    "the workflow's `env:` sets only WORKFLOW_ENV of \
+                     xtask/tests/ci_gate_recipes.rs, two spaces deep: {line}"
+                );
+                assert!(
+                    !variables.contains(&entry.key),
+                    "the workflow's `env:` sets each variable once: {line}"
+                );
+                variables.push(entry.key);
+            }
+            continue;
+        }
+        let entry = plain_entry(place, line);
+        assert!(
+            PREAMBLE_KEYS.contains(&entry.key),
+            "the workflow's top-level keys are only PREAMBLE_KEYS of \
+             xtask/tests/ci_gate_recipes.rs, no `defaults:`: {line}"
+        );
+        assert!(!keys.contains(&entry.key), "the workflow has each top-level key once: {line}");
+        let is_block = entry.key != "env" || entry.value.is_empty();
+        assert!(is_block, "the workflow's `env:` is a block mapping: {line}");
+        keys.push(entry.key);
+    }
+}
+
 /// A step of a job that `gate` needs, as [`check_needed_job`] reads it.
 struct Step {
     /// The keys of its lines outside a script, in order.
@@ -312,14 +377,21 @@ struct Step {
 }
 
 /// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: no line of it
-/// names `continue-on-error`, each line outside a script is a [`plain_entry`], each job-level
-/// key appears once, the job has no `if:`, and a step that runs `just` has exactly the keys
-/// `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip or replace its recipes. A
-/// script is the lines below a key whose value starts with `|` or `>`, indented deeper than
-/// that key. A step starts at a line `      - `, six spaces deep, and holds the lines below
-/// it that are indented deeper; a `run: just` or `if:` line outside a step fails.
+/// names `continue-on-error`, each line outside a script is a [`plain_entry`], its first line
+/// is four spaces deep, so that the job-level keys are the entries at that column, each
+/// job-level key is one of [`JOB_KEYS`] and appears once, the job has no `if:`, and a step that
+/// runs `just` has exactly the keys `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip
+/// or replace its recipes. A script is the lines below a key whose value starts with `|` or `>`,
+/// indented deeper than that key. A step starts at a line `      - `, six spaces deep, and holds
+/// the lines below it that are indented deeper; a `run: just` or `if:` line outside a step
+/// fails.
 fn check_needed_job(job: &Job) {
     let key = &job.key;
+    let place = format!("job `{key}`");
+    let first_line = job.body.lines().next();
+    let first = first_line.unwrap_or_else(|| panic!("job `{key}` has keys under its header"));
+    let first_indent = first.len() - first.trim_start_matches(' ').len();
+    assert_eq!(first_indent, JOB_KEY_COLUMN, "job `{key}`'s keys are four spaces deep: {first}");
     let mut steps: Vec<Step> = Vec::new();
     let mut job_keys: Vec<&str> = Vec::new();
     let mut in_step = false;
@@ -334,7 +406,7 @@ fn check_needed_job(job: &Job) {
         if script.is_some_and(|column| indent > column) {
             continue;
         }
-        let entry = plain_entry(key, line);
+        let entry = plain_entry(&place, line);
         script = entry.value.starts_with(['|', '>']).then_some(entry.column);
         let starts_step = line.starts_with("      - ");
         if starts_step {
@@ -354,6 +426,11 @@ fn check_needed_job(job: &Job) {
         );
         assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
         if entry.column == JOB_KEY_COLUMN {
+            assert!(
+                JOB_KEYS.contains(&entry.key),
+                "job `{key}`, which `gate` needs, has only the keys JOB_KEYS of \
+                 xtask/tests/ci_gate_recipes.rs, no `env:` or `defaults:`: {line}"
+            );
             assert!(!job_keys.contains(&entry.key), "job `{key}` has each key once: {line}");
             job_keys.push(entry.key);
         }
@@ -414,14 +491,14 @@ fn check_gate(gate: &Job, needs: &[String]) {
 }
 
 /// The recipes that the jobs `gate` needs run on their `run: just ...` lines, sorted, after
-/// checking `gate` ([`check_gate`]) and each job it needs ([`check_needed_job`]). Any other
-/// job that runs a recipe fails: `gate` would pass without it. A workflow with any `\r`,
-/// U+0085, U+2028 or U+2029 fails first. A lone `\r` breaks a line in YAML, and the other three
-/// do in YAML 1.1, but none of them does in [`str::lines`], so a parser could find a key that
-/// this reader does not see. A `\r\n` would be safe, but it is rejected too, for simplicity: the
-/// repository's workflows are committed with `\n`. So a checkout that turns them into `\r\n`
-/// fails this test, a known limit: the workflows are committed with `\n`, and agent sessions run
-/// only on Linux (ADR-0032, point 6).
+/// checking the preamble ([`check_preamble`]), `gate` ([`check_gate`]) and each job it needs
+/// ([`check_needed_job`]). Any other job that runs a recipe fails: `gate` would pass without
+/// it. A workflow with any `\r`, U+0085, U+2028 or U+2029 fails first. A lone `\r` breaks a line in
+/// YAML, and the other three do in YAML 1.1, but none of them does in [`str::lines`], so a parser
+/// could find a key that this reader does not see. A `\r\n` would be safe, but it is rejected too,
+/// for simplicity: the repository's workflows are committed with `\n`. So a checkout that turns
+/// them into `\r\n` fails this test, a known limit: the workflows are committed with `\n`, and
+/// agent sessions run only on Linux (ADR-0032, point 6).
 fn workflow_recipes(workflow: &str) -> Vec<String> {
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
     assert!(
@@ -432,6 +509,7 @@ fn workflow_recipes(workflow: &str) -> Vec<String> {
     );
     let (preamble, all) = jobs(workflow);
     assert!(run_recipes(&preamble).is_empty(), "recipes run only in jobs");
+    check_preamble(&preamble);
     let gate = all.iter().find(|job| job.key == "gate").expect("a job `gate`");
     let needs = gate_needs(gate);
     assert!(
@@ -463,8 +541,9 @@ fn workflow_recipes(workflow: &str) -> Vec<String> {
 // `gate`'s needed jobs, and compare the two sorted lists. A recipe that `check-full` gains, or
 // a job loses, makes them differ; so does a recipe run twice. A recipe run by a job that
 // `gate` does not need, a needed job that `gate`'s loop leaves out, a `gate` of any other
-// shape than GATE_SHAPE, and an `if:` or `continue-on-error:` that could skip a needed job's
-// recipes or hide their failure fail the reader.
+// shape than GATE_SHAPE, an `if:` or `continue-on-error:` that could skip a needed job's
+// recipes or hide their failure, and a top-level or needed job's key or `env:` variable that
+// the test does not list fail the reader.
 #[test]
 fn ci_gate_runs_every_check_full_recipe_once() {
     let expected = leaf_recipes(&recipes(&read("justfile")), "check-full");
@@ -622,8 +701,8 @@ fn edits_that_disable_gate_fail() {
 // step that has `continue-on-error:`), a job-level key written twice, two spaces after a
 // colon, a lone carriage return that YAML reads as a line break, in a step's line or in a
 // script's, U+0085, U+2028 and U+2029, which YAML 1.1 reads as line breaks, and `\r\n` line
-// ends, rejected for simplicity, each fail. A needed job with a script, an `env:` and a `with:`
-// reads, and its script's lines may start with any text.
+// ends, rejected for simplicity, each fail. A needed job with a script, a step's `env:` and a
+// `with:` reads, and its script's lines may start with any text.
 #[test]
 fn needed_jobs_are_plain_yaml() {
     let fails = |job_a: &str, extra: &str, reason: &str| {
@@ -672,11 +751,59 @@ fn needed_jobs_are_plain_yaml() {
         fails(&STEP.replace("just a\n        run", &hidden), "", line_break);
     }
     let good_job = format!(
-        "    env:\n      X: a*\n{STEP}      - uses: ./setup\n        with:\n          \
-         cache: x\n      - name: check\n        run: |\n          [[ -n x ]] && echo *\n          \
-         - {{ ? & ! }}\n"
+        "{STEP}      - uses: ./setup\n        with:\n          cache: x\n      \
+         - name: check\n        env:\n          X: a*\n        run: |\n          \
+         [[ -n x ]] && echo *\n          - {{ ? & ! }}\n"
     );
     assert_eq!(workflow_recipes(&workflow_with(&good_job, "")), ["a"], "a plain needed job");
     let crlf_message = workflow_panic(workflow_with(&good_job, "").replace('\n', "\r\n"));
     assert!(crlf_message.contains(line_break), "`\\r\\n` line ends: {crlf_message}");
+}
+
+/// An abridged copy of `ci.yml`'s preamble, before the `name: ci` of [`workflow_with`].
+const PREAMBLE: &str = "# A comment.\non:\n  # Another.\n  push:\n    branches: [main]\n\
+                        permissions:\n  contents: read\nconcurrency:\n  group: ci\n\
+                        env:\n  CARGO_TERM_COLOR: always\n";
+
+// Goal: no key outside the test's lists can keep a needed job's recipes from running, at the
+// top of the workflow or in the job. Method: give the preamble an `env:` variable it does not
+// list (`JUST_DRY_RUN`), a `defaults:`, an `env:` as a flow mapping or an expression, a second
+// `env:`, a variable four spaces deep or set twice, or an indented first line; give a needed
+// job an `env:`, a `defaults:`, keys five spaces deep, or no lines at all. Each fails for the
+// reason it names. A preamble of `ci.yml`'s shape and a needed job with every listed key read.
+#[test]
+fn unlisted_keys_fail() {
+    let good = || workflow_with(STEP, "");
+    let preamble_fails = |preamble: &str, reason: &str| {
+        let message = workflow_panic(format!("{preamble}{}", good()));
+        assert!(message.contains(reason), "expected `{reason}`: {message}");
+    };
+    let variables = "`env:` sets only WORKFLOW_ENV";
+    preamble_fails(&format!("{PREAMBLE}  JUST_DRY_RUN: true\n"), variables);
+    preamble_fails("env:\n  CARGO_TERM_COLOR: always\n    X: y\n", variables);
+    let twice = "env:\n  CARGO_TERM_COLOR: a\n  CARGO_TERM_COLOR: b\n";
+    preamble_fails(twice, "`env:` sets each variable once");
+    preamble_fails("defaults:\n  run:\n    shell: true {0}\n", "top-level keys are only");
+    preamble_fails("env: {JUST_DRY_RUN: true}\n", "no quote, flow collection");
+    preamble_fails("env: ${{ fromJSON('{}') }}\n", "`env:` is a block mapping");
+    preamble_fails("env:\nenv:\n", "each top-level key once");
+    preamble_fails("  env:\n", "a top-level key above");
+    let recipes = workflow_recipes(&format!("{PREAMBLE}{}", good()));
+    assert_eq!(recipes, ["a"], "a preamble of ci.yml's shape");
+    let job_fails = |job_a: &str, reason: &str| {
+        let message = workflow_panic(workflow_with(job_a, ""));
+        assert!(message.contains(reason), "expected `{reason}`: {message}");
+    };
+    let job_keys = "has only the keys JOB_KEYS";
+    job_fails(&format!("    env:\n      JUST_DRY_RUN: true\n{STEP}"), job_keys);
+    job_fails(&format!("    defaults:\n      run:\n        shell: true {{0}}\n{STEP}"), job_keys);
+    let deep = "     env:\n       JUST_DRY_RUN: true\n     steps:\n      - name: just a\n        \
+                run: just a\n";
+    job_fails(deep, "keys are four spaces deep");
+    job_fails("", "has keys under its header");
+    let every_key = format!(
+        "    name: a\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      \
+         contents: read\n{STEP}"
+    );
+    assert_eq!(workflow_recipes(&workflow_with(&every_key, "")), ["a"], "every listed key");
 }

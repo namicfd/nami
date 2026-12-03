@@ -57,8 +57,7 @@ marks the tasks that merge on the ratchet's proof:
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
 claim-session-id (m0-advection) ──────┘
 lints-shadowing-visibility ── lints-paths-docs ── comment-history ── lints-signatures-division
-lints-signatures-division ── lints-nightly-port (tracking-view) ── taskui-scaffold (tracking-view)
-taskui-scaffold (tracking-view) ── naming-rules
+lints-signatures-division ── naming-rules
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ── same-type-params* ── test-cheat-lints*
                          └─ test-integrity ── miri (beside them)
@@ -78,9 +77,8 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 - **The real dependencies.** The lint tasks need the two harnesses of `clippy-fixtures` and
   `doc-example-sync`. `rustdoc-gate`'s doctest attribute is part of the crate headers that the
   same task checks. `retag-style-guide` tags rules that must exist, and `review-tag-ratchet`
-  counts what it leaves. The first CI task in the line creates `xtask/tests/workflows.rs`, which
-  the later CI tasks extend: tracking-view's `taskui-scaffold`, or `test-integrity` if the
-  scaffold leaves the line. `bans-and-file-rules` waits for `same-type-params`, so that its
+  counts what it leaves. `test-integrity` creates `xtask/tests/workflows.rs`, which the later CI
+  tasks extend. `bans-and-file-rules` waits for `same-type-params`, so that its
   `kernels::math::min` and `max`, two adjacent `f64` parameters that are not symmetric, are
   written under that lint. The rest of the order only keeps tasks with a shared path apart.
 - **This plan goes before the M0 plan (#49)** (maintainer, 2026-11-28), so that M0's code is
@@ -141,29 +139,26 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     and share files: after the three merges above, merging any two of them would no longer read
     in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
-- **Two tracking-view tasks run in this line since 2026-12-02,** between
-  `lints-signatures-division` and `naming-rules`: `lints-nightly-port`, then `taskui-scaffold`.
-  The maintainer first moved the scaffold there that day (start it as soon as possible), with a
-  fallback: if it stalls, it is taken out of the line, so that this plan and M0 continue. It
-  stalled the same day, because no dylint nightly builds gpui with the lints' source unchanged
-  (#288), and left the line; the port, which moves the lints to such a nightly, was added for
-  it. The maintainer then decided on #288 (2026-12-02, option (a')) that the port and then the
-  scaffold go into the line right after `lints-signatures-division`, accepting that strict-rust,
-  guardrails and M0 slip by these two tasks, with the same fallback for either.
-  - Every task of this line from `naming-rules` on, M0's `m0-scaffold`, and the guardrails tasks
-    from `usize-alias` on wait for both, and for the code owner's approval of each. M0 starts
-    two steps later than before.
-  - Both own paths this line owns: the port `lints/src` (with `comment-history`, `naming-rules`,
-    `same-type-params`, `test-cheat-lints`, and guardrails' `usize-alias` and
-    `recursion-cross-crate`), the scaffold the root `Cargo.toml`, `Cargo.lock`, the `justfile`,
-    `ci.yml` and `xtask/tests/workflows.rs`. So they sit in the line, not beside it. The
-    tracking-view plan gives each edge.
+- **Two tracking-view tasks joined this line on 2026-12-02 and left it the same day.** The
+  maintainer first moved the scaffold between `lints-signatures-division` and `naming-rules`
+  (start it as soon as possible), with a fallback: if it stalls, it is taken out of the line, so
+  that this plan and M0 continue. It stalled the same day, because no dylint nightly builds gpui
+  with the lints' source unchanged (#288), and left the line; the tracking-view plan's
+  `lints-nightly-port`, which moves the lints to such a nightly, was added for it. The
+  maintainer then decided on #288 (2026-12-02, option (a')) that the port and then the scaffold
+  go into the line right after `lints-signatures-division`, with the same fallback for either.
+  The port stalled on 2026-12-02: on `nightly-2026-10-01` 5 of the lints' 15 UI cases change
+  (#309). By the fallback both left the line again. `naming-rules` waits for
+  `lints-signatures-division`, nothing in this plan, M0 or guardrails waits for the
+  tracking-view plan, and the line no longer slips by the two tasks.
+  - The port owns `lints/src`, as do five open tasks of this plan and guardrails, so it waits
+    for the last of them, guardrails' `recursion-cross-crate`, and the scaffold waits for it.
+    The tracking-view plan gives the edges. The port's scope waits on the maintainer's decision
+    on #309.
   - The tasks of this line whose rules check code, `naming-rules` to `rustdoc-gate` except
-    `test-integrity` and `miri`, own `apps/taskui/src` and `apps/taskui/tests`, where they fix
-    their rules' firings, and tracking-view's `taskui-model` waits for `rustdoc-gate`, so
-    validation keeps the two plans' edits to those paths apart.
-  - If either task stalls, a plan change takes it out of the line again, and `naming-rules`
-    waits for the last task before it that remains.
+    `test-integrity` and `miri`, still own `apps/taskui/src` and `apps/taskui/tests`, where they
+    fix their rules' firings. Those paths hold nothing until the scaffold lands, so this costs
+    nothing now, and it is in place if the scaffold moves back into the line.
 - **Why before `usize-alias`.** The lints are cheap while `crates/` is small. Every line that the
   first equation-system plan writes before them is a line that a lint task has to fix. The two
   dylint gaps and the glossary cost the same whenever they land.
@@ -518,10 +513,9 @@ lists each finding and says how to ask for the label.
 CI runs the base branch's `xtask` on the PR's tree, as the base gate does (ADR-0020), so that a
 PR cannot weaken the check and a test in the same change.
 
-This task adds to `xtask/tests/workflows.rs`, or creates it if tracking-view's `taskui-scaffold`
-has left the line: tests that read `.github/workflows/` and check that a job runs a command, so
-that CI tasks have acceptance tests that CI can run. Its test checks that the CI gate runs
-`cargo xtask test-integrity`.
+This task creates `xtask/tests/workflows.rs`: tests that read `.github/workflows/` and check that
+a job runs a command, so that CI tasks have acceptance tests that CI can run. Its first test
+checks that the CI gate runs `cargo xtask test-integrity`.
 
 ##### Skips under a `cfg` predicate
 
@@ -563,8 +557,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   A member glob is not expanded; that is the known limit below. No label lifts these.
 - **Symbolic links** are reported anywhere in the walked tree, and at the three excluded names
   too: the walk tests each of `target`, `lints/target` and `.git` for a link before it skips
-  it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a link at any of those
-  names is reported, not skipped. No label lifts these, so no path the check
+  it, unlike `xtask/src/ratchet/tree.rs`, which lists such a link only when git tracks it or
+  cannot say, and skips one that git reports untracked. So a link at any of those names is
+  reported, not skipped. No label lifts these, so no path the check
   resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
   replacement, a `paths` override) are not checked; the code owner's review of every

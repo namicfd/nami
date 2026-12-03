@@ -120,7 +120,7 @@
       "id": "naming-rules",
       "title": "Names: min_ident_chars and the forbidden abbreviations in clippy.toml, and tidy rules for qualifiers last, abbreviated segments and closures last (ADR-0033)",
       "depends_on": [
-        "taskui-scaffold"
+        "lints-signatures-division"
       ],
       "owner_paths": [
         "Cargo.toml",

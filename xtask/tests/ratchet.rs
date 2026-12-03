@@ -58,21 +58,26 @@ exit "$code"
 /// A stand-in for cargo.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
-///   mutant on the first added line of each hunk of the diff; a run writes `outcomes.json`, with
-///   each mutant's place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves
-///   `missed.txt` out while `<dir>/src/no-missed-file` exists. The mutants listed in
-///   `<dir>/src/fake-timeout.txt` time out: they are counted and written to `timeout.txt`, and the
-///   run exits 3, missed mutants or not, as cargo-mutants 27.1.0 does.
+///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
+///   last line of a reset escape only, while `CARGO_TERM_COLOR` is `always` or, as from a tool that
+///   ignores that variable, `FAKE_LIST_COLOR` is; a run writes `outcomes.json`, with each mutant's
+///   place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves `missed.txt` out while
+///   `<dir>/src/no-missed-file` exists. The mutants listed in `<dir>/src/fake-timeout.txt` time
+///   out: they are counted and written to `timeout.txt`, and the run exits 3, missed mutants or
+///   not, as cargo-mutants 27.1.0 does. The mutants listed in `<dir>/src/fake-unviable.txt` do not
+///   build: they are counted as unviable, neither caught nor missed.
 /// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
 ///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked`, or with a
 ///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
-/// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in,
-///   reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
+/// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in and
+///   of its `tests/`, reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
-///   human form on the examples and benchmarks of the crates of the workspace it runs in, in color
-///   while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo check
-///   --all-targets` compiles an example without `--test`, it reports nothing in an example from its
-///   first `#[test]` line on; a benchmark is compiled with `--test`.
+///   human form on the examples, benchmarks and integration tests of the crates of the workspace it
+///   runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo
+///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
+///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
+///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 /// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
@@ -106,12 +111,24 @@ if [ "$1" = mutants ]; then
         /^\+/{if (first) print file ":" line ":1: fake"; first=0; line++; next}
         /^ /{line++}' "$diff" > "$listing"
     [ -e "$dir/src/fake-mutants.txt" ] && cp "$dir/src/fake-mutants.txt" "$listing"
-    if [ "$list" = yes ]; then cat "$listing"; rm "$listing"; exit 0; fi
+    if [ "$list" = yes ]; then
+        if [ "$CARGO_TERM_COLOR" = always ] || [ "$FAKE_LIST_COLOR" = always ]; then
+            esc=$(printf '\033')
+            sed "s/^\([^:]*\)/$esc[2m\1$esc[0m/" "$listing"
+            printf '%s[0m' "$esc"
+        else
+            cat "$listing"
+        fi
+        rm "$listing"
+        exit 0
+    fi
     total=$(grep -c . "$listing")
     missed=0
     [ -s "$dir/src/fake-missed.txt" ] && missed=$(grep -c . "$dir/src/fake-missed.txt")
     timeouts=0
     [ -s "$dir/src/fake-timeout.txt" ] && timeouts=$(grep -c . "$dir/src/fake-timeout.txt")
+    unviable=0
+    [ -s "$dir/src/fake-unviable.txt" ] && unviable=$(grep -c . "$dir/src/fake-unviable.txt")
     mkdir -p "$output/mutants.out"
     entries=""
     while IFS= read -r mutant; do
@@ -120,16 +137,18 @@ if [ "$1" = mutants ]; then
         summary=CaughtMutant
         grep -qxF "$mutant" "$dir/src/fake-missed.txt" 2> /dev/null && summary=MissedMutant
         grep -qxF "$mutant" "$dir/src/fake-timeout.txt" 2> /dev/null && summary=Timeout
+        grep -qxF "$mutant" "$dir/src/fake-unviable.txt" 2> /dev/null && summary=Unviable
         span="{\"start\":{\"line\":$line,\"column\":1},\"end\":{\"line\":$line,\"column\":2}}"
         scenario="{\"Mutant\":{\"file\":\"$file\",\"span\":$span}}"
         entry="{\"scenario\":$scenario,\"summary\":\"$summary\"}"
         entries="${entries:+$entries,}$entry"
     done < "$listing"
     rm "$listing"
-    counts='{"outcomes":[%s],"total_mutants":%s,"missed":%s,"caught":%s,"timeout":%s,"unviable":0}'
+    counts='{"outcomes":[%s],"total_mutants":%s,"missed":%s,"caught":%s,"timeout":%s,"unviable":%s}'
     out="$output/mutants.out"
-    caught=$((total - missed - timeouts))
-    printf "$counts" "$entries" "$total" "$missed" "$caught" "$timeouts" > "$out/outcomes.json"
+    caught=$((total - missed - timeouts - unviable))
+    printf "$counts" "$entries" "$total" "$missed" "$caught" "$timeouts" "$unviable" \
+        > "$out/outcomes.json"
     if [ ! -e "$dir/src/no-missed-file" ]; then
         : > "$out/missed.txt"
         [ -e "$dir/src/fake-missed.txt" ] && cp "$dir/src/fake-missed.txt" "$out/missed.txt"
@@ -168,7 +187,8 @@ if [ "$1" != dylint ]; then
 fi
 if [ "$2" = --path ]; then
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
-    for file in *.rs; do
+    for file in *.rs tests/*.rs; do
+        [ -e "$file" ] || continue
         while IFS=: read -r line column; do
             span="\"is_primary\":true,\"file_name\":\"$file\""
             span="$span,\"line_start\":$line,\"column_start\":$column"
@@ -185,18 +205,22 @@ if [ "$CARGO_TERM_COLOR" = always ]; then
     header=$(printf '\033[1m\033[91merror\033[0m\033[1m: a fake lint\033[0m')
     arrow=$(printf '\033[1m\033[94m-->\033[0m')
 fi
-for file in crates/*/examples/*.rs crates/*/benches/*.rs; do
+tests=crates/*/tests/*.rs
+[ -e lints/src/no-tests ] && tests=
+reported=no
+for file in crates/*/examples/*.rs crates/*/benches/*.rs $tests; do
     [ -e "$file" ] || continue
     # An example is compiled without `--test`: from its first `#[test]` on, nothing is linted.
     first_test=$(grep -n -m 1 -F '#[test]' "$file" | cut -d: -f1)
-    case "$file" in */benches/*) first_test= ;; esac
+    case "$file" in */benches/*|*/tests/*) first_test= ;; esac
     while IFS=: read -r line column; do
         [ -n "$first_test" ] && [ "$line" -ge "$first_test" ] && continue
         printf '%s\n  %s %s:%s:%s\n\n' "$header" "$arrow" "$file" "$line" "$column" >&2
+        reported=yes
     done < lints/src/fake-lint.txt
 done
 [ -e lints/src/exit-zero ] && exit 0
-[ -s lints/src/fake-lint.txt ] && exit 101
+[ "$reported" = yes ] && exit 101
 exit 0
 "#;
 
@@ -793,6 +817,8 @@ fn a_dropped_lint_diagnostic_fails() {
         (Check::RuleSet, "lints/src/lib.rs".to_owned()),
         (Check::LintCorpus, "lints/ui/main.rs:4:1".to_owned()),
         (Check::EndToEnd, "lints/ui/main.rs:4:1".to_owned()),
+        // The probe in `tests/`, which the dropped place breaks too.
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
     ];
     assert_eq!(found(&verdict), expected, "{}", verdict.summary());
     let decoy = "declare_lint! { pub NAMI_FAKE, Deny, \"a\" }\n\
@@ -971,6 +997,36 @@ fn a_test_harness_case_is_checked_end_to_end() {
     assert!(verdict.checks.contains(&Check::EndToEnd), "{:?}", verdict.checks);
 }
 
+// Goal: a head whose `xtask dylint` no longer lints integration tests, as when it narrows
+// `--all-targets` to `--lib --bins --examples --benches`, still reports every UI case, which is
+// planted as an example or a benchmark, and fails end to end on the probe planted in `tests/`.
+#[test]
+fn a_dylint_that_skips_integration_tests_fails_end_to_end() {
+    let case = Case::new("lint-no-tests");
+    write(&case.head(), "lints/src/no-tests", "");
+    let verdict = case.run(NOTHING, "any");
+    let expected = vec![
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
+        (Check::EndToEnd, "xtask/src/dylint.rs".to_owned()),
+    ];
+    assert_eq!(found(&verdict), expected, "{}", verdict.summary());
+    let message = &verdict.findings[0].message;
+    assert!(message.contains("the ratchet's probe, an integration test"), "{message}");
+    assert!(message.contains("/tests/r"), "planted in a crate's tests/: {message}");
+}
+
+// Goal: a base whose lints report nothing on the probe cannot show that the head lints
+// integration tests, so the ratchet gives no verdict and says how to fix the probe.
+#[test]
+fn a_probe_the_base_does_not_report_is_no_verdict() {
+    let case = Case::new("lint-quiet-probe");
+    write(&case.base(), "lints/src/fake-lint.txt", "");
+    write(&case.base(), "lints/ui/main.stderr", "");
+    let tools = case.tools(&HONEST, &REVIEWED);
+    let error = check(&case.base(), &case.head(), &tools).expect_err("nothing on the probe");
+    assert!(error.contains("reports no error on the probe in tests/probe.rs"), "{error}");
+}
+
 // Goal: on a rule-path-only diff, the "after ADR-0022" verdict under today's CODEOWNERS, which
 // owns every guardrail path, is exactly the verdict under the flipped CODEOWNERS, for an
 // unproven change (no mutant) and for a proven one; and today's verdict differs where the
@@ -1071,6 +1127,31 @@ fn mutation_results_are_read_strictly() {
     write(&case.head(), "xtask/expect-budget.txt", "1\n");
     let owned = check(&case.base(), &case.head(), &tools).unwrap();
     assert!(owned.owner_reviews && owned.unproven.is_empty(), "{}", owned.summary());
+}
+
+// Goal: a mutant that does not build is neither caught nor missed, so a run whose only mutant
+// is unviable proves no more than a run without one: the change it made is unproven and named,
+// never covered. The same mutant caught covers it.
+#[test]
+fn an_unviable_mutant_covers_nothing() {
+    let case = Case::new("unviable");
+    write(&case.head(), "lints/src/extra.rs", "fn extra() -> Extra { Extra }\n");
+    declare_module(&case.head(), "extra");
+    let mutant = "src/extra.rs:1:1: replace extra -> Extra with Default::default()\n";
+    write(&case.head(), "lints/src/fake-mutants.txt", mutant);
+    write(&case.head(), "lints/src/fake-unviable.txt", mutant);
+    let tools = case.tools(&HONEST, &REVIEWED);
+    let unviable = check(&case.base(), &case.head(), &tools).unwrap();
+    let counted = unviable.notes.iter().any(|note| note == "Mutants in lints: 1, missed: 0.");
+    assert!(counted, "{:?}", unviable.notes);
+    assert_eq!(unviable.unproven.len(), 1, "{}", unviable.summary());
+    let what = &unviable.unproven[0];
+    assert!(what.contains("in lints yields only unviable mutants (1)"), "{what}");
+    assert!(what.contains("lints/src/extra.rs:1 contains no mutant"), "{what}");
+    assert!(unviable.line().starts_with("ratchet: no verdict"), "{}", unviable.line());
+    write(&case.head(), "lints/src/fake-unviable.txt", "");
+    let caught = check(&case.base(), &case.head(), &tools).unwrap();
+    assert!(caught.unproven.is_empty(), "{}", caught.summary());
 }
 
 // Goal: in a merge group, the judge of an observation without mutants reads the PR's carried
@@ -1282,6 +1363,37 @@ fn the_judge_reads_the_head_that_was_observed() {
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
 
+// Goal: a head whose git index holds `target/x.rs`, force-added below the ignored build output,
+// is refused, with a reason that names the committed path and says how to fix it; the same file
+// left untracked is build output, which the judge does not read or refuse.
+#[test]
+fn a_committed_path_below_build_output_is_refused() {
+    let case = Case::new("committed-target");
+    write(&case.head(), "target/x.rs", "fn hidden() {}\n");
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(case.head())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args(arguments)
+            .output()
+            .expect("git starts");
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    };
+    git(&["init", "--quiet"]);
+    let tools = case.tools(&HONEST, &REVIEWED);
+    let refusal = "scope: the head's path `target` is build output the ratchet never judges, yet \
+                   git tracks `target/x.rs`: the ratchet never judges build output; take it out \
+                   of git's index with `git rm -r --cached -- target`";
+    let untracked = check_all(&case.base(), &case.head(), &tools);
+    assert!(!untracked.failed.iter().any(|why| why.starts_with("scope:")), "{untracked:?}");
+    git(&["add", "--force", "--", "target/x.rs"]);
+    let committed = check_all(&case.base(), &case.head(), &tools);
+    assert!(committed.failed.iter().any(|why| why.starts_with(refusal)), "{:?}", committed.failed);
+    assert!(!committed.line().starts_with("ratchet: pass"), "{}", committed.summary());
+}
+
 // Goal: a code owner's approval of the head commit settles a no verdict, here a head with a
 // symbolic link, into a pass that lists the reason; without it, or with an approval of an
 // earlier commit, the no verdict stands; and a verdict, findings included, is left as it is, so
@@ -1402,14 +1514,14 @@ fn findings_survive_a_late_no_verdict() {
 #[test]
 fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     let case = Case::new("manifest");
-    write(&case.head(), "lints/ui/Cargo.toml", "[package]\nname = \"cases\"\n");
+    write(&case.head(), "lints/src/Cargo.toml", "[package]\nname = \"cases\"\n");
     let run = |reviews: &FakeReviews| {
         let tools = case.tools(&HONEST, reviews);
         check(&case.base(), &case.head(), &tools).expect("a verdict")
     };
     let app = run(&APPROVED);
     assert!(app.line().starts_with("ratchet: no verdict (edit)"), "{}", app.summary());
-    let reason = "lints/ui/Cargo.toml is a manifest or build file in the rule paths";
+    let reason = "lints/src/Cargo.toml is a manifest or build file in the rule paths";
     assert!(app.unproven.iter().any(|what| what.contains(reason)), "{:?}", app.unproven);
     let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
     assert!(owner.line().starts_with("ratchet: pass (edit)"), "{}", owner.summary());
@@ -2048,12 +2160,18 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
 // Goal: CI's `CARGO_TERM_COLOR: always` changes no observation. Run with it in its
 // environment, beside a cargo that colors what it prints for people while it is set, the
 // ratchet's `observe` records plain output, the same as with color off, so the judge can read
-// the lint diagnostics of the end-to-end runs.
+// the lint diagnostics of the end-to-end runs. A second pair of runs adds mutation testing,
+// with a `--list` that is colored whatever the ratchet sets, as from a tool that ignores
+// `CARGO_TERM_COLOR`: the ratchet reads both mutants from it, and the count, which the
+// observations record, is the plain listing's.
 #[test]
 fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
     // A change under `lints/`, so that the lint steps run.
     set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    // And a source file, so that cargo-mutants lists a mutant.
+    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
+    declare_module(&case.head(), "extra");
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let bin = case.place.path("bin");
     fs::create_dir_all(&bin).expect("writable");
@@ -2061,20 +2179,26 @@ fn color_in_the_environment_changes_no_observation() {
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
     let path = env::var("PATH").expect("tests run with a PATH");
     let observations = case.place.path("observations.json");
-    let observe = |color: &str| {
-        let output = Command::new(&real)
-            .args(["ratchet", "observe", "--out"])
+    let observe = |color: &str, mutants: bool| {
+        let mut command = Command::new(&real);
+        let _options = command.args(["ratchet", "observe"]);
+        if !mutants {
+            let _off = command.arg("--no-mutants");
+        }
+        let output = command
+            .arg("--out")
             .arg(&observations)
             .arg("--base")
             .arg(case.base())
             .arg("--head")
             .arg(case.head())
-            .args(["--no-mutants", "--seed", "5", "--head-xtask"])
+            .args(["--seed", "5", "--head-xtask"])
             .arg(&honest)
             .arg("--work")
             .arg(case.place.path("work"))
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("CARGO_TERM_COLOR", color)
+            .env("FAKE_LIST_COLOR", color)
             .current_dir(case.base())
             .output()
             .expect("xtask runs");
@@ -2082,12 +2206,16 @@ fn color_in_the_environment_changes_no_observation() {
         assert_eq!(output.status.code(), Some(0), "observe ran: {stderr}");
         fs::read_to_string(&observations).expect("observe writes its observations")
     };
-    let colored = observe("always");
-    assert!(colored.contains("a fake lint"), "the head's dylint ran");
-    let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
-    let escaped = escapes.iter().any(|escape| colored.contains(escape));
-    assert!(!escaped, "the observations hold the color escapes of what the tools printed");
-    assert_eq!(colored, observe("never"), "color changes no observation");
+    for mutants in [false, true] {
+        let colored = observe("always", mutants);
+        assert!(colored.contains("a fake lint"), "the head's dylint ran");
+        let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
+        let escaped = escapes.iter().any(|escape| colored.contains(escape));
+        assert!(!escaped, "the observations hold the color escapes of what the tools printed");
+        let listed = colored.replace(char::is_whitespace, "").contains("\"listed\":\"2\"");
+        assert_eq!(listed, mutants, "cargo-mutants listed both mutants, in color");
+        assert_eq!(colored, observe("never", mutants), "color changes no observation");
+    }
 }
 
 // Goal: an approval of the head commit by a code owner turns what the ratchet cannot prove (a

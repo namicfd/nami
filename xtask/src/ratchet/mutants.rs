@@ -43,6 +43,7 @@ use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
 use std::{fs, thread};
 
+use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
 use super::{Check, Compared, Finding, Reason, Step, Tools, Verdict};
 use crate::hook;
@@ -314,16 +315,17 @@ fn polls_within(seconds: u64) -> u64 {
 }
 
 /// The files that a listing of cargo-mutants names, relative to the workspace: the `path` of
-/// each `path:line:column: what` line.
+/// each `path:line:column: what` line, in color or not.
 ///
 /// # Errors
 ///
 /// No verdict: a line that is not of that form, or whose path is not a plain relative one, so
 /// that no null mutant is written outside the copy or to a file nobody named.
 pub(crate) fn listed_files(listing: &str) -> Result<BTreeSet<String>, String> {
+    let text = without_escapes(listing);
     let mut files = BTreeSet::new();
     let mut lines: u32 = 0;
-    for line in listing.lines().filter(|line| !line.trim().is_empty()) {
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let mut parts = line.splitn(4, ':');
         let (file_field, number, column) = (parts.next(), parts.next(), parts.next());
         let numbered = [number, column].iter().all(|part| part.is_some_and(is_number));
@@ -424,7 +426,7 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// The first line of every mutant, by file relative to the root, per workspace whose mutation
-/// run was read and has mutants: what its null run must cover.
+/// run was read and has mutants that the tests ran: what its null run must cover.
 type Starts = BTreeMap<&'static str, BTreeMap<String, Vec<u32>>>;
 
 /// Judges the recorded runs in two steps, workspace by workspace: [`Step::Mutants`], the
@@ -434,7 +436,8 @@ pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
     let mut starts = Starts::new();
     mutation_step(inputs, &mut starts, verdict);
     null_step(inputs, &starts, verdict);
-    assert!(starts.values().all(|files| !files.is_empty()), "a run with mutants places them");
+    let placed = starts.values().all(|files| !files.is_empty());
+    assert!(placed, "only a run that placed a mutant is in `starts`");
 }
 
 /// The step [`Step::Mutants`]: each workspace's mutation run, into `verdict`, and where its
@@ -514,24 +517,41 @@ fn mutation_run(
             }
         }
     }
-    if count > 0 {
+    // A mutant is placed only if the tests ran on it, caught or missed. A run whose mutants are
+    // all unviable places none, so it proves no more than a run without mutants: no hunk it
+    // changed counts as covered, and its null run has nothing to clear.
+    if !here.is_empty() {
         verdict.uncovered.extend(uncovered);
         let _replaced = starts.insert(workspace.name, here);
     } else if let Some(first) = uncovered.first() {
-        verdict.uncovered.push(format!(
-            "the rule-path change in {} yields no mutant, so mutation testing proves nothing \
-             about it (a changed constant or a deleted line makes none); {first}",
-            workspace.name
-        ));
+        verdict.uncovered.push(unplaced(workspace, count, first));
     } else {
-        // No mutant and no uncovered change: the workspace has nothing to prove.
+        // No placed mutant and no uncovered change: the workspace has nothing to prove.
     }
 }
 
+/// The unproven item of a workspace whose `count` mutants place none, so that mutation testing
+/// proves nothing about its change, naming the `first` hunk that no mutant covers.
+fn unplaced(workspace: &Workspace, count: u64, first: &str) -> String {
+    assert!(!first.is_empty(), "an uncovered hunk is named");
+    assert!(!workspace.name.is_empty(), "a workspace has a name");
+    let yields = if count == 0 {
+        "yields no mutant, so mutation testing proves nothing about it (a changed constant or a \
+         deleted line makes none)"
+            .to_owned()
+    } else {
+        format!(
+            "yields only unviable mutants ({count}), which do not build, so no test runs on them \
+             and mutation testing proves nothing about it"
+        )
+    };
+    format!("the rule-path change in {} {yields}; {first}", workspace.name)
+}
+
 /// The step [`Step::NullRun`]: the null-mutant run of each workspace whose mutation run has
-/// mutants. A run whose tests fail shows that the workspace's mutant evidence proves nothing,
-/// and fails the step like a run that is missing or killed: no approval stands in for it, and
-/// the test that depends on the source text is fixed instead.
+/// mutants that the tests ran, caught or missed. A run whose tests fail shows that the workspace's
+/// mutant evidence proves nothing, and fails the step like a run that is missing or killed: no
+/// approval stands in for it, and the test that depends on the source text is fixed instead.
 fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
     verdict.enter(Step::NullRun);
     if !inputs.tools.mutants {
@@ -571,6 +591,12 @@ fn changed_sources<'a>(rule_paths: &'a [String], workspace: &Workspace) -> Vec<&
 }
 
 /// The first line of every caught or missed mutant, by file relative to the root.
+///
+/// # Errors
+///
+/// No verdict: outcomes that cannot be read, a mutant without a file or line, or a number of
+/// placed mutants other than the counts `caught` and `missed`, so that an outcome the counts
+/// call unviable never covers a hunk and a run that places none is truly all unviable.
 fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let text = run.files.get(OUTCOMES).cloned().flatten().unwrap_or_default();
     let outcomes =
@@ -603,6 +629,20 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
         let path =
             if directory.is_empty() { file.to_owned() } else { format!("{directory}/{file}") };
         starts.entry(path).or_default().push(line);
+    }
+    let counted: Option<u64> = ["caught", "missed"]
+        .iter()
+        .map(|key| match outcomes.get(key) {
+            Some(Value::Number(digits)) => digits.parse::<u64>().ok(),
+            _ => None,
+        })
+        .sum();
+    let placed = u64::try_from(starts.values().map(Vec::len).sum::<usize>()).expect("counts fit");
+    if counted != Some(placed) {
+        return Err(format!(
+            "{OUTCOMES} of {} places {placed} caught or missed mutant(s) and counts {counted:?}",
+            run.subject
+        ));
     }
     Ok(starts)
 }
@@ -821,7 +861,9 @@ fn run_mutants(
         super::output(&mut command, "`cargo mutants`")
     };
     let listing = mutants(true)?;
-    let listing_text = String::from_utf8_lossy(&listing.stdout).into_owned();
+    // Without escapes, so that a colored listing, even one that ends in a line of escapes
+    // only, counts as many mutants as the plain one.
+    let listing_text = without_escapes(&String::from_utf8_lossy(&listing.stdout));
     let listed_count = listing_text.lines().filter(|line| !line.trim().is_empty()).count();
     // A listing that cannot be read leaves the mutation run to be made and kept; only the
     // null mutant needs the files.
@@ -885,15 +927,15 @@ mod tests {
 
     use super::{
         Change, LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES,
-        judge_null, listed_files, missed_findings, read_run, with_headers,
+        judge_null, listed_files, missed_findings, mutant_starts, read_run, with_headers,
     };
     use crate::ratchet::observations::{Observations, Run};
     use crate::tidy::scratch::Scratch;
 
     // Goal: the null mutant shifts every line by one and appends a comment, and keeps the text
     // in between; a head file that already holds the comment is no verdict. The files of a
-    // listing are the paths of its `path:line:column: what` lines, once each, and any other
-    // line, or a path that is not plain and relative, is no verdict.
+    // listing are the paths of its `path:line:column: what` lines, once each, in color or not,
+    // and any other line, or a path that is not plain and relative, is no verdict.
     #[test]
     fn the_null_mutant_alters_only_layout() {
         let changed = super::null_mutant("src/a.rs", "fn a() {}\n").unwrap();
@@ -904,6 +946,14 @@ mod tests {
         let listing = "src/a.rs:1:1: replace a\n\nsrc/a.rs:3:1: delete !\nsrc/b.rs:2:5: x: y\n";
         let files = listed_files(listing).unwrap();
         assert_eq!(files.into_iter().collect::<Vec<_>>(), ["src/a.rs", "src/b.rs"]);
+        let colored =
+            "\u{1b}[2msrc/a.rs:1:1\u{1b}[0m: replace a\n\u{1b}[2msrc/b.rs\u{1b}[0m:2:5: x\n";
+        let colored_files = listed_files(colored).unwrap();
+        assert_eq!(
+            colored_files.into_iter().collect::<Vec<_>>(),
+            ["src/a.rs", "src/b.rs"],
+            "in color"
+        );
         assert_eq!(listed_files("\n"), Ok(BTreeSet::new()));
         let malformed = [":3:1: y", "src/a.rs:3: y", "src/a.rs:x:1: y", "src/a.rs:3:1", "a b"];
         let escaping = ["../a.rs:1:1: y", "/a.rs:1:1: y", "src/../a.rs:1:1: y", "src/a.rs::1: y"];
@@ -1046,7 +1096,7 @@ mod tests {
     // exit code agree, with cargo-mutants 27.1.0's precedence (`LabOutcome::exit_code`): 0 for
     // none missed and none timed out, 3 for any timeout, missed ones or not, and 2 for missed
     // ones without a timeout. Any timeout is no verdict that names the mutants. Zero mutants
-    // listed is read as zero, for the judge to call unproven.
+    // listed is read as zero, for the judge to call unproven; an unviable one is counted.
     #[test]
     fn mutation_runs_are_read_strictly() {
         let missed = "src/a.rs:1:1: replace a\n";
@@ -1061,6 +1111,8 @@ mod tests {
         let both = read_run(&run(Some(3), "2", [2, 0, 1, 1, 0], missed)).unwrap_err();
         assert!(both.contains("1 mutant(s) in lints timed out"), "a miss and a timeout: {both}");
         assert_eq!(read_run(&run(Some(0), "0", [0, 0, 0, 0, 0], "")), Ok((0, String::new())));
+        let unviable = run(Some(0), "1", [1, 0, 0, 0, 1], "");
+        assert_eq!(read_run(&unviable), Ok((1, String::new())), "an unviable mutant is counted");
         let inconsistent = [
             run(Some(0), "2", [2, 1, 1, 0, 0], missed),
             run(Some(0), "2", [2, 1, 0, 1, 0], ""),
@@ -1079,5 +1131,32 @@ mod tests {
         let mut gone = run(Some(2), "1", [1, 0, 1, 0, 0], missed);
         let _removed = gone.files.insert(MISSED.to_owned(), None);
         assert!(read_run(&gone).unwrap_err().contains("left no missed.txt"));
+    }
+
+    /// A run of one mutant at `lints/src/a.rs:3` whose outcome is `summary`, with the counts
+    /// `caught` and `unviable`.
+    fn placed_run(summary: &str, caught: u32, unviable: u32) -> Run {
+        let span = r#"{"start":{"line":3,"column":1},"end":{"line":3,"column":2}}"#;
+        let mutant = format!(r#"{{"Mutant":{{"file":"src/a.rs","span":{span}}}}}"#);
+        let outcome = format!(r#"{{"scenario":{mutant},"summary":"{summary}"}}"#);
+        let counts = format!(r#""caught":{caught},"missed":0,"timeout":0,"unviable":{unviable}"#);
+        let outcomes = format!(r#"{{"outcomes":[{outcome}],"total_mutants":1,{counts}}}"#);
+        let mut placed = run(Some(0), "1", [1, caught, 0, 0, unviable], "");
+        let _outcomes = placed.files.insert(OUTCOMES.to_owned(), Some(outcomes));
+        placed
+    }
+
+    // Goal: only caught and missed mutants are placed, and their number must be the counts
+    // `caught` and `missed`: an unviable mutant places nothing, and an outcome that the counts
+    // call unviable, or a counted mutant that is not placed, is no verdict.
+    #[test]
+    fn placed_mutants_agree_with_the_counts() {
+        let caught = mutant_starts(&placed_run("CaughtMutant", 1, 0), "lints").unwrap();
+        assert_eq!(caught, BTreeMap::from([("lints/src/a.rs".to_owned(), vec![3])]));
+        assert_eq!(mutant_starts(&placed_run("Unviable", 0, 1), "lints"), Ok(BTreeMap::new()));
+        let covered = mutant_starts(&placed_run("CaughtMutant", 0, 1), "lints").unwrap_err();
+        assert!(covered.contains("places 1 caught or missed mutant(s) and counts Some(0)"));
+        let unplaced = mutant_starts(&placed_run("Unviable", 1, 0), "lints").unwrap_err();
+        assert!(unplaced.contains("places 0 caught or missed mutant(s) and counts Some(1)"));
     }
 }

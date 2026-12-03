@@ -24,6 +24,7 @@ use std::sync::atomic::AtomicUsize;
 use std::thread::Builder;
 use std::{fs, io, panic, thread};
 
+use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
 use super::plant::{self, Case, Ground, Rng};
 use super::tree::{Scratch, is_plain_relative};
@@ -112,11 +113,12 @@ pub(crate) fn fixtures(base: &Path) -> Result<Vec<Fixture>, String> {
     Ok(found)
 }
 
-/// Reads the violations a tidy run printed. Lines in another form are skipped.
+/// Reads the violations a tidy run printed, in color or not. Lines in another form are skipped.
 #[must_use]
 pub(crate) fn parse_reports(text: &str) -> Vec<Report> {
+    let plain = without_escapes(text);
     let mut reports = Vec::new();
-    for line in text.lines() {
+    for line in plain.lines() {
         let Some((location, rest)) = line.split_once(": error[") else {
             continue;
         };
@@ -629,8 +631,8 @@ mod tests {
     use crate::ratchet::tree;
     use crate::tidy::scratch::Scratch;
 
-    // Goal: violations are read from tidy's output, whatever the path or message holds, and
-    // other lines are skipped.
+    // Goal: violations are read from tidy's output, in color or not, whatever the path or
+    // message holds, and other lines are skipped.
     #[test]
     fn reports_are_parsed() {
         let text = "crates/a.rs:3: error[unbounded-loop]: a `loop`; bound it: x]: y\n\
@@ -650,6 +652,9 @@ mod tests {
                 report("Cargo.toml", 0, "dependency-override")
             ]
         );
+        let colored =
+            "\u{1b}[1mcrates/a.rs:3\u{1b}[0m: \u{1b}[91merror[unbounded-loop]\u{1b}[0m: x\n";
+        assert_eq!(parse_reports(colored), [report("crates/a.rs", 3, "unbounded-loop")]);
         assert_eq!(parse_reports(""), []);
     }
 
