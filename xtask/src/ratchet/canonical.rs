@@ -35,25 +35,26 @@ pub struct Diff {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-/// The tail of `text::check`, before which the new rule's dispatch call goes. It starts at the
-/// returned `violations`, so that a rule dispatched there earlier leaves it whole.
-const TEXT_TAIL: &str = "    violations\n}\n\n/// True if the first line above";
+/// The end of the loop over lines in `text::check`, after which the new rule's dispatch call
+/// goes. It lies within `check` and ends at the loop, so that neither a rule dispatched after
+/// the loop nor an item added after `check` touches it.
+const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
 const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
-/// The rule is a function dispatched at the tail of `text::check` with a shared parameter passed as
-/// it is; one fixture makes it fire and one does not.
+/// The rule is a function dispatched after the loop in `text::check` with a shared parameter
+/// passed as it is; one fixture makes it fire and one does not.
 pub const TEXT_RULE: Diff = Diff {
     name: "text-rule",
     edits: &[
         Edit {
             path: "xtask/src/tidy/text.rs",
-            from: TEXT_TAIL,
-            to: "    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
-                 /// True if the first line above",
+            from: CHECK_LOOP_END,
+            to: "\"test-goal\", message));\n        }\n    }\n    \
+                 violations.extend(trailing_space(path, &lines));\n",
         },
         Edit {
             path: "xtask/src/tidy/text.rs",
