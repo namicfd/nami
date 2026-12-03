@@ -245,8 +245,8 @@ The authoritative list is `.github/CODEOWNERS`.
 - **Actions write is for re-runs only** (ADR-0023). You may re-run the latest run of a workflow
   when its failure's cause is gone. A `review` run costs model time: re-run it at most once
   per head. Never delete, cancel or disable anything in Actions, and never approve a fork's run.
-  Never approve a pull request from a fork either: its code would reach the merge queue and,
-  once merged, the maintainer's runner (ADR-20261202-2031).
+  Never approve a pull request from a fork either: its code would reach the merge queue, whose
+  checks run on the maintainer's runner (ADR-20261203-0937).
 - **Tasks come from `docs/exec-plans/active/<plan>/tasks.json`** (format and rules:
   `docs/exec-plans/README.md`).
   - Find work with `cargo xtask task ready`, and take it with `cargo xtask task claim <id>`
