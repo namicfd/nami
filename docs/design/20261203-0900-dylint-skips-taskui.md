@@ -31,8 +31,9 @@ port. The goal remains (a): one nightly for the lints and the apps, for consiste
 and tooling; the wider port is done properly later, without weakening any lint (in particular
 `nami_recursion` under the new trait solver), with its own PR for the changed expected outputs."
 
-This ADR writes that decision down as rules. The maintainer decides on it by approving its pull
-request (ADR-20261129-1613).
+This ADR writes that decision down as rules, narrower than its words: the lints skip the member
+`taskui` by name, not all of `apps/` (see Alternatives considered). The maintainer decides on
+the rules as written here by approving its pull request (ADR-20261129-1613).
 
 ## Decision
 
