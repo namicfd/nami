@@ -319,6 +319,34 @@ mod tests {
         }
     }
 
+    // Goal: every construct opens and closes where bash opens and closes it, so the scan reads
+    // a later `<<` in the right context. Method: each case hinges on one opening or closing
+    // byte; a found heredoc is the command's last `<<`.
+    #[test]
+    fn constructs_close_where_bash_closes_them() {
+        let cases = [
+            ("echo a) && cat <<EOF\nx\nEOF", true),
+            ("x=\"$(echo `echo )` <<EOF\nx\nEOF\n)\"", true),
+            ("x=\"$(echo `ls`) <<EOF\"", false),
+            ("x=\"$( (echo) <<EOF\nx\nEOF\n)\"", true),
+            ("x=\"$(echo) <<EOF\"", false),
+            ("echo \"a\" && cat <<EOF\nx\nEOF", true),
+            ("echo \"a \\\" <<EOF\"", false),
+            ("x=\"`cat <<EOF\nx\nEOF\n`\"", true),
+            ("echo $(( (1 + 2) << 3 )) && cat <<EOF\nx\nEOF", true),
+            ("echo $(( $(cat <<EOF\n1\nEOF\n) + 1 ))", true),
+            ("x=\"$(echo $((1)) <<EOF\nx\nEOF\n)\"", true),
+            ("echo $((cd a) ; cat <<EOF\nx\nEOF", true),
+            ("echo $'a' && cat <<EOF\nx\nEOF", true),
+            ("echo $'a\\'b' && cat <<EOF\nx\nEOF", true),
+            ("cat $'ab'<<EOF\nx\nEOF", true),
+        ];
+        for (command, found) in cases {
+            let expected = if found { command.rfind("<<") } else { None };
+            assert_eq!(operator(command), expected, "{command:?}");
+        }
+    }
+
     // Goal: what only looks like a heredoc is let through: here-strings, `<<` in single, ANSI-C
     // or double quotes, in a `--jq` filter, in arithmetic, in a comment, escaped, or with no
     // word after it.
