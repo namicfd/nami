@@ -540,7 +540,7 @@ pub fn body_problems(
     })
 }
 
-/// Reads the base ref from the options of `protected` and `pr-body`.
+/// Reads the base ref from the options of `protected`, `pr-body` and `ratchet rule-paths`.
 fn base_of<'a>(options: &[&'a str]) -> Result<&'a str, String> {
     match options {
         [] => Ok(BASE_DEFAULT),
@@ -564,10 +564,30 @@ fn base_of<'a>(options: &[&'a str]) -> Result<&'a str, String> {
 /// compare the two commits, or if the CODEOWNERS file is unreadable or has an unsupported
 /// pattern.
 pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
-    let base = base_of(options)?;
+    // The options are checked before the CODEOWNERS file is read, so that a wrong option is
+    // reported even when that file is missing too.
+    let _: &str = base_of(options)?;
     let codeowners = fs::read_to_string(root.join(CODEOWNERS_FILE))
         .map_err(|error| format!("cannot read {CODEOWNERS_FILE}: {error}; restore the file"))?;
     let lines = parse_codeowners(&codeowners)?;
+    let changed = changed_paths(root, options)?;
+    let protected = protected_paths(&lines, &changed);
+    assert!(protected.len() <= changed.len(), "the protected paths are some of the changed ones");
+    Ok(protected)
+}
+
+/// The paths that differ between the merge base with the base ref and `HEAD` in the checkout
+/// at `root`, in git's order, which is sorted. A file moved counts at its old and its new path.
+///
+/// `options` are nothing, for `origin/main`, or `--base <ref>`.
+///
+/// # Errors
+///
+/// Returns what failed and how to fix it if the options are not understood or if git cannot
+/// compare the two commits.
+pub fn changed_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
+    let base = base_of(options)?;
+    assert!(!base.is_empty() && !base.starts_with('-'), "git must read the base as a ref");
     let range = format!("{base}...HEAD");
     // Without rename detection a file moved out of a protected directory still shows its old
     // path. `-z` keeps unusual file names unquoted.
@@ -587,7 +607,8 @@ pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, S
     let names = String::from_utf8_lossy(&output.stdout);
     let changed: Vec<String> =
         names.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect();
-    Ok(protected_paths(&lines, &changed))
+    assert!(changed.iter().all(|path| !path.starts_with('/')), "git names paths from the root");
+    Ok(changed)
 }
 
 #[cfg(test)]

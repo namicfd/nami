@@ -1014,6 +1014,62 @@ fn protected_changes_are_found_since_the_merge_base() {
     assert!(unreadable.starts_with("cannot read .github/CODEOWNERS"), "{unreadable}");
 }
 
+// Goal: `ratchet rule-paths` prints the rule paths among the changes since the merge base, one
+// a line, and nothing else, a moved rule path at its old path; a base or an option it cannot
+// use is an error with exit code 1, never an empty list. Method: run the binary in a scratch
+// workspace whose branch `work` changes rule paths and core files, while `main` moves on with a
+// rule-path change of its own.
+#[test]
+fn rule_paths_are_the_changed_rule_paths_since_the_merge_base() {
+    let scratch = scratch_workspace("rule-paths");
+    let root = scratch.root();
+    scratch.write("xtask/src/tidy/text.rs", "fn text() {}\n");
+    scratch.commit("workspace");
+    scratch.git(&["switch", "--quiet", "--create", "work"]);
+    scratch.write("xtask/src/tidy/tokens.rs", "fn tokens() {}\n");
+    scratch.write("xtask/src/ratchet.rs", "fn core() {}\n");
+    scratch.write("xtask/fixtures/tidy/a.fires.fixture", "x\n");
+    scratch.git(&["mv", "xtask/src/tidy/text.rs", "xtask/src/tidy/moved.rs"]);
+    scratch.commit("work");
+    scratch.git(&["switch", "--quiet", "main"]);
+    scratch.write("lints/src/lib.rs", "fn lints() {}\n");
+    scratch.commit("main moves on");
+    scratch.git(&["switch", "--quiet", "work"]);
+    let xtask = env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    let rule_paths = |options: &[&str]| {
+        let output = Command::new(&xtask)
+            .args(["ratchet", "rule-paths"])
+            .args(options)
+            .current_dir(&root)
+            .stdin(Stdio::null())
+            .output()
+            .expect("xtask runs");
+        let stdout = String::from_utf8(output.stdout).expect("xtask prints UTF-8");
+        let stderr = String::from_utf8(output.stderr).expect("xtask prints UTF-8");
+        (output.status.code(), stdout, stderr)
+    };
+    let expected = "xtask/fixtures/tidy/a.fires.fixture\nxtask/src/tidy/text.rs\n\
+                    xtask/src/tidy/tokens.rs\n";
+    assert_eq!(rule_paths(&["--base", "main"]), (Some(0), expected.to_owned(), String::new()));
+    let on_head = rule_paths(&["--base", "HEAD"]);
+    assert_eq!(on_head, (Some(0), String::new(), String::new()), "nothing differs from itself");
+
+    let failures = [
+        (vec![], "`git diff --name-only origin/main...HEAD` failed"),
+        (vec!["--base", "no-such-ref"], "`git diff --name-only no-such-ref...HEAD` failed"),
+        (vec!["--base", "--output=x"], "cannot read the options `--base --output=x`"),
+        (vec!["--base"], "cannot read the options `--base`"),
+    ];
+    for (options, why) in failures {
+        let (code, stdout, stderr) = rule_paths(&options);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{options:?}: {stderr}");
+        let prefix = format!("error[ratchet rule-paths]: {why}");
+        assert!(stderr.starts_with(&prefix), "{options:?}: {stderr}");
+    }
+    assert!(!root.join("x").exists(), "git never saw `--output=x` as an option");
+}
+
 /// GitHub with the issues 12 by the bot and 13 by an outsider.
 struct Issues;
 

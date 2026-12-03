@@ -9,6 +9,8 @@
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
 //! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
 
+use std::path::Path;
+
 use crate::pr;
 use crate::pr::Pattern;
 
@@ -81,6 +83,38 @@ pub fn is_rule_path(path: &str) -> bool {
     rule_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
+/// The rule paths among the paths that differ between the merge base with the base ref and
+/// `HEAD` in the checkout at `root`, in git's order. `options` are nothing, for `origin/main`, or
+/// `--base <ref>`. `cargo xtask ratchet rule-paths` prints them, so that `mutants.yml` leaves
+/// out the mutants that the ratchet tests already.
+///
+/// # Errors
+///
+/// Returns what failed and how to fix it if the options are not understood, if git cannot
+/// compare the two commits, or if a changed rule path holds a line break, which one path a line
+/// cannot print.
+pub fn changed_rule_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
+    assert!(root.is_absolute(), "the checkout is named by an absolute path");
+    let changed = pr::changed_paths(root, options)?;
+    let rules = rule_paths_among(&changed);
+    assert!(rules.iter().all(|path| is_rule_path(path)), "only rule paths are kept");
+    if let Some(broken) = rules.iter().find(|path| path.contains(['\n', '\r'])) {
+        return Err(format!(
+            "the rule path {broken:?} holds a line break, which one path a line cannot print; \
+             rename it"
+        ));
+    }
+    Ok(rules)
+}
+
+/// The rule paths among `changed`, relative to the root with `/` separators, in their order.
+fn rule_paths_among(changed: &[String]) -> Vec<String> {
+    let rules: Vec<String> = changed.iter().filter(|path| is_rule_path(path)).cloned().collect();
+    assert!(rules.len() <= changed.len(), "the rule paths are some of the changed paths");
+    assert!(rules.iter().all(|path| changed.contains(path)), "and only changed ones");
+    rules
+}
+
 /// True if a change to `path` can change what tidy or dylint reports.
 #[must_use]
 pub fn is_tooling(path: &str) -> bool {
@@ -95,7 +129,9 @@ pub fn is_lint_tooling(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, rule_patterns};
+    use super::{
+        RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, rule_paths_among, rule_patterns,
+    };
 
     // Goal: the rule paths are what decides what a rule reports; the walk, the command line,
     // the fixture harness, the workspace rules and the lint library's manifests are not.
@@ -146,5 +182,29 @@ mod tests {
         assert!(!is_tooling("crates/kernels/src/lib.rs") && !is_tooling("docs/design/README.md"));
         assert!(is_lint_tooling("lints/ui/main.rs") && is_lint_tooling("xtask/src/dylint.rs"));
         assert!(!is_lint_tooling("xtask/src/tidy/registry.rs"));
+    }
+
+    // Goal: of a list of changed paths, exactly the rule paths are kept, in their order.
+    #[test]
+    fn the_rule_paths_among_changed_paths_are_kept_in_order() {
+        let changed = [
+            "xtask/src/tidy/tokens.rs",
+            "xtask/src/ratchet.rs",
+            "docs/RULES.md",
+            "lints/src/lib.rs",
+            ".github/workflows/mutants.yml",
+            "xtask/fixtures/tidy/usize.fires.fixture",
+        ]
+        .map(str::to_owned);
+        let expected = [
+            "xtask/src/tidy/tokens.rs",
+            "docs/RULES.md",
+            "lints/src/lib.rs",
+            "xtask/fixtures/tidy/usize.fires.fixture",
+        ]
+        .map(str::to_owned);
+        assert_eq!(rule_paths_among(&changed), expected);
+        assert_eq!(rule_paths_among(&[]), Vec::<String>::new());
+        assert_eq!(rule_paths_among(&["xtask/src/pr.rs".to_owned()]), Vec::<String>::new());
     }
 }
