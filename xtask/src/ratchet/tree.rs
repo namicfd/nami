@@ -4,11 +4,11 @@
 //! the files: the base is a `git worktree` in CI, the head a checkout, and the tests use plain
 //! directories. The walk does not enter `.git`, the directories that `.gitignore` ignores at the
 //! root (build output, mutation-testing output) or nested checkouts, so a file committed anywhere
-//! else is seen. Git is asked only about what sits at one of those root names, other than `.git`.
-//! A symbolic link that the tree's own index holds, or that git cannot show to be untracked, is
-//! listed, and one that git reports untracked is skipped. A directory or file there is refused
-//! when the index holds it or a path below it, such as a force-added `target/x.rs`, since the
-//! walk never reads it; otherwise it is skipped as build output.
+//! else is seen. Git is asked only about what sits at one of those root names, other than a
+//! `.git` that is no link. A symbolic link that the tree's own index holds, or that git cannot
+//! show to be untracked, is listed, and one that git reports untracked is skipped. A directory or
+//! file there is refused when the index holds it or a path below it, such as a force-added
+//! `target/x.rs`, since the walk never reads it; otherwise it is skipped as build output.
 //!
 //! **Refused names.** Every path is keyed by text, and a name that is not valid UTF-8 by its
 //! bytes, escaped (`\xff`), so it has no lossy text two names could share. An escaped key is
@@ -103,7 +103,7 @@ fn visit(
     let kind = entry.file_type()?;
     let (key, named) = key_of(&relative);
     if SKIPPED_AT_ROOT.iter().any(|skipped| relative == Path::new(skipped)) {
-        return visit_skipped(root, &relative, entry, key, found);
+        return visit_skipped(root, &relative, entry, kind, key, found);
     }
     let refusal =
         if named { refused_rule_name(&key) } else { Some("is not valid UTF-8".to_owned()) };
@@ -139,6 +139,7 @@ fn visit_skipped(
     root: &Path,
     relative: &Path,
     entry: &fs::DirEntry,
+    kind: fs::FileType,
     key: String,
     found: &mut BTreeMap<String, Entry>,
 ) -> io::Result<()> {
@@ -147,7 +148,6 @@ fn visit_skipped(
         "only a skipped name at the root is visited here: {}",
         relative.display()
     );
-    let kind = entry.file_type()?;
     if relative == Path::new(".git") && !kind.is_symlink() {
         return Ok(());
     }
@@ -157,7 +157,11 @@ fn visit_skipped(
             insert(found, key, Entry::Link(fs::read_link(entry.path())?));
         }
         (false, Index::Tracked(path)) => {
-            assert!(Path::new(&path).starts_with(relative), "git lists a path at or below it");
+            assert!(
+                Path::new(&path).starts_with(relative),
+                "git lists `{path}`, a path at or below {}",
+                relative.display()
+            );
             let why = format!("is build output the walk never reads, yet git tracks `{path}`");
             let content = if kind.is_file() { fs::read(entry.path())? } else { Vec::new() };
             insert(found, key, Entry::Refused { why, content });
@@ -171,14 +175,18 @@ fn visit_skipped(
 /// A name of [`SKIPPED_AT_ROOT`] is refused only for what git tracks there, which leaves the
 /// index; any other path is refused for its name, which changes.
 #[must_use]
-pub fn remedy(path: &str) -> &'static str {
+pub fn remedy(path: &str) -> String {
     assert!(!path.is_empty(), "a refused path has a name");
-    if SKIPPED_AT_ROOT.contains(&path) {
-        "the ratchet never reads build output; take it out of git's index with `git rm -r \
-         --cached`, and keep build output out of commits"
+    let remedy = if SKIPPED_AT_ROOT.contains(&path) {
+        format!(
+            "the ratchet never reads build output; take it out of git's index with `git rm -r \
+             --cached -- {path}`, and keep build output out of commits"
+        )
     } else {
-        "the ratchet cannot name it soundly; rename it to printable ASCII without `\\`"
-    }
+        "the ratchet cannot name it soundly; rename it to printable ASCII without `\\`".to_owned()
+    };
+    assert!(remedy.starts_with("the ratchet "), "a remedy says what the ratchet cannot do");
+    remedy
 }
 
 /// Why the rule path `key`, a valid UTF-8 name, is refused, if it is: a `\` or a character
@@ -352,7 +360,7 @@ enum Index {
     /// The index holds neither the path nor a path below it.
     Untracked,
     /// The index holds the path or a path below it: the first that git lists, as text, with a
-    /// name that is not valid UTF-8 spelled by its bytes, escaped, as [`key_of`] spells it.
+    /// path that is not valid UTF-8 spelled whole by its bytes, escaped (`\xff`).
     Tracked(String),
 }
 
@@ -617,11 +625,16 @@ mod tests {
             matches!(file, Some(Entry::Refused { content, .. }) if content == b"a file"),
             "a refused file keeps its bytes: {file:?}"
         );
-        assert!(super::remedy("target").contains("git rm -r --cached"), "it leaves the index");
+        let remedy = super::remedy("target");
+        assert!(remedy.contains("`git rm -r --cached -- target`"), "it leaves the index: {remedy}");
         assert!(super::remedy("lints/src/a\\b.rs").contains("rename it"), "a name is renamed");
         let outside = Temporary::new("ratchet-skipped-untracked");
         outside.write("target/x.rs", "no repository to ask");
         assert_eq!(super::refused(outside.root()).unwrap(), [], "git cannot say: skipped");
+        unix::fs::symlink("/elsewhere", outside.root().join(".git")).unwrap();
+        let outside_found = entries(outside.root()).unwrap();
+        let link = outside_found.get(".git");
+        assert_eq!(link, Some(&Entry::Link("/elsewhere".into())), "a `.git` link git cannot vouch");
     }
 
     // Goal: a tree without its own `.git`, or whose `.git` is no repository, is one git cannot
