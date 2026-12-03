@@ -441,7 +441,8 @@ pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
     let mut starts = Starts::new();
     mutation_step(inputs, &mut starts, verdict);
     null_step(inputs, &starts, verdict);
-    assert!(starts.values().all(|files| !files.is_empty()), "a run with mutants places them");
+    let placed = starts.values().all(|files| !files.is_empty());
+    assert!(placed, "only a run that placed a mutant is in `starts`");
 }
 
 /// The step [`Step::Mutants`]: each workspace's mutation run, into `verdict`, and where its
@@ -521,8 +522,8 @@ fn mutation_run(
         }
     }
     // A mutant is placed only if the tests ran on it, caught or missed. A run whose mutants are
-    // all unviable places none, so it proves no more than a run without mutants: every hunk it
-    // changed is uncovered, and its null run has nothing to clear.
+    // all unviable places none, so it proves no more than a run without mutants: no hunk it
+    // changed counts as covered, and its null run has nothing to clear.
     if !here.is_empty() {
         verdict.uncovered.extend(uncovered);
         let _replaced = starts.insert(workspace.name, here);
@@ -537,6 +538,7 @@ fn mutation_run(
 /// proves nothing about its change, naming the `first` hunk that no mutant covers.
 fn unplaced(workspace: &Workspace, count: u64, first: &str) -> String {
     assert!(!first.is_empty(), "an uncovered hunk is named");
+    assert!(!workspace.name.is_empty(), "a workspace has a name");
     let yields = if count == 0 {
         "yields no mutant, so mutation testing proves nothing about it (a changed constant or a \
          deleted line makes none)"
@@ -547,9 +549,7 @@ fn unplaced(workspace: &Workspace, count: u64, first: &str) -> String {
              and mutation testing proves nothing about it"
         )
     };
-    let what = format!("the rule-path change in {} {yields}; {first}", workspace.name);
-    assert!(what.ends_with(first), "the item names the uncovered hunk");
-    what
+    format!("the rule-path change in {} {yields}; {first}", workspace.name)
 }
 
 /// The step [`Step::NullRun`]: the null-mutant run of each workspace whose mutation run has
@@ -595,6 +595,12 @@ fn changed_sources<'a>(rule_paths: &'a [String], workspace: &Workspace) -> Vec<&
 }
 
 /// The first line of every caught or missed mutant, by file relative to the root.
+///
+/// # Errors
+///
+/// No verdict: outcomes that cannot be read, a mutant without a file or line, or a number of
+/// placed mutants other than the counts `caught` and `missed`, so that an outcome the counts
+/// call unviable never covers a hunk and a run that places none is truly all unviable.
 fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>>, String> {
     let text = run.files.get(OUTCOMES).cloned().flatten().unwrap_or_default();
     let outcomes =
@@ -627,6 +633,20 @@ fn mutant_starts(run: &Run, directory: &str) -> Result<BTreeMap<String, Vec<u32>
         let path =
             if directory.is_empty() { file.to_owned() } else { format!("{directory}/{file}") };
         starts.entry(path).or_default().push(line);
+    }
+    let counted: Option<u64> = ["caught", "missed"]
+        .iter()
+        .map(|key| match outcomes.get(key) {
+            Some(Value::Number(digits)) => digits.parse::<u64>().ok(),
+            _ => None,
+        })
+        .sum();
+    let placed = u64::try_from(starts.values().map(Vec::len).sum::<usize>()).expect("counts fit");
+    if counted != Some(placed) {
+        return Err(format!(
+            "{OUTCOMES} of {} places {placed} caught or missed mutant(s) and counts {counted:?}",
+            run.subject
+        ));
     }
     Ok(starts)
 }
@@ -888,7 +908,7 @@ mod tests {
 
     use super::{
         LISTED, MISSED, NULL, NULL_COMMENT, NULL_FILES, OUTCOMES, TIMEOUT, WORKSPACES, judge_null,
-        listed_files, missed_findings, read_run, with_headers,
+        listed_files, missed_findings, mutant_starts, read_run, with_headers,
     };
     use crate::ratchet::observations::{Observations, Run};
     use crate::tidy::scratch::Scratch;
@@ -1092,5 +1112,32 @@ mod tests {
         let mut gone = run(Some(2), "1", [1, 0, 1, 0, 0], missed);
         let _removed = gone.files.insert(MISSED.to_owned(), None);
         assert!(read_run(&gone).unwrap_err().contains("left no missed.txt"));
+    }
+
+    /// A run of one mutant at `lints/src/a.rs:3` whose outcome is `summary`, with the counts
+    /// `caught` and `unviable`.
+    fn placed_run(summary: &str, caught: u32, unviable: u32) -> Run {
+        let span = r#"{"start":{"line":3,"column":1},"end":{"line":3,"column":2}}"#;
+        let mutant = format!(r#"{{"Mutant":{{"file":"src/a.rs","span":{span}}}}}"#);
+        let outcome = format!(r#"{{"scenario":{mutant},"summary":"{summary}"}}"#);
+        let counts = format!(r#""caught":{caught},"missed":0,"timeout":0,"unviable":{unviable}"#);
+        let outcomes = format!(r#"{{"outcomes":[{outcome}],"total_mutants":1,{counts}}}"#);
+        let mut placed = run(Some(0), "1", [1, caught, 0, 0, unviable], "");
+        let _outcomes = placed.files.insert(OUTCOMES.to_owned(), Some(outcomes));
+        placed
+    }
+
+    // Goal: only caught and missed mutants are placed, and their number must be the counts
+    // `caught` and `missed`: an unviable mutant places nothing, and an outcome that the counts
+    // call unviable, or a counted mutant that is not placed, is no verdict.
+    #[test]
+    fn placed_mutants_agree_with_the_counts() {
+        let caught = mutant_starts(&placed_run("CaughtMutant", 1, 0), "lints").unwrap();
+        assert_eq!(caught, BTreeMap::from([("lints/src/a.rs".to_owned(), vec![3])]));
+        assert_eq!(mutant_starts(&placed_run("Unviable", 0, 1), "lints"), Ok(BTreeMap::new()));
+        let covered = mutant_starts(&placed_run("CaughtMutant", 0, 1), "lints").unwrap_err();
+        assert!(covered.contains("places 1 caught or missed mutant(s) and counts Some(0)"));
+        let unplaced = mutant_starts(&placed_run("Unviable", 1, 0), "lints").unwrap_err();
+        assert!(unplaced.contains("places 0 caught or missed mutant(s) and counts Some(1)"));
     }
 }
