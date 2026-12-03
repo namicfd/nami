@@ -12,19 +12,20 @@
 //! (ADR-20261203-0900). Every other member is linted, under `apps/` or not. The root
 //! toolchain still builds, tests and lints the skipped members with clippy.
 //!
-//! Outside CI the check of the workspace is incremental. The dylint driver compiles every
-//! workspace crate itself, past any `rustc-wrapper` cache, so without incremental state each
-//! change re-lints its crate from scratch: about 10 CPU seconds for an edit in `xtask`, and half
-//! that with it. The option goes after `--`, so it reaches only the check of the workspace, not
-//! the build of the lint library, which `cargo dylint` runs as a cargo command of its own and
-//! which stays cacheable (sccache refuses incremental crates). The lints report the same
-//! diagnostics either way: rustc replays the diagnostics of the parts it reuses, and the
-//! library's fingerprint in `DYLINT_RUSTFLAGS` is a `--cfg`, which rustc tracks, so a changed
-//! library starts the incremental state afresh. CI sets `CI`, and there the check stays as it
-//! was: the gate's `target/` starts cold, so incremental state would only cost, and the
-//! authority (ADR-0009) does not depend on incremental compilation.
+//! The check of the workspace is incremental, as cargo's `dev` profile is by default, even
+//! where the user's cargo configuration turns incremental compilation off, as a host that
+//! caches builds with sccache does: sccache cannot cache incremental crates. The dylint driver
+//! compiles every workspace crate itself, past such a cache, so without incremental state each
+//! change re-lints its crate from scratch. [`INCREMENTAL`] goes after `--`, which cargo-dylint
+//! passes to the `cargo check` of the workspace only. The lint library, which cargo-dylint
+//! builds in a cargo command of its own, keeps the user's setting and stays cacheable.
+//!
+//! That the lints report the same diagnostics as a check from scratch rests on rustc's
+//! incremental design: rustc replays the diagnostics of the parts it reuses, and the library's
+//! fingerprint in `DYLINT_RUSTFLAGS` is a `--cfg`, an option that rustc tracks, so a changed
+//! library starts the incremental state afresh.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs, io};
@@ -48,26 +49,14 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 /// (ADR-20261203-0900). Each needs a crate that the lints' nightly cannot build.
 pub const SKIPPED: [&str; 1] = ["taskui"];
 
-/// The option of `cargo check` that makes the check of the workspace incremental. It overrides
-/// a `build.incremental = false` in the user's cargo configuration.
+/// The option of `cargo check` that makes the check of the workspace incremental, whatever the
+/// user's cargo configuration says.
 pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
 
-/// The environment variable that CI services set, GitHub Actions among them.
-const CI_VARIABLE: &str = "CI";
-
-/// How the dylint driver checks the workspace.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Check {
-    /// From scratch for every crate that changed: in CI.
-    Fresh,
-    /// With rustc's incremental state, through [`INCREMENTAL`]: everywhere else.
-    Incremental,
-}
-
 /// The arguments of `cargo`: every lint on every workspace member and target, except the
-/// members that [`SKIPPED`] names, checked as `check` says.
+/// members that [`SKIPPED`] names, checked incrementally ([`INCREMENTAL`]).
 #[must_use]
-pub fn arguments(check: Check) -> Vec<String> {
+pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
         ["dylint", "--all", "--", "--workspace"].map(str::to_owned).into();
     for member in SKIPPED {
@@ -75,19 +64,8 @@ pub fn arguments(check: Check) -> Vec<String> {
         arguments.extend(["--exclude".to_owned(), member.to_owned()]);
     }
     arguments.extend(["--all-targets", "--locked"].map(str::to_owned));
-    if check == Check::Incremental {
-        arguments.extend(INCREMENTAL.map(str::to_owned));
-    }
-    let separator = arguments.get(2).map(String::as_str);
-    assert_eq!(separator, Some("--"), "what follows `--` goes to `cargo check`: {arguments:?}");
+    arguments.extend(INCREMENTAL.map(str::to_owned));
     arguments
-}
-
-/// How the workspace is checked, given the value of the `CI` variable: incrementally only where
-/// CI does not set it.
-#[must_use]
-pub fn check(ci: Option<&OsStr>) -> Check {
-    if ci.is_none() { Check::Incremental } else { Check::Fresh }
 }
 
 /// Runs `cargo dylint` over the workspace with the library's fingerprint in `DYLINT_RUSTFLAGS`.
@@ -101,7 +79,7 @@ pub fn run(root: &Path) -> ExitCode {
     };
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let outcome = Command::new(cargo)
-        .args(arguments(check(env::var_os(CI_VARIABLE).as_deref())))
+        .args(arguments())
         .env("DYLINT_RUSTFLAGS", rustflags(env::var("DYLINT_RUSTFLAGS").ok(), fingerprint))
         .current_dir(root)
         .status();
@@ -174,13 +152,10 @@ pub(crate) fn fnv1a(hash: u64, bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
-    use super::{
-        Check, FNV_OFFSET, INCREMENTAL, SKIPPED, arguments, check, fingerprint, fnv1a, rustflags,
-    };
+    use super::{FNV_OFFSET, INCREMENTAL, SKIPPED, arguments, fingerprint, fnv1a, rustflags};
 
     /// The members that cargo checks with `arguments`, out of `members`, which are (package
     /// name, directory) pairs: all of them under `--workspace`, less each `--exclude`d name.
@@ -291,37 +266,30 @@ mod tests {
     }
 
     // Goal: the lints skip `taskui`, by its name, and nothing else: in a workspace with
-    // `taskui`, another member under `apps/` and one outside it, the other two are linted,
-    // whether the check is incremental or not, and the command is pinned word for word
-    // (ADR-20261203-0900).
+    // `taskui`, another member under `apps/` and one outside it, the other two are linted, and
+    // the command is pinned word for word (ADR-20261203-0900).
     #[test]
     fn the_lints_skip_only_taskui() {
         let members =
             [("kernels", "crates/kernels"), ("taskui", "apps/taskui"), ("viewer", "apps/viewer")];
-        for how in [Check::Fresh, Check::Incremental] {
-            let command = arguments(how);
-            assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
-        }
+        let command = arguments();
+        assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
         assert_eq!(SKIPPED, ["taskui"], "only taskui is skipped");
-        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked";
-        assert_eq!(arguments(Check::Fresh).join(" "), expected, "the command cargo runs in CI");
-    }
-
-    // Goal: outside CI, and only there, the check of the workspace is incremental: the option
-    // follows `--`, so it reaches `cargo check` and not the build of the lint library, and the
-    // command is otherwise the one CI runs.
-    #[test]
-    fn the_check_is_incremental_outside_ci() {
-        assert_eq!(check(None), Check::Incremental, "no CI variable: a local run");
-        assert_eq!(check(Some(OsStr::new("true"))), Check::Fresh, "GitHub Actions sets CI=true");
-        assert_eq!(check(Some(OsStr::new(""))), Check::Fresh, "any CI value counts");
-        assert_eq!(INCREMENTAL, ["--config", "build.incremental=true"]);
         let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked \
                         --config build.incremental=true";
-        let command = arguments(Check::Incremental);
-        assert_eq!(command.join(" "), expected, "the command cargo runs locally");
-        let separator = command.iter().position(|argument| argument == "--");
-        assert_eq!(separator, Some(2), "the option goes to `cargo check`, after `--`");
+        assert_eq!(command.join(" "), expected, "the command cargo runs");
+    }
+
+    // Goal: the check of the workspace is incremental whatever the user's cargo configuration
+    // says, and only the check: the option follows `--`, which cargo-dylint passes to `cargo
+    // check`, and not to the build of the lint library.
+    #[test]
+    fn the_check_is_incremental() {
+        assert_eq!(INCREMENTAL, ["--config", "build.incremental=true"], "overrides the user's");
+        let command = arguments();
+        let separator = command.iter().position(|word| word == "--").unwrap();
+        let option = command.windows(2).position(|pair| pair == INCREMENTAL).unwrap();
+        assert!(separator < option, "the option goes to `cargo check`: {command:?}");
     }
 
     // Goal: the caller's own flags are kept, and the marker names the fingerprint in 16 hex
