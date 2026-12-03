@@ -270,7 +270,7 @@ pub fn comment_from_json(value: &Value) -> Result<Comment, String> {
         Some(Value::Number(digits)) => Some(digits.as_str()),
         _ => None,
     };
-    let id = digits.and_then(id_of).ok_or("a comment has no `id`")?;
+    let id = digits.and_then(comment_id_of).ok_or("a comment has no `id`")?;
     let comment = Comment {
         id,
         author: string_at(value, &["user", "login"])?,
@@ -339,7 +339,7 @@ pub fn edits_from_json(graphql: &Value) -> Result<Edits, String> {
     let comments: Result<Vec<(u64, Option<Editor>)>, String> = nodes
         .iter()
         .map(|node| {
-            let id = node.get("fullDatabaseId").and_then(Value::as_str).and_then(id_of);
+            let id = node.get("fullDatabaseId").and_then(Value::as_str).and_then(comment_id_of);
             Ok((id.ok_or("a comment has no `fullDatabaseId`")?, last_edit(node)?))
         })
         .collect();
@@ -438,7 +438,7 @@ fn as_number(value: &Value) -> Option<u32> {
 }
 
 /// A comment ID in decimal digits, as REST writes its `id` and GraphQL its `fullDatabaseId`.
-fn id_of(digits: &str) -> Option<u64> {
+fn comment_id_of(digits: &str) -> Option<u64> {
     let is_canonical = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
     let id = digits.parse().ok().filter(|_| is_canonical);
     assert!(id.is_none_or(|value: u64| value > 0), "a canonical ID is positive");
@@ -613,7 +613,9 @@ impl GitHub for Gh {
     }
 
     fn edits(&self, number: u32) -> Result<Edits, String> {
-        edits_from_json(&self.graphql_on(EDITS_QUERY, number)?)
+        let answer = self.graphql_on(EDITS_QUERY, number);
+        answer
+            .and_then(|graphql| edits_from_json(&graphql))
             .map_err(|error| format!("cannot read who edited #{number}: {error}"))
     }
 
@@ -866,6 +868,8 @@ mod tests {
     // answer in another shape is an error, never "unedited".
     #[test]
     fn edits_are_read() {
+        let page = format!("comments(last: {})", super::EDITED_COMMENTS_MAX);
+        assert!(super::EDITS_QUERY.contains(&page), "the query asks for the page it may get");
         let read = |text: &str| super::edits_from_json(&parse(text).unwrap());
         let login = |login: &str| Some(Editor::Login(login.to_owned()));
         let expected = Edits {

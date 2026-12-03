@@ -348,8 +348,10 @@ struct Holds<'a> {
     siblings: &'a [Sibling],
 }
 
-/// True if agents may work on `found` now: its label history allows it, and it is no
-/// queue-failure issue that waits (ADR-0021, point 6), given `holds`.
+/// True if agents may work on `found` now: only its author or a code owner changed its text
+/// last, its label history allows it, and it is no queue-failure issue that waits (ADR-0021,
+/// point 6), given `holds`. An issue that others changed is named on stderr, so that someone
+/// sees it and its author or a code owner can edit it back.
 fn is_workable(
     github: &dyn GitHub,
     found: &Issue,
@@ -357,9 +359,11 @@ fn is_workable(
     holds: &Holds<'_>,
 ) -> Result<bool, String> {
     let (events, comments, edits) = issue::history(github, found, trust)?;
-    if trust::edited(found, &edits, trust).is_some()
-        || trust::unworkable(found, &events, &comments, trust).is_some()
-    {
+    if let Some(reason) = trust::edited(found, &edits, trust) {
+        eprintln!("task: {} is left out of the list: {reason}", issue::id_of(found.number));
+        return Ok(false);
+    }
+    if trust::unworkable(found, &events, &comments, trust).is_some() {
         return Ok(false);
     }
     Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
@@ -505,6 +509,10 @@ fn claim_issue(
     let trust = trust::load(root, &format!("{remote}/main"))?;
     trust::decision_label_exists(&github.repository_labels()?)
         .map_err(|why| format!("cannot claim `{id}`: {why}"))?;
+    // Its author first: a pull request or an outsider's issue costs no more requests.
+    if let Some(reason) = trust::refused(&found, &trust) {
+        return Err(format!("cannot claim `{id}`: {reason}"));
+    }
     let (events, comments, edits) = issue::history(github, &found, &trust)
         .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
     let edited = trust::edited(&found, &edits, &trust);

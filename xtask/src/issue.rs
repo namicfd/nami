@@ -14,7 +14,7 @@
 //! come from `.github/CODEOWNERS` on `<remote>/main`; the remote is `$NAMI_TASK_REMOTE`, or
 //! `origin`. A claimed issue is a task with the ID `issue-<number>` (`cargo xtask task`).
 
-use std::{env, fs, ptr};
+use std::{env, fs};
 
 use crate::queue::failure;
 
@@ -149,9 +149,10 @@ fn main_of(remote: &str) -> String {
 /// The label events of `found`, its trusted comments if [`trust::unworkable`] needs them, and
 /// who last changed its text.
 ///
-/// The comments are read only when [`trust::needs_record`] says so, and only
-/// [`trust::trusted_comments`] are returned. [`trust::edited`] judges the edits. `found` was
-/// read before this, so an edit since then is seen.
+/// The comments are read only when [`trust::needs_record`] says so, and come as
+/// [`trust::authored_texts`]: one that others changed last keeps its place but not its text.
+/// [`trust::edited`] judges the edits. `found` was read before this, so an edit since then is
+/// seen.
 ///
 /// # Errors
 ///
@@ -165,9 +166,9 @@ pub fn history(
     let comments =
         if trust::needs_record(found, &events) { github.comments(found.number)? } else { vec![] };
     let edits = github.edits(found.number)?;
-    let (kept, _) = trust::trusted_comments(&comments, &edits, trust);
-    assert!(kept.len() <= comments.len(), "the trusted comments are some of the comments");
-    Ok((events, kept, edits))
+    let texts = trust::authored_texts(&comments, &edits, trust);
+    assert_eq!(texts.len(), comments.len(), "every comment keeps its place");
+    Ok((events, texts, edits))
 }
 
 /// Prints a trusted issue and its trusted comments. The edits are read after the text, so an
@@ -198,14 +199,15 @@ pub struct Thread<'a> {
 }
 
 /// The heading of a trusted comment in `show`. A record by the bot is a "decision record" only
-/// if it makes the last removal of `needs-decision` count now; any other says why it does not.
+/// if it makes the last removal of `needs-decision` count now (`answer` is that comment, by
+/// its ID); any other says why it does not.
 fn heading(comment: &Comment, answer: &Result<&Comment, String>) -> String {
     let author = &comment.author;
     if comment.author != BOT_LOGIN || Record::parse(&comment.body).is_err() {
         return format!("comment by {author}");
     }
     match answer {
-        Ok(counting) if ptr::eq(*counting, comment) => format!("decision record by {author}"),
+        Ok(counting) if counting.id == comment.id => format!("decision record by {author}"),
         Ok(counting) => format!(
             "comment by {author}: a decision record that does not count: the record posted at \
              {} answers the last removal",
@@ -226,8 +228,9 @@ pub fn render(issue: &Issue, thread: &Thread<'_>, trust: &Trust) -> String {
     assert!(trust::refused(issue, trust).is_none(), "only trusted issues are rendered");
     assert!(trust::edited(issue, edits, trust).is_none(), "only an author's text is rendered");
     let (kept, left_out) = trust::trusted_comments(comments, edits, trust);
+    let texts = trust::authored_texts(comments, edits, trust);
     let state = if issue.is_open { "open" } else { "closed" };
-    let workable = match trust::unworkable(issue, events, &kept, trust) {
+    let workable = match trust::unworkable(issue, events, &texts, trust) {
         None => "yes".to_owned(),
         Some(reason) => format!("no: {reason}"),
     };
@@ -240,14 +243,14 @@ pub fn render(issue: &Issue, thread: &Thread<'_>, trust: &Trust) -> String {
         issue.author,
         issue.body.trim_end()
     )];
-    let answer = trust::answering_record(issue, events, &kept, trust);
+    let answer = trust::answering_record(issue, events, &texts, trust);
     pieces.extend(kept.iter().map(|comment| {
         format!("\n--- {}\n\n{}\n", heading(comment, &answer), comment.body.trim_end())
     }));
     if left_out > 0 {
         pieces.push(format!(
-            "\n({left_out} comment(s) by other authors, or last edited by others, left out: \
-             agents do not read them, ADR-0021)\n"
+            "\n({left_out} comment(s) by other authors, or last edited by others or not checked, \
+             left out: agents do not read them, ADR-0021)\n"
         ));
     }
     pieces.concat()
@@ -947,7 +950,7 @@ mod tests {
             output,
             "#9 Gap\nstate: open\nlabels: bug\nauthor: nami-agent[bot]\nworkable: yes\n\n\
              Body.\n\n--- comment by owner\n\nSaid.\n\n(1 comment(s) by other authors, or last \
-             edited by others, left out: agents do not read them, ADR-0021)\n"
+             edited by others or not checked, left out: agents do not read them, ADR-0021)\n"
         );
         let quiet = Fake::default();
         let closed = Issue { is_open: false, ..issue(9, "owner", "Gap") };

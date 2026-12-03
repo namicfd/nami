@@ -5,7 +5,10 @@
 //! the text, never from a label: every agent holds the bot's key, and the bot can apply labels.
 //! Who wrote the text is its author only while nobody else changed it last: anyone with
 //! `issues: write` can edit any issue or comment, so an issue or comment last edited by anyone
-//! but its author or a code owner is not believed ([`edited`], [`trusted_comments`]).
+//! but its author or a code owner is not believed ([`edited`], [`trusted_comments`]). The edits
+//! are read after the text, so an edit in between is seen. A known limit: if someone else
+//! changes the text and its author then edits it again, both between the two reads, the text
+//! that was read is believed though it is the other's.
 //! The one exception is a code owner's decision, made in a session, on an issue that the bot
 //! opened and labelled: the bot records it in a fixed form before it removes `needs-decision`
 //! (point 7).
@@ -438,26 +441,51 @@ pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
     ))
 }
 
+/// True if, as `edits` say, nobody edited `comment`, or its author or a code owner edited it
+/// last. False for a comment that `edits` do not list: who edited it is unknown.
+fn is_authored(comment: &Comment, edits: &Edits, trust: &Trust) -> bool {
+    let listed = edits.comments.iter().find(|(id, _)| *id == comment.id);
+    listed.is_some_and(|(_, last)| {
+        last.as_ref().is_none_or(|editor| vouches(editor, &comment.author, trust))
+    })
+}
+
+/// `comments` as the decision rules read them: each keeps its place, author and times, but one
+/// that is not [`is_authored`] loses its text, so it is nobody's record.
+///
+/// Dropping such a comment instead would let an older record by the bot answer in its place:
+/// [`answering_record`] takes the bot's latest comment before the removal, and refuses it when
+/// it is no record.
+#[must_use]
+pub fn authored_texts(comments: &[Comment], edits: &Edits, trust: &Trust) -> Vec<Comment> {
+    let texts: Vec<Comment> = comments
+        .iter()
+        .map(|comment| {
+            let body = if is_authored(comment, edits, trust) {
+                comment.body.clone()
+            } else {
+                String::new()
+            };
+            Comment { body, ..comment.clone() }
+        })
+        .collect();
+    assert_eq!(texts.len(), comments.len(), "every comment keeps its place");
+    texts
+}
+
 /// The comments that agents read, and how many others were left out.
 ///
-/// Agents read a comment by the bot or a code owner that, as `edits` say, nobody edited, or
-/// whose author or a code owner edited it last. A comment that `edits` do not list is left out
-/// too: who edited it is unknown.
+/// Agents read a comment by the bot or a code owner that [`is_authored`]: nobody edited it, or
+/// its author or a code owner edited it last, as `edits` say.
 #[must_use]
 pub fn trusted_comments(
     comments: &[Comment],
     edits: &Edits,
     trust: &Trust,
 ) -> (Vec<Comment>, usize) {
-    let is_authored = |comment: &Comment| {
-        let listed = edits.comments.iter().find(|(id, _)| *id == comment.id);
-        listed.is_some_and(|(_, last)| {
-            last.as_ref().is_none_or(|editor| vouches(editor, &comment.author, trust))
-        })
-    };
     let kept: Vec<Comment> = comments
         .iter()
-        .filter(|comment| trust.is_trusted(&comment.author) && is_authored(comment))
+        .filter(|comment| trust.is_trusted(&comment.author) && is_authored(comment, edits, trust))
         .cloned()
         .collect();
     let left_out = comments.len() - kept.len();
@@ -890,6 +918,33 @@ mod tests {
         let only_one = Edits { comments: vec![(2, None)], ..edits };
         let (rest, unknown) = trusted_comments(&comments, &only_one, &trust);
         assert_eq!((rest.len(), rest[0].id, unknown), (1, 2, 5), "the rest are unknown");
+    }
+
+    // Goal: when someone else edited the bot's latest record before its removal of
+    // `needs-decision`, no record answers it: the edited one keeps its place but not its text,
+    // so an older record of the bot never answers in its place.
+    #[test]
+    fn an_edited_record_lets_no_older_record_answer() {
+        let trust = trust();
+        let bug = issue(BOT_LOGIN, &["bug"]);
+        let (older, latest) = (comment(BOT_LOGIN, RECORD, 5, 5), comment(BOT_LOGIN, RECORD, 8, 8));
+        let comments = [older, latest.clone()];
+        let decided = |editor: Option<Editor>| {
+            let edits = Edits { title: None, body: None, comments: vec![(6, None), (9, editor)] };
+            let texts = super::authored_texts(&comments, &edits, &trust);
+            assert_eq!(texts.len(), 2, "every comment keeps its place");
+            unworkable(&bug, &round(), &texts, &trust)
+        };
+        assert_eq!(decided(None), None, "the latest record answers");
+        assert_eq!(decided(Some(by(BOT_LOGIN))), None, "edited by its author");
+        for editor in [by(CI_LOGIN), by("outsider"), Editor::Unknown] {
+            let reason = decided(Some(editor.clone())).expect("no record answers");
+            assert!(reason.contains("the bot's latest comment before it is no record"), "{reason}");
+        }
+        let unlisted = Edits { title: None, body: None, comments: vec![(6, None)] };
+        let texts = super::authored_texts(&comments, &unlisted, &trust);
+        assert_eq!((texts[0].body.as_str(), texts[1].body.as_str()), (RECORD, ""), "unknown");
+        assert_eq!(texts[1], Comment { body: String::new(), ..latest }, "only its text goes");
     }
 
     /// The CI app's issue with the title and body that `queue failed` writes for run `run` of
