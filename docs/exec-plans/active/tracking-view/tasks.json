@@ -51,7 +51,7 @@
         "xtask::workflows::ci_installs_software_vulkan",
         "xtask::dylint::tests::the_lints_skip_only_taskui"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "taskui-model",
