@@ -1,10 +1,10 @@
 // path: crates/kernels/src/example.rs
 //! Calls that the compiler cannot resolve statically.
 
-fn limit_dynamic(limiter: &dyn Fn(f64) -> f64, slope: f64) -> f64 {
+fn limit_dynamic(slope: f64, limiter: &dyn Fn(f64) -> f64) -> f64 {
     limiter(slope)
 }
 
-fn limit_pointer(limiter: fn(f64) -> f64, slope: f64) -> f64 {
+fn limit_pointer(slope: f64, limiter: fn(f64) -> f64) -> f64 {
     limiter(slope)
 }
