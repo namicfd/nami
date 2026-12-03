@@ -117,7 +117,7 @@ pub fn is_login(text: &str) -> bool {
 pub fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
     let is_shaped = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(at, byte)| match at {
+        && bytes.iter().enumerate().all(|(position, byte)| match position {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
         });

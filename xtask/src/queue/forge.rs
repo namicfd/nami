@@ -2,11 +2,13 @@
 //! comments, the runs and jobs of a workflow, and putting a pull request back in the merge
 //! queue.
 //!
-//! [`Forge`] is what the commands use; [`Gh`] implements it with `gh api`, as whoever
+//! [`Forge`] is what the commands use; [`GitHubCli`] implements it with `gh api`, as whoever
 //! `GH_TOKEN` names. Parsing is kept apart from the process calls, so that it is tested on JSON
 //! in the shape that GitHub returns.
 
-use crate::issue::github::{Gh, is_queued_from_json, optional_string, parse_lines, string_at};
+use crate::issue::github::{
+    GitHubCli, is_queued_from_json, optional_string, parse_lines, string_at,
+};
 use crate::json::{self, Value};
 use crate::tidy::ADR_DIRECTORIES;
 
@@ -36,7 +38,7 @@ pub struct PullFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullComment {
     /// The comment's ID.
-    pub id: u64,
+    pub identifier: u64,
     /// The login of whoever wrote it.
     pub author: String,
     /// Its Markdown text; the queue's own clash comment is the one by one of the queue's
@@ -49,7 +51,7 @@ pub struct PullComment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// The run's ID.
-    pub id: u64,
+    pub identifier: u64,
     /// The ID of the workflow it belongs to.
     pub workflow_id: u64,
     /// The event that started it, such as `merge_group`.
@@ -71,7 +73,7 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
     /// The job's ID, which names its log.
-    pub id: u64,
+    pub identifier: u64,
     /// The job's name, as the workflow gives it.
     pub name: String,
     /// `success`, `failure`, `cancelled`, ...; `None` while it runs.
@@ -143,28 +145,28 @@ pub trait Forge {
     /// # Errors
     ///
     /// When GitHub refuses it or cannot be asked.
-    fn edit_comment(&self, id: u64, body: &str) -> Result<(), String>;
+    fn edit_comment(&self, comment_id: u64, body: &str) -> Result<(), String>;
 
     /// The workflow run `id`.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked, or does not have it.
-    fn run(&self, id: u64) -> Result<Run, String>;
+    fn run(&self, run_id: u64) -> Result<Run, String>;
 
     /// The jobs of workflow run `id`.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked.
-    fn jobs(&self, id: u64) -> Result<Vec<Job>, String>;
+    fn jobs(&self, run_id: u64) -> Result<Vec<Job>, String>;
 
     /// The log of job `id`, as plain text.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked, or the log has expired.
-    fn job_log(&self, id: u64) -> Result<String, String>;
+    fn job_log(&self, job_id: u64) -> Result<String, String>;
 
     /// The commit messages on `head` that `base` does not have, oldest first.
     ///
@@ -221,7 +223,7 @@ const ENQUEUE_MUTATION: &str = "mutation($id:ID!,$head:GitObjectID!){enqueuePull
 ///
 /// Names the field that is missing or has the wrong type.
 pub fn pull_from_json(value: &Value) -> Result<Pull, String> {
-    let found = value.get("number").and_then(as_id).and_then(|id| u32::try_from(id).ok());
+    let found = value.get("number").and_then(as_id).and_then(|number| u32::try_from(number).ok());
     let number = found.ok_or("a pull request has no `number`")?;
     Ok(Pull { number, author: string_at(value, &["user", "login"])? })
 }
@@ -247,7 +249,7 @@ pub fn pull_file_from_json(value: &Value) -> Result<PullFile, String> {
 /// Names the field that is missing or has the wrong type.
 pub fn pull_comment_from_json(value: &Value) -> Result<PullComment, String> {
     Ok(PullComment {
-        id: value.get("id").and_then(as_id).ok_or("a comment has no `id`")?,
+        identifier: value.get("id").and_then(as_id).ok_or("a comment has no `id`")?,
         author: string_at(value, &["user", "login"])?,
         body: optional_string(value, "body")?,
     })
@@ -265,7 +267,7 @@ pub fn run_from_json(value: &Value) -> Result<Run, String> {
         return Err(format!("GitHub sent `created_at` in an unknown form: `{created_at}`"));
     }
     Ok(Run {
-        id: value.get("id").and_then(as_id).ok_or("a run has no `id`")?,
+        identifier: value.get("id").and_then(as_id).ok_or("a run has no `id`")?,
         workflow_id: value
             .get("workflow_id")
             .and_then(as_id)
@@ -304,7 +306,7 @@ pub fn job_from_json(value: &Value) -> Result<Job, String> {
         }
     }
     Ok(Job {
-        id: value.get("id").and_then(as_id).ok_or("a job has no `id`")?,
+        identifier: value.get("id").and_then(as_id).ok_or("a job has no `id`")?,
         name: string_at(value, &["name"])?,
         conclusion: (!conclusion.is_empty()).then_some(conclusion),
         failed_steps,
@@ -384,7 +386,7 @@ fn as_id(value: &Value) -> Option<u64> {
     let Value::Number(digits) = value else {
         return None;
     };
-    digits.parse().ok().filter(|id| *id > 0)
+    digits.parse().ok().filter(|parsed| *parsed > 0)
 }
 
 /// The JSON that posts or edits a comment whose text is `body`: `{"body": <text>}`.
@@ -392,7 +394,7 @@ fn body_request(body: &str) -> String {
     format!("{{\"body\": {}}}", json::quote(body))
 }
 
-impl Forge for Gh {
+impl Forge for GitHubCli {
     fn adr_names_on(&self, branch: &str) -> Result<Vec<String>, String> {
         // `docs/decisions/` may not exist yet, and GitHub answers a missing directory with an
         // error, so only the directories that `docs/` lists are read.
@@ -440,25 +442,27 @@ impl Forge for Gh {
         Ok(())
     }
 
-    fn edit_comment(&self, id: u64, body: &str) -> Result<(), String> {
-        let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{id}");
+    fn edit_comment(&self, comment_id: u64, body: &str) -> Result<(), String> {
+        let path = format!("repos/{{owner}}/{{repo}}/issues/comments/{comment_id}");
         let _: Value =
             self.one(&["--method", "PATCH", &path, "--input", "-"], Some(&body_request(body)))?;
         Ok(())
     }
 
-    fn run(&self, id: u64) -> Result<Run, String> {
-        run_from_json(&self.one(&[&format!("repos/{{owner}}/{{repo}}/actions/runs/{id}")], None)?)
+    fn run(&self, run_id: u64) -> Result<Run, String> {
+        run_from_json(
+            &self.one(&[&format!("repos/{{owner}}/{{repo}}/actions/runs/{run_id}")], None)?,
+        )
     }
 
-    fn jobs(&self, id: u64) -> Result<Vec<Job>, String> {
-        let path = format!("repos/{{owner}}/{{repo}}/actions/runs/{id}/jobs?per_page=100");
+    fn jobs(&self, run_id: u64) -> Result<Vec<Job>, String> {
+        let path = format!("repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?per_page=100");
         jobs_from_json(&self.one(&[&path], None)?)
     }
 
-    fn job_log(&self, id: u64) -> Result<String, String> {
+    fn job_log(&self, job_id: u64) -> Result<String, String> {
         // Our logs are coloured (`CARGO_TERM_COLOR: always`); gh refuses escapes unless told.
-        let path = format!("repos/{{owner}}/{{repo}}/actions/jobs/{id}/logs");
+        let path = format!("repos/{{owner}}/{{repo}}/actions/jobs/{job_id}/logs");
         self.api(&["--allow-escape-sequences", &path], None)
     }
 
@@ -488,8 +492,9 @@ impl Forge for Gh {
 
     fn enqueue(&self, node_id: &str, head: &str) -> Result<(), String> {
         let query = format!("query={ENQUEUE_MUTATION}");
-        let (id, expected) = (format!("id={node_id}"), format!("head={head}"));
-        let answer = self.one(&["graphql", "-f", &query, "-f", &id, "-f", &expected], None)?;
+        let (node_line, expected) = (format!("id={node_id}"), format!("head={head}"));
+        let answer =
+            self.one(&["graphql", "-f", &query, "-f", &node_line, "-f", &expected], None)?;
         let path = ["data", "enqueuePullRequest", "mergeQueueEntry", "id"];
         let entry = path.iter().try_fold(&answer, |inner, key| inner.get(key));
         if entry.and_then(Value::as_str).is_some_and(|queued| !queued.is_empty()) {
@@ -554,7 +559,10 @@ mod tests {
         let comment_text =
             r#"{"id": 9876543210, "user": {"login": "github-actions[bot]"}, "body": "b"}"#;
         let comment = pull_comment_from_json(&parse(comment_text).unwrap()).expect("a comment");
-        assert_eq!((comment.id, comment.author.as_str()), (9_876_543_210, "github-actions[bot]"));
+        assert_eq!(
+            (comment.identifier, comment.author.as_str()),
+            (9_876_543_210, "github-actions[bot]")
+        );
         let no_id = parse(r#"{"user": {"login": "a"}, "body": "b"}"#).unwrap();
         assert!(pull_comment_from_json(&no_id).expect_err("no id").contains("`id`"));
     }
@@ -570,7 +578,7 @@ mod tests {
             "path": ".github/workflows/ci.yml",
             "html_url": "https://github.com/o/r/actions/runs/7"}"#;
         let run = run_from_json(&parse(text).unwrap()).expect("a run");
-        assert_eq!((run.id, run.workflow_id), (45_782_890_699, 429_670_223));
+        assert_eq!((run.identifier, run.workflow_id), (45_782_890_699, 429_670_223));
         assert_eq!(run.path, ".github/workflows/ci.yml");
         assert_eq!(run.event, "merge_group");
         assert_eq!(run.conclusion.as_deref(), Some("failure"));
@@ -581,7 +589,7 @@ mod tests {
         assert_eq!(run.created_at, "2026-11-26T08:24:28Z");
         let running = text.replace("\"failure\"", "null");
         assert_eq!(run_from_json(&parse(&running).unwrap()).unwrap().conclusion, None);
-        for (from, to, expected) in [
+        for (from, target, expected) in [
             ("\"head_sha\"", "\"sha\"", "head_sha"),
             ("\"id\": 45782890699, ", "", "`id`"),
             ("\"workflow_id\": 429670223", "\"workflow_id\": 0", "`workflow_id`"),
@@ -590,7 +598,7 @@ mod tests {
             ("2026-11-26T", "2026-11-26 ", "unknown form"),
             ("2026-11-26T", "2026-1x-26T", "unknown form"),
         ] {
-            let broken = text.replace(from, to);
+            let broken = text.replace(from, target);
             let error = run_from_json(&parse(&broken).unwrap()).expect_err(&broken);
             assert!(error.contains(expected), "{expected}: {error}");
         }
@@ -662,7 +670,7 @@ mod tests {
         assert_eq!(
             job,
             Job {
-                id: 5_123_456_789,
+                identifier: 5_123_456_789,
                 name: "gate".to_owned(),
                 conclusion: Some("failure".to_owned()),
                 failed_steps: vec!["just check-full".to_owned()],

@@ -368,22 +368,23 @@ impl NewNames {
     /// Records what the new `item` of the file `path` defines.
     fn add(&mut self, path: &str, item: &syn::Item) {
         let before = self.functions.len() + self.types.len() + self.lints.len();
-        let at = |name: String| (path.to_owned(), name);
+        let location = |name: String| (path.to_owned(), name);
         if let syn::Item::Fn(function) = item {
-            let _new = self.functions.insert(at(function.sig.ident.to_string()));
+            let _new = self.functions.insert(location(function.sig.ident.to_string()));
             if let syn::ReturnType::Type(_, returned) = &function.sig.output
                 && sinks::is_report_list(returned)
             {
-                let _report = self.reports.insert(at(function.sig.ident.to_string()));
+                let _report = self.reports.insert(location(function.sig.ident.to_string()));
             }
         } else if let syn::Item::Macro(declared) = item
             && let Some(name) = lint_macro_name(&declared.mac)
         {
             let segments = &declared.mac.path.segments;
             let is_pass = segments.last().is_some_and(|last| last.ident == PASS_MACRO);
-            let _new = if is_pass { self.types.insert(at(name)) } else { self.lints.insert(name) };
+            let _new =
+                if is_pass { self.types.insert(location(name)) } else { self.lints.insert(name) };
         } else if let Some(name) = type_name(item) {
-            let _new = self.types.insert(at(name));
+            let _new = self.types.insert(location(name));
         } else {
             // Any other item, such as an `impl`, a type alias or a `use`, records no new name.
             // A `use` or an alias still binds one, but an `impl` or a dispatch call that names
@@ -1462,9 +1463,9 @@ mod tests {
     }
 
     /// `text` with the one occurrence of `from` replaced by `to`.
-    fn replaced(text: &str, from: &str, to: &str) -> String {
+    fn replaced(text: &str, from: &str, target: &str) -> String {
         assert_eq!(text.matches(from).count(), 1, "the probe's anchor `{from}`");
-        text.replacen(from, to, 1)
+        text.replacen(from, target, 1)
     }
 
     /// The class of a diff that turns each `(path, base, head)` from `base` into `head`; `None`
@@ -2029,7 +2030,7 @@ mod tests {
         assert_eq!(class.edits, Vec::<String>::new());
         assert_eq!(class.name(), "additive");
         let line =
-            u32::try_from(base.lines().position(|l| l == visit.trim_end()).unwrap()).unwrap();
+            u32::try_from(base.lines().position(|line| line == visit.trim_end()).unwrap()).unwrap();
         assert_eq!(class.dispatch.get(RULES), Some(&vec![(line + 2, line + 2)]));
         let unused = format!("{base}\nfn spare() -> usize {{ PATH_BANS.len() }}\n");
         assert!(!edited("class-unused", RULES, &unused).is_edit(), "nothing calls it");
@@ -2647,7 +2648,7 @@ mod tests {
     // Goal: new fixtures and UI cases, and the regenerated rule list, are additive; a changed or
     // deleted fixture or UI case is an edit.
     #[test]
-    fn data_files_are_additive_only_when_new() {
+    fn fixtures_and_cases_are_additive_only_when_new() {
         let fixture = "xtask/fixtures/tidy/a.fires.fixture";
         let case = "lints/ui/a.stderr";
         let new = [

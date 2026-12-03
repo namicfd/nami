@@ -152,7 +152,10 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
         assert!(resume <= text.len(), "the lexer resumes inside the text, or at its end");
     }
     let mut pairs = comments.array_windows::<2>();
-    assert!(pairs.all(|[a, b]| a.line < b.line), "at most one line comment per line, in order");
+    assert!(
+        pairs.all(|[earlier, later]| earlier.line < later.line),
+        "at most one line comment per line, in order"
+    );
     comments
 }
 
@@ -198,7 +201,7 @@ fn code_step(text: &str, index: usize) -> (Lexer, usize) {
     if let Some(after) = rest.strip_prefix('\'') {
         // A character literal, not a lifetime: `'x'`, or an escape such as `'\''` or `'\u{7f}'`.
         let closing = if after.starts_with('\\') {
-            after.get(2..).and_then(|tail| tail.find('\'')).map(|at| at + 2)
+            after.get(2..).and_then(|tail| tail.find('\'')).map(|position| position + 2)
         } else {
             after
                 .chars()
@@ -301,8 +304,8 @@ fn fenced_lines(block: &[LineComment<'_>]) -> Vec<bool> {
     }
     let previous = [false].iter().chain(&fenced);
     let mut lines = block.iter().zip(&fenced).zip(previous);
-    let opened = lines.all(|((comment, &is), &before)| {
-        !is || before || fence_run(comment.content.trim()).is_some()
+    let opened = lines.all(|((comment, &opens), &before)| {
+        !opens || before || fence_run(comment.content.trim()).is_some()
     });
     assert!(opened, "every fenced run starts at a fence line");
     fenced
@@ -332,7 +335,10 @@ fn without_code_spans(prose: &str) -> String {
         }
     }
     let mut ordered = runs.array_windows::<2>();
-    assert!(ordered.all(|[(a, n), (b, _)]| a + n < *b), "runs are sorted, with a gap between them");
+    assert!(
+        ordered.all(|[(start, length), (next_start, _)]| start + length < *next_start),
+        "runs are sorted, with a gap between them"
+    );
     let mut bytes = prose.as_bytes().to_vec();
     let mut next = 0;
     for (index, &(start, length)) in runs.iter().enumerate() {
@@ -364,7 +370,7 @@ fn history_offsets(prose: &str) -> Vec<usize> {
         }
     }
     let mut pairs = offsets.array_windows::<2>();
-    assert!(pairs.all(|[a, b]| a < b), "offsets are found in order, each once");
+    assert!(pairs.all(|[earlier, later]| earlier < later), "offsets are found in order, each once");
     offsets
 }
 
@@ -591,7 +597,10 @@ fn block_triggers<'text>(lines: &[&'text str], on_index: usize) -> Vec<Trigger<'
         }
     }
     let mut pairs = triggers.array_windows::<2>();
-    assert!(pairs.all(|[(a, _), (b, _)]| a < b), "at most one trigger per line, in line order");
+    assert!(
+        pairs.all(|[(earlier, _), (later, _)]| earlier < later),
+        "at most one trigger per line, in line order"
+    );
     triggers
 }
 
@@ -643,8 +652,13 @@ pub(crate) fn check_cargo_locked(path: &Path, text: &str) -> Vec<Violation> {
         let joined = code.strip_suffix('\\');
         words.extend(joined.unwrap_or(code).split_whitespace().map(|word| (index, word)));
         if joined.is_none() || index + 1 == lines.len() {
-            for (at, message) in unlocked_commands(&words) {
-                violations.push(Violation::new(path, to_line_number(at), CARGO_LOCKED, message));
+            for (position, message) in unlocked_commands(&words) {
+                violations.push(Violation::new(
+                    path,
+                    to_line_number(position),
+                    CARGO_LOCKED,
+                    message,
+                ));
             }
             words.clear();
         }
@@ -699,7 +713,7 @@ fn unlocked_commands(words: &[(usize, &str)]) -> Vec<(usize, &'static str)> {
         }
     }
     assert!(
-        unlocked.iter().all(|&(at, _)| words.iter().any(|&(index, _)| index == at)),
+        unlocked.iter().all(|&(position, _)| words.iter().any(|&(index, _)| index == position)),
         "every command is reported on a line that holds its words"
     );
     unlocked

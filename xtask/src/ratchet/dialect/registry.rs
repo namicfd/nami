@@ -238,7 +238,7 @@ pub fn unproven_rows(base_text: &str, head_text: &str) -> Result<Vec<String>, St
             continue;
         };
         let side = if after.is_some() { "" } else { " of the base" };
-        let (table, id) = key;
+        let (table, row_id) = key;
         let compared =
             COMPARED.iter().find(|(name, _)| name == table).map_or(&[][..], |entry| entry.1);
         let names: BTreeSet<&String> =
@@ -247,10 +247,10 @@ pub fn unproven_rows(base_text: &str, head_text: &str) -> Result<Vec<String>, St
             let known =
                 compared.contains(&field.as_str()) || DOCUMENTATION.contains(&field.as_str());
             let value =
-                |side_row: Option<&Row>| side_row.and_then(|r| r.fields.get(field)).cloned();
+                |side_row: Option<&Row>| side_row.and_then(|row| row.fields.get(field)).cloned();
             if !known && value(before) != value(after) {
                 unproven.push(format!(
-                    "the change at {REGISTRY}:{}{side} to `{field}` of `{id}` in `{table}` is \
+                    "the change at {REGISTRY}:{}{side} to `{field}` of `{row_id}` in `{table}` is \
                      neither compared by the rule-set check nor documentation, so no check \
                      proves it",
                     shown.line
@@ -277,10 +277,10 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
             let fields = row_fields(text, row, table)?;
             let literal =
                 fields.get("id").and_then(|value| syn::parse_str::<syn::LitStr>(value).ok());
-            let id =
+            let row_id =
                 literal.ok_or_else(|| format!("a row of `{table}` in {REGISTRY} has no id"))?;
             let line = row.span().start().line;
-            let key = ((*table).to_owned(), id.value());
+            let key = ((*table).to_owned(), row_id.value());
             if rows.insert(key, Row { line, fields }).is_some() {
                 return Err(format!("two rows of `{table}` in {REGISTRY} share an id"));
             }

@@ -1,0 +1,13 @@
+// path: crates/solver/src/example.rs
+//! Qualifiers first: a constant, a field, a function, a parameter and a binding.
+
+const MAX_STEPS: u32 = 100;
+
+struct Pencil {
+    num_cells: u32,
+}
+
+fn first_cell(n_ghosts: u32) -> u32 {
+    let last_cell = n_ghosts + 1;
+    last_cell
+}

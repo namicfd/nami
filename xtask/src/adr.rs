@@ -8,12 +8,12 @@
 //!   every new ADR is classified on purpose.
 //! - `adr index` prints the index of each kind. It is not committed (ADR-20261201-1517).
 //!
-//! ADRs 0000 to 0043 keep their numbers ([`id::LEGACY_NUMBERS`]). Both kinds share one ID
+//! ADRs 0000 to 0043 keep their numbers ([`identifier::LEGACY_NUMBERS`]). Both kinds share one ID
 //! space.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub mod id;
+pub mod identifier;
 pub mod index;
 pub mod rules;
 
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::{fs, io};
 
-use id::{AdrId, Stamp, is_slug};
+use identifier::{AdrId, Stamp, is_slug};
 
 use crate::tidy::{ADR_DIRECTORIES, Violation};
 
@@ -157,7 +157,8 @@ pub fn new_adr(root: &Path, kind: Kind, slug: &str, now: Stamp) -> Result<PathBu
         ));
     }
     let read = |error: io::Error| format!("cannot read the ADRs: {error}");
-    let taken: BTreeSet<AdrId> = index::entries(root).map_err(read)?.iter().map(|e| e.id).collect();
+    let taken: BTreeSet<AdrId> =
+        index::entries(root).map_err(read)?.iter().map(|e| e.identifier).collect();
     let mut stamp = now;
     for _ in 0..MINUTES_MAX {
         if !taken.contains(&AdrId::Stamp(stamp)) {
@@ -165,12 +166,12 @@ pub fn new_adr(root: &Path, kind: Kind, slug: &str, now: Stamp) -> Result<PathBu
         }
         stamp = stamp.next_minute();
     }
-    let id = AdrId::Stamp(stamp);
-    assert!(!taken.contains(&id), "{MINUTES_MAX} minutes after {now:?} are all taken");
-    let relative = Path::new(kind.directory()).join(format!("{id}-{slug}.md"));
+    let adr_id = AdrId::Stamp(stamp);
+    assert!(!taken.contains(&adr_id), "{MINUTES_MAX} minutes after {now:?} are all taken");
+    let relative = Path::new(kind.directory()).join(format!("{adr_id}-{slug}.md"));
     let write = |error: io::Error| format!("cannot write {}: {error}", relative.display());
     fs::create_dir_all(root.join(kind.directory())).map_err(write)?;
-    fs::write(root.join(&relative), template(id, stamp, slug)).map_err(write)?;
+    fs::write(root.join(&relative), template(adr_id, stamp, slug)).map_err(write)?;
     assert!(relative.starts_with(kind.directory()), "the ADR is in its kind's directory");
     assert!(relative.extension().is_some_and(|extension| extension == "md"), "a Markdown file");
     Ok(relative)
@@ -178,13 +179,13 @@ pub fn new_adr(root: &Path, kind: Kind, slug: &str, now: Stamp) -> Result<PathBu
 
 /// The text of a new ADR: the header and the six sections that ADR-0000 asks for, each with
 /// what belongs in it.
-fn template(id: AdrId, stamp: Stamp, slug: &str) -> String {
+fn template(adr_id: AdrId, stamp: Stamp, slug: &str) -> String {
     let mut title = slug.replace('-', " ");
     if let Some(first) = title.get_mut(..1) {
         first.make_ascii_uppercase();
     }
     let text = format!(
-        "# ADR-{id}: {title}\n\n\
+        "# ADR-{adr_id}: {title}\n\n\
          - Date: {date}\n\
          - Deciders: maintainer\n\
          - Summary: {summary}\n\n\
@@ -198,7 +199,7 @@ fn template(id: AdrId, stamp: Stamp, slug: &str) -> String {
         date = stamp.date(),
         summary = index::PLACEHOLDER_SUMMARY
     );
-    assert!(text.starts_with(&format!("# ADR-{id}: ")), "the title carries the ID");
+    assert!(text.starts_with(&format!("# ADR-{adr_id}: ")), "the title carries the ID");
     text
 }
 
@@ -221,7 +222,7 @@ fn print_index(root: &Path) -> Result<String, String> {
 /// When a directory or file cannot be read.
 pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let entries = index::entries(root)?;
-    let ids: BTreeSet<AdrId> = entries.iter().map(|entry| entry.id).collect();
+    let ids: BTreeSet<AdrId> = entries.iter().map(|entry| entry.identifier).collect();
     let mut violations = rules::check_file_names(root)?;
     violations.extend(rules::check_references(root, &ids)?);
     violations.extend(index::check_summaries(&entries));
@@ -236,7 +237,7 @@ mod tests {
     use std::fs;
     use std::process::ExitCode;
 
-    use super::id::{Date, Stamp, TimeOfDay};
+    use super::identifier::{Date, Stamp, TimeOfDay};
     use super::{Kind, check, index, new_adr};
     use crate::tidy;
     use crate::tidy::scratch::Scratch;

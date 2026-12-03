@@ -169,9 +169,9 @@ pub fn codes_in_log(log: &str, vocabulary: &Vocabulary) -> Codes {
         .match_indices("error[")
         .filter_map(|(start, marker)| {
             let rest = log.get(start + marker.len()..)?;
-            rest.split_once(']').map(|(id, _)| id)
+            rest.split_once(']').map(|(rule_id, _)| rule_id)
         })
-        .filter(|id| vocabulary.rules.contains(*id))
+        .filter(|rule_id| vocabulary.rules.contains(*rule_id))
         .map(str::to_owned)
         .collect();
     let lints = vocabulary.lints.iter().filter(|lint| contains_word(log, lint)).cloned().collect();
@@ -307,7 +307,7 @@ fn job_line(failed: &FailedJob, run_url: &str, vocabulary: &Vocabulary) -> Strin
         .iter()
         .map(|step| if known(step) { format!("`{step}`") } else { "another step".to_owned() })
         .collect();
-    let at = if steps.is_empty() {
+    let steps_part = if steps.is_empty() {
         String::new()
     } else {
         format!(" at {}", steps.into_iter().collect::<Vec<_>>().join(", "))
@@ -331,7 +331,8 @@ fn job_line(failed: &FailedJob, run_url: &str, vocabulary: &Vocabulary) -> Strin
             }
         }
     };
-    let line = format!("- {name} failed{at} ([log]({run_url}/job/{})). {codes}\n", job.id);
+    let line =
+        format!("- {name} failed{steps_part} ([log]({run_url}/job/{})). {codes}\n", job.identifier);
     assert!(line.matches('`').count().is_multiple_of(2), "every code span is closed");
     line
 }
@@ -401,7 +402,7 @@ mod tests {
 
     fn job(name: &str, steps: &[&str]) -> Job {
         Job {
-            id: 7,
+            identifier: 7,
             name: name.to_owned(),
             conclusion: Some("failure".to_owned()),
             failed_steps: steps.iter().map(|step| (*step).to_owned()).collect(),

@@ -36,8 +36,8 @@ fn fixture_directory() -> PathBuf {
 
 /// Runs the source rules on the fixture `<id>.<outcome>.fixture` and returns the rules that
 /// fired, or a description of what is wrong with the fixture.
-fn rules_fired(id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String> {
-    let name = format!("{id}.{outcome}.fixture");
+fn rules_fired(rule_id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String> {
+    let name = format!("{rule_id}.{outcome}.fixture");
     let text = fs::read_to_string(fixture_directory().join(&name))
         .map_err(|error| format!("{name}: cannot read the fixture: {error}"))?;
     let first_line = text.lines().next().unwrap_or_default();
@@ -52,12 +52,12 @@ fn rules_fired(id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String
 /// it. Returns one line per fixture that is missing, malformed or behaves differently.
 fn problems(outcome: &str, expected: impl Fn(&'static str) -> BTreeSet<&'static str>) -> String {
     let mut problems = Vec::new();
-    for id in registry::rule_ids_of(RuleKind::Source) {
-        let wanted = expected(id);
-        match rules_fired(id, outcome) {
+    for rule_id in registry::rule_ids_of(RuleKind::Source) {
+        let wanted = expected(rule_id);
+        match rules_fired(rule_id, outcome) {
             Ok(fired) if fired == wanted => {}
             Ok(fired) => {
-                let name = format!("{id}.{outcome}.fixture");
+                let name = format!("{rule_id}.{outcome}.fixture");
                 problems.push(format!("{name}: expected {wanted:?}, but {fired:?} fired"));
             }
             Err(problem) => problems.push(problem),
@@ -70,7 +70,7 @@ fn problems(outcome: &str, expected: impl Fn(&'static str) -> BTreeSet<&'static 
 // rule and no other, so each fixture shows one rule.
 #[test]
 fn every_source_rule_fires_on_its_fixture() {
-    let problems = problems("fires", |id| BTreeSet::from([id]));
+    let problems = problems("fires", |rule_id| BTreeSet::from([rule_id]));
     assert_eq!(problems, "", "firing fixtures that do not show exactly their rule");
 }
 
@@ -87,7 +87,7 @@ fn every_source_rule_passes_on_its_fixture() {
 #[test]
 fn fixture_directory_matches_the_registry() {
     let expected: BTreeSet<String> = registry::rule_ids_of(RuleKind::Source)
-        .flat_map(|id| OUTCOMES.map(|outcome| format!("{id}.{outcome}.fixture")))
+        .flat_map(|rule_id| OUTCOMES.map(|outcome| format!("{rule_id}.{outcome}.fixture")))
         .collect();
     let found: BTreeSet<String> = fs::read_dir(fixture_directory())
         .expect("the fixture directory exists")

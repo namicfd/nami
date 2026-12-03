@@ -138,7 +138,7 @@ pub struct Pull {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Review {
     /// GitHub's id of the review.
-    pub id: u64,
+    pub identifier: u64,
     /// The account that submitted it, which the gate compares with the reviewer app and the
     /// code owners.
     pub author: Actor,
@@ -249,7 +249,7 @@ enum Objection {
 fn objection(reviews: &[&Review], dismissed: &BTreeMap<u64, String>) -> Objection {
     let mut objection = Objection::Withdrawn;
     for review in reviews {
-        let was = dismissed.get(&review.id).map(String::as_str);
+        let was = dismissed.get(&review.identifier).map(String::as_str);
         objection = match (review.state.as_str(), objection) {
             (CHANGES_REQUESTED, _) => Objection::Standing,
             (DISMISSED, _) if was.is_none_or(|state| state == CHANGES_REQUESTED) => {
@@ -277,17 +277,17 @@ struct Resolvers<'a> {
 /// whom the base's CODEOWNERS names and who did not open the pull request, as GitHub never lets
 /// an author approve their own (ADR-20261129-2029). Any other account, the agents' app and every
 /// other bot included, may not.
-fn may_resolve(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
+fn may_resolve(actor: &Actor, resolvers: &Resolvers<'_>) -> bool {
     assert!(resolvers.reviewer.ends_with("[bot]"), "the reviewer is an app, named with `[bot]`");
     assert!(resolvers.reviewer != AUTHOR_APP, "the agents' app is never the reviewer");
-    let owner = !by.bot && resolvers.owners.is_owner(&by.login);
-    by.is_app(resolvers.reviewer) || (owner && !may_be_author(by, resolvers))
+    let owner = !actor.bot && resolvers.owners.is_owner(&actor.login);
+    actor.is_app(resolvers.reviewer) || (owner && !may_be_author(actor, resolvers))
 }
 
 /// True if `by` may have opened the pull request: its author, matched without regard to case
 /// as GitHub matches logins, or anyone when the author could not be read.
-fn may_be_author(by: &Actor, resolvers: &Resolvers<'_>) -> bool {
-    resolvers.author.is_none_or(|author| author.login.eq_ignore_ascii_case(&by.login))
+fn may_be_author(actor: &Actor, resolvers: &Resolvers<'_>) -> bool {
+    resolvers.author.is_none_or(|author| author.login.eq_ignore_ascii_case(&actor.login))
 }
 
 /// What is wrong with the threads that the reviewer opened: one that is open, or that someone
@@ -309,8 +309,8 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
                  finding is wrong, and have the reviewer resolve it (ADR-0008)",
                 thread.path
             ));
-        } else if let Some(by) = thread.resolved_by.as_ref().filter(|by| {
-            may_be_author(by, resolvers) && !by.bot && resolvers.owners.is_owner(&by.login)
+        } else if let Some(owner) = thread.resolved_by.as_ref().filter(|actor| {
+            may_be_author(actor, resolvers) && !actor.bot && resolvers.owners.is_owner(&actor.login)
         }) {
             let why = if resolvers.author.is_some() {
                 " who opened this pull request; an owner's resolution does not count on their own \
@@ -320,10 +320,10 @@ fn thread_problems(threads: &[Thread], resolvers: &Resolvers<'_>) -> Vec<String>
             };
             let path = &thread.path;
             problems.push(format!(
-                "a review thread on {path} was resolved by {by}, a code owner{why} \
+                "a review thread on {path} was resolved by {owner}, a code owner{why} \
                  (ADR-20261129-2029)"
             ));
-        } else if !thread.resolved_by.as_ref().is_some_and(|by| may_resolve(by, resolvers)) {
+        } else if !thread.resolved_by.as_ref().is_some_and(|actor| may_resolve(actor, resolvers)) {
             problems.push(format!(
                 "a review thread on {} was resolved by {}, not by {reviewer} or a code owner; \
                  only they resolve the reviewer's threads for the ratchet (ADR-20261129-2029)",
@@ -575,12 +575,12 @@ pub fn reviews_from(text: &str) -> Result<Vec<Review>, String> {
         }
         let field =
             |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-        let id = match value.get("id") {
+        let review_id = match value.get("id") {
             Some(Value::Number(digits)) => digits.parse::<u64>().ok(),
             _ => None,
         };
         found.push(Review {
-            id: id.ok_or("GitHub sent a review without an id")?,
+            identifier: review_id.ok_or("GitHub sent a review without an id")?,
             author: Actor { login: login.to_owned(), bot },
             commit: field("commit_id"),
             state: field("state"),
@@ -598,11 +598,12 @@ pub fn reviews_from(text: &str) -> Result<Vec<Review>, String> {
 pub fn dismissed_from(text: &str) -> Result<BTreeMap<u64, String>, String> {
     let mut found = BTreeMap::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
-        let parsed = line
-            .split_once(' ')
-            .and_then(|(id, state)| Some((id.parse::<u64>().ok()?, state.trim().to_uppercase())));
-        let (id, state) = parsed.ok_or_else(|| format!("GitHub sent `{line}` as a dismissal"))?;
-        let _replaced = found.insert(id, state);
+        let parsed = line.split_once(' ').and_then(|(review_id, state)| {
+            Some((review_id.parse::<u64>().ok()?, state.trim().to_uppercase()))
+        });
+        let (review_id, state) =
+            parsed.ok_or_else(|| format!("GitHub sent `{line}` as a dismissal"))?;
+        let _replaced = found.insert(review_id, state);
     }
     Ok(found)
 }
@@ -618,11 +619,12 @@ pub fn threads_from(value: &Value) -> Result<ThreadPage, String> {
         .iter()
         .try_fold(value, |inner, key| inner.get(key))
         .ok_or("GitHub sent no review threads; check the pull request number")?;
-    let info = threads.get("pageInfo");
-    let next = match info.and_then(|page| page.get("hasNextPage")) {
+    let pagination = threads.get("pageInfo");
+    let next = match pagination.and_then(|page| page.get("hasNextPage")) {
         Some(Value::Bool(false)) => None,
         Some(Value::Bool(true)) => Some(
-            info.and_then(|page| page.get("endCursor"))
+            pagination
+                .and_then(|page| page.get("endCursor"))
                 .and_then(Value::as_str)
                 .filter(|cursor| !cursor.is_empty())
                 .ok_or("GitHub says there are more review threads, and gives no cursor")?
@@ -731,8 +733,8 @@ impl GhReviews {
 impl Reviews for GhReviews {
     fn pull(&self, pull: u32) -> Result<Pull, String> {
         let path = format!("repos/{{owner}}/{{repo}}/pulls/{pull}");
-        let jq = ".head.sha + \" \" + .user.login + \" \" + .user.type";
-        let text = self.api(&[&path, "--jq", jq])?;
+        let filter = ".head.sha + \" \" + .user.login + \" \" + .user.type";
+        let text = self.api(&[&path, "--jq", filter])?;
         let mut words = text.split_whitespace();
         let (Some(sha), Some(login), Some(kind), None) =
             (words.next(), words.next(), words.next(), words.next())
@@ -756,9 +758,9 @@ impl Reviews for GhReviews {
 
     fn dismissed(&self, pull: u32) -> Result<BTreeMap<u64, String>, String> {
         let path = format!("repos/{{owner}}/{{repo}}/issues/{pull}/events?per_page=100");
-        let jq = ".[] | select(.event == \"review_dismissed\") | \
+        let filter = ".[] | select(.event == \"review_dismissed\") | \
                   \"\\(.dismissed_review.review_id) \\(.dismissed_review.state)\"";
-        dismissed_from(&self.api(&["--paginate", &path, "--jq", jq])?)
+        dismissed_from(&self.api(&["--paginate", &path, "--jq", filter])?)
     }
 
     fn threads(&self, pull: u32, after: Option<&str>) -> Result<ThreadPage, String> {
@@ -846,11 +848,11 @@ mod tests {
     }
 
     fn review(author: Actor, commit: &str, state: &str) -> Review {
-        Review { id: 0, author, commit: commit.to_owned(), state: state.to_owned() }
+        Review { identifier: 0, author, commit: commit.to_owned(), state: state.to_owned() }
     }
 
-    fn numbered(id: u64, state: &str) -> Review {
-        Review { id, ..review(reviewer(), "b", state) }
+    fn numbered(review_id: u64, state: &str) -> Review {
+        Review { identifier: review_id, ..review(reviewer(), "b", state) }
     }
 
     fn reviewer() -> Actor {
@@ -935,8 +937,8 @@ mod tests {
     // it fails closed.
     #[test]
     fn only_the_reviewer_or_a_code_owner_resolves_the_reviewer_s_threads() {
-        let resolved = |by: Option<Actor>| {
-            let mut found = thread(by);
+        let resolved = |resolver: Option<Actor>| {
+            let mut found = thread(resolver);
             found.resolved = true;
             messages(&fixed(vec![review(reviewer(), "b", "COMMENTED")], vec![found]))
         };
@@ -950,8 +952,8 @@ mod tests {
             (Some(Actor::user("stranger")), "stranger"),
             (None, "a deleted account"),
         ];
-        for (by, name) in refused {
-            let found = resolved(by);
+        for (resolver, name) in refused {
+            let found = resolved(resolver);
             let expected = format!("was resolved by {name}, not by {REVIEWER_APP} or a code owner");
             assert_eq!(found.len(), 1, "{found:?}");
             assert!(found[0].contains(&expected), "{found:?}");
@@ -1164,7 +1166,8 @@ mod tests {
     #[test]
     fn requests_for_changes_stand_until_the_reviewer_withdraws_them() {
         let with = |reviews: Vec<Review>, states: &[(u64, &str)]| {
-            let dismissed = states.iter().map(|(id, state)| (*id, (*state).to_owned())).collect();
+            let dismissed =
+                states.iter().map(|(review_id, state)| (*review_id, (*state).to_owned())).collect();
             messages(&Fixed { dismissed, ..fixed(reviews, vec![]) })
         };
         let withdrawn = with(vec![numbered(1, "CHANGES_REQUESTED"), numbered(2, "COMMENTED")], &[]);
@@ -1204,8 +1207,8 @@ mod tests {
         assert_eq!(
             reviews_from(text).unwrap(),
             [
-                Review { id: 1, ..review(reviewer(), "abc", "COMMENTED") },
-                Review { id: 2, ..review(Actor::user("nami-reviewer"), "abc", "APPROVED") }
+                Review { identifier: 1, ..review(reviewer(), "abc", "COMMENTED") },
+                Review { identifier: 2, ..review(Actor::user("nami-reviewer"), "abc", "APPROVED") }
             ]
         );
         assert!(reviews_from("{\"user\":{\"login\":3}}\n").is_err(), "a login is a string");
@@ -1219,10 +1222,10 @@ mod tests {
     // or of another shape, is an error.
     #[test]
     fn threads_are_read() {
-        let answer = |info: &str| {
+        let answer = |page: &str| {
             json::parse(&format!(
                 "{{\"data\":{{\"repository\":{{\"pullRequest\":{{\"reviewThreads\":{{\
-                 \"pageInfo\":{{{info}}},\"nodes\":[\
+                 \"pageInfo\":{{{page}}},\"nodes\":[\
                  {{\"isResolved\":true,\"path\":\"a.rs\",\"resolvedBy\":\
                  {{\"__typename\":\"User\",\"login\":\"nami-reviewer[bot]\"}},\
                  \"comments\":{{\"nodes\":[{{\"author\":\
@@ -1290,7 +1293,7 @@ esac
         let github = GhReviews::using(scratch.root(), &program);
         let pull = github.pull(7).unwrap();
         assert_eq!((pull.head.len(), pull.author), (40, Actor::app(AUTHOR_APP)));
-        let comment = Review { id: 3, ..review(reviewer(), "abc", "COMMENTED") };
+        let comment = Review { identifier: 3, ..review(reviewer(), "abc", "COMMENTED") };
         assert_eq!(github.reviews(7).unwrap(), [comment]);
         assert_eq!(
             github.dismissed(7).unwrap().get(&3).map(String::as_str),

@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::forge::PullFile;
-use crate::adr::id::AdrId;
+use crate::adr::identifier::AdrId;
 use crate::tidy::ADR_DIRECTORIES;
 
 /// The first line of the comment that this check posts, so that it finds the comment again.
@@ -37,7 +37,7 @@ pub enum Holder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Clash {
     /// The ID, such as `20261128-1856`.
-    pub id: AdrId,
+    pub identifier: AdrId,
     /// Where else the ID is used, from which [`Clash::moves`] decides whose ADR moves.
     pub holder: Holder,
 }
@@ -60,10 +60,10 @@ impl Clash {
 /// The ADR ID of a file name, such as `0022` for `0022-title.md`. `None` for other files.
 #[must_use]
 pub fn adr_id(name: &str) -> Option<AdrId> {
-    let id = AdrId::of_file_name(name);
+    let adr_id = AdrId::of_file_name(name);
     let is_markdown = Path::new(name).extension().is_some_and(|ext| ext == "md");
-    assert!(id.is_none() || is_markdown, "ADR files are Markdown");
-    id
+    assert!(adr_id.is_none() || is_markdown, "ADR files are Markdown");
+    adr_id
 }
 
 /// The file name of `path` if it is an ADR directly in one of tidy's ADR directories, policy
@@ -132,20 +132,22 @@ pub fn clashes(
 ) -> BTreeSet<Clash> {
     let kept = main.iter().filter(|name| !removed.contains(*name));
     let holders = kept.map(|name| (Holder::Main, name)).chain(
-        others.iter().flat_map(|(pull, names)| names.iter().map(|n| (Holder::Pull(*pull), n))),
+        others
+            .iter()
+            .flat_map(|(pull, names)| names.iter().map(|name| (Holder::Pull(*pull), name))),
     );
     let mut found = BTreeSet::new();
     for (holder, name) in holders {
-        let Some(id) = adr_id(name) else {
+        let Some(claimed) = adr_id(name) else {
             continue;
         };
-        let clashes_here = own.iter().any(|mine| adr_id(mine) == Some(id) && mine != name);
+        let clashes_here = own.iter().any(|mine| adr_id(mine) == Some(claimed) && mine != name);
         if clashes_here {
-            let _: bool = found.insert(Clash { id, holder });
+            let _: bool = found.insert(Clash { identifier: claimed, holder });
         }
     }
     assert!(
-        found.iter().all(|clash| own.iter().any(|mine| adr_id(mine) == Some(clash.id))),
+        found.iter().all(|clash| own.iter().any(|mine| adr_id(mine) == Some(clash.identifier))),
         "every clash is on an ID that the pull request adds"
     );
     found
@@ -160,8 +162,8 @@ pub fn ids_of<'names, Names: IntoIterator<Item = &'names String>>(names: Names) 
 /// The first minute after `id` that no ADR in `taken` has: where a moved ADR goes. `None` for
 /// a legacy number, which no new ADR may take.
 #[must_use]
-pub fn free_after(id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {
-    let AdrId::Stamp(mut stamp) = id else {
+pub fn free_after(adr_id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {
+    let AdrId::Stamp(mut stamp) = adr_id else {
         return None;
     };
     for _ in 0..MINUTES_MAX {
@@ -170,7 +172,7 @@ pub fn free_after(id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {
             return Some(AdrId::Stamp(stamp));
         }
     }
-    panic!("{MINUTES_MAX} minutes after ADR-{id} are all taken");
+    panic!("{MINUTES_MAX} minutes after ADR-{adr_id} are all taken");
 }
 
 /// Where pull request `pull` moves each of its ADRs that clashes, in words.
@@ -188,10 +190,10 @@ pub fn destinations(
     let mut chosen: Vec<AdrId> = Vec::new();
     let mut found = BTreeMap::new();
     for clash in clashes.iter().filter(|clash| clash.moves(pull)) {
-        if found.contains_key(&clash.id) {
+        if found.contains_key(&clash.identifier) {
             continue;
         }
-        let text = match free_after(clash.id, &handed) {
+        let text = match free_after(clash.identifier, &handed) {
             Some(free) => {
                 let _: bool = handed.insert(free);
                 chosen.push(free);
@@ -199,7 +201,7 @@ pub fn destinations(
             }
             None => "a new ID from `cargo xtask adr new <slug>`".to_owned(),
         };
-        let _: Option<String> = found.insert(clash.id, text);
+        let _: Option<String> = found.insert(clash.identifier, text);
     }
     let distinct: BTreeSet<&AdrId> = chosen.iter().collect();
     assert!(
@@ -214,25 +216,25 @@ pub fn destinations(
 pub fn render(pull: u32, clashes: &BTreeSet<Clash>, taken: &BTreeSet<AdrId>) -> String {
     assert!(!clashes.is_empty(), "a comment without clashes is `resolved`");
     let moves = destinations(pull, clashes, taken);
-    let to = |clash: &Clash| {
-        moves.get(&clash.id).cloned().expect("every clash that moves has a destination")
+    let target = |clash: &Clash| {
+        moves.get(&clash.identifier).cloned().expect("every clash that moves has a destination")
     };
     let lines: Vec<String> = clashes
         .iter()
         .map(|clash| match clash.holder {
             Holder::Main => format!(
                 "- ADR-{} is already on `main`: move this PR's ADR to {}.",
-                clash.id,
-                to(clash)
+                clash.identifier,
+                target(clash)
             ),
             Holder::Pull(other) if clash.moves(pull) => format!(
                 "- ADR-{} is also added by #{other}, which is older: move this PR's ADR to {}.",
-                clash.id,
-                to(clash)
+                clash.identifier,
+                target(clash)
             ),
             Holder::Pull(other) => format!(
                 "- ADR-{} is also added by #{other}, which is newer and moves its ADR.",
-                clash.id
+                clash.identifier
             ),
         })
         .collect();
@@ -264,7 +266,7 @@ mod tests {
         Clash, Holder, MARKER, added_adrs, adr_id, clashes, destinations, free_after, ids_of,
         removed_adrs, render, resolved,
     };
-    use crate::adr::id::{AdrId, Date, Stamp, TimeOfDay};
+    use crate::adr::identifier::{AdrId, Date, Stamp, TimeOfDay};
     use crate::queue::forge::PullFile;
 
     fn file(path: &str, status: &str, previous: Option<&str>) -> PullFile {
@@ -350,9 +352,9 @@ mod tests {
         ];
         let found = clashes(&own, &main, &removed, &others);
         let expected: BTreeSet<Clash> = [
-            Clash { id: AdrId::Legacy(22), holder: Holder::Main },
-            Clash { id: AdrId::Legacy(22), holder: Holder::Pull(45) },
-            Clash { id: stamp(18, 56), holder: Holder::Pull(47) },
+            Clash { identifier: AdrId::Legacy(22), holder: Holder::Main },
+            Clash { identifier: AdrId::Legacy(22), holder: Holder::Pull(45) },
+            Clash { identifier: stamp(18, 56), holder: Holder::Pull(47) },
         ]
         .into();
         assert_eq!(found, expected);
@@ -363,8 +365,8 @@ mod tests {
     // the other PR is newer, so that two open PRs never both move.
     #[test]
     fn the_newer_pull_request_moves() {
-        let on_main = Clash { id: stamp(18, 56), holder: Holder::Main };
-        let with_45 = Clash { id: stamp(18, 56), holder: Holder::Pull(45) };
+        let on_main = Clash { identifier: stamp(18, 56), holder: Holder::Main };
+        let with_45 = Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) };
         assert!(on_main.moves(45) && on_main.moves(51));
         assert!(with_45.moves(51), "45 is older than 51");
         assert!(!with_45.moves(44), "45 is newer than 44");
@@ -387,18 +389,18 @@ mod tests {
     #[test]
     fn each_moved_adr_gets_its_own_minute() {
         let found: BTreeSet<Clash> = [
-            Clash { id: stamp(18, 56), holder: Holder::Main },
-            Clash { id: stamp(18, 56), holder: Holder::Pull(45) },
-            Clash { id: stamp(18, 57), holder: Holder::Main },
-            Clash { id: stamp(19, 0), holder: Holder::Pull(60) },
+            Clash { identifier: stamp(18, 56), holder: Holder::Main },
+            Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) },
+            Clash { identifier: stamp(18, 57), holder: Holder::Main },
+            Clash { identifier: stamp(19, 0), holder: Holder::Pull(60) },
         ]
         .into();
         let taken = BTreeSet::from([stamp(18, 56), stamp(18, 57), stamp(19, 0)]);
         let moves = destinations(51, &found, &taken);
-        let to = |id: AdrId| format!("ADR-{id}, the next free minute");
+        let target = |adr_id: AdrId| format!("ADR-{adr_id}, the next free minute");
         let expected = BTreeMap::from([
-            (stamp(18, 56), to(stamp(18, 58))),
-            (stamp(18, 57), to(stamp(18, 59))),
+            (stamp(18, 56), target(stamp(18, 58))),
+            (stamp(18, 57), target(stamp(18, 59))),
         ]);
         assert_eq!(moves, expected, "#60 is newer and moves its own ADR");
     }
@@ -408,9 +410,9 @@ mod tests {
     #[test]
     fn comments_name_ids_and_holders() {
         let found: BTreeSet<Clash> = [
-            Clash { id: AdrId::Legacy(22), holder: Holder::Main },
-            Clash { id: stamp(18, 56), holder: Holder::Pull(45) },
-            Clash { id: stamp(18, 56), holder: Holder::Pull(60) },
+            Clash { identifier: AdrId::Legacy(22), holder: Holder::Main },
+            Clash { identifier: stamp(18, 56), holder: Holder::Pull(45) },
+            Clash { identifier: stamp(18, 56), holder: Holder::Pull(60) },
         ]
         .into();
         let taken = BTreeSet::from([stamp(18, 56), stamp(18, 57)]);

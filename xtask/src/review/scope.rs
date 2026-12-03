@@ -215,8 +215,8 @@ pub fn scope(root: &Path, last: Option<&str>, head: &str, base: &str) -> Result<
 /// True when `older` is an ancestor of `newer`, or is it.
 fn ancestor(root: &Path, older: &str, newer: &str) -> Result<bool, String> {
     assert!(super::is_sha(older) && super::is_sha(newer), "two full SHAs, never options");
-    let (is, _) = run(root, &["merge-base", "--is-ancestor", older, newer])?;
-    Ok(is)
+    let (is_ancestor, _) = run(root, &["merge-base", "--is-ancestor", older, newer])?;
+    Ok(is_ancestor)
 }
 
 /// Runs `git <arguments>` in `root`: `(true, stdout)` when it exits 0, and `(false, stdout)`

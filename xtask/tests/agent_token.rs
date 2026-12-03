@@ -149,8 +149,8 @@ fn jwt_is_well_formed_and_verifies() {
     generate_key(&key);
     let environment =
         [("NAMI_AGENT_KEY", key.as_os_str()), ("NAMI_AGENT_CLIENT_ID", OsStr::new("Iv-test"))];
-    let (ok, jwt, error) = run_script(&["jwt"], &environment);
-    assert!(ok, "the agents' app signs outside CI: {error}");
+    let (succeeded, jwt, error) = run_script(&["jwt"], &environment);
+    assert!(succeeded, "the agents' app signs outside CI: {error}");
     let lines = verified(&directory, &jwt);
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
 
@@ -183,8 +183,8 @@ fn the_token_request_names_only_the_repository_by_default() {
 // Goal: `NAMI_AGENT_PERMISSIONS` narrows the token: the request carries the object as given.
 #[test]
 fn permissions_narrow_the_token_request() {
-    let (ok, body, _) = request(Some(r#"{"issues": "write", "actions": "read"}"#));
-    assert!(ok, "a JSON object is accepted");
+    let (succeeded, body, _) = request(Some(r#"{"issues": "write", "actions": "read"}"#));
+    assert!(succeeded, "a JSON object is accepted");
     let permissions = "{\"issues\":\"write\",\"actions\":\"read\"}";
     assert_eq!(body, format!("{{\"repositories\":[\"name\"],\"permissions\":{permissions}}}\n"));
 }
@@ -194,8 +194,8 @@ fn permissions_narrow_the_token_request() {
 #[test]
 fn bad_permissions_are_an_error() {
     for bad in ["issues=write", "[\"issues\"]", "\"write\"", "{\"issues\":", "null", " "] {
-        let (ok, body, error) = request(Some(bad));
-        assert!(!ok, "{bad} is refused");
+        let (succeeded, body, error) = request(Some(bad));
+        assert!(!succeeded, "{bad} is refused");
         assert!(body.is_empty(), "{bad}: nothing is printed: {body}");
         assert!(
             error.contains("NAMI_AGENT_PERMISSIONS must be a JSON object, such as"),
@@ -208,8 +208,8 @@ fn bad_permissions_are_an_error() {
 #[test]
 fn an_empty_permission_object_is_an_error() {
     for empty in ["{}", " { } "] {
-        let (ok, body, error) = request(Some(empty));
-        assert!(!ok && body.is_empty(), "{empty} is refused: {body}");
+        let (succeeded, body, error) = request(Some(empty));
+        assert!(!succeeded && body.is_empty(), "{empty} is refused: {body}");
         assert!(error.contains("NAMI_AGENT_PERMISSIONS is {}, which narrows nothing"), "{error}");
     }
 }
@@ -251,8 +251,8 @@ fn the_agents_app_never_acts_in_ci() {
             for command in ["token", "env", "git-credential", "jwt", "request"] {
                 let mut environment = vec![repository, (marker, OsStr::new("true"))];
                 environment.extend(app.map(|name| ("NAMI_AGENT_APP", OsStr::new(name))));
-                let (ok, body, error) = run_script(&[command], &environment);
-                assert!(!ok && body.is_empty(), "{marker}, {app:?}, {command}: {body}");
+                let (succeeded, body, error) = run_script(&[command], &environment);
+                assert!(!succeeded && body.is_empty(), "{marker}, {app:?}, {command}: {body}");
                 assert!(error.contains("the agents' app never acts in CI"), "{error}");
             }
         }
@@ -285,18 +285,18 @@ fn a_ci_app_must_narrow_the_token(app: CiApp) {
             let mut environment = base.clone();
             environment
                 .extend(permissions.map(|value| ("NAMI_AGENT_PERMISSIONS", OsStr::new(value))));
-            let (ok, body, error) = run_script(&["request"], &environment);
+            let (succeeded, body, error) = run_script(&["request"], &environment);
             assert!(
-                !ok && body.is_empty(),
+                !succeeded && body.is_empty(),
                 "{app:?}, {marker:?}, {permissions:?}: refused: {body}"
             );
             assert!(error.contains(expected), "{app:?}, {marker:?}, {permissions:?}: {error}");
         }
         let mut environment = base;
         environment.push(("NAMI_AGENT_PERMISSIONS", OsStr::new(r#"{"issues":"write"}"#)));
-        let (ok, body, error) = run_script(&["request"], &environment);
+        let (succeeded, body, error) = run_script(&["request"], &environment);
         assert!(
-            ok && error.is_empty(),
+            succeeded && error.is_empty(),
             "{app:?}, {marker:?}: a narrowed token is asked for: {error}"
         );
         assert_eq!(body, narrowed, "{app:?}, {marker:?}");
@@ -311,8 +311,8 @@ fn jwt_is_refused_in_ci_and_for_the_ci_apps() {
         for marker in [None, Some("CI"), Some("GITHUB_ACTIONS")] {
             let mut environment = ci_app(app);
             environment.extend(marker.map(|variable| (variable, OsStr::new("true"))));
-            let (ok, body, error) = run_script(&["jwt"], &environment);
-            assert!(!ok && body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
+            let (succeeded, body, error) = run_script(&["jwt"], &environment);
+            assert!(!succeeded && body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
             assert!(error.contains("'jwt' is refused in CI and for the CI apps"), "{error}");
         }
     }
@@ -325,8 +325,8 @@ fn jwt_is_refused_in_ci_and_for_the_ci_apps() {
 // decoded and verified independently with openssl.
 #[test]
 fn each_ci_app_signs_with_its_own_key() {
-    let [ci, reviewer] = CI_APPS;
-    for (app, other) in [(ci, reviewer), (reviewer, ci)] {
+    let [ci_app, reviewer] = CI_APPS;
+    for (app, other) in [(ci_app, reviewer), (reviewer, ci_app)] {
         a_ci_app_signs_with_its_own_key(app, other);
     }
 }
@@ -354,8 +354,8 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
         ("NAMI_FAKE_DIR", directory.as_os_str()),
         ("PATH", path.as_os_str()),
     ];
-    let (ok, token, error) = run_script(&["token"], &environment);
-    assert!(ok && error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
+    let (succeeded, token, error) = run_script(&["token"], &environment);
+    assert!(succeeded && error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
     assert_eq!(token, "ghs_fake\n", "{app:?}");
     let recorded = fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
     let bearers: Vec<&str> = recorded.lines().collect();
@@ -380,12 +380,13 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
 // never falls back to them. An unknown app fails.
 #[test]
 fn no_ci_app_falls_back_to_another_app_s_key() {
-    let [ci, reviewer] = CI_APPS;
-    for (app, other) in [(ci, reviewer), (reviewer, ci)] {
+    let [ci_app, reviewer] = CI_APPS;
+    for (app, other) in [(ci_app, reviewer), (reviewer, ci_app)] {
         a_ci_app_never_falls_back(app, other);
     }
-    let (ok, body, error) = run_script(&["token"], &[("NAMI_AGENT_APP", OsStr::new("other"))]);
-    assert!(!ok && body.is_empty(), "an unknown app is refused: {body}");
+    let (succeeded, body, error) =
+        run_script(&["token"], &[("NAMI_AGENT_APP", OsStr::new("other"))]);
+    assert!(!succeeded && body.is_empty(), "an unknown app is refused: {body}");
     assert!(error.contains("unknown app 'other'"), "{error}");
 }
 
@@ -420,8 +421,8 @@ fn a_ci_app_never_falls_back(app: CiApp, other: CiApp) {
     ];
     for (mut environment, expected) in cases {
         environment.extend_from_slice(&others);
-        let (ok, body, error) = run_script(&["token"], &environment);
-        assert!(!ok && body.is_empty(), "{app:?}, {expected}: refused: {body}");
+        let (succeeded, body, error) = run_script(&["token"], &environment);
+        assert!(!succeeded && body.is_empty(), "{app:?}, {expected}: refused: {body}");
         assert!(error.contains(expected), "{app:?}, {expected}: {error}");
     }
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
@@ -456,9 +457,9 @@ fn git_credential_and_env_never_skip_a_refusal() {
     let in_ci = ("CI", OsStr::new("true"));
     let unnarrowed = [None, Some(""), Some("{}")];
     for permissions in unnarrowed {
-        for ci in ci_apps {
-            assert_refused(&directory, &common, &[ci], permissions);
-            assert_refused(&directory, &common, &[ci, in_actions], permissions);
+        for ci_app in ci_apps {
+            assert_refused(&directory, &common, &[ci_app], permissions);
+            assert_refused(&directory, &common, &[ci_app, in_actions], permissions);
         }
         assert_refused(&directory, &common, &[in_ci], permissions);
     }
@@ -490,9 +491,10 @@ fn assert_refused(
         let mut environment = common.to_vec();
         environment.extend_from_slice(setup);
         environment.extend(permissions.map(|value| ("NAMI_AGENT_PERMISSIONS", OsStr::new(value))));
-        let (ok, out, error) = run_script_with_input(command, &environment, CREDENTIAL_REQUEST);
+        let (succeeded, out, error) =
+            run_script_with_input(command, &environment, CREDENTIAL_REQUEST);
         let case = format!("{setup:?}, {permissions:?}, {command:?}");
-        assert!(!ok && error.starts_with("agent-token: "), "{case}: refused: {error}");
+        assert!(!succeeded && error.starts_with("agent-token: "), "{case}: refused: {error}");
         for leak in ["password=", "GH_TOKEN", "ghs_fake"] {
             assert!(!out.contains(leak), "{case}: no {leak} in {out}");
         }

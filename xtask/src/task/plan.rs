@@ -26,7 +26,7 @@ const TASKS_MAX: usize = 10_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
     /// Unique identifier: lowercase letters, digits and dashes.
-    pub id: String,
+    pub identifier: String,
     /// A one-line summary, never blank, which `task ready` and `task status` print beside the
     /// ID.
     pub title: String,
@@ -103,7 +103,7 @@ fn load_plan(
     if let Some(open) = tasks.iter().find(|task| stage == Stage::Completed && !task.passes) {
         let message = format!(
             "completed plan has the unfinished task `{}`; move the plan back to active/",
-            open.id
+            open.identifier
         );
         violations.push(Violation::new(&tasks_file, 0, "plan-stage", message));
     }
@@ -164,14 +164,14 @@ fn task_from_json(entry: &Value) -> Result<Task, String> {
     if names != TASK_FIELDS {
         return Err(format!("has the fields {names:?}; expected exactly {TASK_FIELDS:?}"));
     }
-    let id = string_field(entry, "id")?;
-    if !is_valid_id(&id) {
-        return Err(format!("id `{id}` must be lowercase letters, digits and dashes"));
+    let task_id = string_field(entry, "id")?;
+    if !is_valid_id(&task_id) {
+        return Err(format!("id `{task_id}` must be lowercase letters, digits and dashes"));
     }
-    if id.starts_with(ID_PREFIX) {
+    if task_id.starts_with(ID_PREFIX) {
         return Err(format!(
-            "id `{id}` starts with `{ID_PREFIX}`, which names GitHub issues (ADR-0021); rename the \
-             task"
+            "id `{task_id}` starts with `{ID_PREFIX}`, which names GitHub issues (ADR-0021); \
+             rename the task"
         ));
     }
     let task = Task {
@@ -182,18 +182,21 @@ fn task_from_json(entry: &Value) -> Result<Task, String> {
         passes: entry.get("passes").and_then(Value::as_bool).ok_or("`passes` must be a boolean")?,
         file: PathBuf::new(),
         active: true,
-        id,
+        identifier: task_id,
     };
     if task.title.trim().is_empty() {
-        return Err(format!("`{}` has an empty title", task.id));
+        return Err(format!("`{}` has an empty title", task.identifier));
     }
     if task.owner_paths.is_empty() || task.acceptance.is_empty() {
-        return Err(format!("`{}` needs at least one owner path and one acceptance test", task.id));
+        return Err(format!(
+            "`{}` needs at least one owner path and one acceptance test",
+            task.identifier
+        ));
     }
     if let Some(path) = task.owner_paths.iter().find(|path| !is_clean_relative(path)) {
         return Err(format!(
             "`{}` has owner path `{path}`, which is not a clean relative path",
-            task.id
+            task.identifier
         ));
     }
     Ok(task)
@@ -201,10 +204,11 @@ fn task_from_json(entry: &Value) -> Result<Task, String> {
 
 /// A task ID: lowercase letters, digits and dashes, not starting with a dash.
 #[must_use]
-pub fn is_valid_id(id: &str) -> bool {
-    let allowed =
-        id.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    !id.is_empty() && allowed && !id.starts_with('-')
+pub fn is_valid_id(task_id: &str) -> bool {
+    let allowed = task_id
+        .bytes()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    !task_id.is_empty() && allowed && !task_id.starts_with('-')
 }
 
 /// The field `name` of a task entry, which must be a string; the field list is checked first.
@@ -235,12 +239,12 @@ fn is_clean_relative(path: &str) -> bool {
 fn check_sections(plan_file: &Path, plan: &str, tasks: &[Task]) -> Vec<Violation> {
     let headings: BTreeSet<&str> =
         plan.lines().filter_map(|line| line.strip_prefix("### ")).map(str::trim).collect();
-    let missing = tasks.iter().filter(|task| !headings.contains(task.id.as_str()));
+    let missing = tasks.iter().filter(|task| !headings.contains(task.identifier.as_str()));
     missing
         .map(|task| {
             let message = format!(
                 "task `{}` has no `### {}` section describing it (ADR-0011)",
-                task.id, task.id
+                task.identifier, task.identifier
             );
             Violation::new(plan_file, 0, "plan-section", message)
         })
@@ -254,8 +258,9 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut index: BTreeMap<&str, usize> = BTreeMap::new();
     for (position, task) in tasks.iter().enumerate() {
-        if index.insert(task.id.as_str(), position).is_some() {
-            let message = format!("task id `{}` is used more than once (ADR-0011)", task.id);
+        if index.insert(task.identifier.as_str(), position).is_some() {
+            let message =
+                format!("task id `{}` is used more than once (ADR-0011)", task.identifier);
             violations.push(Violation::new(&task.file, 0, "task-graph", message));
         }
     }
@@ -263,14 +268,14 @@ pub fn check_graph(tasks: &[Task]) -> Vec<Violation> {
         for dependency in &task.depends_on {
             let found = match index.get(dependency.as_str()) {
                 None => Some(format!("depends on `{dependency}`, which does not exist")),
-                Some(_) if *dependency == task.id => Some("depends on itself".to_owned()),
+                Some(_) if *dependency == task.identifier => Some("depends on itself".to_owned()),
                 Some(&other) if task.passes && !tasks.get(other).is_some_and(|t| t.passes) => {
                     Some(format!("passes, but its dependency `{dependency}` does not"))
                 }
                 Some(_) => None,
             };
             if let Some(problem) = found {
-                let message = format!("task `{}` {problem} (ADR-0011)", task.id);
+                let message = format!("task `{}` {problem} (ADR-0011)", task.identifier);
                 violations.push(Violation::new(&task.file, 0, "task-graph", message));
             }
         }
@@ -291,7 +296,10 @@ fn ancestors(tasks: &[Task], index: &BTreeMap<&str, usize>) -> Vec<BTreeSet<usiz
     let direct: Vec<Vec<usize>> = tasks
         .iter()
         .map(|task| {
-            task.depends_on.iter().filter_map(|id| index.get(id.as_str()).copied()).collect()
+            task.depends_on
+                .iter()
+                .filter_map(|dependency| index.get(dependency.as_str()).copied())
+                .collect()
         })
         .collect();
     let all: Vec<BTreeSet<usize>> =
@@ -333,7 +341,7 @@ fn check_cycles(tasks: &[Task], ancestors: &[BTreeSet<usize>]) -> Vec<Violation>
     cyclic
         .map(|(_, (task, _))| {
             let message =
-                format!("task `{}` depends on itself through a cycle (ADR-0011)", task.id);
+                format!("task `{}` depends on itself through a cycle (ADR-0011)", task.identifier);
             Violation::new(&task.file, 0, "task-graph", message)
         })
         .collect()
@@ -343,26 +351,28 @@ fn check_cycles(tasks: &[Task], ancestors: &[BTreeSet<usize>]) -> Vec<Violation>
 /// would conflict (ADR-0011).
 fn check_disjoint(tasks: &[Task], ancestors: &[BTreeSet<usize>]) -> Vec<Violation> {
     let mut violations = Vec::new();
-    let open: Vec<usize> =
-        (0..tasks.len()).filter(|&i| tasks.get(i).is_some_and(|t| !t.passes)).collect();
+    let open: Vec<usize> = (0..tasks.len())
+        .filter(|&index| tasks.get(index).is_some_and(|task| !task.passes))
+        .collect();
     for (offset, &first) in open.iter().enumerate() {
         for &second in open.iter().skip(offset + 1) {
             let ordered = ancestors.get(first).is_some_and(|set| set.contains(&second))
                 || ancestors.get(second).is_some_and(|set| set.contains(&first));
-            let (Some(a), Some(b)) = (tasks.get(first), tasks.get(second)) else {
+            let (Some(task_first), Some(task_second)) = (tasks.get(first), tasks.get(second))
+            else {
                 unreachable!("positions come from the task list");
             };
-            let shared = a
+            let shared = task_first
                 .owner_paths
                 .iter()
-                .find(|path| b.owner_paths.iter().any(|other| overlaps(path, other)));
+                .find(|path| task_second.owner_paths.iter().any(|other| overlaps(path, other)));
             if let (false, Some(path)) = (ordered, shared) {
                 let message = format!(
                     "tasks `{}` and `{}` can run at the same time but both own `{path}`; make one \
                      depend on the other, or split the path (ADR-0011)",
-                    a.id, b.id
+                    task_first.identifier, task_second.identifier
                 );
-                violations.push(Violation::new(&b.file, 0, "task-owner-paths", message));
+                violations.push(Violation::new(&task_second.file, 0, "task-owner-paths", message));
             }
         }
     }
@@ -387,13 +397,13 @@ mod tests {
     use crate::tidy::Violation;
 
     /// Task `id`, which does not pass yet.
-    fn task(id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
+    fn task(task_id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
         Task {
-            id: id.to_owned(),
-            title: format!("Task {id}"),
-            depends_on: depends_on.iter().map(|&d| d.to_owned()).collect(),
+            identifier: task_id.to_owned(),
+            title: format!("Task {task_id}"),
+            depends_on: depends_on.iter().map(|&dependency| dependency.to_owned()).collect(),
             owner_paths: owner_paths.iter().map(|&p| p.to_owned()).collect(),
-            acceptance: vec![format!("tests::{id}")],
+            acceptance: vec![format!("tests::{task_id}")],
             passes: false,
             file: PathBuf::from("tasks.json"),
             active: true,
@@ -401,8 +411,8 @@ mod tests {
     }
 
     /// Task `id`, which passes.
-    fn passing(id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
-        Task { passes: true, ..task(id, depends_on, owner_paths) }
+    fn passing(task_id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
+        Task { passes: true, ..task(task_id, depends_on, owner_paths) }
     }
 
     fn rules(violations: &[Violation]) -> Vec<&'static str> {
@@ -506,7 +516,7 @@ mod tests {
             let violations = check_graph(&tasks);
             assert!(!violations.is_empty(), "{expected}: reported");
             assert!(
-                violations.iter().all(|v| v.message.contains(expected)),
+                violations.iter().all(|violation| violation.message.contains(expected)),
                 "{expected}: {violations:?}"
             );
         }
@@ -558,7 +568,7 @@ mod tests {
         let (tasks, violations) = super::load(&root).unwrap();
         fs::remove_dir_all(&root).unwrap();
         let ids: Vec<(&str, bool)> =
-            tasks.iter().map(|task| (task.id.as_str(), task.active)).collect();
+            tasks.iter().map(|task| (task.identifier.as_str(), task.active)).collect();
         assert_eq!(ids, [("a", true), ("b", false)]);
         assert_eq!(rules(&violations), ["plan-files", "plan-stage"]);
         assert_eq!(

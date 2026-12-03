@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use super::Kind;
-use super::id::{AdrId, Reference};
+use super::identifier::{AdrId, Reference};
 use crate::tidy;
 use crate::tidy::Violation;
 
@@ -31,7 +31,7 @@ pub const PLACEHOLDER_SUMMARY: &str =
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// The ID that the file name gives.
-    pub id: AdrId,
+    pub identifier: AdrId,
     /// The kind, which the directory gives.
     pub kind: Kind,
     /// The file name, inside the kind's directory.
@@ -84,19 +84,21 @@ pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
         let name = path.file_name().map_or_default(|name| name.to_string_lossy().into_owned());
         let parent_kind = path.parent().and_then(Kind::of_directory);
         let kind = parent_kind.expect("the ADR directories are the kinds' directories");
-        if let Some(id) = AdrId::of_file_name(&name) {
-            entries.push(entry_of(id, kind, &name, &fs::read_to_string(root.join(&path))?));
+        if let Some(adr_id) = AdrId::of_file_name(&name) {
+            entries.push(entry_of(adr_id, kind, &name, &fs::read_to_string(root.join(&path))?));
         }
     }
-    entries.sort_by(|a, b| (a.id, a.kind, &a.file).cmp(&(b.id, b.kind, &b.file)));
+    entries.sort_by(|left, right| {
+        (left.identifier, left.kind, &left.file).cmp(&(right.identifier, right.kind, &right.file))
+    });
     Ok(entries)
 }
 
 /// The entry of the ADR `id` of kind `kind` in the file `file` with the text `text`.
 #[must_use]
-pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
+pub fn entry_of(adr_id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
     let heading = text.lines().find_map(|line| line.strip_prefix("# ")).unwrap_or_default();
-    let prefix = format!("ADR-{id}: ");
+    let prefix = format!("ADR-{adr_id}: ");
     let title = heading.strip_prefix(&prefix).unwrap_or(heading).trim().to_owned();
     let items = header_items(text);
     let value_of =
@@ -106,12 +108,12 @@ pub fn entry_of(id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
         .filter(|item| is_amends(item))
         .flat_map(|item| references(&outside_parentheses(item)))
         .filter_map(|reference| match reference {
-            Reference::Id(amended) => Some(amended),
+            Reference::WellFormed(amended) => Some(amended),
             Reference::Malformed => None,
         })
         .collect();
     Entry {
-        id,
+        identifier: adr_id,
         kind,
         file: file.to_owned(),
         title,
@@ -220,7 +222,7 @@ pub fn outside_parentheses(text: &str) -> String {
 /// Every `ADR-` reference in `text`, in order.
 #[must_use]
 pub fn references(text: &str) -> Vec<Reference> {
-    text.split("ADR-").skip(1).filter_map(super::id::reference_after).collect()
+    text.split("ADR-").skip(1).filter_map(super::identifier::reference_after).collect()
 }
 
 /// Renders the index of the ADRs of `kind` among `entries`, which hold both kinds, so that the
@@ -233,9 +235,11 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
     for entry in entries.iter().filter(|entry| entry.kind == kind) {
         let amenders: Vec<String> = entries
             .iter()
-            .filter(|other| other.id != entry.id && other.amends.contains(&entry.id))
+            .filter(|other| {
+                other.identifier != entry.identifier && other.amends.contains(&entry.identifier)
+            })
             .map(|other| {
-                let link = format!("[{}]({})", other.id, other.link_from(kind));
+                let link = format!("[{}]({})", other.identifier, other.link_from(kind));
                 if other.status.starts_with("Superseded by") {
                     format!("{link} (superseded)")
                 } else {
@@ -243,7 +247,7 @@ pub fn render(entries: &[Entry], kind: Kind) -> String {
                 }
             })
             .collect();
-        let link = format!("[{}]({})", entry.id, entry.file);
+        let link = format!("[{}]({})", entry.identifier, entry.file);
         let successors = entry.status.strip_prefix("Superseded by").unwrap_or_default();
         let summary = entry.summary.as_deref().unwrap_or_default();
         lines.push(row(&[&link, &entry.title, successors.trim(), &amenders.join(", "), summary]));
@@ -356,7 +360,7 @@ mod tests {
 
     use super::{Entry, entry_of, header_items, references, render};
     use crate::adr::Kind;
-    use crate::adr::id::{AdrId, Reference};
+    use crate::adr::identifier::{AdrId, Reference};
     use crate::tidy::scratch::Scratch;
 
     const TEXT: &str = "<!-- a comment -->\n# ADR-0007: A title\n\n- Status: Accepted\n\
@@ -452,16 +456,16 @@ mod tests {
     fn references_are_found_in_text() {
         // Built at run time, so that this file cites no malformed ID itself.
         let found = references(&format!("ADR-0001, ADR-NNNN and ADR-{} (ADR-0002)", "123"));
-        let first = [AdrId::Legacy(1)].map(Reference::Id).into_iter();
+        let first = [AdrId::Legacy(1)].map(Reference::WellFormed).into_iter();
         let expected: Vec<Reference> =
-            first.chain([Reference::Malformed, Reference::Id(AdrId::Legacy(2))]).collect();
+            first.chain([Reference::Malformed, Reference::WellFormed(AdrId::Legacy(2))]).collect();
         assert_eq!(found, expected);
         assert_eq!(references("no reference"), Vec::new());
     }
 
     fn entry(number: u32, kind: Kind, status: &str, amends: &[u32]) -> Entry {
         Entry {
-            id: AdrId::Legacy(number),
+            identifier: AdrId::Legacy(number),
             kind,
             file: format!("{number:04}-x.md"),
             title: format!("Title {number}"),

@@ -78,7 +78,7 @@ pub struct TimeOfDay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reference {
     /// A well-formed ID, which may or may not have a file.
-    Id(AdrId),
+    WellFormed(AdrId),
     /// Digits that form no ID, such as `123`, or `20261340-1200` with its thirteenth month.
     Malformed,
 }
@@ -150,8 +150,8 @@ impl AdrId {
     #[must_use]
     pub fn of_file_name(name: &str) -> Option<Self> {
         let stem = name.strip_suffix(".md")?;
-        let (id, rest) = parse_prefix(stem)?;
-        rest.starts_with('-').then_some(id)
+        let (adr_id, rest) = parse_prefix(stem)?;
+        rest.starts_with('-').then_some(adr_id)
     }
 
     /// The slug of an ADR file name: what follows the ID and its dash, before `.md`.
@@ -202,7 +202,7 @@ pub fn reference_after(text: &str) -> Option<Reference> {
         return None;
     }
     let found = parse_prefix(text).filter(|(_, rest)| !starts_with_digit(rest));
-    Some(found.map_or(Reference::Malformed, |(id, _)| Reference::Id(id)))
+    Some(found.map_or(Reference::Malformed, |(adr_id, _)| Reference::WellFormed(adr_id)))
 }
 
 /// Reads an ID at the start of `text`: a stamp, `YYYYMMDD-HHMM`, or else a legacy number of
@@ -217,7 +217,7 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
             return None;
         }
         let (time, after) = time_text.split_at(TIME_DIGITS);
-        let field = |part: &str, from: usize, to: usize| part.get(from..to)?.parse::<u32>().ok();
+        let field = |part: &str, from: usize, end: usize| part.get(from..end)?.parse::<u32>().ok();
         let stamp = Stamp::new(
             Date { year: field(date, 0, 4)?, month: field(date, 4, 6)?, day: field(date, 6, 8)? },
             TimeOfDay { hour: field(time, 0, 2)?, minute: field(time, 2, 4)? },
@@ -287,25 +287,25 @@ mod tests {
     // Goal: both forms of file name give their ID and slug; anything else gives none.
     #[test]
     fn file_names_give_their_id() {
-        let of = AdrId::of_file_name;
-        assert_eq!(of("0013-lint-table-refinements.md"), Some(AdrId::Legacy(13)));
+        let parse = AdrId::of_file_name;
+        assert_eq!(parse("0013-lint-table-refinements.md"), Some(AdrId::Legacy(13)));
         assert_eq!(
-            of("20261128-1903-adr-ids.md"),
+            parse("20261128-1903-adr-ids.md"),
             Some(AdrId::Stamp(stamp([2026, 11, 28], [19, 3])))
         );
         assert_eq!(AdrId::slug_of_file_name("20261128-1903-adr-ids.md"), Some("adr-ids"));
         assert_eq!(AdrId::slug_of_file_name("0013-x.md"), Some("x"));
         for name in ["README.md", "13-x.md", "0013_x.md", "abcd-x.md", "0013-x.txt", "00013-x.md"] {
-            assert_eq!(of(name), None, "{name}");
+            assert_eq!(parse(name), None, "{name}");
         }
         for name in ["20261128-x.md", "20261128-190-x.md", "20261128-1903x.md", "2026112-1903-x.md"]
         {
-            assert_eq!(of(name), None, "{name}");
+            assert_eq!(parse(name), None, "{name}");
         }
-        assert_eq!(of("20261131-1903-x.md"), None, "November has 30 days");
-        assert_eq!(of("20261128-2400-x.md"), None, "hours end at 23");
-        assert_eq!(of("20261128-1960-x.md"), None, "minutes end at 59");
-        assert_eq!(of("20251128-1903-x.md"), None, "stamps start in 2026");
+        assert_eq!(parse("20261131-1903-x.md"), None, "November has 30 days");
+        assert_eq!(parse("20261128-2400-x.md"), None, "hours end at 23");
+        assert_eq!(parse("20261128-1960-x.md"), None, "minutes end at 59");
+        assert_eq!(parse("20251128-1903-x.md"), None, "stamps start in 2026");
     }
 
     // Goal: IDs print as they are written, legacy numbers sort before stamps, and stamps sort by
@@ -353,16 +353,16 @@ mod tests {
     // before 2026 or past 9999 gives no stamp instead of a panic.
     #[test]
     fn unix_seconds_give_the_utc_minute() {
-        let of = Stamp::from_unix_seconds;
-        assert_eq!(of(1_795_892_580), Some(stamp([2026, 11, 28], [19, 3])));
-        assert_eq!(of(1_795_892_639), Some(stamp([2026, 11, 28], [19, 3])));
-        assert_eq!(of(1_767_225_600), Some(stamp([2026, 1, 1], [0, 0])));
-        assert_eq!(of(1_835_395_200), Some(stamp([2028, 2, 29], [0, 0])));
-        assert_eq!(of(253_402_300_799), Some(stamp([9999, 12, 31], [23, 59])));
-        assert_eq!(of(1_767_225_599), None, "2025");
-        assert_eq!(of(0), None, "1970");
-        assert_eq!(of(253_402_300_800), None, "10000");
-        assert_eq!(of(u64::MAX), None, "far past 9999");
+        let stamp_of = Stamp::from_unix_seconds;
+        assert_eq!(stamp_of(1_795_892_580), Some(stamp([2026, 11, 28], [19, 3])));
+        assert_eq!(stamp_of(1_795_892_639), Some(stamp([2026, 11, 28], [19, 3])));
+        assert_eq!(stamp_of(1_767_225_600), Some(stamp([2026, 1, 1], [0, 0])));
+        assert_eq!(stamp_of(1_835_395_200), Some(stamp([2028, 2, 29], [0, 0])));
+        assert_eq!(stamp_of(253_402_300_799), Some(stamp([9999, 12, 31], [23, 59])));
+        assert_eq!(stamp_of(1_767_225_599), None, "2025");
+        assert_eq!(stamp_of(0), None, "1970");
+        assert_eq!(stamp_of(253_402_300_800), None, "10000");
+        assert_eq!(stamp_of(u64::MAX), None, "far past 9999");
         assert_eq!(stamp([2026, 3, 9], [1, 2]).date(), "2026-03-09");
     }
 
@@ -370,15 +370,15 @@ mod tests {
     // form no ID are malformed.
     #[test]
     fn references_are_read_after_the_prefix() {
-        let id = |text: &str| reference_after(text);
-        assert_eq!(id("0022's rule"), Some(Reference::Id(AdrId::Legacy(22))));
-        assert_eq!(id("0022"), Some(Reference::Id(AdrId::Legacy(22))));
+        let reference_of = |text: &str| reference_after(text);
+        assert_eq!(reference_of("0022's rule"), Some(Reference::WellFormed(AdrId::Legacy(22))));
+        assert_eq!(reference_of("0022"), Some(Reference::WellFormed(AdrId::Legacy(22))));
         let stamped = AdrId::Stamp(stamp([2026, 11, 28], [19, 3]));
-        assert_eq!(id("20261128-1903, point 2"), Some(Reference::Id(stamped)));
-        assert_eq!(id("NNNN"), None, "a placeholder");
-        assert_eq!(id("YYYYMMDD-HHMM"), None, "a placeholder");
+        assert_eq!(reference_of("20261128-1903, point 2"), Some(Reference::WellFormed(stamped)));
+        assert_eq!(reference_of("NNNN"), None, "a placeholder");
+        assert_eq!(reference_of("YYYYMMDD-HHMM"), None, "a placeholder");
         for malformed in ["123", "00221", "20261128", "20261128-19031", "20261340-1200"] {
-            assert_eq!(id(malformed), Some(Reference::Malformed), "{malformed}");
+            assert_eq!(reference_of(malformed), Some(Reference::Malformed), "{malformed}");
         }
     }
 

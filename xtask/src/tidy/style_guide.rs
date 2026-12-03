@@ -336,7 +336,7 @@ mod tests {
     /// A planned mechanism to name in tags. The tests do not depend on which one it is, so
     /// they survive the day it is built and leaves the table.
     fn planned_id() -> &'static str {
-        registry::PLANNED.first().expect("something is planned").id
+        registry::PLANNED.first().expect("something is planned").identifier
     }
 
     fn mechanisms() -> Mechanisms {

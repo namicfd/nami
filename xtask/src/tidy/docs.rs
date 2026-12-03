@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use super::Violation;
 // Which files are ADRs decides which files the ADR rules check, so it is core (ADR-0022).
 pub(crate) use super::is_adr_file_name;
-use crate::adr::id::AdrId;
+use crate::adr::identifier::AdrId;
 use crate::adr::index;
 
 /// Sections every ADR must have (ADR-0000).
@@ -81,22 +81,22 @@ pub(crate) fn check_adr_number(
 ) -> Vec<Violation> {
     let name = relative.file_name().map_or_default(|name| name.to_string_lossy());
     let parsed = AdrId::of_file_name(&name);
-    let id = parsed.expect("check_adr_number is called on ADR files only");
+    let adr_id = parsed.expect("check_adr_number is called on ADR files only");
     let mut violations = Vec::new();
     let id_of = |path: &str| {
         let file = Path::new(path).file_name().map_or_default(|file| file.to_string_lossy());
         AdrId::of_file_name(&file)
     };
     let is_same =
-        |other: &&String| Path::new(other.as_str()) != relative && id_of(other) == Some(id);
+        |other: &&String| Path::new(other.as_str()) != relative && id_of(other) == Some(adr_id);
     for other in adr_paths.iter().filter(is_same) {
         let message = format!(
-            "ADR ID {id} is also used by `{other}`; move the newer ADR to a free UTC minute: \
+            "ADR ID {adr_id} is also used by `{other}`; move the newer ADR to a free UTC minute: \
              rename its file, and change its title and every reference (ADR-20261128-1856)"
         );
         violations.push(Violation::new(relative, 0, "adr-number", message));
     }
-    let title = format!("# ADR-{id}: ");
+    let title = format!("# ADR-{adr_id}: ");
     let heading = text.lines().find(|line| line.starts_with("# "));
     if !heading.is_some_and(|line| line.starts_with(&title)) {
         let message = format!(
@@ -167,8 +167,8 @@ mod tests {
             ["2026-old.md", "20261128-1903-a.md", "20261128-1903-b.md", "20261128-1904-c.md"]
                 .map(|name| format!("docs/design/{name}"));
         // The titles are built at run time, so that this file cites no missing ADR itself.
-        let check = |name: &str, id: &str| {
-            let text = format!("# ADR-{id}: A title\n");
+        let check = |name: &str, adr_id: &str| {
+            let text = format!("# ADR-{adr_id}: A title\n");
             check_adr_number(&Path::new("docs/design").join(name), &text, &names)
         };
         assert_eq!(check("2026-old.md", "2026"), Vec::new(), "no prefix match");

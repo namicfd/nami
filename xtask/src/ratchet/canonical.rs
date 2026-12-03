@@ -21,7 +21,7 @@ pub struct Edit {
     /// The anchor: text that occurs exactly once in the file and is replaced.
     pub from: &'static str,
     /// What replaces it; it keeps the anchor where the diff only inserts.
-    pub to: &'static str,
+    pub replacement: &'static str,
 }
 
 /// A canonical diff: edits to existing files, applied in order, and new files.
@@ -52,13 +52,14 @@ pub const TEXT_RULE: Diff = Diff {
         Edit {
             path: "xtask/src/tidy/text.rs",
             from: TEXT_TAIL,
-            to: "    violations.extend(trailing_space(path, &lines));\n    violations\n}\n\n\
+            replacement: "    violations.extend(trailing_space(path, \
+                 &lines));\n    violations\n}\n\n\
                  /// True if the first line above",
         },
         Edit {
             path: "xtask/src/tidy/text.rs",
             from: "fn to_line_number(",
-            to: "/// Reports every line that ends in a space or a tab.
+            replacement: "/// Reports every line that ends in a space or a tab.
 fn trailing_space(path: &Path, lines: &[&str]) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
@@ -77,7 +78,7 @@ fn to_line_number(",
         Edit {
             path: "xtask/src/tidy/registry.rs",
             from: NEXT_ROW,
-            to: "    Rule {
+            replacement: "    Rule {
         id: \"trailing-space\",
         kind: RuleKind::Source,
         summary: \"No line ends in white space.\",
@@ -120,17 +121,18 @@ pub const LINT: Diff = Diff {
         Edit {
             path: LIB,
             from: "//! - `nami_float_reduction`",
-            to: "//! - `nami_empty_match`: no `match` without arms.\n//! - `nami_float_reduction`",
+            replacement: "//! - `nami_empty_match`: no `match` without arms.\n\
+                          //! - `nami_float_reduction`",
         },
         Edit {
             path: LIB,
             from: "mod float_reduction;\n",
-            to: "mod empty_match;\nmod float_reduction;\n",
+            replacement: "mod empty_match;\nmod float_reduction;\n",
         },
         Edit {
             path: LIB,
             from: "dylint_linting::dylint_library!();\n",
-            to: "dylint_linting::dylint_library!();
+            replacement: "dylint_linting::dylint_library!();
 
 dylint_linting::declare_lint! {
     /// Reports a `match` without arms.
@@ -151,7 +153,7 @@ impl<'tcx> LateLintPass<'tcx> for NamiEmptyMatch {
         Edit {
             path: LIB,
             from: FIRST_REGISTRATION,
-            to: "    lint_store.register_lints(&[NAMI_EMPTY_MATCH]);
+            replacement: "    lint_store.register_lints(&[NAMI_EMPTY_MATCH]);
     lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiEmptyMatch)));
     lint_store.register_lints(&[NAMI_FLOAT_REDUCTION]);
 ",
@@ -256,7 +258,7 @@ impl Diff {
                     self.name, edit.from, edit.path
                 ));
             }
-            *head = head.replacen(edit.from, edit.to, 1);
+            *head = head.replacen(edit.from, edit.replacement, 1);
         }
         let edited = heads.len();
         let mut changed: Vec<(String, Option<String>, String)> = heads
@@ -343,7 +345,11 @@ mod tests {
     fn a_drifted_anchor_is_named() {
         let diff = Diff {
             name: "drifted",
-            edits: &[super::Edit { path: "xtask/src/tidy/text.rs", from: "no such text", to: "" }],
+            edits: &[super::Edit {
+                path: "xtask/src/tidy/text.rs",
+                from: "no such text",
+                replacement: "",
+            }],
             files: &[],
         };
         let error = diff.changes().unwrap_err();
@@ -366,7 +372,8 @@ mod tests {
             for (frozen, grown) in on_frozen.iter().zip(&on_grown) {
                 let (path, frozen_base, frozen_head) = frozen;
                 assert_eq!(*path, grown.0, "{}: the same order", diff.name);
-                let base_lines: Vec<&str> = frozen_base.iter().flat_map(|b| b.lines()).collect();
+                let base_lines: Vec<&str> =
+                    frozen_base.iter().flat_map(|text| text.lines()).collect();
                 let mut added = frozen_head.lines().filter(|line| !base_lines.contains(line));
                 let grown_lines: Vec<&str> = grown.2.lines().collect();
                 let missing = added.find(|line| !grown_lines.contains(line));
@@ -393,8 +400,9 @@ mod tests {
         let frozen = super::super::frozen(path);
         let edits = DIFFS.iter().flat_map(|diff| diff.edits).filter(|edit| edit.path == path);
         let text = edits.fold(frozen.clone(), |text, edit| {
-            let renamed =
-                RENAMES.iter().fold(edit.to.to_owned(), |to, (old, new)| to.replace(old, new));
+            let renamed = RENAMES
+                .iter()
+                .fold(edit.replacement.to_owned(), |renamed, (old, new)| renamed.replace(old, new));
             assert_eq!(text.matches(edit.from).count(), 1, "{path} holds `{}` once", edit.from);
             text.replacen(edit.from, &renamed, 1)
         });

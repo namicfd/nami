@@ -4,14 +4,16 @@
 //! open threads, its earlier reviews and the issues its description lists; as the reviewer app, it
 //! resolves a thread and posts a review.
 //!
-//! [`Forge`] reads and [`Poster`] writes; [`Gh`] implements both with `gh api`, as whoever its
-//! token names. The commands read through one client and write through another, so that no
+//! [`Forge`] reads and [`Poster`] writes; [`GitHubCli`] implements both with `gh api`, as whoever
+//! its token names. The commands read through one client and write through another, so that no
 //! read acts as the reviewer app and no write as the workflow's token (ADR-0023, rule 2).
 //! Parsing is kept apart from the process calls, so that it is tested on JSON in the shape
 //! that GitHub returns.
 
 use super::scope::{EarlierReview, review_from_json};
-use crate::issue::github::{Comment, Gh, GitHub, Issue, LabelEvent, optional_string, string_at};
+use crate::issue::github::{
+    Comment, GitHub, GitHubCli, Issue, LabelEvent, optional_string, string_at,
+};
 use crate::json::{self, Value};
 
 /// What the review commands read about a pull request. Its title and body are the author's
@@ -63,7 +65,7 @@ pub struct ChangedFile {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenThread {
     /// Its GraphQL node ID, which resolves it.
-    pub id: String,
+    pub identifier: String,
     /// The file it is on, relative to the repository root; the model sees it with the finding.
     pub path: String,
     /// The line it is on in the current diff, if GitHub still places it.
@@ -191,14 +193,14 @@ pub trait Poster {
     /// # Errors
     ///
     /// When GitHub refuses it.
-    fn resolve(&self, id: &str) -> Result<(), String>;
+    fn resolve(&self, thread_id: &str) -> Result<(), String>;
 
     /// Opens the review thread `id` again.
     ///
     /// # Errors
     ///
     /// When GitHub refuses it.
-    fn unresolve(&self, id: &str) -> Result<(), String>;
+    fn unresolve(&self, thread_id: &str) -> Result<(), String>;
 
     /// Posts the review `request` (the JSON body of `POST /pulls/{number}/reviews`) on pull
     /// request `number`; returns the review's URL.
@@ -280,7 +282,7 @@ enum ResolvedBy {
     Reviewer,
 }
 
-impl Forge for Gh {
+impl Forge for GitHubCli {
     fn pull(&self, number: u32) -> Result<PullFacts, String> {
         let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}");
         pull_from_json(&self.one(&[&path], None)?)
@@ -344,13 +346,13 @@ impl Forge for Gh {
     }
 }
 
-impl Poster for Gh {
-    fn resolve(&self, id: &str) -> Result<(), String> {
-        self.set_resolved(id, &RESOLVE)
+impl Poster for GitHubCli {
+    fn resolve(&self, thread_id: &str) -> Result<(), String> {
+        self.set_resolved(thread_id, &RESOLVE)
     }
 
-    fn unresolve(&self, id: &str) -> Result<(), String> {
-        self.set_resolved(id, &UNRESOLVE)
+    fn unresolve(&self, thread_id: &str) -> Result<(), String> {
+        self.set_resolved(thread_id, &UNRESOLVE)
     }
 
     fn review(&self, number: u32, request: &str) -> Result<String, String> {
@@ -360,21 +362,21 @@ impl Poster for Gh {
     }
 }
 
-impl Gh {
+impl GitHubCli {
     /// Runs `mutation` on thread `id`, and checks that the thread's `isResolved` is then what
     /// the mutation leaves.
-    fn set_resolved(&self, id: &str, mutation: &ThreadMutation) -> Result<(), String> {
+    fn set_resolved(&self, thread_id: &str, mutation: &ThreadMutation) -> Result<(), String> {
         let ThreadMutation { query: text, field, resolves: resolved } = *mutation;
         assert!(text.contains(field), "the mutation names its field");
         let query = format!("query={text}");
-        let id_field = format!("id={id}");
+        let id_field = format!("id={thread_id}");
         let answer = self.one(&["graphql", "-f", &query, "-f", &id_field], None)?;
         let path = ["data", field, "thread", "isResolved"];
         let state = path.iter().try_fold(&answer, |inner, key| inner.get(key));
         if state.and_then(Value::as_bool) == Some(resolved) {
             return Ok(());
         }
-        Err(format!("GitHub did not change thread {id} with {field}"))
+        Err(format!("GitHub did not change thread {thread_id} with {field}"))
     }
 }
 
@@ -446,7 +448,7 @@ pub fn threads_from_json(answer: &Value, reviewer: &str) -> Result<Vec<OpenThrea
     let path = ["data", "repository", "pullRequest", "reviewThreads"];
     let reached = path.iter().try_fold(answer, |inner, key| inner.get(key));
     let threads = reached.ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
-    let more = threads.get("pageInfo").and_then(|info| info.get("hasNextPage"));
+    let more = threads.get("pageInfo").and_then(|page| page.get("hasNextPage"));
     if more.and_then(Value::as_bool) != Some(false) {
         return Err(format!("the pull request has more than {THREADS_MAX} review threads"));
     }
@@ -576,12 +578,14 @@ fn reviewer_thread(
     }
     let flag = node.get("isResolved").and_then(Value::as_bool);
     let resolved = flag.ok_or("GitHub sent a thread without `isResolved`")?;
-    let resolved_by = node.get("resolvedBy").filter(|by| **by != Value::Null);
+    let resolved_by = node.get("resolvedBy").filter(|resolver| **resolver != Value::Null);
     // GraphQL names an app here as a `User` whose login ends in `[bot]`; one named as a `Bot`
     // gets the `[bot]` too, so that no app is ever taken for a code owner.
     let resolved_by_app =
-        resolved_by.and_then(|by| by.get("__typename")).and_then(Value::as_str) == Some("Bot");
-    let resolver_login = resolved_by.and_then(|by| by.get("login")).and_then(Value::as_str);
+        resolved_by.and_then(|resolver| resolver.get("__typename")).and_then(Value::as_str)
+            == Some("Bot");
+    let resolver_login =
+        resolved_by.and_then(|resolver| resolver.get("login")).and_then(Value::as_str);
     let resolver = resolver_login.filter(|_| resolved).map(|name| {
         if resolved_by_app && !name.ends_with("[bot]") {
             format!("{name}[bot]")
@@ -594,7 +598,7 @@ fn reviewer_thread(
         return Ok(None);
     }
     let more = node.get("comments").and_then(|listing| listing.get("pageInfo"));
-    let more_replies = more.and_then(|info| info.get("hasNextPage")).and_then(Value::as_bool);
+    let more_replies = more.and_then(|page| page.get("hasNextPage")).and_then(Value::as_bool);
     let replies = later
         .iter()
         .map(|reply| {
@@ -606,7 +610,7 @@ fn reviewer_thread(
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Some(OpenThread {
-        id: string_at(node, &["id"])?,
+        identifier: string_at(node, &["id"])?,
         path: string_at(node, &["path"])?,
         line: node.get("line").and_then(line_of),
         body: optional_string(first, "body")?,
@@ -699,17 +703,17 @@ mod tests {
     // error.
     #[test]
     fn only_the_reviewer_s_open_threads_count() {
-        let thread = |id: &str, resolver: &str, kind: &str, login: &str| {
-            let (resolved, by) = if resolver.is_empty() {
+        let thread = |key: &str, resolver: &str, kind: &str, login: &str| {
+            let (resolved, actor) = if resolver.is_empty() {
                 ("false", "null".to_owned())
             } else {
                 // `Bot:<login>` is an app named as GraphQL names an author.
                 let (by_kind, by_login) = resolver.split_once(':').unwrap_or(("User", resolver));
-                let by = format!(r#"{{"__typename": "{by_kind}", "login": "{by_login}"}}"#);
-                ("true", by)
+                let actor_json = format!(r#"{{"__typename": "{by_kind}", "login": "{by_login}"}}"#);
+                ("true", actor_json)
             };
             format!(
-                r#"{{"id": "{id}", "isResolved": {resolved}, "resolvedBy": {by}, "path": "a.rs",
+                r#"{{"id": "{key}", "isResolved": {resolved}, "resolvedBy": {actor}, "path": "a.rs",
                 "line": 3, "comments": {{"pageInfo": {{"hasNextPage": false}}, "nodes": [{{
                 "author": {{"__typename": "{kind}", "login": "{login}"}},
                 "body": "**Blocking** x", "createdAt": "2026-11-29T00:00:00Z"}}, {{"author":
@@ -737,7 +741,7 @@ mod tests {
         ];
         let open = threads_from_json(&answer(false, &nodes), "nami-reviewer[bot]").unwrap();
         let ids: Vec<(&str, bool)> =
-            open.iter().map(|found| (found.id.as_str(), found.resolved_by_other)).collect();
+            open.iter().map(|found| (found.identifier.as_str(), found.resolved_by_other)).collect();
         assert_eq!(ids, [("T1", false), ("T5", true), ("T6", true), ("T7", true)]);
         let resolvers: Vec<_> = open.iter().map(|found| found.resolver.as_deref()).collect();
         assert_eq!(resolvers, [None, Some("nami-agent[bot]"), Some("owner"), Some("owner[bot]")]);

@@ -13,7 +13,7 @@ use std::{env, fs, iter, process, slice};
 
 use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
-use xtask::pr::{Description, body_problems, changed_protected};
+use xtask::pull_request::{Description, body_problems, changed_protected};
 
 /// A stand-in for `just`: it records its arguments and the toolchain overrides it inherits, and
 /// fails while `violation.txt` exists.
@@ -228,8 +228,8 @@ impl Scratch {
 
     /// Stops the agent of the session `id`, if any, in the checkout, with the payload's
     /// `stop_hook_active` as `stop_hook` says.
-    fn stop(&self, id: Option<&str>, stop_hook: StopHook) -> Ran {
-        let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
+    fn stop(&self, session_id: Option<&str>, stop_hook: StopHook) -> Ran {
+        let session = session_id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();
         let stop_hook_active = stop_hook == StopHook::Active;
         let payload = format!(
@@ -505,7 +505,8 @@ fn claim_under_claude_code_needs_a_session_id() {
         let _: &mut Command =
             command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
         let _: &mut Command = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
-        let _: Option<&mut Command> = session.map(|id| command.env("NAMI_SESSION_ID", id));
+        let _: Option<&mut Command> =
+            session.map(|session_id| command.env("NAMI_SESSION_ID", session_id));
         let output = command.output().expect("xtask runs");
         assert_eq!(output.status.code(), Some(1), "the claim fails either way");
         String::from_utf8(output.stderr).expect("xtask prints UTF-8")
