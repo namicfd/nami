@@ -73,8 +73,13 @@ decision.
   `gh pr ready`. GitHub sometimes drops the ready event: toggle again. Expect the review
   about 15 minutes after `ci`.
 - **A `review` run skipped at `review (select)` replays the skip when re-run,** because a
-  re-run replays the same event. Toggle the draft instead: `gh pr ready --undo <n>`, wait
-  about 90 s, `gh pr ready <n>`, then check that `ci` started.
+  re-run replays the same event. Toggle the draft instead, then check that `ci` started:
+
+  ```sh
+  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready --undo <n>
+  # wait about 90 s
+  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready <n>
+  ```
 - **It settles a thread** when the head fixes it, when a reply shows the finding is wrong, or
   when a code owner decides on the PR (ADR-20261129-1954):
   - in a reply on any of its threads, a top-level comment, or a review body;
@@ -108,7 +113,8 @@ decision.
   drops for this needs a merge of `main`, which dismisses its approvals.
 - **Two open PRs that share an ADR ID:** the older PR keeps it and the newer one moves
   (ADR-20261128-1856, point 4). Check which is older before you tell one to move.
-  `cargo xtask queue clashes --pr <n>` names the next free minute.
+  `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask queue clashes --pr <n>` names the next free
+  minute.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.
 - **A test failure in the queue is a bug, never retried** (ADR-0009, "No retries for test
