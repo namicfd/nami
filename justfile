@@ -45,9 +45,11 @@ dylint:
     cargo xtask dylint
 
 # Licenses, advisories, bans and sources (ADR-0001). Downloads the advisory database, retrying,
-# then checks offline; fails if every download fails (ADR-20261202-1842).
+# then checks offline; fails if every download fails (ADR-20261202-1842). Then checks the app
+# `taskui` against `apps/deny.toml`, offline with that database (ADR-20261201-2115, point 3).
 deny:
     cargo xtask deny
+    cargo deny --locked --offline --manifest-path apps/taskui/Cargo.toml --config apps/deny.toml check
 
 # Check that the installed tools are the versions that CI pins.
 doctor:
