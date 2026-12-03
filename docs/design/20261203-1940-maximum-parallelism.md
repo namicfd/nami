@@ -112,20 +112,27 @@ Four things limit throughput today:
   skill under `.claude/`, which the code owner approves. Point 6 binds plan authors, through
   `docs/exec-plans/README.md` ("Writing a plan"); the backstop is the task's own PR, as in
   ADR-20261201-1512's Enforcement.
-- **Point 7:** `cargo xtask task ready` and `claim` already hold every issue that an open PR
-  by the bot or a code owner closes, whatever else it closes, and `cargo xtask pr-body`
-  checks on `task/issue-<a>` only that the body says `Fixes #<a>`; GitHub closes every issue
-  the merged description names. The reviewer is the gate for the rest. `cargo xtask review
-  context` writes `fixes.md`, which describes every issue the PR's title or description
-  closes (the squash commit carries both onto `main`) as
-  `issues.md` describes the follow-ups: number, state, author and title for an open, workable
-  issue by the bot or a code owner, and "not described" for any other, a merge-queue failure
-  and an issue that waits for a decision included (`describe_fixes` in `xtask/src/review.rs`,
-  tested by `issues_that_the_description_closes_are_described`). The reviewer's prompt
+- **Point 7:** `cargo xtask task ready` and `claim` already hold every issue that the
+  description of an open PR by the bot or a code owner closes, whatever else it closes (they
+  read the description only, not the title), and `cargo xtask pr-body` checks on
+  `task/issue-<a>` only that the body says `Fixes #<a>`. The reviewer is the gate for the
+  rest. `cargo xtask review context` writes `fixes.md`, which describes every issue that the
+  PR's title or description closes, each read on its own, as `issues.md` describes the
+  follow-ups: number, state, author and title for an open, workable issue by the bot or a code
+  owner, and "not described" for any other, a merge-queue failure and an issue that waits for
+  a decision included (`describe_fixes` in `xtask/src/review.rs`, tested by
+  `issues_that_the_description_closes_are_described`). The reviewer's prompt
   (`.claude/skills/review-pr/ci.md`) blocks an extra issue that `fixes.md` does not describe,
   that the Summary does not name, that is unrelated or large, or, on a plan task's branch,
   whose fix leaves the task's `owner_paths`. Whether issues are small and related stays a
   judgement.
+- **The squash message:** the gate holds because the squash commit that lands on `main`
+  carries the PR's title and description and nothing else, so GitHub closes exactly the issues
+  they name. That is a repository setting (squash-merge commit title: the PR title; message:
+  the PR description), which the maintainer sets and records in
+  `docs/operations/github-setup.md`. Until it is set, a closing word in a commit message on
+  the branch can close an issue that `fixes.md` never saw; `fixes.md` reads no commit
+  messages.
 
 ## Consequences
 

@@ -383,6 +383,10 @@ fn issues_that_the_description_closes_are_described() {
     assert!(text.contains("- #19: not described: #19 has 2 kind labels"), "{text}");
     assert!(!text.contains("#12") && !text.contains("#21"), "{text}");
     assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
+    closing.title = "```fence opener".to_owned();
+    closing.body = "Fixes #11.\n".to_owned();
+    let apart = describe_fixes(&fake, &owners(), &closing);
+    assert!(apart.contains("- #11: open and workable"), "the title hides no body line: {apart}");
     closing.title = "Fix the gap".to_owned();
     closing.body = "See #11.\n".to_owned();
     let none = describe_fixes(&fake, &owners(), &closing);

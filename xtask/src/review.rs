@@ -615,18 +615,22 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     describe_issues(forge, trust, &numbers, "the description lists under `## Follow-up issues`")
 }
 
-/// The issues that the pull request closes on merge, as GitHub has them.
+/// The issues that the pull request `pull` closes on merge, as GitHub has them.
 ///
-/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads, in its title
-/// or its description `body`: the squash commit carries both onto `main`. With them the
-/// lead can check that each issue a pull request fixes is one that agents may act on: trusted
-/// and workable, never a merge-queue failure or an issue that waits for a decision
-/// (ADR-20261203-1940, point 7). `repository` is this repository's `owner/name`.
+/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads, in the title or
+/// the description, each read on its own so that one cannot hide the other. The squash commit
+/// carries both onto `main` once the repository's squash-merge message is the pull request's
+/// title and description, a setting that `docs/operations/github-setup.md` records; a closing
+/// word in a commit message is not read. With them the lead can check that each issue a pull
+/// request fixes is one that agents may act on: trusted and workable, never a merge-queue
+/// failure or an issue that waits for a decision (ADR-20261203-1940, point 7).
 fn describe_fixes(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
-    let repository = pull.base_repository.as_str();
-    assert!(repository.contains('/'), "an `owner/name`: {repository}");
-    let text = format!("{}\n\n{}", pull.title, pull.body);
-    let numbers = pr::closing_numbers(&text, Some(repository));
+    let repository = Some(pull.base_repository.as_str());
+    assert!(repository.is_some_and(|name| name.contains('/')), "an `owner/name`: {repository:?}");
+    let mut numbers = pr::closing_numbers(&pull.title, repository);
+    numbers.extend(pr::closing_numbers(&pull.body, repository));
+    numbers.sort_unstable();
+    numbers.dedup();
     if numbers.is_empty() {
         return "The title and description close no issue.\n".to_owned();
     }
