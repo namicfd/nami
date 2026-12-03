@@ -744,7 +744,7 @@ fn scope_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
     // A name that is not valid UTF-8 has no text that every reader agrees on, and a rule path
     // that spells an escape could share its key: each is refused before anything converts it,
     // and no step reads it. So is a path git tracks at or below a build-output name, which no
-    // step reads either.
+    // step judges either: only its bytes, if it is a file, count in the fingerprint.
     match tree::refused(head) {
         Ok(refused) => {
             for (path, why) in refused {

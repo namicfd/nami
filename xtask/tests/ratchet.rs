@@ -1372,11 +1372,11 @@ fn a_committed_path_below_build_output_is_refused() {
     };
     git(&["init", "--quiet"]);
     let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
-    let refusal = "scope: the head's path `target` is build output the walk never reads, yet git \
-                   tracks `target/x.rs`: the ratchet never reads build output; take it out of \
-                   git's index with `git rm -r --cached -- target`";
+    let refusal = "scope: the head's path `target` is build output the ratchet never judges, yet \
+                   git tracks `target/x.rs`: the ratchet never judges build output; take it out \
+                   of git's index with `git rm -r --cached -- target`";
     let untracked = check_all(&case.base(), &case.head(), &tools);
-    assert!(!untracked.failed.iter().any(|why| why.contains("`target`")), "{untracked:?}");
+    assert!(!untracked.failed.iter().any(|why| why.starts_with("scope:")), "{untracked:?}");
     git(&["add", "--force", "--", "target/x.rs"]);
     let committed = check_all(&case.base(), &case.head(), &tools);
     assert!(committed.failed.iter().any(|why| why.starts_with(refusal)), "{:?}", committed.failed);

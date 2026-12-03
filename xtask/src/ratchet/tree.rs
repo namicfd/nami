@@ -8,7 +8,8 @@
 //! `.git` that is no link. A symbolic link that the tree's own index holds, or that git cannot
 //! show to be untracked, is listed, and one that git reports untracked is skipped. A directory or
 //! file there is refused when the index holds it or a path below it, such as a force-added
-//! `target/x.rs`, since the walk never reads it; otherwise it is skipped as build output.
+//! `target/x.rs`, since no step judges it: a refused directory is not entered, and a refused
+//! file's bytes count only in the fingerprint. Otherwise it is skipped as build output.
 //!
 //! **Refused names.** Every path is keyed by text, and a name that is not valid UTF-8 by its
 //! bytes, escaped (`\xff`), so it has no lossy text two names could share. An escaped key is
@@ -27,7 +28,7 @@ use std::{fs, io};
 use crate::dylint;
 use crate::dylint::FNV_OFFSET;
 
-/// Paths below the root that the walk never enters or reads as files: version control, build
+/// Paths below the root that the walk never enters or lists as files: version control, build
 /// output and cargo-mutants' output. Git ignores them at the root: `.git` by design, and the
 /// others through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
@@ -124,13 +125,15 @@ fn visit(
 
 /// Records what sits at `relative`, a name of [`SKIPPED_AT_ROOT`], into `found`, if anything.
 ///
-/// A worktree's `.git` is a file, and is skipped like the directory, with no git asked. A
+/// A worktree's `.git` is a file, and is skipped like the directory, with no git asked: git
+/// never indexes a path in `.git`, so it has nothing to say there. A
 /// symbolic link is listed like any other link if git tracks it or cannot say, so that a
 /// committed one is refused with the head; one that git reports untracked, such as a local
 /// `target` that points at a shared build directory, is skipped like the directory it stands
-/// for. A directory or file is refused, and not entered, if git tracks it or a path below it,
-/// with a reason that names the first such path: the walk never reads what is committed there.
-/// One that git reports untracked, or cannot answer for, is build output and skipped.
+/// for. A directory or file is refused if git tracks it or a path below it, with a reason that
+/// names the first such path, since no step judges what is committed there: a refused directory
+/// is not entered, and a refused file's bytes count only in the fingerprint. One that git
+/// reports untracked, or cannot answer for, is build output and skipped.
 ///
 /// # Errors
 ///
@@ -162,7 +165,7 @@ fn visit_skipped(
                 "git lists `{path}`, a path at or below {}",
                 relative.display()
             );
-            let why = format!("is build output the walk never reads, yet git tracks `{path}`");
+            let why = format!("is build output the ratchet never judges, yet git tracks `{path}`");
             let content = if kind.is_file() { fs::read(entry.path())? } else { Vec::new() };
             insert(found, key, Entry::Refused { why, content });
         }
@@ -177,15 +180,19 @@ fn visit_skipped(
 #[must_use]
 pub fn remedy(path: &str) -> String {
     assert!(!path.is_empty(), "a refused path has a name");
-    let remedy = if SKIPPED_AT_ROOT.contains(&path) {
+    let build_output = SKIPPED_AT_ROOT.contains(&path);
+    let remedy = if build_output {
         format!(
-            "the ratchet never reads build output; take it out of git's index with `git rm -r \
+            "the ratchet never judges build output; take it out of git's index with `git rm -r \
              --cached -- {path}`, and keep build output out of commits"
         )
     } else {
         "the ratchet cannot name it soundly; rename it to printable ASCII without `\\`".to_owned()
     };
-    assert!(remedy.starts_with("the ratchet "), "a remedy says what the ratchet cannot do");
+    assert!(
+        !build_output || remedy.contains(&format!("-- {path}`")),
+        "the remedy for build output names its path: {remedy}"
+    );
     remedy
 }
 
@@ -597,7 +604,7 @@ mod tests {
     // it or a path below it, with a reason that names the committed path, so that a force-added
     // `target/x.rs` cannot ride along unread; untracked build output is still skipped, and so is
     // a directory git cannot answer for. Method: plant build output in a fresh repository, walk,
-    // then force-add a file below `target` and one at `mutants.out`, and walk again.
+    // then force-add a path at or below each skipped name but `.git`, and walk again.
     #[test]
     fn a_tracked_path_below_a_skipped_name_is_refused() {
         let tree = Temporary::new("ratchet-skipped-tracked");
@@ -606,17 +613,26 @@ mod tests {
         tree.write("target/debug/built", "built");
         tree.write("lints/target/release/built", "built");
         tree.write("mutants.out", "a file");
+        tree.write("mutants.out.old/log", "a log");
         git(tree.root(), &["init", "--quiet"]);
         assert_eq!(super::refused(tree.root()).unwrap(), [], "untracked build output is skipped");
         let paths: Vec<String> = entries(tree.root()).unwrap().into_keys().collect();
         assert_eq!(paths, ["xtask/src/a.rs"], "nothing at a skipped name is listed");
-        git(tree.root(), &["add", "--force", "--", "target/x.rs", "mutants.out"]);
+        let committed =
+            ["lints/target/release/built", "mutants.out", "mutants.out.old/log", "target/x.rs"];
+        let mut add = vec!["add", "--force", "--"];
+        add.extend(committed);
+        git(tree.root(), &add);
         let refused = super::refused(tree.root()).unwrap();
-        let expected = [
-            ("mutants.out", "is build output the walk never reads, yet git tracks `mutants.out`"),
-            ("target", "is build output the walk never reads, yet git tracks `target/x.rs`"),
-        ]
-        .map(|(path, why)| (path.to_owned(), why.to_owned()));
+        let expected = ["lints/target", "mutants.out", "mutants.out.old", "target"]
+            .into_iter()
+            .zip(committed)
+            .map(|(name, path)| {
+                let why =
+                    format!("is build output the ratchet never judges, yet git tracks `{path}`");
+                (name.to_owned(), why)
+            })
+            .collect::<Vec<_>>();
         assert_eq!(refused, expected);
         let found = entries(tree.root()).unwrap();
         assert!(!found.contains_key("target/x.rs"), "a refused directory is not entered");
