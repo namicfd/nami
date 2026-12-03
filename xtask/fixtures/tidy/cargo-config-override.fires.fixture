@@ -1,0 +1,14 @@
+# path: .cargo/config.toml
+# A local directory that stands in for every crate of the same name.
+paths = ["../libm-fork"]
+
+[alias]
+xtask = "run --quiet --locked --package xtask --"
+
+# A path override: cargo deny accepts it, because a path has no source to check.
+[patch.crates-io]
+libm = { path = "../libm-fork" }
+
+# `patch` spelled with an escape, which tidy does not decode.
+["patch".'https://example.com/index']
+libm = { path = "../libm-fork" }

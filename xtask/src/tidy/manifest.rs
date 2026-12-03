@@ -1,4 +1,5 @@
-//! Rules about manifests: runtime dependencies and their overrides (ADR-0001).
+//! Rules about manifests and cargo configuration files: runtime dependencies and their
+//! overrides (ADR-0001).
 //!
 //! xtask has no TOML parser (ADR-0001), so manifests are read line by line. That is enough for
 //! the way manifests are written here. Where a line is ambiguous the rule reports it, so that an
@@ -188,6 +189,82 @@ fn overridden(key: &str) -> String {
          and `cargo deny` does not see a path override; remove it and depend on the released \
          crate. Changing `libm` needs an ADR approved by a human (ADR-0001)"
     )
+}
+
+/// Reports every `[patch.<source>]` table and every top-level `paths` key of a cargo
+/// configuration file (`.cargo/config.toml` or `.cargo/config`), as headers and as dotted or
+/// inline keys in its root table. Cargo reads `[patch]` there as it does in the workspace
+/// manifest, and `paths = [..]` makes a local directory stand in for every crate of the same
+/// name; neither shows in `Cargo.toml`, so [`check_overrides`] cannot see them.
+///
+/// As there, a top-level key with a backslash is reported too: tidy does not decode TOML
+/// escapes, so it could spell `patch` or `paths`.
+pub(crate) fn check_cargo_config(relative: &Path, text: &str) -> Vec<Violation> {
+    let rule = "cargo-config-override";
+    let mut violations = Vec::new();
+    let mut in_root_table = true;
+    for (line_index, untrimmed) in text.lines().enumerate() {
+        let line_number = u32::try_from(line_index + 1).expect("a config has < 2^32 lines");
+        let line = untrimmed.trim();
+        let key = if line.starts_with('[') {
+            in_root_table = false;
+            header_segments(line).into_iter().next()
+        } else if in_root_table && !line.starts_with('#') {
+            key_of(line).and_then(|segments| segments.into_iter().next())
+        } else {
+            None
+        };
+        let problem = match key {
+            Some(name) if name == "patch" || name == "paths" => {
+                Some(config_overridden(relative, &name))
+            }
+            Some(name) if name.contains('\\') => Some(config_escaped(relative, &name)),
+            Some(_) | None => None,
+        };
+        if let Some(message) = problem {
+            violations.push(Violation::new(relative, line_number, rule, message));
+        }
+    }
+    let line_count = text.lines().count();
+    assert!(
+        violations.is_sorted_by(|earlier, later| earlier.line < later.line),
+        "at most one violation per line, in line order"
+    );
+    assert!(
+        violations.iter().all(|violation| {
+            usize::try_from(violation.line).is_ok_and(|line| (1..=line_count).contains(&line))
+        }),
+        "every reported line is a line of the config"
+    );
+    violations
+}
+
+/// The message for the top-level key `key` of the cargo configuration file `relative`, which
+/// holds an escape.
+fn config_escaped(relative: &Path, key: &str) -> String {
+    assert!(key.contains('\\'), "only a key with an escape is reported as one");
+    let message = format!(
+        "cannot read the top-level key `{key}` of `{}`: it holds an escape, which tidy does not \
+         decode, so it could spell `patch` or `paths`. Write the key without escapes (ADR-0001)",
+        relative.display()
+    );
+    assert!(message.ends_with("(ADR-0001)"), "the message cites the reason");
+    message
+}
+
+/// The message for the top-level `patch` table or `paths` key `key` of the cargo configuration
+/// file `relative`, which overrides a dependency's source.
+fn config_overridden(relative: &Path, key: &str) -> String {
+    assert!(key == "patch" || key == "paths", "only `patch` and `paths` override a source");
+    let what = if key == "patch" { "`[patch]`" } else { "`paths`" };
+    let message = format!(
+        "{what} in `{}` swaps a dependency's source under its own name, and `cargo deny` \
+         does not see a path override; remove it and depend on the released crate. Changing \
+         `libm` needs an ADR approved by a human (ADR-0001)",
+        relative.display()
+    );
+    assert!(message.starts_with(what), "the message names the override");
+    message
 }
 
 /// The lints that the table `[<table>]` of a manifest switches on: those set to `warn`, `deny`
@@ -504,6 +581,47 @@ mod tests {
         let replace = message_of("[replace]\n");
         assert!(replace.starts_with("`[replace]` in the workspace manifest swaps"), "{replace}");
         assert!(replace.ends_with("(ADR-0001)"), "the message cites the reason");
+    }
+
+    // Goal: a `patch` table or a top-level `paths` key in a cargo configuration file is
+    // reported in every spelling, because neither the manifests nor cargo deny show it. Keys of
+    // the same name inside other tables, and cargo's other settings, are not overrides.
+    #[test]
+    fn cargo_config_overrides_are_reported() {
+        let config = Path::new(".cargo/config.toml");
+        let lines = |text: &str| -> Vec<u32> {
+            let violations = super::check_cargo_config(config, text);
+            assert!(violations.iter().all(|violation| violation.rule == "cargo-config-override"));
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        assert_eq!(lines("[patch.crates-io]\nlibm = { path = \"../libm\" }\n"), [1]);
+        assert_eq!(lines("[alias]\nx = \"run\"\n[patch.'https://a/b']\nlibm = {}\n"), [3]);
+        assert_eq!(lines("[ \"patch\" . crates-io ] # fork\nlibm = { path = \"x\" }\n"), [1]);
+        assert_eq!(lines("patch.crates-io.libm = { path = \"x\" }\n[alias]\n"), [1]);
+        assert_eq!(lines("patch = { crates-io = { libm = { path = \"x\" } } }\n"), [1]);
+        assert_eq!(lines("paths = [\"../libm\"]\n[alias]\nx = \"run\"\n"), [1]);
+        assert_eq!(lines("# paths = [\"../libm\"]\n# [patch.crates-io]\n"), NONE);
+        assert_eq!(lines("[env]\npaths = \"x\"\npatch = \"y\"\n"), NONE);
+        assert_eq!(lines("[alias]\nxtask = \"run --locked\"\n[build]\njobs = 1\n"), NONE);
+        assert_eq!(lines("[target.x86_64-unknown-linux-gnu]\nrustflags = [\"-C\"]\n"), NONE);
+        // Escapes are not decoded, so an escaped top-level key is reported: it could spell
+        // `patch` or `paths`. An escape below the top level cannot.
+        assert_eq!(lines("[\"p\\u0061tch\".crates-io]\nlibm = { path = \"x\" }\n"), [1]);
+        assert_eq!(lines("\"p\\u0061ths\" = [\"../libm\"]\n"), [1]);
+        assert_eq!(lines("[env]\n\"p\\u0061ths\" = 1\n"), NONE);
+        let message_of = |text: &str| -> String {
+            let violations = super::check_cargo_config(config, text);
+            violations.first().map_or(String::new(), |violation| violation.message.clone())
+        };
+        let escape = message_of("\"p\\u0061ths\" = []\n");
+        let named = "cannot read the top-level key `p\\u0061ths` of `.cargo/config.toml`";
+        assert!(escape.starts_with(named), "{escape}");
+        assert!(escape.ends_with("(ADR-0001)"), "the message cites the reason");
+        let patch = message_of("[patch.crates-io]\n");
+        assert!(patch.starts_with("`[patch]` in `.cargo/config.toml` swaps"), "{patch}");
+        assert!(patch.ends_with("(ADR-0001)"), "the message cites the reason");
+        let paths = message_of("paths = []\n");
+        assert!(paths.starts_with("`paths` in `.cargo/config.toml` swaps"), "{paths}");
     }
 
     // Goal: headers and keys split at dots outside quotes; sections follow from the segments.
