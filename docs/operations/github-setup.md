@@ -440,13 +440,16 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 
 ## 12. The self-hosted runner, `nami-home`
 
-**Set up on 2026-12-02, by the maintainer, by hand.** The commands below were written afterwards for a rebuild, and have not been run as written: run "Check it" to verify the setup. What the runner is, which job uses it and what a job there cannot reach are in [self-hosted-runners.md](self-hosted-runners.md); the policy is ADR-20261202-2031. The host, its image, its pool and its gatekeeper are set up from the maintainer's local runbook, not from this file. This step covers the GitHub side.
+**Set up on 2026-12-02, by the maintainer, by hand.** The commands below were written afterwards for a rebuild, and have not been run as written: run "Check it" to verify the setup. What the runner is, which jobs use it and what a job there cannot reach are in [self-hosted-runners.md](self-hosted-runners.md); the policy is ADR-20261202-2031 (the nightly shards) and ADR-20261203-0937 (the required checks, added on 2026-12-03). The host, its image, its pool and its gatekeeper are set up from the maintainer's local runbook, not from this file. This step covers the GitHub side.
 
 ### Set it up
 
 1. **The GitHub App `nami-runners`.** Create it as in step 5: webhooks off, only on this account. **Organisation** permission: Self-hosted runners, read and write. **No repository permission**, beyond `metadata: read`, which GitHub adds to every app. Install it on the organisation, with **Only select repositories** and only `nami`; its organisation permission still reaches all of the organisation's runners and runner groups. Give it no bypass in any ruleset. Generate a private key and give it to the pool on the maintainer's machine, outside every runner's virtual machine, readable only by the pool's own system user; it never goes into a GitHub secret, a runner or an agent's sandbox.
 2. **The runner group.** Settings of the organisation → Actions → Runner groups → **Default**: allow public repositories, and under repository access choose **Selected repositories** with only `nami`.
-3. **The switch.** The repository variable `NAMI_NIGHTLY_RUNNER`, set to `["self-hosted","nami-home"]`, once a runner of the pool is online. Delete it to send the shards back to GitHub's runners.
+3. **The switches.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
+   - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
+   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937). Set it only once the host's gatekeeper admits `ci.yml` and `guardrails.yml` as [self-hosted-runners.md](self-hosted-runners.md) says, and its pool has the 6 slots that ADR sizes; otherwise the checks fail on a refusal, or wait.
+4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's job that asks for the runner (ADR-20261203-0937, point 4).
 
 With `gh`, as the maintainer, for points 2 and 3 (`<id>` is the Default group's ID, which the first command prints):
 
@@ -458,6 +461,7 @@ gh api -X PATCH "orgs/$ORG/actions/runner-groups/<id>" \
 gh api -X PUT "orgs/$ORG/actions/runner-groups/<id>/repositories" \
   -F "selected_repository_ids[]=$(gh api "repos/$REPO" --jq .id)"
 gh variable set NAMI_NIGHTLY_RUNNER --repo "$REPO" --body '["self-hosted","nami-home"]'
+gh variable set NAMI_CHECKS_RUNNER --repo "$REPO" --body '["self-hosted","nami-home"]'
 ```
 
 ### Check it
@@ -470,6 +474,7 @@ gh api "orgs/$ORG/actions/runner-groups" \
 gh api "orgs/$ORG/actions/runner-groups/<id>/repositories" --jq '[.repositories[].full_name]'
 gh api "orgs/$ORG/actions/runners" --jq '[.runners[] | {name, status, labels: [.labels[].name]}]'
 gh variable list --repo "$REPO"
+gh api "repos/$REPO/actions/permissions/fork-pr-contributor-approval" --jq .approval_policy
 ```
 
 Expect:
@@ -477,11 +482,12 @@ Expect:
 - the installation's permission `organization_self_hosted_runners` `write`, with `metadata` `read`, which GitHub adds to every app, and nothing else, and `repository_selection` `selected`;
 - the group `Default` with `visibility` `selected` and `allows_public_repositories` `true`, and only `namicfd/nami` in its repositories;
 - while the pool runs, a runner named `nami-home-…` with the labels `self-hosted`, `linux`, `x64` and `nami-home`, in any case (GitHub matches labels without regard to case);
-- `NAMI_NIGHTLY_RUNNER` among the variables while the shards should run at home.
+- `NAMI_NIGHTLY_RUNNER` among the variables while the shards should run at home, and `NAMI_CHECKS_RUNNER` while the checks should;
+- the fork approval policy `all_external_contributors`.
 
-Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-to-end test: the log of each `mutants (full)` job starts with `Runner name: nami-home-…`, and "Set up runner" shows the gatekeeper's verdict.
+Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-to-end test of the shards: the log of each `mutants (full)` job starts with `Runner name: nami-home-…`, and "Set up runner" shows the gatekeeper's verdict. For the checks, the next pull request from `namicfd/nami` is the test: the logs of `gate (checks)`, `gate (tests)`, `gate (release-checked tests)`, `lints (UI tests)`, `base gate`, `ratchet (head)` and `ratchet` start with `Runner name: nami-home-…`, those of `gate` and `ratchet (pull request head)` do not, and the required checks pass. Its run in the merge queue tests the `merge_group` rule.
 
 ### Rotate or revoke
 
-- **The app's key:** generate a new key in the app's settings, give it to the pool, then delete the old key there. If it leaks, delete it first: its holder can register runners and so take the nightly shards' jobs, though not read the repository's secrets, and can change the runner groups, for example add another repository to the Default group. Then check the organisation's runners, removing any that the pool did not start, and the Default group's settings and repositories, as in "Check it".
-- **The runner itself:** delete `NAMI_NIGHTLY_RUNNER`. No job asks for the runner any more, and nothing else changes.
+- **The app's key:** generate a new key in the app's settings, give it to the pool, then delete the old key there. If it leaks, delete it first, and delete `NAMI_CHECKS_RUNNER` and `NAMI_NIGHTLY_RUNNER`: its holder can register runners with the same labels and so take the jobs that ask for them. While `NAMI_CHECKS_RUNNER` is set, such a runner could report the required checks of any pull request as passed; it cannot read the repository's secrets. Its holder can also change the runner groups, for example add another repository to the Default group. Then check the organisation's runners, removing any that the pool did not start, and the Default group's settings and repositories, as in "Check it", and look at what merged while the key was out.
+- **The runner itself:** delete `NAMI_CHECKS_RUNNER` and `NAMI_NIGHTLY_RUNNER`. No job asks for the runner any more, and nothing else changes.
