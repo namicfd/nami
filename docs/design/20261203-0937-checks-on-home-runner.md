@@ -75,11 +75,15 @@ approved it (point 4). The maintainer decided to run the checks at home on these
 
    **The exception is the merge queue.** A `merge_group` event names no pull request, so the
    fork guard does not apply, and the gatekeeper admits every merge group on
-   `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only after
-   the code owner's own approval: the ruleset on `main` requires an approval of the last push
-   by someone other than its pusher (ADR-0009), the reviewer app reviews only the pull requests
-   of `nami-agent[bot]` and the code owners, and `queue.yml` never queues one. Its merge
-   group's code then runs at home, as it would after the merge anyway,
+   `refs/heads/gh-readonly-queue/main/*`. A fork's pull request reaches the queue only with
+   an approval of its last push by someone other than its pusher (the ruleset on `main`,
+   `docs/operations/github-setup.md`, step 3). The reviewer app reviews only the pull requests
+   of `nami-agent[bot]` and the code owners, so for a fork's pull request that approval is in
+   practice the code owner's. `queue.yml` enqueues a pull request only to put it back once, at
+   the head its failed merge group tested, after a transient failure (ADR-20261202-0658): a
+   pull request that was in the queue at that head already. That GitHub's enqueue also refuses
+   a head without the approval is GitHub's rule, to be confirmed on GitHub. Its merge group's
+   code then runs at home, as it would after the merge anyway,
    through `ci.yml`'s `push` run on `main` and the nightly shards (ADR-20261202-2031). So fork
    code runs at home only once the code owner has approved it for `main`.
 5. **No job that holds a key runs there**, as ADR-20261202-2031's point 3 says. The jobs that
@@ -107,9 +111,10 @@ approved it (point 4). The maintainer decided to run the checks at home on these
     deploys the host side of this ADR: its configuration installed, the image rebuilt with the
     gatekeeper's policy of point 3, and the pool restarted with its 6 slots (Evidence). Only
     then is the variable set. Set while the pool still runs an image whose gatekeeper admits
-    only `post-merge.yml` (ADR-20261202-2031, point 2), it would send every same-repository
-    pull request's required checks home, the gatekeeper would refuse them all, and every pull
-    request's CI would fail. Merging this ADR and its workflow changes first is harmless: with
+    only `post-merge.yml` (ADR-20261202-2031, point 2), it would send the required checks of every
+    same-repository pull request, merge group and push to `main` home, the gatekeeper would
+    refuse them all, and those checks would fail; a fork's pull request asks for
+    `ubuntu-latest` and is not affected. Merging this ADR and its workflow changes first is harmless: with
     the variable unset, no check asks for the runner. The first pull request by
     `nami-agent[bot]` with its checks at home is the live test.
 
@@ -194,10 +199,12 @@ Measured by the maintainer's session on the host, and on GitHub's runners:
 | `ratchet (head)` observe, a lint pull request | 163 s | 400 s |
 | the judge's judging step, a lint or rule pull request | about 20 s | 131 to 135 s |
 
-The judge's figures come from the runs of #222 and #237, both lint or rule pull requests: its
-judging step was about 6 to 7 times faster at home. They leave out the judge's build of
-`cargo-dylint` from source into `RUNNER_TEMP`, which such a pull request runs on both pools and
-which was not measured at home. The judge of a typical pull request, one that does not change
+The judge's figures are for #222 and #237, both lint or rule pull requests: the GitHub column
+comes from their runs there, which predate any check at home, and the at-home figure is the
+maintainer's session's measurement of the same pull requests on the host. The judging step was
+about 6 to 7 times faster at home. Both figures leave out the judge's build of `cargo-dylint`
+from source into `RUNNER_TEMP`, which it runs on both pools when a change touches `lints/` or
+`xtask/src/dylint.rs` (both #222 and #237 touch `lints/`), and which was not measured at home. The judge of a typical pull request, one that does not change
 the rules, was not measured at home. The medians on GitHub's runners, `ci` at 4.6 minutes and the ratchet's
 chain at 7.1, are as the maintainer's session reported them, without a stated sample. The
 end-to-end figures at home, `ci` at about 1 to 1.5 minutes and the ratchet's chain at about 1

@@ -450,9 +450,9 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's `pull_request` job that asks for the runner; its merge group, once you approved and queued it, runs at home (ADR-20261203-0937, point 4).
 5. **The switches, last.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
    - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
-   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937, point 10). Set it only after point 3 is done. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, it sends every same-repository pull request's required checks home, the gatekeeper refuses them all, and every pull request's CI fails. Merging the workflows before this point is harmless: with the variable unset, no check asks for the runner.
+   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937, point 10). Set it only after point 3 is done. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, it sends the required checks of every same-repository pull request, merge group and push to `main` home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows before this point is harmless: with the variable unset, no check asks for the runner.
 
-With `gh`, as the maintainer, for points 2 and 5 (`<id>` is the Default group's ID, which the first command prints):
+With `gh`, as the maintainer, for point 2 (`<id>` is the Default group's ID, which the first command prints):
 
 ```sh
 ORG=namicfd
@@ -461,6 +461,11 @@ gh api -X PATCH "orgs/$ORG/actions/runner-groups/<id>" \
   -F allows_public_repositories=true -f visibility=selected
 gh api -X PUT "orgs/$ORG/actions/runner-groups/<id>/repositories" \
   -F "selected_repository_ids[]=$(gh api "repos/$REPO" --jq .id)"
+```
+
+For point 5, last, once point 3 is done and a runner of the restarted pool is online:
+
+```sh
 gh variable set NAMI_NIGHTLY_RUNNER --repo "$REPO" --body '["self-hosted","nami-home"]'
 gh variable set NAMI_CHECKS_RUNNER --repo "$REPO" --body '["self-hosted","nami-home"]'
 ```
