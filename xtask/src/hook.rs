@@ -1527,6 +1527,37 @@ mod tests {
         assert_eq!((timeout("PostToolUse"), timeout("Stop")), (120, 600), "the timeouts read");
     }
 
+    // Goal: under the settings' environment, git reads `rerere.enabled` as false in a checkout
+    // whose `.git/rr-cache` exists, where it would otherwise turn rerere on, so no session
+    // replays a resolution that another recorded. Git also rejects a `GIT_CONFIG_COUNT`
+    // that names a key the settings do not set.
+    #[test]
+    fn the_settings_turn_rerere_off() {
+        let source = fs::read_to_string(crate::workspace_root().join(".claude/settings.json"))
+            .expect("the settings are readable");
+        let settings = json::parse(&source).expect("the settings are JSON");
+        let variables = settings.get("env").and_then(Value::as_object).expect("an env object");
+        let scratch = Scratch::new("hook-rerere");
+        let git = |arguments: &[&str]| {
+            let mut command = Command::new("git");
+            let _cleared = command.env_clear().current_dir(scratch.root()).args(arguments);
+            let _path = command.env("PATH", env::var_os("PATH").unwrap_or_default());
+            let _home = command.env("HOME", scratch.root()).env("GIT_CONFIG_NOSYSTEM", "1");
+            for (name, value) in variables {
+                let text = value.as_str().expect("every env value is a string");
+                let _set = command.env(name, text);
+            }
+            command.output().expect("git runs")
+        };
+        let init = git(&["init", "--quiet"]);
+        assert!(init.status.success(), "git init: {}", String::from_utf8_lossy(&init.stderr));
+        fs::create_dir(scratch.root().join(".git/rr-cache")).expect("the cache can be made");
+        let read = git(&["config", "--get", "rerere.enabled"]);
+        let error = String::from_utf8_lossy(&read.stderr);
+        assert!(read.status.success(), "git reads the settings' config: {error}");
+        assert_eq!(String::from_utf8_lossy(&read.stdout), "false\n", "rerere is off");
+    }
+
     // Goal: every event name round-trips, and anything else is not an event.
     #[test]
     fn events_are_parsed() {

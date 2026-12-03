@@ -63,13 +63,15 @@ runs:
         # The key covers every file that changes how a dependency is built, besides the lockfiles
         # and toolchains: the manifests of the two workspace roots (Cargo.toml and
         # lints/Cargo.toml), whose [profile.*] tables and dependency features apply to their
-        # whole workspace, the rustflags in .cargo/config.toml, which lints/ reads too, and
-        # xtask/Cargo.toml, which selects the features of syn and proc-macro2. An exact hit is
-        # never saved again, so a stale key would rebuild them in every job. A named cache that
-        # does not exist yet starts from the most recent cache of the same files, named or shared,
-        # if there is one, and otherwise from the most recent build cache of any key (the last
-        # restore key). It is then saved under its own key.
-        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
+        # whole workspace, the rustflags in .cargo/config.toml, which lints/ reads too,
+        # xtask/Cargo.toml, which selects the features of syn and proc-macro2, and
+        # apps/*/Cargo.toml, which select those of gpui, gpui_platform, gpui_wgpu and image
+        # (Cargo.lock records no features). An exact hit is never saved again, so a stale key
+        # would rebuild them in every job. A named cache that does not exist yet starts from the
+        # most recent cache of the same files, named or shared, if there is one, and otherwise
+        # from the most recent build cache of any key (the last restore key). It is then saved
+        # under its own key.
+        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'apps/*/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
         restore-keys: |
-          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
+          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'apps/*/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
           build-${{ runner.os }}-${{ runner.arch }}-
