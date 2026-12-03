@@ -108,7 +108,9 @@ rule whose tag you add there makes the PR wait for the owner, since the style gu
   Tightening a rule later then changes only these, not the style guide.
 - Read the result in `cargo xtask rules`. Nothing is committed for it (ADR-20261201-1517).
 - If the mechanism was planned: delete its row from `PLANNED` in the registry, and replace its
-  `[planned:<id>]` tags. Leave `passes` in `tasks.json` alone.
+  `[planned:<id>]` tags. Leave `passes` in `tasks.json` alone. A test or CI job has no rule row
+  or lint doc comment to say what it sees and misses, so add a row with the same id to `BUILT`
+  in the registry, and write that in the row's `detail`.
 - If it came from an issue: write `Fixes #<n>` in the PR description, so that the merge closes it.
 
 ## 6. Check that it does not fire on correct code
