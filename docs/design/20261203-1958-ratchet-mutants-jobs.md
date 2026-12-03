@@ -2,6 +2,7 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
+- Amends: ADR-0022 (point 3, the Mutants row: how many mutants cargo-mutants tests at once)
 - Summary: The ratchet's mutation run passes cargo-mutants `--jobs`, one job per 3 threads that
   `std::thread::available_parallelism` reports, at least 1 and at most 2: 1 on a 4-vCPU GitHub
   runner and 2 on a 6-vCPU home runner. The same mutants run, under the same limits; a mutant
@@ -14,8 +15,9 @@
 each workspace. It passed no `--jobs`, so cargo-mutants built and tested one mutant at a time.
 On lint PRs that step is most of the ratchet's wall time (issue #290): #222 took 400 s on
 GitHub's runner, and #237 2,277 s. A warm build cache barely changed either, so the time goes to
-testing mutants, not to building. Since ADR-20261203-0937 the required checks run on the
-maintainer's runner, in virtual machines with 6 vCPU and 12 GB each, so a second job has room.
+testing mutants, not to building. Under ADR-20261203-0937, while the repository variable
+`NAMI_CHECKS_RUNNER` names it, `ratchet (head)` runs on the maintainer's runner, in virtual
+machines with 6 vCPU and 12 GB each, so a second job has room.
 
 Jobs that run at once slow each other's builds and tests. Two limits read the time a test takes:
 
@@ -47,7 +49,10 @@ So the number of jobs must leave the tests far inside 120 s.
 ## Enforcement
 
 - `ratchet::mutants::tests::jobs_follow_the_threads` holds the mapping from 1 to 8 threads,
-  and the cases that matter: 4 threads give 1 job, 6 give 2, and 32 give 2.
+  and the cases that matter: 4 threads give 1 job, 6 give 2, and 32 give 2. It also holds the
+  flags of a mutation run (`run_flags`), with `--jobs` and the same `--timeout`. That
+  `run_mutants` passes those flags is not tested: the fake cargo of the ratchet's tests ignores
+  flags it does not read.
 - The divisor's safety rests on the measurements below, not on a check. A test that nextest
   killed shows only as a `TIMEOUT` line in that mutant's cargo-mutants log, in the work
   directory, which CI does not upload. That is the known limit of Consequences.
@@ -66,11 +71,23 @@ So the number of jobs must leave the tests far inside 120 s.
   unmutated tests stay under a seventh of the limit locally with two jobs, and about a fifth on
   a runner (Evidence), so only a mutant that alone multiplies a test's time several times over
   and still lets it end falls in it. A mutant that makes a loop run without bound hangs the
-  test, and nextest kills it under one job too. Two kinds of contention were not measured: the other job building its
-  mutant while this one tests (cargo-mutants' jobserver caps builds at the machine's threads,
-  but not tests), and the other job's mutant hanging a test at full CPU until its own kill.
-  Both take fewer threads than the second full test suite that was measured, which runs as many
-  test threads as the machine has.
+  test, and nextest kills it under one job too. Two kinds of contention were not measured: the
+  other job building its mutant while this one tests (cargo-mutants' jobserver caps the build
+  tasks at the machine's threads, but not rustc's codegen threads, nor the tests), and the other
+  job's mutant hanging a test at full CPU until its own kill. Either could slow a test more than
+  the second test suite that was measured.
+- **The same route, for a test that depends on time.** A test that fails when it is slowed, by
+  its own window rather than nextest's limit, fails more often under contention, and a failure
+  under a mutant counts as caught. `ratchet::mutants::tests::the_null_run_has_a_time_limit`
+  reads a file that a shell writes within the 1 s it is given. Such a test is a bug in the test
+  (ADR-0005, and nextest runs no retries), but no check finds it.
+- **Reproducibility.** ADR-20261202-0854 keeps the corpus's observations reproducible from the
+  seed. The mutation run never was, fully: under one job its outcomes already depend on the
+  machine's speed, through cargo-mutants' timeout and nextest's limit. Two jobs add a dependence
+  on the thread count and on the other job's load, in the window above.
+- **Merging.** The ratchet passes on this ADR's PR, which changes no rule path; it touches
+  `xtask/` and `docs/design/`, so it waits for the code owner's approval, which is the decision
+  on the loosening above, and then merges through the queue.
 - Each job builds in its own copy of the tree, with its own target directory: about 0.7 GB of
   disk and 0.7 GB of memory at peak more for the second job.
 - A local `cargo xtask ratchet` on a large machine runs 2 jobs as well, like the home runner.
