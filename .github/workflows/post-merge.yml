@@ -164,7 +164,7 @@ jobs:
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
             || missing+=(mesa-vulkan-drivers)
-          ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
