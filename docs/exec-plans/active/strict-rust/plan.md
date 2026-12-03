@@ -502,6 +502,8 @@ base and of the head with `syn` and fails if the head:
 - adds `#[ignore]` or `#[should_panic]`, bare or inside a `cfg_attr` with another predicate, or
   changes the predicate of one (ADR-20261202-1021, point 3);
 - gains a skip under another `cfg` predicate in test code (ADR-20261202-1021, point 4);
+- removes the `expected` string of a `should_panic` that a test keeps, or changes it to one that
+  does not contain the old string (ADR-20261202-2046);
 - changes a float literal inside a test, or the value of a constant whose name ends in
   `_TOLERANCE` or `_THRESHOLD`.
 
@@ -584,7 +586,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
 - **When the check cannot decide,** for example an item it cannot identify or a macro it cannot
   read, it reports a gained skip.
 - **Never a finding:** removing a predicate, an `ignore` or a `should_panic`, and changing only
-  the string of `ignore = "..."`.
+  the string of `ignore = "..."`, under these rules; a `should_panic` removed from a test whose
+  body then names `catch_unwind` or an identifier beginning with `spawn` is a finding under
+  ADR-20261202-2046, point 5.
 
 Five acceptance tests pin this list. In the first four, each failing case fails without the
 label and passes with a code owner's, and each passing case passes without it:
@@ -625,6 +629,46 @@ label and passes with a code owner's, and each passing case passes without it:
   the root, a symbolic link at `lints/target`, and a symbolic link at `.git`; passes for the
   allowed attribute on a test, for a file under the root's `target/` that no Cargo `path`
   reaches, and for a dependency `path` inside the walked tree.
+
+##### A weakened `should_panic`
+
+ADR-20261202-2046 decides this. For a test in the base and the head, each `should_panic` it
+keeps under the same predicate (the bare attribute, or a `cfg_attr` with the same predicate) is
+compared by the value of its `expected` string, read through escapes and raw strings, with
+`#[should_panic = "..."]` the same as `#[should_panic(expected = "...")]`. The head's string
+must equal the base's or contain it; otherwise the test is weakened and needs the label. An
+`expected` the check cannot read as a string literal counts as weakened unless its tokens are
+unchanged, and so does a `should_panic` it cannot pair with exactly one of the base's. Removing
+a `should_panic` from a test that the base and the head both have counts as weakened when the
+test's body in the head names the identifier `catch_unwind` or any identifier beginning with
+`spawn`, raw or not, at any path and inside a macro invocation, read as tokens
+(ADR-20261202-2046, point 5). A non-literal `expected` whose tokens are unchanged but whose
+expansion changes elsewhere, and a body that catches the panic without naming these, for
+example through a helper or a macro defined outside the test, are known limits (point 6). The
+task may add cases; dropping one or making one count less needs a policy ADR.
+
+One acceptance test pins it. Each failing case fails without the label and passes with a code
+owner's, and each passing case passes without it:
+
+- `weakened_should_panic_expected_needs_the_label`: fails for
+  `#[should_panic(expected = "time step must be positive")]` becoming `#[should_panic]`,
+  `#[should_panic(expected = "must be")]`, `#[should_panic(expected = "")]` and
+  `#[should_panic(expected = "time step must be finite")]`, for `#[should_panic = "x"]`
+  becoming `#[should_panic]`, for
+  `#[cfg_attr(feature = "slow", should_panic(expected = "x"))]` losing its `expected` under the
+  same predicate, for an `expected` written as a macro invocation whose tokens changed, for a
+  test whose head has two `should_panic` under one predicate, and for a `should_panic` removed
+  from a test whose head body is `assert!(std::panic::catch_unwind(|| f()).is_err())`, the same
+  with `catch_unwind` imported and called bare or spelled `r#catch_unwind`, and
+  `assert!(std::thread::scope(|scope| scope.spawn(|| f()).join().is_err()))`, its
+  `std::thread::Builder::new().spawn(...)` form, the same spelled `r#spawn`, and
+  `std::thread::Builder::new().spawn_scoped(scope, || f())` inside `std::thread::scope` with
+  its `join` asserted to fail; passes for an unchanged attribute, for an
+  unchanged `expected` written as a macro invocation, for an `expected` added to a bare
+  `should_panic`, for `"must be positive"` becoming `"time step must be positive"`, for
+  `#[should_panic(expected = "x")]` becoming `#[should_panic = "x"]`, for `"x"` becoming `r"x"`
+  or `"\x78"`, and for a removed `should_panic` whose body names neither `catch_unwind` nor an
+  identifier beginning with `spawn`.
 
 #### Way-out messages
 
