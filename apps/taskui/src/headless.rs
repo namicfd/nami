@@ -50,19 +50,20 @@ pub struct Shot {
 /// capture the frame.
 pub fn render(board: &Board, window: WindowSize) -> anyhow::Result<Shot> {
     assert!(window.width > 0 && window.height > 0, "a window is not empty: {window:?}");
-    let mut cx = HeadlessAppContext::with_platform(
+    let mut headless = HeadlessAppContext::with_platform(
         text_system(),
         Arc::new(()),
         gpui_platform::current_headless_renderer,
     );
     let view = BoardView::new(board.clone());
     let bounds = size(px(f32::from(window.width)), px(f32::from(window.height)));
-    let handle = cx.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
-    cx.run_until_parked();
-    let scale = cx
+    let handle =
+        headless.open_window(bounds, |_, app| app.new(|_| view)).context("open a window")?;
+    headless.run_until_parked();
+    let scale = headless
         .update_window(handle.into(), |_, drawn, _| drawn.scale_factor())
         .context("read the window's scale factor")?;
-    let image = cx.capture_screenshot(handle.into()).context("capture the window")?;
+    let image = headless.capture_screenshot(handle.into()).context("capture the window")?;
     assert!(scale > 0.0, "a window has a positive scale factor, not {scale}");
     assert!(image.width() > 0 && image.height() > 0, "a capture is not empty");
     Ok(Shot { image, scale })
