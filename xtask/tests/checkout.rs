@@ -1050,17 +1050,17 @@ fn rule_paths_in(root: &Path, options: &[&str]) -> (Option<i32>, String, String)
     (output.status.code(), stdout, stderr)
 }
 
-// Goal: `ratchet rule-paths` prints the rule paths among the changes since the merge base, one
-// a line, and nothing else, a moved rule path at its old path, from `HEAD` or the ref `--head`
-// names; a ref or an option it cannot use is an error with exit code 1, never an empty list.
+// Goal: `ratchet rule-paths` prints the rule paths among the changes since the merge base that
+// the ratchet mutates, one a line, and nothing else, not a changed fixture; a moved rule path
+// at its old path; from `HEAD` or the ref `--head` names. A ref or an option it cannot use is an
+// error with exit code 1, never an empty list.
 // Method: run the binary in a scratch workspace with rule-path changes on both branches.
 #[test]
 fn rule_paths_are_the_changed_rule_paths_since_the_merge_base() {
     let scratch = scratch_with_rule_path_changes("rule-paths");
     let root = scratch.root();
     let rule_paths = |options: &[&str]| rule_paths_in(&root, options);
-    let expected = "xtask/fixtures/tidy/a.fires.fixture\nxtask/src/tidy/text.rs\n\
-                    xtask/src/tidy/tokens.rs\n";
+    let expected = "xtask/src/tidy/text.rs\nxtask/src/tidy/tokens.rs\n";
     let found = (Some(0), expected.to_owned(), String::new());
     assert_eq!(rule_paths(&["--base", "main"]), found);
     scratch.git(&["switch", "--quiet", "main"]);
@@ -1090,11 +1090,11 @@ fn rule_paths_are_the_changed_rule_paths_since_the_merge_base() {
 }
 
 // Goal: a changed rule path with a line break, which one path a line would print as two, is an
-// error with exit code 1 and nothing printed. Method: commit such a fixture on `work`.
+// error with exit code 1 and nothing printed. Method: commit such a lint module on `work`.
 #[test]
 fn a_rule_path_with_a_line_break_is_an_error() {
     let scratch = scratch_with_rule_path_changes("rule-paths-line-break");
-    scratch.write("xtask/fixtures/tidy/two\nlines.fixture", "x\n");
+    scratch.write("lints/src/two\nlines.rs", "fn two() {}\n");
     scratch.commit("a rule path with a line break");
     let (code, stdout, stderr) = rule_paths_in(&scratch.root(), &["--base", "main"]);
     assert_eq!((code, stdout.as_str()), (Some(1), ""), "never a list that splits a path");

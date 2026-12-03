@@ -540,7 +540,7 @@ pub fn body_problems(
     })
 }
 
-/// Reads the base ref from the options of `protected`, `pr-body` and `ratchet rule-paths`.
+/// Reads the base ref from the options of `protected` and `pr-body`.
 fn base_of<'a>(options: &[&'a str]) -> Result<&'a str, String> {
     match options {
         [] => Ok(BASE_DEFAULT),
