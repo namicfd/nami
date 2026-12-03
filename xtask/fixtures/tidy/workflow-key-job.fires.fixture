@@ -1,0 +1,34 @@
+# path: .github/workflows/example.yml
+# Issue #63: a job that holds a bot's key runs a PR's code, restores a cache, or hands the CI
+# app's token to a raw `gh` call.
+name: example
+
+on: pull_request
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: cargo xtask something
+        env:
+          KEY: ${{ secrets.NAMI_AGENT_PRIVATE_KEY }}
+
+  cached:
+    runs-on: ubuntu-latest
+    environment: nami-ci
+    steps:
+      - uses: ./.github/actions/setup
+      - name: Write the CI app's key
+        env:
+          NAMI_CI_PRIVATE_KEY: ${{ secrets.NAMI_CI_PRIVATE_KEY }}
+        run: printf '%s\n' "${NAMI_CI_PRIVATE_KEY}" > "${RUNNER_TEMP}/nami-ci.pem"
+      - name: File an issue
+        env:
+          NAMI_AGENT_APP: ci
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
+        run: |
+          GH_TOKEN=$(NAMI_CI_KEY="${RUNNER_TEMP}/nami-ci.pem" xtask/agent-token.sh) \
+            gh issue create --title "queue failure"
