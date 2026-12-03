@@ -305,7 +305,7 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
     // earlier one.
     let title = failure::title(pull, run);
     let open = issues.open_issues()?;
-    let failures_of_pull = failures_of(&open, trust, pull);
+    let failures_of_pull = failures_of(issues, &open, trust, pull);
     if let Some((_, recorded)) = failures_of_pull.iter().find(|(its_run, _)| *its_run == run) {
         return Ok(format!(
             "#{recorded} already records that run {run} of #{pull} failed; not filed again\n"
@@ -335,7 +335,8 @@ fn file_failure(wiring: &Wiring<'_>, run: u64) -> Result<String, String> {
     assert_eq!(draft.title, title, "the issue carries the title that re-runs look for");
     let by_bot = report.author == BOT_LOGIN;
     let options = FileOptions { kind: "bug", needs_decision: !by_bot, new: true, path: "-" };
-    let number = issue::file_number(&draft, &options, &OpenIssues { issues: &open, trust }, filer)?;
+    let open_issues = OpenIssues { issues: &open, trust, reader: issues };
+    let number = issue::file_number(&draft, &options, &open_issues, filer)?;
     Ok(format!("filed #{number}: {title}\n"))
 }
 
@@ -464,14 +465,37 @@ fn only_transient(forge: &dyn Forge, run: u64) -> Result<bool, String> {
 
 /// The open issues in `open` that agents trust and that record a failed merge-queue run of PR
 /// `pull`, as (run, issue) pairs.
-fn failures_of(open: &[issue::github::Issue], trust: &Trust, pull: u32) -> Vec<(u64, u32)> {
+///
+/// An issue counts only while its author or a code owner changed its title and body last, and
+/// they are still as `open` lists them, as `issues` say when asked after (ADR-20261203-2138):
+/// a title that someone
+/// else wrote could otherwise claim a failure that nobody filed. One whose edits cannot be read
+/// does not count either, so at worst a failure is filed twice, never not at all. Each issue
+/// that does not count for its edits is named in the job's log.
+fn failures_of(
+    issues: &dyn GitHub,
+    open: &[issue::github::Issue],
+    trust: &Trust,
+    pull: u32,
+) -> Vec<(u64, u32)> {
     let failures: Vec<(u64, u32)> = open
         .iter()
         .filter(|issue| issue.is_open && trust::refused(issue, trust).is_none())
         .filter_map(|issue| {
             let (of, its_run) = failure::entry_of_title(&issue.title)?;
-            (of == pull).then_some((its_run, issue.number))
+            (of == pull).then_some((its_run, issue))
         })
+        .filter(|(_, issue)| {
+            let refused = match issues.edits(issue, &[]) {
+                Ok(edits) => trust::edited(issue, &edits, trust),
+                Err(error) => Some(error),
+            };
+            if let Some(reason) = &refused {
+                eprintln!("queue: #{} does not count as a filed failure: {reason}", issue.number);
+            }
+            refused.is_none()
+        })
+        .map(|(its_run, issue)| (its_run, issue.number))
         .collect();
     assert!(
         failures.iter().all(|(its_run, number)| open.iter().any(|issue| {
@@ -603,8 +627,8 @@ mod tests {
     };
     use super::{Wiring, execute};
     use crate::issue::github::{
-        Comment, Edits, Gh, GitHub, Issue, LabelEvent, Timestamp, issue_from_json, parse_lines,
-        string_at,
+        Comment, Editor, Edits, Gh, GitHub, Issue, LabelEvent, Timestamp, issue_from_json,
+        parse_lines, string_at,
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
     use crate::json;
@@ -815,6 +839,11 @@ mod tests {
         issues: String,
         /// How often the open issues were read.
         issue_reads: Cell<u32>,
+        /// Who edited the issues that anyone edited, or why that cannot be read; nobody edited
+        /// the others.
+        edits: BTreeMap<u32, Result<Edits, String>>,
+        /// The issues whose edits were read, in order.
+        edit_reads: RefCell<Vec<u32>>,
         posted: RefCell<Vec<(u32, String)>>,
         edited: RefCell<Vec<(u64, String)>>,
         filed: RefCell<Vec<(String, String, Vec<String>)>>,
@@ -976,7 +1005,9 @@ mod tests {
 
         fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
             self.serve(Serves::WorkflowToken);
-            Err(format!("not asked for #{}", read.number))
+            self.edit_reads.borrow_mut().push(read.number);
+            let unedited = Edits { title: None, body: None, comments: Vec::new() };
+            self.edits.get(&read.number).cloned().unwrap_or(Ok(unedited))
         }
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
@@ -1369,6 +1400,42 @@ mod tests {
         let ci_rerun = run(&ci, &["failed", "--run", "900"]).unwrap();
         assert_eq!(ci_rerun, "#9 already records that run 900 of #51 failed; not filed again\n");
         assert!(ci.filed.borrow().is_empty(), "the `ci` run's re-run files nothing");
+    }
+
+    // Goal: a queue-failure issue whose title or body anyone but its author or a code owner
+    // changed last, that changed after it was listed, or whose edits cannot be read, records no
+    // failure (ADR-20261203-2138): the
+    // failure is filed, and the new issue does not name it. One that a code owner renamed still
+    // counts. Only the trusted issues about the PR have their edits read, with the workflow's
+    // token.
+    #[test]
+    fn a_failure_issue_that_others_changed_counts_for_nothing() {
+        let by = |login: &str| Some(Editor::Login(login.to_owned()));
+        let edited = |title, body| Ok(Edits { title, body, comments: Vec::new() });
+        for (edits, files) in [
+            (edited(by("outsider"), None), true),
+            (edited(None, by(BOT_LOGIN)), true),
+            (edited(by(CI_LOGIN), Some(Editor::Unknown)), true),
+            (edited(Some(Editor::Changed), by(CI_LOGIN)), true),
+            (Err("cannot read who edited #9".to_owned()), true),
+            (edited(by("owner"), by(CI_LOGIN)), false),
+        ] {
+            let fake = Fake {
+                issues: issues() + &ci_issue_line(9, 900),
+                edits: BTreeMap::from([(9, edits.clone())]),
+                ..dropped()
+            };
+            let output = run(&fake, &["failed", "--run", "900"]).expect("handled");
+            assert_eq!(*fake.edit_reads.borrow(), [9], "only #9 is trusted and about #51");
+            let filed = fake.filed.borrow();
+            if files {
+                assert_eq!(output, "filed #70: PR #51 failed in the merge queue (run 900)\n");
+                assert!(!filed[0].1.contains("still open"), "{edits:?}: {}", filed[0].1);
+            } else {
+                assert!(output.starts_with("#9 already records that run 900"), "{output}");
+                assert!(filed.is_empty(), "the owner's rename keeps it");
+            }
+        }
     }
 
     // Goal: a failure of a later merge group of the same PR, whose run tested another commit

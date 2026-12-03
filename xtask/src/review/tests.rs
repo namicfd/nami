@@ -8,14 +8,16 @@ use std::sync::atomic::AtomicU32;
 use std::{env, fs, process, slice};
 
 use super::findings::{self, Finding, Findings};
-use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
+use super::forge::{
+    ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, PullFacts, Reply,
+};
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
     App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
     describe_owner_comments, describe_threads, execute, select, unsettled,
 };
-use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
+use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
 use crate::json;
 use crate::task::plan::Task;
@@ -43,6 +45,11 @@ struct Fake {
     issues: Vec<Issue>,
     comments: Vec<PullComment>,
     events: Vec<(u32, LabelEvent)>,
+    /// The issues' comments, by issue.
+    issue_comments: Vec<(u32, Comment)>,
+    /// Who edited the issues that anyone edited, or why that cannot be read; nobody edited the
+    /// others or their comments.
+    edits: Vec<(u32, Result<Edits, String>)>,
     reviews: Vec<EarlierReview>,
     writes: RefCell<Vec<String>>,
 }
@@ -77,9 +84,24 @@ impl Forge for Fake {
         found.cloned().ok_or_else(|| "Not Found (HTTP 404)".to_owned())
     }
 
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String> {
+        let number = read.number;
         let events = self.events.iter().filter(|(of, _)| *of == number);
-        Ok((events.map(|(_, event)| event.clone()).collect(), Vec::new()))
+        let comments: Vec<Comment> = self
+            .issue_comments
+            .iter()
+            .filter(|(of, _)| *of == number)
+            .map(|(_, comment)| comment.clone())
+            .collect();
+        let listed = comments.iter().map(|comment| (comment.id, None)).collect();
+        let unedited = Ok(Edits { title: None, body: None, comments: listed });
+        let found = self.edits.iter().find(|(of, _)| *of == number);
+        let edits = found.map_or(unedited, |(_, edits)| edits.clone())?;
+        Ok(IssueHistory {
+            events: events.map(|(_, event)| event.clone()).collect(),
+            comments,
+            edits,
+        })
     }
 
     fn comments(&self, _number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
@@ -153,6 +175,8 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
         issues: Vec::new(),
         comments: Vec::new(),
         events: Vec::new(),
+        issue_comments: Vec::new(),
+        edits: Vec::new(),
         reviews: Vec::new(),
         writes: RefCell::new(Vec::new()),
     }
@@ -411,6 +435,72 @@ fn issues_that_the_title_or_description_mentions_are_described() {
     mentioning.body = "No issue here.\n".to_owned();
     let none = describe_mentions(&fake, &owners(), &mentioning);
     assert_eq!(none, "The title and description mention no issue.\n");
+}
+
+// Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone
+// but its author or a code owner changed last, or that changed while it was read, is not
+// described, in fixed words that name nobody; one whose edits cannot be read is not
+// confirmed; and the bot's decision record that
+// someone else edited no longer answers the bot's removal of `needs-decision`, while the
+// unedited record does.
+#[test]
+fn follow_up_issues_that_others_changed_are_not_described() {
+    let at = |time: &str| Timestamp::parse(time).unwrap();
+    let mut fake = follow_up_fake();
+    let issue = |number: u32, title: &str| Issue {
+        number,
+        title: title.to_owned(),
+        author: "nami-agent[bot]".to_owned(),
+        is_open: true,
+        is_pull_request: false,
+        labels: vec!["bug".to_owned()],
+        body: String::new(),
+    };
+    let titles = ["Recorded", "Record rewritten", "Renamed", "Unknown edits", "Changed"];
+    fake.issues = (22..).zip(titles).map(|(number, title)| issue(number, title)).collect();
+    for number in [22, 23] {
+        let event = |added: bool, time: &str| LabelEvent {
+            label: "needs-decision".to_owned(),
+            actor: "nami-agent[bot]".to_owned(),
+            added,
+            created_at: at(time),
+        };
+        fake.events.push((number, event(true, "2026-11-26T08:00:00Z")));
+        fake.events.push((number, event(false, "2026-11-26T08:10:00Z")));
+        let record = Comment {
+            id: u64::from(number),
+            author: "nami-agent[bot]".to_owned(),
+            body: "<!-- nami:decision -->\nDecision: Go.\nDecided by: @owner, 2026-11-26\n\
+                   Source: lead session\n"
+                .to_owned(),
+            created_at: at("2026-11-26T08:10:00Z"),
+            updated_at: at("2026-11-26T08:10:00Z"),
+        };
+        fake.issue_comments.push((number, record));
+    }
+    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    fake.edits = vec![
+        (23, Ok(Edits { title: None, body: None, comments: vec![(23, by("outsider"))] })),
+        (24, Ok(Edits { title: by("outsider"), body: None, comments: Vec::new() })),
+        (25, Err("cannot read who edited #25".to_owned())),
+        (26, Ok(Edits { title: None, body: Some(Editor::Changed), comments: Vec::new() })),
+    ];
+    let listed = "## Follow-up issues\n\n#22 #23 #24 #25 #26\n";
+    let text = describe_follow_ups(&fake, &owners(), listed);
+    assert!(text.contains("- #22: open and workable (trusted,"), "the record counts: {text}");
+    assert!(text.contains("- #23: not described: #23 "), "the rewritten record: {text}");
+    for number in [24, 26] {
+        let edited = format!(
+            "- #{number}: not described: its title or body was last changed by someone who is \
+             neither its author nor a code owner, or changed while it was read; `cargo xtask \
+             task ready` does not list it\n"
+        );
+        assert!(text.contains(&edited), "{text}");
+    }
+    assert!(text.contains("- #25: not found, or GitHub could not be asked"), "{text}");
+    for hidden in ["Record rewritten", "Renamed", "Unknown edits", "Changed", "outsider"] {
+        assert!(!text.contains(hidden), "{hidden}: {text}");
+    }
 }
 
 // Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.

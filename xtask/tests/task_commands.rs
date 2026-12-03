@@ -39,6 +39,8 @@ struct Fake {
     comments: Vec<(u32, Comment)>,
     /// Who edited the issues that anyone edited; nobody edited the others or their comments.
     edits: Vec<(u32, Edits)>,
+    /// The issues whose edits cannot be read, while the others' can.
+    unreadable_edits: Vec<u32>,
     queued: Vec<u32>,
     /// The pull requests whose head branch is in a fork.
     forks: Vec<u32>,
@@ -79,7 +81,8 @@ impl GitHub for Fake {
 
     fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
         let number = read.number;
-        if self.is_down || self.partly_down == Some(Partly::Edits) {
+        let is_unreadable = self.unreadable_edits.contains(&number);
+        if self.is_down || self.partly_down == Some(Partly::Edits) || is_unreadable {
             return Err(format!("cannot read who edited #{number}"));
         }
         if let Some((_, edits)) = self.edits.iter().find(|(of, _)| *of == number) {
@@ -1060,6 +1063,48 @@ fn two_issues_of_one_merge_group_take_one_session() {
     assert!(
         in_flight.contains("#45 says `Fixes #3`, and it records a failure of #45"),
         "{in_flight}"
+    );
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: a queue-failure issue counts as a sibling only while its author or a code owner changed
+// its text last (ADR-20261203-2138): one that an outsider renamed holds nothing. When a
+// sibling's edits cannot be read, what the PR's other queue-failure issues wait for is unknown:
+// `ready` leaves them out and fails, `claim` refuses them, and `status` says so; other issues
+// are listed as before.
+#[test]
+fn queue_failures_that_others_changed_hold_nothing() {
+    let (root, clone, vocabulary) = ci_setup("queue-failures-edited");
+    let ci = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
+    let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
+    let issues = vec![ci, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
+    let mut github = Fake { issues, ..Fake::default() };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
+    assert!(claimed.contains("Open issue #4 records a failure of #45 too"), "{claimed}");
+    let left = "a\tTask a\nissue-5\tIssue 5\n";
+    assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "#4 waits while #3 is claimed");
+
+    let renamed = Some(Editor::Login("outsider".to_owned()));
+    github.edits = vec![(3, Edits { title: renamed, body: None, comments: Vec::new() })];
+    let ready = task(&github, &["ready"]).expect("#3 is no sibling now");
+    assert!(ready.contains("issue-4\t") && ready.contains("issue-5\t"), "{ready}");
+
+    github.edits = Vec::new();
+    github.unreadable_edits = vec![3];
+    let partial = task(&github, &["ready"]).expect_err("#4's holds are unknown");
+    let start = "1 issue(s) left out because their state is unknown or cannot be checked";
+    assert!(partial.starts_with(start) && partial.ends_with(&format!("\n{left}")), "{partial}");
+    let refused = task(&github, &["claim", "issue-4"]).expect_err("unknown holds");
+    let reason = "cannot claim `issue-4`: which PR queue-failure issue #3 holds is unknown: \
+                  cannot read who edited #3";
+    assert_eq!(refused, reason);
+    let status = task(&github, &["status"]).expect("status works");
+    let line = status.lines().find(|line| line.starts_with("issue-3 ")).unwrap_or("");
+    assert!(line.contains("; its fix's state is unknown: which PR queue-failure"), "{status}");
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
     );
     fs::remove_dir_all(&root).expect("cleanup");
 }
