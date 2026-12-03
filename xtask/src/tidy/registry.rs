@@ -708,63 +708,55 @@ pub struct Built {
     pub reference: &'static str,
 }
 
-/// One row of [`BUILT`], with its fields in order, so that the table reads as rows.
-const fn built(
-    id: &'static str,
-    mechanism: &'static str,
-    description: &'static str,
-    detail: &'static str,
-    reference: &'static str,
-) -> Built {
-    Built { id, mechanism, description, detail, reference }
-}
-
 /// The built tests and CI jobs, with what each sees and misses. Keep the rows sorted by id.
 /// When a planned test or CI job is built, its row moves here from [`PLANNED`].
 pub const BUILT: &[Built] = &[
-    built(
-        "clippy-fixtures",
-        "test",
-        "`xtask/tests/clippy_fixtures.rs` plants a violation in `xtask/fixtures/clippy/` for every \
-         lint that the workspace lint tables switch on and every path that `clippy.toml` bans, \
-         runs clippy on them under the root's lint tables and `clippy.toml`, and fails when one \
-         does not fire.",
-        "It sees the lints that `[workspace.lints.rust]` and `[workspace.lints.clippy]` set to \
-         `warn`, `deny` or `forbid`, each of which needs a fixture, while a fixture for any other \
-         lint fails; the `[clippy:..]` and `[rustc:..]` tags of the style guide, each of which \
-         must name such a lint; and every entry of `disallowed-macros`, `disallowed-methods` and \
-         `disallowed-types`, which must be reported by its path. The lints of ADR-0033, point 2, \
-         are also listed by name in the test, so dropping one from the lint tables fails even with \
-         its fixture deleted. It misses: a group, \
-         such as `pedantic`, is proven by one planted member, not lint by lint; each lint is \
-         proven on one planted form, not on every form it should catch; the level is not \
-         checked, since clippy runs with `--cap-lints=warn` and `-D warnings` in `just` and CI is \
-         what makes a `warn` gate; a lint left at its default level, or set in a crate's own \
-         source, such as `#![warn(..)]` in `lints/src/lib.rs`, is not planted.",
-        "ADR-0018",
-    ),
-    built(
-        "doc-example-sync",
-        "test",
-        "`xtask/tests/style_guide_examples.rs` holds every code block of `docs/TIGER_STYLE.md` to \
-         the gate of a nami source file: a `rust` block must be formatted, compile with no clippy \
-         diagnostic under the workspace lint tables, pass tidy's source rules and average two \
-         assertions per non-trivial function; a `rust excerpt=<path>` block must equal \
-         consecutive lines of a compiled source file under `crates/`.",
-        "It rejects any other info string, another language among them, and any Markdown outside \
-         the subset on which it and `CommonMark` agree, so that no code hides from it. It rejects \
-         the attributes `expect`, `cfg` other than a whole `cfg(test)`, `rustfmt`, `rustfmt_skip` \
-         and `path`, the macros `macro_rules!`, `include!`, `include_str!` and `include_bytes!`, \
-         and code blocks in doc comments. Planted canaries prove that the output of clippy and \
-         rustfmt is read. It misses: test functions are not counted for the assertion density; \
-         no example is run, so its tests and runtime assertions are compiled and linted, never \
-         executed; an excerpt is not compiled on its own, only its file is, and an excerpt of an \
-         item under a `cfg` is not compiled when its file is; a copy of real code that is not \
-         marked as an excerpt is checked as an example, not against its source; the rules for \
-         `crates/kernels` alone do not apply, and the scratch crate links `std`; the dylint lints \
-         do not run on the scratch crate.",
-        "ADR-0013",
-    ),
+    Built {
+        id: "clippy-fixtures",
+        mechanism: "test",
+        description: "`xtask/tests/clippy_fixtures.rs` plants a violation in \
+                      `xtask/fixtures/clippy/` for every lint that the workspace lint tables \
+                      switch on and every path that `clippy.toml` bans, runs clippy on them under \
+                      the root's lint tables and `clippy.toml`, and fails when one does not fire.",
+        detail: "It sees the lints that `[workspace.lints.rust]` and `[workspace.lints.clippy]` \
+                 set to `warn`, `deny` or `forbid`, each of which needs a fixture, while a fixture \
+                 for any other lint fails; the `[clippy:..]` and `[rustc:..]` tags of the style \
+                 guide, each of which must name such a lint; and every entry of \
+                 `disallowed-macros`, `disallowed-methods` and `disallowed-types`, which must be \
+                 reported by its path. The lints of ADR-0033, point 2, are also listed by name in \
+                 the test, so dropping one from the lint tables fails even with its fixture \
+                 deleted. It misses: a group, such as `pedantic`, is proven by one planted member, \
+                 not lint by lint; each lint is proven on one planted form, not on every form it \
+                 should catch; the level is not checked, since clippy runs with \
+                 `--cap-lints=warn` and `-D warnings` in `just` and CI is what makes a `warn` \
+                 gate; a lint left at its default level, or set in a crate's own source, such as \
+                 `#![warn(..)]` in `lints/src/lib.rs`, is not planted.",
+        reference: "ADR-0018",
+    },
+    Built {
+        id: "doc-example-sync",
+        mechanism: "test",
+        description: "`xtask/tests/style_guide_examples.rs` holds every code block of \
+                      `docs/TIGER_STYLE.md` to the gate of a nami source file: a `rust` block \
+                      must be formatted, compile with no clippy diagnostic under the workspace \
+                      lint tables, pass tidy's source rules and average two assertions per \
+                      non-trivial function; a `rust excerpt=<path>` block must equal consecutive \
+                      lines of a compiled source file under `crates/`.",
+        detail: "It rejects any other info string, another language among them, and any Markdown \
+                 outside the subset on which it and `CommonMark` agree, so that no code hides \
+                 from it. It rejects the attributes `expect`, `cfg` other than a whole \
+                 `cfg(test)`, `rustfmt`, `rustfmt_skip` and `path`, the macros `macro_rules!`, \
+                 `include!`, `include_str!` and `include_bytes!`, and code blocks in doc \
+                 comments. Planted canaries prove that the output of clippy and rustfmt is read. \
+                 It misses: test functions are not counted for the assertion density; no example \
+                 is run, so its tests and runtime assertions are compiled and linted, never \
+                 executed; an excerpt is not compiled on its own, only its file is, and an \
+                 excerpt of an item under a `cfg` is not compiled when its file is; a copy of \
+                 real code that is not marked as an excerpt is checked as an example, not against \
+                 its source; the rules for `crates/kernels` alone do not apply, and the scratch \
+                 crate links `std`; the dylint lints do not run on the scratch crate.",
+        reference: "ADR-0013",
+    },
 ];
 
 /// The tidy rules that compare the tree's documents with this binary's own registry.
