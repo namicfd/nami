@@ -146,13 +146,13 @@ fn main_of(remote: &str) -> String {
     format!("{remote}/main")
 }
 
-/// The label events of `found`, its trusted comments if [`trust::unworkable`] needs them, and
-/// who last changed its text.
+/// The label events of `found`, its comments if [`trust::unworkable`] needs them, and who last
+/// changed its text: what [`trust::edited`] and [`trust::unworkable`] judge it by.
 ///
-/// The comments are read only when [`trust::needs_record`] says so, and come as
-/// [`trust::authored_texts`]: one that others changed last keeps its place but not its text.
-/// [`trust::edited`] judges the edits. `found` was read before this, so an edit since then is
-/// seen.
+/// The comments are read only when [`trust::needs_record`] says so. They are every author's,
+/// as [`trust::authored_texts`]: one that others changed last keeps its place but not its text.
+/// They go only to [`trust::unworkable`], which reads only the bot's. `found` was read before
+/// this, so one edit since then is seen.
 ///
 /// # Errors
 ///
@@ -166,9 +166,7 @@ pub fn history(
     let comments =
         if trust::needs_record(found, &events) { github.comments(found.number)? } else { vec![] };
     let edits = github.edits(found.number)?;
-    let texts = trust::authored_texts(&comments, &edits, trust);
-    assert_eq!(texts.len(), comments.len(), "every comment keeps its place");
-    Ok((events, texts, edits))
+    Ok((events, trust::authored_texts(&comments, &edits, trust), edits))
 }
 
 /// Prints a trusted issue and its trusted comments. The edits are read after the text, so an

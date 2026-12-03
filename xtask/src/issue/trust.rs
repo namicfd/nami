@@ -428,7 +428,6 @@ pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
         let other = last.as_ref().filter(|editor| !vouches(editor, &issue.author, trust));
         other.map(|editor| (part, editor))
     })?;
-    assert!(!vouches(editor, &issue.author, trust), "only another's edit refuses an issue");
     let who = match editor {
         Editor::Login(login) => format!("`{login}`"),
         Editor::Unknown => "an editor whom GitHub does not name".to_owned(),
@@ -458,19 +457,10 @@ fn is_authored(comment: &Comment, edits: &Edits, trust: &Trust) -> bool {
 /// it is no record.
 #[must_use]
 pub fn authored_texts(comments: &[Comment], edits: &Edits, trust: &Trust) -> Vec<Comment> {
-    let texts: Vec<Comment> = comments
-        .iter()
-        .map(|comment| {
-            let body = if is_authored(comment, edits, trust) {
-                comment.body.clone()
-            } else {
-                String::new()
-            };
-            Comment { body, ..comment.clone() }
-        })
-        .collect();
-    assert_eq!(texts.len(), comments.len(), "every comment keeps its place");
-    texts
+    let text_of = |comment: &Comment| {
+        if is_authored(comment, edits, trust) { comment.body.clone() } else { String::new() }
+    };
+    comments.iter().map(|comment| Comment { body: text_of(comment), ..comment.clone() }).collect()
 }
 
 /// The comments that agents read, and how many others were left out.

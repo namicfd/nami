@@ -163,7 +163,8 @@ pub trait GitHub {
     fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String>;
 
     /// Who last changed the text of issue `number` and of its latest comments. Read it after
-    /// the text it vouches for: an edit between the two reads is then seen, not missed.
+    /// the text it vouches for, so that one edit between the two reads is seen; another's edit
+    /// followed by its author's, both in between, is not (ADR-20261203-2138).
     ///
     /// # Errors
     ///
@@ -322,6 +323,11 @@ const EDITS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!)
 ///
 /// Names the field that is missing or has the wrong type: the edits are then unknown.
 pub fn edits_from_json(graphql: &Value) -> Result<Edits, String> {
+    // A field that failed comes back `null` beside an `errors` member, and a `null`
+    // `lastEditedAt` would read as never edited.
+    if graphql.get("errors").is_some_and(|errors| *errors != Value::Null) {
+        return Err("GitHub answered with errors".to_owned());
+    }
     let path = ["data", "repository", "issue"];
     let found = path.iter().try_fold(graphql, |inner, key| inner.get(key));
     let issue = found
@@ -343,9 +349,7 @@ pub fn edits_from_json(graphql: &Value) -> Result<Edits, String> {
             Ok((id.ok_or("a comment has no `fullDatabaseId`")?, last_edit(node)?))
         })
         .collect();
-    let edits = Edits { title, body: last_edit(issue)?, comments: comments? };
-    assert!(edits.comments.len() <= EDITED_COMMENTS_MAX, "one page of comments");
-    Ok(edits)
+    Ok(Edits { title, body: last_edit(issue)?, comments: comments? })
 }
 
 /// Who last edited the body of `node`, an issue or a comment, or `None` if nobody did. Its
@@ -440,9 +444,7 @@ fn as_number(value: &Value) -> Option<u32> {
 /// A comment ID in decimal digits, as REST writes its `id` and GraphQL its `fullDatabaseId`.
 fn comment_id_of(digits: &str) -> Option<u64> {
     let is_canonical = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
-    let id = digits.parse().ok().filter(|_| is_canonical);
-    assert!(id.is_none_or(|value: u64| value > 0), "a canonical ID is positive");
-    id
+    digits.parse().ok().filter(|_| is_canonical)
 }
 
 /// The GitHub repository, `owner/name`, that `remote` of the checkout at `root` points to, or
@@ -894,10 +896,24 @@ mod tests {
         }
         let user = EDITS.replace(bot, r#"{"__typename": "User", "login": "nami-agent"}"#);
         assert_eq!(read(&user).map(|edits| edits.body), Ok(login("nami-agent")), "not the bot");
-        let gone = EDITS.replace(r#"{"__typename": "User", "login": "Owner"}"#, "null");
+        let renamer = r#"{"__typename": "User", "login": "Owner"}"#;
+        let gone = EDITS.replace(renamer, "null");
         assert_eq!(read(&gone).map(|edits| edits.title), Ok(Some(Editor::Unknown)), "renamer");
+        let by_app = EDITS.replace(renamer, r#"{"__typename": "Bot", "login": "nami-ci"}"#);
+        assert_eq!(read(&by_app).map(|edits| edits.title), Ok(login("nami-ci[bot]")), "an app");
+        // GitHub lists `userContentEdits` newest first: the first node is the last edit.
+        let owner = r#"{"editor": {"__typename": "User", "login": "Owner"}}"#;
+        let history = |nodes: &str| {
+            let one = format!(r#""userContentEdits": {{"nodes": [{{"editor": {bot}}}]}}"#);
+            EDITS.replacen(&one, &format!(r#""userContentEdits": {{"nodes": [{nodes}]}}"#), 1)
+        };
+        let newest_first = history(&format!(r#"{{"editor": {bot}}}, {owner}"#));
+        assert_eq!(read(&newest_first).map(|e| e.body), Ok(login("nami-agent[bot]")), "newest");
+        let oldest_first = history(&format!(r#"{owner}, {{"editor": {bot}}}"#));
+        assert_eq!(read(&oldest_first).map(|e| e.body), Ok(Some(Editor::Unknown)), "disagree");
         let renames = r#""timelineItems": {"nodes": [{"actor": null}, "#;
         let broken = [
+            (EDITS.replacen('{', r#"{"errors": [{"message": "x"}], "#, 1), "answered with errors"),
             (EDITS.replace(r#""timelineItems": {"nodes": ["#, renames), "than the last rename"),
             (EDITS.replace(r#""issue": {"#, r#""issue": null, "x": {"#), "`data.repository.issue`"),
             (EDITS.replace(r#""comments""#, r#""notes""#), "`comments.nodes`"),
