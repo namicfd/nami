@@ -1,0 +1,341 @@
+//! Finds a heredoc operator in a shell command, for the `pre-bash` hook.
+//!
+//! A heredoc that ends early makes bash run the rest of its text as commands, so agents write
+//! text to a file with the Write tool and pass the file instead (AGENTS.md, Workflow). The hook
+//! refuses a command in which [`operator`] finds a heredoc.
+//!
+//! The scan is a conservative tokenizer, not a shell parser. A heredoc operator is `<<`, an
+//! optional `-`, optional blanks, then the start of a word, which may be quoted (`<<EOF`,
+//! `<<-'EOF'`, `<< "EOF"`). It counts in shell words: the command itself, a subshell, and the
+//! inside of `$(..)`, `<(..)`, `>(..)` and backquotes, also when those sit inside double quotes,
+//! as in `git commit -m "$(cat <<'EOF' ..)"`. It does not count:
+//!
+//! - a here-string, `<<<`;
+//! - text in single quotes, `$'..'` or double quotes, such as a `--jq` filter;
+//! - `$((..))` and `((..))` arithmetic, such as `$((1 << 3))`;
+//! - a comment, from a `#` that starts a word to the end of its line;
+//! - a backslash-escaped `<`.
+//!
+//! Known limits, which are notes rather than gaps (a false refusal costs one retry, and the
+//! hook stops honest mistakes, not a command built to dodge it):
+//!
+//! - A command run by another interpreter from a quoted string, as in `bash -c '..'` or `eval
+//!   "$text"`, is not looked into, nor is a script file.
+//! - `case` patterns end in `)`, which closes a `$(` early, so a heredoc later inside that
+//!   substitution may be missed; `${..}` expansions are read as plain words.
+//! - `$((` and `((` always open arithmetic, even where bash would read a subshell in a subshell, as
+//!   in `((cd a; cat <<EOF) )`.
+//! - Nesting deeper than [`DEPTH_MAX`] ends the scan with no finding, so the hook fails open.
+
+/// Deepest nesting of substitutions, quotes and arithmetic that the scan follows.
+const DEPTH_MAX: usize = 64;
+
+/// The bytes that end a shell word outside quotes, besides blanks and newlines.
+const METACHARACTERS: &[u8] = b";&|()<>";
+
+/// What closes the innermost construct that the scan is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Context {
+    /// Shell words: the command itself, or a subshell or substitution, closed by `)`.
+    Words,
+    /// Shell words inside backquotes, closed by the next backquote.
+    Backquoted,
+    /// Inside double quotes, closed by `"`.
+    DoubleQuoted,
+    /// Inside `$((` or `((`, closed by `))`; holds the number of inner `(` still open.
+    Arithmetic(u32),
+}
+
+/// The byte offset in `command` of its first heredoc operator, as the module doc defines it, or
+/// `None` if there is none.
+#[must_use]
+pub fn operator(command: &str) -> Option<usize> {
+    let mut scan = Scan { bytes: command.as_bytes(), position: 0, stack: vec![Context::Words] };
+    // Every step moves past at least one byte, so the scan ends within this bound.
+    for _ in 0..=command.len() {
+        let before = scan.position;
+        if before >= command.len() {
+            return None;
+        }
+        let context = *scan.stack.last().expect("the outermost context is never closed");
+        let step = match context {
+            Context::Words | Context::Backquoted => scan.words(context),
+            Context::DoubleQuoted => scan.double_quoted(),
+            Context::Arithmetic(open) => scan.arithmetic(open),
+        };
+        match step {
+            Step::Next => assert!(scan.position > before, "every step moves forward"),
+            Step::Heredoc => {
+                let rest = command.get(before..).unwrap_or_default();
+                assert!(rest.starts_with("<<"), "a heredoc starts with `<<`: {rest:?}");
+                return Some(before);
+            }
+            Step::TooDeep => return None,
+        }
+    }
+    unreachable!("the scan of {} bytes took more steps than bytes", command.len())
+}
+
+/// The outcome of one step of the scan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The scan moved forward; go on.
+    Next,
+    /// A heredoc operator starts at the current position.
+    Heredoc,
+    /// The nesting went past [`DEPTH_MAX`]; stop with no finding.
+    TooDeep,
+}
+
+/// A scan over the bytes of one command. Every byte that matters is ASCII, and no byte of a
+/// multi-byte UTF-8 character is, so the scan reads bytes.
+struct Scan<'a> {
+    /// The command.
+    bytes: &'a [u8],
+    /// The offset of the next byte to read.
+    position: usize,
+    /// The open constructs, outermost first; the first is always [`Context::Words`].
+    stack: Vec<Context>,
+}
+
+impl Scan<'_> {
+    /// The byte `offset` bytes past the position, if the command has one.
+    fn at(&self, offset: usize) -> Option<u8> {
+        self.bytes.get(self.position + offset).copied()
+    }
+
+    /// True if the command continues with `text` at the position.
+    fn continues_with(&self, text: &[u8]) -> bool {
+        self.bytes.get(self.position..).is_some_and(|rest| rest.starts_with(text))
+    }
+
+    /// Moves `count` bytes forward, at most to the end of the command.
+    fn advance(&mut self, count: usize) -> Step {
+        assert!(count > 0, "a step moves forward");
+        self.position = (self.position + count).min(self.bytes.len());
+        Step::Next
+    }
+
+    /// Opens `context` after moving `count` bytes forward, unless that is too deep.
+    fn open(&mut self, context: Context, count: usize) -> Step {
+        if self.stack.len() >= DEPTH_MAX {
+            return Step::TooDeep;
+        }
+        self.stack.push(context);
+        self.advance(count)
+    }
+
+    /// Closes the innermost context after moving `count` bytes forward. The outermost one stays
+    /// open, so a stray `)` is read as a plain byte.
+    fn close(&mut self, count: usize) -> Step {
+        if self.stack.len() > 1 {
+            let closed = self.stack.pop();
+            assert!(closed.is_some(), "a context was open to close");
+        }
+        assert!(!self.stack.is_empty(), "the outermost context stays open");
+        self.advance(count)
+    }
+
+    /// One step in shell words, outside any quotes.
+    fn words(&mut self, context: Context) -> Step {
+        assert!(matches!(context, Context::Words | Context::Backquoted), "{context:?} is words");
+        let byte = self.at(0).expect("the caller checked the end");
+        match byte {
+            b'\\' => self.advance(2),
+            b'\'' => self.skip_single_quoted(),
+            b'"' => self.open(Context::DoubleQuoted, 1),
+            b'`' if context == Context::Backquoted => self.close(1),
+            b'`' => self.open(Context::Backquoted, 1),
+            b'$' => self.dollar(context),
+            b'(' if self.at(1) == Some(b'(') => self.open(Context::Arithmetic(0), 2),
+            b'(' => self.open(Context::Words, 1),
+            b')' if context == Context::Words => self.close(1),
+            b'#' if self.starts_word() => self.skip_comment(),
+            b'<' if self.continues_with(b"<<<") => self.advance(3),
+            b'<' if self.continues_with(b"<<") && self.word_follows(2) => Step::Heredoc,
+            _ => self.advance(1),
+        }
+    }
+
+    /// One step inside double quotes.
+    fn double_quoted(&mut self) -> Step {
+        let byte = self.at(0).expect("the caller checked the end");
+        match byte {
+            b'\\' => self.advance(2),
+            b'"' => self.close(1),
+            b'`' => self.open(Context::Backquoted, 1),
+            b'$' => self.dollar(Context::DoubleQuoted),
+            _ => self.advance(1),
+        }
+    }
+
+    /// One step inside arithmetic with `open` inner parentheses still open.
+    fn arithmetic(&mut self, open: u32) -> Step {
+        let byte = self.at(0).expect("the caller checked the end");
+        match byte {
+            b'(' => {
+                self.set_innermost(Context::Arithmetic(open + 1));
+                self.advance(1)
+            }
+            b')' if open == 0 && self.at(1) == Some(b')') => self.close(2),
+            b')' if open == 0 => self.close(1),
+            b')' => {
+                self.set_innermost(Context::Arithmetic(open - 1));
+                self.advance(1)
+            }
+            b'$' => self.dollar(Context::Arithmetic(open)),
+            _ => self.advance(1),
+        }
+    }
+
+    /// Replaces the innermost context, which is arithmetic, with `context`.
+    fn set_innermost(&mut self, context: Context) {
+        let innermost = self.stack.last_mut().expect("the scan is inside a context");
+        assert!(matches!(innermost, Context::Arithmetic(_)), "only arithmetic counts parentheses");
+        *innermost = context;
+    }
+
+    /// A `$` in `context` and what it opens: arithmetic, a command substitution, or, in shell
+    /// words, an ANSI-C quoted string.
+    fn dollar(&mut self, context: Context) -> Step {
+        assert_eq!(self.at(0), Some(b'$'), "the scan is at a dollar sign");
+        let in_words = matches!(context, Context::Words | Context::Backquoted);
+        if self.continues_with(b"$((") {
+            self.open(Context::Arithmetic(0), 3)
+        } else if self.continues_with(b"$(") {
+            self.open(Context::Words, 2)
+        } else if in_words && self.continues_with(b"$'") {
+            self.skip_ansi_quoted()
+        } else {
+            self.advance(1)
+        }
+    }
+
+    /// Moves past a single-quoted string, or to the end of the command if nothing closes it.
+    fn skip_single_quoted(&mut self) -> Step {
+        assert_eq!(self.at(0), Some(b'\''), "the scan is at an opening quote");
+        let rest = self.bytes.get(self.position + 1..).unwrap_or_default();
+        let length = rest.iter().position(|&byte| byte == b'\'').map_or(rest.len(), |at| at + 1);
+        assert!(length <= rest.len(), "the string ends within the command");
+        self.advance(1 + length)
+    }
+
+    /// Moves past a `$'..'` string, in which a backslash escapes the next byte.
+    fn skip_ansi_quoted(&mut self) -> Step {
+        let start = self.position + 2;
+        let rest = self.bytes.get(start..).unwrap_or_default();
+        let mut escaped = false;
+        let mut length = rest.len();
+        for (index, &byte) in rest.iter().enumerate() {
+            match byte {
+                _ if escaped => escaped = false,
+                b'\\' => escaped = true,
+                b'\'' => {
+                    length = index + 1;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(length <= rest.len(), "the string ends within the command");
+        self.advance(2 + length)
+    }
+
+    /// True if the byte at the position starts a word: it is first, or follows a blank, a
+    /// newline or a metacharacter.
+    fn starts_word(&self) -> bool {
+        let Some(before) = self.position.checked_sub(1) else { return true };
+        let previous = self.bytes.get(before).copied().expect("the position is within the command");
+        previous.is_ascii_whitespace() || METACHARACTERS.contains(&previous)
+    }
+
+    /// Moves to the newline that ends a comment, or to the end of the command.
+    fn skip_comment(&mut self) -> Step {
+        let rest = self.bytes.get(self.position..).unwrap_or_default();
+        let length = rest.iter().position(|&byte| byte == b'\n').unwrap_or(rest.len());
+        assert!(length > 0, "a comment starts with `#`");
+        self.advance(length)
+    }
+
+    /// True if a heredoc word follows `offset` bytes past the position: an optional `-`,
+    /// optional blanks, then a byte that may start a word (quotes included).
+    fn word_follows(&self, offset: usize) -> bool {
+        let after = self.bytes.get(self.position + offset..).unwrap_or_default();
+        let word = after.strip_prefix(b"-").unwrap_or(after);
+        let first = word.iter().find(|&&byte| byte != b' ' && byte != b'\t');
+        first.is_some_and(|byte| !byte.is_ascii_whitespace() && !METACHARACTERS.contains(byte))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::operator;
+
+    // Goal: every common way to write a heredoc is found, at the offset of its `<<`, also
+    // inside a command substitution in double quotes, in backquotes and in a subshell.
+    #[test]
+    fn heredocs_are_found() {
+        let cases = [
+            ("cat > notes.md <<EOF\ntext\nEOF", 15),
+            ("cat > notes.md << EOF\ntext\nEOF", 15),
+            ("cat <<-EOF\n\ttext\n\tEOF", 4),
+            ("cat <<- 'EOF'\ntext\nEOF", 4),
+            ("git commit -F - <<'MSG'\nSubject\nMSG", 16),
+            ("gh pr create --body-file - <<\"BODY\"\ntext\nBODY", 27),
+            ("git commit -m \"$(cat <<'EOF'\nSubject\nEOF\n)\"", 21),
+            ("echo `cat <<EOF\nx\nEOF\n`", 10),
+            ("(cd docs && cat <<EOF > a\nx\nEOF\n)", 16),
+            ("x=$(cat <<EOF\nx\nEOF\n)", 8),
+            ("diff <(cat <<A\nx\nA\n) b", 11),
+            ("echo '<<EOF' && cat <<EOF\nx\nEOF", 20),
+            ("echo $((1 << 3)) && cat <<EOF\nx\nEOF", 24),
+            ("cat<<EOF\nx\nEOF", 3),
+            ("echo $# <<EOF\nx\nEOF", 8),
+            ("echo é <<EOF\nx\nEOF", 8),
+        ];
+        for (command, offset) in cases {
+            assert_eq!(operator(command), Some(offset), "{command:?}");
+        }
+    }
+
+    // Goal: what only looks like a heredoc is let through: here-strings, `<<` in single, ANSI-C
+    // or double quotes, in a `--jq` filter, in arithmetic, in a comment, escaped, or with no
+    // word after it.
+    #[test]
+    fn lookalikes_are_not_heredocs() {
+        let cases = [
+            "grep -c x <<< \"$text\"",
+            "wc -w <<<'one two'",
+            "echo 'a << b'",
+            "echo \"a << b\"",
+            "echo $'it\\'s <<EOF'",
+            "printf '%s\\n' \"$(echo \"<<EOF\")\"",
+            "gh api repos/o/r/pulls --jq '.[] | select(.n << 2)'",
+            "gh api repos/o/r/pulls --jq \".[] | .a << .b\"",
+            "echo $((1 << 3))",
+            "echo $(( (1 + 2) << 3 ))",
+            "(( x <<= 2 ))",
+            "echo \"$((1 << 3))\"",
+            "ls # cat <<EOF",
+            "ls\n# then cat <<EOF\nls",
+            "echo \\<<EOF",
+            "echo a <<",
+            "echo a << ;",
+            "echo 'unclosed << quote",
+            "",
+        ];
+        for command in cases {
+            assert_eq!(operator(command), None, "{command:?}");
+        }
+    }
+
+    // Goal: nesting past the depth limit ends the scan with no finding, so the hook fails open
+    // rather than refusing every deep command; within the limit the heredoc is found.
+    #[test]
+    fn nesting_past_the_limit_fails_open() {
+        let deep = |depth: usize| format!("{}cat <<EOF\nx\nEOF\n{}", "$(".repeat(depth), ")");
+        let within = super::DEPTH_MAX - 1;
+        assert_eq!(operator(&deep(within)), Some(2 * within + 4), "found within the limit");
+        assert_eq!(operator(&deep(super::DEPTH_MAX)), None, "past the limit");
+    }
+}
