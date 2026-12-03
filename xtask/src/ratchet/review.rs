@@ -34,6 +34,7 @@
 //! whoever `GH_TOKEN` names; the tests use fixed data.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -645,6 +646,10 @@ const THREADS_QUERY: &str = "query($o:String!,$r:String!,$n:Int!,$c:String){repo
      endCursor}nodes{isResolved path resolvedBy{__typename login} comments(first:1){nodes{author\
      {__typename login}}}}}}}}";
 
+/// The variables that make `gh` color or format its output for a terminal though it prints to a
+/// pipe, which [`GhReviews`] never passes on.
+const GH_COLOR_VARIABLES: [&str; 2] = ["CLICOLOR_FORCE", "GH_FORCE_TTY"];
+
 /// [`Reviews`] through `gh api`, run in a checkout of the repository.
 #[derive(Debug, Clone)]
 pub struct GhReviews {
@@ -668,13 +673,31 @@ impl GhReviews {
         Self { root: root.to_path_buf(), program: program.to_path_buf() }
     }
 
+    /// `gh api` with `arguments`, in the checkout, reading nothing.
+    ///
+    /// Not the ratchet's `command`, which withholds the token `gh` needs. `gh` prints plain
+    /// output to a pipe unless `CLICOLOR_FORCE` or `GH_FORCE_TTY` says otherwise, so both are
+    /// removed, and what it prints parses whatever the caller's environment sets.
+    fn api_command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(&self.program);
+        for variable in GH_COLOR_VARIABLES {
+            let _removed = command.env_remove(variable);
+        }
+        let _configured =
+            command.arg("api").args(arguments).current_dir(&self.root).stdin(Stdio::null());
+        assert!(
+            GH_COLOR_VARIABLES.iter().all(|variable| {
+                command.get_envs().any(|set| set == (OsStr::new(variable), None))
+            }),
+            "gh is never told to color its output"
+        );
+        command
+    }
+
     /// Runs `gh api` with `arguments` and returns what it printed.
     fn api(&self, arguments: &[&str]) -> Result<String, String> {
-        let output = Command::new(&self.program)
-            .arg("api")
-            .args(arguments)
-            .current_dir(&self.root)
-            .stdin(Stdio::null())
+        let output = self
+            .api_command(arguments)
             .output()
             .map_err(|error| format!("cannot run gh: {error}; install the GitHub CLI"))?;
         if output.status.success() {

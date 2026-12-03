@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::{fs, io};
 
+use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
 use super::plant::Rng;
 use super::tree::{Scratch, is_plain_relative};
@@ -324,60 +325,6 @@ pub(crate) fn parse_located(text: &str) -> Vec<Located> {
         }
     }
     found
-}
-
-/// Where an escape sequence is, in [`without_escapes`].
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Escape {
-    /// In plain text, outside any escape sequence.
-    Outside,
-    /// After `ESC`.
-    Started,
-    /// After `ESC` and intermediate bytes, such as the `(` of `ESC ( B`.
-    Intermediate,
-    /// In the parameters of a control sequence: after `ESC [`, before the final byte.
-    Control,
-    /// In an operating system command, such as a hyperlink: after `ESC ]`, before `BEL` or
-    /// `ESC \`.
-    Command,
-    /// After `ESC` in an operating system command.
-    CommandEnding,
-}
-
-/// `text` without its ANSI escape sequences:
-///
-/// - a control sequence `ESC [ ... final`, such as the `ESC[1mESC[91m` that colors rustc's `error`;
-/// - an operating system command `ESC ] ...`, ended by `BEL` or `ESC \`, such as a hyperlink;
-/// - otherwise `ESC`, any intermediate bytes (`0x20` to `0x2f`), and the character after them.
-fn without_escapes(text: &str) -> String {
-    let intermediate = |character: char| ('\u{20}'..='\u{2f}').contains(&character);
-    let mut plain = String::with_capacity(text.len());
-    let mut state = Escape::Outside;
-    for character in text.chars() {
-        state = match state {
-            Escape::Outside if character == '\u{1b}' => Escape::Started,
-            Escape::Outside => {
-                plain.push(character);
-                Escape::Outside
-            }
-            Escape::Started if character == '[' => Escape::Control,
-            Escape::Started if character == ']' => Escape::Command,
-            Escape::Started | Escape::Intermediate if intermediate(character) => {
-                Escape::Intermediate
-            }
-            Escape::Control if !('\u{40}'..='\u{7e}').contains(&character) => Escape::Control,
-            Escape::Command if character == '\u{1b}' => Escape::CommandEnding,
-            Escape::Command if character != '\u{7}' => Escape::Command,
-            Escape::Started
-            | Escape::Intermediate
-            | Escape::Control
-            | Escape::Command
-            | Escape::CommandEnding => Escape::Outside,
-        };
-    }
-    assert!(plain.len() <= text.len(), "removing escapes adds nothing");
-    assert!(!plain.contains('\u{1b}'), "every escape character is removed");
-    plain
 }
 
 /// Splits `path:line:column`.
@@ -1245,7 +1192,8 @@ mod tests {
     }
 
     // Goal: colored human output, as rustc 1.100 prints it with `--color always`, gives the
-    // located diagnostics of the same output without color; other escapes are dropped too.
+    // located diagnostics of the same output without color, and malformed escapes lose no
+    // diagnostic.
     #[test]
     fn colored_diagnostics_are_read() {
         let plain = "error[E0308]: mismatched types\n --> c.rs:1:26\n  |\n\
@@ -1258,10 +1206,16 @@ mod tests {
         assert_eq!(parse_located(colored), parse_located(plain));
         assert_eq!(parse_located(plain).len(), 2, "both diagnostics are read");
         assert_eq!(super::without_escapes(colored), plain);
-        assert_eq!(super::without_escapes("a\u{1b}7b\u{1b}"), "ab", "short escapes are dropped");
-        assert_eq!(super::without_escapes("a\u{1b}(Bb"), "ab", "with intermediate bytes too");
-        let linked = "\u{1b}]8;;file:///c.rs\u{1b}\\c.rs\u{1b}]8;;\u{7}:1:26";
-        assert_eq!(super::without_escapes(linked), "c.rs:1:26", "hyperlinks are dropped");
+        // Malformed sequences: one ends at its line, and loses neither the next line's
+        // first character nor the header that sets the level.
+        let unended = "\u{1b}[\nerror: x\n  --> c.rs:1:1\n";
+        let error =
+            Located { level: "error".to_owned(), path: "c.rs".to_owned(), line: 1, column: 1 };
+        assert_eq!(parse_located(unended), [error], "the error after it is read");
+        let between = "error: a\n\u{1b}[\nwarning: b\n  --> p.rs:1:1\n";
+        let warning =
+            Located { level: "warning".to_owned(), path: "p.rs".to_owned(), line: 1, column: 1 };
+        assert_eq!(parse_located(between), [warning], "the warning keeps its level");
     }
 
     // Goal: located diagnostics are read from human output, with the level of the header they
