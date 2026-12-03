@@ -545,12 +545,14 @@ pub const RULES: &[Rule] = &[
                  indentation, without a YAML parser: the top-level keys, the jobs under \
                  `jobs:`, each job's keys, the `- ` items of its `steps:` and each step's keys. \
                  Blank and comment lines are skipped, and a ` #` comment is cut off. A secret is \
-                 `secrets.<NAME>`; `secrets` followed by `[`, `)`, `,`, `}` or `:`, such as \
-                 `toJSON(secrets)` or `secrets: inherit`, is reported as unreadable, and a \
-                 secret on a line outside every job is reported. A job that names a secret is \
-                 reported when: it has no `environment:` key; the workflow has a trigger other \
-                 than `workflow_run`, `schedule` and a `push:` whose `branches:` is only \
-                 `main` (with `paths:` or `paths-ignore:` at most), and the job's `if:` (one \
+                 `secrets.<NAME>`; `secrets` followed by `[`, `)`, `,` or `}`, or the key \
+                 `secrets:` at the start of a line, such as `toJSON(secrets)` or \
+                 `secrets: inherit`, is reported as unreadable, and a secret on a line outside \
+                 every job and outside `on:` (where `workflow_call` declares its secrets) is \
+                 reported. A job that names a secret is reported when: it has no \
+                 `environment:` key; the workflow has a trigger other than `workflow_run`, \
+                 `schedule` and a `push:` whose `branches:` is only `main`, quoted or not (with \
+                 `paths:` or `paths-ignore:` at most), and the job's `if:` (one \
                  line, or folded with `>-`) has no top-level `&&` term \
                  `github.event_name == 'workflow_run'` or `.. == 'schedule'`, or has a \
                  top-level or; no line of the job contains `NAMI_AGENT_PERMISSIONS`; a line \
@@ -565,11 +567,15 @@ pub const RULES: &[Rule] = &[
                  such step sets `NAMI_AGENT_APP: ci` and `NAMI_AGENT_PERMISSIONS` in its \
                  block `env:`, runs exactly one `cargo xtask` command, which with those \
                  permissions is on the allow-list (`queue failed` with issues and contents \
-                 write, ADR-20261202-0658), and has no word `gh`. Not seen: a setup action \
-                 that caches by default without a `cache:` input, a local action or script \
-                 that restores a cache or checks out a PR, a token passed on through \
-                 `$GITHUB_ENV` or a file, `secrets` in upper case, and the reviewer app's \
-                 commands, which no allow-list narrows.",
+                 write, ADR-20261202-0658), and has no word `gh`, `curl` or `wget` (alone, or \
+                 after `(`, `=`, a backtick, `;`, a pipe, `&` or `/`) in its `run:`. Not seen: a \
+                 program other than those three in the step that mints the token, such as a \
+                 script; a token passed on through `$GITHUB_ENV` or a file; whether a last \
+                 step deletes the key's file (rule 3); a setup action that caches by default \
+                 without a `cache:` input; a local action or script that restores a cache or \
+                 checks out a PR; `secrets` in upper case; and the reviewer app's commands, \
+                 which no allow-list narrows. A reusable workflow (`workflow_call`) or one \
+                 with `workflow_dispatch` cannot hold a key.",
         reference: "ADR-0023",
     },
 ];

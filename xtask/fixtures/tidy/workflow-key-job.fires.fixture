@@ -1,5 +1,5 @@
 # path: .github/workflows/example.yml
-# Issue #63: a job that holds a bot's key runs a PR's code, restores a cache, or hands the CI
+# ADR-0023: a job that holds a bot's key runs a PR's code, restores a cache, or hands the CI
 # app's token to a raw `gh` call.
 name: example
 
