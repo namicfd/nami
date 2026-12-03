@@ -140,28 +140,28 @@ pub trait Forge {
     /// When GitHub refuses it or cannot be asked.
     fn post_comment(&self, number: u32, body: &str) -> Result<(), String>;
 
-    /// Replaces the text of comment `id`.
+    /// Replaces the text of comment `comment_id`.
     ///
     /// # Errors
     ///
     /// When GitHub refuses it or cannot be asked.
     fn edit_comment(&self, comment_id: u64, body: &str) -> Result<(), String>;
 
-    /// The workflow run `id`.
+    /// The workflow run `run_id`.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked, or does not have it.
     fn run(&self, run_id: u64) -> Result<Run, String>;
 
-    /// The jobs of workflow run `id`.
+    /// The jobs of workflow run `run_id`.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked.
     fn jobs(&self, run_id: u64) -> Result<Vec<Job>, String>;
 
-    /// The log of job `id`, as plain text.
+    /// The log of job `job_id`, as plain text.
     ///
     /// # Errors
     ///

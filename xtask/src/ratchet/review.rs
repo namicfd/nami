@@ -273,7 +273,7 @@ struct Resolvers<'a> {
     author: Option<&'a Actor>,
 }
 
-/// True if `by` may resolve the reviewer's threads for the ratchet: the reviewer app, or a user
+/// True if `actor` may resolve the reviewer's threads for the ratchet: the reviewer app, or a user
 /// whom the base's CODEOWNERS names and who did not open the pull request, as GitHub never lets
 /// an author approve their own (ADR-20261129-2029). Any other account, the agents' app and every
 /// other bot included, may not.
@@ -284,7 +284,7 @@ fn may_resolve(actor: &Actor, resolvers: &Resolvers<'_>) -> bool {
     actor.is_app(resolvers.reviewer) || (owner && !may_be_author(actor, resolvers))
 }
 
-/// True if `by` may have opened the pull request: its author, matched without regard to case
+/// True if `actor` may have opened the pull request: its author, matched without regard to case
 /// as GitHub matches logins, or anyone when the author could not be read.
 fn may_be_author(actor: &Actor, resolvers: &Resolvers<'_>) -> bool {
     resolvers.author.is_none_or(|author| author.login.eq_ignore_ascii_case(&actor.login))

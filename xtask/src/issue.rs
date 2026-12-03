@@ -780,7 +780,7 @@ mod tests {
         vec![LabelEvent { created_at, ..addition(actor) }]
     }
 
-    /// Complete `issue decide` options for a decision that `by` made on 2026-11-26.
+    /// Complete `issue decide` options for a decision that `author` made on 2026-11-26.
     fn decide_options(author: &'static str) -> DecideOptions<'static> {
         let arguments = ["d.md", "--by", author, "--date", "2026-11-26", "--source", "PR #64"];
         DecideOptions::parse(&arguments).expect("complete options")

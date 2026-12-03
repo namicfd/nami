@@ -94,7 +94,7 @@ pub fn entries(root: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-/// The entry of the ADR `id` of kind `kind` in the file `file` with the text `text`.
+/// The entry of the ADR `adr_id` of kind `kind` in the file `file` with the text `text`.
 #[must_use]
 pub fn entry_of(adr_id: AdrId, kind: Kind, file: &str, text: &str) -> Entry {
     let heading = text.lines().find_map(|line| line.strip_prefix("# ")).unwrap_or_default();

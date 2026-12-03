@@ -188,14 +188,14 @@ pub trait Forge {
 
 /// What the review commands do as the reviewer app.
 pub trait Poster {
-    /// Resolves the review thread `id`.
+    /// Resolves the review thread `thread_id`.
     ///
     /// # Errors
     ///
     /// When GitHub refuses it.
     fn resolve(&self, thread_id: &str) -> Result<(), String>;
 
-    /// Opens the review thread `id` again.
+    /// Opens the review thread `thread_id` again.
     ///
     /// # Errors
     ///
@@ -363,8 +363,8 @@ impl Poster for GitHubCli {
 }
 
 impl GitHubCli {
-    /// Runs `mutation` on thread `id`, and checks that the thread's `isResolved` is then what
-    /// the mutation leaves.
+    /// Runs `mutation` on thread `thread_id`, and checks that the thread's `isResolved` is then
+    /// what the mutation leaves.
     fn set_resolved(&self, thread_id: &str, mutation: &ThreadMutation) -> Result<(), String> {
         let ThreadMutation { query: text, field, resolves: resolved } = *mutation;
         assert!(text.contains(field), "the mutation names its field");

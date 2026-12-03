@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-/// One replacement in a file: `from`, which must occur in it exactly once, becomes `to`.
+/// One replacement in a file: `from`, which must occur in it exactly once, becomes `replacement`.
 #[derive(Clone, Copy, Debug)]
 pub struct Edit {
     /// The file, relative to the root.

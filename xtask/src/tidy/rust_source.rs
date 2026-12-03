@@ -1485,6 +1485,12 @@ const QUALIFIERS: [(&str, &str); 8] = [
 /// are chosen to exercise a lint.
 const NAMING_EXEMPT: &str = "lints/ui";
 
+/// The traits whose implementations name their methods' parameters themselves, by the last
+/// segment of their path: syn's `Visit`, whose own name for every parameter is `i`, and the
+/// conversions, whose one parameter names what is converted (ADR-20261202-2241, points 2 and 3;
+/// clippy's `allow-renamed-params-for`).
+const PARAMETER_NAMING_TRAITS: [&str; 4] = ["From", "FromStr", "TryFrom", "Visit"];
+
 /// The traits that make a parameter a callback, by the last segment of their path.
 const CALLBACK_TRAITS: [&str; 3] = ["Fn", "FnMut", "FnOnce"];
 
@@ -1534,8 +1540,8 @@ struct DeclaredName {
 struct ParameterList {
     /// The function's name, for messages.
     function: String,
-    /// Each typed parameter's name (empty for a pattern that is not a plain name), line and
-    /// whether its type is a callback.
+    /// Each typed parameter's label for messages ([`parameter_label`]), line and whether its
+    /// type is a callback.
     parameters: Vec<(String, u32, bool)>,
 }
 
@@ -1549,7 +1555,8 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     if path.starts_with(NAMING_EXEMPT) {
         return Vec::new();
     }
-    let mut finder = NameFinder { names: Vec::new(), lists: Vec::new(), in_trait_impl: false };
+    let mut finder =
+        NameFinder { names: Vec::new(), lists: Vec::new(), impl_block: ImplBlock::Inherent };
     finder.visit_file(file);
     let mut violations = Vec::new();
     for name in &finder.names {
@@ -1623,7 +1630,7 @@ fn callbacks_message(list: &ParameterList) -> Option<(u32, String)> {
     Some((
         *line,
         format!(
-            "the callback `{callback}` of `{function}` comes before `{after}`; callbacks and \
+            "the callback {callback} of `{function}` comes before {after}; callbacks and \
              closures go last in a parameter list (TIGER_STYLE.md, Naming)"
         ),
     ))
@@ -1654,10 +1661,14 @@ fn name_segments(name: &str) -> Vec<String> {
     segments
 }
 
-/// The name of a parameter whose pattern is `pattern`, or an empty string for a pattern that is
-/// not a plain name.
-fn parameter_name(pattern: &syn::Pat) -> String {
-    if let syn::Pat::Ident(named) = pattern { named.ident.to_string() } else { String::new() }
+/// How a message names the parameter at `position`, counted from 1, whose pattern is
+/// `pattern`: its name in backticks, or its position for a pattern that is not a plain name.
+fn parameter_label(pattern: &syn::Pat, position: usize) -> String {
+    if let syn::Pat::Ident(named) = pattern {
+        format!("`{}`", named.ident)
+    } else {
+        format!("parameter {position}")
+    }
 }
 
 /// True if `bounds` hold a callback trait: `Fn`, `FnMut` or `FnOnce`.
@@ -1690,7 +1701,9 @@ fn callback_generics(signature: &Signature) -> Vec<&Ident> {
             found.push(ident);
         }
     }
-    assert!(found.len() <= signature.generics.params.len(), "each is a parameter");
+    found.sort_unstable();
+    found.dedup();
+    assert!(found.is_sorted_by(|left, right| left < right), "each generic is named once");
     found
 }
 
@@ -1742,14 +1755,39 @@ fn is_callback_type(written: &Type, generics: &[&Ident]) -> bool {
     }
 }
 
+/// The kind of the `impl` block `node`: inherent, or of a trait that names its methods'
+/// parameters or not.
+fn impl_block_of(node: &syn::ItemImpl) -> ImplBlock {
+    let Some((path, _for)) = &node.trait_ else {
+        return ImplBlock::Inherent;
+    };
+    let last = path.segments.last();
+    let names_no_parameters = last
+        .is_some_and(|segment| PARAMETER_NAMING_TRAITS.iter().any(|name| segment.ident == name));
+    if names_no_parameters { ImplBlock::TraitNamingNoParameters } else { ImplBlock::Trait }
+}
+
 /// Collects the names that a file declares and the parameter lists that it chose.
 struct NameFinder {
     /// The names, in the order the walk finds them.
     names: Vec<DeclaredName>,
     /// The parameter lists of the functions whose signatures the code chose.
     lists: Vec<ParameterList>,
-    /// True while visiting the items of an `impl Trait for Type` block.
-    in_trait_impl: bool,
+    /// The kind of `impl` block whose items the walk is visiting.
+    impl_block: ImplBlock,
+}
+
+/// The kind of `impl` block around an item, which decides who chose the item's names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImplBlock {
+    /// No `impl` block, or an inherent one: the code chose every name.
+    Inherent,
+    /// `impl Trait for Type`: the trait chose the names of the methods, of their parameters
+    /// and of the associated items.
+    Trait,
+    /// An implementation of one of [`PARAMETER_NAMING_TRAITS`], which leave the names of their
+    /// methods' parameters to the code.
+    TraitNamingNoParameters,
 }
 
 impl NameFinder {
@@ -1772,8 +1810,8 @@ impl NameFinder {
     }
 
     /// Records the name and parameters of a function with `signature`, whose name `name_chooser`
-    /// and whose parameters `parameter_chooser` chose, and its parameter list if the code chose
-    /// it.
+    /// and whose parameters `parameter_chooser` chose, and its parameter list unless a trait
+    /// chose the function, and with it the order of its parameters.
     fn declare_function(
         &mut self,
         signature: &Signature,
@@ -1786,20 +1824,25 @@ impl NameFinder {
         let typed = signature.inputs.iter().filter_map(|input| {
             if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
         });
-        for parameter in typed {
+        for (index, parameter) in typed.enumerate() {
             self.declare_bindings(&parameter.pat, parameter_chooser);
-            let name = parameter_name(&parameter.pat);
+            let label = parameter_label(&parameter.pat, index + 1);
             let line = line_of(parameter.pat.span());
-            parameters.push((name, line, is_callback(&parameter.ty, &generics)));
+            parameters.push((label, line, is_callback(&parameter.ty, &generics)));
         }
-        if parameter_chooser == Chooser::Code {
+        if name_chooser != Chooser::Trait {
             self.lists.push(ParameterList { function: signature.ident.to_string(), parameters });
         }
     }
 
-    /// The chooser of what an item of the current `impl` block declares.
+    /// The chooser of the names of the current `impl` block's items.
     fn impl_item_chooser(&self) -> Chooser {
-        if self.in_trait_impl { Chooser::Trait } else { Chooser::Code }
+        if self.impl_block == ImplBlock::Inherent { Chooser::Code } else { Chooser::Trait }
+    }
+
+    /// The chooser of the names of the parameters of the current `impl` block's methods.
+    fn impl_parameter_chooser(&self) -> Chooser {
+        if self.impl_block == ImplBlock::Trait { Chooser::Trait } else { Chooser::Code }
     }
 }
 
@@ -1809,18 +1852,19 @@ impl<'ast> Visit<'ast> for NameFinder {
         let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
         self.declare_function(&node.sig, name_chooser, Chooser::Code);
         visit::visit_signature(self, &node.sig);
-        let outer = mem::replace(&mut self.in_trait_impl, false);
+        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
         self.visit_block(&node.block);
-        self.in_trait_impl = outer;
+        self.impl_block = outer;
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
-        let chooser = self.impl_item_chooser();
-        self.declare_function(&node.sig, chooser, chooser);
+        let (name_chooser, parameter_chooser) =
+            (self.impl_item_chooser(), self.impl_parameter_chooser());
+        self.declare_function(&node.sig, name_chooser, parameter_chooser);
         visit::visit_signature(self, &node.sig);
-        let outer = mem::replace(&mut self.in_trait_impl, false);
+        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
         self.visit_block(&node.block);
-        self.in_trait_impl = outer;
+        self.impl_block = outer;
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
@@ -1833,11 +1877,11 @@ impl<'ast> Visit<'ast> for NameFinder {
 
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
-        let outer = mem::replace(&mut self.in_trait_impl, node.trait_.is_some());
+        let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
         for item in &node.items {
             self.visit_impl_item(item);
         }
-        self.in_trait_impl = outer;
+        self.impl_block = outer;
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
@@ -2667,6 +2711,17 @@ mod tests {
         assert_eq!(tooling(dictated), none, "a trait dictates the names of its implementations");
         let body = "impl Write for S { fn write(&mut self, buf: &[u8]) { let tmp = buf; } }";
         assert_eq!(tooling(body).len(), 1, "but not the bindings in their bodies");
+        let visitor =
+            "impl<'ast> Visit<'ast> for S { fn visit_item(&mut self, ctx_item: &u32) {} }";
+        assert_eq!(
+            tooling(visitor).len(),
+            1,
+            "syn's visitor leaves its parameters' names to the code"
+        );
+        let conversion = "impl From<u32> for S { fn from(src_value: u32) -> Self { S } }";
+        assert_eq!(tooling(conversion).len(), 1, "and so do the conversions");
+        let names = "impl syn::visit::Visit for S { fn visit_data(&mut self, node: &u32) {} }";
+        assert_eq!(tooling(names), none, "but not their methods' names");
         assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}"), none, "compiler test input");
         let messages = naming_messages("fn a(dst: u32, info: u32) {}");
@@ -2705,10 +2760,18 @@ mod tests {
         let deep = "fn a(f: &&&&&&&&&&fn(), b: u32) {}";
         assert_eq!(fires(deep), none, "too deep to unwrap: the walk is bounded");
         assert_eq!(fires("impl T for S { fn a(&self, f: fn(), b: u32) {} }"), none, "dictated");
+        let visit = "impl Visit for S { fn a(&self, f: fn(), b: u32) {} }";
+        assert_eq!(fires(visit), none, "a trait that names no parameter still sets their order");
+        let two = "fn a<G: Fn(), F: Fn()>(g: G, f: F, b: u32) where G: FnOnce() {}";
+        assert_eq!(fires(two), one, "two generics, one bounded twice");
+        let twice = "fn a<F: Fn()>(f: F, b: u32) where F: FnOnce() {}";
+        assert_eq!(fires(twice), one, "a generic bounded inline and in the `where` clause");
+        let outer = "impl<T> S<T> { fn a(&self, value: u32) where T: Fn() {} }";
+        assert_eq!(fires(outer), none, "a `where` clause on the block's generic");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), none, "test input");
         let messages = naming_messages("fn walk(visit: fn(), (a, b): (u32, u32), depth: u32) {}");
         assert_eq!(messages.len(), 1, "one report per function: {messages:?}");
-        assert!(messages[0].contains("`visit` of `walk` comes before ``"), "{messages:?}");
+        assert!(messages[0].contains("`visit` of `walk` comes before parameter 2"), "{messages:?}");
         let named = naming_messages("fn walk(visit: fn(), depth: u32) {}");
         assert!(named[0].contains("before `depth`"), "{named:?}");
     }

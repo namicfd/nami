@@ -42,7 +42,8 @@ pub struct Rule {
     #[expect(
         clippy::min_ident_chars,
         reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet"
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
     )]
     pub id: &'static str,
     /// How much of the tree the rule needs.
@@ -76,7 +77,9 @@ pub const RULES: &[Rule] = &[
                  input. Names the code only uses, such as `cfg_attr` or an \
                  imported `BufReader`, are not its to choose and are not read, nor are the \
                  names of an `impl Trait for Type` block's methods, their parameters, constants \
-                 and types, which the trait dictates (ADR-20261202-2241). A pattern name that \
+                 and types, which the trait dictates (ADR-20261202-2241). The parameters of an \
+                 implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
+                 traits leave their names to the code. A pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
                  binding. Does not see names declared inside a macro call.",
         reference: "TIGER_STYLE.md, Naming",
@@ -214,8 +217,9 @@ pub const RULES: &[Rule] = &[
                  Reads free functions, inherent methods and a trait's own methods, in every \
                  crate and in tests, outside `lints/ui/`, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
-                 callback that a parameter follows. Does not see a callback hidden behind a type \
-                 alias or a trait other than the three.",
+                 callback that a parameter follows. Does not see a callback inside another type \
+                 (`Option<fn()>`), behind a type alias or a trait other than the three, or a \
+                 generic parameter of the `impl` block that a callback trait bounds.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -611,7 +615,8 @@ pub struct PathBan {
     #[expect(
         clippy::min_ident_chars,
         reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet"
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
     )]
     pub id: &'static str,
     /// The banned leading path segment.
@@ -631,7 +636,8 @@ pub struct MacroBan {
     #[expect(
         clippy::min_ident_chars,
         reason = "the base's ratchet reads the rows of this table by the field name `id` \
-                  (ADR-0022), so a new name breaks every pull request's ratchet"
+                  (ADR-0022), so a new name breaks every pull request's ratchet until the \
+                  ratchet on main reads both names"
     )]
     pub id: &'static str,
     /// The banned macro names, without the `!`.
@@ -838,13 +844,13 @@ pub fn is_allowed(allowed: &[&str], relative: &Path) -> bool {
     allowed.iter().any(|prefix| relative.starts_with(prefix))
 }
 
-/// True if `id` is a planned mechanism.
+/// True if `rule_id` is a planned mechanism.
 #[must_use]
 pub fn is_planned(rule_id: &str) -> bool {
     PLANNED.iter().any(|planned| planned.identifier == rule_id)
 }
 
-/// True if some table in this registry defines the tidy rule `id`.
+/// True if some table in this registry defines the tidy rule `rule_id`.
 #[must_use]
 pub fn is_registered(rule_id: &str) -> bool {
     rule_ids().any(|registered| registered == rule_id)

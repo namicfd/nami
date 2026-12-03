@@ -396,7 +396,7 @@ mod tests {
     use super::{Stage, Task, check_graph, check_sections, overlaps, parse_tasks};
     use crate::tidy::Violation;
 
-    /// Task `id`, which does not pass yet.
+    /// Task `task_id`, which does not pass yet.
     fn task(task_id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
         Task {
             identifier: task_id.to_owned(),
@@ -410,7 +410,7 @@ mod tests {
         }
     }
 
-    /// Task `id`, which passes.
+    /// Task `task_id`, which passes.
     fn passing(task_id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
         Task { passes: true, ..task(task_id, depends_on, owner_paths) }
     }

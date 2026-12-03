@@ -34,7 +34,7 @@ fn fixture_directory() -> PathBuf {
     crate::workspace_root().join(FIXTURE_DIRECTORY).join(TIDY_FIXTURES)
 }
 
-/// Runs the source rules on the fixture `<id>.<outcome>.fixture` and returns the rules that
+/// Runs the source rules on the fixture `<rule_id>.<outcome>.fixture` and returns the rules that
 /// fired, or a description of what is wrong with the fixture.
 fn rules_fired(rule_id: &str, outcome: &str) -> Result<BTreeSet<&'static str>, String> {
     let name = format!("{rule_id}.{outcome}.fixture");

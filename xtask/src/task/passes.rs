@@ -157,7 +157,7 @@ fn pull_number(text: &str) -> Result<Option<u32>, String> {
     number.map(Some).ok_or_else(|| format!("`{text}` is not a pull request number"))
 }
 
-/// `test <id>`: runs task `id`'s acceptance tests as `check-pr` does, so that its PR knows
+/// `test <id>`: runs task `task_id`'s acceptance tests as `check-pr` does, so that its PR knows
 /// before it sets `passes`. The names come from this checkout's plans; `check-pr` takes them
 /// from the base, so a PR that edits its own list is judged on `main`'s.
 fn test(root: &Path, tests: &dyn Acceptance, task_id: &str) -> Result<String, String> {
@@ -485,7 +485,7 @@ mod tests {
     use crate::task::plan::Task;
     use crate::task::pulls::{GhProcess, GitHubPulls};
 
-    /// Task `id`, which does not pass yet.
+    /// Task `task_id`, which does not pass yet.
     fn task(task_id: &str) -> Task {
         Task {
             identifier: task_id.to_owned(),
@@ -499,7 +499,7 @@ mod tests {
         }
     }
 
-    /// Task `id`, which passes.
+    /// Task `task_id`, which passes.
     fn passing(task_id: &str) -> Task {
         Task { passes: true, ..task(task_id) }
     }

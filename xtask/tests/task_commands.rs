@@ -144,7 +144,7 @@ enum LocalBranch {
     Deleted,
 }
 
-/// What `release` prints for `id`, when the untouched local branch went too or not.
+/// What `release` prints for `task_id`, when the untouched local branch went too or not.
 fn released(task_id: &str, local: LocalBranch) -> String {
     let also = match local {
         LocalBranch::Deleted => ", and the local one, which held no work",

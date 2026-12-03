@@ -644,7 +644,7 @@ mod tests {
     /// The `guardrails` workflow, which holds the `ratchet` check.
     const GUARDRAILS: &str = ".github/workflows/guardrails.yml";
 
-    /// Failed merge-queue run `id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
+    /// Failed merge-queue run `run_id` of PR 51 like [`RUN`], of workflow `workflow_id` at `path`,
     /// which tested `head_sha` on [`RUN`]'s queue branch.
     fn run_json(run_id: u64, workflow_id: u64, path: &str, head_sha: &str) -> String {
         RUN.replace("\"id\": 900", &format!("\"id\": {run_id}"))

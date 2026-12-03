@@ -226,7 +226,7 @@ impl Scratch {
         format!("{}:{path}", self.directory.join("bin").display())
     }
 
-    /// Stops the agent of the session `id`, if any, in the checkout, with the payload's
+    /// Stops the agent of the session `session_id`, if any, in the checkout, with the payload's
     /// `stop_hook_active` as `stop_hook` says.
     fn stop(&self, session_id: Option<&str>, stop_hook: StopHook) -> Ran {
         let session = session_id.map_or_default(|known| format!(r#""session_id":"{known}","#));

@@ -363,7 +363,7 @@ fn is_workable(
     Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
 }
 
-/// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
+/// `claim <id>`: takes task or issue `task_id` by pushing its claim branch, on top of its claimed
 /// dependencies if it has any.
 fn claim(root: &Path, remote: &str, github: &dyn GitHub, task_id: &str) -> Result<String, String> {
     if let Some(number) = issue::number_of_id(task_id)? {
@@ -438,7 +438,7 @@ struct Placement<'a> {
     bases: &'a [&'a str],
 }
 
-/// Claims `id` with a claim commit at `placement`, and points the local branch `task/<id>` at
+/// Claims `task_id` with a claim commit at `placement`, and points the local branch `task/<id>` at
 /// it.
 fn take(
     root: &Path,
@@ -832,12 +832,12 @@ enum Harness {
 /// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
 fn claim_session(session: Option<&str>, harness: Harness) -> Result<String, String> {
     let variable = SESSION_ID_VARIABLE;
-    let is_id = |task_id: &str| {
-        hook::is_safe_session_id(task_id)
-            && task_id.chars().any(|character| character.is_ascii_alphanumeric())
+    let is_id = |session_id: &str| {
+        hook::is_safe_session_id(session_id)
+            && session_id.chars().any(|character| character.is_ascii_alphanumeric())
     };
     match session.filter(|given| !given.is_empty()) {
-        Some(task_id) if is_id(task_id) => Ok(task_id.to_owned()),
+        Some(session_id) if is_id(session_id) => Ok(session_id.to_owned()),
         Some(_) => Err(format!(
             "cannot claim: {variable} must be 1 to {SESSION_ID_CHARACTERS_MAX} letters, digits, \
              `_` and `-`, with a letter or digit among them"
@@ -938,7 +938,7 @@ pub fn plan_stage(file: &str) -> Option<Stage> {
     is_plan.then_some(stage)
 }
 
-/// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
+/// Advisory: changed files that lie outside task `task_id`'s owner paths, as defined in `tasks`.
 ///
 /// The task's `plan.md` is exempt, so that a task may record notes there; its `tasks.json` is
 /// not, so that a change to the task's own definition is always reported (the caller leaves
@@ -974,7 +974,7 @@ mod tests {
     use crate::task::plan::Task;
     use crate::tidy::scratch::Scratch;
 
-    /// Task `id`, which does not pass yet.
+    /// Task `task_id`, which does not pass yet.
     fn task(task_id: &str, depends_on: &[&str]) -> Task {
         Task {
             identifier: task_id.to_owned(),
@@ -988,7 +988,7 @@ mod tests {
         }
     }
 
-    /// Task `id`, which passes.
+    /// Task `task_id`, which passes.
     fn passing(task_id: &str, depends_on: &[&str]) -> Task {
         Task { passes: true, ..task(task_id, depends_on) }
     }

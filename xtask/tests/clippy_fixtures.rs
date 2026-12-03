@@ -199,9 +199,9 @@ fn integer_division_lints_fire() {
     assert_lints_fire(&INTEGER_DIVISION_LINTS, "integer-division");
 }
 
-// Goal: no name is shorter than three characters, except the equation symbols and coordinates
-// that `clippy.toml` allows, and no binding is a forbidden abbreviation (ADR-0033, point 3):
-// both lints stay switched on and keep firing. Method: as `one_form_lints_fire`.
+// Goal: the lints against short names and forbidden abbreviations (ADR-0033, point 3) stay
+// switched on and keep firing, on a two-letter name and on `tmp`. Method: as
+// `one_form_lints_fire`.
 #[test]
 fn identifier_lints_fire() {
     assert_lints_fire(&IDENTIFIER_LINTS, "identifier");

@@ -1462,7 +1462,7 @@ mod tests {
         ratchet::frozen(relative)
     }
 
-    /// `text` with the one occurrence of `from` replaced by `to`.
+    /// `text` with the one occurrence of `from` replaced by `target`.
     fn replaced(text: &str, from: &str, target: &str) -> String {
         assert_eq!(text.matches(from).count(), 1, "the probe's anchor `{from}`");
         text.replacen(from, target, 1)

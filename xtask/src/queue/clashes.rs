@@ -159,7 +159,7 @@ pub fn ids_of<'names, Names: IntoIterator<Item = &'names String>>(names: Names) 
     names.into_iter().filter_map(|name| adr_id(name)).collect()
 }
 
-/// The first minute after `id` that no ADR in `taken` has: where a moved ADR goes. `None` for
+/// The first minute after `adr_id` that no ADR in `taken` has: where a moved ADR goes. `None` for
 /// a legacy number, which no new ADR may take.
 #[must_use]
 pub fn free_after(adr_id: AdrId, taken: &BTreeSet<AdrId>) -> Option<AdrId> {

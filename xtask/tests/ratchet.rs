@@ -532,7 +532,7 @@ struct FakeXtask<'a> {
 /// The head's xtask as it is: it drops and adds nothing.
 const HONEST: FakeXtask<'static> = FakeXtask { drop: NOTHING, only: "any", add: NOTHING };
 
-/// `text` with `from` replaced by `to`, which must occur in it.
+/// `text` with `from` replaced by `target`, which must occur in it.
 fn replaced(text: &str, from: &str, target: &str) -> String {
     assert!(text.contains(from), "`{from}` is in the text");
     text.replace(from, target)
