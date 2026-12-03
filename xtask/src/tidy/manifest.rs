@@ -65,7 +65,7 @@ pub(crate) fn check_manifest(
     let mut section = Section::Other;
     for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = untrimmed.trim();
+        let line = untrimmed.trim_start_matches('\u{feff}').trim();
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
@@ -100,7 +100,7 @@ pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Viola
     let mut section = Section::Other;
     for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = untrimmed.trim();
+        let line = untrimmed.trim_start_matches('\u{feff}').trim();
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
@@ -133,13 +133,14 @@ pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Viola
 /// path dependency has no source to check. So the rule bans both, and does not rely on it.
 ///
 /// Tidy does not decode TOML escapes, so `"patch"` would read as another key. A top-level
-/// key with a backslash is reported too, because it could spell an override.
+/// key with a backslash is reported too, because it could spell an override. Cargo accepts a
+/// byte order mark at the start of the file, so a leading U+FEFF is stripped before matching.
 fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut in_root_table = true;
     for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let line = untrimmed.trim();
+        let line = untrimmed.trim_start_matches('\u{feff}').trim();
         let key = if line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
@@ -389,6 +390,7 @@ mod tests {
         );
         assert_eq!(lines("[dependencies] # the runtime ones\nserde = \"1\"\n"), [2]);
         assert_eq!(lines("[ dependencies ]\nserde = \"1\"\n"), [2]);
+        assert_eq!(lines("\u{feff}[dependencies]\nserde = \"1\"\n"), [2], "after a BOM");
     }
 
     // Goal: a dependency written as its own table is recognised in every form: plain, build
@@ -462,6 +464,7 @@ mod tests {
         assert_eq!(lines(good), NONE);
         assert_eq!(lines("[workspace.dependencies]\nlibm = { package = \"serde\" }\n"), [2]);
         assert_eq!(lines("[workspace.dependencies.libm]\npackage = \"serde\"\n"), [2]);
+        assert_eq!(lines("\u{feff}[workspace.dependencies.libm]\npackage = \"serde\"\n"), [2]);
         assert_eq!(lines("[workspace.package]\npackage = \"x\"\n"), NONE);
         assert_eq!(lines("[workspace.metadata.x]\nlibm = { package = \"serde\" }\n"), NONE);
         assert_eq!(lines("[dependencies]\nlibm = { package = \"serde\" }\n"), NONE);
@@ -484,6 +487,8 @@ mod tests {
         assert_eq!(lines("[ \"patch\" . crates-io ] # fork\nlibm = { path = \"x\" }\n"), [1]);
         assert_eq!(lines("patch.crates-io.libm = { path = \"x\" }\n[workspace]\n"), [1]);
         assert_eq!(lines("replace = { \"libm:0.2.16\" = { path = \"x\" } }\n"), [1]);
+        assert_eq!(lines("\u{feff}[patch.crates-io]\n"), [1], "after a byte order mark");
+        assert_eq!(lines("\u{feff}patch.crates-io.libm = { path = \"x\" }\n"), [1], "a BOM");
         assert_eq!(lines("# [patch.crates-io]\n[workspace]\nmembers = []\n"), NONE);
         assert_eq!(lines("[workspace.metadata.patch]\npatch = 1\nreplace = 2\n"), NONE);
         assert_eq!(lines("[workspace]\npatch.crates-io.libm = { path = \"x\" }\n"), NONE);
