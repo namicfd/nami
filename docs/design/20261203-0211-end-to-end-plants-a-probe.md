@@ -7,8 +7,9 @@
 - Summary: The ratchet's end-to-end check plants each base UI case as an example, or as a
   benchmark if it is a test harness, and one more run plants a fixed probe, a recursive
   function in an integration test, in a crate's `tests/`. The head's `cargo xtask dylint` must
-  report what the base's lints report on each, at the same places. A base whose lints report
-  no error on the probe leaves the lint steps unjudged, so the ratchet cannot pass.
+  report a diagnostic at the same places and levels as the base's lints on each, whichever
+  lint reports it. A base whose lints report no error on the probe leaves the lint steps
+  unjudged, so the ratchet cannot pass.
 
 ## Context
 
@@ -37,7 +38,9 @@ This ADR records what the code on `main` does. It decides nothing new.
    - (b) **Base UI cases.** The head's `cargo xtask dylint`, run on that copy, reports nothing
      at the line, column and level of a diagnostic that the base's library gives, for a lint
      that the base's `lints/` declares, on a base UI case. The head's diagnostic there may be
-     of any lint: the Lint corpus row compares the lints themselves. Each base case is planted
+     of any lint: no step checks which lint `cargo xtask dylint` reports at a place. The Lint
+     corpus row compares the lints of the head's library run directly with
+     `cargo dylint --path lints`, not through the wrapper. Each base case is planted
      with a random name in a crate drawn from the head tree (`crates/<name>` with a manifest):
      in its `examples/` if the case has no compile flags, or in its `benches/` if its only flag
      is `--test` (`// compile-flags: --test`), where cargo compiles it with `--test` as the UI
@@ -55,6 +58,8 @@ This ADR records what the code on `main` does. It decides nothing new.
      cannot be judged, since the run would then show nothing.
 
    This catches changes to the walk, to the wrapper, and to the targets the wrapper selects.
+   It does not catch a wrapper or workspace metadata that reports another lint at the same
+   place and level.
 2. **ADR-20261201-1512, point 2.** Its reading of the same row is part of point 1 unchanged,
    except that it says a case with another flag "fails the check": the step cannot be judged
    then (point 1 (d)), so the ratchet gives no verdict, or fails if another check has a
