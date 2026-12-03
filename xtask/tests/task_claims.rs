@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs, process, thread};
 
-use xtask::task::claims::{self, ClaimError};
+use xtask::task::claims::{self, ClaimCommit, ClaimError};
 
 fn git(directory: &Path, arguments: &[&str]) -> String {
     let ran = Command::new("git").args(arguments).current_dir(directory).output();
@@ -34,23 +34,23 @@ fn setup(name: &str, clones: u32) -> (PathBuf, Vec<PathBuf>, String) {
         fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
     }
     fs::create_dir_all(&root).expect("temporary directory is writable");
-    let _ = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
+    let _: String = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
     let mut directories = Vec::new();
     for index in 0..clones {
         let clone = format!("clone-{index}");
-        let _ = git(&root, &["clone", "--quiet", "remote.git", &clone]);
+        let _: String = git(&root, &["clone", "--quiet", "remote.git", &clone]);
         let directory = root.join(&clone);
-        let _ = git(&directory, &["config", "user.name", &clone]);
-        let _ = git(&directory, &["config", "user.email", "agent@example.invalid"]);
-        let _ = git(&directory, &["config", "commit.gpgsign", "false"]);
+        let _: String = git(&directory, &["config", "user.name", &clone]);
+        let _: String = git(&directory, &["config", "user.email", "agent@example.invalid"]);
+        let _: String = git(&directory, &["config", "commit.gpgsign", "false"]);
         directories.push(directory);
     }
     let first = directories.first().expect("one clone at least");
-    let _ = git(first, &["commit", "--quiet", "--allow-empty", "-m", "main"]);
-    let _ = git(first, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(first, &["commit", "--quiet", "--allow-empty", "-m", "main"]);
+    let _: String = git(first, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
     let main = git(first, &["rev-parse", "HEAD"]);
     for directory in &directories {
-        let _ = git(directory, &["fetch", "--quiet", "origin"]);
+        let _: String = git(directory, &["fetch", "--quiet", "origin"]);
     }
     assert_eq!(directories.len(), usize::try_from(clones).expect("small"), "every clone exists");
     (root, directories, main)
@@ -62,7 +62,7 @@ fn claimed(directory: &Path) -> Vec<String> {
 }
 
 fn claim(directory: &Path, task: &str, holder: &str, parent: &str) -> Result<String, ClaimError> {
-    claims::claim(directory, "origin", BOT, task, holder, parent)
+    claims::claim(directory, "origin", &ClaimCommit { task, holder, parent, environment: BOT })
 }
 
 // Goal: claim, conflicting claim, release and reclaim behave as specified across two clones,
@@ -73,7 +73,7 @@ fn claims_are_exclusive_and_releasable() {
     let (first, second) = (&clones[0], &clones[1]);
     assert_eq!(claimed(first), Vec::<String>::new(), "no claim branch yet");
     // `ls-remote` matches by tail, and this branch sorts first: it must not read as `t1`'s.
-    let _ = git(
+    let _: String = git(
         first,
         &["push", "--quiet", "origin", &format!("{main}:refs/heads/a/refs/heads/task/t1")],
     );
@@ -81,14 +81,15 @@ fn claims_are_exclusive_and_releasable() {
     assert_eq!(git(first, &["rev-parse", &format!("{commit}^")]), main, "on its parent");
     let conflict = claim(second, "t1", "agent: two", &main);
     assert_eq!(conflict, Err(ClaimError::AlreadyClaimed("agent: one".to_owned())));
-    let _ = claim(second, "t2", "agent: two", &main).expect("another task is free");
+    let _: String = claim(second, "t2", "agent: two", &main).expect("another task is free");
     assert_eq!(claimed(first), ["t1=agent: one", "t2=agent: two"]);
     let local = claims::release(first, "origin", "t1").expect("the holder releases");
     assert!(!local, "no local branch was made, so none is deleted");
     assert_eq!(claims::release(second, "origin", "t1"), Err(ClaimError::NotClaimed));
-    let _ = claims::release(second, "origin", "t2").expect("releasing the last claim works");
+    let _: bool = claims::release(second, "origin", "t2").expect("releasing the last claim works");
     assert_eq!(claimed(first), Vec::<String>::new(), "no branch is left");
-    let _ = claim(second, "t1", "agent: two", &main).expect("a released task can be reclaimed");
+    let _: String =
+        claim(second, "t1", "agent: two", &main).expect("a released task can be reclaimed");
     assert_eq!(claimed(first), ["t1=agent: two"]);
     fs::remove_dir_all(&root).expect("cleanup");
 }
@@ -100,11 +101,13 @@ fn a_branch_is_a_claim_with_or_without_its_claim_commit() {
     let (root, clones, main) = setup("work", 1);
     let clone = &clones[0];
     let commit = claim(clone, "t1", "agent: one\nsession: s", &main).expect("claimed");
-    let _ = git(clone, &["switch", "--quiet", "-c", "task/t1", &commit]);
-    let _ = git(clone, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
-    let _ = git(clone, &["push", "--quiet", "origin", "task/t1"]);
-    let _ = git(clone, &["push", "--quiet", "origin", &format!("{main}:refs/heads/task/t2")]);
-    let _ = git(clone, &["push", "--quiet", "origin", &format!("{main}:refs/heads/task/a/b")]);
+    let _: String = git(clone, &["switch", "--quiet", "-c", "task/t1", &commit]);
+    let _: String = git(clone, &["commit", "--quiet", "--allow-empty", "-m", "work"]);
+    let _: String = git(clone, &["push", "--quiet", "origin", "task/t1"]);
+    let _: String =
+        git(clone, &["push", "--quiet", "origin", &format!("{main}:refs/heads/task/t2")]);
+    let _: String =
+        git(clone, &["push", "--quiet", "origin", &format!("{main}:refs/heads/task/a/b")]);
     let note = "t2=unknown: the branch has no claim commit";
     assert_eq!(claimed(clone), ["t1=agent: one\nsession: s", note], "no nested branch");
     fs::remove_dir_all(&root).expect("cleanup");
@@ -164,11 +167,11 @@ fn install_hook(root: &Path, name: &str, script: &str) {
 fn a_landed_claim_holds_when_the_push_dies() {
     let (root, clones, main) = setup("dies", 1);
     install_hook(&root, "post-receive", "kill -9 $PPID");
-    let _ = claim(&clones[0], "t1", "agent: bot", &main).expect("the claim landed");
+    let _: String = claim(&clones[0], "t1", "agent: bot", &main).expect("the claim landed");
     fs::remove_file(root.join("remote.git/hooks/post-receive")).expect("removed");
     let silent = r#"if [ "$1" = committed ]; then kill -9 $PPID; fi"#;
     install_hook(&root, "reference-transaction", silent);
-    let _ = claim(&clones[0], "t2", "agent: bot", &main).expect("the claim landed");
+    let _: String = claim(&clones[0], "t2", "agent: bot", &main).expect("the claim landed");
     fs::remove_file(root.join("remote.git/hooks/reference-transaction")).expect("removed");
     assert_eq!(claimed(&clones[0]), ["t1=agent: bot", "t2=agent: bot"], "the remote holds both");
     fs::remove_dir_all(&root).expect("cleanup");
@@ -193,7 +196,7 @@ touch stacked
 other=$(git -c user.name=o -c user.email=o@x commit-tree "$new^{tree}" -p "$new" -m other)
 git update-ref "$ref" "$other""#;
     install_hook(&root, "post-receive", script);
-    let _ = claim(&clones[0], "t1", "agent: bot", &main).expect("our claim is held");
+    let _: String = claim(&clones[0], "t1", "agent: bot", &main).expect("our claim is held");
     assert!(root.join("remote.git/stacked").exists(), "another commit landed on ours");
     assert_eq!(claimed(&clones[0]), ["t1=agent: bot"], "the remote holds our claim");
     fs::remove_dir_all(&root).expect("cleanup");

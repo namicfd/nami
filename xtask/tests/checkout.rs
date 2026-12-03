@@ -13,7 +13,7 @@ use std::{env, fs, iter, process, slice};
 
 use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
-use xtask::pr::{body_problems, changed_protected};
+use xtask::pr::{Description, body_problems, changed_protected};
 
 /// A stand-in for `just`: it records its arguments and the toolchain overrides it inherits, and
 /// fails while `violation.txt` exists.
@@ -102,6 +102,16 @@ fn git_output(directory: &Path, arguments: &[&str]) -> String {
 
 fn git(directory: &Path, arguments: &[&str]) {
     let _stdout = git_output(directory, arguments);
+}
+
+/// Whether a stop payload says that an earlier stop hook already blocked: its
+/// `stop_hook_active`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopHook {
+    /// `stop_hook_active` is false.
+    Inactive,
+    /// `stop_hook_active` is true.
+    Active,
 }
 
 /// What one run of the built `xtask` did: its exit code and its stderr.
@@ -216,10 +226,12 @@ impl Scratch {
         format!("{}:{path}", self.directory.join("bin").display())
     }
 
-    /// Stops the agent of the session `id`, if any, in the checkout.
-    fn stop(&self, id: Option<&str>, stop_hook_active: bool) -> Ran {
+    /// Stops the agent of the session `id`, if any, in the checkout, with the payload's
+    /// `stop_hook_active` as `stop_hook` says.
+    fn stop(&self, id: Option<&str>, stop_hook: StopHook) -> Ran {
         let session = id.map_or_default(|known| format!(r#""session_id":"{known}","#));
         let root = self.root();
+        let stop_hook_active = stop_hook == StopHook::Active;
         let payload = format!(
             r#"{{{session}"cwd":"{}","stop_hook_active":{stop_hook_active}}}"#,
             root.display()
@@ -342,24 +354,29 @@ fn base_falls_back_to_origin_main() {
 fn stop_blocks_a_committed_violation_then_gives_up() {
     let scratch = Scratch::new("stop-blocks");
     scratch.git(&["switch", "--quiet", "--create", "work"]);
-    assert_eq!(scratch.stop(Some("s1"), false).code, Some(0), "the unchanged base may stop");
+    assert_eq!(
+        scratch.stop(Some("s1"), StopHook::Inactive).code,
+        Some(0),
+        "the unchanged base may stop"
+    );
     assert_eq!(scratch.gate_runs(), 0, "and the gate does not run for it");
 
     scratch.write("violation.txt", "x\n");
     scratch.commit("violation");
     for attempt in 1..=3 {
-        let Ran { code, stderr } = scratch.stop(Some("s1"), attempt > 1);
+        let stop_hook = if attempt > 1 { StopHook::Active } else { StopHook::Inactive };
+        let Ran { code, stderr } = scratch.stop(Some("s1"), stop_hook);
         assert_eq!(code, Some(2), "a failing gate blocks: {stderr}");
         assert!(stderr.contains(&format!("blocked stop {attempt} of 3")), "{stderr}");
         assert!(stderr.contains("violation.txt must not exist"), "the gate's output: {stderr}");
     }
-    let other = scratch.stop(Some("s2"), false);
+    let other = scratch.stop(Some("s2"), StopHook::Inactive);
     assert_eq!(other.code, Some(2), "another session is blocked too: {}", other.stderr);
     assert!(other.stderr.contains("blocked stop 1 of 3"), "and counts for itself");
 
     let counter = scratch.root().join("target/stop-gate/attempts-s1");
     assert_eq!(fs::read_to_string(&counter).unwrap(), "3", "three failures are on record");
-    let fourth = scratch.stop(Some("s1"), true);
+    let fourth = scratch.stop(Some("s1"), StopHook::Active);
     assert_eq!(fourth.code, Some(1), "the fourth failure gives up: {}", fourth.stderr);
     assert!(fourth.stderr.starts_with("STOP GATE STILL FAILING"), "{}", fourth.stderr);
     assert!(fourth.stderr.contains("The work is NOT done, and CI will reject it."), "loud");
@@ -368,7 +385,7 @@ fn stop_blocks_a_committed_violation_then_gives_up() {
 
     assert_eq!(scratch.gate_runs(), 5, "every one of these stops ran the gate");
     assert_eq!(scratch.read("target/just-calls").lines().next(), Some("check dylint"));
-    let fifth = scratch.stop(Some("s1"), true);
+    let fifth = scratch.stop(Some("s1"), StopHook::Active);
     assert_eq!(fifth.code, Some(2), "the next failure blocks again: {}", fifth.stderr);
     assert!(fifth.stderr.contains("blocked stop 1 of 3"), "and the count starts again");
 }
@@ -382,25 +399,29 @@ fn stop_does_not_recheck_a_passing_state() {
     let root = scratch.root();
     scratch.git(&["switch", "--quiet", "--create", "work"]);
     scratch.write("violation.txt", "x\n");
-    assert_eq!(scratch.stop(Some("s1"), false).code, Some(2), "a violation blocks");
+    assert_eq!(scratch.stop(Some("s1"), StopHook::Inactive).code, Some(2), "a violation blocks");
     assert!(root.join("target/stop-gate/attempts-s1").exists(), "the failure is on record");
 
     fs::remove_file(root.join("violation.txt")).unwrap();
     scratch.write("src/new.rs", "fn new() {}\n");
     scratch.commit("work");
-    let fixed = scratch.stop(Some("s1"), true);
+    let fixed = scratch.stop(Some("s1"), StopHook::Active);
     assert_eq!((fixed.code, fixed.stderr.as_str()), (Some(0), ""), "the fixed state passes");
     assert_eq!(scratch.gate_runs(), 2, "after the gate ran for it");
     assert!(!root.join("target/stop-gate/attempts-s1").exists(), "a pass clears the counter");
     assert_eq!(Some(scratch.read("target/stop-gate/passed")), tree_fingerprint(&root));
 
-    assert_eq!(scratch.stop(Some("s1"), false).code, Some(0), "the same state may stop");
-    assert_eq!(scratch.stop(Some("s2"), false).code, Some(0), "in any session");
+    assert_eq!(
+        scratch.stop(Some("s1"), StopHook::Inactive).code,
+        Some(0),
+        "the same state may stop"
+    );
+    assert_eq!(scratch.stop(Some("s2"), StopHook::Inactive).code, Some(0), "in any session");
     assert_eq!(scratch.gate_runs(), 2, "and it is not checked again");
     assert_eq!(git_output(&root, &["status", "--porcelain"]), "", "the gate's state is ignored");
 
     scratch.write("src/more.rs", "fn more() {}\n");
-    assert_eq!(scratch.stop(Some("s1"), false).code, Some(0), "new work passes");
+    assert_eq!(scratch.stop(Some("s1"), StopHook::Inactive).code, Some(0), "new work passes");
     assert_eq!(scratch.gate_runs(), 3, "but only after the gate ran for it");
 }
 
@@ -411,10 +432,10 @@ fn stop_without_a_session_follows_stop_hook_active() {
     let scratch = Scratch::new("stop-no-session");
     scratch.git(&["switch", "--quiet", "--create", "work"]);
     scratch.write("violation.txt", "x\n");
-    let first = scratch.stop(None, false);
+    let first = scratch.stop(None, StopHook::Inactive);
     assert_eq!(first.code, Some(2), "the first failure blocks: {}", first.stderr);
     assert!(first.stderr.contains("blocked stop 3 of 3"), "and says it is the last block");
-    let second = scratch.stop(None, true);
+    let second = scratch.stop(None, StopHook::Active);
     assert_eq!(second.code, Some(1), "the second failure gives up: {}", second.stderr);
     assert!(second.stderr.starts_with("STOP GATE STILL FAILING"), "{}", second.stderr);
     let state: Vec<_> = fs::read_dir(scratch.root().join("target/stop-gate")).unwrap().collect();
@@ -481,9 +502,10 @@ fn claim_under_claude_code_needs_a_session_id() {
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
     let claim = |session: Option<&str>| {
         let mut command = Command::new(&xtask);
-        let _ = command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
-        let _ = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
-        let _ = session.map(|id| command.env("NAMI_SESSION_ID", id));
+        let _: &mut Command =
+            command.args(["task", "claim", "Not-A-Task"]).current_dir(scratch.root());
+        let _: &mut Command = command.env("CLAUDECODE", "1").env_remove("NAMI_SESSION_ID");
+        let _: Option<&mut Command> = session.map(|id| command.env("NAMI_SESSION_ID", id));
         let output = command.output().expect("xtask runs");
         assert_eq!(output.status.code(), Some(1), "the claim fails either way");
         String::from_utf8(output.stderr).expect("xtask prints UTF-8")
@@ -550,7 +572,7 @@ fn claim_a(scratch: &Scratch, agent: Option<&str>, author: &str) -> String {
     let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
     let mut command = Command::new(&xtask);
-    let _ = command
+    let _: &mut Command = command
         .args(["task", "claim", "a"])
         .current_dir(scratch.root())
         .env_remove("NAMI_TASK_REMOTE")
@@ -560,7 +582,7 @@ fn claim_a(scratch: &Scratch, agent: Option<&str>, author: &str) -> String {
         .envs([("GIT_AUTHOR_NAME", author), ("GIT_COMMITTER_NAME", "nami-test")])
         .envs([("GIT_AUTHOR_EMAIL", "t@example.invalid")])
         .envs([("GIT_COMMITTER_EMAIL", "t@example.invalid")]);
-    let _ = agent.map(|name| command.env("NAMI_AGENT_ID", name));
+    let _: Option<&mut Command> = agent.map(|name| command.env("NAMI_AGENT_ID", name));
     let output = command.output().expect("xtask runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(0), "the claim succeeds: {stderr}");
@@ -1058,7 +1080,7 @@ fn pr_body_is_checked_against_the_checkout() {
     let root = scratch.root();
     let on_main = ["--base", "main"];
     let check = |options: &[&str], body: Option<&str>, branch: &str| {
-        body_problems(&root, options, body, branch, &Issues)
+        body_problems(&root, options, &Description { body, branch }, &Issues)
     };
     let body = "## Protected files\n- xtask/: hooks\n- crates/a/Cargo.toml: a crate\n\n\
                 ## Follow-up issues\n- #12\n";

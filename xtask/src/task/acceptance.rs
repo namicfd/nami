@@ -159,9 +159,9 @@ impl Nextest {
     /// A `cargo` command in `workspace`, without the toolchain variables this process inherited.
     fn cargo(&self, workspace: &str) -> Command {
         let mut command = Command::new("cargo");
-        let _ = command.current_dir(self.root.join(workspace));
+        let _: &mut Command = command.current_dir(self.root.join(workspace));
         for variable in INHERITED_TOOLCHAIN {
-            let _ = command.env_remove(variable);
+            let _: &mut Command = command.env_remove(variable);
         }
         command
     }
@@ -174,7 +174,7 @@ impl Nextest {
         }
         let mut command = self.cargo(workspace);
         let arguments = ["nextest", "list", "--workspace", "--locked", "--message-format"];
-        let _ = command.args(arguments).arg("json").stderr(Stdio::inherit());
+        let _: &mut Command = command.args(arguments).arg("json").stderr(Stdio::inherit());
         let output = command
             .output()
             .map_err(|error| format!("cannot run cargo nextest: {error}; install it"))?;
@@ -223,8 +223,9 @@ impl Nextest {
             }
             let mut command = self.cargo(workspace);
             let arguments = ["nextest", "run", "--workspace", "--locked", "--no-tests=fail", "-E"];
-            let _ = command.args(arguments).arg(filterset(&here));
-            let _ = command.stdout(Stdio::from(io::stderr())).stderr(Stdio::inherit());
+            let _: &mut Command = command.args(arguments).arg(filterset(&here));
+            let _: &mut Command =
+                command.stdout(Stdio::from(io::stderr())).stderr(Stdio::inherit());
             let status = command
                 .status()
                 .map_err(|error| format!("cannot run cargo nextest: {error}; install it"))?;

@@ -153,9 +153,9 @@ impl Violation {
 }
 
 impl fmt::Display for Violation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let path = self.path.display();
-        write!(formatter, "{path}:{}: error[{}]: {}", self.line, self.rule, self.message)
+        write!(f, "{path}:{}: error[{}]: {}", self.line, self.rule, self.message)
     }
 }
 

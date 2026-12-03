@@ -53,8 +53,8 @@ pub struct Task {
 pub fn load(root: &Path) -> io::Result<(Vec<Task>, Vec<Violation>)> {
     let mut tasks = Vec::new();
     let mut violations = Vec::new();
-    for (stage, active) in [("active", true), ("completed", false)] {
-        let stage_directory = root.join(PLANS_DIRECTORY).join(stage);
+    for (directory, stage) in [("active", Stage::Active), ("completed", Stage::Completed)] {
+        let stage_directory = root.join(PLANS_DIRECTORY).join(directory);
         if !stage_directory.is_dir() {
             continue;
         }
@@ -64,7 +64,7 @@ pub fn load(root: &Path) -> io::Result<(Vec<Task>, Vec<Violation>)> {
         plans.sort();
         for plan in plans.iter().filter(|path| path.is_dir()) {
             let relative = plan.strip_prefix(root).expect("plans lie below the root");
-            let (plan_tasks, plan_violations) = load_plan(root, relative, active)?;
+            let (plan_tasks, plan_violations) = load_plan(root, relative, stage)?;
             tasks.extend(plan_tasks);
             violations.extend(plan_violations);
         }
@@ -84,11 +84,11 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 
 /// Loads the plan directory `relative` under `root`: its tasks, and the violations found.
 ///
-/// `active` says whether it lies under `active/`; a completed plan must have no open task.
+/// `stage` says which directory it lies under; a completed plan must have no open task.
 fn load_plan(
     root: &Path,
     relative: &Path,
-    active: bool,
+    stage: Stage,
 ) -> io::Result<(Vec<Task>, Vec<Violation>)> {
     let tasks_file = relative.join("tasks.json");
     let plan_file = relative.join("plan.md");
@@ -97,10 +97,10 @@ fn load_plan(
         return Ok((Vec::new(), vec![Violation::new(relative, 0, "plan-files", message)]));
     }
     let (tasks, mut violations) =
-        parse_tasks(&tasks_file, &fs::read_to_string(root.join(&tasks_file))?, active);
+        parse_tasks(&tasks_file, &fs::read_to_string(root.join(&tasks_file))?, stage);
     let plan = fs::read_to_string(root.join(&plan_file))?;
     violations.extend(check_sections(&plan_file, &plan, &tasks));
-    if let Some(open) = tasks.iter().find(|task| !active && !task.passes) {
+    if let Some(open) = tasks.iter().find(|task| stage == Stage::Completed && !task.passes) {
         let message = format!(
             "completed plan has the unfinished task `{}`; move the plan back to active/",
             open.id
@@ -110,9 +110,20 @@ fn load_plan(
     Ok((tasks, violations))
 }
 
-/// Parses one `tasks.json`. Tasks with schema errors are reported and left out.
+/// Where a plan lies: under `active/` or under `completed/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Under `active/`: its tasks are being worked on.
+    Active,
+    /// Under `completed/`: every task passes.
+    Completed,
+}
+
+/// Parses one `tasks.json` of a plan at `stage`. Tasks with schema errors are reported and
+/// left out.
 #[must_use]
-pub fn parse_tasks(relative: &Path, text: &str, active: bool) -> (Vec<Task>, Vec<Violation>) {
+pub fn parse_tasks(relative: &Path, text: &str, stage: Stage) -> (Vec<Task>, Vec<Violation>) {
+    let active = stage == Stage::Active;
     let document = match json::parse(text) {
         Ok(document) => document,
         Err(error) => {
@@ -372,20 +383,26 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
-    use super::{Task, check_graph, check_sections, overlaps, parse_tasks};
+    use super::{Stage, Task, check_graph, check_sections, overlaps, parse_tasks};
     use crate::tidy::Violation;
 
-    fn task(id: &str, depends_on: &[&str], owner_paths: &[&str], passes: bool) -> Task {
+    /// Task `id`, which does not pass yet.
+    fn task(id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
         Task {
             id: id.to_owned(),
             title: format!("Task {id}"),
             depends_on: depends_on.iter().map(|&d| d.to_owned()).collect(),
             owner_paths: owner_paths.iter().map(|&p| p.to_owned()).collect(),
             acceptance: vec![format!("tests::{id}")],
-            passes,
+            passes: false,
             file: PathBuf::from("tasks.json"),
             active: true,
         }
+    }
+
+    /// Task `id`, which passes.
+    fn passing(id: &str, depends_on: &[&str], owner_paths: &[&str]) -> Task {
+        Task { passes: true, ..task(id, depends_on, owner_paths) }
     }
 
     fn rules(violations: &[Violation]) -> Vec<&'static str> {
@@ -397,13 +414,13 @@ mod tests {
     fn valid_tasks_parse() {
         let text = r#"{"tasks": [{"id": "a-1", "title": "First", "depends_on": [],
             "owner_paths": ["crates/x/src/a.rs"], "acceptance": ["x::a"], "passes": false}]}"#;
-        let (tasks, violations) = parse_tasks(Path::new("p/tasks.json"), text, true);
+        let (tasks, violations) = parse_tasks(Path::new("p/tasks.json"), text, Stage::Active);
         assert_eq!(violations, Vec::new());
         let expected = Task {
             title: "First".to_owned(),
             acceptance: vec!["x::a".to_owned()],
             file: PathBuf::from("p/tasks.json"),
-            ..task("a-1", &[], &["crates/x/src/a.rs"], false)
+            ..task("a-1", &[], &["crates/x/src/a.rs"])
         };
         assert_eq!(tasks, [expected]);
     }
@@ -455,7 +472,7 @@ mod tests {
             ("{\"tasks\": [}".to_owned(), "invalid JSON"),
         ];
         for (text, expected) in cases {
-            let (tasks, violations) = parse_tasks(Path::new("tasks.json"), &text, true);
+            let (tasks, violations) = parse_tasks(Path::new("tasks.json"), &text, Stage::Active);
             assert!(tasks.is_empty(), "{text}: the task is left out");
             assert_eq!(violations.len(), 1, "{text}");
             assert!(violations[0].message.contains(expected), "{text}: {}", violations[0].message);
@@ -465,7 +482,7 @@ mod tests {
     // Goal: a task without a `### id` section in plan.md is reported.
     #[test]
     fn plan_sections_are_required() {
-        let tasks = [task("a", &[], &["x"], false), task("b", &[], &["y"], false)];
+        let tasks = [task("a", &[], &["x"]), task("b", &[], &["y"])];
         let violations =
             check_sections(Path::new("plan.md"), "# Plan\n### a\ntext\n## b\n", &tasks);
         assert_eq!(rules(&violations), ["plan-section"]);
@@ -476,14 +493,14 @@ mod tests {
     // reported; a valid graph is not.
     #[test]
     fn graph_errors_are_reported() {
-        let valid = [task("a", &[], &["x"], true), task("b", &["a"], &["x"], false)];
+        let valid = [passing("a", &[], &["x"]), task("b", &["a"], &["x"])];
         assert_eq!(check_graph(&valid), Vec::new());
         let cases: [(Vec<Task>, &str); 5] = [
-            (vec![task("a", &[], &["x"], false), task("a", &[], &["y"], false)], "more than once"),
-            (vec![task("a", &["z"], &["x"], false)], "does not exist"),
-            (vec![task("a", &["a"], &["x"], false)], "depends on itself"),
-            (vec![task("a", &["b"], &["x"], false), task("b", &["a"], &["y"], false)], "cycle"),
-            (vec![task("a", &[], &["x"], false), task("b", &["a"], &["y"], true)], "does not"),
+            (vec![task("a", &[], &["x"]), task("a", &[], &["y"])], "more than once"),
+            (vec![task("a", &["z"], &["x"])], "does not exist"),
+            (vec![task("a", &["a"], &["x"])], "depends on itself"),
+            (vec![task("a", &["b"], &["x"]), task("b", &["a"], &["y"])], "cycle"),
+            (vec![task("a", &[], &["x"]), passing("b", &["a"], &["y"])], "does not"),
         ];
         for (tasks, expected) in cases {
             let violations = check_graph(&tasks);
@@ -499,18 +516,16 @@ mod tests {
     // may share them.
     #[test]
     fn concurrent_tasks_own_disjoint_paths() {
-        let concurrent = [
-            task("a", &[], &["crates/x/src"], false),
-            task("b", &[], &["crates/x/src/b.rs"], false),
-        ];
+        let concurrent =
+            [task("a", &[], &["crates/x/src"]), task("b", &[], &["crates/x/src/b.rs"])];
         assert_eq!(rules(&check_graph(&concurrent)), ["task-owner-paths"]);
         let ordered = [
-            task("a", &[], &["crates/x"], false),
-            task("b", &[], &["y"], false),
-            task("c", &["b", "a"], &["crates/x"], false),
+            task("a", &[], &["crates/x"]),
+            task("b", &[], &["y"]),
+            task("c", &["b", "a"], &["crates/x"]),
         ];
         assert_eq!(check_graph(&ordered), Vec::new());
-        let finished = [task("a", &[], &["crates/x"], true), task("b", &[], &["crates/x"], false)];
+        let finished = [passing("a", &[], &["crates/x"]), task("b", &[], &["crates/x"])];
         assert_eq!(check_graph(&finished), Vec::new());
     }
 

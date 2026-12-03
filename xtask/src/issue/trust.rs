@@ -452,19 +452,24 @@ mod tests {
         Timestamp::parse(&format!("2026-11-26T08:{minute:02}:00Z")).expect("a time")
     }
 
-    /// A `needs-decision` event at `minute`.
-    fn event(actor: &str, added: bool, minute: u32) -> LabelEvent {
+    /// `actor` adds `needs-decision` at `minute`.
+    fn added(actor: &str, minute: u32) -> LabelEvent {
         LabelEvent {
             label: "needs-decision".to_owned(),
             actor: actor.to_owned(),
-            added,
+            added: true,
             created_at: at(minute),
         }
     }
 
+    /// `actor` removes `needs-decision` at `minute`.
+    fn removed(actor: &str, minute: u32) -> LabelEvent {
+        LabelEvent { added: false, ..added(actor, minute) }
+    }
+
     /// The bot adds `needs-decision` at minute 2 and removes it at minute 10.
     fn round() -> [LabelEvent; 2] {
-        [event(BOT_LOGIN, true, 2), event(BOT_LOGIN, false, 10)]
+        [added(BOT_LOGIN, 2), removed(BOT_LOGIN, 10)]
     }
 
     /// A comment posted at `posted` and last edited at `edited`.
@@ -529,7 +534,9 @@ mod tests {
         let events: Vec<LabelEvent> = steps
             .iter()
             .enumerate()
-            .map(|(step, (actor, minute))| event(actor, step.is_multiple_of(2), *minute))
+            .map(|(step, (actor, minute))| {
+                if step.is_multiple_of(2) { added(actor, *minute) } else { removed(actor, *minute) }
+            })
             .collect();
         events
     }
@@ -552,7 +559,7 @@ mod tests {
         assert!(unworkable(&bug, &ghost, &records, &trust).is_some(), "the record is the bot's");
         let owner_last = history(&[(BOT_LOGIN, 1), (BOT_LOGIN, 2), ("owner", 3), ("owner", 10)]);
         assert_eq!(unworkable(&bug, &owner_last, &[], &trust), None, "an owner lifts it");
-        let other = LabelEvent { label: "bug".to_owned(), ..event(BOT_LOGIN, false, 10) };
+        let other = LabelEvent { label: "bug".to_owned(), ..removed(BOT_LOGIN, 10) };
         assert_eq!(unworkable(&bug, &[other], &[], &trust), None, "other labels do not matter");
     }
 
@@ -651,14 +658,14 @@ mod tests {
         let trust = trust();
         let first = comment(BOT_LOGIN, RECORD, 5, 5);
         let mut events = round().to_vec();
-        events.push(event(BOT_LOGIN, true, 20));
+        events.push(added(BOT_LOGIN, 20));
         let open = issue(BOT_LOGIN, &["bug", "needs-decision"]);
         let asked = unworkable(&open, &events, slice::from_ref(&first), &trust);
         assert!(asked.expect("asked again").contains("waits for the maintainer"));
         let pending = answering_record(&open, &events, slice::from_ref(&first), &trust);
         assert!(pending.expect_err("on").contains("the bot did not remove `needs-decision` last"));
 
-        events.push(event(BOT_LOGIN, false, 30));
+        events.push(removed(BOT_LOGIN, 30));
         let bug = issue(BOT_LOGIN, &["bug"]);
         let decided = |comments: &[Comment]| unworkable(&bug, &events, comments, &trust);
         let stale = decided(slice::from_ref(&first)).expect("a bare removal");
@@ -667,7 +674,7 @@ mod tests {
         assert!(tie.expect("a tie is broken closed").contains("not newer than the label"));
         assert_eq!(decided(&[first, comment(BOT_LOGIN, RECORD, 25, 25)]), None, "a new record");
 
-        let unlabelled = [event(BOT_LOGIN, false, 10)];
+        let unlabelled = [removed(BOT_LOGIN, 10)];
         let records = [comment(BOT_LOGIN, RECORD, 5, 5)];
         let reason = unworkable(&bug, &unlabelled, &records, &trust).expect("no addition");
         assert!(reason.contains("no addition of `needs-decision` is on record"), "{reason}");
@@ -728,8 +735,8 @@ mod tests {
             "on"
         );
         assert!(!needs_record(&bots, &history(&[(BOT_LOGIN, 1), ("owner", 2)])), "an owner");
-        assert!(!needs_record(&bots, &[event(BOT_LOGIN, false, 2)]), "no addition");
-        let other = LabelEvent { label: "bug".to_owned(), ..event(BOT_LOGIN, false, 10) };
+        assert!(!needs_record(&bots, &[removed(BOT_LOGIN, 2)]), "no addition");
+        let other = LabelEvent { label: "bug".to_owned(), ..removed(BOT_LOGIN, 10) };
         assert!(!needs_record(&bots, &[other]), "another label");
     }
 
@@ -804,8 +811,8 @@ mod tests {
         );
         let comments = [comment(CI_LOGIN, "b", 1, 1)];
         assert_eq!(trusted_comments(&comments, &trust).1, 1, "its comments are left out");
-        let removed = [event("owner", true, 0), event(CI_LOGIN, false, 2)];
-        assert!(unworkable(&failure, &removed, &[], &trust).is_some(), "it cannot decide");
+        let history = [added("owner", 0), removed(CI_LOGIN, 2)];
+        assert!(unworkable(&failure, &history, &[], &trust).is_some(), "it cannot decide");
     }
 
     // Goal: the CI app cannot answer a question through point 7. On the bot's own issue, whose
@@ -828,12 +835,12 @@ mod tests {
     fn a_ci_filed_label_is_lifted_only_by_a_code_owner() {
         let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
         let failure = ci_issue(51, 9);
-        let events = [event(CI_LOGIN, true, 2), event(BOT_LOGIN, false, 10)];
+        let events = [added(CI_LOGIN, 2), removed(BOT_LOGIN, 10)];
         let records = [comment(BOT_LOGIN, RECORD, 5, 5)];
         let reason = unworkable(&failure, &events, &records, &trust).expect("a code owner's call");
         let expected = "`nami-ci[bot]` opened the issue, so only a code owner";
         assert!(reason.contains(expected), "{reason}");
-        let by_owner = [event(CI_LOGIN, true, 2), event("owner", false, 10)];
+        let by_owner = [added(CI_LOGIN, 2), removed("owner", 10)];
         assert_eq!(unworkable(&failure, &by_owner, &[], &trust), None, "a code owner lifts it");
     }
 }

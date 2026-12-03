@@ -68,11 +68,11 @@ pub enum ClaimError {
 }
 
 impl fmt::Display for ClaimError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::AlreadyClaimed(holder) => write!(formatter, "already claimed: {holder}"),
-            Self::NotClaimed => write!(formatter, "not claimed"),
-            Self::Git(message) => write!(formatter, "git failed: {message}"),
+            Self::AlreadyClaimed(holder) => write!(f, "already claimed: {holder}"),
+            Self::NotClaimed => write!(f, "not claimed"),
+            Self::Git(message) => write!(f, "git failed: {message}"),
         }
     }
 }
@@ -121,20 +121,20 @@ fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
     Ok((tips, main))
 }
 
-/// Fetches the remote's claim branches, and its `main` into [`MAIN_REF`] when `with_main`, so
-/// that their commits can be read here.
+/// Fetches the remote's claim branches, and its `main` into [`MAIN_REF`] when `refs` is
+/// [`Refs::ClaimsAndMain`], so that their commits can be read here.
 ///
 /// # Errors
 ///
 /// Returns the git error if the remote cannot be reached.
-fn fetch(root: &Path, remote: &str, with_main: bool) -> Result<(), ClaimError> {
+fn fetch(root: &Path, remote: &str, refs: Refs) -> Result<(), ClaimError> {
     let tasks = format!("+refs/heads/{PREFIX}*:{LOCAL_PREFIX}*");
     let main = format!("+refs/heads/main:{MAIN_REF}");
     let mut arguments = vec!["fetch", "--quiet", "--no-tags", "--prune", remote, &tasks];
-    if with_main {
+    if refs == Refs::ClaimsAndMain {
         arguments.push(&main);
     }
-    let _ = git(root, &arguments, &[], None)?;
+    let _: String = git(root, &arguments, &[], None)?;
     assert!(arguments.len() >= 6, "the claim branches are always fetched");
     Ok(())
 }
@@ -147,7 +147,7 @@ fn fetch(root: &Path, remote: &str, with_main: bool) -> Result<(), ClaimError> {
 /// Returns the git error if the remote cannot be reached or a commit cannot be read.
 pub fn list(root: &Path, remote: &str) -> Result<Claims, ClaimError> {
     let (tips, main) = remote_heads(root, remote)?;
-    fetch(root, remote, main.is_some())?;
+    fetch(root, remote, if main.is_some() { Refs::ClaimsAndMain } else { Refs::Claims })?;
     let mut claims = Vec::with_capacity(tips.len());
     for (task, tip) in tips {
         claims.push(read_claim(root, &task, &tip, main.as_deref())?);
@@ -191,24 +191,38 @@ fn read_claim(root: &Path, task: &str, tip: &str, main: Option<&str>) -> Result<
     Ok(Claim { task: task.to_owned(), holder, claimed_at, age, tip: tip.to_owned() })
 }
 
-/// Claims `task` for `holder`: pushes a claim commit on `parent` to the branch `task/<task>`,
-/// which must not exist yet. Returns the claim commit.
-///
-/// `commit_environment` is set only for the `git commit-tree` that builds the claim commit:
-/// its author, committer and dates (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`). The CLI passes none, so
-/// the commit takes them from the process; tests pin them to make two claims look alike.
+/// The claim branches that [`fetch`] fetches, with or without the remote's `main`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refs {
+    /// Only the claim branches.
+    Claims,
+    /// The claim branches and the remote's `main`.
+    ClaimsAndMain,
+}
+
+/// The claim commit that [`claim`] builds: `holder`'s claim on `task`, on `parent`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClaimCommit<'a> {
+    /// The task or issue ID.
+    pub task: &'a str,
+    /// Who claims it: one paragraph, which the commit's message records.
+    pub holder: &'a str,
+    /// The commit the claim commit goes on.
+    pub parent: &'a str,
+    /// Set only for the `git commit-tree` that builds the claim commit: its author, committer
+    /// and dates (`GIT_AUTHOR_*`, `GIT_COMMITTER_*`). The CLI passes none, so the commit takes
+    /// them from the process; tests pin them to make two claims look alike.
+    pub environment: &'a [(&'a str, &'a str)],
+}
+
+/// Claims `planned.task` for `planned.holder`: pushes a claim commit on `planned.parent` to the
+/// branch `task/<task>`, which must not exist yet. Returns the claim commit.
 ///
 /// # Errors
 ///
 /// Fails if the task is already claimed, or if git fails.
-pub fn claim(
-    root: &Path,
-    remote: &str,
-    commit_environment: &[(&str, &str)],
-    task: &str,
-    holder: &str,
-    parent: &str,
-) -> Result<String, ClaimError> {
+pub fn claim(root: &Path, remote: &str, planned: &ClaimCommit<'_>) -> Result<String, ClaimError> {
+    let ClaimCommit { task, holder, parent, environment: commit_environment } = *planned;
     assert!(!holder.trim().is_empty(), "a claim names its holder");
     assert!(!holder.contains("\n\n"), "the holder is one paragraph of the message");
     let reference = branch(task);
@@ -230,7 +244,7 @@ pub fn claim(
     if tip == commit || is_ancestor(root, remote, &commit, &tip)? {
         return Ok(commit);
     }
-    fetch(root, remote, false)?;
+    fetch(root, remote, Refs::Claims)?;
     Err(ClaimError::AlreadyClaimed(read_claim(root, task, &tip, None)?.holder))
 }
 
@@ -274,7 +288,7 @@ pub fn release(root: &Path, remote: &str, task: &str) -> Result<bool, ClaimError
 fn push(root: &Path, arguments: &[&str]) -> Result<String, ClaimError> {
     assert_eq!(arguments.first(), Some(&"push"), "only pushes");
     let mut command = git_command(root, arguments, &[]);
-    let _ = command.stdin(Stdio::null());
+    let _: &mut Command = command.stdin(Stdio::null());
     let output = run(command, None)
         .map_err(|error| ClaimError::Git(format!("cannot run git push: {error}")))?;
     Ok(String::from_utf8_lossy(&output.stderr).trim().to_owned())
@@ -304,7 +318,7 @@ fn read_back(
 fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<bool, ClaimError> {
     assert!(!commit.is_empty() && !tip.is_empty(), "both commits are named");
     if git(root, &["cat-file", "-e", &format!("{tip}^{{commit}}")], &[], None).is_err() {
-        fetch(root, remote, false)?;
+        fetch(root, remote, Refs::Claims)?;
     }
     is_ancestor_here(root, commit, tip)
 }
@@ -317,7 +331,7 @@ fn is_ancestor(root: &Path, remote: &str, commit: &str, tip: &str) -> Result<boo
 pub fn is_ancestor_here(root: &Path, ancestor: &str, commit: &str) -> Result<bool, ClaimError> {
     assert!(!ancestor.is_empty() && !commit.is_empty(), "both commits are named");
     let mut command = git_command(root, &["merge-base", "--is-ancestor", ancestor, commit], &[]);
-    let _ = command.stdin(Stdio::null());
+    let _: &mut Command = command.stdin(Stdio::null());
     let output = run(command, None)
         .map_err(|error| ClaimError::Git(format!("cannot run git merge-base: {error}")))?;
     // Exit 0: an ancestor; exit 1: not one; anything else: git failed.
@@ -374,8 +388,8 @@ pub(crate) fn git_command(
 ) -> Command {
     assert!(!arguments.is_empty(), "git runs a subcommand");
     let mut command = Command::new("git");
-    let _ = command.args(arguments).current_dir(root);
-    let _ = command.envs(environment.iter().copied());
+    let _: &mut Command = command.args(arguments).current_dir(root);
+    let _: &mut Command = command.envs(environment.iter().copied());
     assert_eq!(command.get_envs().count(), environment.len(), "only the given variables");
     command
 }
@@ -388,7 +402,8 @@ pub(crate) fn git(
     stdin: Option<&str>,
 ) -> Result<String, ClaimError> {
     let mut command = git_command(root, arguments, environment);
-    let _ = command.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
+    let _: &mut Command =
+        command.stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() });
     let output = run(command, stdin).map_err(|error| ClaimError::Git(error.to_string()))?;
     if output.status.success() {
         return String::from_utf8(output.stdout)
@@ -423,7 +438,7 @@ mod tests {
             fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
         }
         fs::create_dir_all(&root).expect("temporary directory is writable");
-        let _ = git(&root, &["init", "--quiet"], &[], None).expect("git init works");
+        let _: String = git(&root, &["init", "--quiet"], &[], None).expect("git init works");
         let bot = [
             ("GIT_AUTHOR_NAME", "nami-agent[bot]"),
             ("GIT_AUTHOR_EMAIL", "bot@example.invalid"),

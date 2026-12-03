@@ -236,13 +236,14 @@ mod tests {
     use std::fs;
     use std::process::ExitCode;
 
-    use super::id::Stamp;
+    use super::id::{Date, Stamp, TimeOfDay};
     use super::{Kind, check, index, new_adr};
     use crate::tidy;
     use crate::tidy::scratch::Scratch;
 
     fn stamp(hour: u32, minute: u32) -> Stamp {
-        Stamp::new(2026, 11, 28, hour, minute).expect("a valid minute")
+        Stamp::new(Date { year: 2026, month: 11, day: 28 }, TimeOfDay { hour, minute })
+            .expect("a valid minute")
     }
 
     // Goal: a new ADR gets the current minute, or the next free one when an ADR of either kind

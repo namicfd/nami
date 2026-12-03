@@ -132,7 +132,7 @@ pub fn merges_to(root: &Path, base: &str, head: &str, tested: &str) -> Result<bo
 /// read leaves it out (ADR-0023, rule 2). git needs no token here; it fetches as nobody.
 fn git_command(root: &Path, arguments: &[&str]) -> Command {
     let mut command = claims::git_command(root, arguments, &[]);
-    let _ = command.env_remove(super::FILING_TOKEN);
+    let _: &mut Command = command.env_remove(super::FILING_TOKEN);
     let removed =
         command.get_envs().any(|(name, value)| name == super::FILING_TOKEN && value.is_none());
     assert!(removed, "git never sees the filing token");

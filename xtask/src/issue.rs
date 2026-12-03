@@ -541,12 +541,22 @@ fn file(
     github: &dyn GitHub,
     trust: &Trust,
 ) -> Result<String, String> {
-    let number = file_number(draft, options, &github.open_issues()?, github, trust)?;
+    let open = OpenIssues { issues: &github.open_issues()?, trust };
+    let number = file_number(draft, options, &open, github)?;
     Ok(format!(
         "filed #{number}: {}\nlist it as #{number} under `## Follow-up issues` in the PR \
          description\n",
         draft.title
     ))
+}
+
+/// The open issues that the duplicate search reads, and the authors whose issues count.
+#[derive(Debug)]
+pub(crate) struct OpenIssues<'a> {
+    /// Every open issue, trusted or not.
+    pub(crate) issues: &'a [Issue],
+    /// The authors whose issues the search reads.
+    pub(crate) trust: &'a Trust,
 }
 
 /// Files `draft` like [`file`] through `filer`, and returns the new issue's number. `open` are
@@ -556,11 +566,10 @@ fn file(
 pub(crate) fn file_number(
     draft: &Draft,
     options: &FileOptions<'_>,
-    open: &[Issue],
+    open: &OpenIssues<'_>,
     filer: &dyn GitHub,
-    trust: &Trust,
 ) -> Result<u32, String> {
-    let duplicates = possible_duplicates(&draft.title, open, trust);
+    let duplicates = possible_duplicates(&draft.title, open.issues, open.trust);
     if !duplicates.is_empty() && !options.new {
         let list: Vec<String> =
             duplicates.iter().map(|issue| format!("  #{} {}", issue.number, issue.title)).collect();

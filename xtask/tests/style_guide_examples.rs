@@ -801,7 +801,8 @@ fn unquoted<'a>(trimmed: &'a str, code_advice: &str) -> &'a str {
 /// declaration. A line whose backticks do not pair up is read as if none were code.
 fn holds_raw_html(trimmed: &str) -> bool {
     let pairs = trimmed.matches('`').count().is_multiple_of(2) && !trimmed.contains("\\`");
-    let prose = trimmed.split('`').enumerate().filter(|(index, _)| !pairs || index % 2 == 0);
+    let prose =
+        trimmed.split('`').enumerate().filter(|(index, _)| !pairs || index.is_multiple_of(2));
     let starts_tag = |piece: &str| {
         let after = piece.split('<').skip(1);
         after
@@ -888,12 +889,13 @@ fn forbidden_construct(text: &str) -> Option<&'static str> {
             continue;
         }
         let mut after_hash = false;
+        let extra_bans = if in_attribute { ATTRIBUTE_BANS.as_slice() } else { &[] };
         for tree in group_stream {
             match tree {
                 proc_macro2::TokenTree::Ident(ident)
-                    if banned_name(&ident, in_attribute).is_some() =>
+                    if banned_name(&ident, extra_bans).is_some() =>
                 {
-                    return banned_name(&ident, in_attribute);
+                    return banned_name(&ident, extra_bans);
                 }
                 proc_macro2::TokenTree::Punct(punct) if punct.as_char() == '#' => {
                     after_hash = true;
@@ -940,11 +942,10 @@ fn doc_holds_code(literal: &str) -> bool {
     fenced || indented
 }
 
-/// The forbidden name that `ident` is: an [`ANYWHERE_BANS`] word anywhere, and an
-/// [`ATTRIBUTE_BANS`] word inside an attribute.
-fn banned_name(ident: &proc_macro2::Ident, in_attribute: bool) -> Option<&'static str> {
-    let banned = if in_attribute { ATTRIBUTE_BANS.as_slice() } else { &[] };
-    banned.iter().chain(&ANYWHERE_BANS).find(|name| is_named(ident, name)).copied()
+/// The forbidden name that `ident` is: an [`ANYWHERE_BANS`] word anywhere, or a word of
+/// `extra_bans`, which inside an attribute are the [`ATTRIBUTE_BANS`].
+fn banned_name(ident: &proc_macro2::Ident, extra_bans: &[&'static str]) -> Option<&'static str> {
+    extra_bans.iter().chain(&ANYWHERE_BANS).find(|name| is_named(ident, name)).copied()
 }
 
 /// True if an attribute's tokens are exactly `cfg(test)`.

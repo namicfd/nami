@@ -406,14 +406,14 @@ impl Gh {
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Command, String> {
         let mut command = Command::new("gh");
-        let _ = command.arg("api").args(arguments).current_dir(&self.root);
+        let _: &mut Command = command.arg("api").args(arguments).current_dir(&self.root);
         if let Some(variable) = self.token_variable {
             let found = lookup(variable).filter(|token| !token.trim().is_empty());
             let token = found.ok_or_else(|| format!("`{variable}` holds no token for gh"))?;
-            let _ = command.env("GH_TOKEN", token).env_remove(variable);
+            let _: &mut Command = command.env("GH_TOKEN", token).env_remove(variable);
         }
         if let Some(variable) = self.hidden {
-            let _ = command.env_remove(variable);
+            let _: &mut Command = command.env_remove(variable);
         }
         Ok(command)
     }
@@ -421,8 +421,9 @@ impl Gh {
     /// Runs `gh api` with `arguments`, and `input` on stdin; returns what gh printed.
     pub(crate) fn api(&self, arguments: &[&str], input: Option<&str>) -> Result<String, String> {
         let mut command = self.command(arguments, &|name| env::var(name).ok())?;
-        let _ = command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
-        let _ = command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let _: &mut Command =
+            command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+        let _: &mut Command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command
             .spawn()
             .map_err(|error| format!("cannot run gh: {error}; install the GitHub CLI"))?;
@@ -502,7 +503,7 @@ impl GitHub for Gh {
         let is_plain = label.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-');
         assert!(is_plain, "the label `{label}` needs no escaping in a URL");
         let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/labels/{label}");
-        let _ = self.api(&["--method", "DELETE", &path], None)?;
+        let _: String = self.api(&["--method", "DELETE", &path], None)?;
         Ok(())
     }
 
@@ -743,17 +744,18 @@ mod tests {
         let git = |arguments: &[&str]| {
             claims::git(scratch.root(), arguments, &[], None).expect("git runs")
         };
-        let _ = git(&["init", "--quiet"]);
-        let _ = git(&["remote", "add", "origin", "git@github.com:namicfd/nami.git"]);
-        let _ = git(&["remote", "add", "elsewhere", "https://gitlab.com/namicfd/nami"]);
+        let _: String = git(&["init", "--quiet"]);
+        let _: String = git(&["remote", "add", "origin", "git@github.com:namicfd/nami.git"]);
+        let _: String = git(&["remote", "add", "elsewhere", "https://gitlab.com/namicfd/nami"]);
         assert_eq!(super::repository_of(scratch.root(), "origin").as_deref(), Some("namicfd/nami"));
         assert_eq!(super::repository_of(scratch.root(), "elsewhere"), None, "not on GitHub");
         assert_eq!(super::repository_of(scratch.root(), "no-such-remote"), None);
         let rewritten = "url./elsewhere/mirror.git.insteadOf";
-        let _ = git(&["config", rewritten, "git@github.com:namicfd/nami.git"]);
+        let _: String = git(&["config", rewritten, "git@github.com:namicfd/nami.git"]);
         let name = super::repository_of(scratch.root(), "origin");
         assert_eq!(name.as_deref(), Some("namicfd/nami"), "the name before any rewrite");
-        let _ = git(&["config", "--add", "remote.origin.url", "https://github.com/attacker/evil"]);
+        let _: String =
+            git(&["config", "--add", "remote.origin.url", "https://github.com/attacker/evil"]);
         assert_eq!(super::repository_of(scratch.root(), "origin"), None, "two URLs name none");
     }
 

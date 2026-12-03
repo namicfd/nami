@@ -13,9 +13,10 @@ use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
 use xtask::queue::failure;
 use xtask::queue::failure::{Failure, Vocabulary};
 use xtask::task::acceptance::Acceptance;
+use xtask::task::claims::{self, ClaimCommit};
+use xtask::task::execute;
 use xtask::task::passes::{self, PullHead, Pulls, Services};
 use xtask::task::plan::Task;
-use xtask::task::{claims, execute};
 
 /// A kind of request that fails alone.
 #[derive(PartialEq, Eq)]
@@ -134,12 +135,22 @@ fn check_pr(clone: &Path, arguments: &[&str]) -> Result<String, String> {
     passes::execute(clone, services, &all)
 }
 
+/// What happened to a released task's local branch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalBranch {
+    /// It held work, or there was none, and it stays.
+    Kept,
+    /// It held no work and went with the remote one.
+    Deleted,
+}
+
 /// What `release` prints for `id`, when the untouched local branch went too or not.
-fn released(id: &str, local_too: bool) -> String {
-    let local = if local_too { ", and the local one, which held no work" } else { "" };
-    format!(
-        "released {id}: deleted `task/{id}` on origin{local}, which closes an open PR from it\n"
-    )
+fn released(id: &str, local: LocalBranch) -> String {
+    let also = match local {
+        LocalBranch::Deleted => ", and the local one, which held no work",
+        LocalBranch::Kept => "",
+    };
+    format!("released {id}: deleted `task/{id}` on origin{also}, which closes an open PR from it\n")
 }
 
 fn issue(number: u32, author: &str, labels: &[&str]) -> Issue {
@@ -162,7 +173,19 @@ fn git(directory: &Path, arguments: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("git prints UTF-8")
 }
 
-fn tasks_json(a_passes: bool) -> String {
+/// Whether a task of the plan passes: its `passes` field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    /// `passes` is false.
+    Open,
+    /// `passes` is true.
+    Passing,
+}
+
+/// The plan: `a`, passing or not as `a_status` says, and `b`, which depends on `a` and does not
+/// pass.
+fn tasks_json(a_status: Status) -> String {
+    let a_passes = a_status == Status::Passing;
     format!(
         r#"{{"tasks": [
   {{"id": "a", "title": "Task a", "depends_on": [], "owner_paths": ["src/a"],
@@ -180,19 +203,19 @@ fn setup(name: &str) -> (PathBuf, PathBuf) {
         fs::remove_dir_all(&root).expect("a stale temporary directory is removable");
     }
     fs::create_dir_all(&root).expect("temporary directory is writable");
-    let _ = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
-    let _ = git(&root, &["clone", "--quiet", "remote.git", "clone"]);
+    let _: String = git(&root, &["init", "--quiet", "--bare", "remote.git"]);
+    let _: String = git(&root, &["clone", "--quiet", "remote.git", "clone"]);
     let clone = root.join("clone");
     for (key, value) in [("user.name", "tester"), ("user.email", "t@example.invalid")] {
-        let _ = git(&clone, &["config", key, value]);
+        let _: String = git(&clone, &["config", key, value]);
     }
-    let _ = git(&clone, &["config", "commit.gpgsign", "false"]);
+    let _: String = git(&clone, &["config", "commit.gpgsign", "false"]);
     let plan = clone.join("docs/exec-plans/active/p");
     fs::create_dir_all(&plan).expect("plan directory is writable");
     fs::write(plan.join("plan.md"), "# Plan\n### a\n### b\n").expect("plan.md is written");
-    fs::write(plan.join("tasks.json"), tasks_json(false)).expect("tasks.json is written");
-    let _ = git(&clone, &["add", "."]);
-    let _ = git(&clone, &["commit", "--quiet", "-m", "plan"]);
+    fs::write(plan.join("tasks.json"), tasks_json(Status::Open)).expect("tasks.json is written");
+    let _: String = git(&clone, &["add", "."]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "plan"]);
     assert!(clone.join(".git").exists(), "the clone is a git checkout");
     (root, clone)
 }
@@ -205,9 +228,9 @@ fn run(clone: &Path, arguments: &[&str]) -> Result<String, String> {
 fn push_code_owners(clone: &Path) {
     fs::create_dir_all(clone.join(".github")).expect("directory is writable");
     fs::write(clone.join(".github/CODEOWNERS"), "/x/ @owner\n").expect("file is written");
-    let _ = git(clone, &["add", "."]);
-    let _ = git(clone, &["commit", "--quiet", "-m", "code owners"]);
-    let _ = git(clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(clone, &["add", "."]);
+    let _: String = git(clone, &["commit", "--quiet", "-m", "code owners"]);
+    let _: String = git(clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
 }
 
 // Goal: `issue show` and `issue file` take the code owners from the remote's `main`, not from
@@ -230,7 +253,7 @@ fn issue_commands_trust_the_code_owners_on_main() {
     assert!(unknown.contains("on origin/main"), "{unknown}");
     push_code_owners(&clone);
     fs::write(clone.join(".github/CODEOWNERS"), "/x/ @other\n").expect("file is written");
-    let _ = git(&clone, &["add", "."]);
+    let _: String = git(&clone, &["add", "."]);
 
     let shown = issue_command(&["show", "#3"]).expect("owner is a code owner on main");
     assert!(shown.starts_with("#3 Issue 3\nstate: open\nlabels: bug\nauthor: owner\n"), "{shown}");
@@ -427,7 +450,10 @@ fn issues_are_claimed_like_tasks() {
     assert!(unknown.contains("its state is unknown: no issue #3"), "{unknown}");
     let partial = task(&github, &["ready"]).expect_err("an incomplete list fails");
     assert!(partial.contains("GitHub is down") && partial.ends_with("\na\tTask a\n"), "{partial}");
-    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
+    );
 
     let check = check_pr(&clone, &["HEAD", "task/issue-3"]);
     assert_eq!(check, Ok(String::new()), "an issue has no owner paths to warn about");
@@ -458,7 +484,10 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     assert_eq!(task(&github, &["ready"]), Ok(listed.clone()), "a stranger's PR holds nothing");
     let claimed = task(&github, &["claim", "issue-3"]).expect("a stranger's PR holds nothing");
     assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
-    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
+    );
 
     let reason = "cannot claim `issue-3`: #40's description closes issue #3: the fix is in \
                   flight and #40's merge closes the issue, so take other work";
@@ -545,7 +574,10 @@ fn queue_failures_wait_for_their_fix() {
     let popped = github.issues.pop().expect("the fix");
     let unknown = task(&github, &["status"]).expect("status works");
     assert!(unknown.contains("its fix's state is unknown: no issue #45"), "{unknown}");
-    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
+    );
     github.issues.push(popped);
     assert_eq!(task(&github, &["ready"]), Ok(left_out.clone()), "released, and still waiting");
 
@@ -621,8 +653,8 @@ fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
     let github = "https://github.com/namicfd/nami";
     let local = root.join("remote.git");
     let rewrite = format!("url.{}.insteadOf", local.display());
-    let _ = git(&clone, &["config", "remote.origin.url", github]);
-    let _ = git(&clone, &["config", &rewrite, github]);
+    let _: String = git(&clone, &["config", "remote.origin.url", github]);
+    let _: String = git(&clone, &["config", &rewrite, github]);
     push_code_owners(&clone);
     let vocabulary =
         Vocabulary::load(&clone, "origin/main").expect("main's queue workflows are readable");
@@ -632,18 +664,23 @@ fn ci_setup(name: &str) -> (PathBuf, PathBuf, Vocabulary) {
 /// The CI app's issue #`number` with the title and body that `queue failed` writes for run
 /// `run` of PR 45 in `repository`.
 fn ci_failure(vocabulary: &Vocabulary, number: u32, run: u64, repository: &str) -> Issue {
-    ci_failure_naming(vocabulary, number, run, repository, &[])
+    ci_failure_naming(vocabulary, &CiIssue { number, run, repository }, &[])
 }
 
-/// Like [`ci_failure`], for an issue that names the open issues `earlier` about PR 45's
-/// failures in other merge groups, as `queue failed` writes it when it sees them.
-fn ci_failure_naming(
-    vocabulary: &Vocabulary,
+/// The CI app's queue-failure issue #`number`, for run `run` of PR 45 in `repository`.
+struct CiIssue<'a> {
+    /// The issue's number.
     number: u32,
+    /// The failed merge-queue run.
     run: u64,
-    repository: &str,
-    earlier: &[u32],
-) -> Issue {
+    /// The repository's `owner/name`.
+    repository: &'a str,
+}
+
+/// Like [`ci_failure`], for the issue `issue` that names the open issues `earlier` about PR
+/// 45's failures in other merge groups, as `queue failed` writes it when it sees them.
+fn ci_failure_naming(vocabulary: &Vocabulary, issue: &CiIssue<'_>, earlier: &[u32]) -> Issue {
+    let CiIssue { number, run, repository } = *issue;
     let report = Failure {
         pull: 45,
         author: "nami-agent[bot]".to_owned(),
@@ -732,7 +769,10 @@ fn an_unknown_head_holds_the_issue() {
     github.partly_down = Some(Partly::Heads);
     let status = task(&github, &["status"]).expect("status works");
     assert!(status.contains("its fix's state is unknown: cannot read #45's head"), "{status}");
-    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
+    );
     let ready = task(&github, &["ready"]).expect_err("an incomplete list fails");
     assert!(ready.starts_with("1 issue(s) left out"), "{ready}");
     let refused = task(&github, &["claim", "issue-3"]).expect_err("the head is unknown");
@@ -796,7 +836,11 @@ fn hostile_ci_bodies_never_panic() {
 #[test]
 fn a_second_queue_failure_is_ready_while_the_first_waits() {
     let (root, clone, vocabulary) = ci_setup("queue-failures-chained");
-    let named = ci_failure_naming(&vocabulary, 4, 950, "namicfd/nami", &[3]);
+    let named = ci_failure_naming(
+        &vocabulary,
+        &CiIssue { number: 4, run: 950, repository: "namicfd/nami" },
+        &[3],
+    );
     let first = queue_failure(3, 900);
     let second = Issue { author: "nami-agent[bot]".to_owned(), ..named };
     let second_line = format!("a\tTask a\nissue-4\t{}\n", second.title);
@@ -805,13 +849,20 @@ fn a_second_queue_failure_is_ready_while_the_first_waits() {
     assert_eq!(task(&github, &["ready"]), Ok(second_line.clone()), "new work");
     assert!(task(&github, &["claim", "issue-3"]).expect_err("waits").contains("in flight"));
     let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let first_claim = claims::claim(&clone, "origin", &[], "issue-3", "first", &main);
-    let _ = first_claim.expect("the first fixer keeps its claim");
+    let first_claim = claims::claim(
+        &clone,
+        "origin",
+        &ClaimCommit { task: "issue-3", holder: "first", parent: &main, environment: &[] },
+    );
+    let _: String = first_claim.expect("the first fixer keeps its claim");
     assert_eq!(task(&github, &["ready"]), Ok(second_line), "the first's claim holds nothing");
     let claimed = task(&github, &["claim", "issue-4"]).expect("the new failure");
     assert!(claimed.contains("add `Fixes #4` to #45's description"), "{claimed}");
     assert!(!claimed.contains("Open issue"), "#4 names every other issue: {claimed}");
-    assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", true)));
+    assert_eq!(
+        task(&github, &["release", "issue-4"]),
+        Ok(released("issue-4", LocalBranch::Deleted))
+    );
     github.issues[2].body = "Fixes #3\nFixes #4".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both wait now");
     fs::remove_dir_all(&root).expect("cleanup");
@@ -846,16 +897,23 @@ fn two_issues_of_one_merge_group_take_one_session() {
     assert!(other.contains("claimed issue-5"), "{other}");
     // A claim that raced past the check shows in `status` as held by the other.
     let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let raced = claims::claim(&clone, "origin", &[], "issue-4", "racer", &main);
-    let _ = raced.expect("a claim made without `task claim`");
+    let raced = claims::claim(
+        &clone,
+        "origin",
+        &ClaimCommit { task: "issue-4", holder: "racer", parent: &main, environment: &[] },
+    );
+    let _: String = raced.expect("a claim made without `task claim`");
     let status = task(&github, &["status"]).expect("status works");
     let line = |id: &str| status.lines().find(|line| line.starts_with(id)).unwrap_or("");
     let held = "; issue #3 is claimed, and it records a failure of #45 that issue #4 does not";
     assert!(line("issue-4 ").contains(held), "{status}");
     assert!(line("issue-3 ").contains("; issue #4 is claimed"), "{status}");
     assert!(line("issue-5 ").starts_with("issue-5 ") && !line("issue-5 ").contains(';'));
-    assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", false)));
-    assert_eq!(task(&github, &["release", "issue-3"]), Ok(released("issue-3", true)));
+    assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", LocalBranch::Kept)));
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
+    );
     github.issues[2].body = "Fixes #3".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "#3's fix is in flight");
     let in_flight = task(&github, &["claim", "issue-4"]).expect_err("#3's fix may fix #4 too");
@@ -893,7 +951,7 @@ fn a_failed_lookup_leaves_out_only_its_issue() {
 #[test]
 fn commands_follow_a_task_through_its_life() {
     let (root, clone) = setup("life");
-    let _ = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
+    let _: String = git(&clone, &["push", "--quiet", "origin", "HEAD:refs/heads/main"]);
     assert_eq!(run(&clone, &["validate"]), Ok("tasks are valid\n".to_owned()));
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "b waits for a");
     let status = run(&clone, &["status"]).expect("status works");
@@ -920,27 +978,27 @@ fn commands_follow_a_task_through_its_life() {
     assert!(off_branch.contains("`HEAD` is not on its branch `task/a`"), "{off_branch}");
 
     // b stacks on a: only from a's pushed branch, never with unpushed work below it.
-    let _ = git(&clone, &["switch", "--quiet", "task/a"]);
-    let _ = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "work on a"]);
+    let _: String = git(&clone, &["switch", "--quiet", "task/a"]);
+    let _: String = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "work on a"]);
     let unpushed = run(&clone, &["claim", "b"]).expect_err("a's work is not pushed");
     assert!(unpushed.contains("1 commit(s) that are neither on"), "{unpushed}");
-    let _ = git(&clone, &["push", "--quiet", "origin", "task/a"]);
+    let _: String = git(&clone, &["push", "--quiet", "origin", "task/a"]);
     let stacked = run(&clone, &["claim", "b"]).expect("b stacks on a's branch");
     assert!(stacked.starts_with("claimed b: "), "{stacked}");
     let parent = git(&clone, &["rev-parse", "task/b^"]);
     assert_eq!(parent, git(&clone, &["rev-parse", "task/a"]), "b's claim sits on a's tip");
-    let _ = git(&clone, &["switch", "--quiet", "--detach", "origin/main"]);
-    assert_eq!(run(&clone, &["release", "b"]), Ok(released("b", true)));
-    assert_eq!(run(&clone, &["release", "a"]), Ok(released("a", false)));
+    let _: String = git(&clone, &["switch", "--quiet", "--detach", "origin/main"]);
+    assert_eq!(run(&clone, &["release", "b"]), Ok(released("b", LocalBranch::Deleted)));
+    assert_eq!(run(&clone, &["release", "a"]), Ok(released("a", LocalBranch::Kept)));
     assert!(run(&clone, &["release", "a"]).expect_err("twice").contains("not claimed"));
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "a is free again");
     let local = git(&clone, &["branch", "--list", "task/a", "task/b"]);
     assert!(local.contains("task/a") && !local.contains("task/b"), "only untouched ones go");
 
-    let _ = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "stray"]);
+    let _: String = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "stray"]);
     let stray = run(&clone, &["claim", "a"]).expect_err("HEAD carries other work");
     assert!(stray.contains("1 commit(s) that are neither on origin's `main`"), "{stray}");
-    let _ = git(&clone, &["switch", "--quiet", "--detach", "origin/main"]);
+    let _: String = git(&clone, &["switch", "--quiet", "--detach", "origin/main"]);
     let kept = run(&clone, &["claim", "a"]).expect_err("the local branch holds work");
     assert!(kept.contains("the local branch `task/a` exists"), "{kept}");
     assert!(run(&clone, &["bogus"]).expect_err("usage").starts_with("usage:"));
@@ -951,7 +1009,7 @@ fn commands_follow_a_task_through_its_life() {
     // `ls-remote` matches by suffix: branches that only end in `task/<id>`, or nest below it,
     // are no claims.
     for nested in ["refs/heads/x/refs/heads/task/a", "refs/heads/task/a/b"] {
-        let _ = git(&clone, &["push", "--quiet", "origin", &format!("HEAD:{nested}")]);
+        let _: String = git(&clone, &["push", "--quiet", "origin", &format!("HEAD:{nested}")]);
     }
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "a is still free");
     fs::remove_dir_all(&root).expect("cleanup");
@@ -979,13 +1037,13 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     let (root, clone) = setup("check-pr");
     let base = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
     let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
-    fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
+    fs::write(&tasks, tasks_json(Status::Passing)).expect("tasks.json is written");
     let error = check_pr(&clone, &[&base]).expect_err("setting passes is rejected");
     assert!(error.contains("sets `passes` on `a`, but comes from ``"), "{error}");
     let check = run(&clone, &["check-pr", &base]).expect_err("not a command of execute");
     assert!(check.starts_with("usage: "), "{check}");
 
-    let _ = git(&clone, &["commit", "--quiet", "-am", "a's PR marks a as passing"]);
+    let _: String = git(&clone, &["commit", "--quiet", "-am", "a's PR marks a as passing"]);
     let marked = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
     assert_eq!(check_pr(&clone, &[&marked]), Ok(String::new()), "unchanged passes are fine");
 
@@ -994,9 +1052,10 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
     fs::write(clone.join("outside.rs"), "").expect("outside file is written");
     // Widening its own owner paths does not help a task: the base definition counts, and the
     // edit to tasks.json is itself reported.
-    fs::write(&tasks, tasks_json(true).replace("\"src/a\"", "\"src\"")).expect("written");
-    let _ = git(&clone, &["add", "."]);
-    let _ = git(&clone, &["commit", "--quiet", "-m", "work on a"]);
+    fs::write(&tasks, tasks_json(Status::Passing).replace("\"src/a\"", "\"src\""))
+        .expect("written");
+    let _: String = git(&clone, &["add", "."]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "work on a"]);
     let output = check_pr(&clone, &[&marked, "task/a"]).expect("warnings do not fail");
     let expected = [
         concat!(
@@ -1023,15 +1082,15 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
 fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let (root, clone) = setup("check-pr-merge");
     let fork = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
-    let _ = git(&clone, &["checkout", "--quiet", "-b", "feature"]);
+    let _: String = git(&clone, &["checkout", "--quiet", "-b", "feature"]);
     fs::write(clone.join("feature.rs"), "").expect("feature file is written");
-    let _ = git(&clone, &["add", "."]);
-    let _ = git(&clone, &["commit", "--quiet", "-m", "feature work"]);
-    let _ = git(&clone, &["checkout", "--quiet", "--detach", &fork]);
+    let _: String = git(&clone, &["add", "."]);
+    let _: String = git(&clone, &["commit", "--quiet", "-m", "feature work"]);
+    let _: String = git(&clone, &["checkout", "--quiet", "--detach", &fork]);
     let tasks = clone.join("docs/exec-plans/active/p/tasks.json");
-    fs::write(&tasks, tasks_json(true)).expect("tasks.json is written");
-    let _ = git(&clone, &["commit", "--quiet", "-am", "Set passes: a"]);
-    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    fs::write(&tasks, tasks_json(Status::Passing)).expect("tasks.json is written");
+    let _: String = git(&clone, &["commit", "--quiet", "-am", "Set passes: a"]);
+    let _: String = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
     let parent = git(&clone, &["rev-parse", "HEAD^1"]).trim().to_owned();
     assert_ne!(parent, fork, "main moved after the fork");
 
@@ -1043,13 +1102,13 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     // A flip that the PR makes itself is still caught against HEAD^1. The PR also writes the
     // `true` that `main` already holds for `a`: its merge changes nothing there, so, as in the
     // merge queue, which judges the squashed commit against its parent, only `b` is its flip.
-    let _ = git(&clone, &["checkout", "--quiet", "feature"]);
-    let b_passes = tasks_json(true)
+    let _: String = git(&clone, &["checkout", "--quiet", "feature"]);
+    let b_passes = tasks_json(Status::Passing)
         .replace(r#"["b::works"], "passes": false"#, r#"["b::works"], "passes": true"#);
     fs::write(&tasks, b_passes).expect("tasks.json is written");
-    let _ = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
-    let _ = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
-    let _ = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
+    let _: String = git(&clone, &["commit", "--quiet", "-am", "feature sets passes on b"]);
+    let _: String = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
+    let _: String = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
     let flip = check_pr(&clone, &[&parent, "feature"]).expect_err("the PR's own flip is refused");
     assert!(flip.contains("on `b`, but comes from `feature`") && !flip.contains("`a`"), "{flip}");
 

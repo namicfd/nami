@@ -326,7 +326,7 @@ fn run_bounded(
 
 /// Polls of [`POLL_INTERVAL_MILLISECONDS`] in `seconds`.
 fn polls_in(seconds: u32) -> u32 {
-    let polls = seconds * 1000 / POLL_INTERVAL_MILLISECONDS;
+    let polls = (seconds * 1000).div_euclid(POLL_INTERVAL_MILLISECONDS);
     assert!(polls > 0, "a deadline gets at least one poll");
     polls
 }
@@ -422,7 +422,7 @@ fn wait_within(
         (Ok(status), Err(error)) => format!("{status}; {error}"),
         (Err(error), _) => error,
     };
-    let seconds = deadline * POLL_INTERVAL_MILLISECONDS / 1000;
+    let seconds = (deadline * POLL_INTERVAL_MILLISECONDS).div_euclid(1000);
     Err(format!("did not finish within {seconds} seconds and was killed ({killed})"))
 }
 
@@ -641,8 +641,12 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         }
         Err(output) => output,
     };
-    let stop_hook_active = json_bool_field(payload, "stop_hook_active") == Some(true);
-    stop_failed(attempts.as_deref(), stop_hook_active, &tail(&output, FEEDBACK_LINES_MAX))
+    let stop_hook = if json_bool_field(payload, "stop_hook_active") == Some(true) {
+        StopHook::Active
+    } else {
+        StopHook::Inactive
+    };
+    stop_failed(attempts.as_deref(), stop_hook, &tail(&output, FEEDBACK_LINES_MAX))
 }
 
 /// Runs `just check dylint` in `root` with the toolchain it pins, within [`GATE_SECONDS_MAX`].
@@ -665,14 +669,14 @@ fn run_gate(root: &Path) -> Result<(), String> {
 /// Reports a failed gate: blocks the stop, or gives up once the session has been blocked
 /// [`STOP_BLOCKS_MAX`] times in a row. `attempts` is the session's counter file, if the payload
 /// names a session.
-fn stop_failed(attempts: Option<&Path>, stop_hook_active: bool, output_tail: &str) -> ExitCode {
-    let mut decision = failure_decision(attempts.map(failures_stored), stop_hook_active);
+fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) -> ExitCode {
+    let mut decision = failure_decision(attempts.map(failures_stored), stop_hook);
     if let (Failure::Block { attempt }, Some(file)) = (decision, attempts)
         && let Err(error) = fs::write(file, attempt.to_string())
     {
         // A counter that cannot be stored would block for ever; Claude Code's flag still ends it.
         eprintln!("hook stop: cannot write {}: {error}", file.display());
-        decision = failure_decision(None, stop_hook_active);
+        decision = failure_decision(None, stop_hook);
     }
     match decision {
         Failure::Block { attempt } => {
@@ -880,6 +884,16 @@ pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Opti
     if base == Some(current) || passed == Some(current) { Gate::Skip } else { Gate::Run }
 }
 
+/// Whether an earlier stop hook already blocked this stop, as the payload's `stop_hook_active`
+/// says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StopHook {
+    /// No stop hook blocked yet: `stop_hook_active` is false or absent.
+    Inactive,
+    /// A stop hook already blocked: `stop_hook_active` is true.
+    Active,
+}
+
 /// What the stop hook does when the gate fails.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
@@ -897,12 +911,12 @@ enum Failure {
 /// Decides between blocking and giving up after a failed gate.
 ///
 /// `failures_before` counts this session's earlier failed stops in a row. It is `None` if there
-/// is no counter, because the payload has no session id. Then `stop_hook_active`, which says that
+/// is no counter, because the payload has no session id. Then `stop_hook`, which says whether
 /// an earlier stop hook already blocked, is the only memory: block once, then give up.
-fn failure_decision(failures_before: Option<u32>, stop_hook_active: bool) -> Failure {
+fn failure_decision(failures_before: Option<u32>, stop_hook: StopHook) -> Failure {
     match failures_before {
         Some(failures) if failures < STOP_BLOCKS_MAX => Failure::Block { attempt: failures + 1 },
-        None if !stop_hook_active => Failure::Block { attempt: STOP_BLOCKS_MAX },
+        None if stop_hook == StopHook::Inactive => Failure::Block { attempt: STOP_BLOCKS_MAX },
         Some(_) | None => Failure::GiveUp,
     }
 }
@@ -1145,7 +1159,7 @@ mod tests {
     use std::{env, fs, io, process};
 
     use super::{
-        EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, failure_decision, format_in_place,
+        EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place,
         gate_decision, json_bool_field, json_string_field,
     };
     use crate::json;
@@ -1494,7 +1508,7 @@ mod tests {
             seconds.parse().expect("the timeout is a whole number of seconds")
         };
         let worst = |budget| super::Budget::of_seconds(budget).polls_left;
-        let seconds = |polls: u32| polls * super::POLL_INTERVAL_MILLISECONDS / 1000;
+        let seconds = |polls: u32| (polls * super::POLL_INTERVAL_MILLISECONDS).div_euclid(1000);
         assert_eq!(super::polls_in(1), 50, "one second is 50 polls of 20 ms");
         assert_eq!(seconds(worst(EDIT_BUDGET_SECONDS_MAX)), 80, "the edit budget is 80 s");
         assert_eq!(seconds(worst(GATE_SECONDS_MAX)), 480, "the gate budget is 480 s");
@@ -1545,15 +1559,15 @@ mod tests {
     // `stop_hook_active` says, and the hook gives up on the next failure.
     #[test]
     fn failures_block_then_give_up() {
-        for stop_hook_active in [false, true] {
+        for stop_hook in [StopHook::Inactive, StopHook::Active] {
             for failures in 0..STOP_BLOCKS_MAX {
                 assert_eq!(
-                    failure_decision(Some(failures), stop_hook_active),
+                    failure_decision(Some(failures), stop_hook),
                     Failure::Block { attempt: failures + 1 }
                 );
             }
-            assert_eq!(failure_decision(Some(STOP_BLOCKS_MAX), stop_hook_active), Failure::GiveUp);
-            assert_eq!(failure_decision(Some(u32::MAX), stop_hook_active), Failure::GiveUp);
+            assert_eq!(failure_decision(Some(STOP_BLOCKS_MAX), stop_hook), Failure::GiveUp);
+            assert_eq!(failure_decision(Some(u32::MAX), stop_hook), Failure::GiveUp);
         }
         assert_eq!(STOP_BLOCKS_MAX, 3, "the documented number of blocked stops");
     }
@@ -1562,8 +1576,11 @@ mod tests {
     // failure blocks and says it is the last block, the second gives up.
     #[test]
     fn failures_without_a_session_follow_the_flag() {
-        assert_eq!(failure_decision(None, false), Failure::Block { attempt: STOP_BLOCKS_MAX });
-        assert_eq!(failure_decision(None, true), Failure::GiveUp);
+        assert_eq!(
+            failure_decision(None, StopHook::Inactive),
+            Failure::Block { attempt: STOP_BLOCKS_MAX }
+        );
+        assert_eq!(failure_decision(None, StopHook::Active), Failure::GiveUp);
     }
 
     // Goal: a stored count is read back, anything unreadable counts as no failures, and discard
