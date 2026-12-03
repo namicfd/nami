@@ -8,9 +8,14 @@ the rules; this file holds what follows from them in practice.
 Check each PR yourself, every time, right before you ping:
 
 ```sh
-GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision,reviews
+GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
+GH_TOKEN=$(xtask/agent-token.sh) gh api 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
 GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
 ```
+
+These print each review's author, state and commit, and no body, so no untrusted text is
+read (`delegation.md`, "Talking to agents"). The reviews endpoint returns 30 per page by
+default, so keep `per_page=100`, or the latest review can be on a page you didn't read.
 
 1. **It is final:** no push is coming, and no sibling merge is about to make it conflict.
 2. **It is mergeable:** not `DIRTY`. `BEHIND` is fine, because the queue handles it.
@@ -26,12 +31,8 @@ GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
      name the rule under `Rule changes` with its policy ADR, and you tell the maintainer
      which safeguard it loosens;
    - a leftover pending `ratchet` from an earlier run.
-
 7. **No failed `ratchet` run is left on the head** from before the bot resolved its last
    thread ("CI runs" below).
-
-List reviews with `gh api 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100'`: the endpoint
-returns 30 per page, so the latest review can be on a page you didn't read.
 
 When they say "approved", or a proxy session relays it, check that it is an **Approve** review
 on the current head, not a Comment, and not on a head that has since been dismissed. An
