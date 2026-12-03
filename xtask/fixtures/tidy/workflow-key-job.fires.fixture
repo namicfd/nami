@@ -32,3 +32,17 @@ jobs:
         run: |
           GH_TOKEN=$(NAMI_CI_KEY="${RUNNER_TEMP}/nami-ci.pem" xtask/agent-token.sh) \
             gh issue create --title "queue failure"
+
+  quoted:
+    runs-on: ubuntu-latest
+    environment: nami-reviewer
+    steps:
+      - { uses: ./.github/actions/setup }
+      - "uses": "actions/checkout@v7"
+        with:
+          "ref": main
+      - env:
+          KEY: 'a''b # ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}'
+        run: |
+          # the head: ${{ github.event['workflow_run'].head_sha }}
+          NAMI_AGENT_PERMISSIONS={} xtask/agent-token.sh

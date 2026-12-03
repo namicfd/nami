@@ -540,53 +540,57 @@ pub const RULES: &[Rule] = &[
                   `environment:`, runs only on `workflow_run`, `schedule` or a `push` to \
                   `main`, reads no PR head, names its one secret in one step's `env:`, sets \
                   `NAMI_AGENT_PERMISSIONS` and restores no cache. With the CI app's key, the \
-                  step that mints the token runs one allowed `cargo xtask` command and no \
-                  program but a few shell built-ins.",
+                  step that mints the token runs one allowed `cargo xtask` command, and \
+                  besides it only the mint, `rm`, `echo`, `export` of the token and a `trap` \
+                  that deletes the key's file.",
         detail: "Reads `.yml` and `.yaml` files directly in `.github/workflows/` by \
                  indentation, without a YAML parser: the top-level keys, the jobs under \
                  `jobs:`, each job's keys, the `- ` items of its `steps:` and each step's keys. \
                  Blank lines and comments are skipped: a comment starts at a `#` after white \
-                 space outside a quoted scalar, and a literal or folded block scalar (as under \
-                 `run:` or `if: >-`) is read \
-                 whole, `#` lines included. One pair of quotes comes off a key or value. A \
-                 secret is `secrets.<NAME>`, in any case; `secrets` followed by `[`, `)`, `,`, \
-                 `}`, a pipe, `&`, `=` or `!`, or the key `secrets:` at the start of a line, \
-                 such as `toJSON(secrets)` or `secrets: inherit`, is reported as unreadable, \
-                 and a secret outside every job and outside `on:` (where `workflow_call` \
-                 declares its secrets) is reported. A job that names a secret is reported \
-                 when: it has no `environment:` key; the workflow has a trigger other than \
-                 `workflow_run`, `schedule` and a `push:` whose `branches:` is only `main` \
-                 (with `paths:` or `paths-ignore:` at most), and the job's `if:` has no \
+                 space outside a quoted scalar (where a backslash or a doubled `'` escapes a \
+                 quote), and a literal or folded block scalar (as under `run:` or `if: >-`) is \
+                 read whole, `#` lines included. One pair of quotes comes off a key or value. \
+                 A secret is `secrets.<NAME>`, in any case; `secrets` as an operand in an \
+                 expression, such as `toJSON(secrets)` or `secrets[..]`, or the key \
+                 `secrets:` at the start of a line, such as `secrets: inherit`, is reported as \
+                 unreadable, and a secret outside every job and outside `on:` (where \
+                 `workflow_call` declares its secrets) is reported. A job that names a secret \
+                 is reported when: it has no `environment:` key; the workflow has a trigger \
+                 other than `workflow_run`, `schedule` and a `push:` whose `branches:` is only \
+                 `main` (with `paths:` or `paths-ignore:` at most), and the job's `if:` lacks a \
                  top-level `&&` term `github.event_name == 'workflow_run'` or \
-                 `.. == 'schedule'`, or has a top-level or, so the rule reports a key job in a \
-                 workflow with `workflow_dispatch` or `workflow_call`; no line of the job sets \
-                 `NAMI_AGENT_PERMISSIONS:` or `NAMI_AGENT_PERMISSIONS=`; a line reads \
-                 `github.event.pull_request.head`, `github.head_ref`, the whole \
-                 `github.event.workflow_run` or any of its fields but `conclusion`, `event`, \
-                 `id`, `name`, `path`, `run_attempt`, `run_number`, `status` and \
-                 `workflow_id`, a `pull/<number>` ref, or `gh pr checkout`, in any case; a \
-                 secret is named other than in a step's `env:`, in a second step, or beside a \
-                 second secret, or is the agents' key (`NAMI_AGENT*`); `steps:` or a step is \
-                 a flow collection; a step `uses:` `./.github/actions/setup` or an action whose \
-                 name contains `cache`, in any case, or has a `cache:` key other than \
-                 `cache: false`; an `actions/checkout` step has a `ref:` or `repository:` key. \
-                 A job that names `NAMI_CI_PRIVATE_KEY` must have a step whose `run:` names \
-                 `agent-token.sh`, and each such step sets `NAMI_AGENT_APP: ci` and \
-                 `NAMI_AGENT_PERMISSIONS` in its block `env:`, runs exactly one cargo command, \
-                 a `cargo xtask` command that with those permissions is on the allow-list \
-                 (`queue failed` with issues and contents write, ADR-20261202-0658), and no \
-                 program but `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`. A \
-                 program is the first word of a shell command: at the start of a line that no \
-                 `\\` joins to the one above, after a separator or after assignments, and \
-                 inside `$(..)` and backticks. Not seen: a token passed on through \
-                 `$GITHUB_ENV` or a file, or to a command in a quoted string that an allowed \
-                 built-in runs, such as `trap '..'`; whether the environment is named after the \
-                 app \
-                 (rule 1); whether the job's `if:` also checks the triggering workflow's path \
-                 (rule 4); whether the key's step does nothing else and a last step deletes \
-                 the key's file (rule 3); a setup action that caches by default without a \
-                 `cache:` input; a local action or script that restores a cache or checks out \
-                 a PR; and the reviewer app's commands, which no allow-list narrows.",
+                 `.. == 'schedule'`, or has a top-level or (a `workflow_dispatch` or \
+                 `workflow_call` trigger is such a trigger); no line of the job sets \
+                 `NAMI_AGENT_PERMISSIONS:` or `NAMI_AGENT_PERMISSIONS=`; a line reads, in any \
+                 case and with `['name']` read as `.name`, `github.event.pull_request.head`, \
+                 `github.head_ref`, `$GITHUB_HEAD_REF`, the whole `github.event` or \
+                 `$GITHUB_EVENT_PATH`, the whole `github.event.workflow_run` or any of its \
+                 fields but `conclusion`, `event`, `id`, `name`, `path`, `run_attempt`, \
+                 `run_number`, `status` and `workflow_id`, a `pull/<number>` ref, or \
+                 `gh pr checkout`; a secret is named other than in a step's `env:`, in a second \
+                 step, or beside a second secret, or is the agents' key (`NAMI_AGENT*`); \
+                 `steps:` or a step is a flow collection; a step `uses:` \
+                 `./.github/actions/setup` or an action whose name contains `cache`, in any \
+                 case, or has a `cache:` key other than `cache: false`; an `actions/checkout` \
+                 step has a `ref:` or `repository:` key, in any case. A job that names \
+                 `NAMI_CI_PRIVATE_KEY` must have a step whose `run:` names `agent-token.sh`, \
+                 and each such step sets `NAMI_AGENT_APP: ci` and `NAMI_AGENT_PERMISSIONS` in \
+                 its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
+                 with those permissions is on the allow-list (`queue failed` with issues and \
+                 contents write, ADR-20261202-0658); runs no program but \
+                 `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
+                 `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
+                 as `trap 'rm -f <file>' <SIGNALS>`; and exports only the variable that the \
+                 mint is assigned to. A program is the first word of a shell command: at the \
+                 start of a line that no `\\` joins to the one above, after a separator (glued \
+                 to a word or not) or after assignments, and inside `$(..)` and backticks; \
+                 separators inside quotes count too. Not seen: whether the environment is \
+                 named after the app (rule 1); whether the job's `if:` also checks the \
+                 triggering workflow's path (rule 4); whether the key's step does nothing else \
+                 and a last step deletes the key's file (rule 3); a setup action that caches \
+                 by default without a `cache:` input; a local action or script that restores \
+                 a cache or checks out a PR; and the reviewer app's commands, which no \
+                 allow-list narrows.",
         reference: "ADR-0023",
     },
 ];

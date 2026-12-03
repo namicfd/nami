@@ -811,7 +811,7 @@ fn check_key_jobs(path: &Path, lines: &[&str]) -> Vec<Violation> {
             Violation::new(path, to_line_number(index), "workflow-key-job", message)
         })
         .collect();
-    assert!(violations.len() <= 8 * content.len(), "a bounded number of reports per line");
+    assert!(violations.iter().all(|violation| violation.line > 0), "every report names a line");
     violations
 }
 
@@ -852,7 +852,9 @@ fn yaml_content<'text>(lines: &[&'text str]) -> Vec<(usize, usize, &'text str)> 
 
 /// The YAML code of one line's `text`: without a comment, which starts at a `#` at the start
 /// or after white space, outside a quoted scalar. A quote opens a scalar only where a value
-/// starts: at the start, or after `:`, `-`, `[`, `{` or `,` and white space.
+/// starts: at the start, or after `:`, `-`, `[`, `{` or `,`, with or without white space. In a
+/// double-quoted scalar a backslash escapes the next character, and in a single-quoted one `''`
+/// is a quote.
 fn yaml_code(text: &str) -> &str {
     let mut quote: Option<char> = None;
     let mut escaped = false;
@@ -861,10 +863,11 @@ fn yaml_code(text: &str) -> &str {
     for (at, character) in text.char_indices() {
         let before = text.get(..at).unwrap_or_default().trim_end();
         let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
+        let doubled = text.get(at + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
-            // In a double-quoted scalar, a backslash escapes the next character.
-            Some('"') if escaped => escaped = false,
+            Some(_) if escaped => escaped = false,
             Some('"') if character == '\\' => escaped = true,
+            Some('\'') if character == '\'' && doubled => escaped = true,
             Some(open) if character == open => quote = None,
             None if matches!(character, '\'' | '"') && opens => quote = Some(character),
             None if character == '#' && previous.is_whitespace() => {
@@ -958,9 +961,9 @@ fn is_workflow_token(secret: Option<&str>) -> bool {
 }
 
 /// The secrets that `code` names, in any case: `Some(name)` for each `secrets.<NAME>`, and
-/// `None` for each other use of the `secrets` context: followed by `[`, `)`, `,`, `}`, `|`, `&`,
-/// `=` or `!`, or the key `secrets:` at the start of the line. The word `secrets` in prose, or
-/// inside a longer word, is no use.
+/// `None` for each other use of the `secrets` context: an operand in an expression, such as
+/// `toJSON(secrets)` or `secrets[..]`, or the key `secrets:` at the start of the line. The word
+/// `secrets` in prose, or inside a longer word, is no use.
 fn secret_uses(code: &str) -> Vec<Option<&str>> {
     let lower = code.to_ascii_lowercase();
     let mut uses = Vec::new();
@@ -978,7 +981,11 @@ fn secret_uses(code: &str) -> Vec<Option<&str>> {
                 .unwrap_or(rest.len());
             rest.get(..end).unwrap_or_default()
         });
-        let operand = after.trim_start().starts_with(['[', ')', ',', '}', '|', '&', '=', '!']);
+        // An operand of an expression: after `${{`, `(`, `[`, `,` or an operator, and before
+        // one. `Rotate Secrets, then deploy` is prose.
+        let opened = leading.trim_end().ends_with(['(', '{', '[', ',', '!', '=', '&', '|']);
+        let closed = after.trim_start().starts_with(['[', ')', ',', '}', '|', '&', '=', '!']);
+        let operand = opened && closed;
         match dotted {
             _ if in_word => {}
             Some("") => {}
@@ -1134,7 +1141,7 @@ fn check_key_job(
     }
     let in_job = |index: &usize| *index == job_line || block.iter().any(|line| line.0 == *index);
     assert!(reports.iter().all(|(index, _)| in_job(index)), "reports are on the job's lines");
-    assert!(reports.iter().all(|(_, message)| !message.is_empty()), "reports say what is wrong");
+    assert!(reports.iter().all(|(_, message)| message.contains("ADR-0023")), "reports cite why");
     reports
 }
 
@@ -1172,7 +1179,7 @@ fn key_job_shape(
             ),
         ));
     }
-    let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS="];
+    let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS=", "NAMI_AGENT_PERMISSIONS\":"];
     if !block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set))) {
         let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its \
                        token is not narrowed; set it to what the app's identity is needed for \
@@ -1193,12 +1200,23 @@ fn key_job_shape(
     reports
 }
 
-/// What `code` reads that leads to a PR's code, in any case: a head of `github.event` or
-/// `github.head_ref`, any field of `github.event.workflow_run` but the run's own metadata, a
-/// `pull/<number>` ref, or `gh pr checkout`.
+/// What `code` reads that leads to a PR's code, in any case, with `['name']` read as `.name`: a
+/// head of `github.event.pull_request`, `github.head_ref` or `$GITHUB_HEAD_REF`, the whole
+/// event (`github.event`, `$GITHUB_EVENT_PATH`), the whole `github.event.workflow_run` or any of
+/// its fields but the run's own metadata, a `pull/<number>` ref, or `gh pr checkout`.
 fn pr_head_read(code: &str) -> Option<String> {
-    let lower = code.to_ascii_lowercase();
-    let heads = ["github.event.pull_request.head", "github.head_ref", "gh pr checkout"];
+    let mut lower = code.to_ascii_lowercase();
+    for (open, close) in [("['", "']"), ("[\"", "\"]")] {
+        lower = lower.replace(open, ".").replace(close, "");
+    }
+    assert!(lower.len() <= code.len(), "reading an index as a dot shortens the code");
+    let heads = [
+        "github.event.pull_request.head",
+        "github.head_ref",
+        "github_head_ref",
+        "github_event_path",
+        "gh pr checkout",
+    ];
     if let Some(head) = heads.iter().find(|&&head| lower.contains(head)) {
         return Some((*head).to_owned());
     }
@@ -1213,23 +1231,30 @@ fn pr_head_read(code: &str) -> Option<String> {
         "status",
         "workflow_id",
     ];
-    for (start, run) in lower.match_indices("github.event.workflow_run") {
-        let after = lower.get(start + run.len()..).unwrap_or_default();
-        let field = after.strip_prefix('.').map_or("", |rest| {
-            let end = rest
-                .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-                .unwrap_or(rest.len());
-            rest.get(..end).unwrap_or_default()
-        });
-        if !run_fields.contains(&field) {
-            return Some(format!("{run}.{field}").trim_end_matches('.').to_owned());
+    let name = |text: &str| {
+        let end = text
+            .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .unwrap_or(text.len());
+        text.get(..end).unwrap_or_default().to_owned()
+    };
+    for (start, event) in lower.match_indices("github.event") {
+        let after = lower.get(start + event.len()..).unwrap_or_default();
+        let object = after.strip_prefix('.').map_or_else(String::new, name);
+        if !after.starts_with('.') && name(after).is_empty() {
+            return Some("github.event".to_owned());
+        }
+        let rest = after.get(object.len() + 1..).unwrap_or_default();
+        let field = rest.strip_prefix('.').map_or_else(String::new, name);
+        if object == "workflow_run" && !run_fields.contains(&field.as_str()) {
+            return Some(
+                format!("github.event.workflow_run.{field}").trim_end_matches('.').to_owned(),
+            );
         }
     }
     let pull = lower.match_indices("pull/").any(|(start, prefix)| {
         let after = lower.get(start + prefix.len()..).unwrap_or_default();
         after.starts_with(|character: char| character.is_ascii_digit() || "$*".contains(character))
     });
-    assert!(!pull || lower.contains("pull/"), "a pull ref is in the code");
     pull.then(|| "pull/<number>/head".to_owned())
 }
 
@@ -1335,19 +1360,20 @@ fn key_step_problems(step: &[(usize, usize, &str)]) -> Vec<(usize, String)> {
     reports
 }
 
-/// True if `code` has the YAML key `key`, quoted or not: followed by `:`, at the start or after
-/// a space, `{` or `,`.
+/// True if `code` has the YAML key `key`, quoted or not and in any case: followed by `:`, at the
+/// start or after a space, `{` or `,`.
 fn names_yaml_key(code: &str, key: &str) -> bool {
-    assert!(!key.is_empty(), "a key has a name");
+    assert!(!key.is_empty() && key == key.to_ascii_lowercase(), "a key is lower-case");
+    let lower = code.to_ascii_lowercase();
     let spellings = [key.to_owned(), format!("\"{key}\""), format!("'{key}'")];
     let found = spellings.iter().any(|spelling| {
-        code.match_indices(spelling.as_str()).any(|(at, _)| {
-            let before = code.get(..at).and_then(|text| text.chars().next_back());
-            let after = code.get(at + spelling.len()..).unwrap_or_default();
+        lower.match_indices(spelling.as_str()).any(|(at, _)| {
+            let before = lower.get(..at).and_then(|text| text.chars().next_back());
+            let after = lower.get(at + spelling.len()..).unwrap_or_default();
             before.is_none_or(|character| " {,".contains(character)) && after.starts_with(':')
         })
     });
-    assert!(!found || code.contains(key), "a found key is in the code");
+    assert!(!found || lower.contains(key), "a found key is in the code");
     found
 }
 
@@ -1407,24 +1433,71 @@ fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<Str
         .filter(|program| program.as_str() != "cargo")
         .collect();
     let cargo_runs = programs.iter().filter(|program| program.as_str() == "cargo").count();
+    let clients = ["gh", "curl", "wget"];
+    let calls_client = words.iter().any(|word| {
+        let last = word.rsplit(['(', '=', '`', ';', '|', '&', '/']).next();
+        last.is_some_and(|name| clients.contains(&name))
+    });
+    let lines = token_line_problems(script);
     let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
     assert!(commands.len() <= words.len(), "each command takes words");
     assert!(others.len() <= programs.len(), "the others are programs");
-    (!fine || cargo_runs != 1).then(|| {
+    (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
         format!(
             "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
              this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
              `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
-             it; found the commands {commands:?} with {permissions:?}, and the programs \
-             {others:?} (ADR-0023, one app per role)"
+             it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
+             only of the token; found the commands {commands:?} with {permissions:?}, the \
+             programs {others:?}, and {lines:?} (ADR-0023, one app per role)"
         )
     })
 }
 
+/// The lines of the shell `script` of a step that mints the CI app's token that could hand the
+/// token on through a built-in: a redirect, a `trap` other than `trap 'rm -f <file>' <signals>`,
+/// and an `export` of anything but the variable that the mint is assigned to.
+fn token_line_problems(script: &[&str]) -> Vec<String> {
+    let lines: Vec<&str> =
+        script.iter().map(|line| line.trim()).filter(|line| !line.starts_with('#')).collect();
+    let token = lines.iter().find_map(|line| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        let (name, value) = first.split_once('=')?;
+        value.starts_with("$(").then_some(name)
+    });
+    let mut problems = Vec::new();
+    for &line in &lines {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let quoted: Vec<&str> = line.split('\'').collect();
+        let removes = quoted.get(1).is_some_and(|command| {
+            let parts: Vec<&str> = command.split_whitespace().collect();
+            parts.len() == 3 && parts.starts_with(&["rm", "-f"]) && !command.contains(['`', ';'])
+        });
+        let signals = quoted.get(2).is_some_and(|rest| {
+            rest.split_whitespace()
+                .all(|signal| signal.chars().all(|letter| letter.is_ascii_uppercase()))
+        });
+        let found = match words.first() {
+            _ if line.contains(['>', '<']) => Some("a redirect"),
+            Some(&"trap") if !(quoted.len() == 3 && removes && signals) => Some("a `trap`"),
+            Some(&"export") if token.is_none_or(|name| words != ["export", name]) => {
+                Some("an `export`")
+            }
+            _ => None,
+        };
+        if let Some(problem) = found {
+            problems.push(format!("{problem} in `{line}`"));
+        }
+    }
+    assert!(problems.len() <= lines.len(), "at most one problem per line");
+    assert!(lines.len() <= script.len(), "the lines are the script's");
+    problems
+}
+
 /// The programs that the shell `script` runs: the first word of each command that is not a
 /// variable assignment, also inside `$(..)` and backticks. A command starts a line, follows
-/// `|`, `||`, `&&`, `;` or `&`, or follows assignments; a trailing `\` joins two lines, and a
-/// word that starts with `#` ends the line.
+/// `|`, `||`, `&&`, `;` or `&`, glued to a word or not, or follows assignments; a trailing `\`
+/// joins two lines, and a word that starts with `#` ends the line.
 fn script_programs(script: &[&str]) -> Vec<String> {
     let mut programs = Vec::new();
     let mut expect = true;
@@ -1435,7 +1508,15 @@ fn script_programs(script: &[&str]) -> Vec<String> {
     for line in script {
         let code = line.trim();
         let joined = code.strip_suffix('\\');
-        for word in joined.unwrap_or(code).split_whitespace() {
+        // A separator glued to a word, as in `a;b` or `a|b`, still starts a command.
+        let spaced: String = joined
+            .unwrap_or(code)
+            .chars()
+            .flat_map(|character| {
+                if ";|&".contains(character) { vec![' ', character, ' '] } else { vec![character] }
+            })
+            .collect();
+        for word in spaced.split_whitespace() {
             if word.starts_with('#') {
                 break;
             }
@@ -2352,5 +2433,65 @@ mod tests {
         assert_eq!(programs(&["echo \"$(gh api x)\" `curl y`"]), ["echo", "gh", "curl"]);
         assert_eq!(programs(&["a \\", "b", "c # d e", "f"]), ["a", "c", "f"]);
         assert_eq!(programs(&["X=$(Y=1 z) w", "X=`a` b c"]), ["z", "w", "a", "b"]);
+        assert_eq!(programs(&["a 1;b|c&&d"]), ["a", "b", "c", "d"]);
+    }
+
+    // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
+    // after a separator, no redirect, `trap` only to delete the key's file, and `export` only
+    // of the token; the step as `queue.yml` writes it passes.
+    #[test]
+    fn token_step_hands_the_token_to_nothing_else() {
+        let none = Vec::<u32>::new();
+        let run = "--run 1";
+        let with = |line: &str| key_job_lines(&ci_key_workflow().replace(run, line));
+        let trap = "--run 1\n          trap 'rm -f \"${key}\"' EXIT";
+        assert_eq!(with(&format!("{trap}\n          export NAMI_FILING_TOKEN")), none);
+        assert_eq!(with("--run 1;curl x"), [10]);
+        assert_eq!(with("--run 1\n          echo \"$T\"| curl -d x"), [10]);
+        assert_eq!(with("--run 1 && cargo run --locked"), [10]);
+        assert_eq!(with("--run 1\n          echo \"A=${T}\" >> \"$GITHUB_ENV\""), [10]);
+        assert_eq!(with("--run 1\n          trap 'curl x' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f a; curl x' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f a' exit"), [10]);
+        assert_eq!(with("--run 1\n          export BASH_ENV"), [10]);
+        let reports = key_job_reports(&ci_key_workflow().replace(run, "--run 1 > a"));
+        assert!(reports[0].1.contains("a redirect in `cargo xtask"), "{reports:?}");
+        let tokenless = ci_key_workflow().replace("NAMI_FILING_TOKEN=$(", "$(");
+        assert_eq!(key_job_lines(&tokenless.replace(run, "--run 1\n          export X")), [10]);
+    }
+
+    // Goal: `''` inside a single-quoted scalar is a quote, so a ` #` after it stays in the
+    // scalar, and a secret there is seen; a key job's lines may name many secrets without
+    // tidy failing; a key in any case is a key.
+    #[test]
+    fn quoted_scalars_and_many_secrets_are_read() {
+        assert_eq!(super::yaml_code("K: 'a''b # c' # d"), "K: 'a''b # c'");
+        assert_eq!(super::yaml_code("K: 'a''' # d"), "K: 'a'''");
+        let hidden =
+            "on: workflow_run\njobs:\n  a:\n    env:\n      K: 'a''b # ${{ secrets.X }}'\n";
+        assert!(key_job_lines(hidden).contains(&5), "the secret after `''` is seen");
+        let many = "${{ secrets.NAMI_X }} ".repeat(40);
+        let crowded = format!("on: workflow_run\njobs:\n  a:\n    steps:\n      - run: {many}\n");
+        assert!(key_job_lines(&crowded).len() > 40, "every use is reported");
+        assert!(super::names_yaml_key("Repository: a", "repository"));
+        let prose = "on: pull_request\njobs:\n  a:\n    name: Rotate Secrets, then deploy\n";
+        assert_eq!(key_job_lines(prose), Vec::<u32>::new());
+    }
+
+    // Goal: GitHub's index syntax reads a field as the dot form does, and a read of the whole
+    // event, of `$GITHUB_HEAD_REF` or of the event file counts as a head read; `event_name`
+    // does not.
+    #[test]
+    fn pr_head_reads_see_index_syntax_and_the_whole_event() {
+        let read = |code: &str| super::pr_head_read(code);
+        let sha = "github.event.workflow_run.head_sha";
+        assert_eq!(read("${{ github.event['workflow_run'].head_sha }}").as_deref(), Some(sha));
+        let indexed = "${{ github.event[\"pull_request\"][\"head\"][\"sha\"] }}";
+        assert_eq!(read(indexed).as_deref(), Some("github.event.pull_request.head"));
+        assert_eq!(read("${{ toJSON(github.event) }}").as_deref(), Some("github.event"));
+        assert_eq!(read("git fetch \"$GITHUB_HEAD_REF\"").as_deref(), Some("github_head_ref"));
+        assert_eq!(read("jq . \"$GITHUB_EVENT_PATH\"").as_deref(), Some("github_event_path"));
+        assert_eq!(read("${{ github.event_name }}"), None);
+        assert_eq!(read("${{ github.event.pull_request.number }}"), None);
     }
 }
