@@ -1352,6 +1352,37 @@ fn the_judge_reads_the_head_that_was_observed() {
     assert!(linked.contains("1 symbolic link(s), such as `lints/src/linked.rs`"), "{linked}");
 }
 
+// Goal: a head whose git index holds `target/x.rs`, force-added below the ignored build output,
+// is refused, with a reason that names the committed path and says how to fix it; the same file
+// left untracked is build output, which the judge does not read or refuse.
+#[test]
+fn a_committed_path_below_build_output_is_refused() {
+    let case = Case::new("committed-target");
+    write(&case.head(), "target/x.rs", "fn hidden() {}\n");
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(case.head())
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .args(arguments)
+            .output()
+            .expect("git starts");
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+    };
+    git(&["init", "--quiet"]);
+    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let refusal = "scope: the head's path `target` is build output the ratchet never judges, yet \
+                   git tracks `target/x.rs`: the ratchet never judges build output; take it out \
+                   of git's index with `git rm -r --cached -- target`";
+    let untracked = check_all(&case.base(), &case.head(), &tools);
+    assert!(!untracked.failed.iter().any(|why| why.starts_with("scope:")), "{untracked:?}");
+    git(&["add", "--force", "--", "target/x.rs"]);
+    let committed = check_all(&case.base(), &case.head(), &tools);
+    assert!(committed.failed.iter().any(|why| why.starts_with(refusal)), "{:?}", committed.failed);
+    assert!(!committed.line().starts_with("ratchet: pass"), "{}", committed.summary());
+}
+
 // Goal: a code owner's approval of the head commit settles a no verdict, here a head with a
 // symbolic link, into a pass that lists the reason; without it, or with an approval of an
 // earlier commit, the no verdict stands; and a verdict, findings included, is left as it is, so
