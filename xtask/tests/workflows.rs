@@ -172,7 +172,8 @@ fn a_skipped_or_failing_test_step_is_rejected() {
 const MESA: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
-    "          ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)\n",
+    "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
+    " || missing+=(libvulkan1)\n",
     "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n",
 );
 
@@ -200,7 +201,7 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
         return Err(format!("job `{key}` installs Mesa's driver when it is missing"));
     }
     let found = (
-        at("ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
+        at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
         at(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
