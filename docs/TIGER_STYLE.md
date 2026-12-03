@@ -456,21 +456,27 @@ finite-volume codes, and especially in agent-written ones.
   every Rust reader expects it. `[clippy:upper_case_acronyms]`
 - **Do not abbreviate,** with one exception for numerical code: **the standard symbols of the
   referenced equations** (`rho`, `u`, `p`, `e`, `c` for sound speed, `q` for a state vector, `f` for
-  a flux). Use them only where the function cites the equations they come from. Everything else is
-  written out: `wave_speed_max`, not `smax`. Scripts use long flags (`--force`, not `-f`).
-  `[review]`
+  a flux, and the coordinates `x`, `y`, `z` and `t`). Use them only where the function cites the
+  equations they come from. Everything else is written out: `wave_speed_max`, not `smax`;
+  `index`, not `idx`. No other name is shorter than three characters, and none contains `tmp`,
+  `temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data` or `info`
+  as a word. A name that a trait chose wins over this rule and the next: an implementation keeps
+  the trait's names for its methods, their parameters and its associated items, short or
+  abbreviated ones included, such as `f` in `fmt` and `ptr` in `GlobalAlloc`
+  (ADR-20261202-2241). Scripts use long flags (`--force`, not `-f`). `[clippy:min_ident_chars]`
+  `[clippy:disallowed_names]` `[tidy:abbreviation]` `[review]`
 - **Put units and qualifiers last,** ordered by descending significance:
   - `wave_speed_max`, `dt_max`, `density_floor`, `time_end_s`, `cells_interior_count`;
   - not `max_wave_speed`.
 
-  Related names then line up and group together. `[review]`
+  Related names then line up and group together. `[tidy:qualifier-last]` `[review]`
 - **Give related names the same length where possible,** so that related expressions line up.
   Use suffix pairs such as `rho_l`/`rho_r`, and prefer `source`/`target` over `src`/`dest`.
   `[review]`
 - **Prefix helpers with their caller's name** to show the call history: `fill_ghosts()` and
   `fill_ghosts_reflecting()`. `[review]`
 - **Callbacks and closures go last** in a parameter list, because they are also invoked last.
-  `[review]`
+  `[tidy:callbacks-last]`
 - **Order items for the top-down reader:**
   - Module docs, then the main public items, then their helpers.
   - Inside a type: fields first, then associated types and constants, then methods.
