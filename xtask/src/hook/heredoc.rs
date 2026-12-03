@@ -14,11 +14,13 @@
 //! - a here-string, `<<<`;
 //! - text in single quotes, `$'..'` or double quotes, such as a `--jq` filter;
 //! - `$((..))` and `((..))` arithmetic, such as `$((1 << 3))`;
-//! - a comment, from a `#` that starts a word to the end of its line (a `#` after an escaped blank,
-//!   as in `a\ #b`, is inside its word);
+//! - a comment, from a `#` that starts a word to the end of its line, or inside backquotes to the
+//!   closing backquote. A `#` after an escaped blank, as in `a\ #b`, is inside its word; a
+//!   backslash-newline is removed, as bash removes it, so what precedes it decides;
 //! - a backslash-escaped `<`.
 //!
-//! Nesting deeper than [`DEPTH_MAX`] is refused too, since the scan cannot tell what it holds.
+//! Nesting of more than [`DEPTH_MAX`] constructs is refused too, since the scan cannot tell
+//! what it holds.
 //!
 //! Known limits, which are notes rather than gaps (a false refusal costs one retry, and the
 //! hook stops honest mistakes, not a command built to dodge it):
@@ -33,8 +35,11 @@
 //!   as in `${x//<<EOF/}`, is refused.
 //! - `$((` and `((` always open arithmetic, even where bash would read a subshell in a subshell, as
 //!   in `((cd a; cat <<EOF) )`.
+//! - A backslash-newline inside an operator, as in `<\` and a newline then `<EOF`, splits it for
+//!   the scan, though bash joins it.
 
-/// Deepest nesting of substitutions, quotes and arithmetic that the scan follows.
+/// Most constructs (subshells, substitutions, quotes and arithmetic) that the scan follows
+/// nested in one another.
 pub const DEPTH_MAX: usize = 64;
 
 /// What the scan found that makes the hook refuse a command.
@@ -42,7 +47,7 @@ pub const DEPTH_MAX: usize = 64;
 pub enum Finding {
     /// A heredoc operator, at this byte offset of the command.
     Heredoc(usize),
-    /// Nesting deeper than [`DEPTH_MAX`], opened at this byte offset.
+    /// Nesting of more than [`DEPTH_MAX`] constructs; the one too many opens at this offset.
     TooDeep(usize),
 }
 
@@ -90,7 +95,7 @@ pub fn operator(command: &str) -> Option<Finding> {
                 return Some(Finding::Heredoc(before));
             }
             Step::TooDeep => {
-                assert_eq!(scan.stack.len(), DEPTH_MAX, "the scan stopped at the limit");
+                assert_eq!(scan.stack.len(), DEPTH_MAX + 1, "the scan stopped at the limit");
                 return Some(Finding::TooDeep(before));
             }
         }
@@ -142,7 +147,7 @@ impl Scan<'_> {
 
     /// Opens `context` after moving `count` bytes forward, unless that is too deep.
     fn open(&mut self, context: Context, count: usize) -> Step {
-        if self.stack.len() >= DEPTH_MAX {
+        if self.stack.len() > DEPTH_MAX {
             return Step::TooDeep;
         }
         self.stack.push(context);
@@ -187,7 +192,7 @@ impl Scan<'_> {
             b'(' if self.at(1) == Some(b'(') => self.open(Context::Arithmetic(0), 2),
             b'(' => self.open(Context::Words, 1),
             b')' if context == Context::Words => self.close(1),
-            b'#' if self.starts_word() => self.skip_comment(),
+            b'#' if self.starts_word() => self.skip_comment(context),
             b'<' if self.continues_with(b"<<<") => self.advance(3),
             b'<' if self.continues_with(b"<<") && self.word_follows(2) => Step::Heredoc,
             _ => self.advance(1),
@@ -283,31 +288,53 @@ impl Scan<'_> {
     }
 
     /// Moves past a backslash in shell words and the byte it escapes, and remembers where that
-    /// byte ends, so that an escaped blank does not start a word.
+    /// byte ends, so that an escaped blank does not start a word. A backslash-newline is a line
+    /// continuation, which bash removes, so it escapes nothing.
     fn skip_escaped(&mut self) -> Step {
         assert_eq!(self.at(0), Some(b'\\'), "the scan is at a backslash");
+        let continuation = self.at(1) == Some(b'\n');
         let step = self.advance(2);
-        self.escaped = self.position;
-        assert!(self.escaped > 0, "an escape ends past the start");
+        if !continuation {
+            self.escaped = self.position;
+            assert!(self.escaped > 0, "an escape ends past the start");
+        }
         step
     }
 
     /// True if the byte at the position starts a word: it is first, or follows a blank, a
-    /// newline or a metacharacter that no backslash escaped.
+    /// newline or a metacharacter that no backslash escaped. Line continuations before it are
+    /// removed first, as bash removes them.
     fn starts_word(&self) -> bool {
-        let Some(before) = self.position.checked_sub(1) else { return true };
-        if self.escaped == self.position {
+        let mut end = self.position;
+        // Each continuation removed takes two bytes, so this bound is never reached.
+        for _ in 0..self.position {
+            let before_continuation = end.checked_sub(2);
+            let Some(start) = before_continuation.filter(|&start| self.is_continuation(start))
+            else {
+                break;
+            };
+            end = start;
+        }
+        let Some(before) = end.checked_sub(1) else { return true };
+        if self.escaped == end {
             return false;
         }
-        let previous = self.bytes.get(before).copied().expect("the position is within the command");
+        let previous = self.bytes.get(before).copied().expect("the end is within the command");
         previous.is_ascii_whitespace() || METACHARACTERS.contains(&previous)
     }
 
-    /// Moves to the newline that ends a comment, or to the end of the command.
-    fn skip_comment(&mut self) -> Step {
+    /// True if a backslash-newline starts at offset `start`.
+    fn is_continuation(&self, start: usize) -> bool {
+        self.bytes.get(start..start + 2) == Some(b"\\\n".as_slice())
+    }
+
+    /// Moves to the newline that ends a comment in `context`, or inside backquotes to the
+    /// closing backquote if that comes first, or to the end of the command.
+    fn skip_comment(&mut self, context: Context) -> Step {
+        assert_eq!(self.at(0), Some(b'#'), "a comment starts with `#`");
+        let ends = |byte: u8| byte == b'\n' || (context == Context::Backquoted && byte == b'`');
         let rest = self.bytes.get(self.position..).unwrap_or_default();
-        let length = rest.iter().position(|&byte| byte == b'\n').unwrap_or(rest.len());
-        assert!(length > 0, "a comment starts with `#`");
+        let length = rest.iter().position(|&byte| ends(byte)).unwrap_or(rest.len());
         self.advance(length)
     }
 
@@ -376,6 +403,11 @@ mod tests {
             ("echo $(( `cat <<EOF\n1\nEOF\n` + 1 ))", true),
             ("echo a\\ #b; cat <<EOF\nx\nEOF", true),
             ("echo a\\\\ #b; cat <<EOF", false),
+            ("echo a \\\n# don't\ncat <<EOF\nx\nEOF", true),
+            ("echo a\\\n#b; cat <<EOF\nx\nEOF", true),
+            ("echo a\\ \\\n#b; cat <<EOF\nx\nEOF", true),
+            ("echo a \\\n# b; cat <<EOF", false),
+            ("echo `ls #` && cat <<EOF\nx\nEOF", true),
         ];
         for (command, found) in cases {
             let expected = if found { command.rfind("<<").map(Finding::Heredoc) } else { None };
@@ -420,14 +452,14 @@ mod tests {
     #[test]
     fn nesting_past_the_limit_is_refused() {
         let deep = |depth: usize, body: &str| format!("{}{body}{}", "$(".repeat(depth), ")");
-        let within = DEPTH_MAX - 1;
         let heredoc = "cat <<EOF\nx\nEOF\n";
-        let found = operator(&deep(within, heredoc));
-        assert_eq!(found, Some(Finding::Heredoc(2 * within + 4)), "found within the limit");
+        let found = operator(&deep(DEPTH_MAX, heredoc));
+        assert_eq!(found, Some(Finding::Heredoc(2 * DEPTH_MAX + 4)), "found at the limit");
         for body in [heredoc, "ls"] {
-            let too_deep = operator(&deep(DEPTH_MAX, body));
-            assert_eq!(too_deep, Some(Finding::TooDeep(2 * within)), "past the limit: {body:?}");
+            let too_deep = operator(&deep(DEPTH_MAX + 1, body));
+            let at = Some(Finding::TooDeep(2 * DEPTH_MAX));
+            assert_eq!(too_deep, at, "past the limit: {body:?}");
         }
-        assert_eq!(operator(&deep(within, "ls")), None, "deep but within the limit");
+        assert_eq!(operator(&deep(DEPTH_MAX, "ls")), None, "deep but within the limit");
     }
 }

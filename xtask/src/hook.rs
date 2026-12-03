@@ -735,7 +735,7 @@ fn pre_bash(payload: &str) -> ExitCode {
 /// Characters of the command, from its heredoc operator on, that a refusal quotes.
 const QUOTED_CHARACTERS_MAX: usize = 40;
 
-/// What every refusal tells the agent to do instead.
+/// What a refusal for a heredoc tells the agent to do instead.
 const WRITE_INSTEAD: &str = "A heredoc that ends early makes bash run the rest of its text as \
      commands (AGENTS.md, Workflow). Write the text to a file with the Write tool, then pass the \
      file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh api -F \
@@ -763,22 +763,26 @@ pub fn bash_refusal(payload: &str) -> Result<(), String> {
         }
         return Ok(());
     };
-    let what = match heredoc::operator(command) {
-        None => return Ok(()),
+    match heredoc::operator(command) {
+        None => Ok(()),
         Some(heredoc::Finding::Heredoc(offset)) => {
             let operator = command.get(offset..).expect("the operator is at a character boundary");
             let line = operator.lines().next().unwrap_or_default();
             let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
             assert!(quoted.starts_with("<<"), "the quote starts at the operator: {quoted:?}");
-            format!("holds a heredoc (`{quoted}`)")
+            Err(format!(
+                "hook pre-bash: this command holds a heredoc (`{quoted}`), so it was not run. \
+                 {WRITE_INSTEAD}"
+            ))
         }
-        Some(heredoc::Finding::TooDeep(_)) => format!(
-            "nests quotes, substitutions or arithmetic more than {} levels deep, too deep to \
-             check for a heredoc",
+        Some(heredoc::Finding::TooDeep(_)) => Err(format!(
+            "hook pre-bash: this command nests subshells, substitutions, quotes or arithmetic \
+             more than {} levels deep, too deep to check for a heredoc, so it was not run. \
+             Flatten the nesting, or write the commands to a script file with the Write tool \
+             and run it.",
             heredoc::DEPTH_MAX
-        ),
-    };
-    Err(format!("hook pre-bash: this command {what}, so it was not run. {WRITE_INSTEAD}"))
+        )),
+    }
 }
 
 /// Handles `SessionStart`: exports the session ID and cargo's bin directory, then runs the doctor.
