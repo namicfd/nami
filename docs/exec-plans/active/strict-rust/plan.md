@@ -154,18 +154,19 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `lints-signatures-division` and `naming-rules`, without the port. The maintainer decided on
   #309 (2026-12-03): "(b) now, (a) as the final goal. For now the lints stay on the current
   nightly and `just dylint` skips `apps/`, so taskui can proceed without the port." So the
-  scaffold makes `cargo xtask dylint` skip `apps/`, and the port, goal (a), stays out of the
-  line, after guardrails' `recursion-cross-crate`; nothing here waits for it.
+  scaffold makes `cargo xtask dylint` skip `taskui`, under a policy ADR of its own that amends
+  ADR-20261201-2115 until the port, and the port, goal (a), stays out of the line, after
+  guardrails' `recursion-cross-crate`; nothing here waits for it.
   - Every task of this line from `naming-rules` on, M0's `m0-scaffold`, and the guardrails tasks
     from `usize-alias` on wait for the scaffold, and for the code owner's approval of it. M0
     starts one step later than before; the maintainer accepted two on #288.
   - The scaffold owns paths this line owns: the root `Cargo.toml`, `Cargo.lock`, the `justfile`,
-    `ci.yml`, `xtask/tests/workflows.rs` and `xtask/src/dylint.rs`. So it sits in the line, not
-    beside it. The tracking-view plan gives each edge.
+    `ci.yml`, `xtask/tests/workflows.rs`, `xtask/src/dylint.rs` and `docs/design`. So it sits
+    in the line, not beside it. The tracking-view plan gives each edge.
   - The tasks of this line whose rules check code, `naming-rules` to `rustdoc-gate` except
     `test-integrity` and `miri`, own `apps/taskui/src` and `apps/taskui/tests`, where they fix
     their rules' firings, and tracking-view's `taskui-model` waits for `rustdoc-gate`, so
-    validation keeps the two plans' edits to those paths apart. Their dylint lints skip `apps/`
+    validation keeps the two plans' edits to those paths apart. Their dylint lints skip `taskui`
     until the port.
   - If the scaffold stalls, a plan change takes it out of the line again, and `naming-rules`
     waits for `lints-signatures-division`.

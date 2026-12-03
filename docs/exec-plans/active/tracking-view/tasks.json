@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "lints-nightly-port",
-      "title": "One nightly for the lints and the apps: move the dylint lints to a nightly that builds gpui, port them without weakening any lint, and run them on apps/ again (#309)",
+      "title": "One nightly for the lints and the apps: move the dylint lints to a nightly that builds gpui, port them without weakening any lint, and run them on taskui again (#309)",
       "depends_on": [
         "recursion-cross-crate",
         "taskui-live"
@@ -26,7 +26,7 @@
     },
     {
       "id": "taskui-scaffold",
-      "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split (ADR-20261201-2115), and dylint skipping apps/ (#309)",
+      "title": "apps/taskui: a gpui app that renders a board headlessly, the deny.toml split (ADR-20261201-2115), and dylint skipping taskui under a policy ADR (#309)",
       "depends_on": [
         "lints-signatures-division"
       ],
@@ -34,6 +34,7 @@
         "apps",
         "xtask/src/dylint.rs",
         "xtask/tests/workflows.rs",
+        "docs/design",
         "Cargo.toml",
         "Cargo.lock",
         "deny.toml",
@@ -48,7 +49,7 @@
         "taskui::headless::tests::the_fixed_board_has_three_lanes",
         "xtask::workflows::the_macos_job_runs_the_tests_and_the_binary",
         "xtask::workflows::ci_installs_software_vulkan",
-        "xtask::dylint::tests::the_lints_skip_the_apps"
+        "xtask::dylint::tests::the_lints_skip_only_taskui"
       ],
       "passes": false
     },
