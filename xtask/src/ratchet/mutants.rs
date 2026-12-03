@@ -124,8 +124,21 @@ const JOBS_MAX: usize = 2;
 pub(crate) fn jobs(threads: usize) -> usize {
     assert!(threads > 0, "a machine has at least one thread");
     let jobs = threads.div_euclid(THREADS_PER_JOB).clamp(1, JOBS_MAX);
-    assert!(jobs <= threads, "never more jobs than threads");
+    assert!(jobs == 1 || jobs * THREADS_PER_JOB <= threads, "each extra job has its threads");
     jobs
+}
+
+/// The flags of a mutation run besides its output directory: the same limits for every run,
+/// and `jobs` mutants at once.
+#[must_use]
+fn run_flags(jobs: usize) -> [String; 6] {
+    assert!((1..=JOBS_MAX).contains(&jobs), "1 to {JOBS_MAX} jobs");
+    let count = jobs.to_string();
+    let run =
+        ["--cargo-arg=--locked", "--no-shuffle", "--timeout", TEST_SECONDS_MAX, "--jobs", &count]
+            .map(str::to_owned);
+    assert!(run.ends_with(&[count]), "the job count is the last flag");
+    run
 }
 
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
@@ -867,7 +880,7 @@ fn run_mutants(
     }
     let directory = head.join(workspace.directory);
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    let jobs = jobs(threads).to_string();
+    let run_flags = run_flags(jobs(threads));
     let mutants = |list: bool| {
         let mut command = super::command(&tools.cargo, &directory);
         let _command = command
@@ -879,14 +892,7 @@ fn run_mutants(
         if list {
             let _list = command.arg("--list");
         } else {
-            let _run = command.arg("--output").arg(&output_directory).args([
-                "--cargo-arg=--locked",
-                "--no-shuffle",
-                "--timeout",
-                TEST_SECONDS_MAX,
-                "--jobs",
-                &jobs,
-            ]);
+            let _run = command.arg("--output").arg(&output_directory).args(&run_flags);
         }
         super::output(&mut command, "`cargo mutants`")
     };
@@ -1093,6 +1099,12 @@ mod tests {
         assert_eq!(super::jobs(4), 1, "a GitHub runner runs one at a time");
         assert_eq!(super::jobs(6), 2, "a home runner");
         assert_eq!(super::jobs(32), 2, "capped");
+        let flags = super::run_flags(2);
+        assert_eq!(
+            flags,
+            ["--cargo-arg=--locked", "--no-shuffle", "--timeout", "300", "--jobs", "2"]
+        );
+        assert_eq!(super::run_flags(1)[5], "1", "one at a time");
     }
 
     // Goal: each missed mutant becomes a finding at its place, below the workspace directory.
