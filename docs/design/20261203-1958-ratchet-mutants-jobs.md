@@ -2,7 +2,9 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-0022 (point 3, the Mutants row: how many mutants cargo-mutants tests at once)
+- Amends: ADR-0022 (point 3, the Mutants row: how many mutants cargo-mutants tests at once),
+  ADR-20261202-0854 (Context: the ratchet's verdict reproducible from the seed, which the
+  mutation run now meets only outside the window of Consequences)
 - Summary: The ratchet's mutation run passes cargo-mutants `--jobs`, one job per 3 threads that
   `std::thread::available_parallelism` reports, at least 1 and at most 2: 1 on a 4-vCPU GitHub
   runner and 2 on a 6-vCPU home runner. The same mutants run, under the same limits; a mutant
@@ -80,14 +82,15 @@ So the number of jobs must leave the tests far inside 120 s.
   its own window rather than nextest's limit, fails more often under contention, and a failure
   under a mutant counts as caught. `ratchet::mutants::tests::the_null_run_has_a_time_limit`
   reads a file that a shell writes within the 1 s it is given. Such a test is a bug in the test
-  (ADR-0005, and nextest runs no retries), but no check finds it.
+  (ADR-0009: no retries for test failures), but no check finds it. Issue #365 tracks this one.
 - **Reproducibility.** ADR-20261202-0854 keeps the corpus's observations reproducible from the
   seed. The mutation run never was, fully: under one job its outcomes already depend on the
   machine's speed, through cargo-mutants' timeout and nextest's limit. Two jobs add a dependence
   on the thread count and on the other job's load, in the window above.
-- **Merging.** The ratchet passes on this ADR's PR, which changes no rule path; it touches
-  `xtask/` and `docs/design/`, so it waits for the code owner's approval, which is the decision
-  on the loosening above, and then merges through the queue.
+- **Merging.** This is a deliberate loosening, approved with this ADR, so the code owner's
+  approval of its PR is the decision on it, and the code owner merges it as ADR-0022's
+  Consequences say for such a loosening: with the ruleset's admin bypass, or through the queue
+  if every check passes there.
 - Each job builds in its own copy of the tree, with its own target directory: about 0.7 GB of
   disk and 0.7 GB of memory at peak more for the second job.
 - A local `cargo xtask ratchet` on a large machine runs 2 jobs as well, like the home runner.
