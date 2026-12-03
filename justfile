@@ -47,7 +47,10 @@ dylint:
 # Licenses, advisories, bans and sources (ADR-0001). Downloads the advisory database, retrying,
 # then checks offline; fails if every download fails (ADR-20261202-1842). Then checks the app
 # `taskui` against `apps/deny.toml`, offline with that database (ADR-20261201-2115, point 3).
+# Both checks resolve the crates of every target offline, so the fetch downloads them first:
+# a build downloads only its own platform's.
 deny:
+    cargo fetch --locked
     cargo xtask deny
     cargo deny --locked --offline --manifest-path apps/taskui/Cargo.toml --config apps/deny.toml check
 

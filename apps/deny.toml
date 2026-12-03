@@ -9,6 +9,8 @@
 
 [graph]
 targets = []
+# The features the app's manifest turns on, not all of them: that is what is built, and gpui
+# has features that pull in trees the app never uses.
 all-features = false
 no-default-features = false
 
@@ -55,8 +57,8 @@ skip-tree = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# Zed itself, at the revision the app's manifest pins, and the forks its workspace pins by
-# revision.
+# Zed itself, at the revision the app's manifest pins, and what Zed's workspace pins by revision:
+# wgpu upstream, and Zed's forks of font-kit and oo7.
 allow-git = [
   "https://github.com/gfx-rs/wgpu",
   "https://github.com/zed-industries/font-kit",
