@@ -1,0 +1,74 @@
+# taskui on macOS (ADR-20261201-2115, point 5). `ci` builds and tests the app on Linux with the
+# rest of the workspace; this job checks the macOS build, its tests and its headless render.
+#
+# On macOS, gpui's headless renderer (Metal) works only on the main thread, and every test runs
+# on a worker thread (ADR-20261201-2115, point 5 and its Evidence). So the tests that render are
+# compiled only off macOS, and this job renders through the app's binary instead, which renders
+# on its main thread and exits non-zero on a failure or a render of one colour. That is all this
+# job checks of the render: that every label is drawn and that the image has the window's size
+# are checked only by the render tests, on Linux. The job uploads the PNG for a person to look at.
+#
+# It runs when something the app builds from changes, and is not a required check.
+name: taskui
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'apps/**'
+      - 'xtask/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.config/**'
+      - '.github/actions/setup/**'
+      - '.github/workflows/taskui.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'xtask/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.cargo/**'
+      - '.config/**'
+      - '.github/actions/setup/**'
+      - '.github/workflows/taskui.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: taskui-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: taskui (macos)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+        with:
+          cache: taskui-macos
+      - name: The tests that do not render
+        run: cargo nextest run --locked --no-tests=fail -p taskui
+      - name: Build the app
+        run: cargo build --locked -p taskui
+      - name: The binary renders the fixed board to a PNG that is not one colour
+        run: |
+          png="${RUNNER_TEMP}/taskui-board.png"
+          target/debug/taskui "$png"
+          test -s "$png"
+      # For a person to look at: the render the job checked.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: taskui-board-macos
+          path: ${{ runner.temp }}/taskui-board.png
+          retention-days: 7

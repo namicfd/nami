@@ -6,6 +6,11 @@
 //! cache. The dylint driver does tell cargo to track the environment variable
 //! `DYLINT_RUSTFLAGS`. This command puts a fingerprint of the lint library into that variable,
 //! so that a changed library makes cargo check every crate again (ADR-0018).
+//!
+//! The members that [`SKIPPED`] names are left out by name: the lints' nightly cannot build
+//! gpui, which `taskui` depends on, until the lints move to a nightly that can
+//! (ADR-20261203-0900). Every other member is linted, under `apps/` or not. The root
+//! toolchain still builds, tests and lints the skipped members with clippy.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -27,6 +32,24 @@ pub(crate) const FNV_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
 /// Prime of the 64-bit FNV-1a hash.
 const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 
+/// The workspace members that the dylint lints skip, by package name, and only these
+/// (ADR-20261203-0900). Each needs a crate that the lints' nightly cannot build.
+pub const SKIPPED: [&str; 1] = ["taskui"];
+
+/// The arguments of `cargo`: every lint on every workspace member and target, except the
+/// members that [`SKIPPED`] names.
+#[must_use]
+pub fn arguments() -> Vec<String> {
+    let mut arguments: Vec<String> =
+        ["dylint", "--all", "--", "--workspace"].map(str::to_owned).into();
+    for member in SKIPPED {
+        assert!(!member.is_empty() && !member.contains(['*', '?', '[']), "a name: {member}");
+        arguments.extend(["--exclude".to_owned(), member.to_owned()]);
+    }
+    arguments.extend(["--all-targets", "--locked"].map(str::to_owned));
+    arguments
+}
+
 /// Runs `cargo dylint` over the workspace with the library's fingerprint in `DYLINT_RUSTFLAGS`.
 pub fn run(root: &Path) -> ExitCode {
     let fingerprint = match fingerprint(root) {
@@ -38,7 +61,7 @@ pub fn run(root: &Path) -> ExitCode {
     };
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let outcome = Command::new(cargo)
-        .args(["dylint", "--all", "--", "--workspace", "--all-targets", "--locked"])
+        .args(arguments())
         .env("DYLINT_RUSTFLAGS", rustflags(env::var("DYLINT_RUSTFLAGS").ok(), fingerprint))
         .current_dir(root)
         .status();
@@ -114,7 +137,41 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
-    use super::{FNV_OFFSET, fingerprint, fnv1a, rustflags};
+    use super::{FNV_OFFSET, SKIPPED, arguments, fingerprint, fnv1a, rustflags};
+
+    /// The members that cargo checks with `arguments`, out of `members`, which are (package
+    /// name, directory) pairs: all of them under `--workspace`, less each `--exclude`d name.
+    /// The directory plays no part, as in cargo, which excludes by package name. Any argument
+    /// for cargo other than these and `--all-targets` and `--locked` fails, so that no other
+    /// way to select packages can slip past this model.
+    fn linted<'member>(
+        arguments: &[String],
+        members: &[(&'member str, &str)],
+    ) -> Vec<&'member str> {
+        let cargo: Vec<&str> = arguments
+            .iter()
+            .map(String::as_str)
+            .skip_while(|&argument| argument != "--")
+            .skip(1)
+            .collect();
+        assert!(cargo.contains(&"--workspace"), "every member is selected: {cargo:?}");
+        let mut excluded = Vec::new();
+        let mut names_package = false;
+        for &word in &cargo {
+            if names_package {
+                excluded.push(word);
+                names_package = false;
+                continue;
+            }
+            match word {
+                "--exclude" => names_package = true,
+                "--workspace" | "--all-targets" | "--locked" => {}
+                other => panic!("an argument this model does not know: {other}"),
+            }
+        }
+        assert!(!names_package, "--exclude names a package: {cargo:?}");
+        members.iter().map(|&(name, _)| name).filter(|name| !excluded.contains(name)).collect()
+    }
 
     fn library(name: &str) -> PathBuf {
         let root = env::temp_dir().join(format!("nami-dylint-{name}-{}", process::id()));
@@ -189,6 +246,20 @@ mod tests {
             fs::write(root.join("lints/Cargo.toml"), "package]\n").unwrap();
         });
         assert_ne!(before, after);
+    }
+
+    // Goal: the lints skip `taskui`, by its name, and nothing else: in a workspace with
+    // `taskui`, another member under `apps/` and one outside it, the other two are linted, and
+    // the command is pinned word for word (ADR-20261203-0900).
+    #[test]
+    fn the_lints_skip_only_taskui() {
+        let members =
+            [("kernels", "crates/kernels"), ("taskui", "apps/taskui"), ("viewer", "apps/viewer")];
+        let command = arguments();
+        assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
+        assert_eq!(SKIPPED, ["taskui"], "only taskui is skipped");
+        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked";
+        assert_eq!(command.join(" "), expected, "the command cargo runs");
     }
 
     // Goal: the caller's own flags are kept, and the marker names the fingerprint in 16 hex
