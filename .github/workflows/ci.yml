@@ -56,6 +56,21 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: gate-tests
+      # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
+      # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
+      # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
       - name: just test
         run: just test
       # Here, after the tests, because check-pr runs the task's acceptance tests with nextest,
@@ -110,6 +125,19 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           cache: gate-checked
+      # As in `gate (tests)`: taskui's tests render with Mesa's software Vulkan.
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
       - name: just test-checked
         run: just test-checked
 

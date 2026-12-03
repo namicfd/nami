@@ -1,0 +1,74 @@
+# Supply-chain policy for the apps under `apps/` (ADR-20261201-2115, point 3). Code-owned
+# (ADR-0008). The root `deny.toml` checks the rest of the workspace, unchanged, and leaves the
+# apps out; `just deny` runs both checks.
+#
+# The licences and sources are those that gpui's tree at the pinned Zed revision, and the trees
+# of the other direct dependencies that point 2 allows, need, each named here. A licence or
+# source this file does not name fails the check. Duplicate versions are allowed: gpui's tree
+# has many.
+
+[graph]
+targets = []
+# The features the app's manifest turns on, not all of them: that is what is built, and gpui
+# has features that pull in trees the app never uses.
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+ignore = []
+
+[licenses]
+# Each licence that some crate of the tree needs: no crate's licence expression is met without
+# it. MPL-2.0 is for `cbindgen` (a build tool), `dwrote` and `option-ext`; Unicode-3.0 for the
+# ICU4X crates (`icu_*`, `zerovec` and their kin) and `unicode-ident`.
+allow = [
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+confidence-threshold = 0.8
+exceptions = []
+
+[licenses.private]
+ignore = false
+registries = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+allow-workspace = true
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+# Zed itself, at the revision the app's manifest pins, and what Zed's workspace pins by revision:
+# wgpu upstream, and Zed's forks of font-kit and oo7. `Cargo.lock` also holds Zed's fork of scap,
+# for gpui's `screen-capture` feature, which the app does not turn on: it is outside the graph,
+# and a manifest change that turned it on would fail here (`unknown-git`).
+allow-git = [
+  "https://github.com/gfx-rs/wgpu",
+  "https://github.com/zed-industries/font-kit",
+  "https://github.com/zed-industries/oo7",
+  "https://github.com/zed-industries/zed",
+]
+
+[sources.allow-org]
+github = []
+gitlab = []
+bitbucket = []

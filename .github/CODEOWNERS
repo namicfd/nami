@@ -12,6 +12,8 @@
 /rust-toolchain.toml       @cxkoda
 /.cargo/                   @cxkoda
 /.config/                  @cxkoda
+# The apps' supply-chain policy, which `/deny.toml` does not cover (ADR-20261201-2115).
+/apps/deny.toml            @cxkoda
 
 # Tooling and automation.
 /xtask/                    @cxkoda
@@ -31,6 +33,9 @@
 # Reference solutions, their generators and reference data (ADR-0007).
 /crates/reference/         @cxkoda
 /tools/                    @cxkoda
+# taskui's golden images and their comparison: test expectations (ADR-20261201-2115,
+# ADR-0033, point 7). The rest of `apps/` has no owner.
+/apps/taskui/tests/golden/ @cxkoda
 
 # Rule paths: what a tidy rule or a dylint lint reports, its fixtures and UI cases, and the
 # generated rule list. They have no owner: a PR that changes only these merges once the
