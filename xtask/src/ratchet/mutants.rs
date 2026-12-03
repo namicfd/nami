@@ -8,6 +8,7 @@
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
+//! It tests several mutants at once on a machine with the threads for it ([`jobs`]).
 //! The judge reads them strictly ([`judge`]): anything missing, unexpected or inconsistent is
 //! no verdict. A changed hunk without a mutant of its own proves nothing either, because a
 //! changed constant or a deleted line makes none, unless each of its lines is a comment, test
@@ -38,6 +39,7 @@
 //! mutants, is no verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
@@ -101,6 +103,28 @@ const NULL_COMMENT: &str = "// The ratchet's null mutant: a change that alters n
 
 /// Seconds a test run may take under one mutant before it counts as timed out.
 const TEST_SECONDS_MAX: &str = "300";
+
+/// Threads of the machine per cargo-mutants job. Jobs that run at once slow each other's tests,
+/// and a test that nextest kills at its per-test limit (`.config/nextest.toml`) counts as a
+/// caught mutant, so each job keeps enough threads that no test comes near it
+/// (ADR-20261203-1958).
+const THREADS_PER_JOB: usize = 3;
+
+/// The most mutants that cargo-mutants builds and tests at once (ADR-20261203-1958). Each job
+/// builds in its own copy of the tree, with a target directory of its own.
+const JOBS_MAX: usize = 4;
+
+/// How many mutants cargo-mutants builds and tests at once on a machine with `threads` threads:
+/// one per [`THREADS_PER_JOB`] threads, at least one and at most [`JOBS_MAX`]. A 4-thread
+/// GitHub runner gets 1, the one at a time of before, and a 6-thread one gets 2. Which mutants
+/// run and how each is judged do not depend on it.
+#[must_use]
+pub(crate) fn jobs(threads: usize) -> usize {
+    assert!(threads > 0, "a machine has at least one thread");
+    let jobs = threads.div_euclid(THREADS_PER_JOB).clamp(1, JOBS_MAX);
+    assert!(jobs <= threads, "never more jobs than threads");
+    jobs
+}
 
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
 const LISTED: &str = "listed";
@@ -840,6 +864,8 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let jobs = jobs(threads).to_string();
     let mutants = |list: bool| {
         let mut command = super::command(&tools.cargo, &directory);
         let _command = command
@@ -856,6 +882,8 @@ fn run_mutants(
                 "--no-shuffle",
                 "--timeout",
                 TEST_SECONDS_MAX,
+                "--jobs",
+                &jobs,
             ]);
         }
         super::output(&mut command, "`cargo mutants`")
@@ -1052,6 +1080,17 @@ mod tests {
         let added = with_headers(diff, "src/a.rs", Change::Added);
         assert!(added.contains("\n--- /dev/null\n+++ b/src/a.rs\n"), "{added}");
         assert_eq!(with_headers("Binary files differ\n", "src/a.rs", Change::Modified), "");
+    }
+
+    // Goal: cargo-mutants runs one job per three threads, at least one and at most four, so a
+    // 4-thread GitHub runner keeps running one mutant at a time and a 6-thread one runs two.
+    #[test]
+    fn jobs_follow_the_threads() {
+        let by_threads: Vec<usize> = (1..=16).map(super::jobs).collect();
+        assert_eq!(by_threads, [1, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4]);
+        assert_eq!(super::jobs(4), 1, "a GitHub runner, as before");
+        assert_eq!(super::jobs(6), 2, "a home runner");
+        assert_eq!(super::jobs(32), 4, "capped");
     }
 
     // Goal: each missed mutant becomes a finding at its place, below the workspace directory.
