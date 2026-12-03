@@ -31,6 +31,9 @@ port. The goal remains (a): one nightly for the lints and the apps, for consiste
 and tooling; the wider port is done properly later, without weakening any lint (in particular
 `nami_recursion` under the new trait solver), with its own PR for the changed expected outputs."
 
+This ADR writes that decision down as rules. The maintainer decides on it by approving its pull
+request (ADR-20261129-1613).
+
 ## Decision
 
 1. **`cargo xtask dylint` leaves out the workspace members that it names, and only those.**
@@ -92,5 +95,3 @@ and tooling; the wider port is done properly later, without weakening any lint (
   `nightly-2026-08-20` fails on `gpui_macros` (`str::trim_prefix`).
 - On this ADR's branch, `just dylint` passes with the skip, and `cargo clippy --workspace
   --all-targets` and the tests build and run `taskui` with the root toolchain.
-- The maintainer confirms the decision this ADR records by a comment on its pull request,
-  and decides on the ADR by approving that pull request (ADR-20261129-1613).
