@@ -52,11 +52,13 @@ shared line sits between `doc-example-sync` and `usize-alias`.
   through M0 (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two
   never run at once although both edit `.github/workflows/ci.yml` and
   `xtask/tests/workflows.rs`. Its `determinism-matrix` waits for `determinism-hash`.
-- **No tracking-view task runs inside that line.** On 2026-12-02 the maintainer put
-  `lints-nightly-port` and then `taskui-scaffold` into it, right after
-  `lints-signatures-division` (#288), with a fallback: if either stalls, it is taken out again.
-  The port stalled on 2026-12-02 (#309), so both left it, and `usize-alias` and the tasks after
-  it no longer wait for them.
+- **One tracking-view task runs inside that line,** `taskui-scaffold`, right after
+  `lints-signatures-division`. On 2026-12-02 the maintainer put `lints-nightly-port` and then
+  the scaffold there (#288), with a fallback: if either stalls, it is taken out again. The port
+  stalled on 2026-12-02 (#309), so both left it. On 2026-12-03 the maintainer decided on #309
+  that the lints stay on their nightly and `just dylint` skips `apps/`, so the scaffold went back
+  in without the port: `usize-alias` and every task after it wait for the scaffold, and this
+  chain slips by that one task. The port stays out of the line and nothing here waits for it.
 - **To relax it,** the planner can take the three shared files out of `owner_paths` and accept
   a small rebase on them. That is a decision for the maintainer.
 

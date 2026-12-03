@@ -37,40 +37,60 @@ tasks. The same fallback applies: if either stalls, take it out of the line agai
 
 The port stalled on 2026-12-02 (#309): on `nightly-2026-10-01` the lints build, but 5 of the 15
 UI cases change, 2 of them from the compiler's output alone, so its condition that every UI case
-passes unchanged cannot hold. By that fallback both tasks left the line again. Nothing of
-strict-rust, M0 or guardrails waits for this plan, and the line no longer slips by these two
-tasks. The port's scope, a wider port or the old nightly kept, waits on the maintainer's decision
-on #309.
+passes unchanged cannot hold. By that fallback both tasks left the line again.
 
-- `lints-nightly-port` owns `lints/src`, as do five open tasks: strict-rust's `naming-rules`,
-  `same-type-params` and `test-cheat-lints`, and guardrails' `usize-alias` and
-  `recursion-cross-crate`. Tidy requires tasks that may run at the same time to own disjoint
-  paths, and none of them may wait for this plan, so the port waits for the last of them,
-  `recursion-cross-crate`, which follows the others.
-- `taskui-scaffold` waits for the port and for `determinism-matrix`. The scaffold shares
-  `Cargo.lock` with M0's `m0-scaffold`, `ci.yml` with `determinism-hash` and
-  `xtask/tests/workflows.rs` with `determinism-matrix`, which comes after `determinism-hash`;
-  `determinism-hash` comes after `m0-scaffold` and after `rustdoc-gate`.
-- The tasks after the scaffold own only `apps/taskui/src` and `apps/taskui/tests`. The
-  strict-rust tasks whose rules check code own those paths too, up to `rustdoc-gate`, which the
-  scaffold follows, so the later taskui tasks need no edge of their own beyond the scaffold.
-- This order only takes the two tasks out of the line. Whether they move forward again is for
-  the maintainer to decide, with #309.
+The maintainer then decided on #309 (2026-12-03): "(b) now, (a) as the final goal. For now the
+lints stay on the current nightly and `just dylint` skips `apps/`, so taskui can proceed without
+the port. The goal remains (a): one nightly for the lints and the apps, for consistency across
+code and tooling; the wider port is done properly later, without weakening any lint (in
+particular `nami_recursion` under the new trait solver), with its own PR for the changed
+expected outputs." So the scaffold no longer waits for the port, and it goes back into
+strict-rust's line, as on 2026-12-02 before the port existed:
+
+- **The line.** `lints-signatures-division` ── `taskui-scaffold` ── `naming-rules`. Every later
+  task of strict-rust, M0's `m0-scaffold` (through `rustdoc-gate` and `miri`), and the guardrails
+  tasks from `usize-alias` on (through `review-tag-ratchet`), `determinism-hash` included, wait
+  for the scaffold, and so for the code owner's approval of it. They start one task later than
+  before; the maintainer accepted a slip of two tasks on #288, and this is one.
+- **The scaffold** keeps the lints on `nightly-2026-08-20`, which cannot build gpui, so
+  `cargo xtask dylint`, and with it `just dylint`, skips the workspace members under `apps/`.
+  `lints-signatures-division`, which shares the root `Cargo.toml` and `xtask/src` with it, comes
+  before it. Every other open task that shares a path with it comes after it: this plan's later
+  tasks, and through `naming-rules` the strict-rust tasks that own the root `Cargo.toml`,
+  `xtask/src`, the `justfile`, `ci.yml` or `xtask/tests/workflows.rs` (`naming-rules`,
+  `assertion-comment-shape`, `test-integrity`, `miri`, `bans-and-file-rules`, `rustdoc-gate` and
+  `determinism-matrix`), M0's `m0-scaffold` (`Cargo.lock`), and guardrails' `determinism-hash`
+  (`ci.yml`, `xtask/tests/workflows.rs`).
+- **The taskui tasks after the scaffold** own only `apps/taskui/src` and `apps/taskui/tests`.
+  The strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
+  `test-integrity` and `miri`, own those paths too, to fix their rules' firings there, so
+  `taskui-model` waits for the last of them, `rustdoc-gate`; the taskui tasks then run beside
+  the rest of strict-rust and M0.
+- **`lints-nightly-port` is goal (a),** and stays out of the line: nothing waits for it. It owns
+  `lints/src` and `lints/ui`, as do open tasks of strict-rust (`naming-rules`, `same-type-params`,
+  `test-cheat-lints`) and guardrails (`usize-alias`, `recursion-cross-crate`), and none of them
+  may wait for this plan, so it waits for the last of them, `recursion-cross-crate`. When it
+  runs the lints on `apps/` again it fixes their firings there, so it also owns
+  `apps/taskui/src` and `apps/taskui/tests` and waits for the last taskui task, `taskui-live`.
+  #309 stays open as its tracking issue.
+- **If the scaffold stalls,** a plan change takes it out of the line again, so that
+  strict-rust, guardrails and M0 continue, and `naming-rules` waits for
+  `lints-signatures-division` again.
 
 **Who approves.** `lints-nightly-port` waits for the code owner: it changes the lints' toolchain,
-manifests and source. `taskui-scaffold` waits for the code owner: it changes manifests,
-`deny.toml` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge
+manifests, source and expected outputs. `taskui-scaffold` waits for the code owner: it changes
+manifests, `deny.toml` and CI. The source under `apps/taskui/` has no code owner, so the later tasks merge
 on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden directory
 `apps/taskui/tests/golden/` alone. The scaffold therefore adds every dependency the plan needs.
 
 | # | Task | What it adds | Approval |
 |---|---|---|---|
-| 1 | `lints-nightly-port` | a dylint nightly that builds gpui, the lints ported to it | owner |
-| 2 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS | owner |
-| 3 | `taskui-model` | the board model, its JSON state, the layout | AI review |
-| 4 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image) |
-| 5 | `taskui-board` | the interactive board | AI review |
-| 6 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
+| 1 | `taskui-scaffold` | the app, the `deny.toml` split, CI on Linux and macOS, dylint skips `apps/` | owner |
+| 2 | `taskui-model` | the board model, its JSON state, the layout | AI review |
+| 3 | `taskui-agent-driver` | `taskui shot`, `taskui script`, the text snapshot, a golden image | owner (its golden image) |
+| 4 | `taskui-board` | the interactive board | AI review |
+| 5 | `taskui-live` | live refresh, the now view, search, the critical path | AI review |
+| 6 | `lints-nightly-port` | one nightly for the lints and the apps, dylint on `apps/` again | owner |
 
 ## Rules for every task
 
@@ -85,48 +105,14 @@ on the AI review, as long as they leave `apps/taskui/Cargo.toml` and the golden 
 - **Judge a run by its exit code,** never by reading its output: `taskui shot` and
   `taskui script` exit non-zero on any failure.
 - **A strict-rust lint that fires in `apps/taskui`** is fixed there by the strict-rust task,
-  like its firings anywhere else.
-
-### lints-nightly-port
-
-`nightly-2026-08-20`, in `lints/rust-toolchain.toml`, cannot compile `gpui_macros`
-(`str::trim_prefix` is unstable there). Move it to the newest nightly that `dylint_linting` and
-`clippy_utils` support and that builds gpui at the pinned Zed revision: one that reports
-`1.101.0-nightly` or later, so it holds everything stable 1.100 has. #288 found the target:
-`nightly-2026-10-01`, with `clippy_utils` at `a7fb0ed8a7b593daa6fb8c3d5e161cd9e0d06fb8` and
-`dylint_linting` and `dylint_testing` kept at `=6.4.0`.
-
-- Move `clippy_utils` to the revision that matches the nightly.
-- Port the lints' source to that nightly's compiler API. #288 names three call sites on
-  `nightly-2026-10-01`: `src/recursion.rs:167` (`rustc_data_structures::Limit`),
-  `src/unbounded_for.rs:45` (`rustc_hir::attrs`) and `src/recursion.rs:822`
-  (`ty::Const::try_to_target_usize`). The lints written since may add more.
-- The task owns the lints' toolchain file, manifests and source, not their UI cases or the rest
-  of the tree: every UI case passes unchanged, and the nightly's rustfmt (ADR-0033, point 6)
-  changes no file.
-- The nightly must build gpui, which the acceptance tests below do not check, since the app
-  comes only with the scaffold. Before the PR, run `cargo check -p taskui` on the branch
-  `spike/taskui` with `nightly-2026-10-01`, the nightly the port pins, as #288 did, and quote
-  its last lines of output in the PR, which must show it finished with no error and no warning.
-- If no nightly that builds gpui lets the lints build with every UI case unchanged and leaves
-  rustfmt changing no file, release the task and file an issue that names the nightly and what
-  it breaks. By the maintainer's fallback, a plan change then takes the port and the scaffold
-  out of the line, so that strict-rust, guardrails and M0 continue, and the scaffold and the
-  taskui tasks after it wait outside it. That happened on 2026-12-02: #309 records what
-  `nightly-2026-10-01` breaks, and this task's scope waits on the maintainer's decision there.
-
-Acceptance: the lints build and `nami_lints::ui` passes with every UI case unchanged;
-`the_nightly_has_str_trim_prefix` calls `str::trim_prefix`, which `gpui_macros` uses, so it
-compiles only on a nightly where that is stable, and fails on `nightly-2026-08-20`. `just dylint`
-is clean, and `cargo test --locked` in `lints/` passes, and `just fmt-check` changes no file, in
-the PR's `just check-full`.
-
-Out of scope: gpui and the app (`taskui-scaffold`).
+  like its firings anywhere else. The dylint lints skip `apps/` until `lints-nightly-port`
+  (#309), which fixes their firings there.
 
 ### taskui-scaffold
 
-Two parts, each in commits of its own. The dylint nightly that builds gpui comes from
-`lints-nightly-port`.
+Three parts, each in commits of its own. The lints stay on `nightly-2026-08-20`, which cannot
+build gpui (`str::trim_prefix` is unstable there), so dylint skips the apps until
+`lints-nightly-port` (maintainer, #309, 2026-12-03).
 
 #### The app and the deny split
 
@@ -149,6 +135,15 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
 - The binary renders a fixed board of three lanes to the PNG path it is given. That board is
   plain data, so a test checks it without rendering, on macOS too.
 
+#### dylint skips `apps/`
+
+- `cargo xtask dylint`, which `just dylint` runs, leaves out every workspace member under
+  `apps/`, so neither the lints' nightly nor the dylint driver builds gpui. Only that command
+  changes: the root toolchain still builds, tests and lints the apps with clippy, and the other
+  members are linted as now.
+- The skip is written out in the command's arguments, and a test pins it. A failure of the
+  lints' nightly on gpui is never tolerated instead.
+
 #### CI
 
 - The `ci` workflow builds and tests on Linux as now; the app comes with the workspace. Its
@@ -160,9 +155,9 @@ Two parts, each in commits of its own. The dylint nightly that builds gpui comes
   (zed#67713), and checks that the PNG exists and is not one colour. The maintainer's MacBook
   rendered the spike's board this way, labels included.
 - **The acceptance tests read the workflows the scaffold changes,** in
-  `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. Strict-rust's
-  `test-integrity` creates that file, and the last of its other open owners is
-  `determinism-matrix`, so the scaffold waits for it and adds its tests to the file.
+  `xtask/tests/workflows.rs`, as strict-rust's rule asks of a CI task. The scaffold comes before
+  every other open owner of that file in the line, so it creates the file, and strict-rust's
+  `test-integrity` adds its own tests to it.
 
 Acceptance: `a_shot_draws_every_label` renders a board, then the same board with empty labels,
 and fails unless the two images differ inside every card's label area, which catches the missing
@@ -173,9 +168,12 @@ nothing and runs on macOS too, so the macOS job always runs a test.
 `taskui (macos)` job runs on `macos-latest`, runs `cargo nextest run --locked --no-tests=fail -p
 taskui`, and runs the binary and checks its PNG. `ci_installs_software_vulkan` reads `ci.yml`
 and fails unless the job that tests the workspace installs Mesa's software Vulkan driver when the
-runner lacks it.
+runner lacks it. `the_lints_skip_the_apps` builds the arguments `cargo xtask dylint` passes for a
+workspace with a member under `apps/` and one outside it, and fails unless the first is left out
+and the second is linted.
 
-Out of scope: the real task data (`taskui-model`) and any interaction.
+Out of scope: the real task data (`taskui-model`), any interaction, and moving the lints to a
+nightly that builds gpui (`lints-nightly-port`).
 
 ### taskui-model
 
@@ -261,3 +259,51 @@ Acceptance: `a_new_claim_appears_after_a_refresh` uses a local bare repository a
 `the_critical_path_is_the_longest_unfinished_chain`.
 
 Out of scope: pull requests, issues and history, each a later plan.
+
+### lints-nightly-port
+
+The maintainer's goal (a) on #309 (2026-12-03): one nightly for the lints and the apps, for
+consistency across code and tooling, done "properly later, without weakening any lint (in
+particular `nami_recursion` under the new trait solver), with its own PR for the changed
+expected outputs". #309 stays open as this task's tracking issue, and records what
+`nightly-2026-10-01` breaks.
+
+`nightly-2026-08-20`, in `lints/rust-toolchain.toml`, cannot compile `gpui_macros`
+(`str::trim_prefix` is unstable there). Move it to the newest nightly that `dylint_linting` and
+`clippy_utils` support and that builds gpui at the pinned Zed revision: one that reports
+`1.101.0-nightly` or later, so it holds everything stable 1.100 has. #288 found
+`nightly-2026-10-01`, with `clippy_utils` at `a7fb0ed8a7b593daa6fb8c3d5e161cd9e0d06fb8` and
+`dylint_linting` and `dylint_testing` kept at `=6.4.0`.
+
+- Move `clippy_utils` to the revision that matches the nightly, and port the lints' source to
+  that nightly's compiler API. #309 names three call sites on `nightly-2026-10-01`; the lints
+  written since may add more.
+- **No lint is weakened.** Every report a lint makes on `main`'s UI cases is still made. #309
+  lists the reports the new trait solver loses: `nami_recursion`'s in `recursion_growth`
+  (`calls_nest`) and `recursion_drop_growth` (`start_climb`, `main`), and `unbounded_for`'s at
+  lines 54, 57 and 60 (`-> impl ...`). The task decides how `nami_recursion` handles the new
+  solver's overflow, and how `unbounded_for` sees through `impl Trait` again, so that each
+  comes back. A lint's own query never makes the compiler emit a new error.
+- **The changed expected outputs** are re-blessed only where the compiler's own output changes,
+  whatever the lints do: #309 names `recursion_drop_glue_unnormalized` and
+  `underscore_must_use`. They go in a commit of their own, and the PR says for each changed
+  `.stderr` line whether it is the compiler's or a lint's. The PR is the port's own, as the
+  maintainer asked: nothing of taskui or another task. It is a ratchet `edit`, so it waits for
+  the code owner.
+- **Then the lints run on the apps again.** `cargo xtask dylint` no longer skips `apps/`, and
+  the task fixes the lints' firings in `apps/taskui`. The scaffold's test
+  `the_lints_skip_the_apps` gives way to `the_lints_run_on_the_apps`; strict-rust's
+  `test-integrity` check reports the removed test, so the PR asks the code owner for the
+  `changes-tests` label and says why.
+- The nightly's rustfmt (ADR-0033, point 6) changes no file.
+- If the lints cannot keep a report on any nightly that builds gpui, release the task and say
+  why on #309: dropping a report needs the maintainer's decision there.
+
+Acceptance: `nami_lints::ui` passes with the cases as above. `the_nightly_has_str_trim_prefix`
+calls `str::trim_prefix`, which `gpui_macros` uses, so it compiles only on a nightly where that
+is stable, and fails on `nightly-2026-08-20`. `the_lints_run_on_the_apps` builds the arguments
+`cargo xtask dylint` passes for a workspace with a member under `apps/`, and fails unless that
+member is linted. `just dylint` is clean on the whole workspace, `apps/taskui` included, in the
+PR's `just check-full`.
+
+Out of scope: any change to what a lint reports beyond keeping its reports under the new solver.
