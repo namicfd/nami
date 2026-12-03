@@ -191,7 +191,7 @@
         "xtask::tidy::tokens::tests::assertion_shape_rule_fires",
         "xtask::tidy::text::tests::comment_sentence_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "literal-and-cfg-forms",
