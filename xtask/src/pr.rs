@@ -598,7 +598,7 @@ mod tests {
         Head, Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
         protected_paths, section,
     };
-    use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
+    use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
     use crate::ratchet::scope;
 
@@ -661,6 +661,10 @@ mod tests {
         }
 
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
+            Err("not used".to_owned())
+        }
+
+        fn edits(&self, _number: u32) -> Result<Edits, String> {
             Err("not used".to_owned())
         }
 

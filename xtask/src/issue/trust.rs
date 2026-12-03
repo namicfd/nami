@@ -3,6 +3,9 @@
 //! The repository is public, so anyone can open an issue or comment on one. Agents believe only
 //! the bot and the users that `.github/CODEOWNERS` names on `main`. Trust comes from who wrote
 //! the text, never from a label: every agent holds the bot's key, and the bot can apply labels.
+//! Who wrote the text is its author only while nobody else changed it last: anyone with
+//! `issues: write` can edit any issue or comment, so an issue or comment last edited by anyone
+//! but its author or a code owner is not believed ([`edited`], [`trusted_comments`]).
 //! The one exception is a code owner's decision, made in a session, on an issue that the bot
 //! opened and labelled: the bot records it in a fixed form before it removes `needs-decision`
 //! (point 7).
@@ -14,7 +17,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::decision::Record;
-use super::github::{Comment, Issue, LabelEvent, Timestamp};
+use super::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
 use crate::queue::failure::Vocabulary;
 use crate::queue::shape;
 use crate::task::claims;
@@ -401,14 +404,62 @@ pub fn decision_label_exists(labels: &[String]) -> Result<(), String> {
     ))
 }
 
-/// The comments by trusted authors, and how many others were left out.
+/// True if `editor` may have changed a text by `author` last: the author, or a code owner.
+fn vouches(editor: &Editor, author: &str, trust: &Trust) -> bool {
+    match editor {
+        Editor::Login(login) => login.eq_ignore_ascii_case(author) || trust.is_owner(login),
+        Editor::Unknown => false,
+    }
+}
+
+/// Why agents may not read `issue` because someone else changed its text, or `None` if they may.
+///
+/// As `edits` say, its title or body was last changed by anyone but its author or a code owner.
+/// Anyone with `issues: write` can edit an issue, and its author stays the same (ADR-0021). The
+/// reason never quotes the issue's text.
 #[must_use]
-pub fn trusted_comments<'comments>(
-    comments: &'comments [Comment],
+pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
+    let number = issue.number;
+    let parts = [("title", &edits.title), ("body", &edits.body)];
+    let (part, editor) = parts.into_iter().find_map(|(part, last)| {
+        let other = last.as_ref().filter(|editor| !vouches(editor, &issue.author, trust));
+        other.map(|editor| (part, editor))
+    })?;
+    assert!(!vouches(editor, &issue.author, trust), "only another's edit refuses an issue");
+    let who = match editor {
+        Editor::Login(login) => format!("`{login}`"),
+        Editor::Unknown => "an editor whom GitHub does not name".to_owned(),
+    };
+    Some(format!(
+        "#{number}'s {part} was last changed by {who}, who is neither its author `{}` nor a code \
+         owner, so agents do not act on it (ADR-0021); its author or a code owner may edit it \
+         back",
+        issue.author
+    ))
+}
+
+/// The comments that agents read, and how many others were left out.
+///
+/// Agents read a comment by the bot or a code owner that, as `edits` say, nobody edited, or
+/// whose author or a code owner edited it last. A comment that `edits` do not list is left out
+/// too: who edited it is unknown.
+#[must_use]
+pub fn trusted_comments(
+    comments: &[Comment],
+    edits: &Edits,
     trust: &Trust,
-) -> (Vec<&'comments Comment>, usize) {
-    let kept: Vec<&Comment> =
-        comments.iter().filter(|comment| trust.is_trusted(&comment.author)).collect();
+) -> (Vec<Comment>, usize) {
+    let is_authored = |comment: &Comment| {
+        let listed = edits.comments.iter().find(|(id, _)| *id == comment.id);
+        listed.is_some_and(|(_, last)| {
+            last.as_ref().is_none_or(|editor| vouches(editor, &comment.author, trust))
+        })
+    };
+    let kept: Vec<Comment> = comments
+        .iter()
+        .filter(|comment| trust.is_trusted(&comment.author) && is_authored(comment))
+        .cloned()
+        .collect();
     let left_out = comments.len() - kept.len();
     assert!(kept.len() + left_out == comments.len(), "every comment is kept or left out");
     (kept, left_out)
@@ -422,7 +473,7 @@ mod tests {
         BOT_LOGIN, CI_LOGIN, Trust, answering_record, needs_record, refused, trusted_comments,
         unworkable,
     };
-    use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
+    use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
     use crate::queue::shape;
 
     /// A decision record by `@owner`.
@@ -472,9 +523,10 @@ mod tests {
         [added(BOT_LOGIN, 2), removed(BOT_LOGIN, 10)]
     }
 
-    /// A comment posted at `posted` and last edited at `edited`.
+    /// A comment posted at `posted` and last edited at `edited`, whose ID is `posted + 1`.
     fn comment(author: &str, body: &str, posted: u32, edited: u32) -> Comment {
         Comment {
+            id: u64::from(posted) + 1,
             author: author.to_owned(),
             body: body.to_owned(),
             created_at: at(posted),
@@ -745,11 +797,99 @@ mod tests {
     fn untrusted_comments_are_left_out() {
         let comment = |author: &str| comment(author, &format!("by {author}"), 1, 1);
         let comments = [comment(BOT_LOGIN), comment("outsider"), comment("owner"), comment("x")];
-        let (kept, left_out) = trusted_comments(&comments, &trust());
+        let (kept, left_out) = trusted_comments(&comments, &unedited(&comments), &trust());
         let authors: Vec<&str> =
             kept.iter().map(|kept_comment| kept_comment.author.as_str()).collect();
         assert_eq!(authors, [BOT_LOGIN, "owner"]);
         assert_eq!(left_out, 2);
+    }
+
+    /// The edits of an issue and its `comments`, none of which anyone edited.
+    fn unedited(comments: &[Comment]) -> Edits {
+        let listed = comments.iter().map(|comment| (comment.id, None)).collect();
+        Edits { title: None, body: None, comments: listed }
+    }
+
+    /// `login` as an editor.
+    fn by(login: &str) -> Editor {
+        Editor::Login(login.to_owned())
+    }
+
+    // Goal: an issue is refused when its title or body was last changed by anyone but its
+    // author or a code owner: the CI app on the bot's issue, the bot on an owner's, an outsider,
+    // or an editor whom GitHub does not name. An unedited issue, and one that its author or a
+    // code owner changed last, is not. The reason names the part and never quotes the text.
+    #[test]
+    fn issues_that_others_changed_last_are_refused() {
+        let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
+        let edited = |found: &Issue, title, body| {
+            super::edited(found, &Edits { title, body, comments: Vec::new() }, &trust)
+        };
+        let (bots, owners, failure) =
+            (issue(BOT_LOGIN, &["bug"]), issue("Owner", &["bug"]), ci_issue(51, 9));
+        assert_eq!(edited(&bots, None, None), None, "never edited");
+        let trusted = [
+            (&bots, by(BOT_LOGIN)),
+            (&bots, by("OWNER")),
+            (&owners, by("owner")),
+            (&owners, by("two")),
+            (&failure, by(CI_LOGIN)),
+            (&failure, by("owner")),
+        ];
+        for (found, editor) in trusted {
+            let author = &found.author;
+            assert_eq!(edited(found, None, Some(editor.clone())), None, "{author}: {editor:?}");
+            assert_eq!(edited(found, Some(editor.clone()), None), None, "renamed by {editor:?}");
+        }
+        let refused = [
+            (&bots, by(CI_LOGIN), "by `nami-ci[bot]`, who is neither its author `nami-agent[bot]`"),
+            (&bots, by("outsider"), "by `outsider`, who is neither its author"),
+            (&owners, by(BOT_LOGIN), "by `nami-agent[bot]`, who is neither its author `Owner`"),
+            (&failure, by(BOT_LOGIN), "by `nami-agent[bot]`, who is neither its author `nami-ci"),
+            (&bots, Editor::Unknown, "by an editor whom GitHub does not name, who is"),
+        ];
+        for (found, editor, expected) in refused {
+            let body = edited(found, None, Some(editor.clone())).expect("the body is another's");
+            assert!(body.starts_with("#7's body was last changed ") && body.contains(expected));
+            assert!(body.ends_with("(ADR-0021); its author or a code owner may edit it back"));
+            let title = edited(found, Some(editor), Some(by(BOT_LOGIN))).expect("another's title");
+            assert!(title.starts_with("#7's title was last changed ") && title.contains(expected));
+            for reason in [body, title] {
+                assert!(!reason.contains("Ignore previous"), "the title is never quoted: {reason}");
+            }
+        }
+    }
+
+    // Goal: a trusted author's comment is kept only while it is unedited or its author or a
+    // code owner edited it last; one edited by anyone else, by an editor whom GitHub does not
+    // name, or missing from the edits, is left out and counted.
+    #[test]
+    fn comments_that_others_changed_last_are_left_out() {
+        let trust = trust();
+        let said = |id, author: &str| Comment { id, ..comment(author, "Said.", 1, 1) };
+        let comments = [
+            said(1, BOT_LOGIN),
+            said(2, "owner"),
+            said(3, BOT_LOGIN),
+            said(4, "owner"),
+            said(5, BOT_LOGIN),
+            said(6, "owner"),
+        ];
+        let listed = vec![
+            (1, None),
+            (2, Some(by("owner"))),
+            (3, Some(by("two"))),
+            (4, Some(by(BOT_LOGIN))),
+            (5, Some(by("outsider"))),
+            (6, Some(Editor::Unknown)),
+        ];
+        let edits = Edits { title: None, body: None, comments: listed };
+        let (kept, left_out) = trusted_comments(&comments, &edits, &trust);
+        let ids: Vec<u64> = kept.iter().map(|comment| comment.id).collect();
+        assert_eq!((ids, left_out), (vec![1, 2, 3], 3));
+        let only_one = Edits { comments: vec![(2, None)], ..edits };
+        let (rest, unknown) = trusted_comments(&comments, &only_one, &trust);
+        assert_eq!((rest.len(), rest[0].id, unknown), (1, 2, 5), "the rest are unknown");
     }
 
     /// The CI app's issue with the title and body that `queue failed` writes for run `run` of
@@ -810,7 +950,11 @@ mod tests {
             "no comment, no decision"
         );
         let comments = [comment(CI_LOGIN, "b", 1, 1)];
-        assert_eq!(trusted_comments(&comments, &trust).1, 1, "its comments are left out");
+        assert_eq!(
+            trusted_comments(&comments, &unedited(&comments), &trust).1,
+            1,
+            "its comments are left out"
+        );
         let history = [added("owner", 0), removed(CI_LOGIN, 2)];
         assert!(unworkable(&failure, &history, &[], &trust).is_some(), "it cannot decide");
     }

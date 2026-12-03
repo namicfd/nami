@@ -316,8 +316,8 @@ fn ready_issues(
             left_out.push(found.number);
             continue;
         }
-        // The cheap checks first: label events cost one request per issue, and comments one
-        // more when the bot removed `needs-decision` last.
+        // The cheap checks first: label events and edits cost a request each per issue, and
+        // comments one more when the bot removed `needs-decision` last.
         let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
         if held.contains(id.as_str())
             || trust::unworkable(found, &[], &[], &trust).is_some()
@@ -356,8 +356,10 @@ fn is_workable(
     trust: &trust::Trust,
     holds: &Holds<'_>,
 ) -> Result<bool, String> {
-    let (events, comments) = issue::history(github, found)?;
-    if trust::unworkable(found, &events, &comments, trust).is_some() {
+    let (events, comments, edits) = issue::history(github, found, trust)?;
+    if trust::edited(found, &edits, trust).is_some()
+        || trust::unworkable(found, &events, &comments, trust).is_some()
+    {
         return Ok(false);
     }
     Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
@@ -503,8 +505,10 @@ fn claim_issue(
     let trust = trust::load(root, &format!("{remote}/main"))?;
     trust::decision_label_exists(&github.repository_labels()?)
         .map_err(|why| format!("cannot claim `{id}`: {why}"))?;
-    let (events, comments) = issue::history(github, &found)?;
-    if let Some(reason) = trust::unworkable(&found, &events, &comments, &trust) {
+    let (events, comments, edits) = issue::history(github, &found, &trust)
+        .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
+    let edited = trust::edited(&found, &edits, &trust);
+    if let Some(reason) = edited.or_else(|| trust::unworkable(&found, &events, &comments, &trust)) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);

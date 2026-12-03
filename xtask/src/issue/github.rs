@@ -38,6 +38,8 @@ pub struct Issue {
 /// trusted authors.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Comment {
+    /// Its REST `id`, which [`Edits`] names it by.
+    pub id: u64,
     /// The login of whoever wrote it.
     pub author: String,
     /// Its Markdown text; empty if it has none.
@@ -46,6 +48,35 @@ pub struct Comment {
     pub created_at: Timestamp,
     /// When its text last changed: `created_at` if it never did.
     pub updated_at: Timestamp,
+}
+
+/// Most comments whose edits [`Edits`] reads: the latest ones, which GraphQL returns in one
+/// page. An older comment's edits are unknown, so agents leave it out.
+pub const EDITED_COMMENTS_MAX: usize = 100;
+
+/// Who last changed a text on GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Editor {
+    /// A login as the REST API writes it: a GitHub App's ends in `[bot]`.
+    Login(String),
+    /// GitHub names nobody, as for a deleted account, or its two records of the last edit
+    /// disagree. Nobody vouches for the text.
+    Unknown,
+}
+
+/// Who last changed the text of an issue and of its latest comments (ADR-0021).
+///
+/// Anyone with `issues: write` can edit any issue or comment, and its author stays the same,
+/// so the author alone does not say whose words the text is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edits {
+    /// Who last renamed the issue, or `None` if its title is the one it was opened with.
+    pub title: Option<Editor>,
+    /// Who last edited the issue's body, or `None` if nobody did.
+    pub body: Option<Editor>,
+    /// The latest comments, at most [`EDITED_COMMENTS_MAX`], by REST `id`, each with who last
+    /// edited it, or `None` if nobody did. A comment not listed has edits nobody read.
+    pub comments: Vec<(u64, Option<Editor>)>,
 }
 
 /// A label that someone added to an issue or removed from it.
@@ -130,6 +161,15 @@ pub trait GitHub {
     ///
     /// When GitHub cannot be asked, or there are more than [`LIST_MAX`] events.
     fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String>;
+
+    /// Who last changed the text of issue `number` and of its latest comments. Read it after
+    /// the text it vouches for: an edit between the two reads is then seen, not missed.
+    ///
+    /// # Errors
+    ///
+    /// When GitHub cannot be asked, or answers in another shape: the edits are then unknown,
+    /// and agents do not read the issue.
+    fn edits(&self, number: u32) -> Result<Edits, String>;
 
     /// Opens an issue and returns its number.
     ///
@@ -226,7 +266,13 @@ pub fn issue_from_json(value: &Value) -> Result<Issue, String> {
 ///
 /// Names the field that is missing or has the wrong type.
 pub fn comment_from_json(value: &Value) -> Result<Comment, String> {
+    let digits = match value.get("id") {
+        Some(Value::Number(digits)) => Some(digits.as_str()),
+        _ => None,
+    };
+    let id = digits.and_then(id_of).ok_or("a comment has no `id`")?;
     let comment = Comment {
+        id,
         author: string_at(value, &["user", "login"])?,
         body: optional_string(value, "body")?,
         created_at: timestamp_at(value, "created_at")?,
@@ -256,6 +302,85 @@ pub fn label_event_from_json(value: &Value) -> Result<Option<LabelEvent>, String
     };
     let label = string_at(value, &["label", "name"])?;
     Ok(Some(LabelEvent { label, actor, added, created_at: timestamp_at(value, "created_at")? }))
+}
+
+/// What [`Edits`] are read with: who last edited the issue's body and each of its latest
+/// comments, by `editor` and by the newest of `userContentEdits`, which GitHub lists newest
+/// first, and who last renamed it. `$number` must be an issue, not a pull request.
+const EDITS_QUERY: &str = "query($owner: String!, $name: String!, $number: Int!) { \
+     repository(owner: $owner, name: $name) { issue(number: $number) { \
+     lastEditedAt editor { __typename login } \
+     userContentEdits(first: 1) { nodes { editor { __typename login } } } \
+     timelineItems(itemTypes: [RENAMED_TITLE_EVENT], last: 1) { \
+     nodes { ... on RenamedTitleEvent { actor { __typename login } } } } \
+     comments(last: 100) { nodes { fullDatabaseId lastEditedAt editor { __typename login } \
+     userContentEdits(first: 1) { nodes { editor { __typename login } } } } } } } }";
+
+/// Reads [`Edits`] from GitHub's answer to [`EDITS_QUERY`].
+///
+/// # Errors
+///
+/// Names the field that is missing or has the wrong type: the edits are then unknown.
+pub fn edits_from_json(graphql: &Value) -> Result<Edits, String> {
+    let path = ["data", "repository", "issue"];
+    let found = path.iter().try_fold(graphql, |inner, key| inner.get(key));
+    let issue = found
+        .filter(|issue| **issue != Value::Null)
+        .ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))?;
+    let title = match array_at(issue, &["timelineItems", "nodes"])? {
+        [] => None,
+        [rename] => Some(editor_at(rename, "actor")?),
+        _ => return Err("GitHub sent more than the last rename".to_owned()),
+    };
+    let nodes = array_at(issue, &["comments", "nodes"])?;
+    if nodes.len() > EDITED_COMMENTS_MAX {
+        return Err(format!("GitHub sent {} comments, more than one page", nodes.len()));
+    }
+    let comments: Result<Vec<(u64, Option<Editor>)>, String> = nodes
+        .iter()
+        .map(|node| {
+            let id = node.get("fullDatabaseId").and_then(Value::as_str).and_then(id_of);
+            Ok((id.ok_or("a comment has no `fullDatabaseId`")?, last_edit(node)?))
+        })
+        .collect();
+    let edits = Edits { title, body: last_edit(issue)?, comments: comments? };
+    assert!(edits.comments.len() <= EDITED_COMMENTS_MAX, "one page of comments");
+    Ok(edits)
+}
+
+/// Who last edited the body of `node`, an issue or a comment, or `None` if nobody did. Its
+/// `editor` and the newest of its `userContentEdits` must name the same editor; otherwise, or
+/// if either names nobody, it is [`Editor::Unknown`].
+fn last_edit(node: &Value) -> Result<Option<Editor>, String> {
+    match node.get("lastEditedAt") {
+        Some(Value::Null) => return Ok(None),
+        Some(Value::String(_)) => {}
+        _ => return Err("GitHub sent no `lastEditedAt`".to_owned()),
+    }
+    let editor = editor_at(node, "editor")?;
+    let recorded = match array_at(node, &["userContentEdits", "nodes"])? {
+        [newest, ..] => editor_at(newest, "editor")?,
+        [] => Editor::Unknown,
+    };
+    Ok(Some(if editor == recorded { editor } else { Editor::Unknown }))
+}
+
+/// The editor in the field `key` of `node`. GraphQL writes a GitHub App's login without the
+/// `[bot]` that REST adds, so it is added back; `null`, a deleted account, is nobody.
+fn editor_at(node: &Value, key: &str) -> Result<Editor, String> {
+    let actor = node.get(key).ok_or_else(|| format!("GitHub sent no `{key}`"))?;
+    if *actor == Value::Null {
+        return Ok(Editor::Unknown);
+    }
+    let login = string_at(actor, &["login"])?;
+    let is_app = string_at(actor, &["__typename"])? == "Bot";
+    Ok(Editor::Login(if is_app { format!("{login}[bot]") } else { login }))
+}
+
+/// The array at `path` below `value`.
+fn array_at<'value>(value: &'value Value, path: &[&str]) -> Result<&'value [Value], String> {
+    let found = path.iter().try_fold(value, |inner, key| inner.get(key));
+    found.and_then(Value::as_array).ok_or_else(|| format!("GitHub sent no `{}`", path.join(".")))
 }
 
 /// The time in the field `key` of `value`.
@@ -310,6 +435,14 @@ fn as_number(value: &Value) -> Option<u32> {
         return None;
     };
     digits.parse().ok().filter(|number| *number > 0)
+}
+
+/// A comment ID in decimal digits, as REST writes its `id` and GraphQL its `fullDatabaseId`.
+fn id_of(digits: &str) -> Option<u64> {
+    let is_canonical = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
+    let id = digits.parse().ok().filter(|_| is_canonical);
+    assert!(id.is_none_or(|value: u64| value > 0), "a canonical ID is positive");
+    id
 }
 
 /// The GitHub repository, `owner/name`, that `remote` of the checkout at `root` points to, or
@@ -479,6 +612,11 @@ impl GitHub for Gh {
         Ok(events?.into_iter().flatten().collect())
     }
 
+    fn edits(&self, number: u32) -> Result<Edits, String> {
+        edits_from_json(&self.graphql_on(EDITS_QUERY, number)?)
+            .map_err(|error| format!("cannot read who edited #{number}: {error}"))
+    }
+
     fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
         let quoted: Vec<String> = labels.iter().map(|label| json::quote(label)).collect();
         let request = format!(
@@ -528,6 +666,13 @@ impl Gh {
         let query = "query($owner: String!, $name: String!, $number: Int!) { \
                      repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
                      mergeQueueEntry { state } } } }";
+        self.graphql_on(query, number)
+    }
+
+    /// GitHub's GraphQL answer to `query`, whose variables are this repository's `$owner` and
+    /// `$name`, and `$number`.
+    fn graphql_on(&self, query: &str, number: u32) -> Result<Value, String> {
+        assert!(query.contains("$number: Int!"), "the query takes a number");
         let number_field = format!("number={number}");
         let query_field = format!("query={query}");
         let arguments = [
@@ -566,7 +711,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Comment, Issue, LabelEvent, Timestamp, comment_from_json, issue_from_json,
+        Comment, Editor, Edits, Issue, LabelEvent, Timestamp, comment_from_json, issue_from_json,
         label_event_from_json, parse_lines,
     };
     use crate::json::parse;
@@ -648,12 +793,15 @@ mod tests {
     fn comments_and_label_events_are_read() {
         let at = |text: &str| Timestamp::parse(text).expect("a time");
         let comment = |times: &str| {
-            let text = format!(r#"{{"user": {{"login": "someone"}}, "body": "Hi"{times}}}"#);
+            let text = format!(
+                r#"{{"id": 7345652671, "user": {{"login": "someone"}}, "body": "Hi"{times}}}"#
+            );
             comment_from_json(&parse(&text).unwrap())
         };
         let times =
             r#", "created_at": "2026-11-26T08:00:00Z", "updated_at": "2026-11-26T09:00:00Z""#;
         let expected = Comment {
+            id: 7_345_652_671,
             author: "someone".to_owned(),
             body: "Hi".to_owned(),
             created_at: at("2026-11-26T08:00:00Z"),
@@ -667,8 +815,15 @@ mod tests {
         assert!(comment("").expect_err("no times").contains("`created_at`"));
         let late = times.replace("09:00:00Z", "09:00:00.5Z");
         assert!(comment(&late).expect_err("bad time").contains("bad `updated_at`"));
-        let no_author = r#"{"body": "Hi", "created_at": "2026-11-26T08:00:00Z"}"#;
-        assert!(comment_from_json(&parse(no_author).unwrap()).is_err(), "no author");
+        let no_author = r#"{"id": 1, "body": "Hi", "created_at": "2026-11-26T08:00:00Z"}"#;
+        let error = comment_from_json(&parse(no_author).unwrap()).expect_err("no author");
+        assert!(error.contains("`user.login`"), "{error}");
+        let unedited_text = format!(r#"{{"user": {{"login": "a"}}{unedited}}}"#);
+        for id in ["", r#""id": 0, "#, r#""id": 1.5, "#, r#""id": "7", "#, r#""id": -7, "#] {
+            let text = unedited_text.replacen('{', &format!("{{{id}"), 1);
+            let refused = comment_from_json(&parse(&text).unwrap()).expect_err("no valid ID");
+            assert!(refused.contains("has no `id`"), "{id}: {refused}");
+        }
 
         let event = |kind: &str, actor: &str| {
             let text = format!(
@@ -690,6 +845,67 @@ mod tests {
         assert!(event("labeled", "{}").is_err(), "an actor without a login");
         let untimed = r#"{"event": "labeled", "actor": null, "label": {"name": "x"}}"#;
         assert!(label_event_from_json(&parse(untimed).unwrap()).is_err(), "an event has a time");
+    }
+
+    /// GitHub's answer to the edits query, in the shape it sends: the bot edited the body, a
+    /// code owner renamed the issue, and of two comments, one was never edited and the other
+    /// was edited by an account that is gone.
+    const EDITS: &str = r#"{"data": {"repository": {"issue": {
+        "lastEditedAt": "2026-12-01T22:05:31Z",
+        "editor": {"__typename": "Bot", "login": "nami-agent"},
+        "userContentEdits": {"nodes": [{"editor": {"__typename": "Bot", "login": "nami-agent"}}]},
+        "timelineItems": {"nodes": [{"actor": {"__typename": "User", "login": "Owner"}}]},
+        "comments": {"nodes": [
+            {"fullDatabaseId": "7345652671", "lastEditedAt": null, "editor": null,
+             "userContentEdits": {"nodes": []}},
+            {"fullDatabaseId": "12", "lastEditedAt": "2026-12-01T22:05:31Z", "editor": null,
+             "userContentEdits": {"nodes": [{"editor": null}]}}]}}}}}"#;
+
+    // Goal: the edits are read with GitHub's logins as REST writes them, an app's with `[bot]`;
+    // an editor that GitHub does not name, or whose two records disagree, is unknown; and an
+    // answer in another shape is an error, never "unedited".
+    #[test]
+    fn edits_are_read() {
+        let read = |text: &str| super::edits_from_json(&parse(text).unwrap());
+        let login = |login: &str| Some(Editor::Login(login.to_owned()));
+        let expected = Edits {
+            title: login("Owner"),
+            body: login("nami-agent[bot]"),
+            comments: vec![(7_345_652_671, None), (12, Some(Editor::Unknown))],
+        };
+        assert_eq!(read(EDITS), Ok(expected.clone()));
+        let never = EDITS
+            .replacen(r#""2026-12-01T22:05:31Z""#, "null", 1)
+            .replace(r#"[{"actor": {"__typename": "User", "login": "Owner"}}]"#, "[]");
+        let unedited = Edits { title: None, body: None, ..expected.clone() };
+        assert_eq!(read(&never), Ok(unedited), "never renamed or edited");
+        let bot = r#"{"__typename": "Bot", "login": "nami-agent"}"#;
+        let variants = [
+            (EDITS.replacen(bot, r#"{"__typename": "User", "login": "x"}"#, 1), "they disagree"),
+            (EDITS.replacen(bot, "null", 1), "no editor"),
+            (EDITS.replacen(&format!(r#"[{{"editor": {bot}}}]"#), "[]", 1), "no edit on record"),
+        ];
+        for (text, why) in variants {
+            assert_eq!(read(&text).map(|edits| edits.body), Ok(Some(Editor::Unknown)), "{why}");
+        }
+        let user = EDITS.replace(bot, r#"{"__typename": "User", "login": "nami-agent"}"#);
+        assert_eq!(read(&user).map(|edits| edits.body), Ok(login("nami-agent")), "not the bot");
+        let gone = EDITS.replace(r#"{"__typename": "User", "login": "Owner"}"#, "null");
+        assert_eq!(read(&gone).map(|edits| edits.title), Ok(Some(Editor::Unknown)), "renamer");
+        let renames = r#""timelineItems": {"nodes": [{"actor": null}, "#;
+        let broken = [
+            (EDITS.replace(r#""timelineItems": {"nodes": ["#, renames), "than the last rename"),
+            (EDITS.replace(r#""issue": {"#, r#""issue": null, "x": {"#), "`data.repository.issue`"),
+            (EDITS.replace(r#""comments""#, r#""notes""#), "`comments.nodes`"),
+            (EDITS.replace(r#""lastEditedAt": null"#, r#""edited": null"#), "`lastEditedAt`"),
+            (EDITS.replace(r#""12""#, "12"), "`fullDatabaseId`"),
+            (EDITS.replace(r#""7345652671""#, r#""0""#), "`fullDatabaseId`"),
+            (EDITS.replace(r#""__typename": "User", "#, ""), "`__typename`"),
+        ];
+        for (text, wanted) in broken {
+            let error = read(&text).expect_err("not the answer's shape");
+            assert!(error.contains(wanted), "{wanted}: {error}");
+        }
     }
 
     // Goal: only GitHub's own form of a time is read, and times order as text does.
