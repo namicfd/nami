@@ -192,16 +192,16 @@ fn test_jobs(workflow: &str) -> Vec<Job> {
 /// before the tests, or on the test step itself. The error says what is wrong.
 fn check_vulkan(job: &Job) -> Result<(), String> {
     let key = &job.key;
-    let at = |line: &str| job.lines.iter().position(|candidate| candidate == line);
-    let check = at("compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\");
+    let line_of = |line: &str| job.lines.iter().position(|candidate| candidate == line);
+    let check = line_of("compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\");
     let driver = check.ok_or(format!("job `{key}` checks for Mesa's driver"))?;
     let installs = job.lines.get(driver + 1).map(String::as_str);
     if installs != Some("|| missing+=(mesa-vulkan-drivers)") {
         return Err(format!("job `{key}` installs Mesa's driver when it is missing"));
     }
     let found = (
-        at("ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
-        at(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
+        line_of("ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
+        line_of(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
     let (Some(loader), Some(install), Some(tests)) = found else {
