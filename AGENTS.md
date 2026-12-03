@@ -44,6 +44,7 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   export one.
 - **After every edit,** a `.rs` file is formatted, and the edited file is checked against the tidy
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
+- **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
   last tree that passed. A failure sends you back to work, up to three times in a row. After that
   the hook lets you stop and tells the human that the work is not done.
@@ -239,6 +240,9 @@ The authoritative list is `.github/CODEOWNERS`.
   commit and push as the bot, so use plain commands: `git push origin <branch>`. Prefix gh with
   `GH_TOKEN=$(xtask/agent-token.sh)`. If a push or token is refused, stop and ask. Never use a
   human's credentials (`docs/operations/github-setup.md`, step 6).
+- **Write files with the Write tool, never with a shell heredoc.** A heredoc that ends early
+  makes bash run the rest of the text as commands. Once it ran a `gh` command from a runbook.
+  Commit messages and PR bodies count too: write them to a file, then pass the file (`-F`).
 - **Actions write is for re-runs only** (ADR-0023). You may re-run the latest run of a workflow
   when its failure's cause is gone. A `review` run costs model time: re-run it at most once
   per head. Never delete, cancel or disable anything in Actions, and never approve a fork's run.
