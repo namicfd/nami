@@ -47,7 +47,6 @@ pub fn arguments() -> Vec<String> {
         arguments.extend(["--exclude".to_owned(), member.to_owned()]);
     }
     arguments.extend(["--all-targets", "--locked"].map(str::to_owned));
-    assert_eq!(arguments.len(), 6 + 2 * SKIPPED.len(), "an exclusion per skipped member");
     arguments
 }
 
@@ -142,7 +141,9 @@ mod tests {
 
     /// The members that cargo checks with `arguments`, out of `members`, which are (package
     /// name, directory) pairs: all of them under `--workspace`, less each `--exclude`d name.
-    /// Any other way to select packages fails, so that nothing here can drift from cargo.
+    /// The directory plays no part, as in cargo, which excludes by package name. Any argument
+    /// for cargo other than these and `--all-targets` and `--locked` fails, so that no other
+    /// way to select packages can slip past this model.
     fn linted<'member>(
         arguments: &[String],
         members: &[(&'member str, &str)],
@@ -155,16 +156,20 @@ mod tests {
             .collect();
         assert!(cargo.contains(&"--workspace"), "every member is selected: {cargo:?}");
         let mut excluded = Vec::new();
-        for pair in cargo.windows(2) {
-            if let [option, value] = pair
-                && *option == "--exclude"
-            {
-                excluded.push(*value);
+        let mut names_package = false;
+        for &word in &cargo {
+            if names_package {
+                excluded.push(word);
+                names_package = false;
+                continue;
+            }
+            match word {
+                "--exclude" => names_package = true,
+                "--workspace" | "--all-targets" | "--locked" => {}
+                other => panic!("an argument this model does not know: {other}"),
             }
         }
-        for selector in ["-p", "--package", "--manifest-path"] {
-            assert!(!cargo.contains(&selector), "only --workspace and --exclude select");
-        }
+        assert!(!names_package, "--exclude names a package: {cargo:?}");
         members.iter().map(|&(name, _)| name).filter(|name| !excluded.contains(name)).collect()
     }
 

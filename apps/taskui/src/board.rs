@@ -75,10 +75,7 @@ impl Board {
     #[must_use]
     pub fn heading(lane: u16) -> Rect {
         assert!(lane < LANES_MAX, "lane {lane} is below {LANES_MAX}");
-        let rect =
-            Rect { left: lane_left(lane), top: GAP, width: LANE_WIDTH, height: HEADING_HEIGHT };
-        assert!(rect.left >= GAP, "a lane keeps the margin: {rect:?}");
-        rect
+        Rect { left: lane_left(lane), top: GAP, width: LANE_WIDTH, height: HEADING_HEIGHT }
     }
 
     /// Where card `row` of lane `lane`, both counted from zero, sits.
@@ -157,7 +154,7 @@ pub fn fixed() -> Board {
         tip: "0".repeat(40),
     };
     let blocked = |dependency: &str| State::Blocked(vec![dependency.to_owned()]);
-    let board = Board {
+    Board {
         lanes: vec![
             lane(
                 "strict-rust",
@@ -175,20 +172,16 @@ pub fn fixed() -> Board {
             ),
             lane("m0-advection", vec![card("m0-scaffold", State::Ready)]),
         ],
-    };
-    assert_eq!(board.lanes.len(), 3, "the fixed board has three lanes");
-    board
+    }
 }
 
 /// The word a card shows for its state.
 #[must_use]
 pub fn state_name(state: &State) -> &'static str {
-    let name = match state {
+    match state {
         State::Done => "done",
         State::Claimed(_) => "claimed",
         State::Ready => "ready",
         State::Blocked(_) => "blocked",
-    };
-    assert!(!name.is_empty(), "every state has a name");
-    name
+    }
 }

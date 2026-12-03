@@ -53,6 +53,9 @@ one of those moments.
 - **Say plainly when they should not act yet:** "Please don't approve #214 yet: a fix push is
   coming and would cancel your approval. I'll send you the final head."
 - **Say what each ask costs** when that helps them choose: "one PR, so one approval for you".
+  When you propose a reorder, state the full knock-on delay for every plan it affects.
+- **Report a recorded fallback you applied** under **Decided without you:**, with the plan
+  PR's link.
 - **When you change a recommendation, retract the old one explicitly:** "Ignore what I said
   earlier about X." Never leave two versions standing.
 - **When a recommendation came from an agent, say so.**

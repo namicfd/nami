@@ -24,11 +24,16 @@ of their 15 UI cases change (#309): two from the compiler's own output, and thre
 new trait solver changes what `nami_recursion` and `nami_unbounded_for` see. Every candidate
 nightly that builds gpui has the new solver.
 
-The maintainer decided on #309 (2026-12-03): "(b) now, (a) as the final goal. For now the lints
+The maintainer decided on #309 (2026-12-03), in a comment on
+<https://github.com/namicfd/nami/issues/309>: "(b) now, (a) as the final goal. For now the lints
 stay on the current nightly and `just dylint` skips `apps/`, so taskui can proceed without the
 port. The goal remains (a): one nightly for the lints and the apps, for consistency across code
 and tooling; the wider port is done properly later, without weakening any lint (in particular
 `nami_recursion` under the new trait solver), with its own PR for the changed expected outputs."
+
+This ADR writes that decision down as rules, narrower than its words: the lints skip the member
+`taskui` by name, not all of `apps/` (see Alternatives considered). The maintainer decides on
+the rules as written here by approving its pull request (ADR-20261129-1613).
 
 ## Decision
 

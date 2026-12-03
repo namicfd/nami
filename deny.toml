@@ -3,8 +3,9 @@
 
 [graph]
 # The apps, and the crates only they need, are checked with `apps/deny.toml` instead
-# (ADR-20261201-2115, point 3); `just deny` runs both checks. Each app is named, so that a new
-# one fails this check until it is listed here and there.
+# (ADR-20261201-2115, point 3): `just deny` runs that check for every `apps/*/Cargo.toml`.
+# Each app is named here. The test `deny_excludes_exactly_the_apps` (xtask/tests/workflows.rs),
+# which `just test` runs, fails until this list equals the apps' package names.
 exclude = ["taskui"]
 targets = []
 all-features = true

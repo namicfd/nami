@@ -35,26 +35,28 @@ pub struct Diff {
     pub files: &'static [(&'static str, &'static str)],
 }
 
-/// The tail of `text::check`, before which the new rule's dispatch call goes. It starts at the
-/// returned `violations`, so that a rule dispatched there earlier leaves it whole.
-const TEXT_TAIL: &str = "    violations\n}\n\n/// True if the first line above";
+/// The end of the loop over lines in `text::check`, after which the new rule's dispatch call
+/// goes. It lies within `check` and ends at the loop, so that neither a rule dispatched after
+/// the loop nor an item added after `check` touches it. A check added inside the loop after
+/// `test-goal` would move it, but the classifier calls that change to `check` an edit, not a
+/// new rule.
+const CHECK_LOOP_END: &str = "\"test-goal\", message));\n        }\n    }\n";
 
 /// The registry row that `trailing-space` sorts just before, by id.
 const NEXT_ROW: &str = "    Rule {\n        id: \"unasserted-function\",\n";
 
 /// A new line rule, `trailing-space`, with its registry row and two fixtures.
 ///
-/// The rule is a function dispatched at the tail of `text::check` with a shared parameter passed as
-/// it is; one fixture makes it fire and one does not.
+/// The rule is a function dispatched after the loop in `text::check` with a shared parameter
+/// passed as it is; one fixture makes it fire and one does not.
 pub const TEXT_RULE: Diff = Diff {
     name: "text-rule",
     edits: &[
         Edit {
             path: "xtask/src/tidy/text.rs",
-            from: TEXT_TAIL,
-            replacement: "    violations.extend(trailing_space(path, \
-                 &lines));\n    violations\n}\n\n\
-                 /// True if the first line above",
+            from: CHECK_LOOP_END,
+            replacement: "\"test-goal\", message));\n        }\n    }\n    \
+                 violations.extend(trailing_space(path, &lines));\n",
         },
         Edit {
             path: "xtask/src/tidy/text.rs",
@@ -362,7 +364,8 @@ mod tests {
     // Goal: the anchors survive what a rule pull request adds beside them, so that the nightly
     // end-to-end runs on the live files stop only when an anchor itself changed. On frozen
     // copies grown by another text rule and another lint, made the way the canonical diffs
-    // make theirs, both diffs still apply, and add every line they add on the frozen copies.
+    // make theirs, and by an item after `text::check`, both diffs still apply, and add every
+    // line they add on the frozen copies.
     #[test]
     fn the_anchors_survive_a_neighbouring_rule() {
         for diff in DIFFS {
@@ -395,7 +398,8 @@ mod tests {
 
     /// The frozen copy of `path`, grown by the canonical diffs' edits with their names renamed:
     /// another text rule with its dispatch call, function and registry row, and another lint
-    /// with its line in the docs, module, declaration and registration.
+    /// with its line in the docs, module, declaration and registration. `text.rs` also grows an
+    /// item right after `check`.
     fn grown(path: &str) -> String {
         let frozen = super::super::frozen(path);
         let edits = DIFFS.iter().flat_map(|diff| diff.edits).filter(|edit| edit.path == path);
@@ -407,6 +411,13 @@ mod tests {
             text.replacen(edit.from, &renamed, 1)
         });
         assert_ne!(text, frozen, "{path} grows a neighbour");
-        text
+        if path != "xtask/src/tidy/text.rs" {
+            return text;
+        }
+        let check_end = "    violations\n}\n\n/// True if the first line above";
+        assert_eq!(text.matches(check_end).count(), 1, "{path} holds the end of `check` once");
+        let item = "    violations\n}\n\n/// An item after `check`.\nconst NEIGHBOUR: u32 = 1;\n\n\
+                    /// True if the first line above";
+        text.replacen(check_end, item, 1)
     }
 }

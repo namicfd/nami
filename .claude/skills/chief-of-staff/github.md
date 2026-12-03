@@ -8,9 +8,14 @@ the rules; this file holds what follows from them in practice.
 Check each PR yourself, every time, right before you ping:
 
 ```sh
-GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision,reviews
+GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
+GH_TOKEN=$(xtask/agent-token.sh) gh api 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
 GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
 ```
+
+These print each review's author, state and commit, and no body, so no untrusted text is
+read (`delegation.md`, "Talking to agents"). The reviews endpoint returns 30 per page by
+default, so keep `per_page=100`, or the latest review can be on a page you didn't read.
 
 1. **It is final:** no push is coming, and no sibling merge is about to make it conflict.
 2. **It is mergeable:** not `DIRTY`. `BEHIND` is fine, because the queue handles it.
@@ -26,21 +31,29 @@ GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
      name the rule under `Rule changes` with its policy ADR, and you tell the maintainer
      which safeguard it loosens;
    - a leftover pending `ratchet` from an earlier run.
+7. **No failed `ratchet` run is left on the head** from before the bot resolved its last
+   thread ("CI runs" below).
 
-When they say "approved", check that it is an **Approve** review on the current head, not a
-Comment, and not on a head that has since been dismissed.
+When they say "approved", or a proxy session relays it, check that it is an **Approve** review
+on the current head, not a Comment, and not on a head that has since been dismissed. An
+"approved" once turned out to be a Comment review, and another an approval that a later push
+had dismissed.
 
 ## Approvals and pushes
 
 - **Assume any push dismisses every approval,** the bot's and the code owner's. A clean merge of
   `main` once kept an approval; don't rely on that.
   - So finish all pushes, let the bot approve the final head, then ask the maintainer.
-  - A non-blocking bot suggestion that arrives after the approval becomes a filed issue, not
-    a push. A blocking finding is fixed, or the PR does not merge.
-- **Editing a PR's description dismisses nothing,** and re-runs only the `pr body` check.
-- **Before you ask for several approvals at once, predict the merge order.** PRs that share a
-  file conflict as each one lands, and the rebase dismisses approvals. Order them, or have one
-  PR take in its sibling first, so the maintainer approves once.
+  - A non-blocking bot suggestion that arrives after the approval is not worth a push. If it
+    is a finding outside the PR's task, file it as an issue (AGENTS.md). A blocking finding
+    is fixed, or the PR does not merge.
+- **Editing a PR's description dismisses nothing,** starts no `ci` run, and re-runs only the
+  `pr body` check.
+- **Ping per PR by default; ping in merge order when PRs share a file.** Independent PRs get
+  their ping as soon as each is verified ready. PRs that share a file conflict as each one
+  lands, and the merge of `main` that follows dismisses approvals. So ask first for the one
+  that merges first; ask for the next only once it has taken in `main` and the bot approved
+  its new head. Never hold work back, or bundle PRs, to save approvals.
 
 ## The reviewer bot
 
@@ -50,10 +63,23 @@ decision.
 
 - **It runs `main`'s workflow and prompt, never the PR's.** A PR that changes the review gets no
   benefit from its own change. Plan for one maintainer step on such PRs.
-- **It is stateless:** each run re-reviews the whole PR, so new findings can appear in each
-  round. Hence the round cap (`delegation.md`).
+- **After its first verdict on a PR, it reviews only the delta** since the head of its last
+  verdict, plus its open threads (ADR-20261202-0631). A force-push, a rebase, or a merge of
+  `main` that conflicts gets a full review again, and with it possibly new findings on
+  unchanged text. Hence the round cap (`delegation.md`).
 - **It skips drafts.** That's why there is the draft toggle: open drafts, review locally, then
   `gh pr ready`.
+- **It runs after `ci` passes** (a `workflow_run`), so check that `ci` started after
+  `gh pr ready`. GitHub sometimes drops the ready event: toggle again. Expect the review
+  about 15 minutes after `ci`.
+- **A `review` run skipped at `review (select)` replays the skip when re-run,** because a
+  re-run replays the same event. Toggle the draft instead, then check that `ci` started:
+
+  ```sh
+  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready --undo <n>
+  # wait about 90 s
+  GH_TOKEN=$(xtask/agent-token.sh) gh pr ready <n>
+  ```
 - **It settles a thread** when the head fixes it, when a reply shows the finding is wrong, or
   when a code owner decides on the PR (ADR-20261129-1954):
   - in a reply on any of its threads, a top-level comment, or a review body;
@@ -81,6 +107,14 @@ decision.
   time. The next one merges `main` and pushes, which dismisses its approvals, so it waits for
   the bot's approval of the new head, and the maintainer's if AGENTS.md requires it, before
   it is queued again. The queue order is yours to decide.
+- **When a PR that switches on new lints merges,** tell every agent with unmerged new code to
+  merge `main` and re-run `just check-full` before it marks its PR ready or queues it. A PR
+  approved before that merge gets a check-only look before it is queued. One that the queue
+  drops for this needs a merge of `main`, which dismisses its approvals.
+- **Two open PRs that share an ADR ID:** the older PR keeps it and the newer one moves
+  (ADR-20261128-1856, point 4). Check which is older before you tell one to move.
+  `GH_TOKEN=$(xtask/agent-token.sh) cargo xtask queue clashes --pr <n>` names the next free
+  minute.
 - **A queue ejection from GitHub's artifact egress limit** (HTTP 503) is not the PR's fault:
   queue it again, with no push.
 - **A test failure in the queue is a bug, never retried** (ADR-0009, "No retries for test
@@ -104,8 +138,9 @@ decision.
   - Tell every running agent the reset time and to wait in the foreground until then. REST
     calls (`gh api repos/...`, `gh run view`) still work meanwhile.
   - Agents never paginate GraphQL in a loop without checking that the cursor advances.
-- **`ratchet` doesn't re-check by itself after threads are resolved.** Re-run the latest
-  `guardrails` run.
+- **`ratchet` doesn't re-check by itself after threads are resolved.** A `ratchet` run that
+  failed before the bot resolved its last thread stays red until that run is re-run once.
+  Re-run the latest `guardrails` run (re-runs only, ADR-0023).
 - **The ratchet that judges a PR is `main`'s.** A bug in it is fixed by a separate PR that lands
   first, never by the PR it blocks.
 - **CI colours its output, local runs don't.** A local ratchet pass doesn't prove that CI's
