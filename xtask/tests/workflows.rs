@@ -167,8 +167,9 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     }
 }
 
-/// The lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
-/// its `run: |` block.
+/// Four lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
+/// its `run: |` block: the driver's check, its install, the loader's check and `apt-get install`.
+/// The font's check is not among them, nor are the step's `missing=()`, `if` and `echo` lines.
 const MESA: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
