@@ -114,11 +114,6 @@ Prefer the stricter option, or the one consistent with their earlier decisions, 
 can overrule this". Never ask about sequencing: the maintainer has said plainly that the order
 of work is yours to choose.
 
-**Who settles a confirmation the bot asks for:** one that only makes a rule stricter may be
-posted by the maintainer's delegate session; one that loosens a rule, or that is a real
-choice, goes to the maintainer. A purely factual correction to a policy file, with no rule
-change, is routine: the delegate session may confirm it too.
-
 **Further rules:**
 
 - **Be pragmatic,** within AGENTS.md's "Be pragmatic" and its limits.
