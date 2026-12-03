@@ -1,6 +1,6 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::sync::atomic;
 use std::sync::atomic::AtomicU32;
@@ -34,12 +34,23 @@ struct Fake {
     comments: Vec<PullComment>,
     events: Vec<(u32, LabelEvent)>,
     reviews: Vec<EarlierReview>,
+    /// The labels that every read of the pull request after the first sees, when set: a label
+    /// added or removed while the model ran.
+    later_labels: Option<Vec<String>>,
+    /// How often the pull request was read.
+    pull_reads: Cell<u32>,
     writes: RefCell<Vec<String>>,
 }
 
 impl Forge for Fake {
     fn pull(&self, _number: u32) -> Result<PullFacts, String> {
-        Ok(self.pull.clone())
+        let reads = self.pull_reads.get();
+        self.pull_reads.set(reads + 1);
+        let mut facts = self.pull.clone();
+        if let Some(labels) = self.later_labels.as_ref().filter(|_| reads > 0) {
+            facts.labels.clone_from(labels);
+        }
+        Ok(facts)
     }
 
     fn files(&self, _number: u32) -> Result<Vec<ChangedFile>, String> {
@@ -129,6 +140,8 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
         comments: Vec::new(),
         events: Vec::new(),
         reviews: Vec::new(),
+        later_labels: None,
+        pull_reads: Cell::new(0),
         writes: RefCell::new(Vec::new()),
     }
 }
@@ -825,6 +838,43 @@ fn a_held_review_posts_its_findings_and_never_approves() {
     assert_eq!(super::scope::reviewed_heads(&[review], REVIEWER), [HEAD], "a verdict");
     let unheld = decide(&findings(vec![], &[]), &[], &diff(&files), "1");
     assert!(!unheld.body.contains("changes-results"), "{}", unheld.body);
+}
+
+// Goal: `post` decides from its own read of the labels, after `select`'s: a label added while
+// the model ran holds the approval back, and one removed meanwhile no longer does
+// (ADR-20261203-1937).
+#[test]
+fn post_reads_the_labels_again_as_it_posts() {
+    let mut added = fake(labelled(&[]), vec![]);
+    added.later_labels = Some(vec!["changes-results".to_owned()]);
+    let printed = post(&added, &answer(""));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    assert!(added.pull_reads.get() >= 2, "select and post each read the pull request");
+    let mut removed = fake(labelled(&["changes-results"]), vec![]);
+    removed.later_labels = Some(Vec::new());
+    assert!(post(&removed, &answer("")).starts_with("APPROVE on #1"));
+}
+
+// Goal: a blocking finding goes through `post` as an inline thread on its line of the diff,
+// in a `COMMENT`, held or not; the held one says that the label waits for a human.
+#[test]
+fn post_puts_a_blocking_finding_on_its_diff_line() {
+    let found = r#"{"subtype": "success", "is_error": false, "total_cost_usd": 0.3,
+        "structured_output": {"summary": "s", "reviewers_run": ["tigerstyle-reviewer"],
+        "blocking": [{"reviewer": "tigerstyle-reviewer", "path": "a.rs", "line": 2,
+        "body": "Assert it."}], "suggestions": [], "fixed_threads": [], "dropped": 0}}"#;
+    for labels in [&[][..], &["changes-results"]] {
+        let target = fake(labelled(labels), vec![]);
+        let printed = post(&target, found);
+        assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+        let writes = target.writes.borrow();
+        assert_eq!(writes.len(), 1, "one review, nothing resolved: {writes:?}");
+        let thread = r#""path": "a.rs", "line": 2, "side": "RIGHT""#;
+        assert!(writes[0].contains(thread), "{}", writes[0]);
+        assert!(writes[0].contains("**Not approved**"), "{}", writes[0]);
+        let says_held = writes[0].contains("labelled `changes-results`");
+        assert_eq!(says_held, !labels.is_empty(), "{}", writes[0]);
+    }
 }
 
 // Goal: `post` reads the labels itself: a clean answer for a PR labelled `changes-results`

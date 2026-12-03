@@ -155,8 +155,6 @@ struct Reviewed<'a> {
     head: &'a str,
     /// For a delta, the head with a verdict that the review built on; `None` for a full review.
     since: Option<&'a str>,
-    /// True when the pull request is labelled [`HOLD_LABEL`], so the app approves nothing.
-    held: bool,
     /// The job's answer.
     answer: &'a findings::Answer,
 }
@@ -197,20 +195,16 @@ pub fn execute(root: &Path, app: &App<'_>, arguments: &[&str]) -> Result<String,
             let (number, head) = (parse_pull(number_text)?, sha(head_text)?);
             // The post job judges the PR itself: it never takes another job's word for it.
             let trust = trust(root)?;
-            // Its labels too: they are read here, as the review is posted, not when `ci` ended.
-            let held = match select(forge, &trust, number, &head)? {
-                Selection::Ai => false,
-                Selection::Held => true,
-                selection @ Selection::None(_) => {
-                    return Ok(format!(
-                        "#{number} is not for the model's review: {}",
-                        selection.output()
-                    ));
-                }
-            };
+            let selection = select(forge, &trust, number, &head)?;
+            if let Selection::None(_) = selection {
+                return Ok(format!(
+                    "#{number} is not for the model's review: {}",
+                    selection.output()
+                ));
+            }
             let answer = findings::read_result(&text);
             let target = UnderReview { forge, reviewer: login, number };
-            let reviewed = Reviewed { head: &head, since: since.as_deref(), held, answer: &answer };
+            let reviewed = Reviewed { head: &head, since: since.as_deref(), answer: &answer };
             post(&target, poster, &trust, &reviewed)
         }
         _ => Err(USAGE.to_owned()),
@@ -323,11 +317,15 @@ pub fn select(
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
-        // GitHub's label names are unique regardless of case, so any spelling counts.
-        let held = pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL));
-        return Ok(if held { Selection::Held } else { Selection::Ai });
+        return Ok(if is_held(&pull) { Selection::Held } else { Selection::Ai });
     }
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
+}
+
+/// True when `pull` is labelled [`HOLD_LABEL`]. GitHub's label names are unique regardless of
+/// case, so any spelling counts.
+fn is_held(pull: &PullFacts) -> bool {
+    pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL))
 }
 
 /// The commits that `review scope` compares.
@@ -754,13 +752,16 @@ fn post(
     reviewed: &Reviewed<'_>,
 ) -> Result<String, String> {
     let UnderReview { forge, reviewer, number } = *target;
-    let Reviewed { head, since, held, answer } = *reviewed;
+    let Reviewed { head, since, answer } = *reviewed;
     let pull = forge.pull(number)?;
     if !pull.is_open || pull.head_sha != head {
         return Ok(format!(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
+    // The labels as `post` reads them, after `select` and the model's run, so a label added
+    // meanwhile still holds the approval back.
+    let held = is_held(&pull);
     let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, trust);
     let threads = unsettled(owner_edited, trust, &pull.author);
     let (commentable, needs_numerics) = commentable(&forge.files(number)?);
@@ -786,18 +787,16 @@ fn post(
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
         }
     };
+    // Every path above, verdict or not, leaves a held pull request unapproved: checked before
+    // anything is written.
+    if held {
+        assert_eq!(decision.event, "COMMENT", "a pull request labelled `{HOLD_LABEL}` is held");
+    }
     for id in &decision.reopen {
         poster.unresolve(id)?;
     }
     for id in &decision.resolve {
         poster.resolve(id)?;
-    }
-    // Every path above, verdict or not, must leave a held pull request unapproved.
-    if held {
-        assert_eq!(
-            decision.event, "COMMENT",
-            "a pull request labelled `{HOLD_LABEL}` is never approved"
-        );
     }
     let request = forge::review_request(head, decision.event, &decision.body, &decision.comments);
     let url = poster.review(number, &request)?;

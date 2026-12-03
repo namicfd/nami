@@ -2,8 +2,10 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-20261129-0635 (Decision 1, the Enforcement bullet "No mechanism yet", and the
-  known gap "Output bits")
+- Amends: ADR-20261129-0635 (Decision 1: "for every PR that it reviews" and the output-bits
+  sentences; the Enforcement bullet "No mechanism yet"; the first Consequence, that a PR that
+  touches no owned path merges with no human once the app approves; and the known gap "Output
+  bits")
 - Summary: The CI review still reviews a pull request labelled `changes-results` and posts its
   findings, but always as a `COMMENT` that says the label waits for a human: the reviewer app
   never approves it, so a code owner does. Labelling such a pull request is still the
@@ -31,26 +33,34 @@ reviewer's half before M0's tasks that change solver output.
    adds that the label waits for a human's approval (ADR-0008). A code owner approves it.
 2. **A held review is a verdict.** It judged the head, so the next head's review may be a delta
    on it (ADR-20261202-0631).
-3. **`post` reads the labels as it posts,** not when `ci` finished, so a label added while the
-   model ran still holds the approval back.
-4. **ADR-20261129-0635, Decision 1.** Read the sentences from "**ADR-0008's rule that a PR that
+3. **`post` reads the labels again,** in its own read of the pull request after `select`'s
+   and the model's run, not when `ci` finished, so a label added while the model ran still
+   holds the approval back.
+4. **ADR-20261129-0635, Decision 1.** Read "for every PR that it reviews" as "for every PR
+   that it reviews, except one labelled `changes-results`". Read the sentences from "**ADR-0008's rule that a PR that
    changes output bits waits for a human has no mechanism yet:**" to the end of the point as:
    "The reviewer app never approves a pull request labelled `changes-results`
    (ADR-20261203-1937). What labels such a pull request is the `determinism-hash` task, which
-   has not landed; until it does, the author applies the label (AGENTS.md, Workflow)."
-5. **ADR-20261129-0635, Enforcement and known gaps.** The bullet "**No mechanism yet** for the
+   has not landed; until it does, the author applies the label." AGENTS.md (Workflow) says
+   only that such a change "is labelled `changes-results` and waits for a human"; that the
+   author applies the label until `determinism-hash` lands is this ADR's decision.
+5. **ADR-20261129-0635, Consequences.** Read the first one as "A PR that touches no owned
+   path, and the `bot/passes` PR, merge with no human once the app approves, unless the PR is
+   labelled `changes-results`: that one waits for a code owner (ADR-20261203-1937)."
+6. **ADR-20261129-0635, Enforcement and known gaps.** The bullet "**No mechanism yet** for the
    output-bits rule of Decision 1" and the known gap "**Output bits**" no longer hold. The gaps
    that remain are this ADR's, below.
 
 ## Enforcement
 
 - `cargo xtask review` (`xtask/src/review.rs`, `HOLD_LABEL`): `select` reports a labelled pull
-  request as held, `post` judges the labels again, and `decide` posts a held review as a
+  request as held, `post` reads the labels again, and `decide` posts a held review as a
   `COMMENT`. An assertion in `post`, on the event it is about to post, refuses to approve
   a held one on any path.
 - The tests in `xtask/src/review/tests.rs`: a labelled pull request is selected as held and
   never approved, by `decide` and end to end through `post`, while the same pull request
-  without the label is approved; and in `xtask/src/review/forge.rs`, a pull request whose
+  without the label is approved; `post` follows a label added or removed after `select`'s
+  read; and in `xtask/src/review/forge.rs`, a pull request whose
   labels cannot be read is an error, never "no labels".
 - The label itself: the `determinism-hash` task (guardrails plan). Not built yet.
 
