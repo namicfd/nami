@@ -248,11 +248,16 @@ The authoritative list is `.github/CODEOWNERS`.
     from a checkout of `main`. The claim pushes the branch `task/<id>` (ADR-20261129-1827). A
     failed claim means someone else holds the task: pick another. `ready` also lists GitHub
     issues, as `issue-<n>`: read one with `cargo xtask issue show <n>` and fix it in one small
-    PR that says `Fixes #<n>` (ADR-0021).
+    PR that says `Fixes #<n>` (ADR-0021). Small, related issues may share one PR that says
+    `Fixes #<n>` for each and names each in its Summary (ADR-20261203-1940, point 7).
   - To start a task whose dependency is still open, claim it from a checkout of the
     dependency's pushed branch (a stack). Open its PR only after the one below it merged.
+    A stack may be any depth. Once the PR below merges, rebase onto `main` and push with
+    `--force-with-lease` (ADR-20261203-1940).
   - Read the task's `### <id>` section in its `plan.md` before you start.
   - A plan task gets one branch `task/<id>` and one PR. Touch only the task's `owner_paths`.
+    Small, related plan tasks are merged into one task in the plan, and its PR may fix
+    small, related issues too (ADR-20261203-1940).
     An issue keeps its branch `task/issue-<n>`.
   - Your PR sets your task's `passes` to `true`, once `cargo xtask task test <id>` passes;
     `check-pr` runs the tests again in the merge queue. Never touch another task's `passes`,

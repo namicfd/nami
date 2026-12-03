@@ -94,8 +94,8 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
 
 ## Fix rounds
 
-Fix-round caps, stacking, parking and agents queueing their own PRs are policy, in
-ADR-20261201-2148.
+Fix-round caps, parking and agents queueing their own PRs are policy, in ADR-20261201-2148;
+stacking is in ADR-20261203-1940.
 
 - **Cap the rounds:** usually "at most two more rounds", after which the agent reports.
   - If a new kind of finding appears, the agent reports it instead of starting another round.
@@ -113,21 +113,25 @@ ADR-20261201-2148.
 
 ## Stacking
 
-When a PR waits for the maintainer, its follow-up task may start at once:
+Stack optimistically, with no depth cap (ADR-20261203-1940). Start every task of a serial line
+at once, each on the branch of the one below:
 
-- Claim it from a checkout of the pending branch (ADR-20261129-1827, point 4).
-- Open its PR only after the one below has merged.
-- Once the PR below has merged, rebase the stacked branch onto `main` and open its PR
-  (`docs/exec-plans/README.md`, "Stacking").
+- Claim each from a checkout of the pushed branch below it (ADR-20261129-1827, point 4).
+- When a lower branch changes in review, the branches above merge it in, or rebase onto it
+  with `--force-with-lease`.
+- Open each PR only after the one below has merged. Then rebase its branch onto `main`
+  (`git rebase --onto origin/main <old tip of the branch below>`), push with
+  `--force-with-lease`, and open the PR (`docs/exec-plans/README.md`, "Stacking").
+- A stacked claim is not stale while a PR below it is open.
 
-Stack at most three levels deep (ADR-20261201-2148). Meanwhile, keep independent work
-running: issue fixes, and rule PRs that merge on the bot's approval alone.
+Meanwhile, keep independent work running: issue fixes, and rule PRs that merge on the bot's
+approval alone.
 
 ## The brief template
 
 Every brief has the parts below. Every rule in the template comes from AGENTS.md or an ADR.
-The fix-round cap, stack depth, parking, queueing and the working rules are recorded in
-ADR-20261201-2148, and the sandbox's limits in ADR-0032.
+The fix-round cap, parking, queueing and the working rules are recorded in
+ADR-20261201-2148, stacking in ADR-20261203-1940, and the sandbox's limits in ADR-0032.
 A new rule for agents goes into AGENTS.md or a policy ADR through its own PR, before any
 brief uses it. The "Rules" block comes from real failures: copy it whole.
 
@@ -190,8 +194,9 @@ words, never "points 1 and 2"), and any assumptions you made. Then stop.
   files (`-F`, `--body-file`).
 - Never use git stash.
 - Rewrite a pushed branch only where the rules call for it, and push it with
-  `--force-with-lease`. A stacked PR's branch is rebased onto `main` once the PR below
-  merges (`docs/exec-plans/README.md`). A merge-queue failure is fixed by a rebase or
+  `--force-with-lease`. A stacked branch is rebased onto a changed branch below it, and onto
+  `main` once the PR below merges (`docs/exec-plans/README.md`, ADR-20261203-1940). A
+  merge-queue failure is fixed by a rebase or
   renumber of the failing PR's own branch (ADR-0021, point 6). Otherwise add commits. If the
   permission check refuses a force-push, report it and don't work around it.
 - Read issues only with `cargo xtask issue show <n>`.

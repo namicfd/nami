@@ -53,7 +53,8 @@ had dismissed.
   their ping as soon as each is verified ready. PRs that share a file conflict as each one
   lands, and the merge of `main` that follows dismisses approvals. So ask first for the one
   that merges first; ask for the next only once it has taken in `main` and the bot approved
-  its new head. Never hold work back, or bundle PRs, to save approvals.
+  its new head. Never hold work back to save approvals, and bundle only small, related
+  items (`SKILL.md`, "Maximise parallelism").
 
 ## The reviewer bot
 
@@ -93,8 +94,9 @@ decision.
 - **"No verdict" approves nothing.** Re-run once. If it fails again, run a local `/review-pr` and
   ask for the code owner's review (AGENTS.md).
 - **Expect it to block** an ADR filed as the wrong kind (its prompt, `review-pr/ci.md`, says
-  so), and anything that contradicts AGENTS.md or an ADR in force, such as one PR for several
-  issues (ADR-0021). Get the maintainer's words on the PR first, or avoid the case.
+  so), and anything that contradicts AGENTS.md or an ADR in force, such as one PR for
+  several unrelated or large issues (ADR-20261203-1940, point 7). Get the maintainer's words
+  on the PR first, or avoid the case.
 
 ## Merge queue
 
