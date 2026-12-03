@@ -2,6 +2,9 @@
 # A local directory that stands in for every crate of the same name.
 paths = ["../libm-fork"]
 
+# Another file, which tidy does not read.
+include = ["more.toml"]
+
 [alias]
 xtask = "run --quiet --locked --package xtask --"
 
@@ -10,5 +13,12 @@ xtask = "run --quiet --locked --package xtask --"
 libm = { path = "../libm-fork" }
 
 # `patch` spelled with an escape, which tidy does not decode.
-["patch".'https://example.com/index']
+["p\u0061tch".'https://example.com/index']
 libm = { path = "../libm-fork" }
+
+# A registry replaced with local files under the same crate names.
+[source.crates-io]
+replace-with = "vendored"
+
+[source.vendored]
+directory = "../vendor"
