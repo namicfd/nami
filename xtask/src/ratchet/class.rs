@@ -35,7 +35,8 @@
 //! - (b) a dispatch call ([`dispatch`]): a statement inserted at the top level of an existing
 //!   function's body that calls a new function with shared references and literals only, hands the
 //!   result of a new function returning `Vec<Violation>` to `extend` on a report list of that
-//!   function ([`sinks`]), or registers a new lint or lint pass; each new item is dispatched once;
+//!   function ([`sinks`]), or registers a new lint pass or exactly one new lint; each new item is
+//!   dispatched once;
 //! - (c) new registry rows, and changed rows that the data checks prove only tighten: no changed
 //!   field outside those the rule-set check compares or that only document
 //!   ([`super::dialect::registry::unproven_rows`]);
@@ -2334,6 +2335,52 @@ mod tests {
             &[(lib, Some(&base), Some(&head)), (extra, None, Some(&reading))],
         );
         assert_edit(&sensitive, "names `env`");
+    }
+
+    // Goal: a `register_lints` statement is a dispatch call only when it names exactly one
+    // lint, a new one (ADR-20261202-2045). Tidy's `lint-library-order` refuses only two or more
+    // names; the class also requires the one name to be new. Two new lints, each in a statement
+    // of its own, are additive; one new statement that names both is an edit, and so is one
+    // that names an existing lint, none, or a new one by a qualified path or with an attribute,
+    // or that passes the array as `&mut`.
+    #[test]
+    fn a_registration_names_one_new_lint() {
+        let lib = "lints/src/lib.rs";
+        let base = real(lib);
+        let declare = |name: &str| {
+            format!(
+                "\ndylint_linting::declare_lint! {{\n    /// A new lint.\n    pub {name},\n    \
+                 Deny,\n    \"a new lint\"\n}}\n"
+            )
+        };
+        let declared =
+            format!("{base}{}{}", declare("NAMI_LOOSE_CAST"), declare("NAMI_LOOSE_SHIFT"));
+        let previous =
+            "    lint_store.register_late_lint_pass(Box::new(|_| Box::new(NamiFloatReduction)));\n";
+        let registered = |statements: &str| {
+            let head = replaced(&declared, previous, &format!("{previous}{statements}"));
+            class_of("class-lint-registration", &[(lib, Some(&base), Some(&head))])
+        };
+        let apart = registered(
+            "    lint_store.register_lints(&[NAMI_LOOSE_CAST]);\n    \
+             lint_store.register_lints(&[NAMI_LOOSE_SHIFT]);\n",
+        );
+        assert_eq!(apart.edits, Vec::<String>::new());
+        assert_eq!(apart.dispatch.get(lib).map(Vec::len), Some(2), "{:?}", apart.dispatch);
+        let shapes = [
+            "&[NAMI_LOOSE_CAST, NAMI_LOOSE_SHIFT]",
+            "&[NAMI_LOOSE_CAST, NAMI_RECURSION]",
+            "&[NAMI_RECURSION]",
+            "&[]",
+            "&[crate::NAMI_LOOSE_CAST]",
+            "&[<NamiLooseCast>::NAMI_LOOSE_CAST]",
+            "&[#[cfg(any())] NAMI_LOOSE_CAST]",
+            "&mut [NAMI_LOOSE_CAST]",
+        ];
+        for shape in shapes {
+            let class = registered(&format!("    lint_store.register_lints({shape});\n"));
+            assert_edit(&class, "`register_lints` changed beyond a dispatch call");
+        }
     }
 
     // Goal: the new items that hold no code a mutant could change, a struct, an enum, a union,
