@@ -28,8 +28,8 @@ const ACTIVE_PLANS: &str = "docs/exec-plans/active";
 const TASKS_FILE: &str = "tasks.json";
 
 /// Renders the rules document for the tree at `root`: the tidy rules and bans from the registry,
-/// the dylint lints declared in `lints/src/`, the planned mechanisms, and the number of rules
-/// that the style guide leaves to review.
+/// the dylint lints declared in `lints/src/`, the built tests and CI jobs, the planned
+/// mechanisms, and the number of rules that the style guide leaves to review.
 pub(crate) fn render(root: &Path) -> io::Result<String> {
     let style_guide = fs::read_to_string(root.join(style_guide::STYLE_GUIDE))?;
     let review_count = style_guide::review_count(&style_guide);
@@ -38,6 +38,7 @@ pub(crate) fn render(root: &Path) -> io::Result<String> {
     lines.extend(rules_section());
     lines.extend(bans_section());
     lines.extend(lints_section(&lints::declared(root)?, &lints::documented(root)?));
+    lines.extend(built_section());
     lines.extend(planned_section());
     lines.extend(review_section(review_count));
     lines.extend(foreign_gate_section());
@@ -205,6 +206,26 @@ fn lints_section(declared: &[lints::DylintLint], documented: &[(String, String)]
     lines
 }
 
+/// The section that tables the built tests and CI jobs of [`registry::BUILT`].
+fn built_section() -> Vec<String> {
+    let mut lines = vec![
+        String::new(),
+        "## Tests and CI jobs".to_owned(),
+        String::new(),
+        "Built mechanisms that are neither tidy rules nor dylint lints. When a planned test or \
+         CI job is built, its row moves here from the planned mechanisms."
+            .to_owned(),
+        String::new(),
+        row(&["Id", "Mechanism", "What it checks", "What it sees and misses", "Reference"]),
+        row(&["---"; 5]),
+    ];
+    for built in registry::BUILT {
+        let id = code(built.id);
+        lines.push(row(&[&id, built.mechanism, built.description, built.detail, built.reference]));
+    }
+    lines
+}
+
 /// The section that tables the planned mechanisms of [`registry::PLANNED`].
 fn planned_section() -> Vec<String> {
     let mut lines = vec![
@@ -302,9 +323,9 @@ mod tests {
         violations.iter().map(|violation| (violation.rule, violation.line)).collect()
     }
 
-    // Goal: the document lists every rule with its detail, every ban and planned mechanism of
-    // the registry, the declared lints with what they do, the review count and the rules that a
-    // foreign gate skips.
+    // Goal: the document lists every rule with its detail, every ban, built test and planned
+    // mechanism of the registry, the declared lints with what they do, the review count and the
+    // rules that a foreign gate skips.
     #[test]
     fn document_lists_the_registry() {
         let scratch = tree("rules-doc-render");
@@ -319,6 +340,16 @@ mod tests {
         for rule in registry::RULES {
             let cells = format!("| {} | {} |", rule.summary, rule.detail);
             assert!(text.contains(&cells), "`{}` and its detail", rule.id);
+        }
+        let built_at = text.find("\n## Tests and CI jobs\n").expect("the built section");
+        let planned_at = text.find("\n## Planned mechanisms\n").expect("the planned section");
+        for built in registry::BUILT {
+            let cells = format!(
+                "| `{}` | {} | {} | {} | {} |",
+                built.id, built.mechanism, built.description, built.detail, built.reference
+            );
+            let at = text.find(&cells).unwrap_or_else(|| panic!("`{}` has a row", built.id));
+            assert!(built_at < at && at < planned_at, "`{}` is a test or CI job", built.id);
         }
         assert!(text.contains("carries 2 `[review]` tags"), "review tags are counted");
         assert!(
