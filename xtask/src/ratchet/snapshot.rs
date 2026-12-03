@@ -152,7 +152,7 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
 fn absent_root(root: &Path) -> PathBuf {
     let nowhere = root.join(FIXTURE_DIRECTORY).join(".no-tree");
     assert!(!nowhere.exists(), "{} must not exist", nowhere.display());
-    assert!(nowhere.is_absolute() == root.is_absolute(), "the root keeps its form");
+    assert_eq!(nowhere.is_absolute(), root.is_absolute(), "the root keeps its form");
     nowhere
 }
 
@@ -606,7 +606,13 @@ mod tests {
         let report = sync(&crate::workspace_root(), Mode::Check).expect("the snapshots read");
         assert!(!report.written, "a check writes nothing");
         assert!(
-            report.stale.is_empty() && report.loosenings.is_empty(),
+            report.stale.is_empty(),
+            "stale snapshots {:?}, loosening {:?}; run `cargo xtask ratchet snapshot --update`",
+            report.stale,
+            report.loosenings
+        );
+        assert!(
+            report.loosenings.is_empty(),
             "stale snapshots {:?}, loosening {:?}; run `cargo xtask ratchet snapshot --update`",
             report.stale,
             report.loosenings
@@ -650,7 +656,8 @@ mod tests {
         assert!(libm.cells[&tooling].iter().any(|(rule, _)| rule == "direct-libm"), "{libm:?}");
         assert_eq!(libm.bans.len(), 1, "its path ban");
         let adr = &snapshots["adr-number"];
-        assert!(adr.tree.contains(&Outcome::Fires) && adr.cells.is_empty(), "{adr:?}");
+        assert!(adr.tree.contains(&Outcome::Fires), "{adr:?}");
+        assert!(adr.cells.is_empty(), "{adr:?}");
         let passing = &snapshots["unbounded-loop"];
         assert_eq!(
             passing.cells.keys().filter(|(outcome, _)| *outcome == Outcome::Passes).count(),
@@ -686,10 +693,8 @@ mod tests {
             let home = (Outcome::Fires, super::HOME.to_owned());
             snapshot.cells.get_mut(&home).expect("its firing case").clear();
         });
-        assert!(
-            lost.len() == 1 && lost[0].contains("no longer reports unbounded-loop:"),
-            "{lost:?}"
-        );
+        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert!(lost[0].contains("no longer reports unbounded-loop:"), "{lost:?}");
         let changed = loosened(|head| {
             let snapshot = head.get_mut("unbounded-loop").expect("the rule");
             let home = (Outcome::Passes, super::HOME.to_owned());
@@ -699,7 +704,8 @@ mod tests {
                 .expect("its passing case")
                 .insert(("x".to_owned(), 2));
         });
-        assert!(changed.len() == 1 && changed[0].contains("now x:2"), "{changed:?}");
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(changed[0].contains("now x:2"), "{changed:?}");
         let gone = loosened(|head| drop(head.remove("adr-number")));
         assert!(gone.iter().any(|message| message.contains("fires case of `adr-number` is gone")));
         let row = "`adr-number` is registered in the base and not in the head";
@@ -708,7 +714,8 @@ mod tests {
             let ban = &mut head.get_mut("direct-libm").expect("the ban").bans[0];
             ban.allowed.push("crates/solver".to_owned());
         });
-        assert!(widened.len() == 1 && widened[0].contains("as well"), "{widened:?}");
+        assert_eq!(widened.len(), 1, "{widened:?}");
+        assert!(widened[0].contains("as well"), "{widened:?}");
     }
 
     // Goal: a firing case left to the ratchet may become a case at its own path that reports its
@@ -728,10 +735,8 @@ mod tests {
         let kept = at_home(&[("adr-number", 3)]);
         assert!(kept.is_empty(), "its own rule at its own path: {kept:?}");
         for silent in [at_home(&[]), at_home(&[("unbounded-loop", 3)])] {
-            assert!(
-                silent.len() == 1 && silent[0].contains("does not report `adr-number`"),
-                "{silent:?}"
-            );
+            assert_eq!(silent.len(), 1, "{silent:?}");
+            assert!(silent[0].contains("does not report `adr-number`"), "{silent:?}");
         }
     }
 
@@ -756,17 +761,22 @@ mod tests {
         assert_eq!(checked.stale, [format!("gone{SUFFIX}"), format!("unbounded-loop{SUFFIX}")]);
         assert_eq!(checked.loosenings.len(), 2, "{:?}", checked.loosenings);
         let refused = sync(scratch.root(), Mode::Update).expect("the update runs");
-        assert!(!refused.written && fs::read_to_string(&file).unwrap_or_default() == claimed);
+        assert!(!refused.written);
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), claimed);
         let written = sync(scratch.root(), Mode::UpdateLoosening).expect("the update runs");
-        assert!(written.written && fs::read_to_string(&file).unwrap_or_default() == current);
-        assert!(!orphan.exists() && !Path::new(&orphan).is_file(), "the orphan is removed");
+        assert!(written.written);
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current);
+        assert!(!orphan.exists(), "the orphan is removed");
+        assert!(!Path::new(&orphan).is_file(), "the orphan is removed");
         let again = sync(scratch.root(), Mode::Update).expect("the update runs");
-        assert!(again.stale.is_empty() && !again.written, "{again:?}");
+        assert!(again.stale.is_empty(), "{again:?}");
+        assert!(!again.written, "{again:?}");
         let pair = "fires home unbounded-loop 6\n";
         assert!(current.contains(pair), "{current}");
         fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
         let grown = sync(scratch.root(), Mode::Update).expect("the update runs");
-        assert!(grown.loosenings.is_empty() && grown.written, "a pair more is no loosening");
+        assert!(grown.loosenings.is_empty(), "a pair more is no loosening");
+        assert!(grown.written, "a pair more is no loosening");
         assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
     }
 }

@@ -203,6 +203,22 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0004",
     },
     Rule {
+        id: "assertion-shape",
+        kind: RuleKind::Source,
+        summary: "No `assert!` has a condition `a == b`, `a != b` or `a && b`: write \
+                  `assert_eq!`, `assert_ne!` or one assertion per condition.",
+        detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
+                 operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
+                 are not reported. A comparison with a float literal on either side, such as \
+                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is left to `clippy::float_cmp`, \
+                 and so is one of two float values that are not literals, which is reported. \
+                 Exempt: const contexts (constants, statics, `const fn` bodies and `const` \
+                 blocks), where `assert_eq!` cannot run, and `lints/ui/`, whose files are \
+                 compiler test input. Not read: `debug_assert!`, a condition that does not \
+                 parse as an expression, and assertions inside a `macro_rules!` body.",
+        reference: "TIGER_STYLE.md, Assertions",
+    },
+    Rule {
         id: "async",
         kind: RuleKind::Source,
         summary: "No `async` functions or blocks: functions run to completion.",
@@ -359,6 +375,29 @@ pub const RULES: &[Rule] = &[
                  backtick opens. Reported though it may be meant as prose or code: a number in \
                  an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
+    },
+    Rule {
+        id: "comment-sentence",
+        kind: RuleKind::Source,
+        summary: "A Rust comment on a line of its own is a sentence: its block starts with a \
+                  capital letter or a code span and ends with `.`, `:`, `?` or a code block.",
+        detail: "Reads every `//`, `///` and `//!` comment that no code precedes on its line, \
+                 and takes each run of one kind on consecutive lines as one block, as \
+                 `comment-history` does. Lines with no prose at either end are skipped: blank \
+                 ones, and rulers such as `// -----`, made of one character repeated. It \
+                 checks only the block's first and last characters, so a sentence inside it \
+                 may start in lower case or end without a stop. A block may also start with a \
+                 numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
+                 comment, a Markdown heading, and a sentence in parentheses may end the block \
+                 as `.)`. A block ends with a code block when its last line closes a ``` or \
+                 ~~~ fence of a doc comment. A lower-case name such as `gh` or `cargo-mutants` \
+                 cannot start a block: write `The gh program ..` or put it in a code span. \
+                 Exempt: \
+                 end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
+                 compiler test input, and a `//` comment on the first line of a file, which is \
+                 a header: a fixture's virtual path, or the random name that the ratchet puts \
+                 in its place. Not read: block comments.",
+        reference: "TIGER_STYLE.md, Comments",
     },
     Rule {
         id: "compile-time-path",
@@ -1199,7 +1238,9 @@ mod tests {
                 .any(|prefix| rule.reference.starts_with(prefix));
             assert!(cites, "reference of `{}` must be an ADR, a section or a document", rule.id);
         }
-        assert!(is_dashed("line-length") && !is_dashed("Line_Length") && !is_dashed(""));
+        assert!(is_dashed("line-length"));
+        assert!(!is_dashed("Line_Length"));
+        assert!(!is_dashed(""));
     }
 
     // Goal: every ban row is complete: its message says what to do and cites its reason, and it
@@ -1316,8 +1357,10 @@ mod tests {
         let source: Vec<&str> = rule_ids_of(RuleKind::Source).collect();
         let workspace: Vec<&str> = rule_ids_of(RuleKind::Workspace).collect();
         assert_eq!(source.len() + workspace.len(), rule_ids().count());
-        assert!(workspace.contains(&"expect-budget") && !source.contains(&"expect-budget"));
-        assert!(source.contains(&"direct-libm") && !workspace.contains(&"direct-libm"));
+        assert!(workspace.contains(&"expect-budget"));
+        assert!(!source.contains(&"expect-budget"));
+        assert!(source.contains(&"direct-libm"));
+        assert!(!workspace.contains(&"direct-libm"));
         assert!(source.contains(&"debug-assert-placement"), "macro bans are source rules");
     }
 

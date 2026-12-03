@@ -103,7 +103,9 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
     let build = job.position("run: cargo build --locked -p taskui");
     let render = job.position("target/debug/taskui \"$png\"");
     let written = job.position("test -s \"$png\"");
-    assert!(tests < build && build < render && render < written, "in order: {:?}", job.lines);
+    assert!(tests < build, "in order: {:?}", job.lines);
+    assert!(build < render, "in order: {:?}", job.lines);
+    assert!(render < written, "in order: {:?}", job.lines);
     let output = job.lines.get(render - 2..render).expect("the render's block has a start");
     assert_eq!(
         output,
@@ -392,9 +394,11 @@ fn recipes_are_read_through_prefixes_and_aliases() {
     let expected = ["bench", "check", "loose", "quick", "s", "slow", "spaced", "tight"];
     assert_eq!(recipes, expected, "the recipes that run the tests");
     let tests = |command: &str| runs_the_tests(command, &recipes).is_some();
-    assert!(tests("run: just s") && tests("run: just test-later"), "an alias, a `test` name");
+    assert!(tests("run: just s"), "an alias, a `test` name");
+    assert!(tests("run: just test-later"), "an alias, a `test` name");
     assert!(tests("run: just bench"), "a recipe that depends on a test recipe with arguments");
-    assert!(!tests("run: just f") && !tests("run: just fmt"), "nothing that runs no tests");
+    assert!(!tests("run: just f"), "nothing that runs no tests");
+    assert!(!tests("run: just fmt"), "nothing that runs no tests");
 }
 
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
@@ -1069,7 +1073,7 @@ fn dependencies(text: &str) -> Vec<&str> {
             }
         }
     }
-    assert!(depth == 0, "every group of the header {text:?} is closed");
+    assert_eq!(depth, 0, "every group of the header {text:?} is closed");
     names
 }
 

@@ -1,0 +1,10 @@
+// path: crates/solver/src/example.rs
+//! Assertions that hide which side or which part failed.
+
+fn split(cells: u32, parts: u32) -> u32 {
+    assert!(parts > 0 && parts <= cells, "the parts must split the cells");
+    let part = cells / parts;
+    assert!(part * parts == cells, "the parts must split the cells with none left over");
+    assert!(part != 0, "every part holds a cell");
+    part
+}

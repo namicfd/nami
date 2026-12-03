@@ -608,7 +608,8 @@ fn a_loosened_tidy_rule_fails() {
     let case = Case::new("loosened");
     let verdict = case.run("error\\[unbounded-loop\\]", "any");
     let checks: Vec<Check> = found(&verdict).into_iter().map(|(check, _)| check).collect();
-    assert!(checks.contains(&Check::TidyCorpus) && checks.contains(&Check::EndToEnd), "{checks:?}");
+    assert!(checks.contains(&Check::TidyCorpus), "{checks:?}");
+    assert!(checks.contains(&Check::EndToEnd), "{checks:?}");
     let fixture = "xtask/fixtures/tidy/unbounded-loop.fires.fixture:";
     assert!(verdict.findings.iter().all(|finding| finding.place.starts_with(fixture)));
     let drawn = verdict.findings.iter().any(|finding| !finding.message.contains("example.rs"));
@@ -647,7 +648,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(commented.unproven[0].starts_with(edit), "{}", commented.summary());
     assert!(commented.line().starts_with("ratchet: no verdict (edit), 1"), "{}", commented.line());
     let shown = commented.summary();
-    assert!(shown.contains("- Class: edit (1 change(s)") && shown.contains("- **Edit:** "));
+    assert!(shown.contains("- Class: edit (1 change(s)"));
+    assert!(shown.contains("- **Edit:** "));
     assert!(shown.contains("after ADR-0022 (rule paths unowned): `ratchet: no verdict (edit)"));
     write(&case.head(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
     write(&case.base(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
@@ -703,13 +705,15 @@ fn a_pure_new_ban_row_passes_without_mutants() {
         "{:?}",
         outcome.notes
     );
-    assert!(outcome.findings.is_empty() && outcome.unproven.is_empty(), "{}", outcome.summary());
+    assert!(outcome.findings.is_empty(), "{}", outcome.summary());
+    assert!(outcome.unproven.is_empty(), "{}", outcome.summary());
     assert!(outcome.line().starts_with("ratchet: pass"), "{}", outcome.summary());
     write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool { true }\n");
     let mixed = case.run(NOTHING, "any");
     assert_eq!(mixed.unproven.len(), 1, "{}", mixed.summary());
     let what = &mixed.unproven[0];
-    assert!(what.contains("yields no mutant") && what.contains("text.rs:1 contains"), "{what}");
+    assert!(what.contains("yields no mutant"), "{what}");
+    assert!(what.contains("text.rs:1 contains"), "{what}");
     assert!(mixed.line().starts_with("ratchet: no verdict"), "{}", mixed.summary());
 }
 
@@ -726,7 +730,8 @@ fn a_registry_change_is_covered_only_in_the_fields_the_checks_read() {
     let reworded = replaced(&real(registry), "direct use of `libm`;", "a direct use of `libm`;");
     write(&case.head(), registry, &reworded);
     let message = case.run(NOTHING, "any");
-    assert!(message.findings.is_empty() && message.unproven.is_empty(), "{}", message.summary());
+    assert!(message.findings.is_empty(), "{}", message.summary());
+    assert!(message.unproven.is_empty(), "{}", message.summary());
     assert!(message.line().starts_with("ratchet: pass"), "{}", message.summary());
     let alloc = "        \"alloc-after-init\",\n        \"test\",";
     let mechanism = replaced(&reworded, alloc, &alloc.replace("\"test\"", "\"ci\""));
@@ -782,10 +787,8 @@ fn a_walk_that_skips_crates_fails_end_to_end() {
     let case = Case::new("walk");
     let verdict = case.run("^crates/", "--root");
     let checks: Vec<Check> = found(&verdict).into_iter().map(|(check, _)| check).collect();
-    assert!(
-        !checks.is_empty() && checks.iter().all(|check| *check == Check::EndToEnd),
-        "{checks:?}"
-    );
+    assert!(!checks.is_empty(), "{checks:?}");
+    assert!(checks.iter().all(|check| *check == Check::EndToEnd), "{checks:?}");
     assert!(verdict.findings[0].message.contains("changes which files tidy checks"));
 }
 
@@ -1083,7 +1086,8 @@ fn the_after_line_is_the_verdict_after_the_flip() {
         write(&case.base(), "src/fake-mutants.txt", mutants);
         let shadow = run(today);
         let after = run(&flipped);
-        assert!(shadow.owner_reviews && !after.owner_reviews, "{}", after.summary());
+        assert!(shadow.owner_reviews, "{}", after.summary());
+        assert!(!after.owner_reviews, "{}", after.summary());
         assert_eq!(shadow.line_after(), after.line(), "{}", after.summary());
         assert_eq!(after.line_after(), after.line(), "the flip is idempotent");
     }
@@ -1107,7 +1111,8 @@ fn changes_outside_the_rule_paths_are_neutral() {
     let mixed = case.run(NOTHING, "any");
     assert_eq!(mixed.rule_paths, ["lints/ui/main.rs"]);
     assert_eq!(mixed.outside, ["crates/solver/src/lib.rs", "docs/TIGER_STYLE.md"]);
-    assert!(mixed.checks.contains(&Check::LintCorpus) && mixed.findings.is_empty());
+    assert!(mixed.checks.contains(&Check::LintCorpus));
+    assert_eq!(mixed.findings, []);
 }
 
 // Goal: mutation testing sees the changed Rust sources of the rule paths only, per workspace,
@@ -1137,7 +1142,8 @@ fn mutants_see_the_rule_path_diff_per_workspace() {
     let lints = fs::read_to_string(case.place.path("work/mutants-lints.diff")).unwrap();
     assert!(lints.contains("--- /dev/null\n+++ b/src/extra.rs\n"), "{lints}");
     assert!(lints.contains("--- a/src/lib.rs\n+++ b/src/lib.rs\n"), "{lints}");
-    assert!(lints.contains("+// A comment.") && !lints.contains("notes.md"), "{lints}");
+    assert!(lints.contains("+// A comment."), "{lints}");
+    assert!(!lints.contains("notes.md"), "{lints}");
     let xtask = fs::read_to_string(case.place.path("work/mutants-xtask.diff")).unwrap();
     assert!(xtask.starts_with("diff --git a/xtask/src/tidy/text.rs"), "{xtask}");
 }
@@ -1160,7 +1166,8 @@ fn mutation_results_are_read_strictly() {
     assert!(none.line().starts_with("ratchet: no verdict"));
     write(&case.head(), "xtask/expect-budget.txt", "1\n");
     let owned = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(owned.owner_reviews && owned.unproven.is_empty(), "{}", owned.summary());
+    assert!(owned.owner_reviews, "{}", owned.summary());
+    assert!(owned.unproven.is_empty(), "{}", owned.summary());
 }
 
 // Goal: a mutant that does not build is neither caught nor missed, so a run whose only mutant
@@ -1242,7 +1249,8 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     approved.carried = Some(carry::Carried::read(&carried));
     let unsettled = judge_all(&case.base(), &case.head(), &queued, &approved);
     let reason = settled(&case.base(), &approved, unsettled).unwrap_err();
-    assert!(reason.contains("another rule-path diff") && reason.contains("No approval"));
+    assert!(reason.contains("another rule-path diff"));
+    assert!(reason.contains("No approval"));
     let mut refused = case.tools(&HONEST, &REVIEWED);
     refused.carried = Some(carry::Carried::read(&carried));
     let unused = judge_all(&case.base(), &case.head(), &queued, &refused);
@@ -1322,7 +1330,8 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
         let _replaced = run.files.insert("key".to_owned(), Some(other.clone()));
     }
     let null = judge(&case.base(), &case.head(), &mixed, &tools).expect_err("another null key");
-    assert!(null.contains("the null run of xtask reuses") && null.contains("other inputs"));
+    assert!(null.contains("the null run of xtask reuses"));
+    assert!(null.contains("other inputs"));
     write(&case.head(), "docs/later.md", "A document, which some xtask tests read.\n");
     let mut moved = second.clone();
     moved.head = tree::fingerprint(&case.head()).expect("readable").0;
@@ -1366,7 +1375,8 @@ fn a_test_that_pins_its_file_gives_no_verdict() {
     let owned = case.tools(&HONEST, &owner);
     let settling = settled(&case.base(), &owned, check_all(&case.base(), &case.head(), &owned));
     let refused = settling.unwrap_err();
-    assert!(refused.contains(expected) && refused.contains("No approval settles"), "{refused}");
+    assert!(refused.contains(expected), "{refused}");
+    assert!(refused.contains("No approval settles"), "{refused}");
     write(&case.head(), fixture, &real(fixture));
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     let mut dropped = observed.clone();
@@ -1814,7 +1824,8 @@ fn a_symlinked_head_keeps_its_findings() {
     assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.summary());
     let checks: Vec<Check> = verdict.findings.iter().map(|finding| finding.check).collect();
     let shown = verdict.summary();
-    assert!(checks.contains(&Check::RuleSet) && checks.contains(&Check::Review), "{shown}");
+    assert!(checks.contains(&Check::RuleSet), "{shown}");
+    assert!(checks.contains(&Check::Review), "{shown}");
     assert!(verdict.failed.iter().any(|why| why.starts_with("scope: the head holds 1 symbolic")));
 }
 
@@ -1940,10 +1951,12 @@ fn observe_records_its_commits_and_what_it_skipped() {
     (tools.pr_head, tools.commit) = (Some("pr-head".to_owned()), Some("merge".to_owned()));
     let observed = observed_cleanly(&case.base(), &case.head(), &tools);
     assert_eq!((observed.pr_head.as_str(), observed.commit.as_str()), ("pr-head", "merge"));
-    assert!(!observed.skipped && !observed.runs.is_empty(), "a rule path changed");
+    assert!(!observed.skipped, "a rule path changed");
+    assert!(!observed.runs.is_empty(), "a rule path changed");
     fs::remove_file(case.head().join("docs/RULES.md")).expect("the head's change");
     let untouched = observed_cleanly(&case.base(), &case.head(), &tools);
-    assert!(untouched.skipped && untouched.runs.is_empty(), "{untouched:?}");
+    assert!(untouched.skipped, "{untouched:?}");
+    assert!(untouched.runs.is_empty(), "{untouched:?}");
 }
 
 /// Observes the head with `tools`, and asserts that no phase failed.
@@ -1992,7 +2005,10 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, what: &str) {
             let listed = verdict.notes.iter().any(|note| note.contains("an injected failure"));
             assert!(listed, "{what}: the settled refusal is listed: {}", verdict.summary());
         }
-        Err(reason) => assert!(!kept && !refused, "{what}: {reason}"),
+        Err(reason) => {
+            assert!(!kept, "{what}: {reason}");
+            assert!(!refused, "{what}: {reason}");
+        }
     }
 }
 
@@ -2021,7 +2037,8 @@ fn no_failed_step_drops_another_step_s_finding() {
     let (observed, carried) = observed_and_carried(&case, &tools);
     tools.carried = Some(carry::Carried::read(&carried));
     let clean = judge_all(&base, &head, &observed, &tools);
-    assert!(clean.findings.is_empty() && clean.failed.is_empty(), "{}", clean.summary());
+    assert!(clean.findings.is_empty(), "{}", clean.summary());
+    assert!(clean.failed.is_empty(), "{}", clean.summary());
     assert_eq!(clean.reached, STEPS, "with everything to read, every step reaches its body");
     assert_accounted(&judge_unobserved(&base, &head, &tools, "lost"), "without observations");
     tools.carried = Some(Err("the carried evidence cannot be read".to_owned()));
@@ -2467,7 +2484,8 @@ fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     let unapproved = verdict(None);
     assert_eq!(unapproved.unproven.len(), 1, "{}", unapproved.summary());
     let approved = verdict(Some(("owner", "head")));
-    assert!(approved.owner_approved && approved.unproven.is_empty(), "{}", approved.summary());
+    assert!(approved.owner_approved, "{}", approved.summary());
+    assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (additive)");
     assert!(approved.notes.iter().any(|note| note.contains("approval of the head stands in")));
     assert_eq!(verdict(Some(("owner", "earlier"))).unproven.len(), 1, "an earlier commit");

@@ -644,7 +644,8 @@ mod tests {
         assert_eq!(pinned, ("0123456789abcdef0123456789abcdef01234567", "PR_x"));
         let merged_pull = parse(r#"{"state": "closed", "merged": true, "user": {"login": "a"}}"#);
         let merged = state(&merged_pull.unwrap(), &free).unwrap();
-        assert!(!merged.is_open && merged.is_merged, "{merged:?}");
+        assert!(!merged.is_open, "{merged:?}");
+        assert!(merged.is_merged, "{merged:?}");
         let empty = parse(r#"{"data": {"repository": {"pullRequest": {}}}}"#).unwrap();
         assert!(state(&rest, &empty).expect_err("no entry").contains("mergeQueueEntry"));
         let draft = parse(r#"{"state": "draft", "merged": false, "user": {"login": "a"}}"#);

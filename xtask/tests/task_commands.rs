@@ -466,7 +466,8 @@ fn issues_are_claimed_like_tasks() {
         assert!(error.contains(reason), "{task_id}: {error}");
     }
     let claimed = task(&github, &["claim", "issue-3"]).expect("a workable issue");
-    assert!(claimed.starts_with("claimed issue-3: ") && claimed.contains("Fixes #3"), "{claimed}");
+    assert!(claimed.starts_with("claimed issue-3: "), "{claimed}");
+    assert!(claimed.contains("Fixes #3"), "{claimed}");
     let again = task(&github, &["claim", "issue-3"]).expect_err("held");
     assert!(again.contains("is claimed by agent: "), "{again}");
     let held = "a\tTask a\nissue-8\tIssue 8\nissue-10\tIssue 10\n";
@@ -481,7 +482,8 @@ fn issues_are_claimed_like_tasks() {
     let unknown = task(&github, &["status"]).expect("status works without GitHub");
     assert!(unknown.contains("its state is unknown: no issue #3"), "{unknown}");
     let partial = task(&github, &["ready"]).expect_err("an incomplete list fails");
-    assert!(partial.contains("GitHub is down") && partial.ends_with("\na\tTask a\n"), "{partial}");
+    assert!(partial.contains("GitHub is down"), "{partial}");
+    assert!(partial.ends_with("\na\tTask a\n"), "{partial}");
     assert_eq!(
         task(&github, &["release", "issue-3"]),
         Ok(released("issue-3", LocalBranch::Deleted))
@@ -530,14 +532,16 @@ fn issues_that_others_edited_are_not_taken() {
     ] {
         let error = task(&github, &["claim", task_id]).expect_err("edited by another");
         let start = format!("cannot claim `{task_id}`: ");
-        assert!(error.starts_with(&start) && error.contains(reason), "{task_id}: {error}");
+        assert!(error.starts_with(&start), "{task_id}: {error}");
+        assert!(error.contains(reason), "{task_id}: {error}");
         assert!(!error.contains(&format!("Issue {}", &task_id[6..])), "never the title: {error}");
     }
 
     github.partly_down = Some(Partly::Edits);
     let partial = task(&github, &["ready"]).expect_err("unknown edits leave the list incomplete");
     let start = "7 issue(s) left out because their state is unknown or cannot be checked";
-    assert!(partial.starts_with(start) && partial.ends_with("\na\tTask a\n"), "{partial}");
+    assert!(partial.starts_with(start), "{partial}");
+    assert!(partial.ends_with("\na\tTask a\n"), "{partial}");
     let unknown = task(&github, &["claim", "issue-3"]).expect_err("unknown edits refuse it");
     assert_eq!(unknown, "cannot claim `issue-3`: cannot read who edited #3");
     fs::remove_dir_all(&root).expect("cleanup");
@@ -602,7 +606,8 @@ fn an_issue_that_an_open_pull_request_fixes_is_held() {
     github.partly_down = Some(Partly::Listing);
     let unknown = task(&github, &["ready"]).expect_err("the open PRs are unknown");
     let incomplete = "cannot list the issues, so this list is incomplete: GitHub is down";
-    assert!(unknown.starts_with(incomplete) && unknown.ends_with("\na\tTask a\n"), "{unknown}");
+    assert!(unknown.starts_with(incomplete), "{unknown}");
+    assert!(unknown.ends_with("\na\tTask a\n"), "{unknown}");
     let refused = task(&github, &["claim", "issue-3"]).expect_err("the open PRs are unknown");
     let unlisted = "cannot claim `issue-3`: cannot list the open pull requests, so whether one \
                     fixes it is unknown: GitHub is down";
@@ -650,7 +655,8 @@ fn queue_failures_wait_for_their_fix() {
     assert!(queued.contains("#45 is in the merge queue, and agents never push"), "{queued}");
     github.queued.clear();
     let claimed = task(&github, &["claim", "issue-3"]).expect("work for an agent");
-    assert!(claimed.contains("fix it on #45's own branch") && claimed.contains("keep the claim"));
+    assert!(claimed.contains("fix it on #45's own branch"));
+    assert!(claimed.contains("keep the claim"));
     github.issues[1].body = "**Fixes #3**".to_owned();
     let status = task(&github, &["status"]).expect("status works");
     assert!(status.contains("; #45 says `Fixes #3`: the fix is in flight"), "{status}");
@@ -709,7 +715,8 @@ fn status_without_the_open_issues_shows_queue_failures_as_unknown() {
     assert!(failure.contains(" claimed "), "{failure}");
     assert!(failure.ends_with("; its fix's state is unknown: GitHub is down"), "{failure}");
     let ordinary = line_of("issue-4");
-    assert!(ordinary.contains(" claimed ") && !ordinary.contains(';'), "{ordinary}");
+    assert!(ordinary.contains(" claimed "), "{ordinary}");
+    assert!(!ordinary.contains(';'), "{ordinary}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -863,7 +870,8 @@ fn queue_failures_of_other_prs_are_held() {
     assert!(held.contains("#45's branch is not in this repository"), "{held}");
     github.forks.clear();
     let listed = task(&github, &["ready"]).expect("both are work");
-    assert!(listed.contains("issue-3\t") && listed.contains("issue-4\t"), "{listed}");
+    assert!(listed.contains("issue-3\t"), "{listed}");
+    assert!(listed.contains("issue-4\t"), "{listed}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -1031,10 +1039,12 @@ fn two_issues_of_one_merge_group_take_one_session() {
     let mut github = Fake { issues, ..Fake::default() };
     let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
     let both = task(&github, &["ready"]).expect("both are work while neither is claimed");
-    assert!(both.contains("issue-3\t") && both.contains("issue-4\t"), "{both}");
+    assert!(both.contains("issue-3\t"), "{both}");
+    assert!(both.contains("issue-4\t"), "{both}");
     let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
     let note = "Open issue #4 records a failure of #45 too, which this issue does not name";
-    assert!(claimed.contains(note) && claimed.contains("also add `Fixes #4`"), "{claimed}");
+    assert!(claimed.contains(note), "{claimed}");
+    assert!(claimed.contains("also add `Fixes #4`"), "{claimed}");
     let left = "a\tTask a\nissue-5\tIssue 5\n".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok(left.clone()), "#4 waits while #3 is claimed");
     let refused = task(&github, &["claim", "issue-4"]).expect_err("one session per PR");
@@ -1057,7 +1067,8 @@ fn two_issues_of_one_merge_group_take_one_session() {
     let held = "; issue #3 is claimed, and it records a failure of #45 that issue #4 does not";
     assert!(line("issue-4 ").contains(held), "{status}");
     assert!(line("issue-3 ").contains("; issue #4 is claimed"), "{status}");
-    assert!(line("issue-5 ").starts_with("issue-5 ") && !line("issue-5 ").contains(';'));
+    assert!(line("issue-5 ").starts_with("issue-5 "));
+    assert!(!line("issue-5 ").contains(';'));
     assert_eq!(task(&github, &["release", "issue-4"]), Ok(released("issue-4", LocalBranch::Kept)));
     assert_eq!(
         task(&github, &["release", "issue-3"]),
@@ -1109,7 +1120,8 @@ fn queue_failures_that_others_changed_make_the_holds_unknown() {
         github.edits = edits;
         let partial = task(&github, &["ready"]).expect_err("#4's holds are unknown");
         let start = "1 issue(s) left out because their state is unknown or cannot be checked";
-        assert!(partial.starts_with(start) && partial.ends_with(&format!("\n{left}")), "{partial}");
+        assert!(partial.starts_with(start), "{partial}");
+        assert!(partial.ends_with(&format!("\n{left}")), "{partial}");
         let refused = task(&github, &["claim", "issue-4"]).expect_err("unknown holds");
         let reason = format!(
             "cannot claim `issue-4`: which PR queue-failure issue #3 holds is unknown: {why}"
@@ -1157,11 +1169,13 @@ fn commands_follow_a_task_through_its_life() {
     assert_eq!(run(&clone, &["validate"]), Ok("tasks are valid\n".to_owned()));
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "b waits for a");
     let status = run(&clone, &["status"]).expect("status works");
-    assert!(status.contains("ready") && status.contains("blocked on a "), "{status}");
+    assert!(status.contains("ready"), "{status}");
+    assert!(status.contains("blocked on a "), "{status}");
     assert!(!status.contains("can stack"), "nothing to stack on yet: {status}");
 
     let blocked = run(&clone, &["claim", "b"]).expect_err("a blocked task cannot be claimed");
-    assert!(blocked.contains("blocked on a") && blocked.contains("to stack"), "{blocked}");
+    assert!(blocked.contains("blocked on a"), "{blocked}");
+    assert!(blocked.contains("to stack"), "{blocked}");
     assert!(run(&clone, &["claim", "zz"]).expect_err("unknown").contains("no active task"));
     let claimed = run(&clone, &["claim", "a"]).expect("a is ready");
     assert!(claimed.starts_with("claimed a: `task/a` is at the claim commit "), "{claimed}");
@@ -1179,7 +1193,7 @@ fn commands_follow_a_task_through_its_life() {
     let off_branch = run(&clone, &["claim", "b"]).expect_err("HEAD is main, not a's branch");
     assert!(off_branch.contains("`HEAD` is not on its branch `task/a`"), "{off_branch}");
 
-    // b stacks on a: only from a's pushed branch, never with unpushed work below it.
+    // Task b stacks on a: only from a's pushed branch, never with unpushed work below it.
     let _: String = git(&clone, &["switch", "--quiet", "task/a"]);
     let _: String = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "work on a"]);
     let unpushed = run(&clone, &["claim", "b"]).expect_err("a's work is not pushed");
@@ -1195,7 +1209,8 @@ fn commands_follow_a_task_through_its_life() {
     assert!(run(&clone, &["release", "a"]).expect_err("twice").contains("not claimed"));
     assert_eq!(run(&clone, &["ready"]), Ok("a\tTask a\n".to_owned()), "a is free again");
     let local = git(&clone, &["branch", "--list", "task/a", "task/b"]);
-    assert!(local.contains("task/a") && !local.contains("task/b"), "only untouched ones go");
+    assert!(local.contains("task/a"), "only untouched ones go");
+    assert!(!local.contains("task/b"), "only untouched ones go");
 
     let _: String = git(&clone, &["commit", "--quiet", "--allow-empty", "-m", "stray"]);
     let stray = run(&clone, &["claim", "a"]).expect_err("HEAD carries other work");
@@ -1271,7 +1286,8 @@ fn check_pr_refuses_passes_set_outside_the_tasks_branch() {
 
     fs::write(&tasks, "{").expect("tasks.json is written");
     let invalid = run(&clone, &["ready"]).expect_err("invalid plans block the commands");
-    assert!(invalid.contains("invalid JSON") && invalid.contains("1 problem(s)"), "{invalid}");
+    assert!(invalid.contains("invalid JSON"), "{invalid}");
+    assert!(invalid.contains("1 problem(s)"), "{invalid}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -1312,7 +1328,8 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let _: String = git(&clone, &["checkout", "--quiet", "--detach", &parent]);
     let _: String = git(&clone, &["merge", "--quiet", "--no-ff", "--no-edit", "feature"]);
     let flip = check_pr(&clone, &[&parent, "feature"]).expect_err("the PR's own flip is refused");
-    assert!(flip.contains("on `b`, but comes from `feature`") && !flip.contains("`a`"), "{flip}");
+    assert!(flip.contains("on `b`, but comes from `feature`"), "{flip}");
+    assert!(!flip.contains("`a`"), "{flip}");
 
     let workflow = fs::read_to_string(xtask::workspace_root().join(".github/workflows/ci.yml"))
         .expect("ci.yml is readable");
@@ -1325,8 +1342,9 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     // `gate (bazel)`, each with its two calls.
     let calls = workflow.matches("cargo xtask task check-pr ").count();
     let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
-    assert!(
-        calls == 4 && on_base == calls,
+    assert_eq!(calls, 4, "every check-pr call of both steps takes \"$base\": {on_base}/{calls}");
+    assert_eq!(
+        on_base, calls,
         "every check-pr call of both steps takes \"$base\": {on_base}/{calls}"
     );
     fs::remove_dir_all(&root).expect("cleanup");

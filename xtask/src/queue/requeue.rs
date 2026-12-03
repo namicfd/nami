@@ -72,7 +72,8 @@ fn printed_text(line: &str) -> &str {
 /// the PR wrote.
 #[must_use]
 pub fn comment(pull: u32, run: u64, head: &str, group: &str) -> String {
-    assert!(is_sha(head) && is_sha(group), "full SHAs only");
+    assert!(is_sha(head), "full SHAs only");
+    assert!(is_sha(group), "full SHAs only");
     let text = format!(
         "{COMMENT_MARKER} head={head} group={group} -->\nThe merge queue dropped #{pull} \
          because run {run} failed on a transient infrastructure error (GitHub's artifact \

@@ -7,7 +7,14 @@
 //! Token trees nest. Every walk here uses an explicit work list with a bound and no recursion,
 //! because the no-recursion lint also checks `xtask` (ADR-0006).
 
+use std::path::Path;
+
 use proc_macro2::{Ident, Literal, TokenStream, TokenTree};
+use syn::parse::{ParseStream, Parser};
+use syn::visit::{self, Visit};
+use syn::{BinOp, Expr, Lit, UnOp};
+
+use super::Violation;
 
 /// Upper bound on the token groups in one file, so the walk is bounded.
 const TOKEN_GROUPS_MAX: u32 = 4_000_000;
@@ -95,11 +102,172 @@ pub(crate) fn is_punct(tree: &TokenTree, character: char) -> bool {
     matches!(tree, TokenTree::Punct(punct) if punct.as_char() == character)
 }
 
+/// The id of the rule that an assertion's condition is neither an equality nor a conjunction.
+const ASSERTION_SHAPE: &str = "assertion-shape";
+
+/// Files that `assertion-shape` skips: compiler test input, whose code is part of the case.
+const ASSERTION_SHAPE_EXEMPT: &str = "lints/ui";
+
+/// What is wrong with the condition of an `assert!`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AssertionShape {
+    /// `a == b`, which `assert_eq!` says better.
+    Equality,
+    /// `a != b`, which `assert_ne!` says better.
+    Inequality,
+    /// `a && b`, which two assertions say better.
+    Conjunction,
+}
+
+impl AssertionShape {
+    /// The fix that the report names.
+    const fn fix(self) -> &'static str {
+        match self {
+            Self::Equality => "write `assert_eq!(a, b, ..)`, which prints both sides",
+            Self::Inequality => "write `assert_ne!(a, b, ..)`, which prints both sides",
+            Self::Conjunction => {
+                "write one assertion per condition, which says which of them failed"
+            }
+        }
+    }
+}
+
+/// The shape problem of an `assert!` whose arguments are `arguments`, if it has one: its
+/// condition is `a == b`, `a != b` or `a && b` at the top. A comparison with a float literal
+/// on either side is no problem here, because `clippy::float_cmp` covers it.
+#[must_use]
+pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> {
+    let condition = |input: ParseStream<'_>| {
+        let condition: Expr = input.parse()?;
+        let _rest: TokenStream = input.parse()?;
+        Ok(condition)
+    };
+    let Ok(Expr::Binary(binary)) = condition.parse2(arguments) else {
+        return None;
+    };
+    let compares_float = is_float_literal(&binary.left) || is_float_literal(&binary.right);
+    if matches!(binary.op, BinOp::And(_)) {
+        Some(AssertionShape::Conjunction)
+    } else if compares_float {
+        None
+    } else if matches!(binary.op, BinOp::Eq(_)) {
+        Some(AssertionShape::Equality)
+    } else {
+        matches!(binary.op, BinOp::Ne(_)).then_some(AssertionShape::Inequality)
+    }
+}
+
+/// True if `expression` is a float literal, negated or not: `0.0` or `-1.5e3`.
+fn is_float_literal(expression: &Expr) -> bool {
+    let operand = if let Expr::Unary(unary) = expression
+        && matches!(unary.op, UnOp::Neg(_))
+    {
+        &*unary.expr
+    } else {
+        expression
+    };
+    matches!(operand, Expr::Lit(literal) if matches!(literal.lit, Lit::Float(_)))
+}
+
+/// Reports every `assert!` in `file` whose condition has an [`AssertionShape`] problem, except
+/// in const contexts, where `assert_eq!` cannot run, and in `lints/ui/`.
+#[must_use]
+pub(crate) fn assertion_shapes(path: &Path, file: &syn::File) -> Vec<Violation> {
+    if path.starts_with(ASSERTION_SHAPE_EXEMPT) {
+        return Vec::new();
+    }
+    let mut finder = AssertionFinder { const_depth: 0, found: Vec::new() };
+    finder.visit_file(file);
+    assert_eq!(finder.const_depth, 0, "every const context that was entered was left");
+    let violations: Vec<Violation> = finder
+        .found
+        .iter()
+        .map(|&(line, shape)| {
+            let message = format!("{} (TIGER_STYLE.md, Assertions)", shape.fix());
+            Violation::new(path, line, ASSERTION_SHAPE, message)
+        })
+        .collect();
+    assert!(violations.iter().all(|violation| violation.line > 0), "lines count from 1");
+    violations
+}
+
+/// Finds the `assert!` invocations whose condition has a shape problem, outside const contexts.
+struct AssertionFinder {
+    /// Depth of const contexts around the current node: constants, statics, `const fn` bodies
+    /// and `const` blocks.
+    const_depth: u32,
+    /// The line of each problem, and the problem.
+    found: Vec<(u32, AssertionShape)>,
+}
+
+impl AssertionFinder {
+    /// Visits a node with `visit`, `levels` const contexts deeper: one for a const context,
+    /// none for any other node.
+    fn within(&mut self, levels: u32, visit: impl FnOnce(&mut Self)) {
+        assert!(levels <= 1, "a node opens at most one const context");
+        self.const_depth += levels;
+        visit(self);
+        assert!(self.const_depth >= levels, "a const context is left once");
+        self.const_depth -= levels;
+    }
+}
+
+impl<'ast> Visit<'ast> for AssertionFinder {
+    fn visit_macro(&mut self, node: &'ast syn::Macro) {
+        let is_assert = node.path.segments.last().is_some_and(|last| last.ident == "assert");
+        if is_assert
+            && self.const_depth == 0
+            && let Some(shape) = assertion_shape(node.tokens.clone())
+        {
+            let line = u32::try_from(node.bang_token.span.start().line);
+            self.found.push((line.expect("source files have fewer than 2^32 lines"), shape));
+        }
+        visit::visit_macro(self, node);
+    }
+
+    fn visit_item_const(&mut self, node: &'ast syn::ItemConst) {
+        self.within(1, |finder| visit::visit_item_const(finder, node));
+    }
+
+    fn visit_impl_item_const(&mut self, node: &'ast syn::ImplItemConst) {
+        self.within(1, |finder| visit::visit_impl_item_const(finder, node));
+    }
+
+    fn visit_trait_item_const(&mut self, node: &'ast syn::TraitItemConst) {
+        self.within(1, |finder| visit::visit_trait_item_const(finder, node));
+    }
+
+    fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+        self.within(1, |finder| visit::visit_item_static(finder, node));
+    }
+
+    fn visit_expr_const(&mut self, node: &'ast syn::ExprConst) {
+        self.within(1, |finder| visit::visit_expr_const(finder, node));
+    }
+
+    fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_item_fn(finder, node));
+    }
+
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_impl_item_fn(finder, node));
+    }
+
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        let levels = u32::from(node.sig.constness.is_some());
+        self.within(levels, |finder| visit::visit_trait_item_fn(finder, node));
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use proc_macro2::TokenStream;
 
-    use super::{findings, sequences};
+    use super::{AssertionShape, assertion_shape, assertion_shapes, findings, sequences};
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
         idents.iter().map(ToString::to_string).collect()
@@ -153,6 +321,58 @@ mod tests {
         assert_eq!(found("m! { a![1]; b!(2) }").1, ["a", "b", "m"]);
         assert_eq!(found("debug_assert != x").1, Vec::<String>::new());
         assert_eq!(found("!debug_assert").1, Vec::<String>::new());
+    }
+
+    /// The lines on which `assertion-shape` reports in the Rust source `text` at `path`.
+    fn shape_lines_at(path: &str, text: &str) -> Vec<u32> {
+        let file = syn::parse_file(text).unwrap();
+        let violations = assertion_shapes(Path::new(path), &file);
+        assert!(violations.iter().all(|violation| violation.rule == "assertion-shape"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    /// The lines on which `assertion-shape` reports in `body`, the body of a function.
+    fn shape_lines(body: &str) -> Vec<u32> {
+        shape_lines_at("xtask/src/a.rs", &format!("fn a() {{\n{body}\n}}\n"))
+    }
+
+    // Goal: an `assert!` whose condition is `==`, `!=` or `&&` at the top is reported, on the
+    // line of its `!`, with the fix that suits its operator.
+    #[test]
+    fn assertion_shape_rule_fires() {
+        let shape = |text: &str| assertion_shape(text.parse().unwrap());
+        assert_eq!(shape("a == b, \"m\""), Some(AssertionShape::Equality));
+        assert_eq!(shape("a.len() != b + 1"), Some(AssertionShape::Inequality));
+        assert_eq!(shape("a && b && c, \"m {x}\""), Some(AssertionShape::Conjunction));
+        assert_eq!(shape("a == b && c"), Some(AssertionShape::Conjunction), "`&&` binds last");
+        assert_eq!(shape("x == y, \"{}\", a == b"), Some(AssertionShape::Equality));
+        assert_eq!(shape("x == f64::MAX"), Some(AssertionShape::Equality), "not a literal");
+        assert_eq!(shape("a == b || c"), None, "`||` is at the top");
+        assert_eq!(shape("!(a && b)"), None, "a negation is at the top");
+        assert_eq!(shape("(a == b)"), None, "parentheses are at the top");
+        assert_eq!(shape("a <= b, \"a == b\""), None, "the message is no condition");
+        assert_eq!(shape("x == 0.0"), None, "float literals are left to `float_cmp`");
+        assert_eq!(shape("-1.5e3 != x"), None, "a negated float literal too");
+        assert_eq!(shape("$a == $b"), None, "a condition that does not parse");
+        assert_eq!(shape_lines("    assert!(a && b);"), [2]);
+        assert_eq!(shape_lines("    core::assert!(\n        a == b,\n    );"), [2]);
+        assert_eq!(shape_lines("    debug_assert!(a && b);\n    assert_eq!(a, b);"), []);
+        assert_eq!(shape_lines("    let f = |x| { assert!(x != 1); };"), [2], "in a closure");
+    }
+
+    // Goal: const contexts, where `assert_eq!` cannot run, and `lints/ui/` are exempt, and the
+    // exemption ends with the const context.
+    #[test]
+    fn assertion_shape_exemptions_hold() {
+        let none: [u32; 0] = [];
+        let contexts = "const _: () = assert!(A == B);\nstatic S: () = assert!(A && B);\n\
+                        const fn f() { assert!(A != B); }\n\
+                        impl T { const C: () = assert!(A == B); const fn g() { assert!(A); } }\n\
+                        fn h() { const { assert!(A == B) }; }\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", contexts), none);
+        let after = "const fn f() {}\nfn g() { assert!(a == b); }\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", after), [2], "the exemption ends with f");
+        assert_eq!(shape_lines_at("lints/ui/a.rs", "fn a() { assert!(a == b); }"), none);
     }
 
     // Goal: literals of every kind are collected, at the depth of the sequence only.

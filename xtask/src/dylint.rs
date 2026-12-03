@@ -60,7 +60,8 @@ pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
         ["dylint", "--all", "--", "--workspace"].map(str::to_owned).into();
     for member in SKIPPED {
-        assert!(!member.is_empty() && !member.contains(['*', '?', '[']), "a name: {member}");
+        assert!(!member.is_empty(), "a name: {member}");
+        assert!(!member.contains(['*', '?', '[']), "a name: {member}");
         arguments.extend(["--exclude".to_owned(), member.to_owned()]);
     }
     arguments.extend(["--all-targets", "--locked"].map(str::to_owned));

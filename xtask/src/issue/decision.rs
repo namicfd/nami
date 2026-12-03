@@ -83,7 +83,8 @@ impl Record {
     /// The comment's body for this record.
     #[must_use]
     pub fn render(&self) -> String {
-        assert!(is_login(&self.decider) && is_date(&self.date), "a record has a decider and day");
+        assert!(is_login(&self.decider), "a record has a decider and day");
+        assert!(is_date(&self.date), "a record has a decider and day");
         format!(
             "{MARKER}\n{DECISION}{}\n{DECIDED_BY}{}, {}\n{SOURCE}{}\n",
             self.decision, self.decider, self.date, self.source
@@ -226,7 +227,11 @@ mod tests {
         for login in ["", "-a", "a-", "a--b", "a_b", "a b", "nami-agent[bot]", &"a".repeat(40)] {
             assert!(!is_login(login), "{login}");
         }
-        assert!(is_one_line("PR #64") && !is_one_line("") && !is_one_line(" a"));
-        assert!(!is_one_line("a\nb") && !is_one_line("a\rb") && !is_one_line("a "));
+        assert!(is_one_line("PR #64"));
+        assert!(!is_one_line(""));
+        assert!(!is_one_line(" a"));
+        assert!(!is_one_line("a\nb"));
+        assert!(!is_one_line("a\rb"));
+        assert!(!is_one_line("a "));
     }
 }

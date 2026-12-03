@@ -191,7 +191,8 @@ pub fn task_of_branch(branch: &str) -> Option<&str> {
 ///
 /// When git cannot read `HEAD` or its parent.
 pub fn own_base(root: &Path, base: &str, branch: &str) -> Result<String, String> {
-    assert!(!base.is_empty() && !base.starts_with('-'), "a base is a revision: {base}");
+    assert!(!base.is_empty(), "a base is a revision: {base}");
+    assert!(!base.starts_with('-'), "a base is a revision: {base}");
     let Some(entry) = queue_entry(branch) else {
         return Ok(base.to_owned());
     };

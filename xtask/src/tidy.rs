@@ -1071,12 +1071,18 @@ mod tests {
     fn walked_files_are_recognised() {
         let root = crate::workspace_root();
         let walked = |path: &str| super::is_walked(&root, Path::new(path));
-        assert!(walked("crates/solver/src/r1.rs") && walked("xtask/src/r1.rs") && walked("r1.rs"));
-        assert!(walked("docs/design/0099-x.md") && walked("docs/TIGER_STYLE.md"));
+        assert!(walked("crates/solver/src/r1.rs"));
+        assert!(walked("xtask/src/r1.rs"));
+        assert!(walked("r1.rs"));
+        assert!(walked("docs/design/0099-x.md"));
+        assert!(walked("docs/TIGER_STYLE.md"));
         assert!(walked("docs/decisions/0099-x.md"), "both ADR directories are documents");
-        assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
-        assert!(!walked("lints/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
-        assert!(!walked("target/debug/r1.rs") && !walked(".git/r1.rs"));
+        assert!(!walked("docs/exec-plans/completed/r1.rs"));
+        assert!(!walked(".claude/agents/r1.rs"));
+        assert!(!walked("lints/target/r1.rs"));
+        assert!(!walked("xtask/fixtures/tidy/r1.rs"));
+        assert!(!walked("target/debug/r1.rs"));
+        assert!(!walked(".git/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
         assert!(walked("crates/a/docs/r1.rs"), "only the root `docs` is skipped");
         assert!(walked("crates/base/src/target/r1.rs"), "a module directory `target` is code");

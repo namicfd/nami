@@ -212,7 +212,8 @@ fn bad_permissions_are_an_error() {
 fn an_empty_permission_object_is_an_error() {
     for empty in ["{}", " { } "] {
         let (succeeded, body, error) = request(Some(empty));
-        assert!(!succeeded && body.is_empty(), "{empty} is refused: {body}");
+        assert!(!succeeded, "{empty} is refused: {body}");
+        assert!(body.is_empty(), "{empty} is refused: {body}");
         assert!(error.contains("NAMI_AGENT_PERMISSIONS is {}, which narrows nothing"), "{error}");
     }
 }
@@ -255,7 +256,8 @@ fn the_agents_app_never_acts_in_ci() {
                 let mut environment = vec![repository, (marker, OsStr::new("true"))];
                 environment.extend(app.map(|name| ("NAMI_AGENT_APP", OsStr::new(name))));
                 let (succeeded, body, error) = run_script(&[command], &environment);
-                assert!(!succeeded && body.is_empty(), "{marker}, {app:?}, {command}: {body}");
+                assert!(!succeeded, "{marker}, {app:?}, {command}: {body}");
+                assert!(body.is_empty(), "{marker}, {app:?}, {command}: {body}");
                 assert!(error.contains("the agents' app never acts in CI"), "{error}");
             }
         }
@@ -289,19 +291,15 @@ fn a_ci_app_must_narrow_the_token(app: CiApp) {
             environment
                 .extend(permissions.map(|value| ("NAMI_AGENT_PERMISSIONS", OsStr::new(value))));
             let (succeeded, body, error) = run_script(&["request"], &environment);
-            assert!(
-                !succeeded && body.is_empty(),
-                "{app:?}, {marker:?}, {permissions:?}: refused: {body}"
-            );
+            assert!(!succeeded, "{app:?}, {marker:?}, {permissions:?}: refused: {body}");
+            assert!(body.is_empty(), "{app:?}, {marker:?}, {permissions:?}: refused: {body}");
             assert!(error.contains(expected), "{app:?}, {marker:?}, {permissions:?}: {error}");
         }
         let mut environment = base;
         environment.push(("NAMI_AGENT_PERMISSIONS", OsStr::new(r#"{"issues":"write"}"#)));
         let (succeeded, body, error) = run_script(&["request"], &environment);
-        assert!(
-            succeeded && error.is_empty(),
-            "{app:?}, {marker:?}: a narrowed token is asked for: {error}"
-        );
+        assert!(succeeded, "{app:?}, {marker:?}: a narrowed token is asked for: {error}");
+        assert!(error.is_empty(), "{app:?}, {marker:?}: a narrowed token is asked for: {error}");
         assert_eq!(body, narrowed, "{app:?}, {marker:?}");
     }
 }
@@ -315,7 +313,8 @@ fn jwt_is_refused_in_ci_and_for_the_ci_apps() {
             let mut environment = ci_app(app);
             environment.extend(marker.map(|variable| (variable, OsStr::new("true"))));
             let (succeeded, body, error) = run_script(&["jwt"], &environment);
-            assert!(!succeeded && body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
+            assert!(!succeeded, "{app:?}, {marker:?}: refused: {body}");
+            assert!(body.is_empty(), "{app:?}, {marker:?}: refused: {body}");
             assert!(error.contains("'jwt' is refused in CI and for the CI apps"), "{error}");
         }
     }
@@ -358,7 +357,8 @@ fn a_ci_app_signs_with_its_own_key(app: CiApp, other: CiApp) {
         ("PATH", path.as_os_str()),
     ];
     let (succeeded, token, error) = run_script(&["token"], &environment);
-    assert!(succeeded && error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
+    assert!(succeeded, "{app:?}: a narrowed token is minted: {error}");
+    assert!(error.is_empty(), "{app:?}: a narrowed token is minted: {error}");
     assert_eq!(token, "ghs_fake\n", "{app:?}");
     let recorded = fs::read_to_string(directory.join("bearers")).expect("bearers recorded");
     let bearers: Vec<&str> = recorded.lines().collect();
@@ -389,7 +389,8 @@ fn no_ci_app_falls_back_to_another_app_s_key() {
     }
     let (succeeded, body, error) =
         run_script(&["token"], &[("NAMI_AGENT_APP", OsStr::new("other"))]);
-    assert!(!succeeded && body.is_empty(), "an unknown app is refused: {body}");
+    assert!(!succeeded, "an unknown app is refused: {body}");
+    assert!(body.is_empty(), "an unknown app is refused: {body}");
     assert!(error.contains("unknown app 'other'"), "{error}");
 }
 
@@ -425,7 +426,8 @@ fn a_ci_app_never_falls_back(app: CiApp, other: CiApp) {
     for (mut environment, expected) in cases {
         environment.extend_from_slice(&others);
         let (succeeded, body, error) = run_script(&["token"], &environment);
-        assert!(!succeeded && body.is_empty(), "{app:?}, {expected}: refused: {body}");
+        assert!(!succeeded, "{app:?}, {expected}: refused: {body}");
+        assert!(body.is_empty(), "{app:?}, {expected}: refused: {body}");
         assert!(error.contains(expected), "{app:?}, {expected}: {error}");
     }
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
@@ -473,10 +475,12 @@ fn git_credential_and_env_never_skip_a_refusal() {
     environment.push(("NAMI_AGENT_PERMISSIONS", OsStr::new(r#"{"issues":"write"}"#)));
     let (minted, credential, refusal) =
         run_script_with_input(&["git-credential", "get"], &environment, CREDENTIAL_REQUEST);
-    assert!(minted && refusal.is_empty(), "the narrowed control mints: {refusal}");
+    assert!(minted, "the narrowed control mints: {refusal}");
+    assert!(refusal.is_empty(), "the narrowed control mints: {refusal}");
     assert_eq!(credential, "username=x-access-token\npassword=ghs_fake\n");
     let (exported, exports, failure) = run_script(&["env"], &environment);
-    assert!(exported && exports.starts_with("export GH_TOKEN='ghs_fake'\n"), "{failure}");
+    assert!(exported, "{failure}");
+    assert!(exports.starts_with("export GH_TOKEN='ghs_fake'\n"), "{failure}");
     assert_eq!(recorded_requests(&directory).matches("access_tokens").count(), 2, "two mints");
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
@@ -573,7 +577,8 @@ fn assert_refused(
         let (succeeded, out, error) =
             run_script_with_input(command, &environment, CREDENTIAL_REQUEST);
         let case = format!("{setup:?}, {permissions:?}, {command:?}");
-        assert!(!succeeded && error.starts_with("agent-token: "), "{case}: refused: {error}");
+        assert!(!succeeded, "{case}: refused: {error}");
+        assert!(error.starts_with("agent-token: "), "{case}: refused: {error}");
         for leak in ["password=", "GH_TOKEN", "ghs_fake"] {
             assert!(!out.contains(leak), "{case}: no {leak} in {out}");
         }

@@ -712,7 +712,9 @@ mod tests {
             "head": {"sha": "abc", "ref": "bot/passes", "repo": {"full_name": "o/n"}},
             "base": {"ref": "main", "sha": "def", "repo": {"full_name": "o/n"}}}"#;
         let facts = pull_from_json(&parse(pull).unwrap()).unwrap();
-        assert!(facts.author_is_app && facts.is_open && !facts.is_draft);
+        assert!(facts.author_is_app);
+        assert!(facts.is_open);
+        assert!(!facts.is_draft);
         assert_eq!((facts.head_ref.as_str(), facts.body.as_str()), ("bot/passes", ""));
         assert_eq!(facts.head_repository.as_deref(), Some("o/n"));
         assert_eq!(facts.labels, ["changes-results", "docs"]);

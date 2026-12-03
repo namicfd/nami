@@ -35,7 +35,77 @@ pub(crate) fn check(path: &Path, text: &str) -> Vec<Violation> {
         }
     }
     violations.extend(comment_history(path, text));
+    violations.extend(comment_sentences(path, text));
     violations
+}
+
+/// The id of the rule that a comment on a line of its own is a sentence.
+const COMMENT_SENTENCE: &str = "comment-sentence";
+
+/// The characters that end a comment block: a full stop, a colon before what follows, or a
+/// question mark.
+const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
+
+/// Reports every comment block on lines of its own that does not start with a capital letter
+/// or a code span, on its first line, and every one that does not end with `.`, `:`, `?` or a
+/// fenced code block, on its last line.
+///
+/// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, as in
+/// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
+/// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
+/// ones, and rulers such as `// -----`, made of one character repeated. The compiler test
+/// input in `lints/ui/` and a fixture's virtual-path line are exempt, as in `comment-history`.
+fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
+    if path.starts_with(COMMENT_HISTORY_EXEMPT) {
+        return Vec::new();
+    }
+    let first = text.lines().next().unwrap_or_default();
+    let skipped = (super::fixture_virtual_path(first).is_some()).then_some(1);
+    let comments: Vec<LineComment<'_>> = line_comments(text)
+        .into_iter()
+        .filter(|comment| !comment.trailing && Some(comment.line) != skipped)
+        .collect();
+    let mut violations = Vec::new();
+    for block in comment_blocks(&comments) {
+        let fenced = fenced_lines(block);
+        let mut lines = block.iter().zip(&fenced).filter(|&(comment, &is_code)| {
+            let content = comment.content.trim();
+            let is_ruler = content.chars().all(|next| content.starts_with(next));
+            !content.is_empty() && (is_code || !is_ruler)
+        });
+        let Some((opening, _)) = lines.next() else {
+            continue;
+        };
+        let (closing, &closes_code) = lines.next_back().unwrap_or((opening, &false));
+        if !starts_sentence(opening) {
+            let message = "a comment on a line of its own starts with a capital letter or a \
+                           code span: it is a sentence (TIGER_STYLE.md, Comments)";
+            violations.push(Violation::new(path, opening.line, COMMENT_SENTENCE, message));
+        }
+        // A sentence in parentheses ends inside them: `(.. says why.)`.
+        let end = closing.content.trim_end().trim_end_matches(')');
+        if !closes_code && !end.ends_with(SENTENCE_ENDS) {
+            let message = "a comment on a line of its own ends with `.`, `:` before what \
+                           follows, `?` or a code block: it is a sentence (TIGER_STYLE.md, \
+                           Comments)";
+            violations.push(Violation::new(path, closing.line, COMMENT_SENTENCE, message));
+        }
+    }
+    assert!(violations.len() <= comments.len() * 2, "at most two reports per comment block");
+    violations
+}
+
+/// True if `comment` can start a sentence: with a capital letter, a numeral, a code span, an
+/// intra-doc link to code such as ``[`check`]``, or, in a doc comment, a Markdown heading.
+fn starts_sentence(comment: &LineComment<'_>) -> bool {
+    let start = comment.content.trim_start();
+    let is_heading = comment.marker != "//" && start.starts_with('#');
+    let starts = start
+        .starts_with(|next: char| next.is_uppercase() || next.is_ascii_digit() || next == '`')
+        || start.starts_with("[`")
+        || is_heading;
+    assert!(!starts || !start.is_empty(), "an empty comment starts no sentence");
+    starts
 }
 
 /// The id of the rule that comments hold no history.
@@ -162,7 +232,8 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
 /// The line comment `body`, which starts with `//`, on `line`, as if it stood on a line of its
 /// own: the caller says whether code precedes it.
 fn line_comment(body: &str, line: u32) -> LineComment<'_> {
-    assert!(body.starts_with("//") && !body.contains('\n'), "a line comment is one line");
+    assert!(body.starts_with("//"), "a line comment is one line");
+    assert!(!body.contains('\n'), "a line comment is one line");
     let (marker, content) = if body.starts_with("///") && !body.starts_with("////") {
         ("///", &body[3..])
     } else if let Some(content) = body.strip_prefix("//!") {
@@ -177,7 +248,8 @@ fn line_comment(body: &str, line: u32) -> LineComment<'_> {
 /// at or before `index` reads on from the next byte): a literal or a block comment may start
 /// there, and a character literal is skipped whole.
 fn code_step(text: &str, index: usize) -> (Lexer, usize) {
-    assert!(text.is_char_boundary(index) && index < text.len(), "a step starts at a character");
+    assert!(text.is_char_boundary(index), "a step starts at a character");
+    assert!(index < text.len(), "a step starts at a character");
     let rest = &text[index..];
     let follows_word =
         text[..index].ends_with(|previous: char| previous.is_alphanumeric() || previous == '_');
@@ -1082,7 +1154,7 @@ fn pushes_only_main(block: &[(usize, usize, &str)]) -> bool {
 /// The `if:` condition of a job, from its `entry`, on one line, without `${{ }}`. A folded
 /// `>-` or `|` value is joined from the lines below.
 fn job_condition(entry: &YamlEntry<'_, '_>) -> String {
-    assert!(entry.key == "if", "the entry is the job's `if:`");
+    assert_eq!(entry.key, "if", "the entry is the job's `if:`");
     let mut parts = Vec::new();
     if !entry.value.starts_with(['>', '|']) {
         parts.push(entry.value);
@@ -1329,7 +1401,7 @@ fn reads_whole_github(code: &str) -> bool {
                 if quoted && character != '\'' { ' ' } else { character }
             })
             .collect();
-        assert!(bare.chars().count() == inside.chars().count(), "literals are blanked in place");
+        assert_eq!(bare.chars().count(), inside.chars().count(), "literals are blanked in place");
         found = found
             || bare.match_indices("github").any(|(start, word)| {
                 let before = bare.get(..start).and_then(|text| text.chars().next_back());
@@ -1448,7 +1520,8 @@ fn key_step_problems(step: &[(usize, usize, &str)]) -> Vec<(usize, String)> {
 /// True if `code` has the YAML key `key`, quoted or not and in any case: followed by `:`, at the
 /// start or after a space, `{` or `,`.
 fn names_yaml_key(code: &str, key: &str) -> bool {
-    assert!(!key.is_empty() && key == key.to_ascii_lowercase(), "a key is lower-case");
+    assert!(!key.is_empty(), "a key is lower-case");
+    assert_eq!(key, key.to_ascii_lowercase(), "a key is lower-case");
     let lower = code.to_ascii_lowercase();
     let spellings = [key.to_owned(), format!("\"{key}\""), format!("'{key}'")];
     let found = spellings.iter().any(|spelling| {
@@ -1789,7 +1862,7 @@ mod tests {
     // Goal: debt markers are flagged with their line number.
     #[test]
     fn debt_marker_rule_fires() {
-        let source = format!("fn main() {{}}\n// {}: later\n", concat!("TO", "DO"));
+        let source = format!("fn main() {{}}\n// {}: later.\n", concat!("TO", "DO"));
         let violations = check(Path::new("fixture.rs"), &source);
         assert_eq!(violations.len(), 1);
         assert_eq!((violations[0].rule, violations[0].line), ("debt-marker", 2));
@@ -1936,6 +2009,50 @@ mod tests {
         );
         let fixture = "// path: crates/solver/src/x#1.rs\n// Issue #2.\n";
         assert_eq!(history_lines(fixture), [2]);
+    }
+
+    /// The lines on which `comment-sentence` reports in the Rust source `text` at `path`.
+    fn sentence_lines_at(path: &str, text: &str) -> Vec<u32> {
+        let violations = check(Path::new(path), text);
+        let sentence = violations.iter().filter(|violation| violation.rule == "comment-sentence");
+        sentence.map(|violation| violation.line).collect()
+    }
+
+    /// The lines on which `comment-sentence` reports in the Rust source `text`.
+    fn sentence_lines(text: &str) -> Vec<u32> {
+        sentence_lines_at("crates/solver/src/a.rs", text)
+    }
+
+    // Goal: a comment block on lines of its own that starts in lower case is reported on its
+    // first line, and one that ends without `.`, `:`, `?` or a code block on its last line.
+    #[test]
+    fn comment_sentence_rule_fires() {
+        let none: [u32; 0] = [];
+        assert_eq!(sentence_lines("// fills the cells.\nfn a() {}\n"), [1]);
+        assert_eq!(sentence_lines("/// Fills the cells\nfn a() {}\n"), [1]);
+        assert_eq!(sentence_lines("//! fills\n//!\n//! the cells\n"), [1, 3], "both ends");
+        assert_eq!(sentence_lines("fn a() {\n    // é cells.\n}\n"), [2], "lower case");
+        assert_eq!(sentence_lines("// 71 lines.\n// ----\n//\nfn a() {}\n"), none, "a numeral");
+        assert_eq!(sentence_lines("// # Cells.\nfn a() {}\n"), [1], "a heading only in docs");
+        assert_eq!(sentence_lines("/// Fills.\n// the cells\nfn a() {}\n"), [2, 2], "two kinds");
+        assert_eq!(sentence_lines("/// ```\n/// a\n/// ```\n/// Then\nfn a() {}\n"), [4]);
+        assert_eq!(sentence_lines("/// Fills the cells.\n///\nfn a() {}\n"), none, "blank end");
+        assert_eq!(sentence_lines("/// `a` fills:\n/// - b\n/// - c?\nfn a() {}\n"), none);
+        assert_eq!(sentence_lines("/// [`a`] fills (b.)\nfn a() {}\n"), none);
+        assert_eq!(sentence_lines("/// # A\n///\n/// ```\n/// a\n/// ```\nfn a() {}\n"), none);
+        assert_eq!(sentence_lines("//\nfn a() {}\n"), none, "an empty comment");
+    }
+
+    // Goal: end-of-line comments, `lints/ui/` and a fixture's virtual-path line are exempt, and
+    // an end-of-line comment joins no block below it.
+    #[test]
+    fn comment_sentence_exemptions_hold() {
+        let none: [u32; 0] = [];
+        assert_eq!(sentence_lines("fn a() {} // a phrase\n"), none);
+        assert_eq!(sentence_lines("fn a() {} // a phrase\n// Then a sentence.\n"), none);
+        assert_eq!(sentence_lines("fn a() {} // a phrase\n// then\n"), [2, 2], "both ends");
+        assert_eq!(sentence_lines_at("lints/ui/a.rs", "// a phrase\nfn a() {}\n"), none);
+        assert_eq!(sentence_lines("// path: crates/solver/src/b.rs\n// Fixture.\n"), none);
     }
 
     /// The lines on which `workflow-event` reports in the workflow `text`.
@@ -2450,8 +2567,13 @@ mod tests {
     #[test]
     fn yaml_keys_are_whole_words() {
         let names = |code: &str| super::names_yaml_key(code, "ref");
-        assert!(names("ref: a") && names("with: {ref: a}") && names("with: {a: 1,ref: b}"));
-        assert!(!names("href: a") && !names("refs: a") && !names("ref") && !names("a: ref"));
+        assert!(names("ref: a"));
+        assert!(names("with: {ref: a}"));
+        assert!(names("with: {a: 1,ref: b}"));
+        assert!(!names("href: a"));
+        assert!(!names("refs: a"));
+        assert!(!names("ref"));
+        assert!(!names("a: ref"));
     }
 
     // Goal: steps are read whether their `- ` items sit below `steps:` or at its indentation,

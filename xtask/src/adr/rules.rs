@@ -182,7 +182,7 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
 
 /// The violation of `adr-kind` for the technical ADR `entry`, which does `what` to a policy ADR.
 fn kind_violation(entry: &Entry, what: &str) -> Violation {
-    assert!(entry.kind == Kind::Technical, "only a technical ADR is misfiled this way");
+    assert_eq!(entry.kind, Kind::Technical, "only a technical ADR is misfiled this way");
     let message = format!(
         "this technical ADR {what}, and a decision that changes policy is a policy ADR: move it \
          to {}/, where the code owner approves it, or split the change to the policy ADR into a \

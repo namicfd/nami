@@ -492,7 +492,8 @@ mod tests {
     fn the_work_directory_is_outside_the_head() {
         let head = Path::new("/tmp/nami-head");
         let default = super::work_directory(None, head).unwrap();
-        assert!(!default.starts_with(head) && default.starts_with(env::temp_dir()));
+        assert!(!default.starts_with(head));
+        assert!(default.starts_with(env::temp_dir()));
         assert!(super::work_directory(Some(&head.join("target")), head).is_err());
         assert_eq!(super::work_directory(Some(Path::new("/w")), head), Ok("/w".into()));
     }

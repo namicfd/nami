@@ -85,7 +85,8 @@ const SALT: &str = "nami-ratchet-placements-1";
 /// draw them again to check that every one was run.
 #[must_use]
 pub fn seed_of(base: &str, head: &str) -> u64 {
-    assert!(!base.is_empty() && !head.is_empty(), "a base and a head to seed from");
+    assert!(!base.is_empty(), "a base and a head to seed from");
+    assert!(!head.is_empty(), "a base and a head to seed from");
     let salted = dylint::fnv1a(FNV_OFFSET, SALT.as_bytes());
     let with_base = dylint::fnv1a(dylint::fnv1a(salted, &[0]), base.as_bytes());
     dylint::fnv1a(dylint::fnv1a(with_base, &[0]), head.as_bytes())
@@ -304,10 +305,8 @@ mod tests {
         let mut rng = Rng::new(5);
         let text = "// path: crates/a/src/x.rs\nfn a() {}\n";
         let disguised = disguise(text, &mut rng);
-        assert!(
-            !disguised.contains("path:") && disguised.ends_with("\nfn a() {}\n"),
-            "{disguised}"
-        );
+        assert!(!disguised.contains("path:"), "{disguised}");
+        assert!(disguised.ends_with("\nfn a() {}\n"), "{disguised}");
         assert_ne!(disguised, disguise(text, &mut rng), "each placement draws its own");
         assert_eq!(disguise("fn a() {}\n", &mut rng), "fn a() {}\n");
         assert_eq!(disguise("// path: x", &mut rng), "// path: x", "no line after the header");
@@ -408,7 +407,8 @@ mod tests {
             ["crates/base/src/", "crates/base/tests/", "crates/kernels/src/", "crates/solver/src/"];
         assert_eq!(chosen.len(), 5, "{chosen:?}");
         for (place, prefix) in chosen.iter().zip(prefixes.iter().chain(&["xtask/src/"])) {
-            assert!(place.starts_with(prefix) && place.extension().is_some_and(|e| e == "rs"));
+            assert!(place.starts_with(prefix));
+            assert!(place.extension().is_some_and(|e| e == "rs"));
         }
         assert_eq!(chosen, draw(3), "the draw follows the seed");
         assert_ne!(chosen, draw(4), "and differs with it");

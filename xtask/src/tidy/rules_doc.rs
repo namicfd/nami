@@ -61,7 +61,8 @@ pub(crate) fn check(root: &Path) -> io::Result<Vec<Violation>> {
          (ADR-20261201-1517)"
     );
     let violation = Violation::new(path, 0, "rules-doc", message);
-    assert!(violation.path == path && violation.line == 0, "a whole-file violation of the path");
+    assert_eq!(violation.path, path, "a whole-file violation of the path");
+    assert_eq!(violation.line, 0, "a whole-file violation of the path");
     Ok(vec![violation])
 }
 
@@ -367,11 +368,8 @@ mod tests {
             );
             let position =
                 text.find(&cells).unwrap_or_else(|| panic!("`{}` has a row", built.identifier));
-            assert!(
-                built_at < position && position < planned_at,
-                "`{}` is a test or CI job",
-                built.identifier
-            );
+            assert!(built_at < position, "`{}` is a test or CI job", built.identifier);
+            assert!(position < planned_at, "`{}` is a test or CI job", built.identifier);
         }
         assert!(text.contains("carries 2 `[review]` tags"), "review tags are counted");
         assert!(
@@ -385,7 +383,8 @@ mod tests {
         assert!(text.contains("`doc-tool-name` on the style guide included"), "it still runs");
         assert!(text.contains("| `direct-libm` | paths that start with `libm::`"), "path bans");
         assert!(text.contains("`debug_assert!`, `debug_assert_eq!`, `debug_assert_ne!`"));
-        assert!(text.ends_with(".\n") && !text.ends_with("\n\n"), "one trailing newline");
+        assert!(text.ends_with(".\n"), "one trailing newline");
+        assert!(!text.ends_with("\n\n"), "one trailing newline");
     }
 
     // Goal: a tree without the document passes; a committed copy fails, even one that is

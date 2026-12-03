@@ -1165,7 +1165,8 @@ mod tests {
         let quiet = without_adrs(clash_fake());
         let quiet_output = run(&quiet, &["clashes", "--pr", "#51", "--comment"]).unwrap();
         assert_eq!(quiet_output, "#51 adds no ADR ID that is in use elsewhere\n");
-        assert!(quiet.posted.borrow().is_empty() && quiet.edited.borrow().is_empty());
+        assert!(quiet.posted.borrow().is_empty());
+        assert!(quiet.edited.borrow().is_empty());
     }
 
     // Goal: a stamp that main already has moves to the first minute after it that nobody has.
@@ -1224,7 +1225,8 @@ mod tests {
         });
         let output = run(&fake, &["clashes", "--pr", "51", "--comment"]).unwrap();
         assert!(output.ends_with("the comment is up to date\n"), "{output}");
-        assert!(fake.edited.borrow().is_empty() && fake.posted.borrow().is_empty());
+        assert!(fake.edited.borrow().is_empty());
+        assert!(fake.posted.borrow().is_empty());
     }
 
     /// A failed run of PR 51, which left the queue: open, not merged, not queued, no newer run.
@@ -1270,7 +1272,8 @@ mod tests {
         for planted in ["0022-x.md", "rm -rf", "@", "evil.example", "ignore previous", "slow"] {
             assert!(!body.contains(planted), "{planted}\n---\n{body}");
         }
-        assert!(!body.contains("lints (UI tests)") && !body.contains("Architecture"), "{body}");
+        assert!(!body.contains("lints (UI tests)"), "{body}");
+        assert!(!body.contains("Architecture"), "{body}");
     }
 
     // Goal: a PR that the bot did not open is filed with `needs-decision`, so that agents do
@@ -1371,14 +1374,10 @@ mod tests {
         assert_eq!(workflow_client.issue_reads.get(), 1, "the issues are read once");
         assert!(filing_client.run_reads.borrow().is_empty(), "the filing token reads no run");
         assert_eq!(filing_client.issue_reads.get(), 0, "the filing token reads no issue");
-        assert!(
-            workflow_client.filed.borrow().is_empty() && filing_client.filed.borrow().is_empty(),
-            "nothing is filed"
-        );
-        assert!(
-            workflow_client.posted.borrow().is_empty() && filing_client.posted.borrow().is_empty(),
-            "no comment on the `ci` run's issue"
-        );
+        assert!(workflow_client.filed.borrow().is_empty(), "nothing is filed");
+        assert!(filing_client.filed.borrow().is_empty(), "nothing is filed");
+        assert!(workflow_client.posted.borrow().is_empty(), "no comment on the `ci` run's issue");
+        assert!(filing_client.posted.borrow().is_empty(), "no comment on the `ci` run's issue");
     }
 
     // Goal: when the run that an open issue records can no longer be read, as after GitHub
@@ -1399,7 +1398,8 @@ mod tests {
         let unblock = "While #9 is open, no failed queue run of its PR is filed: if run 900 is \
                        gone for good, closing #9 unblocks filing";
         assert!(error.ends_with(unblock), "{error}");
-        assert!(gone.filed.borrow().is_empty() && gone.posted.borrow().is_empty());
+        assert!(gone.filed.borrow().is_empty());
+        assert!(gone.posted.borrow().is_empty());
     }
 
     // Goal: a re-run of a run finds that run's own issue by its title and files nothing, also
@@ -1414,7 +1414,8 @@ mod tests {
         let rerun = run(&again, &["failed", "--run", "901"]).unwrap();
         assert_eq!(rerun, "#70 already records that run 901 of #51 failed; not filed again\n");
         assert_eq!(*again.run_reads.borrow(), [901], "the title is enough");
-        assert!(again.filed.borrow().is_empty() && again.posted.borrow().is_empty());
+        assert!(again.filed.borrow().is_empty());
+        assert!(again.posted.borrow().is_empty());
         let ci_issue = Fake { issues: issues() + &ci_issue_line(9, 900), ..dropped() };
         let ci_rerun = run(&ci_issue, &["failed", "--run", "900"]).unwrap();
         assert_eq!(ci_rerun, "#9 already records that run 900 of #51 failed; not filed again\n");
@@ -1620,10 +1621,8 @@ mod tests {
         assert_eq!(*workflow_client.run_reads.borrow(), [900, 800], "the run and the earlier one");
         assert!(filing_client.run_reads.borrow().is_empty(), "the filing client reads no run");
         assert!(workflow_client.filed.borrow().is_empty(), "the workflow's token files nothing");
-        assert!(
-            workflow_client.posted.borrow().is_empty()
-                && workflow_client.edited.borrow().is_empty()
-        );
+        assert!(workflow_client.posted.borrow().is_empty());
+        assert!(workflow_client.edited.borrow().is_empty());
         let filed = filing_client.filed.borrow();
         assert_eq!(filed.len(), 1, "the filing client creates the issue");
         assert!(
@@ -1665,7 +1664,8 @@ mod tests {
         let failed = output.expect_err("#51 is newer than #45, so it moves and fails");
         assert!(failed.contains("\ncommented on #51\n"), "posted: {failed}");
         assert_eq!(clients.0.posted.borrow().len(), 1, "the workflow's token posts");
-        assert!(clients.1.posted.borrow().is_empty() && clients.1.filed.borrow().is_empty());
+        assert!(clients.1.posted.borrow().is_empty());
+        assert!(clients.1.filed.borrow().is_empty());
     }
 
     // Goal: with `NAMI_FILING_TOKEN` set, the read client never sees it and the filing client
@@ -1685,7 +1685,8 @@ mod tests {
         let filing = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
         assert_eq!(environment(&writes), [filing, removed]);
         let (shared_reads, shared_writes) = super::clients(root, super::Filing::Shared);
-        assert!(environment(&shared_reads).is_empty() && environment(&shared_writes).is_empty());
+        assert_eq!(environment(&shared_reads), []);
+        assert_eq!(environment(&shared_writes), []);
     }
 
     // Goal: malformed commands and numbers are errors that show the usage.
@@ -1730,9 +1731,11 @@ mod tests {
         let posted = filing_client.posted.borrow();
         assert_eq!(posted.len(), 1, "one comment");
         let marker = format!("<!-- nami-requeue head={PR_HEAD} group={SHA} -->");
-        assert!(posted[0].0 == 51 && posted[0].1.starts_with(&marker), "{posted:?}");
+        assert_eq!(posted[0].0, 51, "{posted:?}");
+        assert!(posted[0].1.starts_with(&marker), "{posted:?}");
         let nothing_filed = filing_client.filed.borrow().is_empty();
-        assert!(nothing_filed && workflow_client.filed.borrow().is_empty(), "no issue");
+        assert!(nothing_filed, "no issue");
+        assert!(workflow_client.filed.borrow().is_empty(), "no issue");
     }
 
     // Goal: everything else is filed as before, with nothing re-queued or commented: a real
@@ -1780,9 +1783,11 @@ mod tests {
         let ours = comment(5, CI_LOGIN, &super::requeue::comment(51, 899, PR_HEAD, SHA));
         let late = Fake { comments: ours, ..transient() };
         let output = run(&late, &["failed", "--run", "900"]).unwrap();
-        assert!(output.contains("re-queued at") && output.contains("nothing to file"), "{output}");
+        assert!(output.contains("re-queued at"), "{output}");
+        assert!(output.contains("nothing to file"), "{output}");
         let untouched = late.enqueued.borrow().is_empty() && late.posted.borrow().is_empty();
-        assert!(untouched && late.filed.borrow().is_empty(), "no second re-queue, no issue");
+        assert!(untouched, "no second re-queue, no issue");
+        assert!(late.filed.borrow().is_empty(), "no second re-queue, no issue");
 
         let refused = Fake { enqueue: Enqueue::Refused, ..transient() };
         let again = run(&refused, &["failed", "--run", "900"]).unwrap();
@@ -1792,7 +1797,8 @@ mod tests {
         let raced = Fake { enqueue: Enqueue::RefusedQueuedByOther, ..transient() };
         let raced_out = run(&raced, &["failed", "--run", "900"]).unwrap();
         assert!(raced_out.contains("in the merge queue already"), "{raced_out}");
-        assert!(raced.filed.borrow().is_empty() && raced.posted.borrow().is_empty());
+        assert!(raced.filed.borrow().is_empty());
+        assert!(raced.posted.borrow().is_empty());
 
         let unrecorded = Fake { refuse_comment: true, ..transient() };
         let kept = run(&unrecorded, &["failed", "--run", "900"]).unwrap();

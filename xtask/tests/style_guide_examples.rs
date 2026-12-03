@@ -613,8 +613,16 @@ fn blocks(text: &str) -> Vec<Block> {
         open = match (open.take(), fence) {
             (Some((block, opener)), Some(rest)) => {
                 lists.after_text = false;
+                // The message is the report, which starts with the place, so it stays in
+                // `assert!`, whose message is not prefixed as `assert_eq!`'s is.
+                let at_opener = indent == opener;
                 assert!(
-                    indent == opener && rest.trim().is_empty(),
+                    at_opener,
+                    "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
+                     indentation of its opener, which is {opener} spaces"
+                );
+                assert!(
+                    rest.trim().is_empty(),
                     "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
                      indentation of its opener, which is {opener} spaces"
                 );
@@ -1192,7 +1200,7 @@ fn format_problems(root: &Path, directory: &Path, examples: &[&Block]) -> Vec<St
         }
     }
     if !canary_fired {
-        // rustfmt reports nothing when an example does not parse: say so at the examples.
+        // The formatter reports nothing when an example does not parse: say so at the examples.
         let stderr = String::from_utf8_lossy(&format.stderr);
         assert!(!stderr.trim().is_empty(), "rustfmt must report the canary; it said: {stdout}");
         problems.push(format!("{STYLE_GUIDE}: rustfmt cannot read the examples:\n{stderr}"));

@@ -77,7 +77,8 @@ fn leaf_recipes(all: &[Recipe], recipe: &str) -> Vec<String> {
             .unwrap_or_else(|| panic!("a recipe `{name}`"))
     };
     let top = find(recipe);
-    assert!(!top.has_body && !top.dependencies.is_empty(), "`{recipe}` only groups recipes");
+    assert!(!top.has_body, "`{recipe}` only groups recipes");
+    assert!(!top.dependencies.is_empty(), "`{recipe}` only groups recipes");
     let mut pending: Vec<String> = top.dependencies.clone();
     let mut leaves: Vec<String> = Vec::new();
     for _ in 0..VISIT_LIMIT {
@@ -400,8 +401,13 @@ fn check_preamble(preamble: &str) {
             let parent = keys.last().unwrap_or_else(|| panic!("a top-level key above: {line}"));
             if *parent == "env" {
                 let entry = plain_entry(place, line);
+                assert_eq!(
+                    entry.column, ENV_KEY_COLUMN,
+                    "the workflow's `env:` sets only WORKFLOW_ENV of \
+                     xtask/tests/ci_gate_recipes.rs, two spaces deep: {line}"
+                );
                 assert!(
-                    entry.column == ENV_KEY_COLUMN && WORKFLOW_ENV.contains(&entry.key),
+                    WORKFLOW_ENV.contains(&entry.key),
                     "the workflow's `env:` sets only WORKFLOW_ENV of \
                      xtask/tests/ci_gate_recipes.rs, two spaces deep: {line}"
                 );
@@ -500,7 +506,7 @@ fn check_needed_job(job: &Job) -> Path {
             continue;
         }
         if entry.key == "if" {
-            assert!(path == Path::Always, "job `{key}` has at most one `if:`: {line}");
+            assert_eq!(path, Path::Always, "job `{key}` has at most one `if:`: {line}");
             path = job_path(key, &entry, line);
             continue;
         }

@@ -188,7 +188,8 @@ fn a_refused_claim_is_an_error_and_a_stacked_one_holds() {
         Err(ClaimError::Git(message)) => message.clone(),
         other => panic!("a refused claim is a git error: {other:?}"),
     };
-    assert!(message.contains("did not create the branch") && message.contains("nope"), "{message}");
+    assert!(message.contains("did not create the branch"), "{message}");
+    assert!(message.contains("nope"), "{message}");
     fs::remove_file(root.join("remote.git/hooks/pre-receive")).expect("removed");
     let script = r#"read old new ref
 [ -e stacked ] && exit 0
