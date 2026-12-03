@@ -15,6 +15,9 @@
 //! - `pre-bash`: refuses a Bash command that holds a heredoc ([`heredoc`]) and tells the agent to
 //!   write the text with the Write tool and pass the file. It needs no checkout. A payload it
 //!   cannot read lets the command run, so that a broken payload never blocks every command.
+//!   `.claude/settings.json` builds it in its own target directory, `target/pre-bash-hook`: in the
+//!   shared one, every Bash command would wait for cargo's build lock while a build runs in the
+//!   project checkout.
 //!
 //! # Which checkout, and whose rules
 //!

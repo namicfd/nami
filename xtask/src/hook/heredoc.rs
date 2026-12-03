@@ -21,8 +21,11 @@
 //!
 //! - A command run by another interpreter from a quoted string, as in `bash -c '..'` or `eval
 //!   "$text"`, is not looked into, nor is a script file.
-//! - `case` patterns end in `)`, which closes a `$(` early, so a heredoc later inside that
-//!   substitution may be missed; `${..}` expansions are read as plain words.
+//! - `case` patterns end in `)`, which closes a `$(` early. Unquoted, the scan reads on in shell
+//!   words and still finds a later heredoc; inside double quotes, as in `"$(case $y in a) ..;;
+//!   esac; cat <<EOF ..)"`, it reads on as quoted text and misses it.
+//! - `${..}` expansions and the old `$[..]` arithmetic are read as plain words, so a `<<` in them,
+//!   as in `${x//<<EOF/}`, is refused.
 //! - `$((` and `((` always open arithmetic, even where bash would read a subshell in a subshell, as
 //!   in `((cd a; cat <<EOF) )`.
 //! - Nesting deeper than [`DEPTH_MAX`] ends the scan with no finding, so the hook fails open.
@@ -42,7 +45,9 @@ enum Context {
     Backquoted,
     /// Inside double quotes, closed by `"`.
     DoubleQuoted,
-    /// Inside `$((` or `((`, closed by `))`; holds the number of inner `(` still open.
+    /// Inside `$((` or `((`, closed by `))`, or by a lone `)` when no inner `(` is open, which
+    /// is how a subshell in a substitution such as `$((cd a) )` ends; holds the number of
+    /// inner `(` still open.
     Arithmetic(u32),
 }
 
@@ -128,12 +133,25 @@ impl Scan<'_> {
     /// Closes the innermost context after moving `count` bytes forward. The outermost one stays
     /// open, so a stray `)` is read as a plain byte.
     fn close(&mut self, count: usize) -> Step {
+        let innermost = *self.stack.last().expect("the scan is inside a context");
+        let closing = match innermost {
+            Context::Words | Context::Arithmetic(_) => b')',
+            Context::Backquoted => b'`',
+            Context::DoubleQuoted => b'"',
+        };
+        assert_eq!(self.at(0), Some(closing), "{innermost:?} closes only at its closing byte");
         if self.stack.len() > 1 {
-            let closed = self.stack.pop();
-            assert!(closed.is_some(), "a context was open to close");
+            self.stack.truncate(self.stack.len() - 1);
         }
-        assert!(!self.stack.is_empty(), "the outermost context stays open");
         self.advance(count)
+    }
+
+    /// Asserts that a quoted string skipped up to the position ended at its closing quote, or
+    /// that nothing closed it and the scan is at the end.
+    fn assert_past_quote(&self) {
+        let previous = self.position.checked_sub(1).and_then(|index| self.bytes.get(index));
+        let at_end = self.position == self.bytes.len();
+        assert!(at_end || previous == Some(&b'\''), "a quoted string ends at a quote");
     }
 
     /// One step in shell words, outside any quotes.
@@ -216,12 +234,14 @@ impl Scan<'_> {
         assert_eq!(self.at(0), Some(b'\''), "the scan is at an opening quote");
         let rest = self.bytes.get(self.position + 1..).unwrap_or_default();
         let length = rest.iter().position(|&byte| byte == b'\'').map_or(rest.len(), |at| at + 1);
-        assert!(length <= rest.len(), "the string ends within the command");
-        self.advance(1 + length)
+        let step = self.advance(1 + length);
+        self.assert_past_quote();
+        step
     }
 
     /// Moves past a `$'..'` string, in which a backslash escapes the next byte.
     fn skip_ansi_quoted(&mut self) -> Step {
+        assert!(self.continues_with(b"$'"), "the scan is at an ANSI-C quote");
         let start = self.position + 2;
         let rest = self.bytes.get(start..).unwrap_or_default();
         let mut escaped = false;
@@ -237,8 +257,9 @@ impl Scan<'_> {
                 _ => {}
             }
         }
-        assert!(length <= rest.len(), "the string ends within the command");
-        self.advance(2 + length)
+        let step = self.advance(2 + length);
+        self.assert_past_quote();
+        step
     }
 
     /// True if the byte at the position starts a word: it is first, or follows a blank, a

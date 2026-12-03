@@ -43,7 +43,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cd \"$CLAUDE_PROJECT_DIR\" && PATH=\"$HOME/.cargo/bin:$PATH\" cargo xtask hook pre-bash",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && CARGO_TARGET_DIR=\"$CLAUDE_PROJECT_DIR/target/pre-bash-hook\" PATH=\"$HOME/.cargo/bin:$PATH\" cargo xtask hook pre-bash",
             "timeout": 60
           }
         ]
