@@ -954,7 +954,7 @@ pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::process::Command;
+    use std::process::{self, Command};
     use std::time::Duration;
     use std::{fs, thread};
 
@@ -998,7 +998,10 @@ mod tests {
 
     // Goal: a command that finishes in time gives its exit code and what it printed, in files
     // named for its log; one that does not is killed with its whole process group, so that a
-    // process it started dies too, gives no exit code, and says why on its stderr.
+    // process it started dies too, gives no exit code, and says why on its stderr. The started
+    // process is found by a marker in its command line, not by a file the command writes, so
+    // a slow host cannot fail the test: a grandchild that had not started when the limit hit
+    // leaves nothing to check, never a failure.
     #[cfg(unix)]
     #[test]
     fn the_null_run_has_a_time_limit() {
@@ -1010,23 +1013,25 @@ mod tests {
         assert_eq!((exit, stdout.as_str(), stderr.as_str()), (Some(3), "out\n", "err\n"));
         let kept = fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
         assert_eq!(kept, "err\n", "the output is kept per workspace");
-        let pid_file = work.root().join("grandchild.pid");
-        let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
+        // The grandchild is a shell whose `$0`, and so its command line, is the marker; the `:`
+        // after `sleep` keeps it from exec-ing `sleep`, which would drop the marker.
+        let marker = format!("nami-null-grandchild-{}", process::id());
+        let script = format!("sh -c 'sleep 30; :' {marker} & wait");
         let mut slow = Command::new("sh");
         let _slow = slow.args(["-c", &script]);
         let (killed, _, why) = super::output_within(&mut slow, &log, 1).unwrap();
         assert_eq!(killed, None);
         assert!(why.contains("did not finish within 1 s; its process group was killed"), "{why}");
-        let pid = fs::read_to_string(&pid_file).unwrap();
         let alive = || {
-            let probe = Command::new("kill").args(["-0", pid.trim()]).output();
-            probe.unwrap().status.success()
+            let probe = Command::new("pgrep").args(["-f", &marker]).output().unwrap();
+            assert!(matches!(probe.status.code(), Some(0 | 1)), "pgrep failed: {probe:?}");
+            probe.status.success()
         };
         let gone = (0..50).any(|_| {
             thread::sleep(Duration::from_millis(100));
             !alive()
         });
-        assert!(gone, "the grandchild {} was killed with its group", pid.trim());
+        assert!(gone, "the grandchild {marker} was killed with its group");
         assert_eq!(super::polls_within(1), 5, "200 ms apart");
         assert_eq!(super::polls_within(super::NULL_SECONDS_MAX), 18_000, "an hour");
     }
