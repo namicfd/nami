@@ -50,8 +50,8 @@ the owner.
 ## Order
 
 Most of the plan is one line, inserted into the guardrails chain between `doc-example-sync` and
-`usize-alias`. A few tasks run beside it, and M0 starts at `rustdoc-gate`, not at the end. A `*`
-marks the tasks that merge on the ratchet's proof:
+`usize-alias`. A few tasks run beside it, and M0 starts after `rustdoc-gate`, `miri` and
+`test-cheat-lints`, not at the end. A `*` marks the tasks that merge on the ratchet's proof:
 
 ```
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
@@ -106,13 +106,14 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
-  `same-type-params`, `test-cheat-lints` or `bans-and-file-rules`, so they run at the same time
-  as those. `rustdoc-gate`, which owns all of `crates`, comes after `miri` and the bans. Whichever
-  of the bans and the code of `test-integrity` and `miri` lands second meets the other: the bans
-  fix a firing in code that landed before them, as the paragraph after this list says for
-  firings that the scan missed, and code that lands after the bans follows them.
-  `claim-session-id` edits only `xtask/src/hook.rs` and `xtask/src/task.rs`, so it runs beside
-  `clippy-fixtures`.
+  `same-type-params` or `test-cheat-lints`, so they run at the same time as those, and `miri`
+  shares none with `bans-and-file-rules` either. The bans wait for `test-integrity`, so that the
+  guard against weakened tests is in place before they fix firings in test code; `rustdoc-gate`,
+  which owns all of `crates`, comes after `miri` and the bans. Whichever of the bans and `miri`
+  lands second meets the other: the bans fix a firing in code that landed before them, as the
+  paragraph after this list says for firings that the scan missed, and code that lands after
+  the bans follows them. `claim-session-id` edits only `xtask/src/hook.rs` and
+  `xtask/src/task.rs`, so it runs beside `clippy-fixtures`.
   `rustfmt-nightly` waits for it, because the reformat touches every file.
 - **`comment-history` added on 2026-12-01** (maintainer: "plan this out and add it as tasks"),
   after a survey of every comment in the tree. It comes right after `lints-paths-docs`, because
@@ -140,9 +141,9 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     about 1,500 lines);
   - `assertion-comment-shape`, a sweep of about 140 assertions, and `test-integrity` after it, a
     new command and gate: two different kinds of change;
-  - `test-integrity`, `miri`, `bans-and-file-rules` and `rustdoc-gate`, which follow each other
-    and share files: after the three merges above, merging any two of them would no longer read
-    in one sitting, or would mix a new gate with a sweep;
+  - `test-integrity`, `miri`, `bans-and-file-rules` and `rustdoc-gate`, which then followed each
+    other and shared files: after the three merges above, merging any two of them would no
+    longer read in one sitting, or would mix a new gate with a sweep;
   - `retag-style-guide`, whose neighbours are ratchet tasks.
 - **Two tracking-view tasks joined this line on 2026-12-02 and left it the same day.** The
   maintainer first moved the scaffold between `lints-signatures-division` and `naming-rules`
@@ -189,7 +190,9 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
     since it no longer comes before them through the line.
   - `miri` owns the files of `crates/kernels` except `crates/kernels/src/math.rs`, which only
     `bans-and-file-rules` edits; its three tests are plain arithmetic that Miri runs. So the
-    bans no longer wait for `miri`, and `rustdoc-gate` waits for both.
+    bans no longer wait for `miri`, and `rustdoc-gate` waits for both. The bans name
+    `test-integrity` instead, which they used to wait for through `miri`, so that the guard
+    against weakened tests still lands before they fix firings in test code.
   - The open tasks up to `m0-scaffold`, counted from `naming-rules`, went from 9 steps to 7, and
     after `assertion-comment-shape` three lines run at once instead of two.
   - No tasks were merged. Every chain left before M0 holds either tasks that merge on the
@@ -846,7 +849,9 @@ as it reports a bare `#[ignore]` (ADR-20261202-1021, point 5). Its acceptance te
 `ignore_reason_rule_fires_in_cfg_attr` covers a nested `cfg_attr`. Today it matches only a bare
 `ignore` path. This task does it because it already owns `xtask/src/tidy/rust_source.rs`, where
 the rule lives; `test-integrity` runs beside `literal-and-cfg-forms`, which owns the same file.
-If `miri` lands first, fix any firing in the skips that it added.
+If `miri` lands first, its skips each carry a reason, as its section requires, so the rule has
+nothing to report there. A firing there would be one that the scan missed, in files this task
+does not own, and is handled as the note after the table says.
 
 ### rustdoc-gate
 

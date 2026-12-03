@@ -262,7 +262,8 @@
       "title": "Ban exit, abort, forget, leak, thread spawn, f64 min, max, clamp and is_nan, and Rc, Cell, Mutex and macro_rules in nami crates; kernels::math min and max; tidy workspace rules for file kinds, executable bits, text bytes, file size and orphan modules (ADR-0033)",
       "depends_on": [
         "literal-and-cfg-forms",
-        "same-type-params"
+        "same-type-params",
+        "test-integrity"
       ],
       "owner_paths": [
         "Cargo.toml",
