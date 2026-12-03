@@ -557,8 +557,9 @@ entry or making one count less needs a policy ADR (ADR-20261202-1021).
   A member glob is not expanded; that is the known limit below. No label lifts these.
 - **Symbolic links** are reported anywhere in the walked tree, and at the three excluded names
   too: the walk tests each of `target`, `lints/target` and `.git` for a link before it skips
-  it, unlike `xtask/src/ratchet/tree.rs`, which skips them first. So a link at any of those
-  names is reported, not skipped. No label lifts these, so no path the check
+  it, unlike `xtask/src/ratchet/tree.rs`, which lists such a link only when git tracks it or
+  cannot say, and skips one that git reports untracked. So a link at any of those names is
+  reported, not skipped. No label lifts these, so no path the check
   resolves passes through one.
 - **Known limit.** Other routes through Cargo manifests and Cargo config (a member glob, source
   replacement, a `paths` override) are not checked; the code owner's review of every
