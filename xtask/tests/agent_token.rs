@@ -484,14 +484,34 @@ fn git_credential_and_env_never_skip_a_refusal() {
 /// bot's credential helper; `env` writes the script's own path in its place.
 const TOPLEVEL: &str = "$(git rev-parse --show-toplevel)";
 
-// Goal: a shell set up with `env` runs git as a Claude Code session does. It has exactly the
-// `GIT_*` variables that the `env` block of `.claude/settings.json` sets, each with the same
-// value. The one exception is the bot's credential helper, where the settings find the script
-// through `git rev-parse --show-toplevel` and `env` names its own path: that value keeps the
-// text on both sides of the path, ending in `/xtask/agent-token.sh" git-credential`. Method:
-// evaluate the exports in bash and read the variables it then exports.
+/// The variables that a cleared bash shell exports after it evaluates `exports`, beyond those
+/// it exports by itself (`PWD`, `SHLVL`, `_`), as `(name, value)` pairs sorted by name.
+fn shell_exports(exports: &str) -> Vec<(String, String)> {
+    assert!(!exports.is_empty(), "there are exports to evaluate");
+    let print =
+        r#"eval "$1" && for name in $(compgen -e); do printf '%s=%s\0' "$name" "${!name}"; done"#;
+    let exported = |text: &str| -> Vec<(String, String)> {
+        let output = run(Command::new("bash").env_clear().args(["-c", print, "bash", text]));
+        let pairs = output.split('\0').filter_map(|entry| entry.split_once('='));
+        pairs.map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
+    };
+    let own = exported("");
+    assert!(!own.iter().any(|(name, _)| name.starts_with("GIT_")), "bash sets no git variable");
+    let is_own = |name: &str| own.iter().any(|(other, _)| other == name);
+    let mut added: Vec<_> =
+        exported(exports).into_iter().filter(|(name, _)| !is_own(name)).collect();
+    added.sort_unstable();
+    added
+}
+
+// Goal: a shell set up with `env` runs git as a Claude Code session does. Besides `GH_TOKEN`,
+// it exports exactly the variables that the `env` block of `.claude/settings.json` sets, each
+// with the same value. Where the settings find the bot's credential helper through
+// `git rev-parse --show-toplevel`, `env` names the checkout's root itself, so the helper is
+// exactly `!"<checkout>/xtask/agent-token.sh" git-credential`, the script that ran. Method:
+// evaluate the exports in a cleared bash and read the variables it then exports.
 #[test]
-fn env_sets_the_git_variables_that_the_settings_set() {
+fn env_sets_the_variables_that_the_settings_set() {
     let directory = scratch("env-parity");
     let key = directory.join("key.pem");
     generate_key(&key);
@@ -504,42 +524,35 @@ fn env_sets_the_git_variables_that_the_settings_set() {
     ];
     let (exported, exports, failure) = run_script(&["env"], &environment);
     assert!(exported, "env exports the variables: {failure}");
-    let print =
-        r#"eval "$1" && for name in $(compgen -e); do printf '%s=%s\0' "$name" "${!name}"; done"#;
-    let shell = run(Command::new("bash").env_clear().args(["-c", print, "bash", &exports]));
-    let mut from_env: Vec<(&str, &str)> = shell
-        .split('\0')
-        .filter_map(|entry| entry.split_once('='))
-        .filter(|(name, _)| name.starts_with("GIT_"))
-        .collect();
-    let source = fs::read_to_string(xtask::workspace_root().join(".claude/settings.json"))
-        .expect("the settings are readable");
+    let mut from_env = shell_exports(&exports);
+    let position = from_env.iter().position(|(name, _)| name == "GH_TOKEN");
+    let (_, token) = from_env.remove(position.expect("env exports GH_TOKEN"));
+    assert_eq!(token, "ghs_fake", "GH_TOKEN is the minted token");
+    let root = xtask::workspace_root();
+    let source =
+        fs::read_to_string(root.join(".claude/settings.json")).expect("the settings are readable");
     let settings = json::parse(&source).expect("the settings are JSON");
     let block = settings.get("env").and_then(Value::as_object);
-    let mut from_settings: Vec<(&str, &str)> = block
+    let mut from_settings: Vec<(String, String)> = block
         .expect("the settings have an env object")
         .iter()
-        .filter(|(name, _)| name.starts_with("GIT_"))
-        .map(|(name, value)| (name.as_str(), value.as_str().expect("env values are strings")))
+        .map(|(name, value)| (name.clone(), value.as_str().expect("env values are strings").into()))
         .collect();
-    from_env.sort_unstable();
     from_settings.sort_unstable();
-    let names = |pairs: &[(&str, &str)]| pairs.iter().map(|(name, _)| name.to_string()).collect();
-    let (env_names, settings_names): (Vec<String>, Vec<String>) =
-        (names(&from_env), names(&from_settings));
-    assert_eq!(env_names, settings_names, "env exports the settings' GIT_* variables");
+    let root_text = root.to_str().expect("the checkout's path is UTF-8");
     let mut helpers = 0_u32;
-    for ((name, value), (_, setting)) in from_env.iter().zip(&from_settings) {
-        let Some((head, tail)) = setting.split_once(TOPLEVEL) else {
-            assert_eq!(value, setting, "env sets {name} as the settings do");
-            continue;
-        };
-        helpers += 1;
-        assert!(tail.ends_with("/xtask/agent-token.sh\" git-credential"), "{name}: {setting}");
-        let same = value.starts_with(head) && value.ends_with(tail);
-        assert!(same && value.len() > head.len() + tail.len(), "{name}: {value} for {setting}");
+    for (_, value) in &mut from_settings {
+        if value.contains(TOPLEVEL) {
+            helpers += 1;
+            *value = value.replace(TOPLEVEL, root_text);
+        }
     }
     assert_eq!(helpers, 1, "one value names the credential helper by the checkout's root");
+    let script = root.join("xtask/agent-token.sh");
+    let helper = format!("!\"{}\" git-credential", script.display());
+    let names_helper = from_env.iter().any(|(_, value)| *value == helper);
+    assert!(names_helper, "env's helper runs this checkout's script, {helper}: {from_env:?}");
+    assert_eq!(from_env, from_settings, "env exports exactly the settings' variables");
     fs::remove_dir_all(&directory).expect("temporary directory is removable");
 }
 
