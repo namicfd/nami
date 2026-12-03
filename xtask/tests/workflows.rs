@@ -117,9 +117,10 @@ fn ci_installs_software_vulkan() {
     }
 }
 
-// Goal: a job that runs the workspace's tests is found whatever the shape of its step: a
-// `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, or cargo with
-// `--workspace`. A step's name, and cargo's tests without `--workspace`, run nothing of it.
+// Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
+// a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, and cargo
+// with `--workspace`. A step's name runs nothing. Cargo's tests without `--workspace` are not
+// counted (here the lints job's, which runs in `lints/`): a known limit, in `runs_the_tests`.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -153,15 +154,16 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     };
     assert_eq!(job("", "", ""), Ok(()), "a job that installs first and skips nothing passes");
     let skipped = [
-        ("    if: false\n", "", ""),
-        ("", "        if: false\n", ""),
-        ("", "", "        if: false\n"),
-        ("", "", "        continue-on-error: true\n"),
-        ("", "        continue-on-error: true\n", ""),
+        ("    if: false\n", "", "", "skips nothing"),
+        ("", "        if: false\n", "", "skips nothing"),
+        ("", "", "        if: false\n", "skips nothing"),
+        ("", "", "        continue-on-error: true\n", "continue-on-error"),
+        ("", "        continue-on-error: true\n", "", "continue-on-error"),
     ];
-    for (head, install, test) in skipped {
+    for (head, install, test, reason) in skipped {
         let outcome = job(head, install, test);
-        assert!(outcome.is_err(), "rejected: {head:?} {install:?} {test:?}");
+        let error = outcome.expect_err("rejected");
+        assert!(error.contains(reason), "rejected for {reason:?}: {error}");
     }
 }
 
@@ -205,8 +207,8 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     let (Some(loader), Some(install), Some(tests)) = found else {
         return Err(format!("job `{key}` installs the loader and the packages, and tests"));
     };
-    if !(driver < install && loader < tests && install < tests) {
-        return Err(format!("job `{key}` checks, then installs, then tests"));
+    if !(driver < install && loader < install && install < tests) {
+        return Err(format!("job `{key}` checks for the driver and the loader, installs, tests"));
     }
     let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));
     let through = next_step.map_or(job.lines.len(), |offset| tests + 1 + offset);
@@ -232,10 +234,18 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-/// True if `line`, a job's trimmed line, runs the workspace's tests, in any shape the workflows
-/// use: `run: <command>`, `- run: <command>`, or a line of a `run: |` block. The command is
-/// `just test`, `just test-checked`, or cargo's `test` or `nextest run` with `--workspace`. A
-/// step's `name:` runs nothing.
+/// True if `line`, a job's trimmed line, runs the workspace's tests in one of the shapes `ci.yml`
+/// uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block, where the
+/// command contains `just test` (`just test-checked` too), or cargo's `test` or `nextest run`
+/// with `--workspace` on the same line. A step's `name:` runs nothing.
+///
+/// Known limit: other spellings are not matched, and a job that uses only them is not checked
+/// at all: a command split over lines by a trailing `\`, `cargo +<toolchain> test`, `--all`,
+/// and a plain `cargo test` at the root, which this line-by-line match cannot tell apart from
+/// the lints job's `cargo test` in `lints/` without reading the step's `working-directory:`.
+/// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
+/// a missing install shows as a red run; what goes unchecked for it is an `if:` or
+/// `continue-on-error:` that hides its tests.
 fn runs_the_tests(line: &str) -> bool {
     let step = line.strip_prefix("- ").unwrap_or(line);
     if step.starts_with("name:") {
