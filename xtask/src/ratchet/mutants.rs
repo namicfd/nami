@@ -431,7 +431,7 @@ pub(crate) struct Inputs<'a> {
 }
 
 /// The first line of every mutant, by file relative to the root, per workspace whose mutation
-/// run was read and has mutants: what its null run must cover.
+/// run was read and has mutants that the tests ran: what its null run must cover.
 type Starts = BTreeMap<&'static str, BTreeMap<String, Vec<u32>>>;
 
 /// Judges the recorded runs in two steps, workspace by workspace: [`Step::Mutants`], the
@@ -520,24 +520,42 @@ fn mutation_run(
             }
         }
     }
-    if count > 0 {
+    // A mutant is placed only if the tests ran on it, caught or missed. A run whose mutants are
+    // all unviable places none, so it proves no more than a run without mutants: every hunk it
+    // changed is uncovered, and its null run has nothing to clear.
+    if !here.is_empty() {
         verdict.uncovered.extend(uncovered);
         let _replaced = starts.insert(workspace.name, here);
     } else if let Some(first) = uncovered.first() {
-        verdict.uncovered.push(format!(
-            "the rule-path change in {} yields no mutant, so mutation testing proves nothing \
-             about it (a changed constant or a deleted line makes none); {first}",
-            workspace.name
-        ));
+        verdict.uncovered.push(unplaced(workspace, count, first));
     } else {
-        // No mutant and no uncovered change: the workspace has nothing to prove.
+        // No placed mutant and no uncovered change: the workspace has nothing to prove.
     }
 }
 
+/// The unproven item of a workspace whose `count` mutants place none, so that mutation testing
+/// proves nothing about its change, naming the `first` hunk that no mutant covers.
+fn unplaced(workspace: &Workspace, count: u64, first: &str) -> String {
+    assert!(!first.is_empty(), "an uncovered hunk is named");
+    let yields = if count == 0 {
+        "yields no mutant, so mutation testing proves nothing about it (a changed constant or a \
+         deleted line makes none)"
+            .to_owned()
+    } else {
+        format!(
+            "yields only unviable mutants ({count}), which do not build, so no test runs on them \
+             and mutation testing proves nothing about it"
+        )
+    };
+    let what = format!("the rule-path change in {} {yields}; {first}", workspace.name);
+    assert!(what.ends_with(first), "the item names the uncovered hunk");
+    what
+}
+
 /// The step [`Step::NullRun`]: the null-mutant run of each workspace whose mutation run has
-/// mutants. A run whose tests fail shows that the workspace's mutant evidence proves nothing,
-/// and fails the step like a run that is missing or killed: no approval stands in for it, and
-/// the test that depends on the source text is fixed instead.
+/// mutants that the tests ran, caught or missed. A run whose tests fail shows that the workspace's
+/// mutant evidence proves nothing, and fails the step like a run that is missing or killed: no
+/// approval stands in for it, and the test that depends on the source text is fixed instead.
 fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
     verdict.enter(Step::NullRun);
     if !inputs.tools.mutants {
@@ -1039,7 +1057,7 @@ mod tests {
     // exit code agree, with cargo-mutants 27.1.0's precedence (`LabOutcome::exit_code`): 0 for
     // none missed and none timed out, 3 for any timeout, missed ones or not, and 2 for missed
     // ones without a timeout. Any timeout is no verdict that names the mutants. Zero mutants
-    // listed is read as zero, for the judge to call unproven.
+    // listed is read as zero, for the judge to call unproven; an unviable one is counted.
     #[test]
     fn mutation_runs_are_read_strictly() {
         let missed = "src/a.rs:1:1: replace a\n";
@@ -1054,6 +1072,8 @@ mod tests {
         let both = read_run(&run(Some(3), "2", [2, 0, 1, 1, 0], missed)).unwrap_err();
         assert!(both.contains("1 mutant(s) in lints timed out"), "a miss and a timeout: {both}");
         assert_eq!(read_run(&run(Some(0), "0", [0, 0, 0, 0, 0], "")), Ok((0, String::new())));
+        let unviable = run(Some(0), "1", [1, 0, 0, 0, 1], "");
+        assert_eq!(read_run(&unviable), Ok((1, String::new())), "an unviable mutant is counted");
         let inconsistent = [
             run(Some(0), "2", [2, 1, 1, 0, 0], missed),
             run(Some(0), "2", [2, 1, 0, 1, 0], ""),

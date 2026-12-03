@@ -64,7 +64,8 @@ exit "$code"
 ///   place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves `missed.txt` out while
 ///   `<dir>/src/no-missed-file` exists. The mutants listed in `<dir>/src/fake-timeout.txt` time
 ///   out: they are counted and written to `timeout.txt`, and the run exits 3, missed mutants or
-///   not, as cargo-mutants 27.1.0 does.
+///   not, as cargo-mutants 27.1.0 does. The mutants listed in `<dir>/src/fake-unviable.txt` do not
+///   build: they are counted as unviable, neither caught nor missed.
 /// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
 ///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked`, or with a
 ///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
@@ -126,6 +127,8 @@ if [ "$1" = mutants ]; then
     [ -s "$dir/src/fake-missed.txt" ] && missed=$(grep -c . "$dir/src/fake-missed.txt")
     timeouts=0
     [ -s "$dir/src/fake-timeout.txt" ] && timeouts=$(grep -c . "$dir/src/fake-timeout.txt")
+    unviable=0
+    [ -s "$dir/src/fake-unviable.txt" ] && unviable=$(grep -c . "$dir/src/fake-unviable.txt")
     mkdir -p "$output/mutants.out"
     entries=""
     while IFS= read -r mutant; do
@@ -134,16 +137,18 @@ if [ "$1" = mutants ]; then
         summary=CaughtMutant
         grep -qxF "$mutant" "$dir/src/fake-missed.txt" 2> /dev/null && summary=MissedMutant
         grep -qxF "$mutant" "$dir/src/fake-timeout.txt" 2> /dev/null && summary=Timeout
+        grep -qxF "$mutant" "$dir/src/fake-unviable.txt" 2> /dev/null && summary=Unviable
         span="{\"start\":{\"line\":$line,\"column\":1},\"end\":{\"line\":$line,\"column\":2}}"
         scenario="{\"Mutant\":{\"file\":\"$file\",\"span\":$span}}"
         entry="{\"scenario\":$scenario,\"summary\":\"$summary\"}"
         entries="${entries:+$entries,}$entry"
     done < "$listing"
     rm "$listing"
-    counts='{"outcomes":[%s],"total_mutants":%s,"missed":%s,"caught":%s,"timeout":%s,"unviable":0}'
+    counts='{"outcomes":[%s],"total_mutants":%s,"missed":%s,"caught":%s,"timeout":%s,"unviable":%s}'
     out="$output/mutants.out"
-    caught=$((total - missed - timeouts))
-    printf "$counts" "$entries" "$total" "$missed" "$caught" "$timeouts" > "$out/outcomes.json"
+    caught=$((total - missed - timeouts - unviable))
+    printf "$counts" "$entries" "$total" "$missed" "$caught" "$timeouts" "$unviable" \
+        > "$out/outcomes.json"
     if [ ! -e "$dir/src/no-missed-file" ]; then
         : > "$out/missed.txt"
         [ -e "$dir/src/fake-missed.txt" ] && cp "$dir/src/fake-missed.txt" "$out/missed.txt"
@@ -1109,6 +1114,31 @@ fn mutation_results_are_read_strictly() {
     write(&case.head(), "xtask/expect-budget.txt", "1\n");
     let owned = check(&case.base(), &case.head(), &tools).unwrap();
     assert!(owned.owner_reviews && owned.unproven.is_empty(), "{}", owned.summary());
+}
+
+// Goal: a mutant that does not build is neither caught nor missed, so a run whose only mutant
+// is unviable proves no more than a run without one: the change it made is unproven and named,
+// never covered. The same mutant caught covers it.
+#[test]
+fn an_unviable_mutant_covers_nothing() {
+    let case = Case::new("unviable");
+    write(&case.head(), "lints/src/extra.rs", "fn extra() -> Extra { Extra }\n");
+    declare_module(&case.head(), "extra");
+    let mutant = "src/extra.rs:1:1: replace extra -> Extra with Default::default()\n";
+    write(&case.head(), "lints/src/fake-mutants.txt", mutant);
+    write(&case.head(), "lints/src/fake-unviable.txt", mutant);
+    let tools = case.tools(NOTHING, "any", NOTHING, &REVIEWED);
+    let unviable = check(&case.base(), &case.head(), &tools).unwrap();
+    let counted = unviable.notes.iter().any(|note| note == "Mutants in lints: 1, missed: 0.");
+    assert!(counted, "{:?}", unviable.notes);
+    assert_eq!(unviable.unproven.len(), 1, "{}", unviable.summary());
+    let what = &unviable.unproven[0];
+    assert!(what.contains("in lints yields only unviable mutants (1)"), "{what}");
+    assert!(what.contains("lints/src/extra.rs:1 contains no mutant"), "{what}");
+    assert!(unviable.line().starts_with("ratchet: no verdict"), "{}", unviable.line());
+    write(&case.head(), "lints/src/fake-unviable.txt", "");
+    let caught = check(&case.base(), &case.head(), &tools).unwrap();
+    assert!(caught.unproven.is_empty(), "{}", caught.summary());
 }
 
 // Goal: in a merge group, the judge of an observation without mutants reads the PR's carried
