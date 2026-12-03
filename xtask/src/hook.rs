@@ -492,7 +492,9 @@ struct WorktreeWork<'a> {
 }
 
 /// Formats and checks the file that a `PostToolUse` payload names, in the checkout at `root`:
-/// with `work`, by that worktree's own rustfmt and rules first, else by this process.
+/// with `work`, by that worktree's own rustfmt and rules first, else by this process. A file
+/// that `cargo xtask tidy` does not read is only formatted, so the hook reports nothing that the
+/// gate would pass.
 fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) -> ExitCode {
     let Some(named) = json_string_field(payload, "file_path").map(PathBuf::from) else {
         return ExitCode::SUCCESS;
@@ -526,6 +528,11 @@ fn check_edit(root: &Path, payload: &str, mut work: Option<WorktreeWork<'_>>) ->
                 root.display()
             ),
         }
+    }
+    // A file that `cargo xtask tidy` does not read, such as a fixture that breaks a rule on
+    // purpose, has no violations to report: the gate would pass it.
+    if !tidy::is_walked(root, relative) {
+        return ExitCode::SUCCESS;
     }
     let violations = match tidy::check_single_file(root, relative, &text) {
         Ok(violations) => violations,
@@ -1180,6 +1187,44 @@ mod tests {
         super::WorktreeWork { budget, rustfmt: "rustfmt", cargo: "cargo" }
     }
 
+    /// A scratch checkout of its own for one test, with this workspace's toolchains and
+    /// formatting. A test that runs the hook with the workspace as its root would share the
+    /// workspace's log files, named for the process, with every other test thread.
+    fn checkout_scratch(name: &str) -> Scratch {
+        let workspace = crate::workspace_root();
+        let scratch = Scratch::new(name);
+        for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
+            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
+        }
+        scratch.write("xtask/README", "tooling\n");
+        let found = super::checkout_around(scratch.root());
+        assert_eq!(found.as_deref(), Some(scratch.root()), "the scratch tree is a checkout");
+        scratch
+    }
+
+    // Goal: an edited Rust file that `cargo xtask tidy` does not read, such as a fixture below
+    // `xtask/fixtures/` that breaks a rule on purpose, is formatted and draws no report.
+    // Method: the same text at a path that tidy reads is reported, so the test tells them apart.
+    #[test]
+    fn edit_hook_only_formats_a_file_that_tidy_skips() {
+        let scratch = checkout_scratch("hook-skipped-fixture");
+        let root = scratch.root();
+        let unsafe_block = ["un", "safe { 1 }"].concat();
+        let text = format!("fn a( )->u32{{ {unsafe_block} }}\n");
+        let formatted = format!("fn a() -> u32 {{\n    {unsafe_block}\n}}\n");
+        let feedback = ExitCode::from(EXIT_FEEDBACK);
+        for (name, expected) in
+            [("xtask/fixtures/clippy/a.rs", ExitCode::SUCCESS), ("src/a.rs", feedback)]
+        {
+            scratch.write(name, &text);
+            let file = root.join(name);
+            let payload = format!(r#"{{"tool_input":{{"file_path":"{}"}}}}"#, file.display());
+            let exit = super::check_edit(root, &payload, None);
+            assert!(is(exit, expected), "{name}: expected {expected:?}, got {exit:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), formatted, "{name}: formatted");
+        }
+    }
+
     // Goal: an unformatted Rust file is rewritten in its formatted form, and the formatted text
     // is what the tidy rules then see.
     #[test]
@@ -1197,14 +1242,9 @@ mod tests {
     // file it has no reason to change. A path that cannot be written proves it: a write fails.
     #[test]
     fn format_in_place_leaves_a_formatted_file_alone() {
-        let scratch = Scratch::new("hook-format-alone");
+        let scratch = checkout_scratch("hook-format-alone");
         let unwritable = scratch.root();
-        let text = format_in_place(
-            &crate::workspace_root(),
-            unwritable,
-            FORMATTED,
-            Some(&mut edit_work()),
-        );
+        let text = format_in_place(scratch.root(), unwritable, FORMATTED, Some(&mut edit_work()));
         assert_eq!(text.ok().as_deref(), Some(FORMATTED), "nothing to write, nothing fails");
     }
 
@@ -1212,18 +1252,14 @@ mod tests {
     // is a failure of the hook itself (exit 1). Neither is silently passed.
     #[test]
     fn format_in_place_reports_syntax_errors_and_write_failures() {
-        let scratch = Scratch::new("hook-format-errors");
-        let root = crate::workspace_root();
+        let scratch = checkout_scratch("hook-format-errors");
+        let root = scratch.root();
         scratch.write("broken.rs", "fn a( {\n");
-        let broken = format_in_place(
-            &root,
-            &scratch.root().join("broken.rs"),
-            "fn a( {\n",
-            Some(&mut edit_work()),
-        )
-        .expect_err("a syntax error cannot be formatted");
+        let broken =
+            format_in_place(root, &root.join("broken.rs"), "fn a( {\n", Some(&mut edit_work()))
+                .expect_err("a syntax error cannot be formatted");
         assert!(is(broken, ExitCode::from(EXIT_FEEDBACK)), "feedback, got {broken:?}");
-        let unwritable = format_in_place(&root, scratch.root(), UNFORMATTED, None)
+        let unwritable = format_in_place(root, root, UNFORMATTED, None)
             .expect_err("a directory cannot be written as a file");
         assert!(is(unwritable, ExitCode::FAILURE), "a failure, got {unwritable:?}");
     }
@@ -1235,12 +1271,7 @@ mod tests {
     // `rust-toolchain.toml` pins passes them as they are, so the test tells the two apart.
     #[test]
     fn edit_hook_formats_with_the_pinned_nightly() {
-        let workspace = crate::workspace_root();
-        let scratch = Scratch::new("hook-pinned-nightly");
-        for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
-            scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
-        }
-        scratch.write("xtask/README", "tooling\n");
+        let scratch = checkout_scratch("hook-pinned-nightly");
         let root = scratch.root();
         let apart = "//! A file.\n\nuse std::fs::read;\nuse std::fs::write;\n";
         let merged = "//! A file.\n\nuse std::fs::{read, write};\n";

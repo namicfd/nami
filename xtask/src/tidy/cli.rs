@@ -38,7 +38,8 @@ pub const EXIT_VIOLATIONS: u8 = 2;
 /// Checks one file, named by an absolute path, with every tidy rule that needs only that file.
 ///
 /// The rules are those of the nami checkout around the file. This is the check the post-edit
-/// hook runs in another worktree, so that the worktree's own rules apply.
+/// hook runs in another worktree, so that the worktree's own rules apply. A file that plain
+/// `cargo xtask tidy` does not read, such as one below `xtask/fixtures/`, breaks no rule.
 pub fn tidy_file(argument: &str) -> ExitCode {
     let file = Path::new(argument);
     if !file.is_absolute() {
@@ -50,8 +51,10 @@ pub fn tidy_file(argument: &str) -> ExitCode {
         return ExitCode::FAILURE;
     };
     let relative = file.strip_prefix(&root).expect("the checkout is found above the file");
-    let result =
-        fs::read_to_string(file).and_then(|text| super::check_single_file(&root, relative, &text));
+    let is_walked = super::is_walked(&root, relative);
+    let result = fs::read_to_string(file).and_then(|text| {
+        if is_walked { super::check_single_file(&root, relative, &text) } else { Ok(Vec::new()) }
+    });
     match result {
         Ok(violations) if violations.is_empty() => ExitCode::SUCCESS,
         Ok(violations) => {
@@ -137,10 +140,15 @@ mod tests {
         scratch.write("xtask/README", "tooling\n");
         scratch.write("notes.md", "notes\n");
         scratch.write("a.snap.new", "draft\n");
+        scratch.write("xtask/fixtures/a.snap.new", "draft\n");
         let file = |name: &str| scratch.root().join(name).display().to_string();
         assert!(is(tidy_file(&file("notes.md")), ExitCode::SUCCESS), "a clean file");
         let violations = ExitCode::from(EXIT_VIOLATIONS);
         assert!(is(tidy_file(&file("a.snap.new")), violations), "a file that breaks a rule");
+        let skipped = tidy_file(&file("xtask/fixtures/a.snap.new"));
+        assert!(is(skipped, ExitCode::SUCCESS), "the same file where tidy does not read it");
+        let missing = tidy_file(&file("xtask/fixtures/missing.md"));
+        assert!(is(missing, ExitCode::FAILURE), "a missing file there still fails");
         assert!(is(tidy_file("notes.md"), ExitCode::FAILURE), "a relative path");
         assert!(is(tidy_file(&file("missing.md")), ExitCode::FAILURE), "a file that is missing");
         assert!(is(tidy_file("/notes.md"), ExitCode::FAILURE), "a file outside a checkout");
