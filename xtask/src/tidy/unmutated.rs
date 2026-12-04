@@ -14,8 +14,9 @@
 //! cargo-mutants 27.1.0 sets no variable of its own in the tests' environment that would say
 //! where the checkout is, and reading the copy would count marker-only catches again.
 //!
-//! Known limits, none of them reachable from CI, where the variable is always the checkout that
-//! the run copies and no run uses `--in-place`:
+//! Known limits, none of them reachable from CI, where the variable is always the root of the
+//! checkout that the run copies from (all of it, or only `lints/` in the ratchet's run for the
+//! lint library, whose tests do not read the variable) and no run uses `--in-place`:
 //! - a copy is told by its directory name only, so a checkout named `cargo-mutants-*.tmp` with the
 //!   variable set reads the tree it names;
 //! - any checkout's root is accepted, so a local run that names another worktree, or a symlink to
