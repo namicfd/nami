@@ -161,8 +161,9 @@ decision.
   2. once the queue has drained, re-run the PRs' failed checks (the latest run of each);
   3. wake every agent parked during the outage. Write the wake list down when you park them,
      and work through it: nothing wakes them otherwise.
-- **Moving jobs between runner pools can break the cache chain.** Only `main`'s pushes save
-  the build caches that merge groups and PRs restore, and a run on the home runner saves none.
+- **Moving jobs between runner pools can break the cache chain.** Only runs on `main`
+  (pushes, the nightly schedule and dispatches) save the caches that merge groups and PRs
+  restore, and a run on the home runner saves none.
   When `main`'s push run moved home, `main` saved no build cache, and jobs on GitHub's runners
   built from nothing and timed out (ADR-20261204-1236). Before you re-route a job, check where
   `main` saves each cache it restores.
