@@ -270,7 +270,7 @@ fn run_null(
             .map_err(|error| format!("cannot write the null mutant of {file}: {error}"))?;
     }
     let target = tools.work.join(format!("null-target-{}", workspace.name));
-    let mut command = super::command(&tools.cargo, &directory);
+    let mut command = super::cargo(&tools.cargo, &directory, &directory)?;
     let _command = command.args(workspace.tests).arg("--target-dir").arg(&target);
     let log = tools.work.join(format!("null-{}", workspace.name));
     let (exit, stdout, stderr) = output_within(&mut command, &log, NULL_SECONDS_MAX)?;
@@ -888,7 +888,7 @@ fn run_mutants(
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let flags = run_flags(jobs(threads));
     let mutants = |list: bool| {
-        let mut command = super::command(&tools.cargo, &directory);
+        let mut command = super::cargo(&tools.cargo, &directory, &directory)?;
         let _command = command
             .args(["mutants", "--in-diff"])
             .arg(&diff_file)
