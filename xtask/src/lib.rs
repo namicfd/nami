@@ -43,11 +43,20 @@ pub fn workspace_root() -> PathBuf {
         panic!("cannot read the workspace manifest {}: {error}", manifest_file.display())
     });
     assert!(
-        manifest.lines().any(|line| line.trim() == "[workspace]"),
+        declares_workspace(&manifest),
         "{} must declare [workspace]: the root is the workspace, not a member crate",
         root.display()
     );
     root
+}
+
+/// True if the manifest text `manifest` has a line that is `[workspace]`. One leading byte order
+/// mark is skipped, as cargo skips it, so that it does not hide a first line `[workspace]`.
+fn declares_workspace(manifest: &str) -> bool {
+    let text = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
+    let skipped = manifest.len() - text.len();
+    assert!(skipped <= '\u{feff}'.len_utf8(), "at most one byte order mark is skipped");
+    text.lines().any(|line| line.trim() == "[workspace]")
 }
 
 /// Upper bound on the directories climbed while looking for the workspace root.
@@ -94,5 +103,18 @@ mod tests {
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
         assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
+    }
+
+    // Goal: a root manifest whose first line is `[workspace]` after a byte order mark declares
+    // the workspace, as cargo reads it; a mark anywhere else, or a second one, hides nothing.
+    #[test]
+    fn workspace_is_declared_after_a_byte_order_mark() {
+        use super::declares_workspace;
+        assert!(declares_workspace("[workspace]\nmembers = []\n"), "without a mark");
+        assert!(declares_workspace("\u{feff}[workspace]\nmembers = []\n"), "after one mark");
+        assert!(declares_workspace("# root\n[workspace]\n"), "on a later line");
+        assert!(!declares_workspace("\u{feff}\u{feff}[workspace]\n"), "after two marks");
+        assert!(!declares_workspace("[package]\n\u{feff}[workspace]\n"), "a mark inside");
+        assert!(!declares_workspace("\u{feff}[package]\nname = \"a\"\n"), "a member crate");
     }
 }

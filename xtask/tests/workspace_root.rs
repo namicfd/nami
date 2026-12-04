@@ -72,6 +72,22 @@ fn reports_planted_marker(stderr: &str) -> bool {
     stderr.lines().any(|line| line.starts_with(&prefix) && line.contains("debt-marker"))
 }
 
+// Goal: a root manifest that starts with a byte order mark, which cargo accepts, is still the
+// workspace root: `xtask tidy` runs and checks the workspace instead of panicking. Method: the
+// planted workspace, with the mark before its first line `[workspace]`.
+#[test]
+fn a_byte_order_mark_does_not_hide_the_workspace() {
+    let marker = concat!("TO", "DO");
+    let planted = Workspace::new("mark", &format!("//! Solver.\n// {marker}: planted\n"));
+    let manifest = planted.0.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).expect("the skeleton has a manifest");
+    assert!(text.starts_with("[workspace]\n"), "the mark goes before `[workspace]`");
+    fs::write(&manifest, format!("\u{feff}{text}")).expect("temp is writable");
+    let stderr = planted.tidy_from("crates/solver");
+    assert!(!stderr.contains("must declare [workspace]"), "no panic: {stderr}");
+    assert!(reports_planted_marker(&stderr), "tidy checks the workspace: {stderr}");
+}
+
 // Goal: `xtask tidy`, started inside a workspace, checks that workspace. Method: build two
 // synthetic workspaces in the temp dir, one with a debt marker planted in a member crate and a
 // control without it, and run the built binary from the member crate of each. Only the first
