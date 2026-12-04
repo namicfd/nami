@@ -46,7 +46,9 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    `disallowed-names`.
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
-2026-12-04, and point 3 in another code-owner comment on the same pull request on 2026-12-04.
+2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
+code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, on its
+`clippy.toml` thread).
 
 ## Enforcement
 
