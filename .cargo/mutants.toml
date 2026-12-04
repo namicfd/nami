@@ -15,7 +15,9 @@ exclude_re = [
 ]
 # A mutant is caught at its first failing test, so nextest stops the run there and kills the
 # tests still running, instead of waiting for them as its default fail-fast does. Only test runs
-# get this: builds and their failures are unchanged. Every run here uses nextest; the lints
-# workspace has no config of its own, so its `cargo test` runs never get the flag.
+# get this: builds and their failures are unchanged. Every run on the root workspace uses
+# nextest. The lints workspace has no config of its own, so its `cargo test` runs never get the
+# flag. A failing test now catches a mutant that another hanging test used to time out
+# (ADR-20261204-1713).
 test_tool = "nextest"
 additional_cargo_test_args = ["--max-fail=1:immediate"]
