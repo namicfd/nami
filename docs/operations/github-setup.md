@@ -38,6 +38,12 @@ REPO=namicfd/nami
 gh api -X PATCH "repos/$REPO" -F allow_squash_merge=true -F allow_merge_commit=false \
   -F allow_rebase_merge=false -F allow_auto_merge=true -F delete_branch_on_merge=true
 
+# The squash commit is the PR's title and description, so that a merge closes exactly the
+# issues that they name, which the CI review checks (ADR-20261203-1940, point 7). Applied on
+# 2026-12-04.
+gh api -X PATCH "repos/$REPO" -f squash_merge_commit_title=PR_TITLE \
+  -f squash_merge_commit_message=PR_BODY
+
 # Workflow tokens are read-only, and Actions may not approve PRs.
 gh api -X PUT "repos/$REPO/actions/permissions/workflow" \
   -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
