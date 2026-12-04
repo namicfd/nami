@@ -1,20 +1,21 @@
-# ADR-20261204-1631: Small, related changes share a PR
+# ADR-20261204-1631: Small, related issues share a PR
 
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-20261203-1940 (point 7: what "related" means for issues that share one PR, what
   the Summary names, and the approvals a bundle may wait for)
 - Summary: Small issues may share one PR when they touch the same files or belong to the same
-  subsystem or tool, such as the AI review, tidy, the ratchet or the task tooling. The Summary
-  names what they share, the PR says `Fixes #<n>` for each, and no fix waits there for an
-  approval that it would not have needed on its own.
+  subsystem or tool, such as the AI review, tidy, the ratchet or the task commands
+  (`cargo xtask task`). The Summary names what they share, the PR says `Fixes #<n>` for each,
+  and no fix waits there for an approval that it would not have needed on its own.
 
 ## Context
 
 On 2026-12-03 the maintainer said about bundling, as relayed by their supervisor session: "I
 think we should be pragmatic. if the changes are small and somewhat related, I think it should
 be ok to merge tasks". ADR-20261203-1940's Context quotes those words, but its point 7 wrote
-the rule more strictly: "Related means that they touch the same files or the same part of the code."
+the rule more strictly: "Related means that they touch the same files or the same part of the
+code."
 
 The CI reviewer read "the same part of the code" narrowly. PR #420 bundles #124, which changes
 the review-pr skill (`.claude/skills/review-pr/`), with #419, which changes
@@ -33,7 +34,7 @@ small and related changes may share one PR, with a test that the reviewer can ap
    - their fixes touch the same files; or
    - their fixes belong to the same subsystem or tool, for example the AI review
      (`.claude/skills/review-pr/`, `xtask/src/review.rs`, `.github/workflows/review.yml`),
-     tidy, the ratchet, the task tooling, or one module of a crate.
+     tidy, the ratchet, the task commands (`cargo xtask task`), or one module of a crate.
 
    They share a PR only when all of these hold too:
    - each fix is small, and the whole PR still reads in one sitting;
@@ -62,12 +63,15 @@ small and related changes may share one PR, with a test that the reviewer can ap
 
 ## Consequences
 
-- Small fixes to one tool, such as #124 and #419, go in one PR without a code owner's comment.
+- Small fixes to one tool, such as #124 and #419, go in one PR without an extra code owner's
+  comment on the bundle. Each still needs the approvals that its paths need: both of those
+  touch protected paths, so that PR still waits for the code owner's approval.
 - A bundle that spans files can be larger than one that shares a file. The one-sitting limit
   and the Summary's named subsystem are what keep it reviewable; a reviewer who cannot read it
   in one sitting blocks it.
-- "Subsystem or tool" is a judgement. The examples give its grain: one tool or one module, not
-  a whole crate or "the tooling".
+- Same files is a concrete test; "subsystem or tool" is a judgement. The examples give its
+  grain: one tool or one module, such as the task commands, not a whole crate, all of
+  `xtask`, or "the tooling".
 
 ## Alternatives considered
 

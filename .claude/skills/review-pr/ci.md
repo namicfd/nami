@@ -84,9 +84,9 @@ hold, and otherwise blocks:
   issue, or one that GitHub could not confirm;
 - it is related to the PR's other work (ADR-20261204-1631): its fix touches the same files,
   or belongs to the same subsystem or tool, such as the AI review (`.claude/skills/review-pr/`,
-  `xtask/src/review.rs`, `.github/workflows/review.yml`), tidy, the ratchet, the task tooling
-  or one module of a crate, and the Summary names what they share. Sharing no file is not a
-  finding by itself;
+  `xtask/src/review.rs`, `.github/workflows/review.yml`), tidy, the ratchet, the task
+  commands (`cargo xtask task`) or one module of a crate, and the Summary names what they
+  share. Sharing no file is not a finding by itself;
 - it is small, and the whole PR is still small enough to read in one sitting;
 - it waits for no approval in the PR that its fix would not have needed in a PR of its own,
   such as a code owner's for a fix that would otherwise merge on the `ratchet`'s proof;
