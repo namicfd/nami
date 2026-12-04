@@ -1,6 +1,6 @@
 # Self-hosted runners
 
-nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here. The policy is ADR-20261202-2031 (the nightly mutants shards) and ADR-20261203-0937 (the required checks); this page says what contributors need, and how to set up and check the GitHub side is in [github-setup.md](github-setup.md), step 12.
+nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here. The policy is ADR-20261202-2031 (the nightly mutants shards), ADR-20261203-0937 (the required checks) and ADR-20261204-1236 (`main`'s pushes on GitHub's runners); this page says what contributors need, and how to set up and check the GitHub side is in [github-setup.md](github-setup.md), step 12.
 
 ## The `nami-home` runner
 
@@ -31,19 +31,19 @@ Two repository variables, each read as a job's `runs-on`, send two sets of jobs 
 | `NAMI_CHECKS_RUNNER` | `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)` (`checks`, `tests`, `release-checked`, `lints`) | `ci.yml` |
 | `NAMI_CHECKS_RUNNER` | `base gate`, `ratchet (head)` and `ratchet` (`base-gate`, `ratchet-head`, `ratchet`) | `guardrails.yml` |
 
-The jobs behind `NAMI_CHECKS_RUNNER` run for pull requests from `namicfd/nami`, merge groups and pushes to `main`. A pull request from a fork always asks for `ubuntu-latest`: their `runs-on` is
+The jobs behind `NAMI_CHECKS_RUNNER` run at home for pull requests from `namicfd/nami` and merge groups. A push to `main` and a pull request from a fork always ask for `ubuntu-latest`; a push does so that it saves the caches the merge groups restore (ADR-20261204-1236). Their `runs-on` is
 
 ```text
-${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
 ```
 
-On `push` and `merge_group` events `github.event.pull_request` is null, so the variable decides. The required checks keep their names.
+On `merge_group` events `github.event.pull_request` is null, so the variable decides. The required checks keep their names.
 
-**Set it up in this order** (ADR-20261203-0937, point 10; the steps are in [github-setup.md](github-setup.md), step 12). First the host side: its configuration installed, the image rebuilt with the gatekeeper's policy below, and the pool restarted with its 6 slots. Then, last, `NAMI_CHECKS_RUNNER`. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, the variable sends the required checks of every same-repository pull request, merge group and push to `main` home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows first is harmless while the variable is unset. The first pull request by `nami-agent[bot]` with its checks at home is the live test.
+**Set it up in this order** (ADR-20261203-0937, point 10; the steps are in [github-setup.md](github-setup.md), step 12). First the host side: its configuration installed, the image rebuilt with the gatekeeper's policy below, and the pool restarted with its 6 slots. Then, last, `NAMI_CHECKS_RUNNER`. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, the variable sends the required checks of every same-repository pull request and merge group home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows first is harmless while the variable is unset. The first pull request by `nami-agent[bot]` with its checks at home is the live test.
 
 Everything else stays on GitHub's runners: the aggregator `gate`, `ratchet (pull request head)`, the job that counts the shards, `ratchet (canonical diffs)`, `gate (macOS arm64)`, and every job of `mutants.yml`, `queue.yml`, `review.yml`, `ratchet-review.yml` and `pr-body.yml`. The test `xtask/tests/workflow_runners.rs` pins this: it fails if any other job asks for anything but `ubuntu-latest` or `macos-latest`, or if a listed job's `runs-on` changes.
 
-The setup action, `.github/actions/setup`, restores and saves its two caches only on GitHub's runners (`runner.environment == 'github-hosted'`). At home the image already holds the tools and the crates, and restoring a cached `target/` would download gigabytes over the maintainer's connection. Its step "Install pinned tools" then runs there and finds each tool already installed at its pinned version. The judge `ratchet` uses no cache anywhere; on a pull request that changes `lints/`, it installs `cargo-dylint` into `RUNNER_TEMP`, at home too.
+The setup action, `.github/actions/setup`, restores and saves its two caches only on GitHub's runners (`runner.environment == 'github-hosted'`). At home the image already holds the tools and the crates, and restoring a cached `target/` would download gigabytes over the maintainer's connection. Its step "Install pinned tools" then runs there and finds each tool already installed at its pinned version. Only runs on `main` save the caches, so `ci.yml`'s pushes to `main` run on GitHub's runners (ADR-20261204-1236): at home they would save nothing, and every run that restores them on GitHub's runners, such as a merge group sent there or any check while the variable is unset, would build from nothing. The judge `ratchet` uses no cache anywhere; on a pull request that changes `lints/`, it installs `cargo-dylint` into `RUNNER_TEMP`, at home too.
 
 ## What may run there
 

@@ -29,13 +29,15 @@ jobs:
   # The four jobs that run the recipes, `gate (checks)`, `gate (tests)`, `gate (release-checked
   # tests)` and `lints (UI tests)`, run on the maintainer's self-hosted `nami-home` runner while
   # the repository variable `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`,
-  # and on `ubuntu-latest` when it is unset. A pull request from a fork always asks for
-  # `ubuntu-latest`; on `push` and `merge_group` events `github.event.pull_request` is null. The
-  # aggregator `gate` stays on GitHub's runners (ADR-20261203-0937,
+  # and on `ubuntu-latest` when it is unset. A push to `main` and a pull request from a fork
+  # always ask for `ubuntu-latest`: only runs on `main` save the setup action's caches, a run at
+  # home saves none, and the merge groups restore them on GitHub's runners. On `merge_group`
+  # events `github.event.pull_request` is null, so the variable decides. The aggregator `gate`
+  # stays on GitHub's runners (ADR-20261203-0937, ADR-20261204-1236,
   # docs/operations/self-hosted-runners.md).
   checks:
     name: gate (checks)
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +49,7 @@ jobs:
 
   tests:
     name: gate (tests)
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
     # own head comes from the event.
@@ -125,7 +127,7 @@ jobs:
 
   release-checked:
     name: gate (release-checked tests)
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -180,7 +182,7 @@ jobs:
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
     name: lints (UI tests)
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

@@ -1,8 +1,9 @@
 //! Which jobs may run on the maintainer's self-hosted `nami-home` runner (ADR-20261202-2031,
-//! ADR-20261203-0937). Each job of `.github/workflows/` names its runner on one `runs-on:` line.
-//! The jobs that a repository variable may send home are listed here with their exact line, the
-//! fork guard included; every other job asks for one of GitHub's hosted runners by its label.
-//! A job that moves to the home runner, or leaves it, changes this test and an ADR together.
+//! ADR-20261203-0937, ADR-20261204-1236). Each job of `.github/workflows/` names its runner on one
+//! `runs-on:` line. The jobs that a repository variable may send home are listed here with their
+//! exact line, the push and fork guard included; every other job asks for one of GitHub's hosted
+//! runners by its label. A job that moves to the home runner, or leaves it, changes this test and
+//! an ADR together.
 
 use std::fs;
 use std::panic::catch_unwind;
@@ -10,8 +11,11 @@ use std::path::Path;
 
 /// The `runs-on:` line of the jobs that run the required checks of a pull request from this
 /// repository and of the merge queue: home while `NAMI_CHECKS_RUNNER` names the runner, and
-/// GitHub's `ubuntu-latest` for a fork's pull request or when the variable is unset.
-const CHECKS_RUNS_ON: &str = "${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') \
+/// GitHub's `ubuntu-latest` for a push to `main`, a fork's pull request or when the variable is
+/// unset. A push runs on GitHub so that it saves the caches that the merge groups restore
+/// there (ADR-20261204-1236).
+const CHECKS_RUNS_ON: &str = "${{ ((github.event_name == 'push' \
+                              || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') \
                               || fromJSON(vars.NAMI_CHECKS_RUNNER || '\"ubuntu-latest\"') }}";
 
 /// The `runs-on:` line of the nightly mutants shards: home while `NAMI_NIGHTLY_RUNNER` names
@@ -118,9 +122,9 @@ fn expected_runs_on(job: &Job) -> Option<&'static str> {
 }
 
 // Goal: only the listed jobs can run on the home runner, each behind its own variable, and the
-// checks' jobs keep the fork guard. Method: read every workflow's jobs and their `runs-on:`
-// lines; each job has exactly one; a listed job's is the exact line listed for it, and every
-// other job's is a label of GitHub's hosted runners, so `gate`, `ratchet (pull request head)`
+// checks' jobs keep the push and fork guard. Method: read every workflow's jobs and their
+// `runs-on:` lines; each job has exactly one; a listed job's is the exact line listed for it, and
+// every other job's is a label of GitHub's hosted runners, so `gate`, `ratchet (pull request head)`
 // and the jobs of `queue.yml` and `review.yml`, which hold keys, cannot ask for the runner.
 // Every listed job exists, so a renamed job fails too.
 #[test]
