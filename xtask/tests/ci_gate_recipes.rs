@@ -565,15 +565,54 @@ fn check_gate(gate: &Job, needs: &[String]) -> Vec<(String, String)> {
     parts.into_iter().map(|(label, name)| (label, job_of(&name))).collect()
 }
 
-/// The line of the Bazel path's job that runs it, as the last line of its step's script.
+/// The command of the Bazel path's job, the last line of [`BAZEL_STEP`]'s script.
 const BAZEL_COMMAND: &str = "bazel/check-full.sh --config=ci";
+
+/// The step of the Bazel path's job that runs it, to the letter, comments left out: its name,
+/// and a script that runs [`BAZEL_COMMAND`] under `env -i` with the cache builder's environment
+/// (ADR-20261204-1907, point 6) and does nothing else. So no `exit 0`, `if` wrapper, skip,
+/// `if:`, `shell:` or `continue-on-error:` can keep the command from running while the job
+/// passes, and the environment that the job passes to Bazel cannot drift.
+const BAZEL_STEP: &str = concat!(
+    "      - name: bazel/check-full.sh --config=ci\n",
+    "        run: |\n",
+    "          env -i \\\n",
+    "            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:",
+    "/sbin:/bin \\\n",
+    "            HOME=\"${HOME}\" LANG=C.UTF-8 \\\n",
+    "            NAMI_BAZEL_CACHE=\"${NAMI_BAZEL_CACHE:-}\" ",
+    "NAMI_BAZEL_JOBS=\"${NAMI_BAZEL_JOBS:-}\" \\\n",
+    "            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR}\"} \\\n",
+    "            bazel/check-full.sh --config=ci\n",
+);
+
+/// The lines of the step in `body`, a job's lines, that starts with [`BAZEL_STEP`]'s first
+/// line: that line and those below it that are indented deeper, each with its `\n`. Fails
+/// unless exactly one step starts so.
+fn bazel_step(key: &str, body: &str) -> String {
+    let head = BAZEL_STEP.lines().next().expect("BAZEL_STEP has a first line");
+    let starts = body.lines().filter(|line| *line == head).count();
+    assert_eq!(starts, 1, "job `{key}`, the Bazel path, has one step `{head}`");
+    let mut step = String::new();
+    let mut in_step = false;
+    for line in body.lines() {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        in_step = line == head || (in_step && indent > JOB_KEY_COLUMN + 2);
+        if in_step {
+            step.push_str(line);
+            step.push('\n');
+        }
+    }
+    step
+}
 
 /// Checks the two paths of the gate (ADR-20261204-1907), from `gate`'s parts as label and job
 /// ([`check_gate`]) and each job's path ([`check_needed_job`]): exactly one part is labelled
-/// [`BAZEL_LABEL`], its job is on the Bazel path, runs [`BAZEL_COMMAND`] and no `just`, and
-/// every other part's job is on the cargo path. As [`CARGO_PATH_IF`] and [`BAZEL_PATH_IF`] are
-/// each other's negation, exactly one path runs, and [`GATE_SHAPE`] fails unless it passed. A
-/// gate with no Bazel part fails too: with all the cargo jobs skipped, it would pass.
+/// [`BAZEL_LABEL`], its job is on the Bazel path, has the step [`BAZEL_STEP`] to the letter and
+/// runs no `just`, and every other part's job is on the cargo path. As [`CARGO_PATH_IF`] and
+/// [`BAZEL_PATH_IF`] are each other's negation, exactly one path runs, and [`GATE_SHAPE`] fails
+/// unless it passed. A gate with no Bazel part fails too: with all the cargo jobs skipped, it
+/// would pass.
 fn check_paths(parts: &[(String, String)], all: &[Job], paths: &[(String, Path)]) {
     let path_of = |job: &str| {
         let found = paths.iter().find(|(key, _)| key == job);
@@ -587,9 +626,12 @@ fn check_paths(parts: &[(String, String)], all: &[Job], paths: &[(String, Path)]
     assert_eq!(path_of(bazel_job), Path::Bazel, "job `{bazel_job}` has `if:` BAZEL_PATH_IF");
     let body = &all.iter().find(|job| &job.key == *bazel_job).expect("a needed job").body;
     assert!(run_recipes(body).is_empty(), "job `{bazel_job}`, the Bazel path, runs no `just`");
-    assert!(
-        body.lines().any(|line| line.trim() == BAZEL_COMMAND),
-        "job `{bazel_job}`, the Bazel path, runs `{BAZEL_COMMAND}` on a line of its own"
+    assert_eq!(
+        bazel_step(bazel_job, body),
+        BAZEL_STEP,
+        "job `{bazel_job}`, the Bazel path, has the step BAZEL_STEP of \
+         xtask/tests/ci_gate_recipes.rs to the letter: it runs `{BAZEL_COMMAND}` and nothing \
+         else; change both together"
     );
     let cargo = parts.iter().filter(|(label, _)| label != BAZEL_LABEL);
     assert!(cargo.clone().count() > 0, "`gate` has parts on the cargo path");
@@ -691,8 +733,8 @@ fn workflow_with(job_a: &str, extra: &str) -> String {
         .replace("<parts>", "\"part a=${A}\" \"gate (bazel)=${Z}\"");
     format!(
         "name: ci\njobs:\n  a:\n{job_a}    if: {CARGO_PATH_IF}\n{extra}  z:\n    \
-         if: {BAZEL_PATH_IF}\n    steps:\n      - name: bazel\n        run: |\n          \
-         env -i \\\n            {BAZEL_COMMAND}\n  gate:\n{gate}"
+         if: {BAZEL_PATH_IF}\n    steps:\n      - name: note\n        run: true\n{BAZEL_STEP}  \
+         gate:\n{gate}"
     )
 }
 
@@ -759,8 +801,10 @@ fn unexpected_shapes_fail() {
 // Goal: an edit that lets one path of the gate run unchecked, or both or neither run, fails
 // the reader (ADR-20261204-1907). Method: give the cargo job an `if:` that drops a clause of
 // CARGO_PATH_IF, or none, or BAZEL_PATH_IF; give the Bazel job CARGO_PATH_IF; relabel the
-// Bazel part; make the Bazel job run `true` in place of `bazel/check-full.sh`, or `just`; or
-// put an `if:` deeper than the job level. Each fails for the reason it names.
+// Bazel part; in the Bazel step, run `true` in place of `bazel/check-full.sh`, add an `exit 0`
+// before or after it, wrap it in an `if`, or give the step an `if:` or a `shell:`; drop the
+// step or write it twice; add a step that runs `just` to the Bazel job; or put an `if:`
+// deeper than the job level. Each fails for the reason it names.
 #[test]
 fn edits_to_the_two_paths_fail() {
     let fails = |workflow: String, reason: &str| {
@@ -777,10 +821,23 @@ fn edits_to_the_two_paths_fail() {
     fails(good().replace(&cargo_if, &bazel_if), "has `if:` CARGO_PATH_IF");
     fails(good().replace(&bazel_if, &cargo_if), "has `if:` BAZEL_PATH_IF");
     fails(good().replace("\"gate (bazel)=", "\"gate (other)="), "one part `gate (bazel)`");
+    let step = "has the step BAZEL_STEP";
     let command = format!("            {BAZEL_COMMAND}\n");
-    fails(good().replace(&command, "            true\n"), "runs `bazel/");
-    let bazel_script = format!("        run: |\n          env -i \\\n{command}");
-    fails(good().replace(&bazel_script, "        run: just a\n"), "runs no `just`");
+    fails(good().replace(&command, "            true\n"), step);
+    let script = "        run: |\n";
+    fails(good().replacen(script, "        run: |\n          exit 0\n", 1), step);
+    let wrapped = good()
+        .replacen(script, "        run: |\n          if [[ -e /run/nami-cache-status ]]; then\n", 1)
+        .replace(&command, &format!("{command}          fi\n"));
+    fails(wrapped, step);
+    fails(good().replacen(script, "        if: false\n        run: |\n", 1), step);
+    fails(good().replace(&command, &format!("{command}        shell: sh\n")), step);
+    fails(good().replace(&command, &format!("{command}          exit 0\n")), step);
+    fails(good().replace(BAZEL_STEP, ""), "one step `      - name: bazel/");
+    let twice = good().replace(BAZEL_STEP, &format!("{BAZEL_STEP}{BAZEL_STEP}"));
+    fails(twice, "one step `      - name: bazel/");
+    let just_step = "      - name: again\n        run: just a\n";
+    fails(good().replace(&command, &format!("{command}{just_step}")), "runs no `just`");
     let deep_if = format!("{STEP}    permissions:\n      if: {CARGO_PATH_IF}\n");
     fails(workflow_with(&deep_if, ""), "only at the job level");
 }

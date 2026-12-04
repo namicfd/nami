@@ -54,8 +54,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    - **The Bazel path** is one job, `ci.yml`'s `bazel` (`gate (bazel)`). It runs
      `bazel/check-full.sh --config=ci`, which is `just check-full` (ADR-20261204-1031, point
      6.1), from the default checkout path, then the setup action (the pinned toolchain and
-     cargo-nextest) and `gate (tests)`'s step `A PR sets only its own task's passes`
-     unchanged, as check-pr stays on cargo (`bazel/README.md`).
+     cargo-nextest) and the same step as `gate (tests)`'s `A PR sets only its own task's
+     passes`, as check-pr stays on cargo (`bazel/README.md`).
    - **The cargo path** is the three jobs it replaces, `gate (checks)`, `gate (tests)` and
      `gate (release-checked tests)`, exactly as before this ADR.
    - **The switch:** the Bazel job's `if:` holds when the variable is set and the run is a
@@ -157,8 +157,10 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
 - Points 1 to 3: `xtask/tests/ci_gate_recipes.rs`, which `just check` runs, checks `gate`'s
   script to the letter (`GATE_SHAPE`), that each job it needs has exactly the cargo path's or
   the Bazel path's `if:` (`CARGO_PATH_IF`, `BAZEL_PATH_IF`, each other's negation), that one
-  part, `gate (bazel)`, is the Bazel path and its job runs `bazel/check-full.sh --config=ci`
-  and no `just`, that every other part is on the cargo path, and that the cargo path's `run:
+  part, `gate (bazel)`, is the Bazel path and its job runs no `just` and has the step that
+  runs `bazel/check-full.sh --config=ci` to the letter (`BAZEL_STEP`: the command under
+  `env -i` with point 6's list, and nothing else), that every other part is on the cargo
+  path, and that the cargo path's `run:
   just` lines run every recipe of `just check-full` once, with no `continue-on-error`.
   `xtask/tests/workflow_runners.rs` pins the Bazel job's `runs-on:` line, `BAZEL_RUNS_ON`,
   and `xtask/tests/workflows.rs` lets a job that runs the tests have no job-level `if:` but the
@@ -168,7 +170,8 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
 - Point 5: the cache builder, the snapshot and the machine's layer are the host's, which the
   maintainer keeps: nothing in the repository can check them, as for ADR-20261203-0937's
   point 6.
-- Point 6: the code owner's review. No test pins the list: a passthrough needs an edit of a
+- Point 6: `ci_gate_recipes` pins the job's side of the list (`BAZEL_STEP`); the builder's
+  side is the host's. For the rest, the code owner's review: a passthrough needs an edit of a
   protected file, `.bazelrc`, `MODULE.bazel`, `bazel/`, the custom BUILD files of `xtask/`
   and `lints/` (an `env_inherit`, a repository rule's `environ`), or `ci.yml`.
 - Point 7: the host empties the cache when the image changes; nothing in the repository checks
