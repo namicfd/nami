@@ -22,3 +22,5 @@ fn scratch() -> &'static str {
 fn template() -> &'static str {
     include_str!("/home/agent/nami/xtask/fixtures/template.md")
 }
+
+include!("paths.inc");
