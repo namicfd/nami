@@ -217,7 +217,8 @@ fn indentation(line: &str) -> usize {
     columns.sum()
 }
 
-/// The only fence that every reader takes alike: three backticks.
+/// The only fence that every reader takes alike: three backticks, indented less than four
+/// columns ([`scan`] checks the indentation).
 const PLAIN_FENCE: Fence = ('`', 3);
 
 /// The fence that `line` opens, if any: at least three backticks or tildes after the
