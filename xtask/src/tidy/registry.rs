@@ -667,6 +667,86 @@ pub const RULES: &[Rule] = &[
                  checked.",
         reference: "ADR-0020",
     },
+    Rule {
+        id: "workflow-key-job",
+        kind: RuleKind::Source,
+        summary: "A job in `.github/workflows/` that names a secret other than `GITHUB_TOKEN` \
+                  holds an app's key, and keeps it from a PR's code: it names an \
+                  `environment:`, runs only on `workflow_run`, `schedule` or a `push` to \
+                  `main`, reads no PR head, names its one secret in one step's `env:`, sets \
+                  `NAMI_AGENT_PERMISSIONS` and restores no cache. With the CI app's key, the \
+                  step that mints the token runs one allowed `cargo xtask` command, and \
+                  besides it only the mint, `rm`, `echo`, `export` of the token and a `trap` \
+                  that deletes the key's file.",
+        detail: "Reads `.yml` and `.yaml` files directly in `.github/workflows/` by \
+                 indentation, without a YAML parser: the top-level keys, the jobs under \
+                 `jobs:`, each job's keys, the `- ` items of its `steps:` and each step's keys. \
+                 Blank lines and comments are skipped: a comment starts at a `#` after white \
+                 space outside a quoted scalar (where a backslash or a doubled `'` escapes a \
+                 quote), and a literal or folded block scalar (as under `run:` or `if: >-`) is \
+                 read whole, `#` lines included. One pair of quotes comes off a key or value. \
+                 A secret is `secrets.<NAME>`, in any case; `secrets` as an operand in an \
+                 expression, such as `toJSON(secrets)` or `secrets[..]`, or the key \
+                 `secrets:` at the start of a line, such as `secrets: inherit`, is reported as \
+                 unreadable, and a secret outside every job and outside `on:` (where \
+                 `workflow_call` declares its secrets) is reported. A job that names a secret \
+                 is reported when: it has no `environment:` key; the workflow has a trigger \
+                 other than `workflow_run`, `schedule` and a `push:` whose `branches:` is only \
+                 `main` (with `paths:` or `paths-ignore:` at most; so `workflow_dispatch` and \
+                 `workflow_call` are such triggers), and the job's `if:` lacks a top-level \
+                 `&&` term `github.event_name == 'workflow_run'` or `.. == 'schedule'`, or \
+                 has a top-level or-operator; no line of the job sets \
+                 `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
+                 `NAMI_AGENT_PERMISSIONS=`; a line reads, in any case and with an index read \
+                 as a field (white space inside brackets dropped, `''` read as a quote, \
+                 `['name']` as `.name`), `github.event.pull_request.head`, `github.head_ref`, \
+                 `$GITHUB_HEAD_REF`, the whole `github` context in a `${{ }}` expression \
+                 outside a quoted literal (as in `toJSON(github)` or a computed index), the \
+                 whole `github.event` or \
+                 `$GITHUB_EVENT_PATH`, the whole `github.event.workflow_run` or any of its \
+                 fields but `conclusion`, `event`, `id`, `name`, `path`, `run_attempt`, \
+                 `run_number`, `status` and `workflow_id`, a `pull/<number>` ref, or \
+                 `gh pr checkout`; a secret is named other than in a step's `env:`, in a second \
+                 step, or beside a second secret, or is the agents' key (`NAMI_AGENT*`); \
+                 `steps:` or a step is a flow collection; a step `uses:` \
+                 `./.github/actions/setup` or an action whose name contains `cache`, in any \
+                 case, or has a `cache:` key other than `cache: false`; an `actions/checkout` \
+                 step has a `ref:` or `repository:` key, in any case. A job that names \
+                 `NAMI_CI_PRIVATE_KEY` must have a step whose `run:` names `agent-token.sh`, \
+                 and each such step sets `NAMI_AGENT_APP: ci` and `NAMI_AGENT_PERMISSIONS` in \
+                 its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
+                 with those permissions is on the allow-list (`queue failed` with issues and \
+                 contents write, ADR-20261202-0658); runs no program but \
+                 `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
+                 `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
+                 as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
+                 the action; and exports only the variable that the mint is assigned to. A \
+                 `trap` or `export` is checked at every command start: the line is cut at \
+                 `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
+                 assignments are skipped. A program is the first word of a shell command: at the \
+                 start of a line that no `\\` joins to the one above, after a separator (glued \
+                 to a word or not) or after assignments, and inside `$(..)` and backticks; \
+                 separators inside quotes count too. Not seen: whether the environment is \
+                 named after the app (rule 1); whether the job's `if:` also checks the \
+                 triggering workflow's path (rule 4); whether the key's step does nothing else \
+                 and a last step deletes the key's file (rule 3); a setup action that caches \
+                 by default without a `cache:` input; a local action or script that restores \
+                 a cache or checks out a PR; and the reviewer app's commands, which no \
+                 allow-list narrows; and a whole-`github` read in an `if:` written without \
+                 `${{ }}`, which yields only a boolean. Known limits, tracked in issue #397, \
+                 which also evaluates a pinned workflow linter instead of more text rules: a \
+                 `''` outside an index shifts the literal quoting of the whole-`github` check \
+                 (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
+                 quotes is not a command start, so a `trap` or `export` there is not checked; \
+                 white space after an unclosed `[` is dropped to the end of the line, which \
+                 hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
+                 still hand the token on through such forms, a quoted first word \
+                 (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
+                 and the next line closes, since each line is cut with no quote open; and \
+                 `github .event`, with white space before the dot, is not read as \
+                 `github.event`.",
+        reference: "ADR-0023",
+    },
 ];
 
 /// Which files a ban applies to, before its `allowed` list is consulted.

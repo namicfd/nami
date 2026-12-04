@@ -458,6 +458,9 @@ type Trigger<'text> = (usize, Result<&'text str, &'static str>);
 /// workflows use, and reports any other shape instead of guessing: one event, a one-line
 /// `[a, b]` list, or a block of `event:` keys or `- event` items at the indentation of the
 /// first.
+///
+/// A workflow with an `on:` also gets the reports of `workflow-key-job` ([`check_key_jobs`]); one
+/// without it never runs, so its jobs are not checked.
 pub(crate) fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
     let lines: Vec<&str> = text.lines().collect();
     let keys: Vec<(usize, &str)> = lines
@@ -479,6 +482,7 @@ pub(crate) fn check_workflow(path: &Path, text: &str) -> Vec<Violation> {
             Violation::new(path, to_line_number(index), WORKFLOW_EVENT, message)
         })
         .collect();
+    violations.extend(check_key_jobs(path, &lines));
     let triggers = if value.is_empty() {
         block_triggers(&lines, first)
     } else {
@@ -757,6 +761,985 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
              add `--locked` (ADR-0001)",
         ),
     }
+}
+
+/// One key of a YAML mapping block, as the key-job rule reads it.
+struct YamlEntry<'block, 'text> {
+    /// The zero-based line of the key.
+    line: usize,
+    /// The key, without one pair of quotes.
+    key: &'text str,
+    /// The value after the colon, trimmed, without one pair of quotes; empty for a block below.
+    value: &'text str,
+    /// The deeper lines below the key, and the `- ` items at its indentation.
+    body: &'block [(usize, usize, &'text str)],
+}
+
+/// Reports every job of the workflow `lines` that names a secret other than `GITHUB_TOKEN` and
+/// breaks one of ADR-0023's rules for a job that holds a key, and every secret named outside a
+/// job.
+///
+/// Tidy has no YAML parser (ADR-0001), so this reads mappings and lists by indentation: the
+/// top-level keys, the jobs below `jobs:`, each job's keys, the items of its `steps:` and each
+/// step's keys. A secret is named as `secrets.<NAME>`; any other use of the `secrets` context,
+/// such as `secrets[..]`, `toJSON(secrets)` or `secrets: inherit`, is reported, since tidy
+/// cannot tell which secret it names.
+fn check_key_jobs(path: &Path, lines: &[&str]) -> Vec<Violation> {
+    let content = yaml_content(lines);
+    let top = yaml_entries(&content);
+    let jobs = top.iter().find(|entry| entry.key == "jobs").map_or(&[][..], |entry| entry.body);
+    let unsafe_events = unsafe_key_events(lines, &top);
+    // A reusable workflow declares the secrets it takes under `on: workflow_call: secrets:`.
+    let on = top.iter().filter(|entry| ON_KEYS.contains(&entry.key));
+    let mut checked: Vec<usize> =
+        on.flat_map(|entry| entry.body.iter().map(|&(index, _, _)| index)).collect();
+    let mut reports = Vec::new();
+    for job in yaml_entries(jobs) {
+        checked.extend(job.body.iter().map(|&(index, _, _)| index));
+        reports.extend(check_key_job(job.line, job.body, &unsafe_events));
+    }
+    for &(index, _, text) in content.iter().filter(|line| !checked.contains(&line.0)) {
+        if secret_uses(text).iter().any(|&name| !is_workflow_token(name)) {
+            let message = "a secret named outside a job reaches every job of the workflow; \
+                           name it only in the `env:` of the one step that needs it (ADR-0023, \
+                           rule 3)";
+            reports.push((index, message.to_owned()));
+        }
+    }
+    let is_content = |index: usize| content.iter().any(|line| line.0 == index);
+    assert!(reports.iter().all(|&(index, _)| is_content(index)), "reports are on content lines");
+    let violations: Vec<Violation> = reports
+        .into_iter()
+        .map(|(index, message)| {
+            Violation::new(path, to_line_number(index), "workflow-key-job", message)
+        })
+        .collect();
+    violations
+}
+
+/// The content lines of `lines`: each its zero-based line, its indentation in spaces, and its
+/// text after the indentation. The other functions of the key-job rule read workflows as these
+/// triples. Blank lines and comments are no content, and a ` #` comment is cut off, except in
+/// a block scalar (`run: |`, `if: >-`), whose lines are kept whole, `#` lines included.
+fn yaml_content<'text>(lines: &[&'text str]) -> Vec<(usize, usize, &'text str)> {
+    let mut content = Vec::new();
+    // The column of the key whose block scalar the lines below belong to, while one is open.
+    let mut scalar_key: Option<usize> = None;
+    for (index, line) in lines.iter().enumerate() {
+        let text = line.trim_start_matches(' ');
+        let depth = line.len() - text.len();
+        let blank = text.trim().is_empty();
+        if scalar_key.is_some_and(|column| blank || depth > column) {
+            if !blank {
+                content.push((index, depth, text.trim_end()));
+            }
+            continue;
+        }
+        let code = yaml_code(text);
+        let entry = code.trim_start_matches(['-', ' ']);
+        let indicator = entry.split_once(':').map_or("", |(_, value)| value.trim());
+        let opens = indicator.strip_prefix(['|', '>']).is_some_and(|rest| {
+            rest.chars().all(|character| matches!(character, '-' | '+' | '0'..='9'))
+        });
+        scalar_key = opens.then_some(depth + code.len() - entry.len());
+        if !code.is_empty() {
+            content.push((index, depth, code));
+        }
+    }
+    let mut pairs = content.array_windows::<2>();
+    assert!(pairs.all(|[(a, _, _), (b, _, _)]| a < b), "content lines are in order, once each");
+    assert!(content.iter().all(|&(_, _, text)| !text.is_empty()), "content lines have text");
+    content
+}
+
+/// The YAML code of one line's `text`: without a comment, which starts at a `#` at the start
+/// or after white space, outside a quoted scalar. A quote opens a scalar only where a value
+/// starts: at the start, or after `:`, `-`, `[`, `{` or `,`, with or without white space. In a
+/// double-quoted scalar a backslash escapes the next character, and in a single-quoted one `''`
+/// is a quote.
+fn yaml_code(text: &str) -> &str {
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let mut previous = ' ';
+    let mut end = text.len();
+    for (at, character) in text.char_indices() {
+        let before = text.get(..at).unwrap_or_default().trim_end();
+        let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
+        let doubled = text.get(at + 1..).is_some_and(|rest| rest.starts_with('\''));
+        match quote {
+            Some(_) if escaped => escaped = false,
+            Some('"') if character == '\\' => escaped = true,
+            Some('\'') if character == '\'' && doubled => escaped = true,
+            Some(open) if character == open => quote = None,
+            None if matches!(character, '\'' | '"') && opens => quote = Some(character),
+            None if character == '#' && previous.is_whitespace() => {
+                end = at;
+                break;
+            }
+            Some(_) | None => {}
+        }
+        previous = character;
+    }
+    let code = text.get(..end).unwrap_or_default().trim_end();
+    assert!(text.starts_with(code), "the code is the start of the text");
+    assert!(!code.ends_with(' '), "the code is trimmed");
+    code
+}
+
+/// `text` without one pair of matching quotes around it.
+fn unquoted(text: &str) -> &str {
+    let inner = ['"', '\'']
+        .iter()
+        .find_map(|&quote| text.strip_prefix(quote).and_then(|rest| rest.strip_suffix(quote)));
+    let bare = inner.unwrap_or(text);
+    assert!(bare.len() == text.len() || bare.len() + 2 == text.len(), "one pair at most");
+    assert!(text.contains(bare), "the bare text is inside the text");
+    bare
+}
+
+/// The keys of the mapping `block`, whose first line sets their indentation. A line at that
+/// indentation that starts with `-` is an item of the list below the key above it.
+fn yaml_entries<'block, 'text>(
+    block: &'block [(usize, usize, &'text str)],
+) -> Vec<YamlEntry<'block, 'text>> {
+    let Some(&(_, column, _)) = block.first() else {
+        return Vec::new();
+    };
+    let mut entries = Vec::new();
+    for (at, &(line, depth, text)) in block.iter().enumerate() {
+        if depth != column || text.starts_with('-') {
+            continue;
+        }
+        let below = block.get(at + 1..).unwrap_or_default();
+        let end = below
+            .iter()
+            .position(|&(_, deeper, next)| {
+                deeper < column || (deeper == column && !next.starts_with('-'))
+            })
+            .unwrap_or(below.len());
+        let body = below.get(..end).unwrap_or_default();
+        let (raw_key, raw_value) = text.split_once(':').unwrap_or((text, ""));
+        let (key, value) = (unquoted(raw_key.trim()), unquoted(raw_value.trim()));
+        entries.push(YamlEntry { line, key, value, body });
+    }
+    let mut pairs = entries.array_windows::<2>();
+    assert!(pairs.all(|[a, b]| a.line < b.line), "entries are in line order");
+    assert!(entries.iter().all(|entry| entry.body.len() < block.len()), "a body is below its key");
+    entries
+}
+
+/// The items of the list `block`, whose first line sets their indentation: each item's lines,
+/// with the text of its `- ` line after the dash, at the indentation of that text.
+fn yaml_items<'text>(block: &[(usize, usize, &'text str)]) -> Vec<Vec<(usize, usize, &'text str)>> {
+    let Some(&(_, column, _)) = block.first() else {
+        return Vec::new();
+    };
+    let mut items: Vec<Vec<(usize, usize, &'text str)>> = Vec::new();
+    for &(index, depth, text) in block {
+        let dash = text.strip_prefix('-').filter(|_| depth == column);
+        let trimmed = dash.map(|rest| rest.trim_start_matches(' '));
+        match (trimmed, items.last_mut()) {
+            (Some(item_text), _) => {
+                let first = (!item_text.is_empty()).then_some((
+                    index,
+                    depth + text.len() - item_text.len(),
+                    item_text,
+                ));
+                items.push(first.into_iter().collect());
+            }
+            (None, Some(last)) => last.push((index, depth, text)),
+            (None, None) => {}
+        }
+    }
+    items.retain(|item| !item.is_empty());
+    assert!(items.iter().flatten().count() <= block.len(), "items hold the block's lines");
+    assert!(items.iter().all(|item| !item.is_empty()), "every item has a line");
+    items
+}
+
+/// True for the workflow's own token, which any job may name, and false for an unreadable use.
+fn is_workflow_token(secret: Option<&str>) -> bool {
+    secret.is_some_and(|name| name.eq_ignore_ascii_case("GITHUB_TOKEN"))
+}
+
+/// The secrets that `code` names, in any case: `Some(name)` for each `secrets.<NAME>`, and
+/// `None` for each other use of the `secrets` context: an operand in an expression, such as
+/// `toJSON(secrets)` or `secrets[..]`, or the key `secrets:` at the start of the line. The word
+/// `secrets` in prose, or inside a longer word, is no use.
+fn secret_uses(code: &str) -> Vec<Option<&str>> {
+    let lower = code.to_ascii_lowercase();
+    let mut uses = Vec::new();
+    for (start, word) in lower.match_indices("secrets") {
+        let leading = code.get(..start).unwrap_or_default();
+        let before = leading.chars().next_back();
+        let after = code.get(start + word.len()..).unwrap_or_default();
+        let is_key = after.starts_with(':') && matches!(leading.trim_end(), "" | "-");
+        let in_word = before.is_some_and(|character| {
+            character.is_ascii_alphanumeric() || "_-.".contains(character)
+        });
+        let dotted = after.strip_prefix('.').map(|rest| {
+            let end = rest
+                .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+                .unwrap_or(rest.len());
+            rest.get(..end).unwrap_or_default()
+        });
+        // An operand of an expression: after `${{`, `(`, `[`, `,` or an operator, and before
+        // one. `Rotate Secrets, then deploy` is prose.
+        let opened = leading.trim_end().ends_with(['(', '{', '[', ',', '!', '=', '&', '|']);
+        let closed = after.trim_start().starts_with(['[', ')', ',', '}', '|', '&', '=', '!']);
+        let operand = opened && closed;
+        match dotted {
+            _ if in_word => {}
+            Some("") => {}
+            Some(name) => uses.push(Some(name)),
+            None if is_key || operand => uses.push(None),
+            None => {}
+        }
+    }
+    assert!(uses.len() <= lower.matches("secrets").count(), "at most one use per `secrets`");
+    assert!(uses.iter().flatten().all(|name| !name.is_empty()), "a named secret has a name");
+    uses
+}
+
+/// The workflow's triggers that may run a PR's code: every one but `workflow_run`, `schedule`
+/// and a `push` whose only branch is `main`. A trigger that tidy cannot read is `?`. The
+/// workflow's `lines` hold the `on:` key, and `top` is its top-level keys.
+fn unsafe_key_events<'text>(lines: &[&'text str], top: &[YamlEntry<'_, 'text>]) -> Vec<&'text str> {
+    let on = lines
+        .iter()
+        .enumerate()
+        .find_map(|(index, line)| on_value(line).map(|value| (index, value)));
+    let Some((index, value)) = on else {
+        return Vec::new();
+    };
+    let triggers = if value.is_empty() {
+        block_triggers(lines, index)
+    } else {
+        inline_triggers(lines, index, value)
+    };
+    let block =
+        top.iter().find(|entry| ON_KEYS.contains(&entry.key)).map_or(&[][..], |entry| entry.body);
+    let push = yaml_entries(block).into_iter().find(|entry| entry.key == "push");
+    let main_only = push.is_some_and(|entry| pushes_only_main(entry.body));
+    let count = triggers.len();
+    let events: Vec<&str> = triggers
+        .into_iter()
+        .map(|(_, trigger)| trigger.unwrap_or("?"))
+        .filter(|&event| {
+            !(matches!(event, "workflow_run" | "schedule") || (event == "push" && main_only))
+        })
+        .collect();
+    assert!(!events.contains(&"workflow_run"), "`workflow_run` runs main's workflow");
+    assert!(events.len() <= count, "each event is a trigger");
+    events
+}
+
+/// True if the `push:` filters in `block` let it run only for the branch `main`: a `branches:`
+/// of `main`, `[main]` or one `- main` item, quoted or not, and no filter but `paths:` and
+/// `paths-ignore:`.
+fn pushes_only_main(block: &[(usize, usize, &str)]) -> bool {
+    let entries = yaml_entries(block);
+    let only_paths =
+        entries.iter().all(|entry| matches!(entry.key, "branches" | "paths" | "paths-ignore"));
+    let bare = |text: &str| text.replace(['\'', '"', ' '], "");
+    let main = entries.iter().find(|entry| entry.key == "branches").is_some_and(|entry| {
+        let items: Vec<String> = entry.body.iter().map(|&(_, _, text)| bare(text)).collect();
+        matches!(bare(entry.value).as_str(), "main" | "[main]")
+            || (entry.value.is_empty() && items == ["-main"])
+    });
+    assert!(entries.len() <= block.len(), "at most one entry per line");
+    assert!(!main || entries.iter().any(|entry| entry.key == "branches"), "read from `branches:`");
+    only_paths && main
+}
+
+/// The `if:` condition of a job, from its `entry`, on one line, without `${{ }}`. A folded
+/// `>-` or `|` value is joined from the lines below.
+fn job_condition(entry: &YamlEntry<'_, '_>) -> String {
+    assert!(entry.key == "if", "the entry is the job's `if:`");
+    let mut parts = Vec::new();
+    if !entry.value.starts_with(['>', '|']) {
+        parts.push(entry.value);
+    }
+    parts.extend(entry.body.iter().map(|&(_, _, text)| text));
+    let joined = parts.join(" ");
+    let trimmed = joined.trim();
+    let inner = trimmed.strip_prefix("${{").and_then(|rest| rest.strip_suffix("}}"));
+    let condition = inner.unwrap_or(trimmed).trim().to_owned();
+    assert!(condition.len() <= joined.len(), "the condition is part of the value");
+    condition
+}
+
+/// True if `condition` holds only for a `workflow_run` or `schedule` event: one of its
+/// top-level `&&` terms is `github.event_name == 'workflow_run'` or `.. == 'schedule'`, and it
+/// has no top-level `||`.
+fn requires_key_event(condition: &str) -> bool {
+    let mut terms = vec![String::new()];
+    let (mut depth, mut quoted, mut previous) = (0_usize, false, ' ');
+    for character in condition.chars() {
+        match character {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth = depth.saturating_sub(1),
+            '|' if !quoted && depth == 0 && previous == '|' => return false,
+            '&' if !quoted && depth == 0 && previous == '&' => {
+                // The term above ends with the first `&`, which is no part of it.
+                if let Some(term) = terms.last_mut() {
+                    term.truncate(term.len().saturating_sub(1));
+                }
+                terms.push(String::new());
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(term) = terms.last_mut() {
+            term.push(character);
+        }
+        previous = character;
+    }
+    assert!(terms.len() <= condition.matches('&').count() + 1, "a term per `&&`, and one more");
+    let events = ["github.event_name == 'workflow_run'", "github.event_name == 'schedule'"];
+    let required = terms.iter().any(|term| events.contains(&term.trim()));
+    assert!(!required || condition.contains("github.event_name"), "an event is named");
+    required
+}
+
+/// The reports on one job, whose key is on `job_line` and whose lines are `block`, if it names
+/// a secret other than `GITHUB_TOKEN`: each a zero-based line and a message.
+fn check_key_job(
+    job_line: usize,
+    block: &[(usize, usize, &str)],
+    unsafe_events: &[&str],
+) -> Vec<(usize, String)> {
+    let uses: Vec<(usize, Option<&str>)> = block
+        .iter()
+        .flat_map(|&(index, _, text)| secret_uses(text).into_iter().map(move |name| (index, name)))
+        .filter(|&(_, name)| !is_workflow_token(name))
+        .collect();
+    if uses.is_empty() {
+        return Vec::new();
+    }
+    let keys = yaml_entries(block);
+    let steps_entry = keys.iter().find(|entry| entry.key == "steps");
+    let steps = yaml_items(steps_entry.map_or(&[][..], |entry| entry.body));
+    let mut reports = key_job_shape(job_line, block, &keys, unsafe_events);
+    let flow = "tidy reads a key job's steps only as block mappings; write `steps:` as a list \
+                of `- key: value` items, one key per line (ADR-0023)";
+    if let Some(entry) = steps_entry.filter(|entry| !entry.value.is_empty()) {
+        reports.push((entry.line, flow.to_owned()));
+    }
+    for step in &steps {
+        if let Some(&(index, _, text)) = step.first().filter(|line| line.2.starts_with(['{', '[']))
+        {
+            reports.push((index, format!("`{text}` is a flow collection; {flow}")));
+        }
+        reports.extend(key_step_problems(step));
+    }
+    reports.extend(key_job_secrets(&uses, &steps));
+    let ci_key = |name: Option<&str>| {
+        name.is_some_and(|key| key.eq_ignore_ascii_case("NAMI_CI_PRIVATE_KEY"))
+    };
+    if uses.iter().any(|&(_, name)| ci_key(name)) {
+        reports.extend(ci_key_problems(job_line, &steps));
+    }
+    let in_job = |index: &usize| *index == job_line || block.iter().any(|line| line.0 == *index);
+    assert!(reports.iter().all(|(index, _)| in_job(index)), "reports are on the job's lines");
+    assert!(reports.iter().all(|(_, message)| message.contains("ADR-0023")), "reports cite why");
+    reports
+}
+
+/// The reports on a key job's own keys, `keys` of its `block`: its environment, its triggers,
+/// its token's permissions, and what it reads of a PR's head.
+fn key_job_shape(
+    job_line: usize,
+    block: &[(usize, usize, &str)],
+    keys: &[YamlEntry<'_, '_>],
+    unsafe_events: &[&str],
+) -> Vec<(usize, String)> {
+    let mut reports = Vec::new();
+    if !keys.iter().any(|entry| entry.key == "environment") {
+        let message = "a job that names a secret names no `environment:`, so a workflow on any \
+                       branch can read the secret; keep the secret in an environment that only \
+                       `main` may deploy from, and name it here (ADR-0023, rule 1)";
+        reports.push((job_line, message.to_owned()));
+    }
+    let condition = keys.iter().find(|entry| entry.key == "if").map(job_condition);
+    if let Some(event) = unsafe_events.first()
+        && !requires_key_event(&condition.unwrap_or_default())
+    {
+        let shown = if *event == "?" {
+            "a trigger tidy cannot read".to_owned()
+        } else {
+            format!("`{event}`")
+        };
+        reports.push((
+            job_line,
+            format!(
+                "a job that names a secret runs on {shown}, which can run a PR's code with the \
+                 key; trigger the workflow only by `workflow_run`, `schedule` or a `push` to \
+                 `main`, or begin the job's `if:` with `github.event_name == 'workflow_run' &&` \
+                 (ADR-0023, rule 4)"
+            ),
+        ));
+    }
+    let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS=", "NAMI_AGENT_PERMISSIONS\":"];
+    if !block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set))) {
+        let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its \
+                       token is not narrowed; set it to what the app's identity is needed for \
+                       where the job runs `xtask/agent-token.sh` (ADR-0023, rule 2)";
+        reports.push((job_line, message.to_owned()));
+    }
+    for &(index, _, text) in block {
+        if let Some(head) = pr_head_read(text) {
+            reports.push((index, format!(
+                "a job that names a secret reads `{head}`, which leads to a PR's code; check out \
+                 and read only `main` in a job that holds a key, and pass what it needs of the \
+                 PR as data from a job without one (ADR-0023, rule 4)"
+            )));
+        }
+    }
+    assert!(reports.len() <= block.len() + 3, "at most one report per line, and three more");
+    assert!(reports.iter().all(|(_, message)| message.contains("ADR-0023")), "reports cite why");
+    reports
+}
+
+/// What `code` reads that leads to a PR's code, in any case, with an index read as a field
+/// ([`index_as_dots`]): a head of `github.event.pull_request`, `github.head_ref` or
+/// `$GITHUB_HEAD_REF`, the whole event (the bare `github` context in an expression,
+/// `github.event`, `$GITHUB_EVENT_PATH`), the whole `github.event.workflow_run` or any of its
+/// fields but the run's own metadata, a `pull/<number>` ref, or `gh pr checkout`.
+fn pr_head_read(code: &str) -> Option<String> {
+    let lower = index_as_dots(&code.to_ascii_lowercase());
+    if reads_whole_github(&lower) {
+        return Some("github".to_owned());
+    }
+    let heads = [
+        "github.event.pull_request.head",
+        "github.head_ref",
+        "github_head_ref",
+        "github_event_path",
+        "gh pr checkout",
+    ];
+    if let Some(head) = heads.iter().find(|&&head| lower.contains(head)) {
+        return Some((*head).to_owned());
+    }
+    let run_fields = [
+        "conclusion",
+        "event",
+        "id",
+        "name",
+        "path",
+        "run_attempt",
+        "run_number",
+        "status",
+        "workflow_id",
+    ];
+    let name = |text: &str| {
+        let end = text
+            .find(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .unwrap_or(text.len());
+        text.get(..end).unwrap_or_default().to_owned()
+    };
+    for (start, event) in lower.match_indices("github.event") {
+        let after = lower.get(start + event.len()..).unwrap_or_default();
+        let object = after.strip_prefix('.').map_or_else(String::new, name);
+        if !after.starts_with('.') && name(after).is_empty() {
+            return Some("github.event".to_owned());
+        }
+        let rest = after.get(object.len() + 1..).unwrap_or_default();
+        let field = rest.strip_prefix('.').map_or_else(String::new, name);
+        if object == "workflow_run" && !run_fields.contains(&field.as_str()) {
+            return Some(
+                format!("github.event.workflow_run.{field}").trim_end_matches('.').to_owned(),
+            );
+        }
+    }
+    let pull = lower.match_indices("pull/").any(|(start, prefix)| {
+        let after = lower.get(start + prefix.len()..).unwrap_or_default();
+        after.starts_with(|character: char| character.is_ascii_digit() || "$*".contains(character))
+    });
+    pull.then(|| "pull/<number>/head".to_owned())
+}
+
+/// `code` with each index into a context read as a field: white space inside brackets
+/// dropped, a doubled `''` (a quote in a single-quoted YAML value) read as one quote, and
+/// `['name']` and `["name"]` written as `.name`.
+fn index_as_dots(code: &str) -> String {
+    let mut depth = 0_usize;
+    let mut squeezed = String::with_capacity(code.len());
+    for character in code.chars() {
+        match character {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            _ if depth > 0 && character.is_whitespace() => continue,
+            _ => {}
+        }
+        squeezed.push(character);
+    }
+    let mut dotted = squeezed.replace("''", "'");
+    for (open, close) in [("['", "']"), ("[\"", "\"]")] {
+        dotted = dotted.replace(open, ".").replace(close, "");
+    }
+    assert!(squeezed.len() <= code.len(), "only white space is dropped");
+    assert!(dotted.len() <= squeezed.len(), "an index read as a field is shorter");
+    dotted
+}
+
+/// True if an expression `${{ .. }}` in the lower-case `code` reads the whole `github` context,
+/// which holds the event: the word `github` outside a quoted literal and not followed by `.`,
+/// as in `toJSON(github)` or `github[format(..)]`. Outside an expression, `github` is prose or a
+/// host name such as `github.com`; in a literal, such as `'github-actions[bot]'`, it is text.
+fn reads_whole_github(code: &str) -> bool {
+    let mut found = false;
+    for expression in code.split("${{").skip(1) {
+        let inside = expression.split_once("}}").map_or(expression, |(inside, _)| inside);
+        let mut quoted = false;
+        let bare: String = inside
+            .chars()
+            .map(|character| {
+                if character == '\'' {
+                    quoted = !quoted;
+                }
+                if quoted && character != '\'' { ' ' } else { character }
+            })
+            .collect();
+        assert!(bare.chars().count() == inside.chars().count(), "literals are blanked in place");
+        found = found
+            || bare.match_indices("github").any(|(start, word)| {
+                let before = bare.get(..start).and_then(|text| text.chars().next_back());
+                let after = bare.get(start + word.len()..).unwrap_or_default().trim_start();
+                let in_word =
+                    |character: char| character.is_ascii_alphanumeric() || "_.".contains(character);
+                !before.is_some_and(in_word) && !after.starts_with(in_word)
+            });
+    }
+    assert!(!found || code.contains("${{"), "the context is read in an expression");
+    found
+}
+
+/// The reports on where a key job names its secrets, `uses`, each with its line: each must be
+/// `secrets.<NAME>` in the `env:` of a step, one secret per job, in one step only, and never
+/// the agents' key. Names are compared without regard to case, as GitHub does.
+fn key_job_secrets(
+    uses: &[(usize, Option<&str>)],
+    steps: &[Vec<(usize, usize, &str)>],
+) -> Vec<(usize, String)> {
+    let mut reports = Vec::new();
+    let mut first: Option<(&str, usize)> = None;
+    for &(index, secret) in uses {
+        let Some(name) = secret else {
+            let message = "tidy cannot tell which secret this names; name each secret as \
+                           `secrets.<NAME>`, never as `secrets[..]`, `toJSON(secrets)` or \
+                           `secrets: inherit` (ADR-0023, rule 3)";
+            reports.push((index, message.to_owned()));
+            continue;
+        };
+        if name.to_ascii_uppercase().starts_with("NAMI_AGENT") {
+            reports.push((
+                index,
+                format!(
+                    "`{name}` is the agents' key, which never reaches CI; a CI job acts as its \
+                     own app, with that app's key (ADR-0023, one app per role)"
+                ),
+            ));
+        }
+        let step = steps.iter().position(|step| step_env_lines(step).contains(&index));
+        let message = match (step, first) {
+            (None, _) => format!(
+                "`{name}` is named outside a step's `env:`, so more than one process can read \
+                 it; name it only in the `env:` of the step that writes the key's file \
+                 (ADR-0023, rule 3)"
+            ),
+            (Some(_), Some((other, _))) if !other.eq_ignore_ascii_case(name) => format!(
+                "`{name}` is a second secret beside `{other}`, and a job holds one app's key; \
+                 split the job (ADR-0023, one app per role)"
+            ),
+            (Some(at), Some((_, other))) if other != at => format!(
+                "a second step names `{name}`; name it in the `env:` of one step only, which \
+                 writes the key's file (ADR-0023, rule 3)"
+            ),
+            (Some(at), _) => {
+                first = first.or(Some((name, at)));
+                continue;
+            }
+        };
+        reports.push((index, message));
+    }
+    assert!(reports.len() <= 2 * uses.len(), "at most two reports per use");
+    assert!(first.is_none_or(|(_, at)| at < steps.len()), "the first use is in a step");
+    reports
+}
+
+/// The zero-based lines of the `env:` of `step`: the key's own line and those below it.
+fn step_env_lines(step: &[(usize, usize, &str)]) -> Vec<usize> {
+    let entries = yaml_entries(step);
+    let lines: Vec<usize> = entries
+        .iter()
+        .filter(|entry| entry.key == "env")
+        .flat_map(|entry| {
+            let below = entry.body.iter().map(|&(index, _, _)| index);
+            [entry.line].into_iter().chain(below)
+        })
+        .collect();
+    assert!(lines.len() <= step.len(), "the env's lines are the step's");
+    assert!(lines.iter().all(|index| step.iter().any(|line| line.0 == *index)), "in the step");
+    lines
+}
+
+/// The reports on one step of a key job: a cache it restores, or a PR ref it checks out. Action
+/// names are compared without regard to case, as GitHub does.
+fn key_step_problems(step: &[(usize, usize, &str)]) -> Vec<(usize, String)> {
+    let Some(&(first, _, _)) = step.first() else {
+        return Vec::new();
+    };
+    let entries = yaml_entries(step);
+    let named = entries.iter().find(|entry| entry.key == "uses").map_or("", |entry| entry.value);
+    let uses = named.to_ascii_lowercase();
+    let mut reports = Vec::new();
+    let caches = "a job that names a secret restores no cache, since a cache is code that \
+                  another job wrote; build what the job runs from a clean checkout (ADR-0023, \
+                  rule 5)";
+    if uses.starts_with("./.github/actions/setup") || uses.contains("cache") {
+        reports.push((first, format!("`{named}` restores a cache; {caches}")));
+    }
+    for &(index, _, text) in step {
+        if names_yaml_key(text, "cache") && !text.contains("cache: false") {
+            reports.push((index, format!("a `cache:` input turns a cache on; {caches}")));
+        }
+        let names_ref = names_yaml_key(text, "ref") || names_yaml_key(text, "repository");
+        if uses.starts_with("actions/checkout") && names_ref {
+            let message = "a checkout with `ref:` or `repository:` in a job that names a secret \
+                           can check out a PR's code; leave both out, so that the job checks \
+                           out `main` (ADR-0023, rule 4)";
+            reports.push((index, message.to_owned()));
+        }
+    }
+    assert!(reports.len() <= 2 * step.len() + 1, "at most two reports per line, and one more");
+    assert!(reports.iter().all(|&(index, _)| index >= first), "reports are in the step");
+    reports
+}
+
+/// True if `code` has the YAML key `key`, quoted or not and in any case: followed by `:`, at the
+/// start or after a space, `{` or `,`.
+fn names_yaml_key(code: &str, key: &str) -> bool {
+    assert!(!key.is_empty() && key == key.to_ascii_lowercase(), "a key is lower-case");
+    let lower = code.to_ascii_lowercase();
+    let spellings = [key.to_owned(), format!("\"{key}\""), format!("'{key}'")];
+    let found = spellings.iter().any(|spelling| {
+        lower.match_indices(spelling.as_str()).any(|(at, _)| {
+            let before = lower.get(..at).and_then(|text| text.chars().next_back());
+            let after = lower.get(at + spelling.len()..).unwrap_or_default();
+            before.is_none_or(|character| " {,".contains(character)) && after.starts_with(':')
+        })
+    });
+    assert!(!found || lower.contains(key), "a found key is in the code");
+    found
+}
+
+/// The reports on a job that names the CI app's key: each step that runs
+/// `xtask/agent-token.sh` mints the CI app's token, narrowed for one allowed command, and runs
+/// no other program that could read the token.
+fn ci_key_problems(job_line: usize, steps: &[Vec<(usize, usize, &str)>]) -> Vec<(usize, String)> {
+    let mut reports = Vec::new();
+    let mut minted = false;
+    for step in steps {
+        let entries = yaml_entries(step);
+        let run = entries.iter().find(|entry| entry.key == "run");
+        let script: Vec<&str> = run.map_or_else(Vec::new, |entry| {
+            let value = (!entry.value.starts_with(['|', '>'])).then_some(entry.value);
+            value.into_iter().chain(entry.body.iter().map(|&(_, _, text)| text)).collect()
+        });
+        if !script.iter().any(|line| line.contains("agent-token.sh")) {
+            continue;
+        }
+        minted = true;
+        let env_block =
+            entries.iter().find(|entry| entry.key == "env").map_or(&[][..], |entry| entry.body);
+        if let Some(problem) = token_step_problem(&script, &yaml_entries(env_block)) {
+            let line = step.first().map_or(job_line, |&(index, _, _)| index);
+            reports.push((line, problem));
+        }
+    }
+    if !minted {
+        let message = "a job that names the CI app's key mints no token with \
+                       `xtask/agent-token.sh`, the only way to a narrowed token; mint it there \
+                       (ADR-0023, rule 2)";
+        reports.push((job_line, message.to_owned()));
+    }
+    assert!(reports.len() <= steps.len() + 1, "at most one report per step, and one more");
+    assert!(minted || !reports.is_empty(), "a job that mints nothing is reported");
+    reports
+}
+
+/// What is wrong with a step that mints the CI app's token, from its `script` and the keys of
+/// its `env:`, or `None`. The step sets `NAMI_AGENT_APP: ci`, runs one allowed `cargo xtask`
+/// command with the permissions allowed for it, and runs no program but the mint, `rm`,
+/// `export`, `trap` and `echo`.
+fn token_step_problem(script: &[&str], vars: &[YamlEntry<'_, '_>]) -> Option<String> {
+    let allowed = [("queue failed", r#"{"issues":"write","contents":"write"}"#)];
+    let value = |key: &str| vars.iter().find(|entry| entry.key == key).map(|entry| entry.value);
+    let words: Vec<&str> = script.iter().flat_map(|line| line.split_whitespace()).collect();
+    let commands = xtask_commands(&words);
+    let permissions = value("NAMI_AGENT_PERMISSIONS");
+    let is_allowed = allowed
+        .iter()
+        .any(|&(command, narrowed)| commands == [command] && permissions == Some(narrowed));
+    let programs = script_programs(script);
+    let harmless = ["xtask/agent-token.sh", "rm", "export", "trap", "echo"];
+    let others: Vec<&String> = programs
+        .iter()
+        .filter(|program| !harmless.contains(&program.as_str()))
+        .filter(|program| program.as_str() != "cargo")
+        .collect();
+    let cargo_runs = programs.iter().filter(|program| program.as_str() == "cargo").count();
+    let clients = ["gh", "curl", "wget"];
+    let calls_client = words.iter().any(|word| {
+        let last = word.rsplit(['(', '=', '`', ';', '|', '&', '/']).next();
+        last.is_some_and(|name| clients.contains(&name))
+    });
+    let lines = token_line_problems(script);
+    let fine = value("NAMI_AGENT_APP") == Some("ci") && is_allowed && others.is_empty();
+    assert!(commands.len() <= words.len(), "each command takes words");
+    assert!(others.len() <= programs.len(), "the others are programs");
+    (!fine || cargo_runs != 1 || calls_client || !lines.is_empty()).then(|| {
+        format!(
+            "the CI app's token goes to one allowed command only: set `NAMI_AGENT_APP: ci` in \
+             this step's `env:`, run one of {allowed:?} as `cargo xtask <command>` with \
+             `NAMI_AGENT_PERMISSIONS` set to its value, and no program but {harmless:?} beside \
+             it, with no redirect, `trap` only as `trap 'rm -f <file>' <signals>` and `export` \
+             only of the token; found the commands {commands:?} with {permissions:?}, the \
+             programs {others:?}, and {lines:?} (ADR-0023, one app per role)"
+        )
+    })
+}
+
+/// The lines of the shell `script` of a step that mints the CI app's token that could hand the
+/// token on through a built-in: a redirect, a `trap` other than `trap 'rm -f <file>' <signals>`,
+/// and an `export` of anything but the variable that the mint is assigned to.
+fn token_line_problems(script: &[&str]) -> Vec<String> {
+    let lines: Vec<&str> =
+        script.iter().map(|line| line.trim()).filter(|line| !line.starts_with('#')).collect();
+    let token = lines.iter().find_map(|line| {
+        let first = line.split_whitespace().next().unwrap_or_default();
+        let (name, value) = first.split_once('=')?;
+        value.starts_with("$(").then_some(name)
+    });
+    let mut problems = Vec::new();
+    let mut commands = 0_usize;
+    for &line in &lines {
+        if line.contains(['>', '<']) {
+            problems.push(format!("a redirect in `{line}`"));
+        }
+        for command in command_segments(line) {
+            commands += 1;
+            if let Some(problem) = builtin_problem(&command, token) {
+                problems.push(format!("{problem} in `{command}`"));
+            }
+        }
+    }
+    assert!(problems.len() <= lines.len() + commands, "a redirect per line, a problem per command");
+    assert!(lines.len() <= script.len(), "the lines are the script's");
+    problems
+}
+
+/// The commands of one shell `line`, each without its leading assignments: the line is cut at
+/// `;`, `|`, `&`, `(`, `)`, `$(` and backticks outside quotes, so that a `trap` or `export`
+/// after any of them is a command of its own.
+fn command_segments(line: &str) -> Vec<String> {
+    let mut segments = vec![String::new()];
+    let mut quote: Option<char> = None;
+    for character in line.chars() {
+        match quote {
+            Some(open) if character == open => quote = None,
+            None if matches!(character, '\'' | '"') => quote = Some(character),
+            None if ";|&()`".contains(character) => {
+                // `$(` leaves a `$` at the end of the command before it, which is no word.
+                segments.push(String::new());
+                continue;
+            }
+            Some(_) | None => {}
+        }
+        if let Some(segment) = segments.last_mut() {
+            segment.push(character);
+        }
+    }
+    let commands: Vec<String> = segments
+        .iter()
+        .map(|segment| {
+            let words = segment.trim().trim_end_matches('$').split_whitespace();
+            let rest: Vec<&str> =
+                words.skip_while(|word| shell_assignment(word).is_some()).collect();
+            rest.join(" ")
+        })
+        .filter(|command| !command.is_empty())
+        .collect();
+    assert!(commands.len() <= segments.len(), "a command per segment at most");
+    assert!(commands.iter().all(|command| !command.starts_with(' ')), "commands are trimmed");
+    commands
+}
+
+/// What is wrong with one shell `command` of the step that mints the CI app's token, if it is
+/// a `trap` other than `trap 'rm -f <file>' <SIGNALS>` or an `export` of anything but the
+/// variable `token` that the mint is assigned to; `None` for any other command.
+fn builtin_problem(command: &str, token: Option<&str>) -> Option<&'static str> {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let quoted: Vec<&str> = command.split('\'').collect();
+    let removes = quoted.get(1).is_some_and(|action| {
+        let parts: Vec<&str> = action.split_whitespace().collect();
+        parts.len() == 3
+            && parts.starts_with(&["rm", "-f"])
+            && !action.contains(['`', ';', '|', '&'])
+            && !action.contains("$(")
+    });
+    let signals = quoted.get(2).is_some_and(|rest| {
+        rest.split_whitespace()
+            .all(|signal| signal.chars().all(|letter| letter.is_ascii_uppercase()))
+    });
+    let head = quoted.first().is_some_and(|before| before.trim() == "trap");
+    let found = match words.first() {
+        Some(&"trap") if !(quoted.len() == 3 && head && removes && signals) => Some("a `trap`"),
+        Some(&"export") if token.is_none_or(|name| words != ["export", name]) => {
+            Some("an `export`")
+        }
+        _ => None,
+    };
+    assert!(found.is_none() || !words.is_empty(), "a problem has a command");
+    assert!(quoted.len() <= command.len() + 1, "a part per quote, and one more");
+    found
+}
+
+/// The programs that the shell `script` runs: the first word of each command that is not a
+/// variable assignment, also inside `$(..)` and backticks. A command starts a line, follows
+/// `|`, `||`, `&&`, `;` or `&`, glued to a word or not, or follows assignments; a trailing `\`
+/// joins two lines, and a word that starts with `#` ends the line.
+fn script_programs(script: &[&str]) -> Vec<String> {
+    let mut programs = Vec::new();
+    let mut expect = true;
+    let mut depth = 0_usize;
+    // The depth outside the substitution of an assignment `X=$(..)`, after which a command may
+    // follow, while that substitution is open.
+    let mut assigned: Option<usize> = None;
+    for line in script {
+        let code = line.trim();
+        let joined = code.strip_suffix('\\');
+        // A separator glued to a word, as in `a;b` or `a|b`, still starts a command.
+        let spaced: String = joined
+            .unwrap_or(code)
+            .chars()
+            .flat_map(|character| {
+                if ";|&".contains(character) { vec![' ', character, ' '] } else { vec![character] }
+            })
+            .collect();
+        for word in spaced.split_whitespace() {
+            if word.starts_with('#') {
+                break;
+            }
+            if matches!(word, "|" | "||" | "&&" | ";" | "&") {
+                expect = true;
+                continue;
+            }
+            let opens = shell_assignment(word).and_then(substituted).is_some();
+            if expect && opens && assigned.is_none() {
+                assigned = Some(depth);
+            }
+            word_programs(word, &mut expect, &mut programs);
+            depth = (depth + word.matches('(').count()).saturating_sub(word.matches(')').count());
+            if assigned.is_some_and(|outer| depth <= outer) {
+                assigned = None;
+                expect = true;
+            }
+            expect = expect || word.ends_with(';');
+        }
+        if joined.is_none() {
+            (expect, depth, assigned) = (true, 0, None);
+        }
+    }
+    assert!(programs.iter().all(|program| !program.is_empty()), "a program has a name");
+    let bytes: usize = script.iter().map(|line| line.len()).sum();
+    assert!(programs.len() <= bytes, "at most one program per byte");
+    programs
+}
+
+/// Adds to `programs` what the shell `word` runs, given whether a command is `expecting` at
+/// its start: its first part, unless it is an assignment, and the start of each `$(..)` or
+/// backtick substitution in it. Sets `expecting` to whether a command may follow the word.
+fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
+    let count = programs.len();
+    let mut rest = word;
+    for _ in 0..=word.len() {
+        let opened = ["$(", "(", "`", "\""].iter().find_map(|open| rest.strip_prefix(open));
+        match (*expecting, opened, shell_assignment(rest)) {
+            (true, Some(inner), _) => rest = inner,
+            // `NAME=value`: a substitution in the value runs, and a command may follow.
+            (true, None, Some(value)) => match substituted(value) {
+                Some(inner) => rest = inner,
+                None => return,
+            },
+            (true, None, None) => {
+                let program = rest.trim_end_matches([')', ';', '`', '"']);
+                if program.is_empty() {
+                    return;
+                }
+                programs.push(program.to_owned());
+                *expecting = false;
+                rest = rest.get(program.len()..).unwrap_or_default();
+            }
+            (false, _, _) => match substituted(rest) {
+                Some(inner) => {
+                    rest = inner;
+                    *expecting = true;
+                }
+                None => return,
+            },
+        }
+    }
+    assert!(programs.len() >= count, "programs are only added");
+    assert!(programs.len() <= count + word.len(), "at most one program per byte");
+}
+
+/// The text inside the first `$(..)` or backtick substitution that `text` opens, from its start,
+/// or `None` if it opens none.
+fn substituted(text: &str) -> Option<&str> {
+    let dollar = text.find("$(").map(|at| at + 2);
+    let tick = text.find('`').map(|at| at + 1);
+    let start = dollar.into_iter().chain(tick).min();
+    let inner = start.map(|at| text.get(at..).unwrap_or_default());
+    assert!(inner.is_none_or(|rest| text.ends_with(rest)), "the inside is the end of the text");
+    assert!(inner.is_none_or(|rest| rest.len() < text.len()), "the opener is left out");
+    inner
+}
+
+/// The value of the shell assignment `word`, `NAME=value`, or `None` if it is none.
+fn shell_assignment(word: &str) -> Option<&str> {
+    let (name, value) = word.split_once('=')?;
+    let is_name = name
+        .starts_with(|character: char| character.is_ascii_alphabetic() || character == '_')
+        && name.chars().all(|character| character.is_ascii_alphanumeric() || character == '_');
+    assert!(!is_name || !name.is_empty(), "a name has a first character");
+    assert!(value.len() < word.len(), "the value follows the `=`");
+    is_name.then_some(value)
+}
+
+/// The `cargo xtask` commands in `words`: the lower-case words after each `cargo xtask`, up to
+/// the first option or argument, joined by spaces.
+fn xtask_commands(words: &[&str]) -> Vec<String> {
+    let mut commands = Vec::new();
+    for (at, word) in words.iter().enumerate() {
+        let after = words.get(at + 1..).unwrap_or_default();
+        let is_cargo = word.trim_start_matches(['$', '(']) == "cargo";
+        if let Some((&"xtask", arguments)) = after.split_first().filter(|_| is_cargo) {
+            let command = arguments.iter().take_while(|argument| {
+                !argument.is_empty()
+                    && argument
+                        .chars()
+                        .all(|character| character.is_ascii_lowercase() || character == '-')
+                    && !argument.starts_with('-')
+            });
+            commands.push(command.copied().collect::<Vec<&str>>().join(" "));
+        }
+    }
+    assert!(commands.len() <= words.len(), "each command takes words");
+    assert!(commands.iter().all(|command| !command.starts_with('-')), "no option is a command");
+    commands
 }
 
 #[cfg(test)]
@@ -1111,5 +2094,582 @@ mod tests {
             super::check_cargo_locked(Path::new("justfile"), "cargo mutants\ncargo nextest\n");
         assert!(violations[0].message.contains("add `--cargo-arg=--locked`"));
         assert!(violations[1].message.contains("add `--locked`"));
+    }
+
+    /// The lines and messages that `workflow-key-job` reports in the workflow `text`.
+    fn key_job_reports(text: &str) -> Vec<(u32, String)> {
+        let violations = super::check_workflow(Path::new(".github/workflows/demo.yml"), text);
+        let key_jobs =
+            violations.into_iter().filter(|violation| violation.rule == "workflow-key-job");
+        key_jobs.map(|violation| (violation.line, violation.message)).collect()
+    }
+
+    /// The lines on which `workflow-key-job` reports in the workflow `text`.
+    fn key_job_lines(text: &str) -> Vec<u32> {
+        key_job_reports(text).into_iter().map(|(line, _)| line).collect()
+    }
+
+    /// A workflow whose job `key`, on line 3, holds the CI app's key as `queue.yml` does: the
+    /// key's step starts on line 6, and the token's step on line 10.
+    fn ci_key_workflow() -> String {
+        [
+            "on: workflow_run",
+            "jobs:",
+            "  key:",
+            "    environment: nami-ci",
+            "    steps:",
+            "      - name: Write the key",
+            "        env:",
+            "          NAMI_CI_PRIVATE_KEY: ${{ secrets.NAMI_CI_PRIVATE_KEY }}",
+            "        run: printf '%s' \"${NAMI_CI_PRIVATE_KEY}\" > key.pem",
+            "      - name: cargo xtask queue failed",
+            "        env:",
+            "          NAMI_AGENT_APP: ci",
+            "          NAMI_AGENT_PERMISSIONS: '{\"issues\":\"write\",\"contents\":\"write\"}'",
+            "        run: |",
+            "          NAMI_FILING_TOKEN=$(xtask/agent-token.sh)",
+            "          cargo xtask queue failed --run 1",
+            "",
+        ]
+        .join("\n")
+    }
+
+    /// A workflow whose job `post`, on line 3, holds the reviewer app's key as `review.yml`
+    /// does: its key's step starts on line 6.
+    fn reviewer_key_workflow() -> String {
+        [
+            "on: workflow_run",
+            "jobs:",
+            "  post:",
+            "    environment: nami-reviewer",
+            "    steps:",
+            "      - env:",
+            "          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}",
+            "        run: write the key",
+            "      - run: NAMI_AGENT_PERMISSIONS='{}' xtask/agent-token.sh",
+            "",
+        ]
+        .join("\n")
+    }
+
+    // Goal: today's two key jobs pass; a key job without an environment or without narrowed
+    // permissions is reported on its own line; a job that names only the workflow's token, in
+    // any case, is no key job.
+    #[test]
+    fn key_job_needs_an_environment_and_narrowed_permissions() {
+        let none = Vec::<u32>::new();
+        assert_eq!(key_job_lines(&ci_key_workflow()), none);
+        assert_eq!(key_job_lines(&reviewer_key_workflow()), none);
+        let no_environment = ci_key_workflow().replace("    environment: nami-ci\n", "");
+        assert_eq!(key_job_lines(&no_environment), [3]);
+        let reports = key_job_reports(&no_environment);
+        assert!(reports[0].1.contains("names no `environment:`"), "{reports:?}");
+        let wide = reviewer_key_workflow().replace("NAMI_AGENT_PERMISSIONS='{}' ", "");
+        assert_eq!(key_job_lines(&wide), [3]);
+        assert!(key_job_reports(&wide)[0].1.contains("`NAMI_AGENT_PERMISSIONS`"));
+        let token = "on: pull_request\njobs:\n  a:\n    steps:\n      - env:\n          \
+                     A: ${{ secrets.GITHUB_TOKEN }}\n          B: ${{ secrets.github_token }}\n";
+        assert_eq!(key_job_lines(token), none);
+    }
+
+    // Goal: a key job may run on `workflow_run`, `schedule` and a `push` to `main` only; any
+    // other trigger, a `push` to other branches or tags, or an unfiltered `push`, is reported
+    // on the job's line, naming the trigger.
+    #[test]
+    fn key_job_runs_only_on_main_events() {
+        let none = Vec::<u32>::new();
+        let with_on = |on: &str| ci_key_workflow().replace("on: workflow_run", on);
+        assert_eq!(key_job_lines(&with_on("on: pull_request")), [3]);
+        let reports = key_job_reports(&with_on("on: pull_request"));
+        assert!(reports[0].1.contains("runs on `pull_request`"), "{reports:?}");
+        let wide = reviewer_key_workflow();
+        let commented = wide.replace(
+            "NAMI_AGENT_PERMISSIONS='{}' xtask/agent-token.sh",
+            "xtask/agent-token.sh # NAMI_AGENT_PERMISSIONS",
+        );
+        assert_eq!(key_job_lines(&commented), [3], "a comment sets nothing");
+        assert_eq!(key_job_lines(&with_on("on: schedule")), none);
+        assert_eq!(key_job_lines(&with_on("on: [workflow_run, schedule]")), none);
+        assert_eq!(key_job_lines(&with_on("on: push")), [3]);
+        assert_eq!(key_job_lines(&with_on("on:\n  - push")), [4]);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches: [main]")), none);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches: main")), none);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches: [ 'main' ]")), none);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches:\n      - \"main\"")), none);
+        let unread = key_job_reports(&with_on("on: Push"));
+        assert!(unread[0].1.contains("runs on a trigger tidy cannot read"), "{unread:?}");
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches:\n      - main")), none);
+        let paths = "on:\n  push:\n    branches: [main]\n    paths: [a]\n    paths-ignore: [b]";
+        assert_eq!(key_job_lines(&with_on(paths)), none);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches: [main, dev]")), [5]);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    branches:\n      - dev")), [6]);
+        let tags = "on:\n  push:\n    branches: [main]\n    tags: [v1]";
+        assert_eq!(key_job_lines(&with_on(tags)), [6]);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n    paths: [a]")), [5]);
+        assert_eq!(key_job_lines(&with_on("on:\n  push:\n  schedule:")), [5]);
+        let lines = ["jobs:", "  key:", "    environment: e", "    steps:", "      - env:"];
+        let secret = "          K: ${{ secrets.K }}\n        run: NAMI_AGENT_PERMISSIONS=1";
+        let no_on = format!("{}\n{secret}\n", lines.join("\n"));
+        let lines_of = |text: &str| {
+            let violations =
+                super::check_key_jobs(Path::new("a.yml"), &text.lines().collect::<Vec<_>>());
+            violations.iter().map(|violation| violation.line).collect::<Vec<u32>>()
+        };
+        assert_eq!(lines_of(&no_on), none, "without `on:`, the job runs on nothing");
+    }
+
+    // Goal: a key job in a workflow with other triggers passes when its `if:`, on one line,
+    // folded, or in `${{ }}`, requires `workflow_run` or `schedule` as a top-level `&&` term,
+    // and is reported when the term is negated, inside parentheses, or beside a top-level `||`.
+    #[test]
+    fn key_job_condition_requires_the_event() {
+        let none = Vec::<u32>::new();
+        let with_if = |condition: &str| {
+            let workflow = ci_key_workflow().replace("on: workflow_run", "on: pull_request");
+            workflow.replace("  key:\n", &format!("  key:\n    if: {condition}\n"))
+        };
+        let event = "github.event_name == 'workflow_run'";
+        assert_eq!(key_job_lines(&with_if(event)), none);
+        assert_eq!(key_job_lines(&with_if("${{ github.event_name == 'schedule' }}")), none);
+        assert_eq!(key_job_lines(&with_if(&format!("{event} && a"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("a && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!(">-\n      a &&\n      {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("(a || b) && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("x == 'a || b' && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("a | b && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("a) && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("{event} || a"))), [3]);
+        assert_eq!(key_job_lines(&with_if(&format!("a || b && {event}"))), [3]);
+        assert_eq!(key_job_lines(&with_if(&format!("x == '(' && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("(x == ')' || a) && {event}"))), none);
+        assert_eq!(key_job_lines(&with_if(&format!("({event} && a)"))), [3]);
+        assert_eq!(key_job_lines(&with_if(&format!("a & {event}"))), [3]);
+        assert_eq!(key_job_lines(&with_if("github.event_name != 'workflow_run'")), [3]);
+        assert_eq!(key_job_lines(&with_if("github.event_name == 'pull_request'")), [3]);
+    }
+
+    // Goal: a key job reads no PR head, in any expression or command, and checks out no ref or
+    // repository, in block or flow form; a job without a key may do both, and a step other
+    // than a checkout may have a `ref:` input.
+    #[test]
+    fn key_job_reads_no_pr_head() {
+        let none = Vec::<u32>::new();
+        let in_env = |line: &str| {
+            let key = "${{ secrets.NAMI_CI_PRIVATE_KEY }}\n";
+            ci_key_workflow().replace(key, &format!("{key}          {line}\n"))
+        };
+        assert_eq!(key_job_lines(&in_env("H: ${{ github.event.workflow_run.head_sha }}")), [9]);
+        assert_eq!(key_job_lines(&in_env("H: ${{ github.head_ref }} # c")), [9]);
+        let reports = key_job_reports(&in_env("H: refs/pull/1/head"));
+        assert!(reports[0].1.contains("reads `pull/<number>/head`"), "{reports:?}");
+        assert_eq!(key_job_lines(&in_env("H: 1 # github.head_ref")), none);
+        let first_step = |step: &str| {
+            ci_key_workflow().replace("    steps:\n", &format!("    steps:\n      - {step}\n"))
+        };
+        let checkout = "uses: actions/checkout@v7\n        with:\n";
+        assert_eq!(key_job_lines(&first_step(&format!("{checkout}          ref: a"))), [8]);
+        assert_eq!(key_job_lines(&first_step(&format!("{checkout}          repository: a"))), [8]);
+        let fetch = "          fetch-depth: 0";
+        assert_eq!(key_job_lines(&first_step(&format!("{checkout}{fetch}"))), none);
+        let flow = "uses: actions/checkout@v7\n        with: {fetch-depth: 0, ref: a}";
+        assert_eq!(key_job_lines(&first_step(flow)), [7]);
+        let upload = "uses: actions/upload-artifact@v7\n        with:\n          ref: a";
+        assert_eq!(key_job_lines(&first_step(upload)), none);
+        let head = "ref: ${{ github.event.pull_request.head.sha }}";
+        let no_key = format!(
+            "on: pull_request\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@v7\n        \
+             with:\n          {head}\n"
+        );
+        assert_eq!(key_job_lines(&no_key), none);
+    }
+
+    // Goal: a key job restores no cache: no cache action, no setup action, and no `cache:`
+    // input unless it is `false`.
+    #[test]
+    fn key_job_restores_no_cache() {
+        let none = Vec::<u32>::new();
+        let first_step = |step: &str| {
+            ci_key_workflow().replace("    steps:\n", &format!("    steps:\n      - {step}\n"))
+        };
+        assert_eq!(key_job_lines(&first_step("uses: actions/cache/restore@v4")), [6]);
+        assert_eq!(key_job_lines(&first_step("uses: ./.github/actions/setup")), [6]);
+        let reports = key_job_reports(&first_step("uses: ./.github/actions/setup"));
+        assert!(reports[0].1.contains("restores no cache"), "{reports:?}");
+        let node = "uses: actions/setup-node@v4\n        with:\n          cache:";
+        assert_eq!(key_job_lines(&first_step(&format!("{node} npm"))), [8]);
+        assert_eq!(key_job_lines(&first_step(&format!("{node} false"))), none);
+        assert_eq!(key_job_lines(&first_step("uses: actions/setup-node@v4")), none);
+    }
+
+    // Goal: a key job names its one secret in one step's `env:` only, in block or flow form,
+    // once or more; a secret elsewhere in the job, in a second step, beside a second secret,
+    // outside every job, or the agents' key, is reported on its line.
+    #[test]
+    fn key_job_names_one_secret_in_one_step() {
+        let none = Vec::<u32>::new();
+        let key = "${{ secrets.NAMI_CI_PRIVATE_KEY }}";
+        let job_env = format!("    environment: nami-ci\n    env:\n      K: {key}\n");
+        let in_job = ci_key_workflow().replace("    environment: nami-ci\n", &job_env);
+        assert_eq!(key_job_lines(&in_job), [6]);
+        assert!(key_job_reports(&in_job)[0].1.contains("outside a step's `env:`"));
+        let second = format!("NAMI_AGENT_APP: ci\n          K: {key}\n");
+        let twice = ci_key_workflow().replace("NAMI_AGENT_APP: ci\n", &second);
+        assert_eq!(key_job_lines(&twice), [13]);
+        assert!(key_job_reports(&twice)[0].1.contains("a second step names"));
+        let other = format!("{key}\n          R: ${{{{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}}}\n");
+        let two_keys = ci_key_workflow().replace(&format!("{key}\n"), &other);
+        assert_eq!(key_job_lines(&two_keys), [9]);
+        assert!(
+            key_job_reports(&two_keys)[0]
+                .1
+                .contains("a second secret beside `NAMI_CI_PRIVATE_KEY`")
+        );
+        let agents = reviewer_key_workflow().replace("NAMI_REVIEWER", "NAMI_AGENT");
+        assert_eq!(key_job_lines(&agents), [7]);
+        assert!(key_job_reports(&agents)[0].1.contains("the agents' key"));
+        let top = format!("env:\n  K: {key}\n{}", reviewer_key_workflow());
+        assert_eq!(key_job_lines(&top), [2]);
+        assert!(key_job_reports(&top)[0].1.contains("outside a job"));
+        let declared = "on:\n  workflow_run:\n  workflow_call:\n    secrets:\n      K:";
+        let reusable = reviewer_key_workflow().replace("on: workflow_run", declared);
+        assert_eq!(key_job_lines(&reusable), [7], "a declaration under `on:` is no use");
+        let flow = "      - env: { KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }} }\n";
+        let step = "      - env:\n          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}\n";
+        assert_eq!(key_job_lines(&reviewer_key_workflow().replace(step, flow)), none);
+        let again = format!("{step}          KEY2: ${{{{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}}}\n");
+        let one_step = reviewer_key_workflow().replace(step, &again);
+        assert_eq!(key_job_lines(&one_step), none, "two uses in one step's `env:` are one step");
+    }
+
+    // Goal: a use of `secrets` that names no secret is reported in any job; the word in
+    // prose, inside a longer word, or before a lone dot is no use.
+    #[test]
+    fn unreadable_secrets_are_reported() {
+        let none = Vec::<u32>::new();
+        let job = |line: &str| format!("on: pull_request\njobs:\n  a:\n    {line}\n");
+        let unreadable = |line: &str| {
+            let reports = key_job_reports(&job(line));
+            let unread = reports.into_iter().filter(|(_, message)| message.contains("cannot tell"));
+            unread.map(|(at, _)| at).collect::<Vec<u32>>()
+        };
+        assert_eq!(unreadable("secrets: inherit"), [4]);
+        assert_eq!(unreadable("- secrets: inherit"), [4]);
+        assert_eq!(unreadable("env: ${{ toJSON(secrets) }}"), [4]);
+        assert_eq!(unreadable("env: ${{ secrets['K'] }}"), [4]);
+        assert_eq!(unreadable("env: ${{ format('{0}', secrets , 1) }}"), [4]);
+        assert_eq!(unreadable("env: ${{ secrets }}"), [4]);
+        assert_eq!(key_job_lines(&job("secrets: inherit")), [3, 3, 3, 4], "a key job, too");
+        assert_eq!(key_job_lines(&job("run: echo no secrets: here")), none);
+        assert_eq!(key_job_lines(&job("run: echo some secrets")), none);
+        assert_eq!(key_job_lines(&job("run: echo our secrets.")), none);
+        assert_eq!(key_job_lines(&job("run: echo ${{ my_secrets.K }} ${{ asecrets.K }}")), none);
+        assert_eq!(key_job_lines(&job("run: echo ${{ a-secrets.K }} ${{ a.secrets.K }}")), none);
+    }
+
+    // Goal: a job with the CI app's key mints its token with `xtask/agent-token.sh` as the CI
+    // app, narrowed for the one allowed command that its script runs, and calls no `gh`.
+    #[test]
+    fn ci_key_goes_to_an_allowed_command_only() {
+        let none = Vec::<u32>::new();
+        let with = |from: &str, to: &str| key_job_lines(&ci_key_workflow().replace(from, to));
+        assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: reviewer"), [10]);
+        assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: 'ci'"), none);
+        assert_eq!(with(",\"contents\":\"write\"", ""), [10]);
+        assert_eq!(with("queue failed --run", "issue file --run"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          cargo xtask queue failed"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          gh issue list"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          x=$(gh api x)"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          curl -H x"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          a;/usr/bin/wget x"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          x|gh api x"), [10]);
+        assert_eq!(with("cargo xtask queue", "(cargo xtask queue"), none);
+        assert_eq!(with("--run 1", "--run 1\n          ./scripts/file.sh"), [10]);
+        assert_eq!(with("--run 1", "--run 1\n          cargo run --locked --bin x"), [10]);
+        let helper = ci_key_workflow().replace("--run 1", "--run 1\n          python3 -c x");
+        let helped = key_job_reports(&helper);
+        assert!(helped[0].1.contains("the programs [\"python3\"]"), "{helped:?}");
+        assert_eq!(with("$(xtask/agent-token.sh)", "1"), [3]);
+        let unminted = key_job_reports(&ci_key_workflow().replace("$(xtask/agent-token.sh)", "1"));
+        assert!(unminted[0].1.contains("mints no token"), "{unminted:?}");
+        let reports = key_job_reports(&ci_key_workflow().replace("queue failed", "queue a"));
+        assert!(reports[0].1.contains("found the commands [\"queue a\"]"), "{reports:?}");
+    }
+
+    // Goal: the `cargo xtask` command is the lower-case words after it, up to an option or
+    // argument, also after `$(` or `(`; other cargo commands are none.
+    #[test]
+    fn xtask_commands_are_read_from_words() {
+        let commands = |words: &[&str]| super::xtask_commands(words);
+        assert_eq!(
+            commands(&["cargo", "xtask", "queue", "failed", "--run", "1"]),
+            ["queue failed"]
+        );
+        assert_eq!(commands(&["$(cargo", "xtask", "a-b", "X", "c"]), ["a-b"]);
+        assert_eq!(commands(&["cargo", "xtask", "-q", "a"]), [""]);
+        assert_eq!(commands(&["cargo", "xtask"]), [""]);
+        assert_eq!(commands(&["cargo", "build", "xtask"]), Vec::<String>::new());
+        assert_eq!(commands(&["xcargo", "xtask", "a"]), Vec::<String>::new());
+    }
+
+    // Goal: a YAML key is a word followed by `:`, at the start of the text or after a space,
+    // `{` or `,`, and not inside a longer word.
+    #[test]
+    fn yaml_keys_are_whole_words() {
+        let names = |code: &str| super::names_yaml_key(code, "ref");
+        assert!(names("ref: a") && names("with: {ref: a}") && names("with: {a: 1,ref: b}"));
+        assert!(!names("href: a") && !names("refs: a") && !names("ref") && !names("a: ref"));
+    }
+
+    // Goal: steps are read whether their `- ` items sit below `steps:` or at its indentation,
+    // and with their first key on the line below a lone `-`.
+    #[test]
+    fn key_job_steps_are_read_at_any_indentation() {
+        let none = Vec::<u32>::new();
+        let flush = reviewer_key_workflow().replace("\n      ", "\n    ");
+        assert_eq!(key_job_lines(&flush), none);
+        let lone = reviewer_key_workflow().replace("      - env:\n", "      -\n        env:\n");
+        assert_eq!(key_job_lines(&lone), none);
+        let outside =
+            reviewer_key_workflow().replace("      - env:\n", "      - x: 1\n      env:\n");
+        assert_eq!(key_job_lines(&outside), [8]);
+    }
+
+    // Goal: a ` #` starts a comment only outside a quoted scalar, after white space; a quote
+    // opens a scalar only where a value starts, and a backslash escapes inside double quotes.
+    // One pair of quotes comes off a key or value.
+    #[test]
+    fn yaml_comments_are_cut_outside_quotes() {
+        let code = super::yaml_code;
+        assert_eq!(code("a: 'x # y' # c"), "a: 'x # y'");
+        assert_eq!(code("a: \"x \\\" # y\" # c"), "a: \"x \\\" # y\"");
+        assert_eq!(code("a: \"x \\\\\" # c"), "a: \"x \\\\\"");
+        assert_eq!(code("run: echo \"a #b\""), "run: echo \"a");
+        assert_eq!(code("name: it's # c"), "name: it's");
+        assert_eq!(code("- 'a #b'"), "- 'a #b'");
+        assert_eq!(code("a: [x, 'y #z'] #c"), "a: [x, 'y #z']");
+        assert_eq!(code("a: {x: 'y #z'} #c"), "a: {x: 'y #z'}");
+        assert_eq!(code("# c"), "");
+        assert_eq!(code("a: b#c"), "a: b#c");
+        assert_eq!(super::unquoted("\"a\""), "a");
+        assert_eq!(super::unquoted("'a'"), "a");
+        assert_eq!(super::unquoted("\"a'"), "\"a'");
+        assert_eq!(super::unquoted("\""), "\"");
+    }
+
+    // Goal: the lines of a block scalar are read whole: a ` #` in one, or a line that starts
+    // with `#`, is code; the scalar ends at the first line no deeper than its key, and only
+    // `|` or `>` with indicators opens one.
+    #[test]
+    fn block_scalars_are_read_whole() {
+        let run = "          cargo xtask queue failed --run 1\n";
+        let with_line =
+            |line: &str| ci_key_workflow().replace(run, &format!("{run}          {line}\n"));
+        let head = "echo \"for #${{ github.event.workflow_run.head_sha }}\"";
+        assert_eq!(key_job_lines(&with_line(head)), [17]);
+        assert_eq!(key_job_lines(&with_line("# ${{ secrets.NAMI_CI_PRIVATE_KEY }}")), [17]);
+        let texts = |text: &str| {
+            let lines: Vec<&str> = text.lines().collect();
+            let content = super::yaml_content(&lines);
+            content.iter().map(|&(_, _, line)| line.to_owned()).collect::<Vec<String>>()
+        };
+        assert_eq!(texts("a: |\n  # x\n\n  y # z\nb: 1 # c\n"), ["a: |", "# x", "y # z", "b: 1"]);
+        assert_eq!(texts("- run: >-\n    # x\n  b: 1 # c\n"), ["- run: >-", "# x", "b: 1"]);
+        assert_eq!(texts("a: |2+\n   # x\na: |x\n  # y\n"), ["a: |2+", "# x", "a: |x"]);
+        assert_eq!(texts("a: >\n  # x\n"), ["a: >", "# x"]);
+    }
+
+    // Goal: a key job's steps written as flow collections are reported, since tidy cannot read
+    // them; quoted keys and values are read without their quotes, and secret and action names
+    // in any case.
+    #[test]
+    fn key_job_reads_quotes_and_case_and_refuses_flow() {
+        let none = Vec::<u32>::new();
+        let first_step = |step: &str| {
+            ci_key_workflow().replace("    steps:\n", &format!("    steps:\n      - {step}\n"))
+        };
+        assert_eq!(key_job_lines(&first_step("{ uses: actions/checkout@v7 }")), [6]);
+        let flow = key_job_reports(&first_step("{ uses: actions/checkout@v7 }"));
+        assert!(flow[0].1.contains("flow collection"), "{flow:?}");
+        assert_eq!(key_job_lines(&first_step("[a]")), [6]);
+        let listed = ci_key_workflow().replace("    steps:\n", "    steps: []\n    other:\n");
+        assert!(key_job_lines(&listed).contains(&5), "a flow `steps:`");
+        assert_eq!(key_job_lines(&first_step("\"uses\": \"./.github/actions/setup\"")), [6]);
+        assert_eq!(key_job_lines(&first_step("uses: Actions/Cache@v4")), [6]);
+        let quoted_ref = "uses: 'actions/checkout@v7'\n        with:\n          \"ref\": a";
+        assert_eq!(key_job_lines(&first_step(quoted_ref)), [8]);
+        let lower =
+            ci_key_workflow().replace("secrets.NAMI_CI_PRIVATE_KEY", "SECRETS.nami_ci_private_key");
+        assert_eq!(key_job_lines(&lower), none);
+        assert_eq!(key_job_lines(&lower.replace("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: x")), [10]);
+        let agents =
+            reviewer_key_workflow().replace("NAMI_REVIEWER_PRIVATE_KEY", "nami_agent_private_key");
+        let agent_reports = key_job_reports(&agents);
+        assert!(agent_reports.iter().any(|(_, message)| message.contains("the agents' key")));
+        let second = "NAMI_AGENT_APP: ci\n          K: ${{ secrets.nami_ci_private_key }}\n";
+        let twice = key_job_reports(&ci_key_workflow().replace("NAMI_AGENT_APP: ci\n", second));
+        assert!(twice.iter().any(|(_, message)| message.contains("a second step names")));
+    }
+
+    // Goal: every field of `github.event.workflow_run` but the run's metadata, the whole
+    // object, and a `pull/<number>` ref count as a read of a PR's head, in any case.
+    #[test]
+    fn pr_head_reads_are_found() {
+        let read = |code: &str| super::pr_head_read(code);
+        let run = "github.event.workflow_run";
+        let clone = format!("${{{{ {run}.head_repository.clone_url }}}}");
+        assert_eq!(read(&clone), Some(format!("{run}.head_repository")));
+        let listed = format!("${{{{ {run}.pull_requests[0].head.sha }}}}");
+        assert_eq!(read(&listed), Some(format!("{run}.pull_requests")));
+        assert_eq!(read(&format!("${{{{ toJSON({run}) }}}}")), Some(run.to_owned()));
+        assert_eq!(read("${{ GitHub.Head_Ref }}"), Some("github.head_ref".to_owned()));
+        assert_eq!(read("git fetch origin pull/1/head"), Some("pull/<number>/head".to_owned()));
+        assert_eq!(read("git fetch origin pull/${N}/head"), Some("pull/<number>/head".to_owned()));
+        assert_eq!(read(&format!("x {run}.id {run}.path {run}.event")), None);
+        assert_eq!(read("see https://x/pulls/1 and pull/a"), None);
+    }
+
+    // Goal: the programs of a shell script are the first word of each command: after a
+    // separator or assignments, at the start of a line that no `\` joins to the one above, and
+    // inside `$(..)` and backticks; a `#` word ends the line.
+    #[test]
+    fn script_programs_are_read() {
+        let programs = |lines: &[&str]| super::script_programs(lines);
+        let queue = [
+            "key=\"${RUNNER_TEMP}/nami-ci.pem\"",
+            "trap 'rm -f \"${key}\"' EXIT",
+            "TOKEN=$(NAMI_CI_KEY=\"${key}\" NAMI_AGENT_REPO=\"${GITHUB_REPOSITORY}\" \\",
+            "  xtask/agent-token.sh)",
+            "# The key file is gone before xtask starts.",
+            "rm -f \"${key}\"",
+            "echo \"::add-mask::${TOKEN}\"",
+            "export TOKEN",
+            "cargo xtask queue failed --run \"${RUN_ID}\"",
+        ];
+        let expected = ["trap", "xtask/agent-token.sh", "rm", "echo", "export", "cargo"];
+        assert_eq!(programs(&queue), expected);
+        assert_eq!(programs(&["a | b && c ; d & e || f"]), ["a", "b", "c", "d", "e", "f"]);
+        assert_eq!(programs(&["a; b", "X=1 Y=2 c", "(d)"]), ["a", "b", "c", "d"]);
+        assert_eq!(programs(&["echo \"$(gh api x)\" `curl y`"]), ["echo", "gh", "curl"]);
+        assert_eq!(programs(&["a \\", "b", "c # d e", "f"]), ["a", "c", "f"]);
+        assert_eq!(programs(&["X=$(Y=1 z) w", "X=`a` b c"]), ["z", "w", "a", "b"]);
+        assert_eq!(programs(&["a 1;b|c&&d"]), ["a", "b", "c", "d"]);
+    }
+
+    // Goal: the step that mints the CI app's token hands it to nothing else: no program glued
+    // after a separator, no redirect, `trap` only to delete the key's file, and `export` only
+    // of the token; the step as `queue.yml` writes it passes.
+    #[test]
+    fn token_step_hands_the_token_to_nothing_else() {
+        let none = Vec::<u32>::new();
+        let run = "--run 1";
+        let with = |line: &str| key_job_lines(&ci_key_workflow().replace(run, line));
+        let trap = "--run 1\n          trap 'rm -f \"${key}\"' EXIT";
+        assert_eq!(with(&format!("{trap}\n          export NAMI_FILING_TOKEN")), none);
+        assert_eq!(with("--run 1;curl x"), [10]);
+        assert_eq!(with("--run 1\n          echo \"$T\"| curl -d x"), [10]);
+        assert_eq!(with("--run 1 && cargo run --locked"), [10]);
+        assert_eq!(with("--run 1\n          echo \"A=${T}\" >> \"$GITHUB_ENV\""), [10]);
+        assert_eq!(with("--run 1\n          trap 'curl x' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f a; curl x' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f a' exit"), [10]);
+        assert_eq!(with("--run 1\n          export BASH_ENV"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f $(curl x)' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap -p 'rm -f a' EXIT"), [10]);
+        let reports = key_job_reports(&ci_key_workflow().replace(run, "--run 1 > a"));
+        assert!(reports[0].1.contains("a redirect in `cargo xtask"), "{reports:?}");
+        let tokenless = ci_key_workflow().replace("NAMI_FILING_TOKEN=$(", "$(");
+        assert_eq!(key_job_lines(&tokenless.replace(run, "--run 1\n          export X")), [10]);
+    }
+
+    // Goal: `''` inside a single-quoted scalar is a quote, so a ` #` after it stays in the
+    // scalar, and a secret there is seen; a key job's lines may name many secrets without
+    // tidy failing; a key in any case is a key.
+    #[test]
+    fn quoted_scalars_and_many_secrets_are_read() {
+        assert_eq!(super::yaml_code("K: 'a''b # c' # d"), "K: 'a''b # c'");
+        assert_eq!(super::yaml_code("K: 'a''' # d"), "K: 'a'''");
+        let hidden =
+            "on: workflow_run\njobs:\n  a:\n    env:\n      K: 'a''b # ${{ secrets.X }}'\n";
+        assert!(key_job_lines(hidden).contains(&5), "the secret after `''` is seen");
+        let many = "${{ secrets.NAMI_X }} ".repeat(40);
+        let crowded = format!("on: workflow_run\njobs:\n  a:\n    steps:\n      - run: {many}\n");
+        assert_eq!(key_job_lines(&crowded).len(), 42, "each use, and the job's two keys");
+        assert!(super::names_yaml_key("Repository: a", "repository"));
+        let quoted_key =
+            ci_key_workflow().replace("NAMI_AGENT_PERMISSIONS:", "\"NAMI_AGENT_PERMISSIONS\":");
+        assert_eq!(key_job_lines(&quoted_key), Vec::<u32>::new(), "a quoted key sets it");
+        let prose = "on: pull_request\njobs:\n  a:\n    name: Rotate Secrets, then deploy\n";
+        assert_eq!(key_job_lines(prose), Vec::<u32>::new());
+    }
+
+    // Goal: GitHub's index syntax reads a field as the dot form does, and a read of the whole
+    // event, of `$GITHUB_HEAD_REF` or of the event file counts as a head read; `event_name`
+    // does not.
+    #[test]
+    fn pr_head_reads_see_index_syntax_and_the_whole_event() {
+        let read = |code: &str| super::pr_head_read(code);
+        let sha = "github.event.workflow_run.head_sha";
+        assert_eq!(read("${{ github.event['workflow_run'].head_sha }}").as_deref(), Some(sha));
+        let indexed = "${{ github.event[\"pull_request\"][\"head\"][\"sha\"] }}";
+        assert_eq!(read(indexed).as_deref(), Some("github.event.pull_request.head"));
+        assert_eq!(read("${{ toJSON(github.event) }}").as_deref(), Some("github.event"));
+        assert_eq!(read("git fetch \"$GITHUB_HEAD_REF\"").as_deref(), Some("github_head_ref"));
+        assert_eq!(read("jq . \"$GITHUB_EVENT_PATH\"").as_deref(), Some("github_event_path"));
+        assert_eq!(read("${{ github.event_name }}"), None);
+        assert_eq!(read("${{ github.event.pull_request.number }}"), None);
+        assert_eq!(read("${{ toJSON(github) }}").as_deref(), Some("github"));
+        assert_eq!(read("x: ${{ format('{0}', github ) }}").as_deref(), Some("github"));
+        assert_eq!(read("${{ github.token }} on github.com and ${{ x.github }}"), None);
+        assert_eq!(read("${{ github['token'] }} ${{ my_github }}"), None);
+    }
+
+    // Goal: an index spelled as a single-quoted YAML value writes it (`''`), or with white space
+    // inside the brackets, is read as a field too; a computed index into `github` is a read of
+    // the whole context; `github` inside a quoted literal is text, not the context; white space
+    // after an index's `]` is kept, so a head read later on the line is still found.
+    #[test]
+    fn pr_head_reads_see_escaped_and_spaced_indices() {
+        let read = |code: &str| super::pr_head_read(code);
+        let sha = "github.event.workflow_run.head_sha";
+        let escaped = "K: '${{ github.event[''workflow_run''].head_sha }}'";
+        assert_eq!(read(escaped).as_deref(), Some(sha));
+        let spaced = "${{ github.event[ 'pull_request' ].head.sha }}";
+        assert_eq!(read(spaced).as_deref(), Some("github.event.pull_request.head"));
+        assert_eq!(
+            read("${{ toJSON(github[format('{0}', 'event')]) }}").as_deref(),
+            Some("github")
+        );
+        assert_eq!(read("${{ github.repository_owner == 'github' }}"), None);
+        assert_eq!(read("${{ github.actor != 'github-actions[bot]' }}"), None);
+        assert_eq!(read("${{ startsWith(github.ref, 'refs/heads/github-') }}"), None);
+        assert_eq!(read("${{ 'é' == 'github' }}"), None);
+        let after_index = "echo ${{ matrix.os[0] }}; gh pr checkout 5";
+        assert_eq!(read(after_index).as_deref(), Some("gh pr checkout"), "`]` closes the index");
+    }
+
+    // Goal: in the step that mints the CI app's token, a `trap` or `export` is checked wherever
+    // a command starts: after a separator, `(`, `$(`, a backtick or assignments; a separator
+    // inside a quoted action stays in it, and each clause of an allowed `trap` holds alone;
+    // each command on a line is reported on its own.
+    #[test]
+    fn token_step_checks_trap_and_export_at_every_command() {
+        let problems = |line: &str| super::token_line_problems(&[line]);
+        let token = "T=$(xtask/agent-token.sh)";
+        assert_eq!(problems(&format!("{token}; trap 'curl -d \"$T\" x' EXIT")).len(), 1);
+        assert_eq!(problems(&format!("{token} && trap 'curl x' EXIT")).len(), 1);
+        assert_eq!(problems("(trap 'curl x' EXIT)").len(), 1);
+        assert_eq!(problems("X=$(trap 'curl x' EXIT)").len(), 1);
+        assert_eq!(problems("a `export BASH_ENV`").len(), 1);
+        assert_eq!(problems("X=1 export BASH_ENV").len(), 1);
+        assert_eq!(problems(&format!("{token}; export T")), Vec::<String>::new());
+        assert_eq!(problems(&format!("{token}; export A; export B")).len(), 2, "one per command");
+        assert_eq!(problems("a; trap 'rm -f \"${key}\"' EXIT"), Vec::<String>::new());
+        assert_eq!(problems("trap 'rm -f a|b' EXIT").len(), 1);
+        assert_eq!(problems("trap 'rm -f a&b' EXIT").len(), 1);
+        assert_eq!(problems("trap 'rm -f $(b)' EXIT").len(), 1);
+        assert_eq!(problems("trap 'rm -f a;b' EXIT").len(), 1);
+        assert_eq!(problems("trap 'rm -f `b`' EXIT").len(), 1);
+        let segments = super::command_segments("A=1 a 'x;y' | b \"c&d\"; $(e) `f`");
+        assert_eq!(segments, ["a 'x;y'", "b \"c&d\"", "e", "f"]);
     }
 }
