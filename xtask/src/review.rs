@@ -647,9 +647,9 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// decision (ADR-20261203-1940, point 7). The squash commit carries the title and description
 /// onto `main`, not the branch's commit messages, because the repository's squash-merge title
 /// and message are set to them (`docs/operations/github-setup.md`); GitHub adds only the pull
-/// request's number to the title and co-author trailers. So, while that setting holds, a
-/// closing word in a commit message, which this does not read, closes nothing. The co-author
-/// trailers are a known limit, recorded in the module doc.
+/// request's number to the title, and a separator line and co-author trailers to the message.
+/// So, while that setting holds, a closing word in a commit message, which this does not read,
+/// closes nothing. The co-author trailers are a known limit, recorded in the module doc.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
     let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
