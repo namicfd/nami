@@ -244,6 +244,9 @@ enum FileKind {
     RustSource,
     /// `crates/<name>/Cargo.toml`.
     CrateManifest,
+    /// Any other manifest of a package that `cargo_package` builds
+    /// ([`manifest::is_package_manifest`]), such as `apps/<name>/Cargo.toml`.
+    PackageManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
     /// `config.toml` or `config` in a directory named `.cargo`, at any depth: cargo reads them
@@ -281,6 +284,8 @@ impl FileKind {
             Self::CrateManifest
         } else if relative == Path::new("Cargo.toml") {
             Self::WorkspaceManifest
+        } else if manifest::is_package_manifest(relative) {
+            Self::PackageManifest
         } else if directory.file_name().is_some_and(|parent| parent == ".cargo")
             && (name == "config.toml" || name == "config")
         {
@@ -522,6 +527,10 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates);
+            report.violations.extend(manifest::check_target_tables(relative, text));
+        }
+        FileKind::PackageManifest => {
+            report.violations = manifest::check_target_tables(relative, text);
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
@@ -1083,8 +1092,10 @@ mod tests {
         assert_eq!(kind("build.rs"), FileKind::RustSource);
         assert_eq!(kind("crates/base/Cargo.toml"), FileKind::CrateManifest);
         assert_eq!(kind("Cargo.toml"), FileKind::WorkspaceManifest);
-        assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other);
-        assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::Other);
+        assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other, "a protected build file");
+        assert_eq!(kind("lints/Cargo.toml"), FileKind::Other, "a protected build file");
+        assert_eq!(kind("apps/taskui/Cargo.toml"), FileKind::PackageManifest);
+        assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::PackageManifest);
         assert_eq!(kind(".cargo/config.toml"), FileKind::CargoConfig);
         assert_eq!(kind(".cargo/config"), FileKind::CargoConfig, "the older name");
         assert_eq!(kind("lints/.cargo/config.toml"), FileKind::CargoConfig, "cargo reads any");

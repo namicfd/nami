@@ -1,0 +1,8 @@
+# path: crates/demo/Cargo.toml
+[package]
+name = "demo"
+
+# Cargo runs this test, but cargo_package, which reads only the default layout, never builds it.
+[[test]]
+name = "nested"
+path = "tests/nested/main.rs"

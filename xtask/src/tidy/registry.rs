@@ -255,6 +255,21 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
+        id: "cargo-target-table",
+        kind: RuleKind::Source,
+        summary: "The manifest of a package that `cargo_package` builds has no Cargo target \
+                  table: no `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`.",
+        detail: "Reads `crates/<name>/Cargo.toml` and every other `Cargo.toml` whose \
+                 directory's `BUILD.bazel` has `build-file-form`'s form; xtask and the lints \
+                 have protected build files and are not read. Reports a header whose first \
+                 key is one of the five tables, and a key of the root table that starts with \
+                 one (`lib.path = ...`, `test = [...]`). The macro builds the targets Cargo \
+                 finds by its default layout, so a table would make Bazel build other targets \
+                 than cargo. Not seen: a key spelled with an escape, which tidy does not \
+                 decode.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \

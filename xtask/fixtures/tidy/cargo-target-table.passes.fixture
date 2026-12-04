@@ -1,0 +1,12 @@
+# path: apps/demo/Cargo.toml
+[package]
+name = "demo"
+description = """
+[lib] at the start of a line of a multi-line string is text, not a table.
+"""
+
+[lints]
+workspace = true
+
+[dependencies]
+libm.workspace = true

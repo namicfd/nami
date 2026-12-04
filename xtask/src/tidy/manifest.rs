@@ -555,6 +555,69 @@ fn inline_table_keys(value: &str) -> Vec<String> {
     keys.filter_map(|segments| segments.first().cloned()).collect()
 }
 
+/// The rule that keeps Cargo's target tables out of the packages that `cargo_package` builds.
+const TARGET_RULE: &str = "cargo-target-table";
+
+/// Cargo's target tables. `cargo_package` builds the targets that Cargo finds by its default
+/// layout and does not read these, so with one of them cargo and Bazel would build different
+/// targets, and the Bazel gate could test less than cargo.
+const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
+
+/// True if `relative` is the manifest of a package that `cargo_package` builds: a `Cargo.toml`
+/// below the root whose directory's `BUILD.bazel` has the one-macro form
+/// ([`is_package_build_file`]). The packages with a protected build file read their own tables.
+pub(crate) fn is_package_manifest(relative: &Path) -> bool {
+    let directory = relative.parent().unwrap_or_else(|| Path::new(""));
+    relative.file_name().is_some_and(|name| name == "Cargo.toml")
+        && directory != Path::new("")
+        && is_package_build_file(&directory.join("BUILD.bazel"))
+}
+
+/// Reports Cargo's target tables in a package manifest: a `[lib]`, `[[bin]]`, `[[test]]`,
+/// `[[bench]]` or `[[example]]` header, or the same table as a key of the root table
+/// (`lib.path = ...`, `test = [...]`). Tidy does not decode escapes, so a key spelled with one
+/// is not seen; writing it so has no purpose but to hide it.
+pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(is_package_manifest(relative), "only a cargo_package manifest is checked");
+    let mut violations = Vec::new();
+    let mut in_root_table = true;
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
+        let line = untrimmed.trim();
+        let segments = if continues {
+            Vec::new()
+        } else if line.starts_with('[') {
+            in_root_table = false;
+            header_segments(line)
+        } else if in_root_table {
+            key_of(line).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let first = segments.first().map_or("", String::as_str);
+        if TARGET_TABLES.contains(&first) {
+            let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
+            violations.push(Violation::new(
+                relative,
+                line_number,
+                TARGET_RULE,
+                target_table(first),
+            ));
+        }
+    }
+    assert!(violations.len() <= text.lines().count(), "at most one violation per line");
+    violations
+}
+
+/// The message for the target table `table` in a package manifest.
+fn target_table(table: &str) -> String {
+    format!(
+        "Cargo target table `{table}`: `cargo_package` does not read target tables, so Bazel \
+         would build other targets than cargo. Use Cargo's default layout, or extend \
+         `bazel/cargo_package.bzl` first (ADR-20261204-1031)"
+    )
+}
+
 /// The rule that holds a package's `BUILD.bazel` to the one-macro form.
 const BUILD_RULE: &str = "build-file-form";
 
@@ -839,9 +902,9 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Section, check_build_file, check_manifest, check_workspace_manifest, enforced_lints,
-        header_segments, inline_table_keys, is_package_build_file, key_segments, section_of,
-        workspace_crates,
+        Section, check_build_file, check_manifest, check_target_tables, check_workspace_manifest,
+        enforced_lints, header_segments, inline_table_keys, is_package_build_file,
+        is_package_manifest, key_segments, section_of, workspace_crates,
     };
 
     /// What [`lines`] returns for a manifest that the rule passes.
@@ -1339,5 +1402,45 @@ mod tests {
             assert!(is_package_build_file(Path::new(path)), "{path} has the form");
         }
         assert!(!is_package_build_file(Path::new("crates/a/BUILD.bzl")), "not a build file");
+    }
+
+    /// The lines that `cargo-target-table` reports in `crates/demo/Cargo.toml`, each with the
+    /// table its message names.
+    fn target_tables(text: &str) -> Vec<(u32, String)> {
+        let violations = check_target_tables(Path::new("crates/demo/Cargo.toml"), text);
+        let found = violations.iter().map(|violation| {
+            assert_eq!(violation.rule, "cargo-target-table", "only this rule reports");
+            let table = violation.message.split('`').nth(1).expect("the message names a table");
+            (violation.line, table.to_owned())
+        });
+        found.collect()
+    }
+
+    // Goal: every spelling of a target table that cargo reads is reported, at its line, by
+    // name; text that only looks like one is not. Method: headers, root-table keys, a key of
+    // another table, a multi-line string and a line inside an array.
+    #[test]
+    fn target_tables_are_reported_wherever_cargo_reads_them() {
+        let headers = "[package]\nname = \"demo\"\n[lib]\npath = \"src/other.rs\"\n[[bin]]\n\
+                       [[test]]\n[ \"bench\" ]\n[[example]]\n[features]\n";
+        let named = [(3, "lib"), (5, "bin"), (6, "test"), (7, "bench"), (8, "example")];
+        assert_eq!(target_tables(headers), named.map(|(line, table)| (line, table.to_owned())));
+        let root_keys = "lib.path = \"src/other.rs\"\ntest = [{ name = \"x\" }]\n[package]\n\
+                         lib = 1\n";
+        assert_eq!(target_tables(root_keys), [(1, "lib".to_owned()), (2, "test".to_owned())]);
+        let text_only = "[package]\nname = \"demo\"\ndescription = \"\"\"\n[lib]\n\"\"\"\n\
+                         keywords = [\n[\"bin\"],\n]\n";
+        assert_eq!(target_tables(text_only), []);
+    }
+
+    // Goal: the rule reads exactly the manifests of the packages that `cargo_package` builds.
+    #[test]
+    fn package_manifests_are_those_beside_a_package_build_file() {
+        for path in ["crates/a/Cargo.toml", "apps/b/Cargo.toml", "crates/a/sub/Cargo.toml"] {
+            assert!(is_package_manifest(Path::new(path)), "{path} is a package's");
+        }
+        for path in ["Cargo.toml", "xtask/Cargo.toml", "lints/Cargo.toml", "crates/a/lib.toml"] {
+            assert!(!is_package_manifest(Path::new(path)), "{path} is not a package's");
+        }
     }
 }

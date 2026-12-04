@@ -88,15 +88,16 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`);
-- a workspace member has no `BUILD.bazel` (the root `BUILD.bazel` checks `Cargo.toml`'s
-  `members` patterns);
+  `build.rs`, `tests/<dir>/main.rs`);
+- a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
+  `BUILD.bazel` globs for them, `check_workspace_members`);
 - xtask's `BUILD.bazel` does not run every file of `xtask/tests/`.
 
-A path dependency on another workspace package is the one thing listed by hand
-(`workspace_deps`); one that is missing fails the compile. The macro does not read explicit
-target tables (`[lib]`, `[[bin]]`, `[[test]]`): no package has one, and one that adds it needs the
-macro extended.
+The macro does not read Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
+`[[example]]`), so tidy's rule `cargo-target-table` refuses them in the manifest of every
+package that `cargo_package` builds; a package that needs one needs the macro extended. A path
+dependency on another workspace package is the one thing listed by hand (`workspace_deps`); one
+that is missing fails the compile.
 
 ## How to
 

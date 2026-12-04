@@ -9,7 +9,8 @@
   where Bazel is available; ADR-20261201-2115 (point 3, "advisories denied" in
   `apps/deny.toml`, and Enforcement, points 2 and 3): `just deny` runs only bans, licenses and
   sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
-  directories): the root's `.bazel/`, Bazel's convenience links, is excluded too
+  directories): the root's `.bazel/`, Bazel's convenience links, is excluded too, and the
+  ratchet also excludes the root's `.claude/worktrees/`, where the worktrees' Bazel cache lives
 - Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
   `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256 (a git dependency by its
   locked commit); its shared files are
@@ -114,8 +115,11 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 ## Enforcement
 
 - Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs` and
-  `tests/<dir>/main.rs`, and the root `BUILD.bazel` checks that every workspace member has a
-  package (`check_workspace_members`). `crates/kernels/tests/determinism.rs` pins the result
+  `tests/<dir>/main.rs`; the root `BUILD.bazel` fails when any `Cargo.toml`, such as a
+  workspace member's, lies in no package (`check_workspace_members`); and tidy's rule
+  `cargo-target-table` refuses Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`,
+  `[[bench]]`, `[[example]]`), which the macro does not read, in the manifest of every package
+  that `cargo_package` builds. `crates/kernels/tests/determinism.rs` pins the result
   bits of the kernels' reductions, `sqrt`, an explicit `mul_add` against a separate multiply
   and add, and a hundred conservative updates; cargo and Bazel must reproduce them in every
   profile. It pins results, not flags: these values are correctly rounded IEEE arithmetic, the
