@@ -3,12 +3,12 @@
 //! A mutant whose key is not in the store is new: its function, its mutation or the
 //! environment changed since it was last tested, or it never was. The other mutants have a
 //! stored outcome, which is tested again, the oldest first: at least a seventh of them
-//! (`ceil(known / nights)`) each night, so that every stored outcome is tested again within
-//! `nights` nights (ADR-20261204-1305). That revalidation bounds what the key leaves out: a
-//! changed test or a change elsewhere in the package shows within `nights` nights. The order
-//! ([`select`]) is the overdue stored outcomes, then the new mutants in the listing's order,
-//! then the rest of the revalidation. The night tests at most `shards_max * per_shard`
-//! mutants; whatever does not fit waits for the next night, and the record says so
+//! (`ceil(known / nights)`) each night, as far as the night's capacity allows, so that every
+//! stored outcome is tested again within `nights` nights (ADR-20261204-1305). That revalidation
+//! bounds what the key leaves out: a changed test or a change elsewhere in the package shows within
+//! `nights` nights. The order ([`select`]) is the overdue stored outcomes, then the new mutants in
+//! the listing's order, then the rest of the revalidation. The night tests at most `shards_max *
+//! per_shard` mutants; whatever does not fit waits for the next night, and the record says so
 //! ([`super::record`]).
 //!
 //! The selection is split into as few shards as hold it at `per_shard` mutants or fewer, of
@@ -234,6 +234,33 @@ mod tests {
         assert_eq!(plan, expected);
         let future = select(&listing(1), &stored(&[(0, 50)]), limits(7, 1, 1));
         assert_eq!((future.shards, future.revalidated), (vec![vec![0]], 1), "night 50 is wrong");
+    }
+
+    // Goal: night after night, from a cold store, every outcome is tested again within
+    // `nights` nights once every mutant has one, and a night tests no more than it must.
+    #[test]
+    fn nights_in_a_row_keep_every_outcome_within_the_bound() {
+        let mutants = listing(100);
+        let mut store = Store::new();
+        let limits = |tonight| Limits { nights: 7, per_shard: 5, shards_max: 4, tonight };
+        for tonight in 1..=60 {
+            let plan = select(&mutants, &store, limits(tonight));
+            assert!(plan.shards.iter().flatten().count() <= 20, "night {tonight} over capacity");
+            for &index in plan.shards.iter().flatten() {
+                let mutant = mutants.get(index).expect("an index of the listing");
+                let entry = stored(&[(0, tonight)]).into_values().next().expect("one entry");
+                let _old = store.insert(mutant.key, entry);
+            }
+            if store.len() < mutants.len() {
+                continue;
+            }
+            let oldest = store.values().map(|entry| entry.night).min().expect("a full store");
+            assert!(tonight - oldest < 7, "night {tonight}: an outcome from night {oldest}");
+            if tonight > 30 {
+                assert_eq!(plan.new, 0, "nothing new in a steady state");
+                assert_eq!(plan.revalidated, 15, "night {tonight}: ceil(100 / 7) once caught up");
+            }
+        }
     }
 
     // Goal: the capacity cuts revalidation first, then new mutants, never past the limit.

@@ -97,6 +97,9 @@ fn night(found: &BTreeMap<&str, Vec<&str>>) -> Result<u32, String> {
         return Err(format!("`--night` is `{digits}`, not a number of days"));
     }
     let parsed = digits.parse::<u32>().map_err(|error| format!("`--night` {digits}: {error}"))?;
+    if parsed.to_string() != digits {
+        return Err(format!("`--night` is `{digits}`; write it without leading zeros"));
+    }
     assert!(digits.len() <= 10, "a u32 has at most ten digits");
     Ok(parsed)
 }
@@ -314,11 +317,18 @@ mod tests {
         assert_eq!(record_command(&late), Ok(false), "m2 from night 9 is stale on night 17");
     }
 
-    // Goal: `--night` takes plain digits only.
+    // Goal: `--night` takes plain digits only, without leading zeros, within a u32.
     #[test]
     fn a_night_is_plain_digits() {
-        for (text, expected) in [("0", Some(0)), ("20791", Some(20_791)), ("+5", None), ("", None)]
-        {
+        let cases = [
+            ("0", Some(0)),
+            ("20791", Some(20_791)),
+            ("+5", None),
+            ("", None),
+            ("00000000001", None),
+            ("4294967296", None),
+        ];
+        for (text, expected) in cases {
             let found = options(&["--night", text], &["--night"], "").expect("valid options");
             assert_eq!(night(&found).ok(), expected, "`{text}`");
         }

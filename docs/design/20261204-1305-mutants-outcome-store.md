@@ -64,16 +64,18 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    or a stale one.
 3. **The night reports on every mutant and fails on any gap.** After the shards, a record job
    writes the new store (one entry per listed mutant that has an outcome: tonight's, or its
-   stored one) and
-   reports every mutant's last outcome. It fails when any listed mutant is missed or timed out,
+   stored one) and reports every mutant's last outcome. Tonight's outcomes are dated by the
+   night of the plan, so a record that runs again on a later day dates them as when they ran. It fails when any listed mutant is missed or timed out,
    tonight or in the store; has no outcome yet; has an outcome more than seven nights old; was
    planned tonight and not tested; or when a shard's outcome names a mutant that the listing
    does not hold. Each shard still fails on its own misses, timeouts and time, as before.
 4. **Only the nightly run on `main` writes the store.** The store is a text file in the
    Actions cache under keys that start with `mutants-store-1-`. The record job saves it only
    in a scheduled or dispatched run of `post-merge.yml` on `main`, and only from the outcomes
-   of that run's own shards, which ran `main`'s code at the run's commit. The plan job
-   restores the newest store of the run's scope. GitHub scopes a cache to the ref of the run
+   of that run's own shards, which ran `main`'s code at the run's commit, and not when a
+   later run has saved a store already: a record that runs again after the next night keeps
+   its report but does not replace the newer store. The plan job restores the newest store of
+   the run's scope. GitHub scopes a cache to the ref of the run
    that saved it: a pull request's runs save into their merge ref's scope and a merge group's
    into its queue branch's, and a run on `main` restores neither, so no pull request's code can
    write an outcome into the store. Runs on `workflow_run` and `pull_request_target` do run in
@@ -83,11 +85,13 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    `main`'s runs save, a change that makes any other job save under that prefix is a change to
    this ADR.
 5. **The store stays on GitHub's runners.** The plan and record jobs, on GitHub's runners,
-   restore and save it; the shards on the home runner download only this run's plan, the
-   names of their mutants, as an artifact (ADR-20261202-2031, point 5, holds).
+   restore and save it. The shards on the home runner download only this run's
+   `mutants-plan-shards` artifact, the arguments that name their mutants; the plan with the
+   old store goes as another artifact only to the record job (ADR-20261202-2031, point 5,
+   holds).
 6. **A lost store starts again.** A store that GitHub evicted or that cannot be read counts as
    empty: the plan says so, every mutant is new, and the nights fail until every mutant has an
-   outcome again, about five nights.
+   outcome again, about six nights.
 7. **A dispatch runs the same plan as the schedule.** The `night` input of ADR-20261202-1025,
    point 5, is gone: the store, not the date, decides what a night tests.
 
@@ -126,10 +130,11 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   filters keep them to a shard's own files; a shard may test a few mutants twice, and the
   record keeps the worse outcome.
 - The cache may evict the store under pressure: the repository's caches share 10 GB. The store
-  is a few hundred kilobytes and is read nightly. An eviction costs about five failing nights
+  is about a megabyte and is read nightly. An eviction costs about six failing nights
   (point 6), not wrong outcomes.
-- Two nightly runs at the same time each save a store; the next night restores the newer, and
-  the other run's outcomes are tested again later.
+- Of two nightly runs at the same time, the earlier saves its store only if the later has not
+  saved yet; the next night restores the newer store, and the other run's outcomes are tested
+  again later.
 
 ## Alternatives considered
 

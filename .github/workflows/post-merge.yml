@@ -94,7 +94,7 @@ jobs:
   # do save into `main`'s scope: such a job must never run a pull request's code where it could
   # save a cache (ADR-20261204-1305, point 4). A store that GitHub evicted, or that cannot be
   # read, starts again from nothing: the plan says so, and the record fails until the store
-  # holds every mutant again, which takes about five nights.
+  # holds every mutant again, which takes about six nights.
   mutants-full-shards:
     name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -137,10 +137,14 @@ jobs:
               "mutants, so the listing's format changed: fix cargo xtask mutants plan."
             exit 1
           fi
+          # The night of the plan, in days since 1970: the record dates tonight's outcomes by
+          # it, so that a re-run of the record on a later day dates them as when they were run.
+          night=$(( $(date -u +%s) / 86400 ))
           cargo xtask mutants plan --listing listing.json --store mutants-store.tsv \
             --settings "$(cargo mutants --version) ${MUTANTS_ARGS}" \
-            --night "$(( $(date -u +%s) / 86400 ))" --nights "$NIGHTS" \
+            --night "$night" --nights "$NIGHTS" \
             --per-shard "$PER_SHARD" --shards-max "$PER_NIGHT_MAX" --out plan
+          echo "$night" > plan/night
           cat plan/summary.md >> "$GITHUB_STEP_SUMMARY"
           shards=$(cat plan/shards)
           include=$(for k in $(seq 0 $(( shards - 1 ))); do
@@ -148,6 +152,14 @@ jobs:
           done | paste -sd, -)
           echo "shards=${shards}" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+      # Two artifacts: the shards download only their arguments, the names of their mutants;
+      # the whole plan, with the old store, goes only to the record job on GitHub's runners.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-plan-shards
+          path: plan/shard-*.args
+          retention-days: 14
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: mutants-plan
@@ -159,8 +171,8 @@ jobs:
   # variable `NAMI_NIGHTLY_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
   # GitHub's runners when it is unset (ADR-20261202-2031,
   # docs/operations/self-hosted-runners.md). They restore no outcome store, and on the home
-  # runner no cache at all: the plan they download is this run's own artifact, the names of
-  # their mutants, and the store stays on GitHub's runners.
+  # runner no cache at all: they download only this run's `mutants-plan-shards` artifact, the
+  # arguments that name their mutants, and the store stays on GitHub's runners.
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
@@ -177,13 +189,13 @@ jobs:
       - uses: ./.github/actions/setup
       - uses: actions/download-artifact@v8
         with:
-          name: mutants-plan
+          name: mutants-plan-shards
           path: plan
       # The plan's arguments: a `--file` for each file of the shard and a `--re` that matches
       # exactly the name of each of its mutants. Without a `--re`, cargo-mutants would test
-      # every mutant of those files, so a shard without one stops. cargo-mutants 27.1 does not filter the
-      # mutants that delete a field from a struct expression by `--re`, so a shard also tests
-      # those in its files; the record keeps their outcomes too.
+      # every mutant of those files, so a shard without one stops. cargo-mutants 27.1 does not
+      # filter the mutants that delete a field from a struct expression by `--re`, so a shard
+      # also tests those in its files; the record keeps their outcomes too.
       # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test
       # builds, which about halves the suite's time and keeps every test; the workspace's crates
       # keep the debug build.
@@ -303,6 +315,7 @@ jobs:
           pattern: mutants-full-shard-*
           path: shards
       - name: Record the night
+        id: record
         run: |
           outcomes=()
           for file in shards/*/outcomes.json; do
@@ -312,15 +325,43 @@ jobs:
           done
           status=0
           cargo xtask mutants record --plan plan --commit "$GITHUB_SHA" \
-            --night "$(( $(date -u +%s) / 86400 ))" --nights "$NIGHTS" \
+            --night "$(cat plan/night)" --nights "$NIGHTS" \
             --store mutants-store.tsv --summary record.md "${outcomes[@]}" || status=$?
           if [ -s record.md ]; then
             cat record.md >> "$GITHUB_STEP_SUMMARY"
           fi
           exit "$status"
+      # The newest store saved so far, looked up without downloading it. A later run that saved
+      # one has a larger run ID; a re-run of this run's record after that keeps its report but
+      # does not save, so that a store built from an older plan never replaces a newer one.
+      - name: Look up the newest outcome store
+        id: newest
+        if: always() && github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v6
+        with:
+          path: mutants-store.tsv
+          key: mutants-store-1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutants-store-1-
+          lookup-only: true
+      - name: Decide whether to save the store
+        id: save
+        if: always() && github.ref == 'refs/heads/main'
+        env:
+          NEWEST: ${{ steps.newest.outputs.cache-matched-key }}
+        run: |
+          newest_run=$(sed -nE 's/^mutants-store-1-([0-9]+)-[0-9]+$/\1/p' <<< "$NEWEST")
+          if [ -n "$newest_run" ] && [ "$newest_run" -gt "$GITHUB_RUN_ID" ]; then
+            echo "::notice::Run ${newest_run}, later than this one, saved the store: this" \
+              "re-run reports, but does not replace that store."
+            echo "save=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
       # Saved even when the night fails: the store holds what was tested, whatever it showed.
       - name: Save the outcome store
-        if: always() && github.ref == 'refs/heads/main' && hashFiles('mutants-store.tsv') != ''
+        if: >-
+          always() && github.ref == 'refs/heads/main' && steps.save.outputs.save == 'true'
+          && hashFiles('mutants-store.tsv') != ''
         uses: actions/cache/save@v6
         with:
           path: mutants-store.tsv
