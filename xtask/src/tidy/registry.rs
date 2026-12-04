@@ -270,13 +270,14 @@ pub const RULES: &[Rule] = &[
                  depth of macro arguments, so `concat!(env!(\"CARGO_MANIFEST_DIR\"), ..)` is \
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
-                 when that is a string literal, raw strings included. The walk reads `docs/` \
-                 and `target/` directories below the root, except a `target/` beside a \
-                 `Cargo.toml`, which is build output; so a stray `Cargo.toml` in a source \
-                 directory hides a `target/` module beside it. Allowed: variables that hold no \
-                 path, such as `CARGO_PKG_NAME`, and `OUT_DIR`, whose files a build script \
-                 writes for the build that reads them; its use at run time is not seen either. \
-                 Not seen: a variable name or an absolute path that another macro builds \
+                 when that is a string literal, raw strings included. The walk skips only the \
+                 root's `docs/`, `.git/` and `target/`, and `lints/target/`, so a `docs/` or \
+                 `target/` module directory anywhere else is read. Allowed: variables that \
+                 hold no path, such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")`, whose files \
+                 a build script writes for the build that reads them, as data through \
+                 `include_str!` or `include_bytes!`; an `include!` of them is still reported, \
+                 and a use of `OUT_DIR` at run time is not seen. Not seen: a variable name or \
+                 an absolute path that another macro builds \
                  (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), a Windows path, \
                  `#[path = \"..\"]` on a module, which ADR-20261202-1021 also forbids, \
                  relative or absolute, doc-test code, and any macro whose name is not one of \
