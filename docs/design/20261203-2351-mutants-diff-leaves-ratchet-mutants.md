@@ -25,15 +25,18 @@ for the duplicate only.
 
 ## Decision
 
-1. **`mutants (diff)` leaves out exactly the changed paths whose mutants the ratchet tests:**
-   the rule paths that are Rust sources below the source directory of a workspace that the
-   ratchet mutates (`xtask/src/` and `lints/src/`). Every other changed Rust file is tested
-   there as before, a file that the pull request itself makes a rule path among them.
+1. **`mutants (diff)` leaves out the changed paths whose mutants the ratchet tests:** the rule
+   paths that are Rust sources below the source directory of a workspace that the ratchet
+   mutates (`xtask/src/` and `lints/src/`). Every other changed Rust file of the root
+   workspace is tested there as before, a file that the pull request itself makes a rule path
+   among them. (A symbolic link at such a path is listed too; see Consequences.)
 2. **The base decides.** The list comes from the base's xtask, run from the test merge's first
    parent, the commit whose xtask the ratchet runs (`guardrails.yml`, `ratchet (head)`), with
    `cargo xtask ratchet rule-paths --base <base ref> --head <PR commit>`. A base without that
    command leaves nothing out.
-3. **The job says what it left out**, in its step summary, path by path.
+3. **The job names the paths it passed to `--exclude`**, in its step summary. Some of them may
+   have no mutants there: a deleted path, or one below `lints/`, which is not in the root
+   workspace.
 4. **The exclusion lasts while the ratchet's mutation testing is required and blocks on a
    missed mutant.** A change that makes the ratchet skip mutants of a pull request, or stop
    blocking on them, removes the exclusion in the same pull request.
@@ -58,9 +61,13 @@ for the duplicate only.
   are tested once, by the ratchet.
 - Those mutants are tested under the ratchet's limits, not `mutants.yml`'s: 300 seconds a
   mutant instead of 120. A timed-out mutant gives the ratchet no verdict, so it still blocks.
-- The ratchet's observe runs only on pull requests; in the merge queue it reads the pull
-  request's carried evidence (ADR-0022). `mutants.yml` runs only on pull requests too, so no
-  event loses a run.
+- The ratchet mutates on the pull request's run. In the merge queue its observe runs with
+  `--no-mutants` when the base's judge can read carried evidence, and the judge reads the pull
+  request's mutation evidence instead (ADR-0022). `mutants.yml` runs only on pull requests, so
+  the mutants it leaves out were tested on the same event.
+- A symbolic link at a rule path is listed and left out, though the ratchet does not mutate
+  it. The ratchet refuses a head that holds a symbolic link, which only a code owner can
+  settle, so such a pull request does not merge on the ratchet's proof.
 - When `mutants (diff)` becomes required, as ADR-0009 plans, the two required checks still
   cover every changed line between them.
 
@@ -68,10 +75,9 @@ for the duplicate only.
 
 - **Keep testing the mutants twice.** Simple, but it spends up to eight runners a push on
   results the required check already has.
-- **List the rule paths with the pull request's own xtask.** Rejected in the local review of
-  #364: a pull request that adds a path to `RULE_PATHS` would leave that file's mutants out of
-  `mutants.yml`, while the base's ratchet treats it as core and does not mutate it. Nothing
-  would test them.
+- **List the rule paths with the pull request's own xtask.** A pull request that adds a path
+  to `RULE_PATHS` would leave that file's mutants out of `mutants.yml`, while the base's
+  ratchet treats it as core and does not mutate it. Nothing would test them.
 - **Leave out every changed rule path.** A rule path that is Rust but outside a source
   directory, such as a `.rs` file below `xtask/fixtures/tidy/`, is not mutated by the ratchet,
   so it stays in `mutants.yml`.
@@ -82,5 +88,4 @@ for the duplicate only.
 - `xtask/src/ratchet/mutants.rs`, `observe` and `sources`: the ratchet mutates the changed
   rule-path Rust sources below `xtask/src/` and `lints/src/`, selected by the base's
   `RULE_PATHS`.
-- PR #364's own `mutants` run: on a base without the command, the job checked out the base,
-  said that it left nothing out, and tested all 24 mutants.
+- `xtask/src/ratchet.rs`, the scope step: a head that holds a symbolic link is refused.

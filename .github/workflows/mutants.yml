@@ -30,8 +30,8 @@
 # them and fails on a missed mutant, so testing them here again would only hold runners.
 # `shards` lists them with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs
 # the base's xtask and so mutates what the base calls a rule path, and says in its summary which
-# it left out. Every other changed Rust file is tested here. That includes a file that the PR
-# itself makes a rule path: the base's ratchet does not mutate it.
+# it left out. Every other changed Rust file of the root workspace is tested here. That
+# includes a file that the PR itself makes a rule path: the base's ratchet does not mutate it.
 name: mutants
 
 on:
@@ -123,8 +123,9 @@ jobs:
             echo "${count} mutants in ${shards} shard(s)."
             if [ -s rule-paths.txt ]; then
               echo
-              echo "Left out: the mutants of these changed rule-path Rust sources, which the" \
-                "required \`ratchet\` check tests (ADR-0022, ADR-20261203-2351):"
+              echo "Passed to \`--exclude\`: these changed rule-path Rust sources, whose" \
+                "mutants the required \`ratchet\` check tests (ADR-0022, ADR-20261203-2351)." \
+                "A deleted path or one below \`lints/\` has no mutants here anyway:"
               echo
               sed 's/^/- /' rule-paths.txt
             fi
