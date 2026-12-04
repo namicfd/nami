@@ -590,6 +590,12 @@ hide.
   - The only planned exceptions are the offline Python reference generators (ADR-0007).
 
   `[review]`
+- **No build compiles in a path of the tree that built it.** The manifest directory and a test
+  binary's location, read at compile time, name the checkout of the first build, and a caching
+  compiler wrapper hands that build to every other worktree, which then checks or runs the wrong
+  tree. Read such a variable at run time, or search up from the current directory
+  (`xtask::workspace_root_of`), and include files by a path relative to the source.
+  `[tidy:compile-time-path]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a
 > higher cost than many people appreciate." — John Carmack
