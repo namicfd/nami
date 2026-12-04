@@ -23,7 +23,8 @@ from 2 to 5, which loosens that check for as long as they stay.
 
 1. `xtask/expect-budget.txt` is 5. The three extra expects are the
    `#[expect(clippy::min_ident_chars)]` on the `id` fields of `Rule`, `PathBan` and `MacroBan`
-   in `xtask/src/tidy/registry.rs`, each with that reason. No other expect may use the raise.
+   in `xtask/src/tidy/registry.rs`, each with that reason. No other expect may use the raise:
+   removing one of the three does not free a place for another.
 2. The raise is temporary. Issue #342 takes it back in two pull requests, in order: the ratchet
    learns to read the rows' identifier under either name, then the fields are renamed, the
    three expects go and the budget returns to 2.
@@ -33,7 +34,8 @@ The maintainer decided both points in a code-owner comment on pull request #336 
 ## Enforcement
 
 - Point 1: tidy's `expect-budget` rule holds the count of `expect(...)` suppressions equal to
-  `xtask/expect-budget.txt`; an expect beyond the three fails it.
+  `xtask/expect-budget.txt`, so a sixth expect fails it. It compares a count and does not name
+  the three, so an expect that replaces one of them is left to review.
 - Point 2: issue #342. No check makes the rename happen; the issue tracks it.
 
 ## Consequences
