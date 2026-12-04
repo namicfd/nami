@@ -169,7 +169,7 @@ pub const TOOLCHAIN_VARIABLES: [&str; 2] = ["RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAI
 pub enum Event {
     /// `PostToolUse` for `Edit`, `Write` and `MultiEdit`.
     PostEdit,
-    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on `just check dylint`.
+    /// `Stop` and `SubagentStop`: gates an agent's or subagent's finish on the gate ([`GateRun`]).
     Stop,
     /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
