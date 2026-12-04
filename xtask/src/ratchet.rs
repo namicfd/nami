@@ -1192,7 +1192,7 @@ fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict
     };
     mutants::judge(&inputs, verdict);
     review_gate(base, tools, verdict);
-    conclude(verdict);
+    conclude(verdict, tools);
 }
 
 /// The step [`Step::Classify`]: whether the rule-path diff is additive or an edit. A diff that
@@ -1240,18 +1240,28 @@ fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 
 /// What the class leaves unproven, once every step has run. For an edit, the reviewer app's
 /// approval stands in for the hunks without a mutant: a test edited with the code it tests pins
-/// the edit, so mutants prove little there. Records nothing that can fail.
-fn conclude(verdict: &mut Verdict) {
+/// the edit, so mutants prove little there. With mutation testing off (`tools.mutants` false), no
+/// hunk is checked for a mutant, so the note counts none. Records nothing that can fail.
+fn conclude(verdict: &mut Verdict, tools: &Tools<'_>) {
+    let mutants = tools.mutants;
     let uncovered = mem::take(&mut verdict.uncovered);
+    assert!(mutants || uncovered.is_empty(), "without mutation testing no hunk is checked");
     let Some(class) = verdict.class.clone() else {
         return;
     };
     if class.is_edit() && verdict.progress.app_approved {
-        verdict.notes.push(format!(
-            "An edit to existing rule code: the reviewer app approved the head commit, which \
-             stands in for the {} hunk(s) without a mutant of their own.",
-            uncovered.len()
-        ));
+        let note = if mutants {
+            format!(
+                "An edit to existing rule code: the reviewer app approved the head commit, which \
+                 stands in for the {} hunk(s) without a mutant of their own.",
+                uncovered.len()
+            )
+        } else {
+            "An edit to existing rule code: the reviewer app approved the head commit; mutation \
+             testing is off, so no hunk was checked for a mutant."
+                .to_owned()
+        };
+        verdict.notes.push(note);
     } else {
         if let Some(what) = unapproved_edit(&class) {
             verdict.unprovable(Reason::UnapprovedEdit, what);

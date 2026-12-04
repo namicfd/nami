@@ -103,10 +103,8 @@ jobs:
   # queue, is not: the entry still names this group, `headRefOid` is already the new head, and
   # the review check reads that same head. Every other check judges the group's own trees, so
   # only the review gate counts a review of the new head there: an edit's gate needs an
-  # approval of that head, which seconds after its push does not exist yet. The carried-evidence
-  # check, which took a merge group's mutation evidence only from a run of the new head with the
-  # group's rule-path diff, guarded that window too until mutation testing left CI
-  # (ADR-20261204-2002). The job checks nothing out and runs no PR code.
+  # approval of that head, which seconds after its push does not exist yet. The job checks
+  # nothing out and runs no PR code.
   pull-head:
     name: ratchet (pull request head)
     runs-on: ubuntu-latest
@@ -308,8 +306,8 @@ jobs:
       # rule-path diffs and the head tree's fingerprint, and anything missing here would leave
       # no carried evidence: no verdict. It is off (ADR-20261204-2002): the judge, run with
       # `--no-mutants`, is not given the carried evidence, so this step decides nothing. It stays
-      # only because `cargo xtask queue failed` re-queues a group on the egress line it prints;
-      # #448 removes both, unless #443 brings carried evidence back.
+      # only because `cargo xtask queue failed` re-queues the PR on the egress line it prints
+      # (ADR-20261202-0658).
       - name: The pull request's mutation evidence (merge group)
         if: github.event_name == 'merge_group'
         env:

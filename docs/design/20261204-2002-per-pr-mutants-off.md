@@ -27,7 +27,8 @@ every rule-path PR would have stayed at no verdict.
 
 ## Decision
 
-1. **Off on every pull request and merge group.** `ratchet (head)` in `guardrails.yml` always
+1. **The ratchet's mutation testing is off on every pull request and merge group.**
+   `ratchet (head)` in `guardrails.yml` always
    observes with `--no-mutants`, and the judge `ratchet`, in `guardrails.yml` and in
    `ratchet-review.yml`, always judges with it. No toggle, no shadow run: off.
 2. **No missing evidence.** A judge run with `--no-mutants` skips the mutation and null-mutant
@@ -58,7 +59,8 @@ every rule-path PR would have stayed at no verdict.
   rule-path change that yields no mutant, unproven with mutants on, passes as additive with
   them off, and that cargo-mutants did not run.
 - `.github/workflows/mutants.yml` still leaves the rule paths out (ADR-20261203-2351), so no
-  mutation testing of them runs on a pull request.
+  mutation testing of them runs on a pull request. Its advisory `mutants (diff, advisory)`
+  job still mutates a pull request's other changed Rust of the root workspace, as before.
 
 ## Consequences
 

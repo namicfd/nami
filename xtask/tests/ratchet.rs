@@ -660,6 +660,15 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
+    // With mutation testing off, as in CI (ADR-20261204-2002), no hunk is checked, and the note
+    // counts none.
+    let mut off = case.tools(&HONEST, &APPROVED);
+    off.mutants = false;
+    let unchecked = check(&case.base(), &case.head(), &off).unwrap();
+    assert_eq!(unchecked.line(), "ratchet: pass (edit)", "{}", unchecked.summary());
+    let edit_note = unchecked.notes.iter().find(|note| note.starts_with("An edit")).unwrap();
+    assert!(edit_note.contains("no hunk was checked"), "{edit_note}");
+    assert!(!edit_note.contains(char::is_numeric), "no count: {edit_note}");
     let owner = FakeReviews { approval: Some(("owner", "head")), ..REVIEWED };
     let owned = check(&case.base(), &case.head(), &case.tools(&HONEST, &owner));
     assert_eq!(owned.unwrap().line(), "ratchet: pass (edit)", "a code owner's approval");
