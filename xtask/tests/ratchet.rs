@@ -1892,25 +1892,18 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, what: &str) {
 // with missing evidence and once with a refused form, which settles into a pass only when no
 // finding is left. The same holds when a phase of `observe` fails instead, also without a fixed
 // seed, as in CI. A step added to the judge is in `STEPS`, or the first check fails; once
-// there, the matrix covers it.
+// there, the matrix covers it. Method: this test checks the accounting and the matrix for the
+// first half of `STEPS`; the three tests named after it with a suffix check the second half
+// and the phases of `observe`, each in its own process, so that none comes near nextest's time
+// limit on a slow runner.
 #[test]
 fn no_failed_step_drops_another_step_s_finding() {
     // The finding steps of each failing step: declared first, since the tools borrow them.
-    let others: Vec<Vec<Step>> =
-        STEPS.iter().map(|fail| STEPS.into_iter().filter(|step| step != fail).collect()).collect();
-    let alone = STEPS.map(|step| [step]);
-    let case = Case::new("faults");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
-    declare_module(&case.head(), "extra");
+    let (others, alone) = (other_steps(), STEPS.map(|step| [step]));
+    let case = fault_case("faults");
     let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
     let (base, head) = (case.base(), case.head());
-    let observed = observed_cleanly(&base, &head, &tools);
-    let carried = case.place.path("carried");
-    for (tree, from) in [("base", &base), ("head", &head)] {
-        let _copy = Scratch::copy_of(from, &carried.join(tree)).expect("copied");
-    }
-    fs::write(carried.join(carry::OBSERVATIONS), observed.to_json()).expect("writable");
+    let (observed, carried) = observed_and_carried(&case, &tools);
     tools.carried = Some(carry::Carried::read(&carried));
     let clean = judge_all(&base, &head, &observed, &tools);
     assert!(clean.findings.is_empty() && clean.failed.is_empty(), "{}", clean.summary());
@@ -1919,9 +1912,118 @@ fn no_failed_step_drops_another_step_s_finding() {
     tools.carried = Some(Err("the carried evidence cannot be read".to_owned()));
     assert_accounted(&judge_all(&base, &head, &observed, &tools), "unreadable carried evidence");
     tools.carried = Some(carry::Carried::read(&carried));
-    assert_failures_keep_findings((&base, &head), &observed, &mut tools, (&others, &alone));
-    tools.carried = None;
-    assert_observe_failures_keep_findings(&base, &head, &mut tools);
+    let failing = half(&STEPS, Half::First);
+    assert_failures_keep_findings(
+        (&base, &head),
+        &observed,
+        &mut tools,
+        (&others, &alone, failing),
+    );
+}
+
+// Goal: as `no_failed_step_drops_another_step_s_finding`, for each step S of the second half of
+// `STEPS` that fails.
+#[test]
+fn no_failed_step_drops_another_step_s_finding_second_half() {
+    let (others, alone) = (other_steps(), STEPS.map(|step| [step]));
+    let case = fault_case("faults-second-half");
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let (base, head) = (case.base(), case.head());
+    let (observed, carried) = observed_and_carried(&case, &tools);
+    tools.carried = Some(carry::Carried::read(&carried));
+    assert!(tools.carried.as_ref().is_some_and(Result::is_ok), "the carried evidence is read");
+    let failing = half(&STEPS, Half::Second);
+    assert_failures_keep_findings(
+        (&base, &head),
+        &observed,
+        &mut tools,
+        (&others, &alone, failing),
+    );
+}
+
+// Goal: as `no_failed_step_drops_another_step_s_finding`, for the first half of the phases of
+// `observe` that fail.
+#[test]
+fn no_failed_step_drops_another_step_s_finding_observing_first_half() {
+    let case = fault_case("faults-observing-first-half");
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let phases = half(&OBSERVE_FAULTS, Half::First);
+    assert_observe_failures_keep_findings(&case.base(), &case.head(), &mut tools, phases);
+}
+
+// Goal: as `no_failed_step_drops_another_step_s_finding`, for the second half of the phases of
+// `observe` that fail, the last of them without a fixed seed, as in CI.
+#[test]
+fn no_failed_step_drops_another_step_s_finding_observing_second_half() {
+    let case = fault_case("faults-observing-second-half");
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let phases = half(&OBSERVE_FAULTS, Half::Second);
+    assert_observe_failures_keep_findings(&case.base(), &case.head(), &mut tools, phases);
+}
+
+/// Which half of a list one of the fault-injection tests takes.
+#[derive(Clone, Copy, Debug)]
+enum Half {
+    /// The first half, with the middle item of an odd count.
+    First,
+    /// The rest.
+    Second,
+}
+
+/// The half `which` of `items`. The two halves together are `items`, in order.
+fn half<T>(items: &[T], which: Half) -> &[T] {
+    let (first, second) = items.split_at(items.len().div_ceil(2));
+    assert!(!second.is_empty(), "two halves need at least two items");
+    assert!(first.len() - second.len() <= 1, "the halves differ by one item at most");
+    match which {
+        Half::First => first,
+        Half::Second => second,
+    }
+}
+
+/// The phases of `observe` that the fault-injection tests make fail, each with whether the seed
+/// is fixed. The last runs as CI runs it, without a fixed seed.
+const OBSERVE_FAULTS: [(Step, bool); 8] = [
+    (Step::Observations, true),
+    (Step::TidyCorpus, true),
+    (Step::LintLibrary, true),
+    (Step::LintCases, true),
+    (Step::LintHeadCases, true),
+    (Step::Mutants, true),
+    (Step::NullRun, true),
+    (Step::Observations, false),
+];
+
+/// For each step of `STEPS`, in order, the other steps.
+fn other_steps() -> Vec<Vec<Step>> {
+    let others: Vec<Vec<Step>> =
+        STEPS.iter().map(|fail| STEPS.into_iter().filter(|step| step != fail).collect()).collect();
+    assert!(others.iter().all(|rest| rest.len() + 1 == STEPS.len()), "one step left out each");
+    others
+}
+
+/// The case of the fault-injection tests: a head that adds a lint source with one mutant.
+fn fault_case(name: &str) -> Case {
+    let case = Case::new(name);
+    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
+    write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
+    declare_module(&case.head(), "extra");
+    case
+}
+
+/// Observes `case` cleanly with `tools`, and carries the observations and both trees as the
+/// observing job does. Returns the observations and the directory they are carried in.
+fn observed_and_carried(case: &Case, tools: &Tools<'_>) -> (Observations, PathBuf) {
+    let (base, head) = (case.base(), case.head());
+    let observed = observed_cleanly(&base, &head, tools);
+    let carried = case.place.path("carried");
+    for (tree, from) in [("base", &base), ("head", &head)] {
+        let _copy = Scratch::copy_of(from, &carried.join(tree)).expect("copied");
+    }
+    let observations = carried.join(carry::OBSERVATIONS);
+    fs::write(&observations, observed.to_json()).expect("writable");
+    assert!(observations.is_file(), "the observations are carried");
+    (observed, carried)
 }
 
 /// The route a judge run took: the steps that reached their bodies, those that skipped them and
@@ -1933,20 +2035,23 @@ fn route_of(raw: &Verdict) -> Route {
     (raw.reached.clone(), raw.skipped.clone(), raw.failed.clone())
 }
 
-/// Asserts, for each step S that fails, once with missing evidence and once with a refused form,
-/// that S's failure is listed and that no finding is dropped: with every other step finding,
-/// each its own finding; with S alone finding, then failing; and with nothing found. Planting the
-/// other steps' findings changes no step's route: the run with them takes the same route as the
-/// run with none (ADR-20261202-0814).
+/// Asserts, for each step S of `failing`, which fails once with missing evidence and once with a
+/// refused form, that S's failure is listed and that no finding is dropped: with every other step
+/// finding, each its own finding; with S alone finding, then failing; and with nothing found.
+/// Planting the other steps' findings changes no step's route: the run with them takes the same
+/// route as the run with none (ADR-20261202-0814).
 fn assert_failures_keep_findings<'a>(
     (base, head): (&Path, &Path),
     observed: &Observations,
     tools: &mut Tools<'a>,
-    (others, alone): (&'a [Vec<Step>], &'a [[Step; 1]]),
+    (others, alone, failing): (&'a [Vec<Step>], &'a [[Step; 1]], &[Step]),
 ) {
     assert_eq!(others.len(), STEPS.len(), "one set of other steps per step");
     assert_eq!(alone.len(), STEPS.len(), "one set of the step alone per step");
-    let cases = STEPS.into_iter().zip(others).zip(alone).flat_map(|((fail, rest), own)| {
+    assert!(!failing.is_empty(), "at least one step fails");
+    let steps = STEPS.into_iter().zip(others).zip(alone);
+    let chosen = steps.filter(|((fail, _), _)| failing.contains(fail));
+    let cases = chosen.flat_map(|((fail, rest), own)| {
         [None, Some(Reason::Refused)].map(|fail_as| (fail, rest, own, fail_as))
     });
     for (fail, rest, own, fail_as) in cases {
@@ -1970,15 +2075,18 @@ fn assert_failures_keep_findings<'a>(
     }
 }
 
-/// Asserts, for each phase of `observe` that fails, that the phase's step fails and that no
-/// finding is dropped: once with every step finding, each its own finding, and once with none.
-/// The last phase runs as CI runs it, without a fixed seed.
-fn assert_observe_failures_keep_findings(base: &Path, head: &Path, tools: &mut Tools<'_>) {
+/// Asserts, for each phase of `observe` in `phases` that fails, with a fixed seed or not as each
+/// says, that the phase's step fails and that no finding is dropped: once with every step
+/// finding, each its own finding, and once with none.
+fn assert_observe_failures_keep_findings(
+    base: &Path,
+    head: &Path,
+    tools: &mut Tools<'_>,
+    phases: &[(Step, bool)],
+) {
     const ALL: &[Step] = &STEPS;
-    let lint = [Step::LintLibrary, Step::LintCases, Step::LintHeadCases];
-    let phases = [Step::Observations, Step::TidyCorpus].into_iter().chain(lint);
-    let seeded = phases.chain([Step::Mutants, Step::NullRun]).map(|phase| (phase, true));
-    for (phase, fixed) in seeded.chain([(Step::Observations, false)]) {
+    assert!(!phases.is_empty(), "at least one phase fails");
+    for &(phase, fixed) in phases {
         tools.faults = Faults { fail_observing: Some(phase), ..Faults::default() };
         tools.seed = if fixed { Some(11) } else { None };
         let partial = observe(base, head, tools);
