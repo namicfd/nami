@@ -200,8 +200,8 @@ fn integer_division_lints_fire() {
     assert_lints_fire(&INTEGER_DIVISION_LINTS, "integer-division");
 }
 
-// Goal: the lint against short names (ADR-0033, point 3) stays switched on and keeps firing,
-// on a one-letter and a two-letter name. Method: as `one_form_lints_fire`.
+// Goal: the lint against short names (ADR-0033, point 3) stays switched on and keeps firing
+// on its fixture. Method: as `one_form_lints_fire`.
 #[test]
 fn identifier_lints_fire() {
     assert_lints_fire(&IDENTIFIER_LINTS, "identifier");

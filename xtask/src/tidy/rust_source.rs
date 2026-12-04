@@ -3301,7 +3301,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,
     // whose lint would report a name that a trait chose and an implementation may keep
-    // (ADR-20261204-1501, point 3), and tidy's list holds every word Naming forbids, sorted.
+    // (ADR-20261204-1501, point 3), and tidy's sorted list holds exactly the words of Naming's
+    // sentence "none contains `tmp`, ... as a word".
     #[test]
     fn abbreviations_are_tidy_s_alone() {
         let configuration = fs::read_to_string(crate::workspace_root().join("clippy.toml"))
@@ -3310,11 +3311,13 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert!(!configured, "clippy.toml leaves the abbreviations to tidy");
         let words: Vec<&str> = super::ABBREVIATIONS.iter().map(|(short, _long)| *short).collect();
         assert!(words.is_sorted(), "tidy's list is sorted");
-        let naming = fs::read_to_string(crate::workspace_root().join("docs/TIGER_STYLE.md"))
+        let guide = fs::read_to_string(crate::workspace_root().join("docs/TIGER_STYLE.md"))
             .expect("the style guide is readable");
-        let missing: Vec<&&str> =
-            words.iter().filter(|word| !naming.contains(&format!("`{word}`"))).collect();
-        assert!(missing.is_empty(), "Naming lists every word tidy forbids: {missing:?}");
+        let (_before, after) = guide.split_once("none contains ").expect("Naming's list");
+        let (list, _rest) = after.split_once(" as a word").expect("the list ends");
+        let mut listed: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
+        listed.sort_unstable();
+        assert_eq!(listed, words, "Naming and tidy forbid the same words");
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.
