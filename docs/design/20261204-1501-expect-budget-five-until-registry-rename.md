@@ -51,7 +51,7 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
      or in another (#442; comment 4804768775, 2026-12-04);
    - `abbreviation` and `qualifier-last` do not read a name that a macro call passes to a
      `macro_rules!` body to declare, such as `tmp` in `make_fn!(tmp)` with `fn $name() {}`
-     (#446).
+     (#446; comment 4805407289, 2026-12-04).
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
