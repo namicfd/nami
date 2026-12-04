@@ -112,8 +112,9 @@
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
 //!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
 //!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
-//!   another `dyn Trait` is not reported. Tidy bans `dyn` outside `xtask`, tests and a table of
-//!   excused functions (ADR-20261204-1111), so the gap is open in those.
+//!   another `dyn Trait` is not reported. Tidy bans `dyn` everywhere except in `xtask`,
+//!   `#[cfg(test)]` modules, the UI cases in `lints/ui/` and a table of excused functions
+//!   (ADR-20261204-1111), so the gap is open only in those.
 //! - A type that holds itself only in some instantiation is not reported. A type is checked with
 //!   its own generic parameters, so in `struct Node<F: Family> { next: F::Next }` with `type Next =
 //!   Option<Box<Node<Boxed>>>` in `impl Family for Boxed`, the field's type stays the opaque `<F as

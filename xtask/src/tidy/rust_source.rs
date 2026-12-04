@@ -448,6 +448,19 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         self.test_depth -= u32::from(is_test_module);
     }
 
+    // An item declared inside a function, such as a `static` table, belongs to no function, so
+    // no row of `INDIRECTION_EXCEPTIONS` excuses it. A function item names its own function.
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        if matches!(node, syn::Item::Fn(_)) {
+            visit::visit_item(self, node);
+        } else {
+            let outer = self.function.take();
+            visit::visit_item(self, node);
+            let left = mem::replace(&mut self.function, outer);
+            assert!(left.is_none(), "every function inside the item was left");
+        }
+    }
+
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
         self.check_signature(&node.sig, ParameterTypes::Chosen);
         self.check_body(&Function {
@@ -1834,6 +1847,8 @@ mod tests {
             format!("fn {name}() -> Box<dyn T> {{ make() }}\nfn other(f: fn()) {{}}"),
             format!("fn {name}() -> Box<dyn T> {{ make() }}\nstruct S {{ f: fn() }}"),
             format!("fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}"),
+            format!("fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}"),
+            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}"),
         ];
         for text in &reported {
             assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
