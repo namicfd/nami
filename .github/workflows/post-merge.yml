@@ -31,15 +31,17 @@ jobs:
   # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
   # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
   # blocks nothing, so it has room to spare.
-  # One job runs and at most one waits, across pushes, the nightly run and dispatches: a newer
-  # run cancels the waiting job, never the running one (ADR-20261204-1032). One job per push
-  # would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners (#389).
+  # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
+  # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
+  # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
+  # dispatch from another branch gets a group of its own, its run's ID, so that it never
+  # replaces `main`'s waiting job.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
     timeout-minutes: 45
     concurrency:
-      group: post-merge-macos
+      group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7

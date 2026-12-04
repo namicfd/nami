@@ -3,11 +3,12 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0009 (Post-merge checks: the bot "bisects to the merge that caused it, reverts it
-  automatically", for the macOS job only)
-- Summary: `post-merge.yml`'s `gate (macOS arm64)` runs in one concurrency group that never
-  cancels a running job: at most one runs and one waits, and a newer push replaces the waiting
-  one. It checks the newest `main`, not every merge, so a macOS failure may first need
-  bisecting over the merges it skipped.
+  automatically", for the macOS job only), ADR-0042 (Consequences: a bug "can reach `main` for
+  one post-merge run", for the macOS job only)
+- Summary: On `main`, `post-merge.yml`'s `gate (macOS arm64)` runs in one concurrency group
+  that never cancels a running job: at most one runs and one waits, and a newer run replaces
+  the waiting one. It checks the newest `main`, not every merge, so a macOS failure may first
+  need bisecting over the merges it skipped.
 
 ## Context
 
@@ -28,12 +29,14 @@ post-merge gate checks only the newest `main`.
 
 ## Decision
 
-1. **One macOS gate at a time.** The job `macos` (`gate (macOS arm64)`) of `post-merge.yml`
-   has the job-level `concurrency: { group: post-merge-macos, cancel-in-progress: false }`.
-   A running job is never cancelled. At most one more waits; when a newer run of the workflow
-   (a push to `main`, the nightly schedule or a dispatch) reaches the job, GitHub cancels the
-   waiting one and the newer one waits instead. So the gate checks the newest `main` that was
-   waiting when the running job finished, not every merge.
+1. **One macOS gate on `main` at a time.** The job `macos` (`gate (macOS arm64)`) of
+   `post-merge.yml` has a job-level `concurrency:` with `cancel-in-progress: false`, whose
+   group is `post-merge-macos-main` for every run on `refs/heads/main`. A running job is never
+   cancelled. At most one more waits; when a newer run of the workflow on `main` (a push, the
+   nightly schedule or a dispatch) reaches the job, GitHub cancels the waiting one and the
+   newer one waits instead. So the gate checks the newest `main` that was waiting when the
+   running job finished, not every merge. A dispatch from any other branch gets a group of its
+   own, `post-merge-macos-<run ID>`, so it never replaces `main`'s waiting job.
 2. **A macOS failure is bisected before it is reverted.** ADR-0009's rule still holds: the
    merge that caused the failure is reverted, not fixed forward. But the failing commit may
    contain several merges that no macOS job checked, so finding the one that caused it may
@@ -50,8 +53,8 @@ and whoever triages a macOS failure bisects by hand.
 
 ## Consequences
 
-- At most two `gate (macOS arm64)` jobs exist at a time, one running and one waiting, instead
-  of one per merge. Fewer jobs wait for GitHub's macOS arm64 runners, so fewer end without
+- At most two `gate (macOS arm64)` jobs on `main` exist at a time, one running and one
+  waiting, instead of one per merge. Fewer jobs wait for GitHub's macOS arm64 runners, so fewer end without
   one. A job can still fail to get a runner when GitHub has none; that remains noise, now
   rarer.
 - A replaced job shows as cancelled in its run. That is not a failure: a newer commit, which
@@ -59,12 +62,14 @@ and whoever triages a macOS failure bisects by hand.
 - A macOS regression is found later on busy days, at the next commit whose job runs, and its
   cause is a range of merges rather than one. The bisect-and-revert bot, when it is built,
   needs to handle that range for this job.
+- ADR-0042's statement that a bug only a rare combination shows "can reach `main` for one
+  post-merge run" holds for the Linux post-merge jobs only. A bug that only macOS shows can
+  stay on `main` for several merges, until a macOS job on a commit that contains it finishes.
 
 ## Alternatives considered
 
-- **Keep one job per push.** Rejected by the maintainer: on busy days the jobs that never get
-  a runner are noise that hides the real failures, and they compete with the pull requests'
-  `taskui (macos)`.
+- **Keep one job per push.** Rejected: on busy days the jobs that never get a runner are
+  noise beside the real failures, and they compete with the pull requests' `taskui (macos)`.
 - **`cancel-in-progress: true`.** A busy day would cancel every job before it finished, so
   `main` might go a whole day without a finished macOS check.
 - **Run the macOS gate only nightly.** Simpler, but a regression would surface up to a day
