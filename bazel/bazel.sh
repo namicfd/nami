@@ -34,7 +34,8 @@ if [[ -n "${NAMI_BAZEL_CACHE:-}" ]]; then
 elif [[ "$root/" == "$main/.claude/worktrees/"* ]]; then
   cache="$shared"
 else
-  cache="${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel"
+  base="${XDG_CACHE_HOME:-$HOME/.cache}"
+  cache="${base%/}/nami-bazel"
 fi
 # Compared as text, so the path must be absolute and plain: a relative one is resolved against
 # whatever directory Bazel runs in, and `..` could leave the one allowed directory.
