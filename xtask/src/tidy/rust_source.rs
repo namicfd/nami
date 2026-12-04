@@ -7,6 +7,12 @@
 //!
 //! `syn` does not parse the arguments of a macro invocation, so the rules that can be decided on
 //! tokens (the bans and `magic-tolerance`) also read macro bodies through [`super::tokens`].
+//!
+//! The naming rules (`abbreviation`, `qualifier-last`, `callbacks-last`) parse a macro call's
+//! tokens, or each `macro_rules!` arm's body, as items, expressions or statements. Known limit:
+//! a body that parses as none of these, such as an arm that expands to struct fields
+//! (`pub $name: u32,`) or to match arms, is not read and not reported, since reporting it would
+//! fire on ordinary macros.
 
 use std::path::Path;
 use std::{cmp, mem};
@@ -1457,7 +1463,7 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
 /// an empty replacement marks a vague word, for which the message asks what the value holds.
 /// `clippy.toml`'s `disallowed-names` lists the same words, which clippy reports as whole
 /// binding names; `abbreviation` reports them as segments of any name the code declares.
-const ABBREVIATIONS: [(&str, &str); 14] = [
+const ABBREVIATIONS: [(&str, &str); 15] = [
     ("buf", "buffer"),
     ("cfg", "configuration"),
     ("cnt", "count"),
@@ -1466,6 +1472,7 @@ const ABBREVIATIONS: [(&str, &str); 14] = [
     ("dst", "target"),
     ("idx", "index"),
     ("info", ""),
+    ("ptr", "pointer"),
     ("res", "result"),
     ("ret", "result"),
     ("src", "source"),
@@ -1486,10 +1493,6 @@ const QUALIFIERS: [(&str, &str); 8] = [
     ("num", "count"),
     ("total", "total"),
 ];
-
-/// The directory whose files the naming rules leave alone: compiler test input, whose names
-/// are chosen to exercise a lint.
-const NAMING_EXEMPT: &str = "lints/ui";
 
 /// The traits whose implementations name their methods' parameters themselves, by the last
 /// segment of their path: syn's `Visit`, whose own name for every parameter is `i`, and the
@@ -1558,14 +1561,10 @@ struct ParameterList {
 /// Reports the names that `file` declares and that break `abbreviation` (anywhere) or
 /// `qualifier-last` (in nami crates), and the parameter lists that break `callbacks-last`. Names
 /// and parameter lists that a trait dictates are exempt from `abbreviation` and `callbacks-last`
-/// (ADR-20261202-2241), a test's own name from `qualifier-last`, and everything below
-/// [`NAMING_EXEMPT`] from all three. Names declared inside a macro call are read where its
-/// tokens parse ([`NameFinder::visit_tokens`]).
+/// (ADR-20261202-2241), and a test's own name from `qualifier-last`. Names declared inside a
+/// macro call are read where its tokens parse ([`NameFinder::visit_tokens`]).
 fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let path = visitor.path;
-    if path.starts_with(NAMING_EXEMPT) {
-        return Vec::new();
-    }
     let mut finder = NameFinder {
         names: Vec::new(),
         lists: Vec::new(),
@@ -3171,13 +3170,16 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let names = "impl syn::visit::Visit for S { fn visit_data(&mut self, node: &u32) {} }";
         assert_eq!(tooling(names), none, "but not their methods' names");
         assert_eq!(naming_at("crates/solver/src/a.rs", "fn a(idx: u32) {}").len(), 1, "crates");
-        assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}"), none, "compiler test input");
+        assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}").len(), 1, "compiler input");
         let messages = naming_messages("fn a(dst: u32, info: u32) {}");
         assert!(messages[0].contains("`dst`") && messages[0].contains("write target"));
         assert!(messages[1].contains("`info` says nothing of what the value is"), "{messages:?}");
         let plurals = "fn a(vals: u32, bufs: u32, src_files: u32, idxs: u32, datas: u32) {}";
         assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");
         assert_eq!(tooling("fn a(values: u32, buffers: u32, sources: u32) {}"), none, "words");
+        assert_eq!(tooling("fn a() { let ptr = b; }").len(), 1, "`ptr`");
+        let dealloc = "impl GlobalAlloc for A { fn dealloc(&self, ptr: *mut u8, layout: L) {} }";
+        assert_eq!(tooling(dealloc), none, "`ptr` where a trait chose it");
     }
 
     // Goal: the names that a macro call declares are read where its tokens parse: as items,
@@ -3287,7 +3289,7 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(nested), none, "nor reach an item nested in a method's body");
         let method_where = "impl<T> S<T> { fn a(&self, f: T, value: u32) where T: Fn() {} }";
         assert_eq!(fires(method_where), one, "the method's `where` clause on the block's generic");
-        assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), none, "test input");
+        assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), one, "test input");
         let messages = naming_messages("fn walk(visit: fn(), (a, b): (u32, u32), depth: u32) {}");
         assert_eq!(messages.len(), 1, "one report per function: {messages:?}");
         assert!(messages[0].contains("`visit` of `walk` comes before parameter 2"), "{messages:?}");
@@ -3296,7 +3298,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
     }
 
     // Goal: tidy's abbreviations are the words that `clippy.toml`'s `disallowed-names` adds to
-    // clippy's defaults, so the two checks of the same rule cannot drift apart.
+    // clippy's defaults, and `ptr`, so the two checks of the same rule cannot drift apart. `ptr`
+    // is tidy's alone: clippy would report it where a trait chose it, as `GlobalAlloc` does.
     #[test]
     fn abbreviations_match_clippy_configuration() {
         let configuration = fs::read_to_string(crate::workspace_root().join("clippy.toml"))
@@ -3309,8 +3312,12 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         configured.retain(|entry| !entry.is_empty() && *entry != "..");
         configured.sort_unstable();
         let words: Vec<&str> = super::ABBREVIATIONS.iter().map(|(short, _long)| *short).collect();
-        assert_eq!(configured, words, "clippy.toml and tidy forbid the same abbreviations");
         assert!(words.is_sorted(), "tidy's list is sorted");
+        let mut expected = configured.clone();
+        expected.push("ptr");
+        expected.sort_unstable();
+        assert_eq!(expected, words, "tidy forbids clippy.toml's abbreviations and `ptr`");
+        assert!(!configured.contains(&"ptr"), "clippy.toml leaves `ptr` to tidy");
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.

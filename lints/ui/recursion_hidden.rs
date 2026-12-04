@@ -4,22 +4,22 @@
 
 use std::ops::{Add, AddAssign, Deref, DerefMut, Index, IndexMut, Neg, Not};
 
-fn apply<F: Fn(u32) -> u32>(f: F, n: u32) -> u32 {
+fn apply<F: Fn(u32) -> u32>(n: u32, f: F) -> u32 {
     f(n)
 }
 
-fn apply_pointer(f: fn(u32) -> u32, n: u32) -> u32 {
+fn apply_pointer(n: u32, f: fn(u32) -> u32) -> u32 {
     f(n)
 }
 
 // Recursive: `walk` passes itself to a function that calls it.
 fn walk(n: u32) -> u32 {
-    if n == 0 { 0 } else { apply(walk, n - 1) }
+    if n == 0 { 0 } else { apply(n - 1, walk) }
 }
 
 // Recursive: the same, through a function pointer and a mutual partner.
 fn ping(n: u32) -> u32 {
-    if n == 0 { 0 } else { apply_pointer(pong, n - 1) }
+    if n == 0 { 0 } else { apply_pointer(n - 1, pong) }
 }
 
 fn pong(n: u32) -> u32 {
@@ -36,7 +36,7 @@ impl Counter {
 
     // Not recursive: a method that passes another function by path.
     fn halve(n: u32) -> u32 {
-        apply(half, n)
+        apply(n, half)
     }
 }
 

@@ -249,6 +249,9 @@ mod tests {
                 .map(str::to_owned);
         assert_eq!(mutated_rule_paths(&changed), expected);
         assert_eq!(mutated_rule_paths(&[]), Vec::<String>::new());
-        assert_eq!(mutated_rule_paths(&["xtask/src/pr.rs".to_owned()]), Vec::<String>::new());
+        assert_eq!(
+            mutated_rule_paths(&["xtask/src/pull_request.rs".to_owned()]),
+            Vec::<String>::new()
+        );
     }
 }

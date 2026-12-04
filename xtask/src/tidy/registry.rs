@@ -68,14 +68,14 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "No segment of a name that the code declares is an abbreviation that \
                   `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
-                  `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`.",
+                  `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`, `ptr`.",
         detail: "Splits a name at `_`, at a lower-case letter followed by an upper-case one and \
                  between letters and digits, so `buf_len`, `BufReader` and `idx2` are reported; \
                  a segment that is one of the words with an `s` added (`vals`) is too. \
                  Reads bindings, parameters, fields, functions, constants, statics, types, \
                  traits, variants, modules, generic parameters and `use` renames, in every \
-                 crate and in tests, but not in `lints/ui/`, whose files are compiler test \
-                 input. Names the code only uses, such as `cfg_attr` or an \
+                 crate and in tests, `lints/ui/` included. Names the code only uses, such as \
+                 `cfg_attr` or an \
                  imported `BufReader`, are not its to choose and are not read, nor are the \
                  names of an `impl Trait for Type` block's methods, their parameters, constants \
                  and types, which the trait dictates (ADR-20261202-2241). The parameters of an \
@@ -226,7 +226,7 @@ pub const RULES: &[Rule] = &[
                  `impl` block that one of those bounds inline or in a `where` clause, behind \
                  references, parentheses, `Box`, `Arc`, `Rc` and `Option`. Reads free \
                  functions, inherent methods and a trait's own methods, in every crate and in \
-                 tests, outside `lints/ui/`, but not the methods of an \
+                 tests, `lints/ui/` included, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
                  callback that a parameter follows. Does not see a callback inside another type \
                  (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
