@@ -462,13 +462,13 @@ finite-volume codes, and especially in agent-written ones.
   Everything else is written out: `wave_speed_max`, not `smax`; `index`, not `idx`. No other name
   but a generic parameter is shorter than three characters, and none contains `tmp`, `temp`,
   `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info` or `ptr`
-  as a word. A short or abbreviated name that a trait chose for an implementation's methods,
-  their parameters or its associated items is exempt where the implementation may not rename it
-  (`renamed_function_params`), such as `f` in `fmt` and `ptr` in `GlobalAlloc`; syn's `Visit` and
-  the conversions `From`, `TryFrom` and `FromStr` leave their parameters' names to the code
-  (ADR-20261202-2241). A trait implementation's parameter may keep the name the trait chose,
-  such as `buf` in `io::Write::write`; the code's own names follow this rule
-  (ADR-20261204-1501). Scripts use long flags (`--force`, not `-f`).
+  as a word or its plural. A short or abbreviated name that a trait chose for an
+  implementation's methods, their parameters or its associated items is exempt where the
+  implementation may not rename it (`renamed_function_params`), such as `f` in `fmt` and `ptr`
+  in `GlobalAlloc`; syn's `Visit` and the conversions `From`, `TryFrom` and `FromStr` leave
+  their parameters' names to the code (ADR-20261202-2241). A trait implementation's parameter
+  may keep the name the trait chose, such as `buf` in `io::Write::write`; the code's own names
+  follow this rule (ADR-20261204-1501). Scripts use long flags (`--force`, not `-f`).
   `[clippy:min_ident_chars]` `[tidy:abbreviation]` `[review]`
 - **Put units and qualifiers last,** ordered by descending significance:
   - `wave_speed_max`, `dt_max`, `density_floor`, `time_end_s`, `cells_interior_count`;
