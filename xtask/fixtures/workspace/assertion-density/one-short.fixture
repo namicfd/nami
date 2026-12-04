@@ -1,0 +1,67 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/thin/src/lib.rs <==
+//! Two non-trivial functions with three assertions: one short of two per function. Nothing
+//! else here counts, so counting any of it would lift the crate to the density.
+
+/// Counted: two assertions.
+pub fn first(value: u32) -> u32 {
+    assert!(value > 0, "positive");
+    debug_assert_eq!(value % 2, 0, "even");
+    let doubled = value * 2;
+    // assert!(doubled > 0, "a comment is no assertion");
+    doubled
+}
+
+/// A type with a method.
+pub struct Thing;
+
+impl Thing {
+    /// Counted: one assertion, in a method.
+    pub fn second(&self, value: u32) -> u32 {
+        assert_ne!(value, 7, "not seven");
+        let text = "assert!(false, \"a string is no assertion\")";
+        let tripled = value * 3;
+        tripled + u32::from(text.is_empty())
+    }
+}
+
+/// Trivial: five lines, so neither it nor its assertions count.
+pub fn short() {
+    assert!(true, "one");
+    assert!(true, "two");
+    assert!(true, "three");
+}
+
+/// Test code does not count.
+#[test]
+fn checks() {
+    assert!(true, "one");
+    assert!(true, "two");
+    assert!(true, "three");
+    assert!(true, "four");
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        assert!(true, "one");
+        assert!(true, "two");
+        assert!(true, "three");
+        assert!(true, "four");
+    }
+}
+==> crates/thick/src/lib.rs <==
+//! Another crate, well above the density. Crates are judged one by one, so its surplus does
+//! not lift `thin`.
+
+/// Counted: four assertions.
+pub fn surplus(value: u32) -> u32 {
+    assert!(value > 0, "positive");
+    assert!(value < 100, "small");
+    assert_ne!(value, 7, "not seven");
+    debug_assert!(value != 8, "not eight");
+    value
+}
