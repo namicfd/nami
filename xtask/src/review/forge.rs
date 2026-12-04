@@ -42,6 +42,8 @@ pub struct PullFacts {
     pub title: String,
     /// Its description: the model reads it as the author's text, with the issues that it lists.
     pub body: String,
+    /// The names of its labels: one named `changes-results` keeps the app from approving it.
+    pub labels: Vec<String>,
 }
 
 /// A file that the pull request changes, with GitHub's patch of it, if GitHub sent one: it
@@ -393,6 +395,14 @@ pub fn pull_from_json(value: &Value) -> Result<PullFacts, String> {
         None => return Err("GitHub sent no `head.repo`".to_owned()),
     };
     let state = string_at(value, &["state"])?;
+    // A missing array or a label without a name is an error, never "no labels": the review
+    // must not approve a pull request whose labels it could not read.
+    let label_values = value.get("labels").and_then(Value::as_array);
+    let labels = label_values
+        .ok_or("GitHub sent no `labels` array")?
+        .iter()
+        .map(|label| string_at(label, &["name"]))
+        .collect::<Result<Vec<String>, String>>()?;
     let facts = PullFacts {
         author: string_at(value, &["user", "login"])?,
         author_is_app: string_at(value, &["user", "type"])? == "Bot",
@@ -406,6 +416,7 @@ pub fn pull_from_json(value: &Value) -> Result<PullFacts, String> {
         base_sha: string_at(value, &["base", "sha"])?,
         title: string_at(value, &["title"])?,
         body: optional_string(value, "body")?,
+        labels,
     };
     assert!(!facts.head_sha.is_empty(), "a pull request has a head commit");
     Ok(facts)
@@ -665,18 +676,29 @@ mod tests {
     };
     use crate::json::parse;
 
-    // Goal: a pull request is read with its author's kind, its draft state and both
-    // repositories; a deleted head repository is `None`; a missing field is an error.
+    // Goal: a pull request is read with its author's kind, its draft state, both repositories
+    // and its labels' names; a deleted head repository is `None`; a missing field, a missing
+    // `labels` array or a label without a name is an error, never "no labels".
     #[test]
     fn pulls_are_read() {
         let pull = r#"{"user": {"login": "nami-ci[bot]", "type": "Bot"}, "state": "open",
             "draft": false, "title": "t", "body": null,
+            "labels": [{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}],
             "head": {"sha": "abc", "ref": "bot/passes", "repo": {"full_name": "o/n"}},
             "base": {"ref": "main", "sha": "def", "repo": {"full_name": "o/n"}}}"#;
         let facts = pull_from_json(&parse(pull).unwrap()).unwrap();
         assert!(facts.author_is_app && facts.is_open && !facts.is_draft);
         assert_eq!((facts.head_ref.as_str(), facts.body.as_str()), ("bot/passes", ""));
         assert_eq!(facts.head_repository.as_deref(), Some("o/n"));
+        assert_eq!(facts.labels, ["changes-results", "docs"]);
+        let both = r#"{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}"#;
+        let unlabelled = pull.replace(both, "");
+        let none: [&str; 0] = [];
+        assert_eq!(pull_from_json(&parse(&unlabelled).unwrap()).unwrap().labels, none);
+        let no_labels = pull.replace(r#""labels": ["#, r#""tags": ["#);
+        assert!(pull_from_json(&parse(&no_labels).unwrap()).is_err());
+        let nameless = pull.replace(r#"{"name": "docs"}"#, r#"{"color": "fff"}"#);
+        assert!(pull_from_json(&parse(&nameless).unwrap()).is_err());
         let gone = pull.replace(r#""repo": {"full_name": "o/n"}},"#, r#""repo": null},"#);
         assert_eq!(pull_from_json(&parse(&gone).unwrap()).unwrap().head_repository, None);
         let no_draft = pull.replace(r#""draft": false,"#, "");

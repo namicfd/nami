@@ -13,9 +13,11 @@
 #   federation, with GitHub's OIDC token for this job, and never holds an app's key.
 # - `review (post)` holds the reviewer app's key, runs no PR code, reads the answer as data,
 #   and posts one review on the head: APPROVE when nothing blocks, otherwise COMMENT with each
-#   blocking finding as a thread. A push dismisses the approval (the ruleset's "dismiss stale
-#   approvals"), and the new head's `ci` starts this workflow again. Because the reviewer is
-#   never the last pusher, its approval satisfies the ruleset's "approve the last push".
+#   blocking finding as a thread. A PR labelled `changes-results` always gets COMMENT: it waits
+#   for a human (ADR-20261203-1937); `select` and `post` read the labels as GH_TOKEN. A push
+#   dismisses the approval (the ruleset's "dismiss stale approvals"), and the new head's `ci`
+#   starts this workflow again. Because the reviewer is never the last pusher, its approval
+#   satisfies the ruleset's "approve the last push".
 # - The model reviews only the change since the last head on which the app gave a verdict, when
 #   that head is an ancestor of this one (ADR-20261202-0631; `cargo xtask review scope`), and
 #   the whole PR otherwise. Each verdict's blocking findings stay threads until fixed, so an
