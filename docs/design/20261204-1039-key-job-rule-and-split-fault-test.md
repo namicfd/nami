@@ -26,9 +26,9 @@ ADR-20261202-1217 found for others:
   four tests, so that none comes near nextest's time limit on a slow runner. ADR-0022 and
   ADR-20261202-0814 still name the one function (#395).
 
-Issue #355 asks for the first correction and #395 for the second. On 2026-12-03 the maintainer
-allowed bundling small, related issues in one pull request, so this ADR makes both and costs
-one approval.
+Issue #355 asks for the first correction and #395 for the second. Both are factual corrections
+of policy ADRs in `docs/design/`, and each would wait for the code owner on its own, so under
+ADR-20261204-1631 they share one pull request and this one ADR makes both.
 
 ## Decision
 
@@ -123,10 +123,9 @@ No new mechanism. Each point is enforced where the code already does it:
 ## Evidence
 
 - Issues #355 (filed from #356) and #395 (filed from #394), by `nami-agent[bot]`.
-- PR #356 (head 5f4fbe1): the rule `workflow-key-job`, its detail and known limits in
+- PR #356 (043079a): the rule `workflow-key-job`, its detail and known limits in
   `xtask/src/tidy/registry.rs`, and `token_step_problem`'s allow-list in
   `xtask/src/tidy/text.rs`.
 - Issue #397: the text forms the rule misses, filed from #356's CI review.
 - PR #394 (6e92148): the four tests and their `Goal` comments in `xtask/tests/ratchet.rs`.
-- The maintainer's permission of 2026-12-03 to bundle small, related issues, relayed by the
-  supervisor session.
+- ADR-20261204-1631: small issues of one subsystem may share a pull request.
