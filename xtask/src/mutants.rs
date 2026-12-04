@@ -14,8 +14,8 @@
 //! summary says. In `--out` it writes `plan.tsv` (each listed mutant's key, its shard or `-`,
 //! and its name), `store.tsv` (the store it planned against), `shards` (how many),
 //! `shard-<k>.args` (the cargo-mutants arguments of shard `k`, from 0) and `summary.md`.
-//! `--settings` names what else decides an outcome: the version of cargo-mutants and the
-//! arguments it runs with.
+//! `--settings` names what else decides an outcome: the arguments cargo-mutants runs with.
+//! Its version is pinned by the setup action, one of the key's environment inputs.
 //!
 //! `record` reads the plan's directory and each shard's `outcomes.json`, writes the new store
 //! to `--store` and the report to `--summary`, and fails if the night does not pass

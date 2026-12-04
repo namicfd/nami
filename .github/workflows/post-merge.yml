@@ -16,8 +16,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # How `mutants (full)` runs cargo-mutants. Each mutant has a fixed 120 seconds, and the
-  # unmutated baseline has no limit of its own. These arguments and cargo-mutants' version go
-  # into every key of the outcome store, so a change here tests every mutant again.
+  # unmutated baseline has no limit of its own. These arguments go into every key of the
+  # outcome store, as does the setup action that pins cargo-mutants' version, so a change to
+  # either tests every mutant again.
   MUTANTS_ARGS: >-
     --test-tool nextest --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle
   # `mutants (full)`: every stored outcome is tested again within this many nights, and the
@@ -76,7 +77,8 @@ jobs:
   # - `mutants-full-shards` keys every mutant of the listing on what decides its outcome as far
   #   as its function shows: the function's text, the mutation, the package's manifest, the
   #   environment (toolchain, `Cargo.lock`, the workspace manifest, cargo, nextest and
-  #   cargo-mutants configuration, this setup action), cargo-mutants' version and `MUTANTS_ARGS`
+  #   cargo-mutants configuration, the setup action, which pins cargo-mutants' version) and
+  #   `MUTANTS_ARGS`
   #   (`xtask/src/mutants/key.rs`). It plans tonight's mutants: the stored outcomes about to go
   #   stale, every mutant whose key the store lacks, then more of the oldest stored outcomes
   #   until a seventh of them is tested again, at most `PER_NIGHT_MAX` shards of `PER_SHARD`
@@ -104,7 +106,6 @@ jobs:
     # nothing, and the job's timeout says so.
     timeout-minutes: 20
     outputs:
-      shards: ${{ steps.plan.outputs.shards }}
       matrix: ${{ steps.plan.outputs.matrix }}
     env:
       # A shard of 250 mutants needs about 60 to 92 minutes at 15 to 22 seconds a mutant (22 on
@@ -133,15 +134,15 @@ jobs:
           # Without colour: the workflow sets CARGO_TERM_COLOR=always.
           cargo mutants --list --json --colors never > listing.json
           if [ "$(jq length listing.json)" -eq 0 ]; then
-            echo "::error::'cargo mutants --list --json' lists no mutant. The workspace has" \
-              "mutants, so the listing's format changed: fix cargo xtask mutants plan."
+            echo "::error::The JSON listing of cargo-mutants holds no mutant. The workspace" \
+              "has mutants, so the listing's format changed: fix cargo xtask mutants plan."
             exit 1
           fi
           # The night of the plan, in days since 1970: the record dates tonight's outcomes by
           # it, so that a re-run of the record on a later day dates them as when they were run.
           night=$(( $(date -u +%s) / 86400 ))
           cargo xtask mutants plan --listing listing.json --store mutants-store.tsv \
-            --settings "$(cargo mutants --version) ${MUTANTS_ARGS}" \
+            --settings "${MUTANTS_ARGS}" \
             --night "$night" --nights "$NIGHTS" \
             --per-shard "$PER_SHARD" --shards-max "$PER_NIGHT_MAX" --out plan
           echo "$night" > plan/night
@@ -176,7 +177,6 @@ jobs:
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
-    if: needs.mutants-full-shards.outputs.shards != '0'
     runs-on: ${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 200
     strategy:

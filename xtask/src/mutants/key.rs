@@ -3,8 +3,8 @@
 //! A key is the SHA-256 digest of these fields, each after its length:
 //!
 //! - the environment ([`environment`]): the recipe's version [`RECIPE`], the settings that the
-//!   workflow runs cargo-mutants with (its version and arguments), and the fingerprint of each of
-//!   the [`ENVIRONMENT_INPUTS`], as the ratchet takes it (ADR-20261204-1241);
+//!   workflow runs cargo-mutants with (its arguments), and the fingerprint of each of the
+//!   [`ENVIRONMENT_INPUTS`], as the ratchet takes it (ADR-20261204-1241);
 //! - the mutated package's name and the text of its `Cargo.toml`;
 //! - the mutated file's path, the function's name and return type, and the text of the lines that
 //!   the function spans, its attributes and doc comments included;
@@ -126,7 +126,7 @@ pub struct Mutant {
 ///
 /// Returns an error if one of the inputs exists but cannot be read.
 pub fn environment(root: &Path, settings: &str) -> Result<Digest, String> {
-    assert!(!settings.trim().is_empty(), "the settings name at least cargo-mutants' version");
+    assert!(!settings.trim().is_empty(), "the settings name cargo-mutants' arguments");
     let mut message = Vec::new();
     field(&mut message, RECIPE.as_bytes());
     field(&mut message, settings.as_bytes());

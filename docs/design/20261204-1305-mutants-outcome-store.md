@@ -32,12 +32,11 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 ## Decision
 
 1. **The key is what the mutated function shows.** A mutant's key is the SHA-256 digest of
-   the recipe's version, cargo-mutants' version and the arguments it runs with
-   (`MUTANTS_ARGS`), the fingerprints of the files that decide how every mutant is built and
-   tested (`.cargo/`, `.config/`, `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and
-   `rust-toolchain.toml`, taken as the ratchet's outcome key takes an input,
-   ADR-20261204-1241), the mutated package's name
-   and `Cargo.toml`, the file's path, the function's name, return type and text (the lines it
+   the recipe's version, the arguments that cargo-mutants runs with (`MUTANTS_ARGS`), the
+   fingerprints of the files that decide how every mutant is built and tested (`.cargo/`,
+   `.config/`, `.github/actions/setup/`, which pins cargo-mutants' version, `Cargo.lock`,
+   `Cargo.toml` and `rust-toolchain.toml`, taken as the ratchet's outcome key takes an input,
+   ADR-20261204-1241), the mutated package's name and `Cargo.toml`, the file's path, the function's name, return type and text (the lines it
    spans, attributes and doc comments included), and the mutation's genre, replacement and
    span relative to the function's first line (`xtask/src/mutants/key.rs`). The tests are not
    in the key, nor are the files they read (workflows, ADRs, fixtures and the rest of the tree,
@@ -94,6 +93,16 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    outcome again, about six nights.
 7. **A dispatch runs the same plan as the schedule.** The `night` input of ADR-20261202-1025,
    point 5, is gone: the store, not the date, decides what a night tests.
+8. **`cargo xtask mutants` is not a mutation run.** The workflow test that every job testing
+   mutants first installs Mesa's software Vulkan (`mutation_jobs_install_software_vulkan` in
+   `xtask/tests/workflows.rs`, #335) counts a line as a cargo-mutants run when `cargo` comes
+   before a word `mutants`, so it counted the plan and record jobs, which run
+   `cargo xtask mutants plan|record` and test no mutant. Its detector now skips a command
+   whose word right after `cargo` is `xtask`, the alias that runs the repository's own xtask.
+   This narrows the check by exactly that alias: a cargo-mutants run after a `cargo xtask`
+   command on the same line still counts, and a test shape pins both. Installing the driver
+   in the plan and record jobs instead would not do, since the test also forbids a job-level
+   `if:`, and the plan job runs only on the schedule and by hand.
 
 ## Enforcement
 
@@ -106,6 +115,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   `main`'s restores (point 4). Not enforced in the repository.
 - **`cargo xtask mutants`** (`xtask/src/mutants.rs` and its modules, code-owned) computes the
   keys (point 1), the plan (point 2) and the record (point 3), with unit tests.
+- **`cargo_xtask_is_not_a_mutation_run`** (`xtask/tests/workflows.rs`) pins point 8:
+  `cargo xtask mutants` is not counted, and a run after it on the same line is.
 - **The shard step** refuses a plan file without a `--re`, which would test every mutant of
   its files.
 
