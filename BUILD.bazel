@@ -124,7 +124,7 @@ filegroup(
     ],
 )
 
-filegroup(name = "workflows", srcs = glob([".github/workflows/**"]))
+filegroup(name = "workflows", srcs = glob([".github/workflows/**", ".github/actions/**"]))
 
 filegroup(name = "style_guide", srcs = ["docs/TIGER_STYLE.md"])
 
