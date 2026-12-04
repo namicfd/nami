@@ -434,9 +434,10 @@ prototype on both xtask samples, and it clears 5x on every sample once the load 
 moderate. Those times had four mutants in flight. Had gamma run one at a time, its mutant
 phase (its sweep, in the diagnostics) could take up to four times as long: at that bound,
 `json.rs` plus `hook.rs` stays at 10.7x to 19.3x and `lints.rs` under libtest at 8.4x,
-`kernels` drops to 6.3x to 7.2x, and `lints.rs` under nextest to 1.9x to 2.7x. The first step below measures that at CI's settings. It needs
-no code of ours, so the prototype's open work (exact blame for build
-errors, a fallback for what the schema can't hold, a walk without recursion) goes away.
+`kernels` drops to 6.3x to 7.2x, and `lints.rs` under nextest to 1.9x to 2.7x. The first
+step below measures that at CI's settings. It needs no code of ours, so the prototype's open
+work (exact blame for build errors, a fallback for what the schema can't hold, a walk
+without recursion) goes away.
 
 1. **First, run it beside cargo-mutants, changing nothing that counts.** A nightly job that
    runs gamma over the whole of xtask, at the pinned version, under libtest (its default)
