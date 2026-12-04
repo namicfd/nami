@@ -9,8 +9,8 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
 
 - `just check`: run before every commit, and make sure it passes. It runs fmt-check, tidy, clippy
   with warnings denied, the tests and the doctests.
-- `just check-full`: `just check` plus `cargo deny`, the dylint lints (no recursion, no naive
-  float sums) and the tests in the `release-checked` profile. This is what CI runs.
+- `just check-full`: `just check` plus `cargo deny`, the dylint lints (`cargo xtask rules`
+  lists them) and the tests in the `release-checked` profile. This is what CI runs.
 - `just fmt`: format everything.
 - `cargo nextest run -p <crate> <filter>`: run some tests while iterating.
 - `cargo xtask tidy`: style rules that clippy cannot express. `cargo xtask rules` prints them,
