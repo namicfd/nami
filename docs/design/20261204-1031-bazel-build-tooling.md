@@ -114,9 +114,10 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 
 ## Enforcement
 
-- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs` and
-  `tests/<dir>/main.rs`; the root `BUILD.bazel` fails when any `Cargo.toml`, such as a
-  workspace member's, lies in no package (`check_workspace_members`); and tidy's rule
+- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs`,
+  `tests/<dir>/main.rs` and another `Cargo.toml` below its package's own; the root
+  `BUILD.bazel` fails when any `Cargo.toml`, such as a workspace member's, lies in no package
+  (`check_workspace_members`); and tidy's rule
   `cargo-target-table` refuses Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`,
   `[[bench]]`, `[[example]]`), which the macro does not read, in the manifest of every package
   that `cargo_package` builds. `crates/kernels/tests/determinism.rs` pins the result

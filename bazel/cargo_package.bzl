@@ -33,7 +33,15 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library
 LINTS = "//:workspace_lints"
 
 # Layouts that cargo turns into targets and cargo_package does not model.
-UNMODELLED = ["src/bin/**", "benches/**", "examples/**", "build.rs", "tests/*/main.rs"]
+UNMODELLED = [
+    "src/bin/**",
+    "benches/**",
+    "examples/**",
+    "build.rs",
+    "tests/*/main.rs",
+    # Another package's manifest in a subdirectory, which this package's targets do not build.
+    "*/**/Cargo.toml",
+]
 
 def cargo_package(
         name,

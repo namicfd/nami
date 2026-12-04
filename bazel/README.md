@@ -88,9 +88,11 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`, `tests/<dir>/main.rs`);
+  `build.rs`, `tests/<dir>/main.rs`, another `Cargo.toml` below the package's own);
 - a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
-  `BUILD.bazel` globs for them, `check_workspace_members`);
+  `BUILD.bazel` globs for them, `check_workspace_members`); with the line above, a member needs
+  a `BUILD.bazel` of its own unless it lies below the lints or `bazel/`, whose build files are
+  protected;
 - xtask's `BUILD.bazel` does not run every file of `xtask/tests/`.
 
 The macro does not read Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,

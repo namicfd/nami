@@ -30,8 +30,8 @@ NOT_CHECKED_IN = [
     "mutants.out*/**",
 ]
 
-# Every workspace member, and every other Cargo.toml, lies in a package of its own whose
-# BUILD.bazel builds it.
+# A Cargo.toml in no Bazel package fails here, and one below a package that cargo_package builds
+# fails there (UNMODELLED), so a workspace member needs a BUILD.bazel of its own.
 check_workspace_members(NOT_CHECKED_IN)
 
 # Every package's files. A glob stops at package boundaries, so each package below the root
