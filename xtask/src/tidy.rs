@@ -33,6 +33,8 @@ pub(crate) mod scratch;
 mod style_guide;
 mod text;
 mod tokens;
+#[cfg(test)]
+pub(crate) mod unmutated;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -546,10 +548,12 @@ mod tests {
         style_guide,
     };
 
-    // Goal: the repository itself is tidy. This is what makes tidy part of every test run.
+    // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
+    // mutation run it reads the unmutated checkout (`unmutated`), so that only a mutant of tidy's
+    // code, never the mutant's marker in the tree, can fail it.
     #[test]
     fn workspace_is_tidy() {
-        let violations = check(&crate::workspace_root()).expect("workspace is readable");
+        let violations = check(&super::unmutated::tidied_root()).expect("workspace is readable");
         let report: Vec<String> = violations.iter().map(ToString::to_string).collect();
         assert_eq!(report.join("\n"), "", "tidy found violations");
     }

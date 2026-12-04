@@ -42,7 +42,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroUsize;
-use std::path::Path;
+use std::path::{Path, absolute};
 use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
 use std::{fs, thread};
@@ -961,11 +961,16 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
+    // The head's tidy tests read this checkout instead of cargo-mutants' copy, which holds the
+    // mutant and its marker (`crate::UNMUTATED_ROOT`).
+    let unmutated = absolute(head)
+        .map_err(|error| format!("cannot name the head as an absolute path: {error}"))?;
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let flags = run_flags(jobs(threads));
     let mutants = |list: bool| {
         let mut command = super::cargo(&tools.cargo, &directory, &directory)?;
         let _command = command
+            .env(crate::UNMUTATED_ROOT, &unmutated)
             .args(["mutants", "--in-diff"])
             .arg(&diff_file)
             .arg("--dir")

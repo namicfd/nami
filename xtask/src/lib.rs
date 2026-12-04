@@ -18,6 +18,15 @@ pub mod review;
 pub mod task;
 pub mod tidy;
 
+/// The variable that names the checkout a cargo-mutants run copies from, as an absolute path.
+///
+/// Every cargo-mutants run that tests mutants sets it to the checkout's root: the `mutants` and
+/// `post-merge` workflows, and the ratchet's mutation runs, also the one for the lint library,
+/// which copies only `lints/` and whose tests do not read it. A listing (`--list`) runs no
+/// tests and does not need it. In a copy of the checkout, tidy's tests over the workspace read
+/// that checkout, which holds no mutant (`tidy::unmutated`).
+pub const UNMUTATED_ROOT: &str = "NAMI_UNMUTATED_ROOT";
+
 /// Returns the workspace root: the nami checkout around the current directory.
 ///
 /// The root is found at run time, never compiled in. A compile-time path such as
