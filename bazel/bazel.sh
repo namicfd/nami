@@ -4,10 +4,11 @@
 # Plain bazelisk works too; this wrapper adds what an agents' machine needs, in the gitignored
 # .bazelrc.local, which .bazelrc imports:
 #
-# - Every cache on one disk, shared by every checkout: in `bazel-cache/` beside the checkout when
-#   it is a worktree under `.claude/worktrees/`, so that all worktrees share them; otherwise in
-#   `.bazel-out-root/` inside the checkout. Set NAMI_BAZEL_CACHE to put them elsewhere. (On the
-#   agents' machine $HOME and /tmp are RAM disks.)
+# - Every cache on one disk, shared by every checkout, and never inside one, where tidy and the
+#   ratchet would walk it: in `bazel-cache/` beside the checkout when it is a worktree under
+#   `.claude/worktrees/`, so that all worktrees share them; otherwise in
+#   `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE to put them elsewhere.
+#   (On the agents' machine $HOME and /tmp are RAM disks: set it there.)
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
@@ -23,8 +24,14 @@ if [[ -n "${NAMI_BAZEL_CACHE:-}" ]]; then
 elif [[ "$(basename "$parent")" == "worktrees" ]]; then
   cache="$parent/bazel-cache"
 else
-  cache="$root/.bazel-out-root"
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel"
 fi
+case "$cache/" in
+  "$root"/*)
+    echo "bazel.sh: the cache $cache is inside the checkout; tidy would walk it" >&2
+    exit 1
+    ;;
+esac
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"
 
 jobs="${NAMI_BAZEL_JOBS:-8}"

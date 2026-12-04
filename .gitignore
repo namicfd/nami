@@ -5,8 +5,7 @@
 /mutants.out.old/
 /.claude/worktrees/
 
-# Bazel: convenience links, machine-local settings, and bazel/bazel.sh's caches and bazelisk.
+# Bazel: convenience links, machine-local settings, and bazelisk.
 /.bazel/
 /.bazelrc.local
-/.bazel-out-root/
 /tools-local/
