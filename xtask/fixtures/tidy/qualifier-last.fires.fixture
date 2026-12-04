@@ -1,5 +1,6 @@
 // path: crates/solver/src/example.rs
-//! Qualifiers first: a constant, a field, a function, a parameter and a binding.
+//! Qualifiers first: a constant, a field, a function, a parameter and a binding, and the
+//! written-out qualifiers `maximum_`, `minimum_` and `number_of_`.
 
 const MAX_STEPS: u32 = 100;
 
@@ -10,4 +11,8 @@ struct Pencil {
 fn first_cell(n_ghosts: u32) -> u32 {
     let last_cell = n_ghosts + 1;
     last_cell
+}
+
+fn speeds(maximum_speed: f64, minimum_speed: f64, number_of_cells: u32) -> f64 {
+    (maximum_speed - minimum_speed) * f64::from(number_of_cells)
 }
