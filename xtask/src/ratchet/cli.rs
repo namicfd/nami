@@ -362,9 +362,11 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{Mode, parse};
+    use crate::ratchet::observations::Observations;
+    use crate::tidy::scratch::Scratch;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -440,6 +442,23 @@ mod tests {
             (recorded.pull_head.as_deref(), recorded.commit.as_deref()),
             (Some(SHA), Some(SHA))
         );
+    }
+
+    // Goal: only `observe` takes `--prior`; prior observations that cannot be read are left
+    // out, and readable ones are used.
+    #[test]
+    fn observe_takes_the_prior_observations() {
+        let observing = ["observe", "--base", "b", "--head", "h", "--out", "o", "--prior", "p"];
+        assert_eq!(parse(&observing).unwrap().prior, Some(PathBuf::from("p")));
+        let judging = ["judge", "--base", "b", "--head", "h", "--observations", "o", "--prior"];
+        assert!(parse(&[&judging[..], &["p", "--no-review"]].concat()).is_err(), "judge");
+        let scratch = Scratch::new("ratchet-cli-prior");
+        scratch.write("prior.json", &Observations::default().to_json());
+        scratch.write("broken.json", "{");
+        let read = super::prior_observations(&scratch.root().join("prior.json"));
+        assert_eq!(read, Some(Observations::default()));
+        assert_eq!(super::prior_observations(&scratch.root().join("broken.json")), None);
+        assert_eq!(super::prior_observations(&scratch.root().join("missing.json")), None);
     }
 
     // Goal: the work directory is never inside the head, by default or by choice.
