@@ -33,8 +33,8 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 
 1. **No `dyn` trait object and no function pointer type** (`fn(..) -> ..`) appears in a Rust file
    of the repository, whatever crate or workspace it belongs to, except as points 2 to 4 say.
-   That includes the tokens of a macro invocation or a `macro_rules!` body. A call through a
-   generic parameter (`impl Fn`, `F: Fn`) or an enum resolves statically and stays allowed.
+   That includes the tokens of a macro invocation, a `macro_rules!` body and the arguments of
+   an attribute, such as `#[attr(f: fn(u8))]`. A call through a generic parameter (`impl Fn`, `F: Fn`) or an enum resolves statically and stays allowed.
 2. **`xtask/` is out of scope.** It is build tooling, not numerics code.
 3. **Test code:** `#[cfg(test)]` modules, as in `kernels` before, and the dylint UI cases in
    `lints/ui/`. Each UI case is a test program whose job is to hold the calls that a lint judges,
@@ -46,8 +46,9 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
    that name in the file hold an excused indirection (more than one only for the `#[cfg]`
    variants of one function), and its reason. A row excuses the whole signature and body of its functions,
    not only the part that the other crate's API requires. Not excused: an item declared inside
-   an excused function, such as a `static` table, and the tokens of a macro invocation inside
-   it, which may declare items (`thread_local!`). A function is listed only when an API of
+   an excused function, such as a `static` table, and the raw tokens inside it (a macro
+   invocation's, which may declare items as `thread_local!` does, and an attribute's
+   arguments). A function is listed only when an API of
    another crate hands over or asks for the indirection, so no generic or enum can replace it.
    Each row is listed below; a new row needs a policy ADR that amends this one.
 
@@ -63,7 +64,8 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 
 - Points 1 to 5: tidy's rule `kernel-indirection` (`xtask/src/tidy/rust_source.rs`), with its
   fixtures and unit tests. It reads the syntax tree and, where `syn` leaves raw tokens, the
-  tokens of each macro: there a `dyn`, and an `fn` directly followed by `(`. It runs on every
+  tokens of each macro and the arguments of each list attribute (`#[name(..)]`): there a
+  `dyn`, and an `fn` directly followed by `(`. It runs on every
   `.rs` file that tidy walks, so a new crate is covered as soon as it exists below `crates/`,
   `apps/`, `lints/` or a new directory. Besides the known limits under Consequences, only what
   points 2 to 4 name leaves the rule: a path below `xtask/` or `lints/ui/`, an inline
@@ -98,7 +100,7 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   a crate below one of those is not checked. The walk follows symbolic links, so a link below
   `xtask/` or `lints/ui/` to a file that no other path reaches would leave that file unchecked;
   no such link exists.
-- **Known limits of the rule itself:**
+- **Known limits of the rule itself,** filed together as #422:
   - It reads source text, while `nami_recursion` sees the code after macro expansion (the
     type-checked HIR, and MIR for drops). A `dyn` or a function pointer that
     a derive, an attribute macro or another crate's macro emits into a nami crate is in no file

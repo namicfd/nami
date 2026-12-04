@@ -147,7 +147,9 @@ struct Visitor<'a> {
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
     /// The innermost function around the current item: its name, and its number in the order
-    /// the walk entered functions, which tells apart functions of the same name.
+    /// the walk entered functions, which tells apart functions of the same name. An item or raw
+    /// tokens (a macro's, an attribute's arguments) inside a function belong to no function, so
+    /// no row of [`INDIRECTION_EXCEPTIONS`] excuses them.
     function: Option<(Ident, u32)>,
     /// The number of functions the walk has entered so far.
     functions_entered: u32,
@@ -379,9 +381,21 @@ impl Visitor<'_> {
                 self.check_tolerance(&float);
             }
         }
-        for (span, what) in token_indirections(sequence) {
-            self.report_kernel_indirection(span, what);
+    }
+
+    /// Reports the `dyn` trait objects and function pointer types in raw tokens that `syn` does
+    /// not parse: a macro's arguments or body, or an attribute's arguments. Such tokens may
+    /// declare items, such as the `static` of `thread_local!`, and do not say which, so no row of
+    /// [`INDIRECTION_EXCEPTIONS`] excuses them, even inside an excused function.
+    fn check_token_indirections(&mut self, stream: proc_macro2::TokenStream) {
+        let outer = self.function.take();
+        for sequence in tokens::sequences(stream) {
+            for (span, what) in token_indirections(&sequence) {
+                self.report_kernel_indirection(span, what);
+            }
         }
+        let left = mem::replace(&mut self.function, outer);
+        assert!(left.is_none(), "raw tokens enter no function");
     }
 
     /// Reports `unsafe` at `span`, unless the file lies in [`UNSAFE_ALLOWED_CRATE`].
@@ -439,8 +453,8 @@ impl Visitor<'_> {
     }
 }
 
-/// The `dyn` trait objects and function pointer types in one token sequence of a macro, which
-/// `syn` does not parse: each `dyn`, and each `fn` directly followed by its parameters in
+/// The `dyn` trait objects and function pointer types in one sequence of raw tokens, which `syn`
+/// does not parse: each `dyn`, and each `fn` directly followed by its parameters in
 /// parentheses. A function item's `fn` is followed by its name, so it is not one.
 fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
     let following = sequence.iter().skip(1).map(Some).chain([None]);
@@ -682,6 +696,10 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                            test (ADR-0006)";
             self.report(node.span(), "ignore-reason", message);
         }
+        // `syn` keeps a list attribute's arguments, as in `#[attr(f: fn(u8))]`, as raw tokens.
+        if let syn::Meta::List(list) = &node.meta {
+            self.check_token_indirections(list.tokens.clone());
+        }
         visit::visit_attribute(self, node);
     }
 
@@ -713,19 +731,15 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         visit::visit_lit_float(self, node);
     }
 
-    // `syn` keeps macro arguments as tokens, so the token rules read them here. A macro may
-    // declare items, such as the `static` of `thread_local!`, and its tokens do not say which, so
-    // no row of `INDIRECTION_EXCEPTIONS` excuses them, even inside an excused function.
+    // `syn` keeps macro arguments as tokens, so the token rules read them here.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if let Some(name) = node.path.segments.last() {
             self.check_macro_name(&name.ident);
         }
-        let outer = self.function.take();
         for sequence in tokens::sequences(node.tokens.clone()) {
             self.check_macro_tokens(&sequence);
         }
-        let left = mem::replace(&mut self.function, outer);
-        assert!(left.is_none(), "macro tokens enter no function");
+        self.check_token_indirections(node.tokens.clone());
         visit::visit_macro(self, node);
     }
 }
@@ -2024,8 +2038,8 @@ mod tests {
         assert!(message.message.contains("outside xtask"), "{}", message.message);
     }
 
-    // Goal: `dyn` and function pointer types inside macro tokens, which `syn` does not parse,
-    // are reported as well; a function item's `fn` and a string are not.
+    // Goal: `dyn` and function pointer types inside macro tokens and attribute arguments, which
+    // `syn` does not parse, are reported as well; a function item's `fn` and a string are not.
     #[test]
     fn kernel_indirection_reads_macro_tokens() {
         let reported = [
@@ -2033,6 +2047,10 @@ mod tests {
             "thread_local! { static H: Cell<Option<fn()>> = Cell::new(None); }",
             "macro_rules! m { () => { fn(f64) -> f64 } }",
             "fn a() { assert!(call(f as unsafe extern \"C\" fn(u32)), \"message\"); }",
+            "#[attr(f: fn(u8))]\nstruct S;",
+            "#[attr(ty = Box<dyn Trait>)]\nfn a() {}",
+            "#![attr(handler = fn())]",
+            "fn a() {\n#[attr(f: fn(u8))]\nlet x = 1;\n}",
         ];
         for text in reported {
             assert_eq!(rules(text, Scope::Crate), ["kernel-indirection"], "{text}");
@@ -2043,6 +2061,9 @@ mod tests {
             "fn a() { assert!(ready, \"dyn fn(x)\"); }",
             "fn a() { let v = vec![Box::new(f) as Box<impl Fn(f64)>]; }",
             "#[cfg(test)]\nmod t { fn a() { let v = vec![x as Box<dyn T>]; } }",
+            "#[attr(name = \"dyn fn(x)\")]\nstruct S;",
+            "#[derive(Clone, Debug)]\nstruct S;",
+            "#[cfg(test)]\nmod t { #[attr(f: fn(u8))]\nfn a() {} }",
         ];
         for text in silent {
             assert_eq!(rules(text, Scope::Crate), NONE, "{text}");
@@ -2088,6 +2109,10 @@ mod tests {
             format!(
                 "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
                  Cell::new(None); }} }}\nfn {name}(f: fn()) {{}}"
+            ),
+            format!("#[attr(f: fn(u8))]\nfn {name}(f: fn()) {{}}\nfn {name}(f: fn()) {{}}"),
+            format!(
+                "fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}\nfn {name}(f: fn()) {{}}"
             ),
         ];
         for text in &reported {
