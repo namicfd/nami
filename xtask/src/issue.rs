@@ -625,10 +625,10 @@ pub(crate) fn file_number(
     filer.create(&draft.title, &draft.body, &labels)
 }
 
-/// How the duplicate search lists `issue`: its number and title, or only its number when its
-/// title or body was last changed by anyone but its author or a code owner, or who changed them
-/// cannot be read, or it changed after the listing read it (ADR-20261203-2138). The edits
-/// vouch for `issue` as listed.
+/// How the duplicate search lists `issue`: its number and title, or only its number and why
+/// its title is not shown when its title or body was last changed by anyone but its author or
+/// a code owner, or who changed them cannot be read, or it changed after the listing read it
+/// (ADR-20261203-2138). The edits vouch for `issue` as listed.
 fn duplicate_line(issue: &Issue, open: &OpenIssues<'_>) -> String {
     let number = issue.number;
     let refused = match open.reader.edits(issue, &[]) {
