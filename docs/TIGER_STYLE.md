@@ -597,8 +597,9 @@ hide.
   from the current directory (`xtask::workspace_root_of`). Include data files by a path
   relative to the source, and never include code: code lives in modules (ADR-20261202-1021,
   point 6). For example, write `std::env::var_os("CARGO_BIN_EXE_xtask")`, not
-  `env!("CARGO_BIN_EXE_xtask")`. Files that a build script writes for the same build are the
-  exception. `[tidy:compile-time-path]`
+  `env!("CARGO_BIN_EXE_xtask")`. The one exception is `env!("OUT_DIR")`, for data that a build
+  script writes for the same build and that `include_str!` or `include_bytes!` reads; code is
+  never included, generated or not. `[tidy:compile-time-path]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a
 > higher cost than many people appreciate." — John Carmack
