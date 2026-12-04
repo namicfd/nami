@@ -1010,9 +1010,10 @@ fn run_library(
 /// the tree holds. `cargo dylint` has no `--locked`, and the arguments after its `--` go to the
 /// UI-case package, so it would rewrite a stale lock as it builds the library, and the verdict
 /// would rest on a lock the tree does not hold (ADR-0001). `cargo metadata --locked` fails on a
-/// lock that would change or is missing, and writes none. It runs in `lints/`, so that the
-/// library's own toolchain reads the lock, as it does when `cargo dylint` builds the library. A
-/// tree without a `lints/` directory fails too.
+/// lock that would change or is missing, and writes none. It runs with the toolchain that
+/// `lints/rust-toolchain.toml` pins, named by [`super::cargo`], so that the library's own
+/// toolchain reads the lock, as it does when `cargo dylint` builds the library. A tree without a
+/// `lints/` directory fails too.
 fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> {
     assert!(root.is_absolute(), "the {side} tree has an absolute path");
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");

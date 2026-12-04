@@ -1430,10 +1430,10 @@ fn command(program: impl AsRef<OsStr>, directory: &Path) -> Command {
 }
 
 /// A command for `cargo` in `directory`, as [`command`] makes it, with `RUSTUP_TOOLCHAIN` set to
-/// the channel of the [`TOOLCHAIN_FILE`] in `pinned`. rustup reads that file only in the
-/// directory that cargo runs in and above it, and the UI-case packages in the work directory are
-/// outside every tree, where rustup takes its default toolchain, which a runner need not have
-/// (the self-hosted runner had none). So every cargo the ratchet runs names its toolchain.
+/// the channel of the [`TOOLCHAIN_FILE`] in the directory `pinned`. rustup reads that file only
+/// in the directory that cargo runs in and above it, and the UI-case packages in the work
+/// directory can be outside every tree, as CI's `--work` is, where rustup takes its default
+/// toolchain, which a runner need not have. So every cargo the ratchet runs names its toolchain.
 ///
 /// # Errors
 ///
