@@ -250,10 +250,11 @@ was committed for it except this section.
   It does not make 91 of cargo-mutants' mutants, 60 of them caught today; with
   `--mutators all` that drops to 66, of which 35 are caught. It makes 1,291 that cargo-mutants
   does not: literals, conditions, deleted statements, `?` turned into a panic, and more.
-  Survivors among those are where its time goes: the one run over a whole population
+  Survivors among those are where its time goes: the one xtask run over a whole population
   (`lints.rs`, without selection) settled 72 of 316 mutants in 20 minutes at a load of 93 to
   187, and was stopped.
-- **It needs workarounds in nami,** and 12 tests can't be part of its oracle (below).
+- **It needs workarounds in nami:** 12 tests fail in its scratch copy, so the runs left 21
+  out of its oracle (below).
 - **Recommendation: adopt cargo-gamma rather than build our own, in two steps,** and keep
   cargo-mutants until a policy ADR accepts its mutant set (see the end of this section).
 
@@ -287,8 +288,9 @@ was committed for it except this section.
   on the same arm.
 - **Times:** cargo-mutants' time is one job's sum of per-mutant durations from
   `outcomes.json`, its baseline included, as in the spike's tables. gamma's is its wall time,
-  build and baseline included. The units differ: cargo-mutants and the spike ran one mutant at
-  a time with nextest's parallel tests, gamma four mutants at a time with one test each. All
+  build and baseline included. The units differ: cargo-mutants ran two mutants at a time on
+  `json.rs` plus `hook.rs` and one on the other samples, and the spike one, each with nextest's
+  parallel tests; gamma ran four mutants at a time with one test each. All
   builds went through the machine's shared sccache, as the baselines' did. A run with
   selection builds the same instrumented crate as the run without selection before it, so it
   may have found that build in the cache.
@@ -315,8 +317,9 @@ was committed for it except this section.
 Notes on the table:
 
 - The spike's rows cover every mutant of a sample, and charge the ones its schema couldn't
-  hold at cargo-mutants' price. gamma's rows cover the matched mutants only, and gamma never
-  made the other 91, so nothing is charged for them. Neither side's ratio is a projection of
+  hold at cargo-mutants' price. On the two xtask samples, gamma's rows cover the matched
+  mutants only, and gamma never made the other 91, so nothing is charged for them; on
+  `kernels` they cover its whole population. Neither side's ratio is a projection of
   a whole crate.
 - The two runs of `lints.rs` without selection under nextest differ 3.3x, with nothing
   changed but the load (up to 189, then up to 49). The baseline alone took 258 s and 42 s.
@@ -384,18 +387,18 @@ gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 17
 
 1. **Ten tests fail in its scratch copy before any mutant runs.** gamma writes
    `--cap-lints=allow` into the copy's `.cargo/config.toml`. The builds that
-   `clippy_fixtures` (8 tests) and `style_guide_examples` (2 tests) start inherit it, so no
-   lint fires. Both binaries were left out of the oracle (`--exclude-test`). No cargo-mutants
-   catch in these samples depended on them.
+   `clippy_fixtures` (all 8 of its tests) and `style_guide_examples` (2 of its 11) start
+   inherit it, so no lint fires. Both binaries were left out of the oracle (`--exclude-test`),
+   19 tests in all. No cargo-mutants catch in these samples depended on them.
 2. **The two tidy tests that read the tree fail on the instrumented text**
    (`workspace_is_tidy`, `tidy_exit_code_follows_the_result`), as in finding 1. They were
    skipped (`-- --skip`). The only cargo-mutants catch that depended on them alone is #414's.
 3. **Its baseline stops at each binary's first failure,** so finding those 12 tests took
    two failed runs and one nextest run without fail-fast in its copy.
-4. **It refuses a `--cache-dir` below a directory that others may write to.** Every
-   directory under `.claude/worktrees/` is group-writable here, so the runs used
-   `CARGO_TARGET_DIR` instead. Memory control needs a systemd user scope, which the sandbox
-   lacks (`--no-relaunch`; the limits then only measure).
+4. **It refuses a `--cache-dir` below a directory that others may write to.**
+   `.claude/worktrees/` itself is group-writable here, so the runs used `CARGO_TARGET_DIR`
+   instead. Its memory control needs a cgroup of its own, which the sandbox can't give
+   (`--no-relaunch`), so memory was neither measured nor limited in these runs.
 
 ### How it fits the rules
 
@@ -441,5 +444,5 @@ errors, a fallback for what the schema can't hold, a walk without recursion) goe
    cargo-mutants until that ADR says otherwise.
 
 What argues against it: it is young and breaks its interface from one release to the next, so
-every version bump is a change to check, and its oracle loses 12 tests here. If the maintainer
+every version bump is a change to check, and its oracle lost 21 tests here. If the maintainer
 rejects a third-party tool on those grounds, the spike's own plan still stands.
