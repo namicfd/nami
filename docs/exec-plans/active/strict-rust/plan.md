@@ -415,7 +415,8 @@ Two parts: the identifier lints, then the tidy rules that reuse their list of ab
 
 `clippy.toml`: `min-ident-chars-threshold = 2`, with `allowed-idents-below-min-chars` set to
 exactly the single-letter equation symbols that `TIGER_STYLE.md`, Naming, lists (`u`, `p`, `e`,
-`c`, `q`, `f`) and the coordinates `x`, `y`, `z`, `t`. Extend `disallowed-names` with the
+`c`, `q`, `f`); ADR-0033, point 3, allows no other short name, so the coordinates `x`, `y`,
+`z`, `t` are renamed where they occur. Extend `disallowed-names` with the
 abbreviations the style guide forbids: `tmp`, `temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`,
 `dst`, `cnt`, `res`, `ret`, `data`, `info`. Switch on `min_ident_chars`; fix its firings, about
 280 on 2026-12-02, 9 of them in `crates/kernels/src/reduce.rs`, and the 6 uses of `info` that
@@ -432,8 +433,8 @@ Two tidy rules for `TIGER_STYLE.md`, Naming:
 - `qualifier-last`: a name that a nami crate declares (a binding, parameter, field, function or
   constant) does not start with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`,
   `first_`, `last_`. The message gives the rewritten name (`wave_speed_max`). Test functions are
-  exempt, because their names are sentences. Today it fires once, on `count_allocation` in
-  `crates/alloc-guard/src/lib.rs`.
+  exempt, because their names are sentences. On 2026-12-02 it fired once, on
+  `count_allocation` in `crates/alloc-guard/src/lib.rs`, now `record_allocation`.
 - `abbreviation`: a segment of a name that the code declares, split at `_` and at case changes,
   is not one of the abbreviations above, in any crate. Names the code only uses (`cfg`,
   `cfg_attr`, `BufReader`) are not its to choose, so they are exempt. Today it fires 11 times, in
