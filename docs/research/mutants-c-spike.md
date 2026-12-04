@@ -434,10 +434,12 @@ gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 17
   anything to that list requires a new ADR approved by a human. The maintainer's OK covered
   this trial's install outside the tracked files only.
 - **Installing it in CI** would then edit `.github/actions/setup/action.yml`: a
-  `cargo install --locked cargo-gamma@0.8.0` line beside the others, the tool in its `known`
-  list and its default set, and the version in the tools cache key. cargo checks the `.crate`
-  against the index's sha256 (the value above), and `--locked` uses the lockfile shipped in
-  the crate. That file is protected, so the code owner approves it.
+  `cargo install --locked cargo-gamma@0.8.0` line beside the others; the tool in its `known`
+  list, its default set and the `tools` input's description; `~/.cargo/bin/cargo-gamma` in
+  the `path:` lists of both "Restore the tool binaries" and "Save the tool binaries" (or a
+  cache hit leaves the job without it); and the version in the tools cache key. cargo checks
+  the `.crate` against the index's sha256 (the value above), and `--locked` uses the
+  lockfile shipped in the crate. That file is protected, so the code owner approves it.
 - **Maturity.** 11 releases since 0.1.0 on 2026-09-03, the latest (0.9.0) on the day of the
   trial, and 0.8.0 ships a `MIGRATION.md` of breaking changes to its flags and configuration.
   41 commits to the crate between 2026-08-28 and 2026-12-04, about 3,100 downloads in all.
