@@ -298,6 +298,19 @@ pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     issue_numbers(&lines.join("\n"))
 }
 
+/// Every issue number that `text` mentions, sorted and without duplicates.
+///
+/// A mention is `#<number>`, which `<owner>/<name>#<number>` includes, or an issue URL's
+/// `/issues/<number>`. It is any reference that a closing word could make close on merge, read
+/// without the closing word, so that no form of closing is missed: the reader of the list
+/// decides which mentions close.
+#[must_use]
+pub fn mentioned_numbers(text: &str) -> Vec<u32> {
+    let numbers = issue_numbers(&text.replace("/issues/", "#"));
+    assert!(numbers.is_sorted(), "sorted, so that the list is the same for the same text");
+    numbers
+}
+
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
 fn issue_numbers(text: &str) -> Vec<u32> {
     let mut numbers: Vec<u32> = text

@@ -32,8 +32,9 @@ the owner.
 - **A new clippy lint or ban gets a planted violation** in the harness of guardrails task
   `clippy-fixtures`, and the task's acceptance test names it.
 - **A new tidy rule** follows `docs/playbooks/add-a-guardrail.md`: a row in the registry, two
-  fixtures (or a case in `broken_workspace()` for a workspace rule). `cargo xtask rules` shows
-  the result; nothing is committed for it (ADR-20261201-1517).
+  fixtures (for a workspace rule, a case in `broken_workspace()`, and a workspace case if its
+  code is in a rule path, as [File-tree rules](#file-tree-rules) says). `cargo xtask rules`
+  shows the result; nothing is committed for it (ADR-20261201-1517).
 - **A source rule is written additively** in the existing module that parses its input
   (`rust_source.rs`, `tokens.rs`, `text.rs`, `docs.rs`): new functions beside the old code, one
   dispatch call, no new constant and no `use` added to an existing file (ADR-0022, point 2). It
@@ -822,14 +823,39 @@ Out of scope: `f32`, which nami does not use; if it appears, the same bans apply
 
 #### File-tree rules
 
-Workspace rules that read the whole file list, so they live in tidy's core (`workspace.rs`) and
-wait for the owner.
+Workspace rules, which read the whole file list. Their code goes in
+`xtask/src/tidy/workspace.rs`, a rule path (ADR-20261204-0428, point 4). Each rule there gets a
+firing workspace case, a small tree in which it fires, in
+`xtask/fixtures/workspace/<id>/<case>.fires.fixture`, also a rule path: the ratchet refuses a
+new rule in a rule path without a case (`new_rules_without_cases`).
+
+The file-tree rules in `workspace.rs` only judge the list of files that a walk in the core gives
+them: which files are checked is the walk's decision, and the walk and its skip list stay in
+`xtask/src/tidy.rs`, beside `files_below` (ADR-20261204-0428, points 4 and 5). A case is written
+into a scratch directory with no `.git`, so this walk reads the filesystem, not git's list. It
+covers every file below the root, `docs/` and `.claude/` included, which the walk for the
+source rules skips. It skips only the root's `.git`, `target`, `lints/target` and
+`.claude/worktrees` (other checkouts, whose `.git` files a copy of the tree such as
+cargo-mutants' drops), nested checkouts (a directory below the root that holds a `.git`), and
+`xtask/fixtures`, whose files hold deliberate violations. A `target` anywhere else is read, as
+the source walk reads it (ADR-20261202-1021, point 6).
+
+A case holds only paths and text, with `\n` line ends and a final newline. So:
+
+- `executable` cannot have a case, since a case sets no file mode: its code stays in the core,
+  in `xtask/src/tidy.rs`, with its unit test there;
+- `file-size` would need a case over 256 KiB in the repository: it stays in the core too;
+- `text-bytes` gets a case with a tab and one with trailing whitespace; its carriage-return and
+  final-newline parts rest on its unit tests, as `rules-doc`'s dangling link does in the ADR.
+
+Each rule is called from `check_tree` in `xtask/src/tidy.rs`, which stays core, so this part
+still waits for the owner (ADR-20261204-0428, point 5).
 
 ##### Repository hygiene
 
 Rules ported from TigerBeetle's `tidy.zig`, which read file modes, sizes and contents:
 
-- `file-kind`: every tracked file has an extension on an allow-list, or a name on a list
+- `file-kind`: every file of the walk above has an extension on an allow-list, or a name on a list
   (`justfile`, `LICENSE`, `CODEOWNERS`; never `.git-blame-ignore-revs`, ADR-20261202-0710);
 - `executable`: only files on a list have the executable bit;
 - `text-bytes`: no tab, no carriage return and no trailing whitespace in a text file, and a
