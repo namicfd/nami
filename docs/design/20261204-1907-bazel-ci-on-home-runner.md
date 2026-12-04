@@ -4,7 +4,8 @@
 - Deciders: maintainer
 - Amends: ADR-20261203-0937 (point 1, a job at home behind its own variable; point 6, the
   cache disk is the one mount a job's virtual machine shares with the host; point 7, that disk
-  is the one cache a job there reads); ADR-20261204-1031 (point 6, the week of agreeing runs
+  is the one cache a job there reads; point 10, `NAMI_CHECKS_RUNNER` is the variable set
+  last); ADR-20261204-1031 (point 6, the week of agreeing runs
   before a phase replaces the earlier one's checks; point 6.2, how phase 2 shares its cache and
   when the `just` jobs leave); ADR-0009 ("Only infrastructure failures ... are retried,
   automatically and once"), for the downloads of `--config=ci` in point 8 only
@@ -76,6 +77,11 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    variable, so that it can be switched without moving the other jobs. The workflow names no
    cache: the image sets `NAMI_BAZEL_CACHE` (`/home/runner/bazel-cache`) and `NAMI_BAZEL_JOBS`
    and puts the pinned bazelisk on `PATH`, and `bazel/bazel.sh` reads them.
+   `NAMI_BAZEL_RUNNER` is set last: after the host side of ADR-20261203-0937's point 10, after
+   `NAMI_CHECKS_RUNNER`, and once the host's cache builder of this ADR's point 5 runs. So
+   ADR-20261203-0937's point 10, "`NAMI_CHECKS_RUNNER` is set last", now reads
+   "`NAMI_CHECKS_RUNNER`, then `NAMI_BAZEL_RUNNER`, are set last"; the rest of that point
+   stands.
 3. **It fails hard, and the cache only saves time.** Nothing in the job checks the cache: a
    missing, stale or empty cache means Bazel builds what it cannot find, and a failure fails
    the job and `gate`. Its `timeout-minutes`, 45, allows for a build from nothing: one cold
@@ -140,10 +146,10 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
    fetches; a transient DNS failure while fetching the nightly once failed a whole run. This
    amends ADR-0009's "once" for these downloads alone, as ADR-20261202-1842 did for the
    advisory database: when the last attempt fails, the run fails. Every other retry rule of
-   ADR-0009 and ADR-20261202-0658 stands. `bazel/check-full.sh` reports each part's exit code to the file `CHECK_FULL_STATUS_FILE`
-   names, so that the builder tells a failing test (Bazel's exit code 3, after which the build
-   and the passing tests are still cached, and the failing test reruns) from a broken build
-   or download.
+   ADR-0009 and ADR-20261202-0658 stands. `bazel/check-full.sh` reports each part's exit
+   code to the file `CHECK_FULL_STATUS_FILE` names, so that the builder tells a failing test
+   (Bazel's exit code 3, after which the build and the passing tests are still cached, and
+   the failing test reruns) from a broken build or download.
 9. **The ratchet's base never reads what the head's build wrote, locally and in CI.**
    `bazel/ratchet.sh` copies the base's xtask, the judge, out of Bazel's output base before the
    head builds, and builds the head's xtask with no disk cache, in an output base of its own
