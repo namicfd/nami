@@ -276,9 +276,11 @@ fn foreign_gate_section() -> Vec<String> {
              pull request's tree, so that a pull request cannot pass by weakening its own gate. \
              In that mode the `#[expect]` budget is read from the policy directory, and the rules \
              that compare the tree's documents with the binary's own registry are skipped, \
-             because a tree with a different registry fails them by construction: {skipped}. \
-             Every other rule runs, `doc-tool-name` on the style guide included, because it \
-             reads only the guide's text."
+             because a tree with a different registry fails them by construction: {skipped}, \
+             and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`. Every other rule \
+             runs, `doc-tool-name` on the style guide included, because it reads only the \
+             guide's text. `doc-tag` still checks the other tags, against the tree's own \
+             `Cargo.toml` lint tables and `lints/` declarations."
         ),
     ]
 }
@@ -355,7 +357,8 @@ mod tests {
         assert!(
             text.contains(
                 "are skipped, because a tree with a different registry fails them by \
-             construction: `doc-tag`, `planned-task`."
+             construction: `planned-task`, and the `[tidy:<name>]` and `[planned:<name>]` tags \
+             of `doc-tag`."
             ),
             "skipped rules"
         );

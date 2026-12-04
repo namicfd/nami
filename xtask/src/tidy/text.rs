@@ -573,7 +573,10 @@ fn block_triggers<'text>(lines: &[&'text str], on_index: usize) -> Vec<Trigger<'
         let depth = line.len() - content.len();
         let is_item = content.starts_with('-');
         let (level, items) = *block.get_or_insert((depth, is_item));
-        if depth == 0 && !(level == 0 && items && is_item) {
+        // A column-0 key ends the block. A column-0 `- ` item continues a block of column-0
+        // items; after an indented block it is reported below, as indented less than the first
+        // event, because YAML cannot read it and GitHub rejects the file.
+        if depth == 0 && !is_item {
             break;
         }
         if depth < level {
@@ -984,6 +987,8 @@ mod tests {
         assert_eq!(workflow_lines("on:\n  - push\n  merge_group:\n"), [3]);
         assert_eq!(workflow_lines("on:\n- push\n  pull_request_review_thread\n"), [3]);
         assert_eq!(workflow_lines("on:\n  - push\n    - merge_group\n"), [3]);
+        assert_eq!(workflow_lines("on:\n  - push\n- pull_request_review_thread\n"), [3]);
+        assert_eq!(workflow_lines("on:\n  push:\n- merge_group\njobs:\n"), [3]);
         assert_eq!(workflow_lines("on: [push, ]\n"), [1]);
         assert_eq!(workflow_lines("on: push\n  pull_request_review_thread:\njobs:\n"), [2]);
         assert_eq!(workflow_lines("on: push\n\n# c\n  merge_group\n"), [4]);
@@ -1003,6 +1008,7 @@ mod tests {
         assert!(workflow_message("on:\n  - foo_bar\n").starts_with("`foo_bar` is not an event"));
         assert!(workflow_message("on:\n  - push\n  merge_group:\n").contains("key among"));
         assert!(workflow_message("on:\n- push\n  merge_group\n").contains("indented below"));
+        assert!(workflow_message("on:\n  - push\n- merge_group\n").contains("indented less"));
     }
 
     // Goal: an indented `on:` key, such as a job's `on` input, is not the trigger key.

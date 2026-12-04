@@ -6,7 +6,8 @@
 //! table too: a lint that a tag names cannot be removed or set to `allow` without tidy failing.
 //!
 //! The legend above the first `## ` heading describes the forms with placeholders, so tags are
-//! read from that heading on.
+//! read from that heading on. Fence lines are checked from the top of the guide, because a fence
+//! in the legend decides which lines after it are code.
 //!
 //! A rule in the style guide states the rule, its reason and its tag, with an example where one
 //! helps. What a mechanism sees and misses lives in the registry (a rule's `detail`) or in a
@@ -29,6 +30,9 @@ const PLAIN_MECHANISMS: [&str; 4] = ["compiler", "fmt", "deny", REVIEW];
 
 /// Tags that name a rule, a lint or a planned mechanism after a colon.
 const NAMED_MECHANISMS: [&str; 5] = ["tidy", "clippy", "rustc", "dylint", "planned"];
+
+/// Named mechanisms whose names this binary's registry decides, not the tree's lint tables.
+const REGISTRY_MECHANISMS: [&str; 2] = ["tidy", "planned"];
 
 /// Former tags, each with what to write now.
 const RETIRED_MECHANISMS: [(&str, &str); 2] = [
@@ -60,6 +64,18 @@ const TOOL_NAMES: [&str; 13] = [
     "cargo mutants",
     "the lint",
 ];
+
+/// Which tags `doc-tag` checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TagScope {
+    /// Every tag: tidy judges the tree it was built from.
+    All,
+    /// Every tag but `[tidy:<name>]` and `[planned:<name>]`: a foreign gate judges another
+    /// revision's tree, whose registry may differ from this binary's. The other tags are read
+    /// against the tree's own lint tables and `lints/` declarations, with this binary's
+    /// parsers, so a tree that changes the form of a declaration fails closed.
+    WithoutRegistry,
+}
 
 /// One mechanism tag in the style guide.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,28 +126,217 @@ pub(crate) fn tags(text: &str) -> Vec<Tag<'_>> {
 /// The lines of the rules, with their one-based numbers: from the first `## ` heading on,
 /// outside fenced code blocks and their fence lines.
 fn rule_lines(text: &str) -> Vec<(u32, &str)> {
+    scan(text).0
+}
+
+/// A fence of tildes, or of more than three backticks.
+const FENCE_OF_OTHER_FORM: &str = "this fence is not three backticks";
+/// A fence-like line inside a code block that is not a plain three-backtick closing fence.
+const FENCE_INSIDE_A_BLOCK: &str = "this fence-like line is inside a code block and is not a \
+                                    bare three-backtick fence that closes it";
+/// A line that starts with three backticks and holds another backtick: inline code.
+const FENCE_LIKE_INLINE_CODE: &str = "this line starts like a fence but is inline code";
+/// A fence-like line indented four or more columns: indented code at the top level, but a
+/// fence in a list item, and [`scan`] does not follow lists.
+const FENCE_INDENTED: &str = "this fence-like line is indented four or more columns, which \
+                              Markdown reads as indented code at the top level but as a fence \
+                              in a list item, and this check does not follow lists";
+/// A fence after a list or block-quote marker, which opens a code block in that container.
+const FENCE_AFTER_MARKER: &str = "this fence follows a list or block-quote marker on its line, \
+                                  which opens a code block in Markdown but not for this check";
+/// A fence after a whitespace character other than a space or a tab: text, not a fence.
+const FENCE_AFTER_ODD_SPACE: &str = "this fence follows a whitespace character other than a \
+                                     space or a tab, so Markdown reads it as text";
+/// A line in a code block indented less than its opening fence, which ends a block in a list.
+const FENCE_BLOCK_OUTDENTED: &str = "this line is indented less than the fence that opened its \
+                                     code block, which in a list item ends the block";
+/// A fence whose code block runs to the end of the guide.
+const FENCE_NEVER_CLOSED: &str = "this fence opens a code block that is never closed, so the \
+                                  rest of the guide reads as code";
+
+/// A line outside a code block that starts an HTML block, which reads the lines after it as raw
+/// HTML in Markdown, fences included.
+const HTML_BLOCK: &str = "this line starts an HTML block, which Markdown reads as raw HTML up \
+                          to its end, fences included, while this check reads it as text";
+
+/// The problems that may fall on a line that is a rule line all the same.
+const PROSE_FENCE_PROBLEMS: [&str; 5] =
+    [FENCE_LIKE_INLINE_CODE, FENCE_INDENTED, FENCE_AFTER_MARKER, FENCE_AFTER_ODD_SPACE, HTML_BLOCK];
+
+/// A code fence: its character, a backtick or a tilde, and how many of them it has.
+type Fence = (char, usize);
+
+/// A numbered line of the guide, and what [`scan`] reports on it: a fence line, or a line that
+/// starts an HTML block.
+type FenceProblem = (u32, &'static str);
+
+/// The rule lines of `text`, as [`rule_lines`] gives them, and every fence line that readers
+/// may take differently and every line that starts an HTML block, with what is wrong with it.
+///
+/// A code block closes as in `CommonMark`, at a bare fence of the opening fence's character
+/// that is at least as long. Only plain three-backtick fences, alone on their lines after
+/// fewer than four columns of spaces or tabs, with no fence-like line between them and no line
+/// inside indented less than the opening fence, and no HTML block before them, are read alike
+/// by every reader: by `CommonMark`, at the top level or in a list item, and by a reader that
+/// toggles at each line that starts with three backticks. So every other fence-like line, and
+/// every line that may start an HTML block ([`starts_an_html_block`]), is reported, from the top
+/// of the guide on, because a fence in the legend decides which rule lines are code. A guide
+/// with no report has no line that one reader takes as fenced code and another as a rule.
+/// Indented code, which has no fence, is read as rule lines, so it is checked as prose.
+fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
     let mut found = Vec::new();
+    let mut problems = Vec::new();
     let mut in_rules = false;
-    let mut in_code = false;
+    let mut open_fence: Option<(Fence, usize)> = None;
+    let mut opened_at = 0;
     for (line_index, line) in text.lines().enumerate() {
-        in_rules |= line.starts_with("## ");
-        let is_fence = line.trim_start().starts_with("```");
-        in_code ^= is_fence;
-        if !in_rules || in_code || is_fence {
-            continue;
-        }
         let line_number = u32::try_from(line_index + 1).expect("documents have < 2^32 lines");
-        found.push((line_number, line));
+        in_rules |= line.starts_with("## ");
+        let run = fence_and_rest(line).map(|(fence, _)| fence);
+        let is_plain = run == Some(PLAIN_FENCE);
+        let mut line_problems = fence_line_problems(line, run);
+        let in_code = if let Some((opening, opened_indent)) = open_fence {
+            let closes = closes_fence(line, opening);
+            if closes {
+                open_fence = None;
+            }
+            if run.is_some() && !(closes && is_plain) {
+                line_problems.push(FENCE_INSIDE_A_BLOCK);
+            }
+            if !line.trim_matches([' ', '\t']).is_empty() && indentation(line) < opened_indent {
+                line_problems.push(FENCE_BLOCK_OUTDENTED);
+            }
+            true
+        } else {
+            open_fence = opening_fence(line).map(|fence| (fence, indentation(line)));
+            opened_at = line_number;
+            match (run, open_fence) {
+                (Some(_), None) => line_problems.push(FENCE_LIKE_INLINE_CODE),
+                (Some(_), Some(_)) if !is_plain => line_problems.push(FENCE_OF_OTHER_FORM),
+                (None, None) if starts_an_html_block(line) => line_problems.push(HTML_BLOCK),
+                _ => {}
+            }
+            open_fence.is_some()
+        };
+        problems.extend(line_problems.into_iter().map(|problem| (line_number, problem)));
+        if in_rules && !in_code {
+            found.push((line_number, line));
+        }
     }
-    let first_heading = text.lines().position(|line| line.starts_with("## "));
-    let after_heading = |number: u32| {
-        first_heading.is_some_and(|index| usize::try_from(number).is_ok_and(|line| line > index))
-    };
+    if open_fence.is_some() {
+        problems.push((opened_at, FENCE_NEVER_CLOSED));
+    }
+    let is_code = |line: &u32| found.iter().all(|(number, _)| number != line);
     assert!(
-        found.iter().all(|(number, _)| after_heading(*number)),
-        "rule lines start at the first `## ` heading"
+        problems
+            .iter()
+            .all(|(line, problem)| { PROSE_FENCE_PROBLEMS.contains(problem) || is_code(line) }),
+        "a reported line is code, unless it is inline code, indented, after a marker or an odd \
+         space, or starts an HTML block"
     );
-    found
+    (found, problems)
+}
+
+/// What [`scan`] reports on `line` whether or not it is in a code block: `run` is the fence
+/// that starts it after its indentation, if any.
+fn fence_line_problems(line: &str, run: Option<Fence>) -> Vec<&'static str> {
+    let mut problems = Vec::new();
+    if run.is_some() && indentation(line) >= 4 {
+        problems.push(FENCE_INDENTED);
+    }
+    let after_any_space = line.trim_start();
+    if starts_like_a_fence(after_any_space) && run.is_none() {
+        problems.push(FENCE_AFTER_ODD_SPACE);
+    }
+    let after_markers = without_markers(line);
+    if starts_like_a_fence(after_markers) && after_markers.len() < after_any_space.len() {
+        problems.push(FENCE_AFTER_MARKER);
+    }
+    assert!(problems.len() <= 3, "each problem at most once");
+    problems
+}
+
+/// True if `line` may start an HTML block in `CommonMark`: after its indentation and list and
+/// block-quote markers, `<` and then a letter, `/`, `!` or `?`. This is wider than
+/// `CommonMark`'s start conditions, so some lines that it reads as text are reported too, such
+/// as a paragraph line that starts with `<span>`. An HTML comment that closes on its line (the
+/// line holds `-->`, as `<!-->` does) ends its block there, so it starts none that reaches the
+/// next line.
+fn starts_an_html_block(line: &str) -> bool {
+    let rest = without_markers(line);
+    let after = rest.strip_prefix('<').and_then(|tail| tail.chars().next());
+    let opens =
+        after.is_some_and(|next| next.is_ascii_alphabetic() || ['/', '!', '?'].contains(&next));
+    let closed_comment = rest.starts_with("<!--") && rest.contains("-->");
+    assert!(!closed_comment || opens, "a comment starts like an HTML block");
+    opens && !closed_comment
+}
+
+/// True if `text` starts with three or more backticks or tildes.
+fn starts_like_a_fence(text: &str) -> bool {
+    ["```", "~~~"].iter().any(|fence| text.starts_with(fence))
+}
+
+/// `line` after its indentation and the list and block-quote markers that start it, such as
+/// `- `, `1. ` and `> `, however they nest.
+fn without_markers(line: &str) -> &str {
+    let blank = [' ', '\t'];
+    let mut rest = line.trim_start_matches(blank);
+    for _ in 0..line.len() {
+        let bullet = ["-", "*", "+"].iter().find_map(|bullet| rest.strip_prefix(bullet));
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let number = rest.get(digits..).filter(|_| (1..=9).contains(&digits));
+        let ordered = number.and_then(|after| after.strip_prefix(['.', ')']));
+        let item = bullet.or(ordered).filter(|after| after.starts_with(blank));
+        let Some(after) = rest.strip_prefix('>').or(item) else {
+            break;
+        };
+        rest = after.trim_start_matches(blank);
+    }
+    assert!(line.ends_with(rest), "only a prefix is removed");
+    rest
+}
+
+/// The columns of `line`'s indentation of spaces and tabs, each tab counting four. `CommonMark`'s
+/// tab stops count a tab after a space as fewer, but a line with a tab in its indentation is at
+/// four columns or more either way.
+fn indentation(line: &str) -> usize {
+    let blank = line.chars().take_while(|character| [' ', '\t'].contains(character));
+    blank.map(|character| if character == '\t' { 4 } else { 1 }).sum()
+}
+
+/// The only fence that every reader takes alike: three backticks, indented less than four
+/// columns ([`scan`] checks the indentation).
+const PLAIN_FENCE: Fence = ('`', 3);
+
+/// The fence that `line` opens, if any: at least three backticks or tildes after the
+/// indentation. The info string after a backtick fence has no backtick, or the line is inline
+/// code, not a fence.
+fn opening_fence(line: &str) -> Option<Fence> {
+    let (fence, info) = fence_and_rest(line)?;
+    let is_fence = fence.0 == '~' || !info.contains('`');
+    is_fence.then_some(fence)
+}
+
+/// True if `line` closes a code block that `opening` opened: a fence of the same character, at
+/// least as long, with nothing after it but spaces and tabs.
+fn closes_fence(line: &str, opening: Fence) -> bool {
+    assert!(opening.1 >= 3, "only a fence opens a code block");
+    fence_and_rest(line).is_some_and(|((character, length), rest)| {
+        character == opening.0 && length >= opening.1 && rest.trim_matches([' ', '\t']).is_empty()
+    })
+}
+
+/// The run of at least three backticks or tildes that starts `line` after its indentation of
+/// spaces and tabs, and the text after it.
+fn fence_and_rest(line: &str) -> Option<(Fence, &str)> {
+    let trimmed = line.trim_start_matches([' ', '\t']);
+    let character = trimmed.chars().next().filter(|character| ['`', '~'].contains(character))?;
+    let rest = trimmed.trim_start_matches(character);
+    let length = trimmed.len() - rest.len();
+    let counted = trimmed.chars().take_while(|next| *next == character).count();
+    assert_eq!(length, counted, "a fence character is one byte");
+    (length >= 3).then_some(((character, length), rest))
 }
 
 /// The number of `[review]` tags: rules that no tool checks.
@@ -139,11 +344,20 @@ pub(crate) fn review_count(text: &str) -> usize {
     tags(text).iter().filter(|tag| tag.content == REVIEW).count()
 }
 
-/// The rules of the style guide: `doc-tag`, every tag has a known form and names something
-/// that exists, and `doc-tool-name` ([`check_tool_names`]).
-pub(crate) fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec<Violation> {
+/// The rules of the style guide: `doc-tag`, every tag in `scope` has a known form and names
+/// something that exists, and `doc-tool-name` ([`check_tool_names`]). Both report every fence
+/// line that readers may take differently and every line that may start an HTML block
+/// ([`scan`]), in either scope.
+pub(crate) fn check(
+    relative: &Path,
+    text: &str,
+    mechanisms: &Mechanisms,
+    scope: TagScope,
+) -> Vec<Violation> {
     let mut violations = check_tool_names(relative, text);
-    for tag in tags(text) {
+    violations.extend(fence_violations(relative, text, "doc-tag"));
+    let in_scope = |tag: &Tag<'_>| scope == TagScope::All || !names_a_registry_entry(tag.content);
+    for tag in tags(text).into_iter().filter(in_scope) {
         if let Some(problem) = problem(tag.content, mechanisms) {
             let message = format!("{problem} {REFERENCE}");
             violations.push(Violation::new(relative, tag.line, "doc-tag", message));
@@ -154,7 +368,9 @@ pub(crate) fn check(relative: &Path, text: &str, mechanisms: &Mechanisms) -> Vec
 
 /// The rule `doc-tool-name`: the prose of a rule names no checking tool, and no code span in it
 /// is a command of one. Other code spans, tags among them, are not prose. A line with an odd
-/// number of backticks is reported, because a code span across lines would swap code and prose.
+/// number of backticks is reported, because a code span across lines would swap code and prose,
+/// and so is every fence line that readers may take differently and every line that may start
+/// an HTML block ([`scan`]).
 pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_number, line) in rule_lines(text) {
@@ -183,6 +399,33 @@ pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(relative, line_number, "doc-tool-name", message));
         }
     }
+    violations.extend(fence_violations(relative, text, "doc-tool-name"));
+    violations.sort_by_key(|violation| violation.line);
+    violations
+}
+
+/// The fence lines of `text` that readers may take differently and the lines that may start an
+/// HTML block ([`scan`]), reported under `rule`. Both rules of the style guide report them,
+/// because each reads only the lines that are not code, and such a line decides which lines
+/// those are.
+fn fence_violations(relative: &Path, text: &str, rule: &'static str) -> Vec<Violation> {
+    assert!(["doc-tag", "doc-tool-name"].contains(&rule), "a rule of the style guide");
+    let violations: Vec<Violation> = scan(text)
+        .1
+        .into_iter()
+        .map(|(line_number, problem)| {
+            let message = format!(
+                "{problem}. Write each code block between two bare lines of three backticks, \
+                 alone on their lines and indented less than four columns with spaces, an info \
+                 string such as `rust` after the first allowed, and its lines indented at least \
+                 as far as that fence, none of them starting with three backticks or tildes, and \
+                 write no HTML blocks, so that every reader agrees which lines are code and no \
+                 rule is hidden from the check {REFERENCE}"
+            );
+            Violation::new(relative, line_number, rule, message)
+        })
+        .collect();
+    assert_eq!(violations.len(), scan(text).1.len(), "one violation per fence problem");
     violations
 }
 
@@ -206,36 +449,202 @@ fn split_code_spans(line: &str) -> (String, Vec<&str>) {
     (prose, spans)
 }
 
-/// True if the code span `span` runs the tool `name`, alone or with arguments. Leading
-/// `VAR=value` words, a runner (`just`, `cargo`, `cargo xtask`) and cargo's options
-/// (`+nightly`, `--locked`) are skipped. `clippy.toml` and `clippy::float_cmp` do not run it.
+/// True if the code span `span` runs the tool `name`, alone or with arguments, in any of its
+/// commands ([`commands`]). Leading `VAR=value` words, wrappers such as `env` and `rustup run
+/// <toolchain>` ([`WRAPPERS`]), a runner (`just`, `cargo`, `cargo xtask`) and the options before
+/// the tool (`+nightly`, `--locked`, `--color always`) are skipped. `clippy.toml` and
+/// `clippy::float_cmp` do not run it.
 fn is_command_of(span: &str, name: &str) -> bool {
     assert!(!name.is_empty(), "every span starts with the empty name");
-    let is_assignment = |word: &&str| word.contains('=') && !word.starts_with('-');
-    let words: Vec<&str> = span.split_whitespace().skip_while(is_assignment).collect();
-    let mut candidates = vec![words.join(" ")];
-    if let Some((runner, tool)) = runner_and_tool(&words) {
-        candidates.push(tool.join(" "));
-        if runner == "cargo" {
-            candidates.push(format!("cargo {}", tool.join(" ")));
-        }
-    }
+    assert_eq!(name.trim(), name, "a tool's name has no outer spaces");
+    let candidates: Vec<String> =
+        commands(span).iter().flat_map(|words| command_candidates(words)).collect();
     candidates.iter().any(|text| {
         text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
     })
 }
 
-/// For a command run by `just` or `cargo`: the runner, and the words of the tool it runs, with
-/// the options before the tool and an `xtask` between skipped. `None` for any other command.
-fn runner_and_tool<'a>(words: &[&'a str]) -> Option<(&'a str, Vec<&'a str>)> {
-    let is_option = |word: &&str| word.starts_with('-') || word.starts_with('+');
-    let (runner, rest) =
-        words.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word))?;
-    let command: Vec<&str> = rest.iter().copied().skip_while(is_option).collect();
-    let xtask = command.split_first().filter(|(word, _)| *runner == "cargo" && **word == "xtask");
-    let tool = xtask
-        .map_or(command.clone(), |(_, tail)| tail.iter().copied().skip_while(is_option).collect());
-    Some((runner, tool))
+/// The characters that end a command, outside quotes.
+const COMMAND_ENDS: [char; 5] = [';', '&', '|', '(', ')'];
+
+/// The commands of a code span, each as its words. A command ends at `;`, `&`, `|`, `(` and `)`
+/// and a word at whitespace, outside quotes, and the quotes around a word are dropped, so that
+/// `"cargo" clippy` runs `cargo`. A quote that never closes is no shell: then words end at
+/// whitespace and at those characters wherever they are, and the quotes around a word are still
+/// dropped, so `'tidy` runs `tidy`.
+fn commands(span: &str) -> Vec<Vec<&str>> {
+    let quoted = split_commands(span, &QUOTES);
+    let commands = quoted.unwrap_or_else(|| {
+        split_commands(span, &[]).expect("without quotes, every quote is closed")
+    });
+    assert!(!commands.is_empty(), "every span has a command, if an empty one");
+    commands
+}
+
+/// The characters that quote, in a shell.
+const QUOTES: [char; 2] = ['"', '\''];
+
+/// The commands of `span` as [`commands`] reads them, with `quotes` the characters that quote.
+/// The quotes around each word are dropped either way. `None` if a quote never closes.
+fn split_commands<'a>(span: &'a str, quotes: &[char]) -> Option<Vec<Vec<&'a str>>> {
+    let mut commands = vec![Vec::new()];
+    let mut start = None;
+    let mut quote = None;
+    for (index, character) in span.char_indices() {
+        if let Some(open) = quote {
+            if character == open {
+                quote = None;
+            }
+            continue;
+        }
+        let ends_command = COMMAND_ENDS.contains(&character);
+        if ends_command || character.is_whitespace() {
+            let word = start.take().and_then(|from| span.get(from..index));
+            commands.last_mut().expect("one command is open").extend(word.map(unquoted));
+            if ends_command {
+                commands.push(Vec::new());
+            }
+        } else {
+            start = start.or(Some(index));
+        }
+        if quotes.contains(&character) {
+            quote = Some(character);
+        }
+    }
+    let word = start.and_then(|from| span.get(from..));
+    commands.last_mut().expect("one command is open").extend(word.map(unquoted));
+    let unbroken = |text: &&str| !quotes.is_empty() || !text.contains(char::is_whitespace);
+    assert!(commands.iter().flatten().all(unbroken), "only a quote holds whitespace in a word");
+    quote.is_none().then_some(commands)
+}
+
+/// `word` without the quotes around it.
+fn unquoted(word: &str) -> &str {
+    word.trim_matches(QUOTES)
+}
+
+/// Commands that run the command after them, each with the number of words it takes after its
+/// options: `timeout <duration>` and `rustup run <toolchain>` take one. A second word is a
+/// subcommand, read after the command's own options, as in `rustup -v run stable`.
+const WRAPPERS: [(&str, usize); 8] = [
+    ("command", 0),
+    ("env", 0),
+    ("exec", 0),
+    ("nice", 0),
+    ("rustup run", 1),
+    ("sudo", 0),
+    ("time", 0),
+    ("timeout", 1),
+];
+
+/// The texts that the command `words` may run, each to be matched against a tool's name: every
+/// reading of the command without its environment and wrappers and, after a runner, every
+/// reading of the tool it runs. After `cargo`, each reading is also given with `cargo ` in
+/// front, for `cargo deny`.
+fn command_candidates(words: &[&str]) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for command in unwrapped(words) {
+        candidates.push(command.join(" "));
+        let run = command.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word));
+        let Some((runner, rest)) = run else {
+            continue;
+        };
+        let is_cargo = *runner == "cargo";
+        let mut tools = after_options(rest);
+        let xtask_tails: Vec<&[&str]> = tools
+            .iter()
+            .filter_map(|tool| tool.split_first())
+            .filter_map(|(word, tail)| (is_cargo && *word == "xtask").then_some(tail))
+            .collect();
+        tools.extend(xtask_tails.into_iter().flat_map(after_options));
+        for tool in tools {
+            candidates.push(tool.join(" "));
+            if is_cargo {
+                candidates.push(format!("cargo {}", tool.join(" ")));
+            }
+        }
+    }
+    let whole = words.join(" ");
+    assert!(
+        candidates.iter().all(|text| whole.ends_with(text.trim_start_matches("cargo "))),
+        "each reading is a tail of the command"
+    );
+    candidates
+}
+
+/// Every reading of `words` without its leading `VAR=value` words and wrappers ([`WRAPPERS`]),
+/// however they nest. A wrapper's options are read as [`after_options`] reads a runner's, so
+/// `env -u NAME cargo clippy` runs `cargo clippy`.
+fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
+    let is_assignment = |word: &&str| word.contains('=') && !word.starts_with('-');
+    // Every reading is a tail of `words`, so its length names it.
+    let mut seen = vec![false; words.len() + 1];
+    if let Some(flag) = seen.last_mut() {
+        *flag = true;
+    }
+    let mut pending = vec![words];
+    let mut readings = Vec::new();
+    for _ in 0..=words.len() {
+        let Some(tail) = pending.pop() else {
+            break;
+        };
+        let assignments = tail.iter().take_while(|word| is_assignment(word)).count();
+        let rest = tail.get(assignments..).unwrap_or_default();
+        let Some(inner_commands) = wrapped(rest) else {
+            readings.push(rest);
+            continue;
+        };
+        for inner in inner_commands {
+            if let Some(flag) = seen.get_mut(inner.len()).filter(|flag| !**flag) {
+                *flag = true;
+                pending.push(inner);
+            }
+        }
+    }
+    assert!(pending.is_empty(), "each tail is unwrapped once, so the words bound the passes");
+    readings
+}
+
+/// Every reading of the command that the wrapper starting `words` runs ([`WRAPPERS`]): after the
+/// wrapper's options, its subcommand and that subcommand's options, if it has one, and the words
+/// it takes. `None` if no wrapper starts `words`.
+fn wrapped<'w, 'a>(words: &'w [&'a str]) -> Option<Vec<&'w [&'a str]>> {
+    let (first, after) = words.split_first()?;
+    let starts = |name: &&(&str, usize)| name.0.split(' ').next() == Some(*first);
+    let (name, positional) = WRAPPERS.iter().find(starts)?;
+    let mut readings = after_options(after);
+    if let Some((_, subcommand)) = name.split_once(' ') {
+        let tails =
+            readings.iter().filter_map(|reading| reading.strip_prefix([subcommand].as_slice()));
+        readings = tails.flat_map(after_options).collect();
+    }
+    let inner: Vec<&[&str]> =
+        readings.iter().map(|reading| reading.get(*positional..).unwrap_or_default()).collect();
+    assert!(inner.iter().all(|tail| words.ends_with(tail)), "a wrapped command is a tail");
+    assert!(inner.iter().all(|tail| tail.len() < words.len()), "the wrapper itself is dropped");
+    Some(inner)
+}
+
+/// Every reading of the command after the leading options in `words`: from the first word that
+/// is no option and, while a word may instead be the value of the option before it, as in
+/// `--color always clippy`, from the next word too.
+fn after_options<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
+    let is_option = |word: &str| word.starts_with('-') || word.starts_with('+');
+    let mut readings = Vec::new();
+    for (index, word) in words.iter().enumerate() {
+        if is_option(word) {
+            continue;
+        }
+        readings.extend(words.get(index..));
+        let before = index.checked_sub(1).and_then(|previous| words.get(previous));
+        if !before.is_some_and(|previous| is_option(previous)) {
+            break;
+        }
+    }
+    let starts_with_a_command =
+        |reading: &&[&str]| reading.first().is_some_and(|first| !is_option(first));
+    assert!(readings.iter().all(starts_with_a_command), "a reading starts after the options");
+    readings
 }
 
 /// True if `phrase` occurs in `text` as whole words: not inside a longer identifier or word. A
@@ -261,6 +670,17 @@ fn is_tag(content: &str) -> bool {
         || NAMED_MECHANISMS.contains(&head)
         || RETIRED_MECHANISMS.iter().any(|(retired, _)| *retired == head);
     !head.is_empty() && (rest.is_empty() || rest.starts_with(':') || is_mechanism)
+}
+
+/// True if the tag `content` is `[tidy:<name>]` or `[planned:<name>]`, whose name only this
+/// binary's registry can check. A bare `[tidy]` is malformed in any revision.
+fn names_a_registry_entry(content: &str) -> bool {
+    assert!(
+        REGISTRY_MECHANISMS.iter().all(|mechanism| NAMED_MECHANISMS.contains(mechanism)),
+        "a mechanism whose names the registry decides takes a name"
+    );
+    let named = content.split_once(':').map(|(mechanism, _)| mechanism);
+    named.is_some_and(|mechanism| REGISTRY_MECHANISMS.contains(&mechanism))
 }
 
 /// What is wrong with a tag, and how to fix it. `None` if the tag is valid.
@@ -328,7 +748,7 @@ mod tests {
     use std::path::Path;
 
     use super::{
-        Mechanisms, Tag, check, check_tool_names, contains_word, is_command_of, is_tag,
+        Mechanisms, Tag, TagScope, check, check_tool_names, contains_word, is_command_of, is_tag,
         review_count, split_code_spans, tags,
     };
     use crate::tidy::registry;
@@ -351,7 +771,8 @@ mod tests {
     /// spans, never prose, so no other rule may fire on that line.
     fn problems(tags: &str) -> Vec<String> {
         let text = format!("## Rules\n\n- A rule. {tags}\n");
-        let violations = check(Path::new("docs/TIGER_STYLE.md"), &text, &mechanisms());
+        let violations =
+            check(Path::new("docs/TIGER_STYLE.md"), &text, &mechanisms(), TagScope::All);
         assert!(violations.iter().all(|violation| violation.line == 3), "the tag's line");
         let rules: Vec<&str> = violations.iter().map(|violation| violation.rule).collect();
         assert!(!rules.contains(&"doc-tool-name"), "a tag is not tool prose: {rules:?}");
@@ -462,7 +883,12 @@ mod tests {
     // case, and the message says where the text goes instead.
     #[test]
     fn tool_names_in_rule_prose_are_reported() {
-        let both = check(Path::new("x.md"), "## R\n\n- Tidy sees it. `[tidy]`\n", &mechanisms());
+        let both = check(
+            Path::new("x.md"),
+            "## R\n\n- Tidy sees it. `[tidy]`\n",
+            &mechanisms(),
+            TagScope::All,
+        );
         let fired: Vec<&str> = both.iter().map(|violation| violation.rule).collect();
         assert_eq!(fired, ["doc-tool-name", "doc-tag"], "the style guide runs both rules");
         let text = "## Rules\n\n- A rule. The lint sees `sum`. `[review]`\n- Tidy checks it.\n\
@@ -542,6 +968,192 @@ mod tests {
         assert!(!is_command_of("cargo xtask", "tidy"), "a runner without a tool");
         assert!(!is_command_of("x=tidy", "tidy"), "an assignment only");
         assert!(!is_command_of("make tidy", "tidy"), "another runner");
+    }
+
+    // Goal: more command forms are read: an option with a value, a quoted assignment, the
+    // wrappers `env` and `rustup run`, and each command of a compound span.
+    #[test]
+    fn compound_and_wrapped_commands_are_read() {
+        assert!(is_command_of("cargo --color always clippy", "clippy"), "an option's value");
+        assert!(is_command_of("cargo --color always xtask tidy", "tidy"), "then xtask");
+        assert!(is_command_of("cargo -c x deny check", "cargo deny"), "the cargo phrase");
+        assert!(is_command_of("rustflags=\"-d warnings\" cargo clippy", "clippy"), "quoted");
+        assert!(is_command_of("a='x y' b=\"z\" just dylint", "dylint"), "two quoted");
+        assert!(is_command_of("rustup run nightly cargo clippy", "clippy"), "rustup run");
+        assert!(is_command_of("env tidy", "tidy"), "env");
+        assert!(is_command_of("env -i a=1 cargo xtask tidy", "tidy"), "env with an option");
+        assert!(is_command_of("env rustup run x env cargo clippy", "clippy"), "nested wrappers");
+        assert!(is_command_of("cargo clippy; cargo xtask tidy", "tidy"), "after `;`");
+        assert!(is_command_of("cd x && cargo xtask tidy", "tidy"), "after `&&`");
+        assert!(is_command_of("cargo check || cargo clippy", "clippy"), "after `||`");
+        assert!(is_command_of("echo x | tidy", "tidy"), "after `|`");
+        assert!(!is_command_of("cargo --locked build", "tidy"), "another tool after a flag");
+        assert!(!is_command_of("env x=tidy", "tidy"), "an assignment under env");
+        assert!(!is_command_of("rustup run tidy", "tidy"), "a toolchain named like the tool");
+        assert!(!is_command_of("cd tidy && make", "tidy"), "an argument of another command");
+        assert!(is_command_of("cargo build & cargo clippy", "clippy"), "after `&`");
+        assert!(is_command_of("a='b cargo clippy", "clippy"), "a quote that never closes");
+        assert!(is_command_of("x=it's tidy", "tidy"), "an apostrophe");
+        assert!(!is_command_of("cargo", "clippy"), "a runner alone");
+        assert!(!is_command_of("cargo --locked", "tidy"), "a runner with an option alone");
+        assert!(!is_command_of("just", "dylint"), "just alone");
+        assert!(!is_command_of("env", "tidy"), "a wrapper alone");
+    }
+
+    // Goal: a wrapper's option values, other wrappers, subshells, quoted command words and
+    // quoted separators are read as a shell reads them.
+    #[test]
+    fn wrappers_and_quotes_are_read_as_a_shell_reads_them() {
+        assert!(is_command_of("env -u rustc_wrapper cargo clippy", "clippy"), "env -u name");
+        assert!(is_command_of("env -c dir tidy", "tidy"), "env -c dir");
+        assert!(is_command_of("timeout 10 cargo clippy", "clippy"), "timeout's duration");
+        assert!(is_command_of("timeout -s kill 10 cargo clippy", "clippy"), "and its options");
+        assert!(is_command_of("time nice -n 5 sudo cargo clippy", "clippy"), "nested");
+        assert!(is_command_of("exec command tidy", "tidy"), "exec and command");
+        assert!(is_command_of("(cargo clippy)", "clippy"), "a subshell");
+        assert!(is_command_of("x=$(cargo clippy)", "clippy"), "a command substitution");
+        assert!(is_command_of("\"cargo\" xtask tidy", "tidy"), "a quoted runner");
+        assert!(is_command_of("'just' dylint", "dylint"), "a quoted runner in single quotes");
+        assert!(is_command_of("x='a;b' cargo xtask tidy", "tidy"), "a quoted separator");
+        assert!(!is_command_of("echo 'a; tidy'", "tidy"), "a separator inside quotes");
+        assert!(!is_command_of("timeout tidy", "tidy"), "a duration named like the tool");
+        assert!(!is_command_of("rustup component add clippy", "clippy"), "rustup without run");
+        assert!(is_command_of("'tidy", "tidy"), "an unclosed quote is still dropped");
+        assert!(is_command_of("\"cargo clippy", "clippy"), "an unclosed quote before a runner");
+        assert!(is_command_of("rustup -v run stable cargo clippy", "clippy"), "rustup's options");
+        assert!(is_command_of("rustup run --install x cargo clippy", "clippy"), "run's options");
+        assert!(!is_command_of("rustup -v component add clippy", "clippy"), "no run after options");
+    }
+
+    // Goal: code blocks end as in CommonMark, so a longer or tilde fence that holds a shorter
+    // fence line does not swap code and prose for the rest of the guide; and every fence line
+    // that readers may take differently is reported, so no rule line is read as code silently.
+    #[test]
+    fn fences_close_as_in_commonmark_and_odd_fences_are_reported() {
+        let guide = |fence: &str, inner: &str| {
+            format!(
+                "## Rules\n\n{fence}md\n{inner}\ntidy\n{fence}\n- tidy. `[tidy:no-such-rule]`\n"
+            )
+        };
+        let cases = [
+            ("````", "```", vec![3, 4, 6, 7]),
+            ("~~~", "```", vec![3, 4, 6, 7]),
+            ("```", "~~~", vec![4, 7]),
+            ("```", "```rust", vec![4, 7]),
+        ];
+        for (fence, inner, expected) in cases {
+            let text = guide(fence, inner);
+            assert_eq!(tool_names(&text), expected, "{fence} around {inner}");
+            assert_eq!(tags(&text), [Tag { line: 7, content: "tidy:no-such-rule" }], "{fence}");
+        }
+        let plain = "## R\n\n  ```rust excerpt=x\n  tidy `[tidy]`\n  ```\n- clippy.\n";
+        assert_eq!(tool_names(plain), [6], "plain fences, indented, are not reported");
+        assert_eq!(tags(plain), [], "a tag in a code block is no tag");
+        let longer_close = "## R\n\n```\ntidy\n`````\n- tidy.\n";
+        assert_eq!(tool_names(longer_close), [5, 6], "a longer fence closes, and is reported");
+        let inline = "## R\n\n```tidy``` here\n- clippy.\n```\ncode\n```\n";
+        assert_eq!(tool_names(inline), [3, 3, 4], "inline code that starts like a fence");
+        let unclosed = "## R\n\n- tidy.\n```\ntidy\n";
+        assert_eq!(tool_names(unclosed), [3, 4], "an unclosed block is reported where it opens");
+        let indented = "## R\n\n    ~~~\n- clippy. `[tidy:no-such-rule]`\n    ~~~\n";
+        let tilde_lines = [3, 3, 4, 5, 5];
+        assert_eq!(tool_names(indented), tilde_lines, "both reasons, and the line between");
+        let backticks = "## R\n\n    ```\n- clippy. `[tidy:no-such-rule]`\n    ```\n";
+        assert_eq!(tool_names(backticks), [3, 4, 5], "and so is an indented backtick pair");
+        assert_eq!(
+            tool_names("\t```\n## R\n- tidy.\n\t```\n"),
+            [1, 2, 3, 4],
+            "a tab is four columns"
+        );
+        let legend = "# Guide\n\n~~~\nlegend\n~~~\n\n## R\n";
+        assert_eq!(tool_names(legend), [3, 5], "fences in the legend are checked too");
+        let violations = check_tool_names(Path::new("x.md"), indented);
+        let message = &violations[0].message;
+        assert!(message.contains("indented four or more"), "says what is wrong: {message}");
+        assert!(message.contains("bare lines of three backticks"), "says the fix: {message}");
+        let second = &violations[1].message;
+        assert!(second.contains("not three backticks"), "and the other reason: {second}");
+        let other = &check_tool_names(Path::new("x.md"), &guide("~~~", "x"))[0].message;
+        assert!(other.contains("not three backticks"), "says what is wrong: {other}");
+    }
+
+    // Goal: a fence that a container opens, a fence after an odd space, a line that leaves its
+    // block's indentation and a fence indented into a list item are reported, each with the
+    // reason, so that no reader's code block can hide a rule line silently.
+    #[test]
+    fn fences_in_containers_are_reported() {
+        let messages = |text: &str| -> Vec<(u32, String)> {
+            let found = check_tool_names(Path::new("x.md"), text);
+            found.into_iter().map(|violation| (violation.line, violation.message)).collect()
+        };
+        let says = |text: &str, line: u32, reason: &str| {
+            let found = messages(text);
+            let hit = found.iter().any(|(at, message)| *at == line && message.contains(reason));
+            assert!(hit, "line {line} should say `{reason}`: {found:?}");
+        };
+        let marker = "## R\n\n- ```rust\n  let x = 1;\n  ```\n\n- A. `[tidy:no-such]`\n\n  ```\n";
+        says(marker, 3, "list or block-quote marker");
+        says(marker, 7, "indented less than the fence");
+        assert_eq!(tool_names(marker), [3, 3, 7], "the rule line the closer would hide");
+        for opener in ["* ```", "1. ```", "2) ~~~", "> ```", "> - ```", "  -\t```"] {
+            says(&format!("## R\n\n{opener}\ncode\n"), 3, "list or block-quote marker");
+        }
+        assert_eq!(tool_names("## R\n\n- ``tidy`` and ```x```.\n"), [3], "inline code only");
+        let odd_space = "## R\n\n\u{a0}```\n- tidy.\n\u{a0}```\n";
+        says(odd_space, 3, "other than a space or a tab");
+        says(odd_space, 5, "other than a space or a tab");
+        let odd_closer = "## R\n\n```\ncode\n```\u{a0}\n- tidy.\n```\n";
+        says(odd_closer, 5, "inside a code block");
+        let closer = "## R\n\n```\nx\n``` \t\n- tidy.\n";
+        assert_eq!(tool_names(closer), [6], "spaces and tabs after a closer still close");
+        let outdented = "## R\n\n- A.\n\n  ```rust\n  let x = 1;\nfn f() {}\n  ```\n";
+        says(outdented, 7, "indented less than the fence");
+        assert_eq!(tool_names(outdented), [7], "only the outdented line");
+        let nbsp_line = "## R\n\n- A.\n\n  ```rust\n  x\n\u{a0}\n  - C. `[tidy:x]`\n  ```\n";
+        says(nbsp_line, 7, "indented less than the fence");
+        let html = "## R\n\n<details>\n```rust\nx\n</details>\n\n- A. `[tidy:x]`\n\n```\n";
+        says(html, 3, "HTML block");
+        assert_eq!(tool_names(html), [3], "only the line that starts the HTML block");
+        for start in ["<div>", "- <pre>", "> <!-- a", "</p>", "<?x", "<!x"] {
+            says(&format!("## R\n\n{start}\n"), 3, "HTML block");
+        }
+        let not_html = "<!-- a -->\n## R\n\n- A < B, <1 and <\n<!-- b -->\n<!-->\n";
+        assert_eq!(tool_names(not_html), Vec::<u32>::new(), "closed comments and no tags");
+        let in_item = "## R\n\n- A.\n\n    ```\n    code\n    ```\n";
+        says(in_item, 5, "as a fence in a list item");
+        let real_form = "## R\n\n- A.\n\n  ```rust excerpt=x\n  let x = 1;\n\n  ```\n- B.\n";
+        assert_eq!(tool_names(real_form), Vec::<u32>::new(), "the guide's own form passes");
+    }
+
+    // Goal: `doc-tag` reports every odd fence line too, in either scope, so that it fails every
+    // guide in which a fence could hide a tag from it.
+    #[test]
+    fn doc_tag_reports_odd_fences() {
+        let text = "## Rules\n\n~~~\n- A. `[tidy:no-such]`\n~~~\n";
+        for scope in [TagScope::All, TagScope::WithoutRegistry] {
+            let found = check(Path::new("docs/TIGER_STYLE.md"), text, &mechanisms(), scope);
+            let tag_lines: Vec<u32> = found
+                .iter()
+                .filter(|violation| violation.rule == "doc-tag")
+                .map(|violation| violation.line)
+                .collect();
+            assert_eq!(tag_lines, [3, 5], "{scope:?}");
+        }
+    }
+
+    // Goal: a foreign gate checks every tag but those that name an entry of this binary's
+    // registry, `[tidy:<name>]` and `[planned:<name>]`, whose names another revision decides.
+    #[test]
+    fn a_foreign_gate_checks_the_lint_tags() {
+        let text = "## Rules\n\n- A. `[tidy:no-such]` `[planned:no-such]`\n\
+                    - B. `[clippy:no_such]` `[rustc:no_such]` `[dylint:no_such]` `[tidy]`\n";
+        let lines = |scope| {
+            let found = check(Path::new("docs/TIGER_STYLE.md"), text, &mechanisms(), scope);
+            assert!(found.iter().all(|violation| violation.rule == "doc-tag"), "{found:?}");
+            found.iter().map(|violation| violation.line).collect::<Vec<u32>>()
+        };
+        assert_eq!(lines(TagScope::All), [3, 3, 4, 4, 4, 4]);
+        assert_eq!(lines(TagScope::WithoutRegistry), [4, 4, 4, 4], "the lint tags still count");
     }
 
     // Goal: a phrase matches only as whole words, at either end of the text too.
