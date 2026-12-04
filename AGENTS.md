@@ -260,9 +260,9 @@ The authoritative list is `.github/CODEOWNERS`.
     PR that says `Fixes #<n>` (ADR-0021). Small, related issues may share one PR that says
     `Fixes #<n>` for each and names each in its Summary, but never a merge-queue failure or
     an issue with `needs-decision` (ADR-20261203-1940, point 7). Related means the same files
-    or the same subsystem or tool, such as the AI review, tidy or the ratchet, which the
-    Summary names; no fix may wait there for an approval it would not need alone
-    (ADR-20261204-1631).
+    or the same subsystem or tool, such as the AI review, tidy or the ratchet, and the
+    Summary names what they share; no fix may wait there for an approval it would not need
+    alone (ADR-20261204-1631).
   - To start a task whose dependency is still open, claim it from a checkout of the
     dependency's pushed branch (a stack). Open its PR only after the one below it merged.
     A stack may be any depth. Once the PR below merges, rebase onto `main` and push with

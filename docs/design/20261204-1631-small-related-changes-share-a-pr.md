@@ -19,8 +19,8 @@ the rule more strictly: "Related means that they touch the same files or the sam
 The CI reviewer read "the same part of the code" narrowly. PR #420 bundles #124, which changes
 the review-pr skill (`.claude/skills/review-pr/`), with #419, which changes
 `xtask/src/review.rs`, the program that gathers the CI review's context, with the skill's
-`ci.md` as the lead's prompt. Both are the AI review's tooling, but they share no file, so the reviewer blocked the
-bundle, and a code owner had to settle it with a comment on the thread.
+`ci.md` as the lead's prompt. Both are the AI review's tooling, but they share no file, so the
+reviewer blocked the bundle, and a code owner had to settle it with a comment on the thread.
 
 On 2026-12-04 the maintainer asked, through their proxy, for point 7 to match their words:
 small and related changes may share one PR, with a test that the reviewer can apply.
@@ -45,9 +45,9 @@ small and related changes may share one PR, with a test that the reviewer can ap
 
    So this replaces point 7's second sentence, adds what the issues share to what its third
    sentence asks the Summary to name, and adds the condition on approvals, as point 6 asks of
-   merged tasks. The rest of point 7 holds unchanged: how the issues are claimed and released, that a plan
-   task's PR may fix a related issue within the task's `owner_paths`, and that a merge-queue
-   failure or an issue with `needs-decision` is never bundled.
+   merged tasks. The rest of point 7 holds unchanged: how the issues are claimed and
+   released, that a plan task's PR may fix a related issue within the task's `owner_paths`,
+   and that a merge-queue failure or an issue with `needs-decision` is never bundled.
 
 ## Enforcement
 

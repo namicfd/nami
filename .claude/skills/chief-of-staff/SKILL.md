@@ -159,9 +159,9 @@ of work is yours to choose.
   stay apart (ADR-20261203-1940). Small, related plan tasks are merged into one task in a
   re-plan (`docs/exec-plans/README.md`, "Writing a plan"); small, related issues share one PR
   that says `Fixes #<n>` for each (`docs/exec-plans/README.md`, "Issues"). Related means the
-  same files or the same subsystem or tool, such as the AI review, tidy or the ratchet, which
-  the Summary names, as long as no fix waits there for an approval it would not need alone
-  (ADR-20261204-1631).
+  same files or the same subsystem or tool, such as the AI review, tidy or the ratchet, and
+  the Summary names what they share; no fix may wait there for an approval it would not need
+  alone (ADR-20261204-1631).
 
 ## When the maintainer is away
 

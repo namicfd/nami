@@ -72,7 +72,8 @@ Summary (ADR-20261202-0629): a missing task is not a finding, but a change that 
 not account for blocks. Tell `tigerstyle-reviewer` so.
 
 A PR may also fix small, related issues beyond the one its branch names (ADR-20261203-1940,
-point 7, amended by ADR-20261204-1631). Each such issue is in scope only when all of these hold, and otherwise blocks:
+point 7, amended by ADR-20261204-1631). Each such issue is in scope only when all of these
+hold, and otherwise blocks:
 
 - the title or description closes it (`Fixes #<n>`), and the Summary names it and what fixes
   it;
