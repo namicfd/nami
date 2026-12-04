@@ -263,21 +263,24 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
                   `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
-                  `CARGO_TARGET_TMPDIR` or `CARGO_BIN_EXE_*`, and no `include_str!` or \
+                  `CARGO_TARGET_TMPDIR` or `CARGO_BIN_EXE_*`, nor of `OUT_DIR` but as data that \
+                  `include_str!` or `include_bytes!` reads, and no `include_str!` or \
                   `include_bytes!` of an absolute path. No `include!` at all, whose file the \
                   rules may not read (ADR-20261202-1021, point 6).",
         detail: "Reads the tokens of every Rust file tidy walks, test code included, at any \
                  depth of macro arguments, so `concat!(env!(\"CARGO_MANIFEST_DIR\"), ..)` is \
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
-                 when that is a string literal, raw strings included. The walk skips only the \
-                 root's `docs/`, `.git/` and `target/`, and `lints/target/`, so a `docs/` or \
-                 `target/` module directory anywhere else is read. Allowed: variables that \
-                 hold no path, such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")`, whose files \
-                 a build script writes for the build that reads them, as data through \
-                 `include_str!` or `include_bytes!`; an `include!` of them is still reported, \
-                 and a use of `OUT_DIR` at run time is not seen. Not seen: a variable name or \
-                 an absolute path that another macro builds \
+                 when that is a string literal, raw strings included. The walk skips the \
+                 root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`, tidy's \
+                 fixtures (`xtask/fixtures/`), and every nested checkout, a directory that \
+                 holds a `.git` file or directory; any other directory is read, such as a \
+                 `docs/` or `target/` module directory. Allowed: variables that hold no path, \
+                 such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")` or `option_env!` of it as \
+                 an argument of `include_str!` or `include_bytes!`, directly or inside a \
+                 `concat!` there, since a build script writes those files for the build that \
+                 reads them; anywhere else, `OUT_DIR` is reported, even in an `include!`. Not \
+                 seen: a variable name or an absolute path that another macro builds \
                  (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), a Windows path, \
                  `#[path = \"..\"]` on a module, which ADR-20261202-1021 also forbids, \
                  relative or absolute, doc-test code, and any macro whose name is not one of \

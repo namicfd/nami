@@ -19,3 +19,7 @@ fn package() -> &'static str {
 fn template() -> &'static str {
     include_str!("../fixtures/template.md")
 }
+
+fn generated() -> &'static [u8] {
+    include_bytes!(concat!(env!("OUT_DIR"), "/table.bin"))
+}

@@ -15,6 +15,10 @@ fn manifest() -> &'static str {
     concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")
 }
 
+fn generated() -> &'static Path {
+    Path::new(env!("OUT_DIR"))
+}
+
 fn scratch() -> &'static str {
     env!("CARGO_TARGET_TMPDIR")
 }
