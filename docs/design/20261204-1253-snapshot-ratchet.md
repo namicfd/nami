@@ -36,15 +36,16 @@ placement: the spot check is all of them.
    path. It holds, as plain data, one line per fact:
    - the id's rows in tidy's tables, with the fields that the rule-set check compares
      (ADR-0022, point 3): `rule <kind>`, and `ban <table> <scope> banned=.. allowed=..`;
-   - for each of the id's two fixtures, each `(rule, line)` pair that tidy reports on it at its
-     virtual path, or `-` when it reports nothing;
+   - for each of the id's two fixtures, its virtual path (`home <outcome> <path>`), and each
+     `(rule, line)` pair that tidy reports on it there, under the path `home`, or `-` when it
+     reports nothing; so a fixture moved to another virtual path is compared with itself;
    - for a firing fixture, the same at a fixed path (`snapshot.<kind>`) in each of 10 class
      directories that tidy's walk reads: the `src` of each of the five crates, the `tests` of
      the two crates that have them, `lints/src`, `xtask/src` and `xtask/tests`; wherever tidy
      reports anything there. So the file also records which of these classes a rule applies
      in, which a narrowed scope changes;
    - `fires tree` or `passes tree` for a fixture whose check reads the tree (an ADR, the style
-     guide, a crate's manifest: 12 of the 66). The snapshot leaves these to the ratchet, which
+     guide, a crate's manifest: 13 of the 70). The snapshot leaves these to the ratchet, which
      judges them on a real tree.
 
    The checks run against a root that does not exist, so a snapshot depends only on the fixtures
@@ -85,23 +86,21 @@ placement: the spot check is all of them.
 5. **Stage 2: the corpus plants many cases in one copy.** `observe` plants the corpus's plantings
    in as few copies of the head tree as it can, never two at one path, runs `tidy --file` on each
    planting and `tidy --root` once per copy, and records which plantings each run covered. The
-   judge judges each planting on the runs of its copy, with today's rules. Two guards keep a
-   shared copy from crediting a planting with a pair it would not get alone:
-   - a planting whose check reads the tree (point 1) gets a copy of its own, as today;
-   - a firing planting that misses an expected pair in its copy, or a passing planting that
-     reports a pair the base does not, is also run alone in a copy of its own, which `observe`
-     decides with the base's code. The judge then judges that run, and requires it.
-
-   So a shared copy can only turn a finding into a solo run, never into a pass. About 22
-   whole-tree runs (14 copies and 8 plantings alone) replace 250.
+   judge judges each planting on the runs of its copy, with today's rules. A planting whose
+   check reads the tree (point 1) gets a copy of its own, as today, since other planted files
+   could change what it reports. Nothing else guards the shared copies: a source rule is
+   decided from one file (`RuleKind::Source`), and a copy that makes a case report something
+   else fails hard as a finding, to be fixed then (ADR-20261204-1959). About 22 whole-tree runs
+   (14 copies and 8 plantings alone) replace 250.
 
 6. **Stage 3: the CI judge reads the snapshots.** A new step of `ratchet::STEPS`, `Snapshot`,
    reads the base's snapshot files from its own checkout and the head's from the head as data,
-   and records each loosening of point 3 as a finding. The observer runs the base's generator
-   with the head's tidy as `tidy --file` on each fixture planted at each fixed path, and the
-   judge requires its output to equal the head's committed files byte for byte; otherwise the
-   head's snapshot is not what its tidy reports, which is a finding. The step adds to the checks
-   of ADR-0022 and replaces none. The fault-injection test covers it as any step of `STEPS`.
+   and records each loosening of point 3 as a finding, so a snapshot written with `--loosen`
+   fails in CI. It runs no head code. That the head's committed snapshot is what the head's tidy
+   reports is shown by the head's own test of point 2 in its `ci` run, as tidy's fixture tests
+   show their fixtures: enough against honest mistakes (ADR-20261204-1959, point 6), so the
+   observer regenerates nothing. The step adds to the checks of ADR-0022 and replaces none.
+   The fault-injection test covers it as any step of `STEPS`.
 
 7. **The class is unchanged.** A new snapshot file is a new file in a rule path, additive; a
    changed or removed one is an edit (ADR-0022, point 2). So an additive rule that also fires on
@@ -112,17 +111,18 @@ placement: the spot check is all of them.
 8. **What loosens or could loosen a safeguard,** in plain words:
    - **Thinning the random placements:** not done (point 4).
    - **The shared copies of stage 2:** a planting is judged on a run over a tree that holds
-     other planted cases. A case whose check reads the tree runs alone, and a miss is run alone,
-     so the only way left for a shared copy to hide a loosening is head code whose report on one
-     file depends on another file that the case's kind does not read. No honest rule does that,
-     since a source rule is decided from one file (`RuleKind::Source`); it is the deliberate
-     kind of ADR-0022, point 4, which the placements only harden against.
-   - **`--loosen`:** a local switch. Until stage 3, CI does not read the snapshots and the
-     ratchet judges the head's real output as before; from stage 3, the judge compares the
-     head's snapshot with the base's and fails the loosening, whatever the files say.
-   - **The snapshot is the head's own output, checked by the head's own test** until stage 3,
-     like tidy's fixture tests. Nothing decides on it until then.
-   - **Cases left out of the snapshot** (the 12 that read the tree, and every class the tree
+     other planted cases. A case whose check reads the tree runs alone, so the only way left for
+     a shared copy to hide a loosening is head code whose report on one file depends on another
+     file that the case's kind does not read. No honest rule does that, since a source rule is
+     decided from one file (`RuleKind::Source`); it is the deliberate kind of ADR-0022, point 4,
+     which the placements only harden against.
+   - **`--loosen`:** the one plain switch of the update. Until stage 3, CI does not read the
+     snapshots and the ratchet judges the head's real output as before; from stage 3, the judge
+     compares the head's snapshot with the base's and fails the loosening.
+   - **The snapshot is the head's own output, checked by the head's own test,** like tidy's
+     fixture tests, at every stage. A head whose tidy and snapshot both loosen, written to
+     agree, passes the snapshot checks; the placements still judge its real output.
+   - **Cases left out of the snapshot** (the 13 that read the tree, and every class the tree
      gains after the fixed list) are judged by the ratchet's placements as today. Nothing is
      lost.
    - **The fixed paths are public:** code could spare exactly `snapshot.<kind>` in the class
@@ -156,17 +156,17 @@ placement: the spot check is all of them.
   A PR that forgets fails `just check` with the command to run.
 - **CI time.** Stage 1 adds 0.08 s. Stage 2 cuts the tidy corpus's whole-tree runs from 250 to
   about 22: about 150 s of CPU a ratchet run, 21 s to about 3 s of wall time on 8 threads, and
-  more on GitHub's 4-core runners. Stage 3 adds a few seconds (about 400 `tidy --file` runs at
-  5 ms) and saves none: the CI ratchet stays uncached, because the placements still follow the
+  more on GitHub's 4-core runners. Stage 3 adds well under a second, reading two sets of
+  files, and saves none: the CI ratchet stays uncached, because the placements still follow the
   head. The larger costs are elsewhere: mutation testing (640 s, #403 to #405) and CI tool setup
   (479 to 532 s, #401).
 - **The snapshot shows more than the placements do.** It records where a rule does not fire on a
   firing case, and what a passing case reports for every rule, so a narrowed scope or another
   rule going silent on a passing case is a named loosening. Today's placements count only where
   the base reports what it reports at the case's own path.
-- **Known gap:** until stage 3, the snapshots are checked only by the head's own test, and a PR
-  can commit a loosened snapshot with `--loosen`; the ratchet's placements judge its real output
-  as before.
+- **Known gap:** until stage 3 (#411), CI does not compare a head's snapshot with the base's, so
+  a PR can commit a loosened snapshot with `--loosen`; the ratchet's placements judge its real
+  output as before.
 
 ## Alternatives considered
 
@@ -200,8 +200,8 @@ placement: the spot check is all of them.
 
 ## Evidence
 
-- **Placements**, counted on this branch's tree (6e92148 with #407's head) for seeds 0 to 9 with
-  `corpus::plan`: 346 plantings a run, 66 at a virtual path, 279 or 280 random: 110 or 111 in the
+- **Placements**, counted on 6e92148 with #407's head, which had 66 fixtures, for seeds 0 to 9
+  with `corpus::plan`: 346 plantings a run, 66 at a virtual path, 279 or 280 random: 110 or 111 in the
   case's scope (an existing file and a new file, where the base reports the same) and 169 in the
   scope classes; 249 or 250 firing plantings, which end to end runs whole-tree; random
   placements per case from 0 to 12. The firing plantings share no more than 14 at one path, and 8
@@ -210,8 +210,8 @@ placement: the spot check is all of them.
   0.10 s), `cargo xtask ratchet snapshot` 0.08 s (debug build). From #406: a local ratchet run on
   a rule-path edit 662 s, mutants 640 s, the tidy corpus 21 s wall and 155 s summed; CI's
   `ratchet (head)` 586 to 726 s, of which 479 to 532 s tool setup.
-- **The snapshot**: 49 files, 605 data lines: 231 cells (27 firing and 27 passing cases at their
-  own paths, 177 class cells) and 12 cases left to the ratchet.
+- **The snapshot**, on 7d02249 with 70 fixtures: 51 files, 756 data lines; 250 cells (28 firing
+  and 29 passing cases at their own paths, 193 class cells) and 13 cases left to the ratchet.
 - **Probabilities**: one minus `C(280 - m, k) / C(280, k)`, sampling without replacement.
 - **Prior art**: committed baselines (Metalava API files, `buf breaking`, rustc's `.stderr` UI
   files) and git-ref ratchets (Spotless `ratchetFrom`), from #406's research comment.
