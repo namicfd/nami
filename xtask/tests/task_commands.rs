@@ -604,6 +604,35 @@ fn queue_failures_wait_for_their_fix() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: when the open issues cannot be listed, `status` says that a claimed queue failure's
+// fix is in an unknown state and why, and still shows a claimed ordinary issue as just claimed.
+#[test]
+fn status_without_the_open_issues_shows_queue_failures_as_unknown() {
+    let (root, clone) = setup("queue-failures-unlisted");
+    push_code_owners(&clone);
+    let issues =
+        vec![queue_failure(3, 900), issue(4, "nami-agent[bot]", &["bug"]), pull_45("Summary.\n")];
+    let mut github = Fake { issues, ..Fake::default() };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    for task_id in ["issue-3", "issue-4"] {
+        let claimed = task(&github, &["claim", task_id]).expect("work for an agent");
+        assert!(claimed.starts_with(&format!("claimed {task_id}: ")), "{claimed}");
+    }
+    github.partly_down = Some(Partly::Listing);
+    let status = task(&github, &["status"]).expect("status works without the listing");
+    let line_of = |task_id: &str| {
+        let prefix = format!("{task_id} ");
+        let found = status.lines().find(|line| line.starts_with(&prefix));
+        found.unwrap_or_else(|| panic!("{task_id} is listed: {status}")).to_owned()
+    };
+    let failure = line_of("issue-3");
+    assert!(failure.contains(" claimed "), "{failure}");
+    assert!(failure.ends_with("; its fix's state is unknown: GitHub is down"), "{failure}");
+    let ordinary = line_of("issue-4");
+    assert!(ordinary.contains(" claimed ") && !ordinary.contains(';'), "{ordinary}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
 // Goal: without the repository's `needs-decision` label, renamed or deleted, nobody can tell
 // which issues wait for a decision: `ready` lists no issue and says why, still naming the plan
 // tasks, and `claim` refuses every issue.

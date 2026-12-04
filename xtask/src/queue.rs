@@ -1082,6 +1082,22 @@ mod tests {
         execute(&wiring, arguments)
     }
 
+    // Goal: `Wiring` holds trait objects without `Debug`, so its text names only the type.
+    #[test]
+    fn wiring_debug_names_the_type() {
+        let fake = Fake::default();
+        let trusted = trust();
+        let wiring = Wiring {
+            forge: &fake,
+            issues: &fake,
+            filer: &fake,
+            trust: &trusted,
+            vocabulary: &|| Ok(vocabulary()),
+        };
+        assert_eq!(format!("{wiring:?}"), "Wiring { .. }");
+        assert_eq!(format!("{wiring:#?}"), "Wiring { .. }", "with no field, `#` adds no lines");
+    }
+
     // Goal: an ID that an older trusted open PR also adds fails the newer PR and says where to
     // move; the older PR passes with a note; an outsider's PR is not read, and without
     // `--comment` nothing is posted.
