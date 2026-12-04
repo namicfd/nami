@@ -4,11 +4,13 @@
 # Plain bazelisk works too; this wrapper adds what an agents' machine needs, in the gitignored
 # .bazelrc.local, which .bazelrc imports:
 #
-# - Every cache on one disk, shared by every checkout, and never inside one, where tidy and the
-#   ratchet would walk it: in `bazel-cache/` beside the checkout when it is a worktree under
-#   `.claude/worktrees/`, so that all worktrees share them; otherwise in
-#   `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE to put them elsewhere.
-#   (On the agents' machine $HOME and /tmp are RAM disks: set it there.)
+# - Every cache on one disk, shared by every checkout, and never where tidy or the ratchet
+#   would walk it: in `bazel-cache/` beside the checkout when it is a worktree under
+#   `.claude/worktrees/`, so that all worktrees share them (that is inside the main checkout,
+#   but tidy skips the root's `.claude/` and the ratchet the root's `.claude/worktrees/`);
+#   otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE to put
+#   them elsewhere. A cache inside this checkout, or inside the main checkout but outside its
+#   `.claude/worktrees/`, is refused. (On the agents' machine $HOME and /tmp are RAM disks.)
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
@@ -26,12 +28,24 @@ elif [[ "$(basename "$parent")" == "worktrees" ]]; then
 else
   cache="${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel"
 fi
+# The main checkout: the one whose .git directory this checkout shares (itself, unless it is a
+# worktree), or this one when git cannot say.
+common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)"
+main="$root"
+if [[ -n "$common" ]]; then
+  main="$(dirname "$common")"
+fi
+refused=""
 case "$cache/" in
-  "$root"/*)
-    echo "bazel.sh: the cache $cache is inside the checkout; tidy would walk it" >&2
-    exit 1
-    ;;
+  "$root"/*) refused="inside this checkout" ;;
+  "$main"/.claude/worktrees/*) ;;
+  "$main"/*) refused="inside the main checkout $main, outside its .claude/worktrees/" ;;
 esac
+if [[ -n "$refused" ]]; then
+  echo "bazel.sh: the cache $cache is $refused, where tidy and the ratchet would walk it;" >&2
+  echo "set NAMI_BAZEL_CACHE to a directory outside it" >&2
+  exit 1
+fi
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"
 
 jobs="${NAMI_BAZEL_JOBS:-8}"
