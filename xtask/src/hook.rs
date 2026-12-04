@@ -710,13 +710,13 @@ enum GateRun {
 /// Whether `file` is a file that can be run, as `bazel/bazel.sh` needs bazelisk to be: a
 /// bazelisk without the execute bit makes the gate fail instead of falling back to `just`.
 fn is_executable(file: &Path) -> bool {
+    assert!(file.file_name().is_some(), "{} names a file", file.display());
     let metadata = fs::metadata(file);
     #[cfg(unix)]
     let runnable =
         metadata.is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0);
     #[cfg(not(unix))]
     let runnable = metadata.is_ok_and(|found| found.is_file());
-    assert!(!runnable || file.is_file(), "{} runs, so it is a file", file.display());
     runnable
 }
 
