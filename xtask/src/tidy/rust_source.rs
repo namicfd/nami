@@ -1462,8 +1462,9 @@ fn line_of_end(span: Span) -> u32 {
 /// is a string naming `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, `CARGO_TARGET_TMPDIR` or a
 /// `CARGO_BIN_EXE_*` variable, and each `include!`, `include_str!` or `include_bytes!` whose
 /// first argument is a string starting with `/`, at the path of the file that `visitor` checks.
-/// Each value is a path that the compiler bakes into the build. Text that does not tokenise
-/// yields nothing: the `parse` rule reports it.
+/// Each value is a path that the compiler bakes into the build. It also reports an `include!` of
+/// a file that is not `.rs`, which no Rust rule would read. Text that does not tokenise yields
+/// nothing: the `parse` rule reports it.
 #[must_use]
 fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
     let path = visitor.path;
@@ -1486,11 +1487,15 @@ fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
             let syn::Lit::Str(argument) = syn::Lit::new(literal) else {
                 continue;
             };
-            let (macro_name, value) = (name.to_string(), argument.value());
+            // A raw identifier, `r#env`, names the same macro.
+            let written = name.to_string();
+            let (macro_name, value) = (written.trim_start_matches("r#"), argument.value());
             let is_path_variable = value == "CARGO_MANIFEST_DIR"
                 || value == "CARGO_MANIFEST_PATH"
                 || value.starts_with("CARGO_BIN_EXE_");
-            let message = match macro_name.as_str() {
+            // As the walk decides which files get the Rust rules: by the exact extension.
+            let is_rust_file = Path::new(&value).extension().is_some_and(|found| found == "rs");
+            let message = match macro_name {
                 "env" | "option_env" if value == "CARGO_TARGET_TMPDIR" => format!(
                     "`{macro_name}!(\"{value}\")` compiles in the target directory of the tree \
                      that built this file, and a caching `rustc-wrapper` hands that build to \
@@ -1500,14 +1505,19 @@ fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
                 "env" | "option_env" if is_path_variable => format!(
                     "`{macro_name}!(\"{value}\")` compiles in a path of the tree that built this \
                      file, and a caching `rustc-wrapper` hands that build to other worktrees; \
-                     read the variable at run time with `std::env::var_os`, or search up from \
-                     the current directory with `xtask::workspace_root_of` (TIGER_STYLE.md, \
-                     Tooling)"
+                     read the variable at run time with `std::env::var_os`, or, in `xtask`, \
+                     search up from the current directory with `xtask::workspace_root_of` \
+                     (TIGER_STYLE.md, Tooling)"
                 ),
                 "include" | "include_str" | "include_bytes" if value.starts_with('/') => format!(
                     "`{macro_name}!` of the absolute path `{value}` compiles in one machine's \
                      tree; give a path relative to this file, such as \
                      `{macro_name}!(\"../fixtures/x\")` (TIGER_STYLE.md, Tooling)"
+                ),
+                "include" if !is_rust_file => format!(
+                    "`include!(\"{value}\")` compiles in code from a file that is not `.rs`, \
+                     which no Rust rule reads; give the file the extension `.rs`, so that the \
+                     rules check it (TIGER_STYLE.md, Tooling)"
                 ),
                 _ => continue,
             };
@@ -2153,8 +2163,10 @@ mod tests {
                     include!(\"/abs/x.rs\");\n\
                     let _ = env!(\"CARGO_BIN_EXE_xtask\", \"a message\");\n\
                     let _ = option_env!(\"CARGO_TARGET_TMPDIR\");\n\
+                    let _ = r#env!(\"CARGO_MANIFEST_DIR\");\n\
+                    include!(\"paths.inc\");\n\
                     }\n";
-        assert_eq!(compile_time_path_lines(text), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+        assert_eq!(compile_time_path_lines(text), [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     }
 
     // Goal: each kind of report names what is wrong and its fix.
@@ -2164,12 +2176,15 @@ mod tests {
                     let _ = env!(\"CARGO_MANIFEST_DIR\");\n\
                     let _ = include_str!(\"/abs/x.md\");\n\
                     let _ = env!(\"CARGO_TARGET_TMPDIR\");\n\
+                    include!(\"paths.inc\");\n\
                     }\n";
         let reports = compile_time_path_reports(text);
         let messages: Vec<&str> = reports.iter().map(|(_, message)| message.as_str()).collect();
-        let [variable, include, scratch] = messages[..] else {
-            panic!("three reports expected, found {reports:?}");
+        let [variable, include, scratch, code] = messages[..] else {
+            panic!("four reports expected, found {reports:?}");
         };
+        assert!(code.starts_with("`include!(\"paths.inc\")` compiles in code"), "{code}");
+        assert!(code.contains("the extension `.rs`"), "{code}");
         assert!(variable.starts_with("`env!(\"CARGO_MANIFEST_DIR\")` compiles in"), "{variable}");
         assert!(variable.contains("`std::env::var_os`"), "{variable}");
         assert!(variable.contains("`xtask::workspace_root_of`"), "{variable}");
@@ -2195,6 +2210,8 @@ mod tests {
                     let _ = \"env!(\\\"CARGO_MANIFEST_DIR\\\")\";\n\
                     // env!(\"CARGO_MANIFEST_DIR\")\n\
                     let _ = env!(b\"CARGO_MANIFEST_DIR\");\n\
+                    include!(\"generated/x.rs\");\n\
+                    let _ = include_bytes!(\"x.bin\");\n\
                     }\n";
         assert_eq!(compile_time_path_lines(text), Vec::<u32>::new());
         assert_eq!(compile_time_path_lines("fn a( {"), Vec::<u32>::new(), "no tokens, no report");

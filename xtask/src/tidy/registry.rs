@@ -264,13 +264,17 @@ pub const RULES: &[Rule] = &[
         summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
                   `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
                   `CARGO_TARGET_TMPDIR` or `CARGO_BIN_EXE_*`, and no `include!`, `include_str!` \
-                  or `include_bytes!` of an absolute path.",
+                  or `include_bytes!` of an absolute path. No `include!` of a file that is not \
+                  `.rs`, which the Rust rules would not read.",
         detail: "Reads the tokens of every Rust file tidy walks, test code included, at any \
                  depth of macro arguments, so `concat!(env!(\"CARGO_MANIFEST_DIR\"), ..)` is \
                  found. It looks at the first argument when that is a string literal, raw \
-                 strings included. Allowed: variables that hold no path, such as \
-                 `CARGO_PKG_NAME`, and `OUT_DIR`, whose files a build script writes for the \
-                 build that reads them; its use at run time is not seen either. Not seen: a \
+                 strings included, and reads a raw macro name (`r#env!`) as the plain one. The \
+                 walk reads `docs/` and `target/` directories below the root, except a \
+                 `target/` beside a `Cargo.toml`, which is build output. Allowed: variables \
+                 that hold no path, such as `CARGO_PKG_NAME`, and `OUT_DIR`, whose files a \
+                 build script writes for the build that reads them; its use at run time is not \
+                 seen either. Not seen: a \
                  variable name or an absolute path that another macro builds \
                  (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), a Windows path, an \
                  absolute `#[path = \"..\"]` on a module, doc-test code, and any macro whose \
