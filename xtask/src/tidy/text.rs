@@ -2295,9 +2295,9 @@ mod tests {
         assert_eq!(key_job_lines(&first_step("uses: actions/setup-node@v4")), none);
     }
 
-    // Goal: a key job names its one secret in one step's `env:` only, in block or flow form;
-    // a secret elsewhere in the job, in a second step, beside a second secret, outside every
-    // job, or the agents' key, is reported on its line.
+    // Goal: a key job names its one secret in one step's `env:` only, in block or flow form,
+    // once or more; a secret elsewhere in the job, in a second step, beside a second secret,
+    // outside every job, or the agents' key, is reported on its line.
     #[test]
     fn key_job_names_one_secret_in_one_step() {
         let none = Vec::<u32>::new();
@@ -2330,6 +2330,9 @@ mod tests {
         let flow = "      - env: { KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }} }\n";
         let step = "      - env:\n          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}\n";
         assert_eq!(key_job_lines(&reviewer_key_workflow().replace(step, flow)), none);
+        let again = format!("{step}          KEY2: ${{{{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}}}\n");
+        let one_step = reviewer_key_workflow().replace(step, &again);
+        assert_eq!(key_job_lines(&one_step), none, "two uses in one step's `env:` are one step");
     }
 
     // Goal: a use of `secrets` that names no secret is reported in any job; the word in
@@ -2616,7 +2619,8 @@ mod tests {
 
     // Goal: an index spelled as a single-quoted YAML value writes it (`''`), or with white space
     // inside the brackets, is read as a field too; a computed index into `github` is a read of
-    // the whole context; `github` inside a quoted literal is text, not the context.
+    // the whole context; `github` inside a quoted literal is text, not the context; white space
+    // after an index's `]` is kept, so a head read later on the line is still found.
     #[test]
     fn pr_head_reads_see_escaped_and_spaced_indices() {
         let read = |code: &str| super::pr_head_read(code);
@@ -2633,11 +2637,14 @@ mod tests {
         assert_eq!(read("${{ github.actor != 'github-actions[bot]' }}"), None);
         assert_eq!(read("${{ startsWith(github.ref, 'refs/heads/github-') }}"), None);
         assert_eq!(read("${{ 'é' == 'github' }}"), None);
+        let after_index = "echo ${{ matrix.os[0] }}; gh pr checkout 5";
+        assert_eq!(read(after_index).as_deref(), Some("gh pr checkout"), "`]` closes the index");
     }
 
     // Goal: in the step that mints the CI app's token, a `trap` or `export` is checked wherever
     // a command starts: after a separator, `(`, `$(`, a backtick or assignments; a separator
-    // inside a quoted action stays in it, and each clause of an allowed `trap` holds alone.
+    // inside a quoted action stays in it, and each clause of an allowed `trap` holds alone;
+    // each command on a line is reported on its own.
     #[test]
     fn token_step_checks_trap_and_export_at_every_command() {
         let problems = |line: &str| super::token_line_problems(&[line]);
@@ -2649,6 +2656,7 @@ mod tests {
         assert_eq!(problems("a `export BASH_ENV`").len(), 1);
         assert_eq!(problems("X=1 export BASH_ENV").len(), 1);
         assert_eq!(problems(&format!("{token}; export T")), Vec::<String>::new());
+        assert_eq!(problems(&format!("{token}; export A; export B")).len(), 2, "one per command");
         assert_eq!(problems("a; trap 'rm -f \"${key}\"' EXIT"), Vec::<String>::new());
         assert_eq!(problems("trap 'rm -f a|b' EXIT").len(), 1);
         assert_eq!(problems("trap 'rm -f a&b' EXIT").len(), 1);
