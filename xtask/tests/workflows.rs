@@ -64,7 +64,10 @@ fn jobs(workflow: &str) -> Vec<Job> {
 }
 
 /// `line` up to its comment: a `#` at the start or after a space or tab, outside quotes. That is
-/// a comment in YAML and in bash alike, so a line of a `run: |` block loses only its comment.
+/// bash's rule, so a line of a `run: |` block loses only its comment, and YAML's on a key's line
+/// whose value holds no quote or is quoted whole. Known limit: in a plain value with a quote
+/// inside, such as `run: echo " #" && just test`, YAML ends the value at ` #` and this keeps the
+/// rest, so the check may count a command that does not run, and asks its job for the install.
 fn without_comment(line: &str) -> &str {
     let mut quote = None;
     let mut previous = ' ';
@@ -210,9 +213,10 @@ fn test_jobs_are_found_in_every_shape() {
 // Goal: a command that runs the workspace's tests is found in the spellings `runs_the_tests`
 // matches: a recipe of the justfile that runs them (`just check`, and `check-full` after another
 // recipe), in a quoted `run:` value or before a `;`, cargo's tests with a `+<toolchain>` in a
-// subshell, a ` #` inside quotes, which starts no comment, and `--all` for `--workspace` in
-// `lints/`. A recipe that runs no tests, `--all-targets` in `lints/`, and `just` as another
-// command's argument are not counted.
+// subshell, cargo and `just` called by their paths, a ` #` inside quotes in a `run: |` block,
+// which starts no comment there, and `--all` for `--workspace` in `lints/`. A recipe that runs
+// no tests, `--all-targets` in `lints/`, and `just` as another command's argument are not
+// counted.
 #[test]
 fn test_commands_are_found_in_every_spelling() {
     let workflow = concat!(
@@ -222,7 +226,9 @@ fn test_commands_are_found_in_every_spelling() {
         "  quoted:\n    steps:\n      - run: 'just check'\n",
         "  semicolon:\n    steps:\n      - run: just check;echo done\n",
         "  subshell:\n    steps:\n      - run: (cargo +nightly test)\n",
-        "  hash:\n    steps:\n      - run: echo \" #\" && just check\n",
+        "  hash:\n    steps:\n      - run: |\n          echo \" #\" && just check\n",
+        "  paths:\n    steps:\n      - run: ~/.cargo/bin/cargo test --locked\n",
+        "  recipe-path:\n    steps:\n      - run: /usr/bin/just check\n",
         "  all:\n    steps:\n      - run: cargo test --all\n        working-directory: lints\n",
         "  recipe:\n    steps:\n      - run: just clippy tidy\n",
         "  targets:\n    steps:\n      - run: cargo test --all-targets\n",
@@ -230,7 +236,8 @@ fn test_commands_are_found_in_every_spelling() {
         "  argument:\n    steps:\n      - run: echo just; echo check\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
-    let expected = ["check", "full", "quoted", "semicolon", "subshell", "hash", "all"];
+    let expected =
+        ["check", "full", "quoted", "semicolon", "subshell", "hash", "paths", "recipe-path", "all"];
     assert_eq!(keys, expected, "every spelling, and nothing else");
 }
 
@@ -497,13 +504,15 @@ enum Runner {
 /// command is cut into words at spaces, quotes and the shell's `;`, `&`, `|`, `(`, `)` and
 /// backquote. It runs the tests through `just` followed by a recipe of `recipes`
 /// (`test_recipes`), or through the words `cargo test` or `cargo nextest run`, with an optional
-/// `+<toolchain>` after `cargo`. The word `--all`, or the text `--workspace` anywhere in the
-/// command, makes cargo's the workspace's tests wherever it runs. A step's `name:` runs nothing.
-/// The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's tests at the
-/// root are every member's, with or without `--workspace`.
+/// `+<toolchain>` after `cargo`; `cargo` and `just` may be called by a path (`names`). The word
+/// `--all`, or the text `--workspace` anywhere in the command, makes cargo's the workspace's tests
+/// wherever it runs. A step's `name:` runs nothing. The root `Cargo.toml` is a virtual manifest
+/// with no `default-members`, so cargo's tests at the root are every member's, with or without
+/// `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all: `cargo` split from `test` by a trailing `\`, and cargo's aliases such as `cargo t`.
+/// at all, such as `cargo` split from `test` by a trailing `\`, a flag between `cargo` and
+/// its subcommand (`cargo --locked test`), and cargo's aliases such as `cargo t`.
 /// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
 /// a missing install shows as a red run; what goes unchecked for it is an `if:` or
 /// `continue-on-error:` that hides its tests. Some commands are counted that run fewer tests or
@@ -522,14 +531,14 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     let segments: Vec<Vec<&str>> =
         unquoted.split(separator).map(|segment| segment.split_whitespace().collect()).collect();
     let just = segments.iter().any(|words| {
-        let mut after = words.iter().skip_while(|word| **word != "just").skip(1);
+        let mut after = words.iter().skip_while(|word| !names(word, "just")).skip(1);
         after.any(|word| recipes.iter().any(|recipe| recipe == word))
     });
     if just {
         return Some(Runner::Just);
     }
     let cargo = segments.iter().any(|words| {
-        let after = words.iter().skip_while(|word| **word != "cargo").skip(1);
+        let after = words.iter().skip_while(|word| !names(word, "cargo")).skip(1);
         let mut rest = after.skip_while(|word| word.starts_with('+'));
         let first = rest.next();
         first == Some(&"test") || (first == Some(&"nextest") && rest.next() == Some(&"run"))
@@ -539,6 +548,12 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     }
     let all = segments.iter().flatten().any(|word| *word == "--all");
     Some(if all || command.contains("--workspace") { Runner::Workspace } else { Runner::Cargo })
+}
+
+/// Whether `word` calls the program `program`, by its name or by a path that ends in it, as
+/// `~/.cargo/bin/cargo` calls cargo.
+fn names(word: &str, program: &str) -> bool {
+    word.rsplit('/').next() == Some(program)
 }
 
 /// The recipes of the root justfile that run the workspace's tests: those whose lines run them
