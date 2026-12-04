@@ -44,10 +44,9 @@
 //! untracked and not ignored. Committing does not change it, so a commit cannot hide work from
 //! the gate. The gate is skipped only for a state that is known to be good: the merge base with
 //! `main` or with `origin/main`, or the state of the last passing run. A failing gate blocks the
-//! stop
-//! [`STOP_BLOCKS_MAX`] times in a row per session; after that it lets the agent go and tells the
-//! human. The state is kept in `target/stop-gate/` of the checkout, which git ignores, so each
-//! worktree has its own.
+//! stop [`STOP_BLOCKS_MAX`] times in a row per session; after that it lets the agent go and
+//! tells the human. The state is kept in `target/stop-gate/` of the checkout, which git ignores, so
+//! each worktree has its own.
 //!
 //! The fingerprint is taken before the gate runs, and a pass is recorded under it. A file that
 //! changes while the gate runs, for example by a background process, may not have been seen by
@@ -977,7 +976,8 @@ pub fn tree_fingerprint(root: &Path) -> Option<String> {
 ///
 /// Each of them counts, not only the first: local `main` often lags `origin/main`, and a
 /// worktree made from `origin/main` that changed nothing has the tree of its merge base with
-/// `origin/main`, not with `main`. Each is a state that `main` already passed in CI.
+/// `origin/main`, not with `main`. The merge base with `origin/main` is a commit that `main`
+/// passed in CI; the one with local `main` is trusted as the unchanged start of the work.
 #[must_use]
 pub fn base_trees(root: &Path) -> Vec<String> {
     let branch = git(root, None, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
@@ -989,7 +989,7 @@ pub fn base_trees(root: &Path) -> Vec<String> {
                 .filter(|tree| is_object_id(tree))
         })
         .collect();
-    assert!(trees.len() <= BASE_BRANCHES.len(), "at most one base per base branch");
+    assert!(trees.iter().all(|tree| is_object_id(tree)), "each base is named by a tree id");
     trees
 }
 
@@ -1090,7 +1090,7 @@ pub fn gate_state(root: &Path) -> PathBuf {
 pub fn checkout_around(start: &Path) -> Option<PathBuf> {
     let absolute = path::absolute(start).ok()?;
     let root = crate::workspace_root_of(&absolute)?;
-    assert!(absolute.starts_with(&root), "the checkout is found at or above the start");
+    assert!(root.is_absolute(), "the checkout is named by an absolute path");
     Some(root)
 }
 
@@ -1594,8 +1594,12 @@ mod tests {
         assert_eq!(gate_decision(state, &[], state), Gate::Skip, "the last passing state");
         assert_eq!(gate_decision(state, elsewhere, state), Gate::Skip, "passed, off the base");
         assert_eq!(gate_decision(state, base, other), Gate::Skip, "back at the base");
+        let leading = [own.clone(), foreign.clone()];
+        assert_eq!(gate_decision(state, &leading, None), Gate::Skip, "the first of two bases");
         let lagging = [foreign.clone(), own.clone()];
-        assert_eq!(gate_decision(state, &lagging, None), Gate::Skip, "the second base");
+        assert_eq!(gate_decision(state, &lagging, None), Gate::Skip, "the second of two bases");
+        let neither = [foreign.clone(), foreign.clone()];
+        assert_eq!(gate_decision(state, &neither, None), Gate::Run, "neither of two bases");
         assert_eq!(gate_decision(state, elsewhere, other), Gate::Run, "a new state");
         assert_eq!(gate_decision(state, &[], None), Gate::Run, "nothing to compare with");
         assert_eq!(gate_decision(state, elsewhere, None), Gate::Run, "changed, never passed");

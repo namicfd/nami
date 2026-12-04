@@ -54,8 +54,7 @@ pub fn workspace_root() -> PathBuf {
 /// mark is skipped, as cargo skips it, so that it does not hide a first line `[workspace]`.
 fn declares_workspace(manifest: &str) -> bool {
     let text = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
-    let skipped = manifest.len() - text.len();
-    assert!(skipped <= '\u{feff}'.len_utf8(), "at most one byte order mark is skipped");
+    assert!(manifest.ends_with(text), "only a prefix of the manifest is skipped");
     text.lines().any(|line| line.trim() == "[workspace]")
 }
 
@@ -106,7 +105,8 @@ mod tests {
     }
 
     // Goal: a root manifest whose first line is `[workspace]` after a byte order mark declares
-    // the workspace, as cargo reads it; a mark anywhere else, or a second one, hides nothing.
+    // the workspace, as cargo reads it. A mark anywhere else, or a second one, is not skipped,
+    // so `[workspace]` right after it does not count, as cargo rejects such a manifest.
     #[test]
     fn workspace_is_declared_after_a_byte_order_mark() {
         use super::declares_workspace;
