@@ -109,8 +109,8 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
   `[planned:recursion-cross-crate]`
 - **No `dyn Trait` and no function pointers outside `xtask`.** Static dispatch keeps the call
   graph fully resolvable for the recursion check and keeps inner loops free of indirect calls.
-  Exempt are `#[cfg(test)]` modules and the test programs and functions that
-  ADR-20261204-1111 lists; integration tests are not.
+  Exempt are inline `#[cfg(test)]` modules, the test programs of ADR-20261204-1111 (point 3)
+  and the excused functions of its point 4; integration tests are not.
   `[tidy:kernel-indirection]`
 - **No `async`.** Functions run to completion, so precondition assertions hold for the whole
   function. `[tidy:async]`

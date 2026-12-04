@@ -39,14 +39,17 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 3. **Test code:** `#[cfg(test)]` modules, as in `kernels` before, and the dylint UI cases in
    `lints/ui/`. Each UI case is a test program whose job is to hold the calls that a lint judges,
    such as a cycle through a function pointer (`lints/ui/recursion_hidden.rs`), so the ban cannot
-   apply to them. Integration tests below a `tests/` directory are covered.
+   apply to them. Integration tests below a `tests/` directory are covered, and so is the file
+   of an out-of-line `#[cfg(test)] mod tests;`: a test module is exempt only when it is inline.
 4. **Exceptions are per function, in one table:** `INDIRECTION_EXCEPTIONS` in
    `xtask/src/tidy/rust_source.rs`. A row names a file, a function name, how many functions of
    that name in the file hold an indirection (more than one only for the `#[cfg]` variants of
-   one function), and its reason. An item declared inside an excused function, such as a
-   `static` table, is not excused. A function is listed only when an API of another crate hands
-   over or asks for the indirection, so no generic or enum can replace it. Each row is listed
-   below; a new row needs a policy ADR that amends this one.
+   one function), and its reason. A row excuses the whole signature and body of its functions,
+   not only the part that the other crate's API requires. Not excused: an item declared inside
+   an excused function, such as a `static` table, and the tokens of a macro invocation inside
+   it, which may declare items (`thread_local!`). A function is listed only when an API of
+   another crate hands over or asks for the indirection, so no generic or enum can replace it.
+   Each row is listed below; a new row needs a policy ADR that amends this one.
 
    | File | Function | Count | Reason |
    |---|---|---|---|
@@ -62,8 +65,9 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   fixtures and unit tests. It reads the syntax tree and, where `syn` leaves raw tokens, the
   tokens of each macro: there a `dyn`, and an `fn` directly followed by `(`. It runs on every
   `.rs` file that tidy walks, so a new crate is covered as soon as it exists below `crates/`,
-  `apps/`, `lints/` or a new directory. Only a path below `xtask/` or `lints/ui/` leaves the
-  rule. The rule keeps the id `kernel-indirection`, because the required `ratchet` check names
+  `apps/`, `lints/` or a new directory. Only what points 2 to 4 name leaves the rule: a path
+  below `xtask/` or `lints/ui/`, an inline `#[cfg(test)]` module, and the functions of a row of
+  `INDIRECTION_EXCEPTIONS`. The rule keeps the id `kernel-indirection`, because the required `ratchet` check names
   rules by id (ADR-0022).
 - Point 4, that a new row comes with an ADR: review. The table is in `xtask/`, so a change to it
   waits for a code owner or the reviewer app (ADR-0022).
@@ -71,10 +75,10 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 
 ## Consequences
 
-- In every crate except `xtask`, outside `#[cfg(test)]` modules, a call resolves statically or
-  is a named exception, so `nami_recursion` has no `dyn` call and no stored function pointer to
-  miss there. In `#[cfg(test)]` modules, which `cargo xtask dylint` checks too
-  (`--all-targets`), the gap stays open. The one
+- In the source of every crate except `xtask`, outside `#[cfg(test)]` modules, a call resolves
+  statically or is a named exception, so `nami_recursion` has no `dyn` call and no stored
+  function pointer to miss there, but for the limits listed below. In `#[cfg(test)]` modules,
+  which `cargo xtask dylint` checks too (`--all-targets`), the gap stays open. The one
   exception, in `apps/taskui`, hands a `dyn` value to gpui, which calls it; a cycle through it
   would cross crates, which the lint does not follow in any case. Dylint skips `taskui` until
   the lints move to a newer nightly (ADR-20261203-0900).
@@ -90,9 +94,18 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   `lints/src/` is covered.
 - **Known limits of the walk,** shared by every tidy rule: tidy skips the root's `target/`,
   `docs/`, `.git/` and `.claude/`, `lints/target/`, `xtask/fixtures/`, and nested checkouts, so
-  a crate below one of those is not checked. The walk follows symbolic links, so a link below `xtask/` or
-  `lints/ui/` to a file that no other path reaches would leave that file unchecked; no such
-  link exists.
+  a crate below one of those is not checked. The walk follows symbolic links, so a link below
+  `xtask/` or `lints/ui/` to a file that no other path reaches would leave that file unchecked;
+  no such link exists.
+- **Known limits of the rule itself:**
+  - It reads source text, while `nami_recursion` reads MIR. A `dyn` or a function pointer that
+    a derive, an attribute macro or another crate's macro emits into a nami crate is in no file
+    the rule reads, so the gap stays open for such generated code.
+  - In macro tokens it sees an `fn` only when `(` follows directly. An `fn` whose parameter
+    list is a metavariable, such as `fn $args -> $ret` in a `macro_rules!` body, is not seen.
+  - The count check counts functions, so one change that removes the indirection from one
+    excused function and adds it to a new function of the same name keeps the count, and the
+    new function is excused. That takes two edits in one change; review catches it.
 
 ## Alternatives considered
 

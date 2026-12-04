@@ -48,7 +48,7 @@ struct IndirectionException {
     /// How many functions of that name in the file hold an indirection: more than one only for
     /// the variants of one function under different `#[cfg]`s. Any other count is reported, so a
     /// new function of the same name is not excused unseen.
-    functions: u32,
+    functions_with_indirection: u32,
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
 }
@@ -59,7 +59,7 @@ struct IndirectionException {
 const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
     path: "apps/taskui/src/headless.rs",
     function: "text_system",
-    functions: 2,
+    functions_with_indirection: 2,
     reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
              and `gpui_platform::current_platform(..).text_system()` returns one",
 }];
@@ -469,16 +469,20 @@ fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
     let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
     let mut violations = Vec::new();
     for row in rows {
-        assert!(row.functions > 0, "a row excuses at least one function: {}", row.function);
+        assert!(
+            row.functions_with_indirection > 0,
+            "a row excuses at least one function: {}",
+            row.function
+        );
         let excused = visitor.excepted_functions.iter().filter(|(name, _)| *name == row.function);
         let found = u32::try_from(excused.count()).expect("fewer than 2^32 functions in a file");
-        if found != row.functions {
+        if found != row.functions_with_indirection {
             let message = format!(
                 "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
                  is for {} function(s) with a `dyn` trait object or a function pointer, but this \
                  file has {found}; remove the indirection from a new function, and correct the \
                  row's count or remove the row after a fix (ADR-20261204-1111)",
-                row.function, row.functions
+                row.function, row.functions_with_indirection
             );
             violations.push(Violation::new(visitor.path, 1, "kernel-indirection", message));
         }
@@ -707,14 +711,19 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         visit::visit_lit_float(self, node);
     }
 
-    // `syn` keeps macro arguments as tokens, so the token rules read them here.
+    // `syn` keeps macro arguments as tokens, so the token rules read them here. A macro may
+    // declare items, such as the `static` of `thread_local!`, and its tokens do not say which, so
+    // no row of `INDIRECTION_EXCEPTIONS` excuses them, even inside an excused function.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         if let Some(name) = node.path.segments.last() {
             self.check_macro_name(&name.ident);
         }
+        let outer = self.function.take();
         for sequence in tokens::sequences(node.tokens.clone()) {
             self.check_macro_tokens(&sequence);
         }
+        let left = mem::replace(&mut self.function, outer);
+        assert!(left.is_none(), "macro tokens enter no function");
         visit::visit_macro(self, node);
     }
 }
@@ -2045,7 +2054,10 @@ mod tests {
     fn indirection_exceptions_are_narrow() {
         let row = &super::INDIRECTION_EXCEPTIONS[0];
         let (path, name) = (row.path, row.function);
-        assert_eq!(row.functions, 2, "the cases below are written for a row of two functions");
+        assert_eq!(
+            row.functions_with_indirection, 2,
+            "the cases below are written for a row of two functions"
+        );
         let pair =
             format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}");
         let excused = [
@@ -2054,7 +2066,6 @@ mod tests {
                 "impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}\n\
                      trait T {{ fn {name}(&self) -> Box<dyn U>; }}"
             ),
-            format!("fn {name}() {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: &dyn T) {{}}"),
             format!("{pair}\nfn {name}() {{}}"),
         ];
         for text in &excused {
@@ -2071,6 +2082,11 @@ mod tests {
                 "fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}\nfn {name}(f: fn()) {{}}"
             ),
             format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}\nfn {name}(f: fn()) {{}}"),
+            format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: fn()) {{}}"),
+            format!(
+                "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
+                 Cell::new(None); }} }}\nfn {name}(f: fn()) {{}}"
+            ),
         ];
         for text in &reported {
             assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
