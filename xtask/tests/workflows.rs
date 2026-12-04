@@ -562,7 +562,7 @@ fn both_build_cache_steps_read_the_same_cache() {
     let uses = |prefix: &str| {
         let mut found = action
             .iter()
-            .filter(|step| step.value("uses").is_some_and(|it| it.starts_with(prefix)));
+            .filter(|step| step.value("uses").is_some_and(|used| used.starts_with(prefix)));
         let step = found.next().unwrap_or_else(|| panic!("a step uses `{prefix}`"));
         assert!(found.next().is_none(), "one step uses `{prefix}`");
         step
@@ -571,7 +571,9 @@ fn both_build_cache_steps_read_the_same_cache() {
     let mut others =
         action.iter().filter(|step| step.value("id").as_deref() != Some("tools-cache"));
     let restore = others
-        .rfind(|step| step.value("uses").is_some_and(|it| it.starts_with("actions/cache/restore@")))
+        .rfind(|step| {
+            step.value("uses").is_some_and(|used| used.starts_with("actions/cache/restore@"))
+        })
         .expect("a step restores the build output");
     assert_eq!(saving.block("path"), restore.block("path"), "the same paths");
     assert_eq!(

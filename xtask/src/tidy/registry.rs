@@ -81,12 +81,12 @@ pub const RULES: &[Rule] = &[
                  implementation of `Visit`, `From`, `TryFrom` or `FromStr` are read: those \
                  traits leave their names to the code. A pattern name that \
                  starts with an upper-case letter is taken for a constant or variant, not a \
-                 binding. Reads a macro call's tokens as items, comma-separated expressions or \
+                 binding. Reads the bindings of a `matches!` pattern and its guard. Reads \
+                 another macro call's tokens as items, comma-separated expressions or \
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
-                 where `$name` reads as `name`, a `$name` that a matcher declares `:vis` \
-                 goes, and `$( .. )*` reads as what it repeats, once; a `matches!` pattern's \
-                 bindings are read; \
-                 tokens that parse as none of these are not read. An \
+                 where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
+                 `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
+                 as none of these are not read. An \
                  acronym in capitals before an abbreviation stays one segment (`IOCtx`), which \
                  `upper_case_acronyms` reports in type names.",
         reference: "TIGER_STYLE.md, Naming",

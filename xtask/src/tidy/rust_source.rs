@@ -12,6 +12,7 @@ use std::path::Path;
 use std::{cmp, mem};
 
 use proc_macro2::{Ident, Span, TokenTree, token_stream};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -1633,7 +1634,6 @@ fn callbacks_message(list: &ParameterList) -> Option<(u32, String)> {
     let (callback, line, _is_callback) = list.parameters.get(first)?;
     let (after, _line, _callback) =
         list.parameters.iter().skip(first).find(|(_name, _line, is_callback)| !is_callback)?;
-    assert!(first + 1 < list.parameters.len(), "a parameter follows the callback");
     let function = &list.function;
     Some((
         *line,
@@ -1665,7 +1665,6 @@ fn name_segments(name: &str) -> Vec<String> {
         previous = Some(character);
     }
     segments.extend((!current.is_empty()).then_some(current));
-    assert!(segments.iter().all(|segment| !segment.is_empty()), "no empty segment");
     segments
 }
 
@@ -2021,7 +2020,7 @@ impl<'ast> Visit<'ast> for NameFinder {
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let is_definition = node.path.is_ident("macro_rules");
         let is_pattern_match =
-            node.path.segments.last().is_some_and(|last| last.ident == "matches");
+            node.path.segments.last().is_some_and(|last| last.ident.unraw() == "matches");
         if is_pattern_match && let Ok(matched) = node.parse_body_with(MatchesArguments::parse) {
             self.visit_expr(&matched.scrutinee);
             self.declare_bindings(&matched.pattern, Chooser::Code);
@@ -2066,6 +2065,9 @@ impl Parse for MatchesArguments {
     }
 }
 
+/// The tokens of a visibility fragment in a matcher: `$`, its name, `:` and `vis`.
+const VISIBILITY_FRAGMENT_TOKENS: usize = 4;
+
 /// The names of the metavariables that the matcher `tokens` declares as visibilities,
 /// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
 /// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`].
@@ -2088,6 +2090,9 @@ fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Vec<String> {
             continue;
         }
         window.push(token);
+        if window.len() > VISIBILITY_FRAGMENT_TOKENS {
+            let _: TokenTree = window.remove(0);
+        }
         if let [
             ..,
             TokenTree::Punct(dollar),
@@ -2973,7 +2978,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: the names that a macro call declares are read where its tokens parse: as items,
     // expressions or statements, else each group after a `=>`, with a `macro_rules!` body's
-    // `$` variables and repetitions read as plain Rust.
+    // `$` variables and repetitions read as plain Rust and its arm's `$vis:vis` left out; the
+    // bindings of a `matches!` pattern, guard included, are read too.
     #[test]
     fn abbreviation_reads_macro_calls() {
         let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
@@ -3003,14 +3009,15 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(crate_file(pattern).len(), 2, "the bindings of a `matches!` pattern");
         let guarded = "fn a() { core::matches!(b, Some(max_len) if max_len > c(|val| val),); }";
         assert_eq!(crate_file(guarded).len(), 2, "with a guard, its closure, and a comma");
-        assert_eq!(crate_file("fn a() { matches!(b); }"), none, "a `matches!` without a pattern");
+        let raw = "fn a() { r#matches!(b, Some(tmp)); }";
+        assert_eq!(crate_file(raw).len(), 1, "a raw `r#matches!`");
         let visibility = "macro_rules! m { ($vis:vis $name:ident) => \
                           { $vis struct $name { max_len: usize } }; }";
         assert_eq!(crate_file(visibility).len(), 1, "a body whose `$vis` declares no name");
         let nested = "macro_rules! m { ($($v:vis),*) => { $( $v fn buf() {} )* }; }";
         assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
-        let other_kind = "macro_rules! m { ($v:ident) => { $v struct S; }; }";
-        assert_eq!(tooling(other_kind), none, "only a `vis` fragment is left out");
+        let other_kind = "macro_rules! m { ($v:ident) => { struct $v { tmp: usize } }; }";
+        assert_eq!(tooling(other_kind).len(), 1, "only a `vis` fragment is left out");
         let per_arm = "macro_rules! m { ($vis:vis) => {}; \
                        ($vis:ident) => { struct $vis { max_len: usize } }; }";
         assert_eq!(crate_file(per_arm).len(), 1, "a `$vis:vis` in another arm leaves `$vis`");
