@@ -30,16 +30,24 @@ First fix the worktree's path, once. Run `git rev-parse --show-toplevel` in the 
 
 ```sh
 GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json number,title,body,headRefName,headRefOid,baseRefOid,files,isDraft
+```
+
+Clear a leftover of an earlier run, then read its result before you go on:
+
+```sh
 git worktree remove --force "<wt>"
+```
+
+```sh
 git fetch --quiet origin "+pull/<n>/head:refs/nami/review/<n>" &&
   git worktree add --detach "<wt>" "refs/nami/review/<n>"
 test "$(git -C "<wt>" rev-parse HEAD)" = "<headRefOid>"
 ```
 
 - The worktree goes under the `.claude/worktrees/` of the checkout or worktree the session runs in, never under `$TMPDIR`: the agent sandbox leaves `TMPDIR` unset (#91), and worktrees live inside the checkout, because one made elsewhere under `$HOME` vanishes with the session (ADR-0032, Consequences). That directory is gitignored.
-- That path outlives the session, so a run that stopped before step 7 leaves its worktree and ref behind. The `git worktree remove --force` clears such a leftover, also when only its registration is left, and the `+` in the fetch lets a force-pushed head replace the old ref. If the removal fails with `is not a working tree`, no worktree is registered at `<wt>`: go on if `<wt>` does not exist, but if the directory is still there (a prune deregistered it, see below), stop and report it. Any other error means the leftover is still there: stop and report it. Never run `git worktree prune` here: the sandbox hides other sessions' worktrees, so a prune deregisters them while they are in use.
+- That path outlives the session, so a run that stopped before step 7 leaves its worktree and ref behind. The `git worktree remove --force` clears such a leftover, also when only its registration is left, and the `+` in the fetch lets a force-pushed head replace the old ref. On a first run the removal fails with `is not a working tree`, which means that no worktree is registered at `<wt>`: go on if `<wt>` does not exist. If the directory is still there, a prune deregistered it (see below): it is a leftover of this checkout, which no other session uses, so delete it with `rm -rf "<wt>"` and go on. Any other error means the leftover is still there: stop and report it. Never run `git worktree prune` here: the sandbox hides other sessions' worktrees, so a prune deregisters them while they are in use.
 - One run of this skill per PR per repository: the checkout and all its linked worktrees share the ref `refs/nami/review/<n>`, which a second run's fetch would overwrite, and a second run from the same checkout would remove the first one's worktree. The `&&` keeps a failed fetch from reviewing a stale ref. If the fetch or the `worktree add` fails, stop and report it. Once both succeeded, the `test` checks that the fetched head is the `headRefOid` that step 5 posts as `commit_id`: if it fails then, the author pushed in between, so run this step again from `gh pr view`.
-- A review worktree holds the PR's head, including its `xtask/`, `build.rs`, `justfile` and `.claude/`: code in the checkout that may later run as the maintainer outside the sandbox (ADR-0032, point 2). Only this run's reviewers use it, inside the sandbox. Never run anything from inside one that an interrupted run left behind: clear it. Find it with `git worktree list` (the `review-<n>-head` paths), remove it with `git worktree remove --force <path>`, then delete its ref with `git update-ref -d refs/nami/review/<n>`.
+- A review worktree holds the PR's head, including its `xtask/`, `build.rs`, `justfile` and `.claude/`: code in the checkout that may later run as the maintainer outside the sandbox (ADR-0032, point 2). Only this run's reviewers use it, inside the sandbox. Never run anything from inside one that an interrupted run left behind: clear it. `git worktree list` shows the leftovers, but it reads the registry that every checkout of the repository shares, so it also lists other sessions' live review worktrees, whose directories the sandbox hides from you. Clear only a `review-<n>-head` path under your own `<that output>/.claude/worktrees/` whose directory exists: remove it with `git worktree remove --force <path>`, then delete its ref with `git update-ref -d refs/nami/review/<n>`. Never remove one elsewhere.
 - Drafts are reviewed: this local review is how a draft gets to clean before it is marked ready (AGENTS.md, "Done means"). The CI review then runs once, on the ready PR.
 - If the branch is `task/<id>` and a plan on `main` defines `<id>`, find the task's `### <id>` section in `docs/exec-plans/active/*/plan.md` (in the worktree) and its `owner_paths` in `tasks.json`.
 - If no plan task or issue bounds the PR (requested work on `req/<slug>`, or a `task/<id>` that no plan defines), its scope is the description's Summary (ADR-20261202-0629). A missing task is not a finding; a change that the Summary does not account for blocks. Tell `tigerstyle-reviewer` so.
