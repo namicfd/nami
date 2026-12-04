@@ -789,7 +789,7 @@ fn the_worktree_verdict_wins_for_its_own_files() {
 }
 
 // Goal: a directory inside the project that merely looks like a checkout, untracked with its
-// own `rust-toolchain.toml` and `xtask/`, is not run as a worktree: git names the project as
+// own `Cargo.toml` and `xtask/Cargo.toml`, is not run as a worktree: git names the project as
 // its toplevel. Its files are checked by the project's rules, and none of its code runs.
 #[test]
 fn a_nami_looking_directory_inside_the_project_is_not_a_worktree() {

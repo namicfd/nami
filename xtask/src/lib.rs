@@ -33,8 +33,8 @@ pub fn workspace_root() -> PathBuf {
     let current = env::current_dir().expect("the current directory is readable");
     let root = workspace_root_of(&current).unwrap_or_else(|| {
         panic!(
-            "{} is not inside a nami checkout (no ancestor holds Cargo.toml and \
-             xtask/Cargo.toml); run cargo xtask from within the checkout",
+            "{} is not inside a nami checkout (none of its {ANCESTORS_MAX} nearest ancestors \
+             holds Cargo.toml and xtask/Cargo.toml); run cargo xtask from within the checkout",
             current.display()
         )
     });
@@ -54,7 +54,6 @@ pub fn workspace_root() -> PathBuf {
 /// mark is skipped, as cargo skips it, so that it does not hide a first line `[workspace]`.
 fn declares_workspace(manifest: &str) -> bool {
     let text = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
-    assert!(manifest.ends_with(text), "only a prefix of the manifest is skipped");
     text.lines().any(|line| line.trim() == "[workspace]")
 }
 
@@ -64,10 +63,12 @@ const ANCESTORS_MAX: u32 = 64;
 /// The nearest ancestor of `path`, itself included, that is a workspace root: it holds
 /// `Cargo.toml` and `xtask/Cargo.toml`. A member crate's `Cargo.toml` alone does not count.
 ///
+/// `None` if none of its `ANCESTORS_MAX` nearest ancestors is one. This is the one definition
+/// of a nami checkout, for `cargo xtask` and for the hooks alike.
+///
 /// # Panics
 ///
-/// Panics if `path` is relative, or if no root lies within its `ANCESTORS_MAX` nearest
-/// ancestors while the path goes deeper than that.
+/// Panics if `path` is relative.
 #[must_use]
 pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
     assert!(path.is_absolute(), "the search for the workspace root starts at an absolute path");
@@ -79,7 +80,7 @@ pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
         }
         candidate = directory.parent();
     }
-    panic!("{} is more than {ANCESTORS_MAX} directories deep", path.display());
+    None
 }
 
 #[cfg(test)]
@@ -102,6 +103,10 @@ mod tests {
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
         assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
+        let deep = root.join(["d"; 70].join("/"));
+        assert_eq!(super::workspace_root_of(&deep), None, "beyond the nearest ancestors");
+        let near = root.join(["d"; 60].join("/"));
+        assert_eq!(super::workspace_root_of(&near), Some(root), "within them");
     }
 
     // Goal: a root manifest whose first line is `[workspace]` after a byte order mark declares

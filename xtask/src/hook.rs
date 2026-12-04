@@ -109,8 +109,9 @@ const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
 /// The file in the state directory that holds the fingerprint of the last passing run.
 const GATE_PASSED_FILE: &str = "passed";
 
-/// Branches that mark where the work started, in order of preference.
-const BASE_BRANCHES: [&str; 2] = ["main", "origin/main"];
+/// Branches that mark where the work started, in order of preference, as full ref names, so
+/// that a local branch named `origin/main` cannot stand in for the remote one.
+const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/remotes/origin/main"];
 
 /// Upper bound on the characters of a session id that go into a file name or an env file.
 pub const SESSION_ID_CHARACTERS_MAX: usize = 128;
@@ -980,21 +981,22 @@ pub fn tree_fingerprint(root: &Path) -> Option<String> {
 /// passed in CI; the one with local `main` is trusted as the unchanged start of the work.
 #[must_use]
 pub fn base_trees(root: &Path) -> Vec<String> {
-    let branch = git(root, None, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    let trees: Vec<String> = base_candidates(branch.as_deref())
+    let branch = git(root, None, &["symbolic-ref", "--quiet", "HEAD"]);
+    let is_full = branch.as_deref().is_none_or(|name| name.starts_with("refs/"));
+    assert!(is_full, "git names the checked-out branch by its full ref name");
+    base_candidates(branch.as_deref())
         .filter_map(|base| {
             let commit = git(root, None, &["merge-base", "HEAD", base])?;
             let revision = format!("{commit}^{{tree}}");
             git(root, None, &["rev-parse", "--verify", "--quiet", &revision])
                 .filter(|tree| is_object_id(tree))
         })
-        .collect();
-    assert!(trees.iter().all(|tree| is_object_id(tree)), "each base is named by a tree id");
-    trees
+        .collect()
 }
 
-/// The branches to take the merge base with, given the branch that is checked out. A branch is
-/// never its own base: on `main`, every commit would count as the unchanged start.
+/// The branches to take the merge base with, given the full ref name of the branch that is
+/// checked out. A branch is never its own base: on `main`, every commit would count as the
+/// unchanged start.
 fn base_candidates(branch: Option<&str>) -> impl Iterator<Item = &'static str> {
     BASE_BRANCHES.into_iter().filter(move |base| Some(*base) != branch)
 }
@@ -1089,9 +1091,7 @@ pub fn gate_state(root: &Path) -> PathBuf {
 #[must_use]
 pub fn checkout_around(start: &Path) -> Option<PathBuf> {
     let absolute = path::absolute(start).ok()?;
-    let root = crate::workspace_root_of(&absolute)?;
-    assert!(root.is_absolute(), "the checkout is named by an absolute path");
-    Some(root)
+    crate::workspace_root_of(&absolute)
 }
 
 /// Returns the first string value stored under `key`, decoding JSON escapes.
@@ -1684,9 +1684,11 @@ mod tests {
     #[test]
     fn base_candidates_exclude_the_current_branch() {
         let candidates = |branch| super::base_candidates(branch).collect::<Vec<&str>>();
-        assert_eq!(candidates(None), ["main", "origin/main"]);
-        assert_eq!(candidates(Some("work")), ["main", "origin/main"]);
-        assert_eq!(candidates(Some("main")), ["origin/main"]);
+        let (main, origin) = ("refs/heads/main", "refs/remotes/origin/main");
+        assert_eq!(candidates(None), [main, origin]);
+        assert_eq!(candidates(Some("refs/heads/work")), [main, origin]);
+        assert_eq!(candidates(Some(main)), [origin]);
+        assert_eq!(candidates(Some("refs/heads/origin/main")), [main, origin], "a local name");
     }
 
     // Goal: the tail keeps the last lines, and all of them if there are few.
