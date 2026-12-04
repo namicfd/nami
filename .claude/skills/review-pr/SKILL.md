@@ -1,17 +1,17 @@
 ---
 name: review-pr
-description: AI review of a nami pull request (ADR-0008). Runs the tigerstyle-reviewer and numerics-verifier subagents on the PR in parallel, checks their findings, and posts one review as nami-agent[bot] with every blocking finding as an inline thread that must be resolved before merge. Use with a PR number, in a session that did not write the PR.
+description: AI review of a nami pull request (ADR-0008). Runs the tigerstyle-reviewer and numerics-verifier subagents on the PR in parallel, checks their findings, and posts one review as nami-agent[bot] with every blocking finding as an inline thread that must be resolved before merge. Use with a PR number, in a session that did not write the PR. With `claims`, the PR's author runs a light check of the text claims of their own change before a paid CI review, and nothing is posted.
 ---
 
 # Review a pull request
 
-Usage: `/review-pr <number>`.
+Usage: `/review-pr <number>`, or `/review-pr claims [<base>]` for the author's check of text claims ("Claims check" below).
 
 This review is the AI half of ADR-0008, run locally. It never approves, merges or pushes. Only the PR's author fixes things, and only a human approves protected paths.
 
-- **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking; it runs on the subscription, not on API money. Then the author marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers in CI when the PR is marked ready, and again on each later push while it stays ready, and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so a PR that the CI review gives no verdict on then also needs the code owner's approval.
+- **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking; it runs on the subscription, not on API money. Then the author checks the text claims ("Claims check" below), marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers in CI when the PR is marked ready, and again on each later push while it stays ready, and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so a PR that the CI review gives no verdict on then also needs the code owner's approval.
 
-- **Fresh session.** Run it in a session that did not write the change. A reviewer that shares the author's context tends to agree with it.
+- **Fresh session.** Run it in a session that did not write the change (the `claims` mode is the exception: its checker is a fresh subagent). A reviewer that shares the author's context tends to agree with it.
 - **Blocking findings** become inline review threads. The `main` ruleset requires every conversation to be resolved before merge, so they block the merge queue until they are fixed.
 
 ## 1. Act as the bot
@@ -103,7 +103,7 @@ GH_TOKEN=$(xtask/agent-token.sh) gh api "repos/{owner}/{repo}/pulls/<n>/reviews"
 
 ## 6. Re-review after fixes
 
-When the author has pushed fixes, run this skill again on the same PR. An author who fixes a PR that is already ready turns it back into a draft first (`gh pr ready --undo <n>`), pushes everything, then marks it ready again, so that CI reviews it once rather than once per push (AGENTS.md, "Done means"). Before posting the new review:
+When the author has pushed fixes, run this skill again on the same PR. An author who fixes a PR that is already ready pushes the round's fixes as one push and leaves the PR ready, so that CI reviews the round once (AGENTS.md, "Done means"; ADR-20261204-0724). Before posting the new review:
 
 - List the bot's unresolved threads:
 
@@ -128,3 +128,14 @@ Report to the user, in a few lines:
 - the PR;
 - the number of blocking findings and suggestions;
 - a link to the review.
+
+## Claims check: `/review-pr claims [<base>]`
+
+Most of the CI review's blocking threads are about whether text is accurate, not about behaviour (ADR-20261204-0724). So before each paid CI review, the PR's author checks the claims of the text that the round changes: before marking the PR ready for the first time, and before pushing each round of fixes to a ready PR (AGENTS.md, "Done means"). It is a focused pass, not a second full review: it skips steps 1 to 7 above, posts nothing, resolves nothing and approves nothing. It runs in the author's own session and worktree, on commits that need not be pushed yet: its checker is a subagent that starts without the author's context.
+
+1. **The range** is `git diff <base>..HEAD`, where `<base>` is:
+   - before the first `gh pr ready`: the merge base with `main`, `git merge-base origin/main HEAD` (the default when no `<base>` is given);
+   - before a push of fixes to a ready PR: the head of `nami-reviewer[bot]`'s last verdict, where the CI review's delta starts (ADR-20261202-0631). Find it with `GH_TOKEN=$(xtask/agent-token.sh) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | select(.user.type == "Bot" and .user.login == "nami-reviewer[bot]" and ((.body | startswith("**Approved**")) or (.body | startswith("**Not approved**")))) | .commit_id' | tail -n 1`. If it prints nothing, the bot has given no verdict yet: use the merge base with `main`, as above. When the round merged `main`, this range also holds `main`'s own changes, which the CI review leaves out: tell the checker to check only the lines of `git diff <base>..HEAD` that the PR's own diff, `git diff origin/main...HEAD`, also changes.
+2. **The text.** List the changed files whose changed lines make claims: ADRs and other documents, doc comments, comments, error and log messages, test goals. Add the PR description when the round changes it, as a file under the worktree's `target/`, which is gitignored, so that the fix step cannot commit it.
+3. **One checker.** Start one `tigerstyle-reviewer`, in the foreground. Give it the worktree path, `<base>`, the files from step 2 and the description's file, and this focus in your own words: list each claim that the changed text makes about the code, its behaviour, files, commands, other documents and ADRs, numbers, dates and decisions; check each one against the tree and its history; report only the claims that do not hold, each with its file and line, the claim, and what the tree says instead; review nothing else (no style, design or scope). Do not pass on your own opinion of the change.
+4. **Fix.** Open each reported claim at its line and confirm it yourself. Fix the text, or the code where the text says what was meant, for each claim that is wrong, and commit. One run per round: run it again only when the fixes make new claims.

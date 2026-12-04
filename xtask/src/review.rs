@@ -105,11 +105,8 @@ const CI_NOTE: &str = "\n\n## In CI\n\nYou run in the CI-hosted review (#59). Yo
 /// Runs one `cargo xtask review` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let reader = Gh::new(&root).hiding(REVIEW_TOKEN);
-    let writer = Gh::with_token_from(&root, REVIEW_TOKEN);
     let reviewer = env::var(REVIEWER_LOGIN).unwrap_or_default();
-    let app = App { forge: &reader, poster: &writer, reviewer: &reviewer };
-    match execute(&root, &app, arguments) {
+    match execute_wired(&root, &clients(&root), &reviewer, arguments) {
         Ok(output) => {
             print!("{output}");
             ExitCode::SUCCESS
@@ -119,6 +116,25 @@ pub fn run(arguments: &[&str]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The client for every read, which never sees [`REVIEW_TOKEN`], and the one that writes as
+/// the reviewer app with it (ADR-0023, rule 2).
+fn clients(root: &Path) -> (Gh, Gh) {
+    (Gh::new(root).hiding(REVIEW_TOKEN), Gh::with_token_from(root, REVIEW_TOKEN))
+}
+
+/// Runs one command with `clients` as [`clients`] returns them, wired as in production: the
+/// first does every read, the second every write as the reviewer app `reviewer` (ADR-0023,
+/// rule 2).
+fn execute_wired<Client: Forge + Poster>(
+    root: &Path,
+    (reader, writer): &(Client, Client),
+    reviewer: &str,
+    arguments: &[&str],
+) -> Result<String, String> {
+    let app = App { forge: reader, poster: writer, reviewer };
+    execute(root, &app, arguments)
 }
 
 /// The reviewer app: how it reads, how it writes, and its login.
