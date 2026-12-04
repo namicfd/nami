@@ -40,7 +40,8 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    learns to read the rows' identifier under either name, then the fields are renamed, the
    three expects go and the budget returns to 2.
 3. A trait implementation's parameter may keep the name the trait chose, such as `buf` in
-   `io::Write::write`; the code's own names stay under ADR-20261202-2241, point 1, and Naming.
+   `io::Write::write`. The exemption covers trait implementations only: the names that nami's
+   own traits declare, its own names, stay under ADR-20261202-2241, point 1, and Naming.
    So the abbreviations that Naming forbids are checked by tidy's `abbreviation` rule alone,
    which spares a name that a trait dictates, and `clippy.toml` configures no
    `disallowed-names`.
