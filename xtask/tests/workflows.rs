@@ -39,12 +39,13 @@ impl Job {
 }
 
 /// The jobs of `workflow`, in order. A job starts at a line under `jobs:` that is indented by
-/// two spaces and ends in `:`, and runs to the next such line.
+/// two spaces and ends in `:`, and runs to the next such line. A trailing comment is left out of
+/// every line (`without_comment`), so `tests: # the tests` starts a job too.
 fn jobs(workflow: &str) -> Vec<Job> {
     let (_, body) = workflow.split_once("\njobs:\n").expect("the workflow has `jobs:`");
     let mut found: Vec<Job> = Vec::new();
     for line in body.lines() {
-        let trimmed = line.trim();
+        let trimmed = without_comment(line).trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
@@ -60,6 +61,25 @@ fn jobs(workflow: &str) -> Vec<Job> {
     }
     assert!(!found.is_empty(), "the workflow has jobs");
     found
+}
+
+/// `line` up to its comment: a `#` at the start or after a space or tab, outside quotes. That is
+/// a comment in YAML and in bash alike, so a line of a `run: |` block loses only its comment.
+fn without_comment(line: &str) -> &str {
+    let mut quote = None;
+    let mut previous = ' ';
+    for (at, character) in line.char_indices() {
+        match (quote, character) {
+            (None, '#') if previous == ' ' || previous == '\t' => {
+                return line.get(..at).expect("a comment starts at a character");
+            }
+            (None, '"' | '\'') => quote = Some(character),
+            (Some(open), _) if character == open => quote = None,
+            _ => {}
+        }
+        previous = character;
+    }
+    line
 }
 
 /// Fails if a line of `job` starts with one of `keys`, such as `continue-on-error:`, which
@@ -120,18 +140,18 @@ fn ci_installs_software_vulkan() {
 }
 
 // Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
-// a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, `just test`,
-// and cargo's `test` or `nextest run`, with or without `--workspace` or a `+<toolchain>`, in a
-// step that runs at the root: no `working-directory:`, or `.` or the workspace's path in any
-// spelling (`is_root`), quoted or not, with or without a trailing `/`. The root `Cargo.toml` is
-// a virtual manifest with no `default-members`, so a plain `cargo test` there runs every
-// member's tests, taskui's renders among them. Cargo in a step whose `working-directory:` is
-// another directory (the lints job's `lints/`, set before or after the `run:`, or as a path
-// under the workspace's) is not counted, and that directory does not carry
-// over to the next step. `just` finds the only justfile, the root's, from any directory below
-// it and runs its recipes at the root, so `just test` counts in any step. A `working-directory:`
-// line inside a `run: |` block is the script's text, not the step's key, and a job key after the
-// steps ends them. A step's name runs nothing, and nor does another cargo command.
+// a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block. The root
+// `Cargo.toml` is a virtual manifest with no `default-members`, so a plain `cargo test` in the
+// root workspace runs every member's tests, taskui's renders among them: it counts with no
+// `working-directory:`, with the root in any spelling (quoted, without spaces, in another
+// letter case, with a trailing `/` or a trailing comment), in a member such as `apps/taskui`, in
+// `lints/..`, and in an absolute path, which this cannot read (`in_root_workspace`). In `lints/`
+// or below it, `lints/`'s own workspace, it is not counted, whether the directory is set before or
+// after the `run:`, and the directory does not carry over to the next step. Cargo with
+// `--workspace` counts in any directory, as `just`'s recipes do, which run at the root. A
+// `working-directory:` line inside a `run: |` block is the script's text, not the step's key. A job
+// key after the steps ends them, and a job key with a trailing comment starts a job. A step's name
+// runs nothing, and nor does another cargo command.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -143,19 +163,26 @@ fn test_jobs_are_found_in_every_shape() {
         "        working-directory: ${{ github.workspace }}\n",
         "  workspace:\n    steps:\n      - name: t\n        working-directory: \"./\"\n",
         "        run: cargo test --workspace --locked\n",
-        "  compact:\n    steps:\n      - working-directory: '${{github.workspace}}/'\n",
+        "  compact:\n    steps:\n      - working-directory: '${{GitHub.Workspace}}/'\n",
         "        run: cargo test --locked\n",
         "  root:\n    steps:\n      - run: cargo test --locked\n    timeout-minutes: 5\n",
-        "  toolchain:\n    steps:\n      - working-directory: .\n",
+        "  toolchain:\n    steps:\n      - working-directory: . # the root\n",
         "        run: cargo +nightly nextest run --locked\n",
+        "  member:\n    steps:\n      - working-directory: apps/taskui\n",
+        "        run: cargo test --locked\n",
+        "  up:\n    steps:\n      - working-directory: lints/..\n        run: cargo test\n",
         "  next:\n    steps:\n      - working-directory: lints\n        run: echo\n",
         "      - name: t\n        run: cargo test --locked\n",
         "  script:\n    steps:\n      - run: |\n          working-directory: lints\n",
         "          cargo test --locked\n",
-        "  lints:\n    steps:\n      - name: t\n        working-directory: lints\n",
-        "        run: cargo test --locked\n",
         "  after:\n    steps:\n      - run: cargo test --workspace --locked\n",
         "        working-directory: ${{ github.workspace }}/lints\n",
+        "  commented: # a comment\n    steps:\n      - run: cargo test --locked\n",
+        "  lints:\n    steps:\n      - name: t\n        working-directory: lints\n",
+        "        run: cargo test --locked\n",
+        "  absolute:\n    steps:\n      - working-directory: /lints\n        run: cargo test\n",
+        "  below:\n    steps:\n      - run: cargo nextest run --locked\n",
+        "        working-directory: ${{ GitHub.Workspace }}/lints/ui\n",
         "  named:\n    steps:\n      - name: just test\n        run: echo\n",
         "  other:\n    steps:\n      - run: cargo build --workspace && cargo xtask test\n",
     );
@@ -169,10 +196,50 @@ fn test_jobs_are_found_in_every_shape() {
         "compact",
         "root",
         "toolchain",
+        "member",
+        "up",
         "next",
         "script",
+        "after",
+        "commented",
+        "absolute",
     ];
     assert_eq!(keys, expected, "every shape, and nothing else");
+}
+
+// Goal: a command that runs the workspace's tests is found in the spellings `runs_the_tests`
+// matches: a recipe of the justfile that runs them (`just check`, and `check-full` after another
+// recipe), in a quoted `run:` value or before a `;`, cargo's tests with a `+<toolchain>` in a
+// subshell, a ` #` inside quotes, which starts no comment, and `--all` for `--workspace` in
+// `lints/`. A recipe that runs no tests, `--all-targets` in `lints/`, and `just` as another
+// command's argument are not counted.
+#[test]
+fn test_commands_are_found_in_every_spelling() {
+    let workflow = concat!(
+        "name: x\njobs:\n",
+        "  check:\n    steps:\n      - run: just check\n",
+        "  full:\n    steps:\n      - run: just fmt check-full\n",
+        "  quoted:\n    steps:\n      - run: 'just check'\n",
+        "  semicolon:\n    steps:\n      - run: just check;echo done\n",
+        "  subshell:\n    steps:\n      - run: (cargo +nightly test)\n",
+        "  hash:\n    steps:\n      - run: echo \" #\" && just check\n",
+        "  all:\n    steps:\n      - run: cargo test --all\n        working-directory: lints\n",
+        "  recipe:\n    steps:\n      - run: just clippy tidy\n",
+        "  targets:\n    steps:\n      - run: cargo test --all-targets\n",
+        "        working-directory: lints\n",
+        "  argument:\n    steps:\n      - run: echo just; echo check\n",
+    );
+    let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
+    let expected = ["check", "full", "quoted", "semicolon", "subshell", "hash", "all"];
+    assert_eq!(keys, expected, "every spelling, and nothing else");
+}
+
+// Goal: the recipes that run the workspace's tests are read from the justfile: `test` and
+// `test-checked`, which run cargo's tests, and `check` and `check-full`, which depend on them.
+#[test]
+fn the_test_recipes_are_read_from_the_justfile() {
+    let recipes = test_recipes();
+    assert_eq!(recipes, ["check", "check-full", "test", "test-checked"], "the test recipes");
 }
 
 // Goal: the check accepts a job that installs the driver before its tests, and rejects the same
@@ -293,16 +360,15 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
         assert!(line.starts_with("- "), "job `{}`: a step starts with `- `: {line}", job.key);
         steps.push(index..index + 1);
     }
-    let adjacent =
-        steps.windows(2).all(|pair| matches!(pair, [first, second] if first.end == second.start));
-    assert!(adjacent, "job `{}`: each step ends where the next starts", job.key);
     steps
 }
 
 /// The index of the first line of `job` that runs the workspace's tests, and the end of its
-/// step's lines, or `None` if no step runs them. A step that sets a `working-directory:` other
-/// than the root runs cargo's tests of another workspace, such as `lints/`'s.
+/// step's lines, or `None` if no step runs them. Cargo without `--workspace` or `--all` runs the
+/// tests of the workspace its step's `working-directory:` is in (`in_root_workspace`), such as
+/// `lints/`'s own.
 fn first_tests(job: &Job) -> Option<(usize, usize)> {
+    let recipes = test_recipes();
     for step in steps_of(job) {
         let lines = job.lines.get(step.clone()).expect("a step's lines are the job's");
         let indents = job.indents.get(step.clone()).expect("a step's indents are the job's");
@@ -311,10 +377,10 @@ fn first_tests(job: &Job) -> Option<(usize, usize)> {
         let mut directory = keys.filter_map(|(line, _)| {
             line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
         });
-        let at_root = directory.all(is_root);
-        let tests = lines.iter().position(|line| match runs_the_tests(line) {
-            Some(Runner::Just) => true,
-            Some(Runner::Cargo) => at_root,
+        let in_root = directory.all(in_root_workspace);
+        let tests = lines.iter().position(|line| match runs_the_tests(line, &recipes) {
+            Some(Runner::Just | Runner::Workspace) => true,
+            Some(Runner::Cargo) => in_root,
             None => false,
         });
         if let Some(offset) = tests {
@@ -324,14 +390,46 @@ fn first_tests(job: &Job) -> Option<(usize, usize)> {
     None
 }
 
-/// Whether `directory`, a step's `working-directory:` value, is the repository's root: after
-/// its quotes, its spaces and a leading `${{ github.workspace }}` go, nothing is left but `.`
-/// and `/`, as in `.`, `'./'` or `"${{github.workspace}}/"`.
-fn is_root(directory: &str) -> bool {
+/// Whether cargo run in `directory`, a step's `working-directory:` value, works on the root
+/// workspace. The value loses its quotes, its spaces and a leading `${{ github.workspace }}` in
+/// any letter case, and is read from the repository's root, `.` and `..` resolved by name. Its
+/// directory is in the root workspace unless it or a directory above it below the root has a
+/// `Cargo.toml` with a `[workspace]` table of its own, as `lints/` has. So `.`, `'./'`,
+/// `apps/taskui` and `lints/..` are in the root workspace, and `lints/ui` is not. A directory
+/// this cannot read in the repository, such as another expression or an absolute path, counts
+/// as the root workspace's: the check then asks its job for the install too, which shows.
+fn in_root_workspace(directory: &str) -> bool {
+    const WORKSPACE: &str = "${{github.workspace}}";
     let unquoted = directory.trim().trim_matches(['"', '\'']);
     let compact: String = unquoted.chars().filter(|character| !character.is_whitespace()).collect();
-    let relative = compact.strip_prefix("${{github.workspace}}").unwrap_or(&compact);
-    relative.split('/').all(|part| part.is_empty() || part == ".")
+    let head = compact.get(..WORKSPACE.len());
+    let relative = if head.is_some_and(|prefix| prefix.eq_ignore_ascii_case(WORKSPACE)) {
+        compact.get(WORKSPACE.len()..).expect("the rest after the workspace's path")
+    } else if compact.starts_with(['$', '/']) {
+        return true;
+    } else {
+        compact.as_str()
+    };
+    let mut parts: Vec<&str> = Vec::new();
+    for part in relative.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.truncate(parts.len().saturating_sub(1));
+            }
+            name => parts.push(name),
+        }
+    }
+    let mut path = xtask::workspace_root();
+    for part in parts {
+        path.push(part);
+        // A directory without a manifest, or none at all, has no workspace of its own.
+        let manifest = fs::read_to_string(path.join("Cargo.toml")).unwrap_or_default();
+        if manifest.lines().any(|line| line.trim() == "[workspace]") {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether `job` installs Mesa's driver and the loader before it runs the workspace's tests,
@@ -385,46 +483,104 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-/// What runs a step's tests: `just`, whose recipes run at the root wherever the step is, or
-/// cargo, which runs the tests of the workspace in the step's directory.
+/// What runs a step's tests: a recipe of the root justfile, which runs at the root wherever the
+/// step is; cargo with `--workspace` or `--all`; or cargo without them, which runs the tests of
+/// the workspace that the step's directory is in.
 enum Runner {
     Just,
+    Workspace,
     Cargo,
 }
 
 /// What runs the tests on `line`, a job's trimmed line, if it runs them in one of the shapes
-/// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block, where the
-/// command contains `just test` (`just test-checked` too), or the words `cargo test` or
-/// `cargo nextest run`, with an optional `+<toolchain>` after `cargo`. Cargo's are the
-/// workspace's tests when its step runs at the root (`first_tests`): the root `Cargo.toml` is a
-/// virtual manifest with no `default-members`, so cargo's tests there are every member's, with
-/// or without `--workspace`. A step's `name:` runs nothing.
+/// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block. The
+/// command is cut into words at spaces, quotes and the shell's `;`, `&`, `|`, `(`, `)` and
+/// backquote. It runs the tests through `just` followed by a recipe of `recipes`
+/// (`test_recipes`), or through the words `cargo test` or `cargo nextest run`, with an optional
+/// `+<toolchain>` after `cargo`. The word `--all`, or the text `--workspace` anywhere in the
+/// command, makes cargo's the workspace's tests wherever it runs. A step's `name:` runs nothing.
+/// The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's tests at the
+/// root are every member's, with or without `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
 /// at all: `cargo` split from `test` by a trailing `\`, and cargo's aliases such as `cargo t`.
 /// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
 /// a missing install shows as a red run; what goes unchecked for it is an `if:` or
 /// `continue-on-error:` that hides its tests. Some commands are counted that run fewer tests or
-/// none of the workspace's: cargo narrowed by `-p` or `--manifest-path`, after a `cd` in the
-/// script, or under a `working-directory:` set by `defaults:` instead of the step. The check
-/// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
-fn runs_the_tests(line: &str) -> Option<Runner> {
+/// none of the workspace's: cargo narrowed by `-p` or `--manifest-path`, `--workspace` in
+/// `lints/`, cargo after a `cd` in the script, or under a `working-directory:` set by
+/// `defaults:` instead of the step. The check then asks such a job for the install too, a
+/// failure that shows and is fixed in the workflow.
+fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
     let step = line.strip_prefix("- ").unwrap_or(line);
     if step.starts_with("name:") {
         return None;
     }
     let command = step.strip_prefix("run:").map_or(step, str::trim_start);
-    let words: Vec<&str> = command.split_whitespace().collect();
-    let cargo = words.iter().enumerate().filter(|(_, word)| **word == "cargo").any(|(at, _)| {
-        let after = words.get(at + 1..).unwrap_or_default();
-        let toolchain = after.first().is_some_and(|word| word.starts_with('+'));
-        let subcommand = if toolchain { after.get(1..).unwrap_or_default() } else { after };
-        subcommand.first() == Some(&"test") || subcommand.starts_with(&["nextest", "run"])
+    let separator = |character: char| matches!(character, ';' | '&' | '|' | '(' | ')' | '`');
+    let unquoted = command.replace(['"', '\''], " ");
+    let segments: Vec<Vec<&str>> =
+        unquoted.split(separator).map(|segment| segment.split_whitespace().collect()).collect();
+    let just = segments.iter().any(|words| {
+        let mut after = words.iter().skip_while(|word| **word != "just").skip(1);
+        after.any(|word| recipes.iter().any(|recipe| recipe == word))
     });
-    if command.contains("just test") {
+    if just {
         return Some(Runner::Just);
     }
-    cargo.then_some(Runner::Cargo)
+    let cargo = segments.iter().any(|words| {
+        let after = words.iter().skip_while(|word| **word != "cargo").skip(1);
+        let mut rest = after.skip_while(|word| word.starts_with('+'));
+        let first = rest.next();
+        first == Some(&"test") || (first == Some(&"nextest") && rest.next() == Some(&"run"))
+    });
+    if !cargo {
+        return None;
+    }
+    let all = segments.iter().flatten().any(|word| *word == "--all");
+    Some(if all || command.contains("--workspace") { Runner::Workspace } else { Runner::Cargo })
+}
+
+/// The recipes of the root justfile that run the workspace's tests: those whose lines run them
+/// (`runs_the_tests`, at the root), and those that depend on or run such a recipe, as `check`
+/// depends on `test`. A recipe's header is a line at the left margin, `<name> [arguments]:
+/// <dependencies>`, and its lines are the indented lines below it. A setting such as
+/// `set shell := ...` reads as a recipe with no lines, which runs nothing.
+fn test_recipes() -> Vec<String> {
+    let justfile = read("justfile");
+    let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
+    for line in justfile.lines() {
+        if line.starts_with([' ', '\t']) {
+            let recipe = recipes.last_mut().expect("a recipe's lines come after its header");
+            recipe.2.push(line.trim());
+            continue;
+        }
+        let header = without_comment(line).trim();
+        if header.is_empty() {
+            continue;
+        }
+        let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
+        let name = head.split_whitespace().next().expect("a recipe has a name");
+        recipes.push((name, needs.split_whitespace().collect(), Vec::new()));
+    }
+    let mut found: Vec<String> = Vec::new();
+    // Each round adds at least one recipe, or ends the search.
+    for _ in 0..=recipes.len() {
+        let runs = |(name, needs, lines): &&(&str, Vec<&str>, Vec<&str>)| {
+            let known = |recipe: &str| found.iter().any(|done| done == recipe);
+            let tests = |line: &&str| runs_the_tests(line, &found).is_some();
+            !known(name) && (needs.iter().any(|need| known(need)) || lines.iter().any(tests))
+        };
+        let new: Vec<String> =
+            recipes.iter().filter(runs).map(|recipe| recipe.0.to_owned()).collect();
+        if new.is_empty() {
+            break;
+        }
+        found.extend(new);
+    }
+    assert!(!found.is_empty(), "the justfile has a recipe that runs the tests");
+    found.sort();
+    found
 }
 
 /// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
