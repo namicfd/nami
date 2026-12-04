@@ -7,8 +7,8 @@
 //! - `post-edit`: formats an edited Rust file with the rustfmt of the pinned nightly, as `just fmt`
 //!   does ([`crate::fmt`]), and runs on the edited file every tidy rule that needs only that file:
 //!   Rust sources, manifests, ADRs and the style guide.
-//! - `stop`: runs `just check dylint` before an agent or subagent may finish, unless the working
-//!   state is the unchanged base or has already passed.
+//! - `stop`: runs the gate, `bazel/check.sh` or else `just check dylint`, before an agent or
+//!   subagent may finish, unless the working state is the unchanged base or has already passed.
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
 //!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the pinned
 //!   one.
@@ -33,9 +33,11 @@
 //! the exit code. The checkout's own code runs only as a check, a plain command with a deadline
 //! whose process group is killed when the deadline passes:
 //!
-//! - At stop, the gate is `just check dylint` in whatever nami checkout is around the `cwd`, as on
-//!   `main`: that runs the checkout's own `justfile` and code, wherever it came from. A gate that
-//!   fails, cannot start or runs out of time is a failed gate, never a pass.
+//! - At stop, the gate is the checkout's `bazel/check.sh`, which runs `just check dylint`'s checks
+//!   with Bazel, or `just check dylint` where the checkout has no Bazel build or no bazelisk is
+//!   installed; the hook says which, and why ([`GateRun`]). Either runs the checkout's own code,
+//!   wherever it came from. A gate that fails, cannot start or runs out of time is a failed gate,
+//!   never a pass.
 //! - After an edit in another worktree of this repository, the file is formatted by the rustfmt of
 //!   the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that new rules
 //!   on a branch apply to it. Such a worktree is one whose git toplevel is the checkout, whose git
@@ -61,7 +63,13 @@
 //! the gate, yet the recorded pass names the state from before. Any later change makes a new
 //! fingerprint and runs the gate again; only a state that returns exactly to the recorded one
 //! is skipped. CI checks every pushed state regardless (ADR-0009).
+//!
+//! With Bazel, a state that is neither skipped nor recorded still costs little when its checks
+//! already passed: Bazel caches each test and build step by its inputs, so a `bazel test` that
+//! the agent ran by hand, or an earlier gate on any state with the same inputs, counts without a
+//! ledger of its own (ADR-20261204-1031).
 
+use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -112,6 +120,15 @@ pub const STOP_BLOCKS_MAX: u32 = 3;
 
 /// The `just` recipes of the stop gate: the fast gate and the recursion lint (ADR-0006).
 const GATE_RECIPES: [&str; 2] = ["check", "dylint"];
+
+/// The checkout's Bazel stop gate: the same checks as [`GATE_RECIPES`], cached by Bazel.
+const BAZEL_GATE: &str = "bazel/check.sh";
+
+/// The file that makes a checkout a Bazel workspace.
+const BAZEL_MODULE: &str = "MODULE.bazel";
+
+/// Where `bazel/bazel.sh` looks for bazelisk when `PATH` has none, below the checkout.
+const LOCAL_BAZELISK: &str = "tools-local/bazelisk";
 
 /// Where the stop gate keeps its state, below the checkout root.
 const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
@@ -654,7 +671,8 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         discard(attempts.as_deref());
         return ExitCode::SUCCESS;
     }
-    let output = match run_gate(root) {
+    let gate = GateRun::choose(root, env::var_os("PATH").as_deref());
+    let output = match run_gate(root, &gate) {
         Ok(()) => {
             if let Some(fingerprint) = tree
                 && let Err(error) = fs::write(state.join(GATE_PASSED_FILE), fingerprint)
@@ -671,16 +689,71 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
     } else {
         StopHook::Inactive
     };
-    stop_failed(attempts.as_deref(), stop_hook, &tail(&output, FEEDBACK_LINES_MAX))
+    let output_tail = tail(&output, FEEDBACK_LINES_MAX);
+    stop_failed(attempts.as_deref(), stop_hook, &gate, &output_tail)
 }
 
-/// Runs `just check dylint` in `root` with the toolchain it pins, within [`GATE_SECONDS_MAX`].
+/// How the stop gate runs in a checkout.
+#[derive(Debug, PartialEq, Eq)]
+enum GateRun {
+    /// The checkout's [`BAZEL_GATE`], with Bazel's cache.
+    Bazel,
+    /// `just check dylint`, because Bazel is not available, for the reason given.
+    Just {
+        /// Why Bazel is not available, as the hook reports it.
+        why: String,
+    },
+}
+
+impl GateRun {
+    /// Chooses Bazel when the checkout at `root` has a Bazel build and its gate script, and
+    /// bazelisk is on `path` (the `PATH` the gate inherits) or in [`LOCAL_BAZELISK`], where
+    /// `bazel/bazel.sh` finds it; otherwise `just`, with the reason.
+    fn choose(root: &Path, path: Option<&OsStr>) -> Self {
+        let missing =
+            [BAZEL_MODULE, BAZEL_GATE].into_iter().find(|file| !root.join(file).is_file());
+        if let Some(file) = missing {
+            return Self::Just { why: format!("the checkout has no `{file}`") };
+        }
+        let on_path = path.is_some_and(|directories| {
+            env::split_paths(directories).any(|directory| directory.join("bazelisk").is_file())
+        });
+        if on_path || root.join(LOCAL_BAZELISK).is_file() {
+            Self::Bazel
+        } else {
+            Self::Just { why: format!("no bazelisk on `PATH` or in `{LOCAL_BAZELISK}`") }
+        }
+    }
+
+    /// The gate as its messages name it.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Bazel => "`bazel/check.sh` (Bazel's `just check dylint`)",
+            Self::Just { .. } => "`just check dylint`",
+        }
+    }
+
+    /// The line that says why the gate fell back to `just`, if it did. A failed gate prints it,
+    /// so that the agent knows that Bazel's cache was not used.
+    fn fallback_note(&self) -> Option<String> {
+        match self {
+            Self::Bazel => None,
+            Self::Just { why } => Some(format!("(Not run with Bazel: {why}.)")),
+        }
+    }
+}
+
+/// Runs the gate `gate` in `root` with the toolchain it pins, within [`GATE_SECONDS_MAX`].
 /// Returns the output of a gate that did not pass: one that failed, could not start, or ran
 /// out of time. Each of them is a failed gate.
-fn run_gate(root: &Path) -> Result<(), String> {
-    let mut just = Command::new("just");
-    let command = just
-        .args(GATE_RECIPES)
+fn run_gate(root: &Path, gate: &GateRun) -> Result<(), String> {
+    let (program, arguments): (PathBuf, &[&str]) = match gate {
+        GateRun::Bazel => (root.join(BAZEL_GATE), &[]),
+        GateRun::Just { .. } => (PathBuf::from("just"), &GATE_RECIPES),
+    };
+    let mut gate_command = Command::new(program);
+    let command = gate_command
+        .args(arguments)
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
         .env_remove(TOOLCHAIN_VARIABLES[1]);
@@ -688,13 +761,20 @@ fn run_gate(root: &Path) -> Result<(), String> {
     match run_bounded(command, None, &output_log(root, "gate"), &mut budget) {
         Outcome::Exited(0, _) => Ok(()),
         Outcome::Exited(_, printed) => Err(printed.both()),
-        Outcome::CouldNotRun(reason) => Err(format!("`just check dylint` {reason}")),
+        Outcome::CouldNotRun(reason) => Err(format!("{} {reason}", gate.name())),
     }
 }
 /// Reports a failed gate: blocks the stop, or gives up once the session has been blocked
 /// [`STOP_BLOCKS_MAX`] times in a row. `attempts` is the session's counter file, if the payload
 /// names a session.
-fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) -> ExitCode {
+fn stop_failed(
+    attempts: Option<&Path>,
+    stop_hook: StopHook,
+    gate_run: &GateRun,
+    output_tail: &str,
+) -> ExitCode {
+    let gate = gate_run.name();
+    let note = gate_run.fallback_note();
     let mut decision = failure_decision(attempts.map(failures_stored), stop_hook);
     if let (Failure::Block { attempt }, Some(file)) = (decision, attempts)
         && let Err(error) = fs::write(file, attempt.to_string())
@@ -706,15 +786,21 @@ fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) 
     match decision {
         Failure::Block { attempt } => {
             eprintln!(
-                "`just check dylint` fails, so the work is not done yet. This is blocked stop \
-                 {attempt} of {STOP_BLOCKS_MAX}. Fix these and try again:"
+                "{gate} fails, so the work is not done yet. This is blocked stop {attempt} of \
+                 {STOP_BLOCKS_MAX}. Fix these and try again:"
             );
+            if let Some(line) = &note {
+                eprintln!("{line}");
+            }
             eprintln!("{output_tail}");
             ExitCode::from(EXIT_FEEDBACK)
         }
         Failure::GiveUp => {
             discard(attempts);
-            eprintln!("STOP GATE STILL FAILING: `just check dylint` does not pass.");
+            eprintln!("STOP GATE STILL FAILING: {gate} does not pass.");
+            if let Some(line) = &note {
+                eprintln!("{line}");
+            }
             eprintln!("The work is NOT done, and CI will reject it.");
             eprintln!("This hook has stopped blocking only so that the agent is not trapped.");
             eprintln!("The last output of the gate:");
@@ -1263,8 +1349,9 @@ mod tests {
     use std::{env, fs, io, process, slice};
 
     use super::{
-        EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place,
-        gate_decision, json_bool_field, json_string_field,
+        BAZEL_GATE, BAZEL_MODULE, EXIT_FEEDBACK, Failure, Gate, GateRun, LOCAL_BAZELISK,
+        STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place, gate_decision,
+        json_bool_field, json_string_field,
     };
     use crate::json;
     use crate::json::Value;
@@ -1706,6 +1793,30 @@ mod tests {
         assert_eq!(gate_decision(state, elsewhere, None), Gate::Run, "changed, never passed");
         assert_eq!(gate_decision(None, &[], None), Gate::Run, "no fingerprint");
         assert_eq!(gate_decision(None, base, state), Gate::Run, "no fingerprint, known others");
+    }
+
+    // Goal: the gate runs with Bazel only where the checkout has a Bazel build and its gate
+    // script and bazelisk is on PATH or in tools-local/, and otherwise falls back to `just`
+    // with a reason that names what is missing.
+    #[test]
+    fn the_gate_runs_with_bazel_only_where_it_can() {
+        let scratch = Scratch::new("hook-gate-run");
+        let root = scratch.root();
+        let bin = root.join("bin");
+        let just = |gate: GateRun, missing: &str| match gate {
+            GateRun::Just { why } => assert!(why.contains(missing), "{why} names {missing}"),
+            GateRun::Bazel => panic!("Bazel chosen although {missing} is missing"),
+        };
+        just(GateRun::choose(root, Some(bin.as_os_str())), BAZEL_MODULE);
+        scratch.write(BAZEL_MODULE, "module(name = \"nami\")\n");
+        just(GateRun::choose(root, Some(bin.as_os_str())), BAZEL_GATE);
+        scratch.write(BAZEL_GATE, "#!/bin/sh\n");
+        just(GateRun::choose(root, Some(bin.as_os_str())), "bazelisk");
+        just(GateRun::choose(root, None), "bazelisk");
+        scratch.write("bin/bazelisk", "#!/bin/sh\n");
+        assert_eq!(GateRun::choose(root, Some(bin.as_os_str())), GateRun::Bazel);
+        scratch.write(LOCAL_BAZELISK, "#!/bin/sh\n");
+        assert_eq!(GateRun::choose(root, None), GateRun::Bazel, "tools-local/ counts too");
     }
 
     // Goal: a session is blocked exactly STOP_BLOCKS_MAX times in a row, whatever

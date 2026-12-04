@@ -498,6 +498,8 @@ fn stop_without_a_session_follows_stop_hook_active() {
     let first = scratch.stop(None, StopHook::Inactive);
     assert_eq!(first.code, Some(2), "the first failure blocks: {}", first.stderr);
     assert!(first.stderr.contains("blocked stop 3 of 3"), "and says it is the last block");
+    let fallback = "(Not run with Bazel: the checkout has no `MODULE.bazel`.)";
+    assert!(first.stderr.contains(fallback), "and why Bazel did not run: {}", first.stderr);
     let second = scratch.stop(None, StopHook::Active);
     assert_eq!(second.code, Some(1), "the second failure gives up: {}", second.stderr);
     assert!(second.stderr.starts_with("STOP GATE STILL FAILING"), "{}", second.stderr);
