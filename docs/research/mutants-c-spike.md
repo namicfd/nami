@@ -196,12 +196,12 @@ Notes on the table:
 - **[cargo-gamma](https://docs.rs/cargo-gamma)** 0.8.0 (Microsoft
   [ox-tools](https://github.com/microsoft/ox-tools/tree/main/crates/cargo-gamma), MIT,
   first released 2026-09-03, 0.8.0 on 2026-11-25) builds one schema per crate in a scratch
-  copy, with an environment-variable selector. It orders tests by the reach it learns as it goes, and
-  leaves the code under test unchanged. Its 146 mutation operators are its own, so its counts
-  can't be compared with cargo-mutants'. Not measured: installing a new third-party tool was
-  refused in this session, and installing it needs the maintainer's OK. The maintainer gave
-  it for the trial at the end of this report, which found that the selector is the
-  environment variable `GAMMA_ACTIVE`, the hazard named for mutagen above.
+  copy, with an environment-variable selector. It orders tests by the reach it learns as it
+  goes, and leaves the code under test unchanged. Its 146 mutation operators are its own, so
+  its counts can't be compared with cargo-mutants'. Not measured: installing a new
+  third-party tool was refused in this session, and installing it needs the maintainer's OK.
+  The maintainer gave it for the trial at the end of this report, which found that the
+  selector is the environment variable `GAMMA_ACTIVE`, the hazard named for mutagen above.
 
 ## Recommendation
 
@@ -249,9 +249,9 @@ was committed for it except this section.
   spike's schemata alone had 11.6x to 13x. Against that, gamma was faster on `json.rs` plus
   `hook.rs` in every mode and on `lints.rs` under libtest, and slower on `kernels` and on
   `lints.rs` under nextest; with selection on `lints.rs`, gamma's 7.3x beat the spike's
-  schemata plus selection (6.7x). Its `--nextest` mode is the slow one: it runs one test process at a time per mutant.
-  Under libtest (its default) the same verdicts came 1.9x to 3.6x sooner than under nextest
-  at a similar load.
+  schemata plus selection (6.7x). Its `--nextest` mode is the slow one: it runs one test
+  process at a time per mutant. Under libtest (its default) the same verdicts came 1.9x to
+  3.6x sooner than under nextest at a similar load.
 - **It makes a different set of mutants.** 1,626 against 426 on the three samples (3.8x).
   It does not make 91 of cargo-mutants' mutants, 60 of them caught today; with
   `--mutators all` that drops to 66, of which 35 are caught. It makes 1,291 that cargo-mutants
