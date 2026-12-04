@@ -1074,7 +1074,8 @@ fn derives_default(attribute: &Attribute) -> bool {
 // or `is_nan`, or whose name starts with `eq_` or ends with `_eq` (ADR-0006, Known gaps). Tidy
 // has no types, so a float operand is recognised by its syntax alone.
 
-/// Function names, besides those that contain `eq`, in which `float_cmp` is silent.
+/// Function names, besides those that contain `eq`, that the rule checks: `float_cmp` is
+/// silent in them too.
 const FLOAT_CMP_SILENT_NAMES: [&str; 2] = ["ne", "is_nan"];
 
 /// The float types a parameter can be declared with.

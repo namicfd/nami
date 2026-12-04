@@ -155,8 +155,17 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/setup
       # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
-      # shard that tests a taskui mutant runs them, its baseline first.
+      # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
+      # the packages come from `main`'s cache when it holds them, and a pull request's run saves
+      # none, so this job has no save step.
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -165,8 +174,30 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
           fi
       - name: Diff against the base branch
         env:
