@@ -2,8 +2,9 @@
 //! the workflow it changes. Also the configuration that `just deny` runs with, which CI runs.
 //!
 //! The workflows are read as lines, without a YAML parser, in the shapes they use: a job starts
-//! at a key indented by two spaces under `jobs:`, and a step's command is a `run:` line or the
-//! lines of its `run: |` block. A workflow in any other shape fails these tests.
+//! at a key indented by two spaces under `jobs:`, perhaps with a comment after it, the job's own
+//! keys are indented by four, and a step's command is a `run:` line or the lines of its `run: |`
+//! block. A workflow in any other shape fails these tests.
 
 use std::fs;
 use std::ops::Range;
@@ -39,51 +40,34 @@ impl Job {
 }
 
 /// The jobs of `workflow`, in order. A job starts at a line under `jobs:` that is indented by
-/// two spaces and ends in `:`, and runs to the next such line. A trailing comment is left out of
-/// every line (`without_comment`), so `tests: # the tests` starts a job too.
+/// two spaces and ends in `:`, before any ` #` comment, and runs to the next such line. Any
+/// other line at two spaces fails, as does a job whose first key is not at four.
 fn jobs(workflow: &str) -> Vec<Job> {
     let (_, body) = workflow.split_once("\njobs:\n").expect("the workflow has `jobs:`");
     let mut found: Vec<Job> = Vec::new();
     for line in body.lines() {
-        let trimmed = without_comment(line).trim();
+        let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
         let indent = line.len() - line.trim_start().len();
         assert!(indent >= 2, "every line under `jobs:` is indented: {line}");
-        if let Some(key) = trimmed.strip_suffix(':').filter(|_| indent == 2) {
+        if indent == 2 {
+            let uncommented =
+                trimmed.split_once(" #").map_or(trimmed, |(before, _)| before.trim_end());
+            let named = uncommented.strip_suffix(':');
+            let key = named.unwrap_or_else(|| panic!("a job's key under `jobs:`: {line}"));
             found.push(Job { key: key.to_owned(), lines: Vec::new(), indents: Vec::new() });
             continue;
         }
         let job = found.last_mut().unwrap_or_else(|| panic!("a job before {line}"));
+        let first = job.lines.is_empty();
+        assert!(!first || indent == 4, "job `{}`'s keys are indented by four: {line}", job.key);
         job.lines.push(trimmed.to_owned());
         job.indents.push(indent);
     }
     assert!(!found.is_empty(), "the workflow has jobs");
     found
-}
-
-/// `line` up to its comment: a `#` at the start or after a space or tab, outside quotes. That is
-/// bash's rule, so a line of a `run: |` block loses only its comment, and YAML's on a key's line
-/// whose value holds no quote or is quoted whole. Known limit: in a plain value with a quote
-/// inside, such as `run: echo " #" && just test`, YAML ends the value at ` #` and this keeps the
-/// rest, so the check may count a command that does not run, and asks its job for the install.
-/// Backslash escapes are not read: a `#` after an escaped quote may end a line too early.
-fn without_comment(line: &str) -> &str {
-    let mut quote = None;
-    let mut previous = ' ';
-    for (at, character) in line.char_indices() {
-        match (quote, character) {
-            (None, '#') if previous == ' ' || previous == '\t' => {
-                return line.get(..at).expect("a comment starts at a character");
-            }
-            (None, '"' | '\'') => quote = Some(character),
-            (Some(open), _) if character == open => quote = None,
-            _ => {}
-        }
-        previous = character;
-    }
-    line
 }
 
 /// Fails if a line of `job` starts with one of `keys`, such as `continue-on-error:`, which
@@ -139,8 +123,50 @@ fn ci_installs_software_vulkan() {
     let keys: Vec<&str> = testing.iter().map(|job| job.key.as_str()).collect();
     assert_eq!(keys, ["tests", "release-checked"], "the jobs that run the workspace's tests");
     for job in &testing {
-        assert_eq!(check_vulkan(job), Ok(()), "job `{}`", job.key);
+        assert_eq!(check_test_job(job), Ok(()), "job `{}`", job.key);
     }
+}
+
+// Goal: every job of every workflow that tests mutants with cargo-mutants first installs
+// Mesa's software Vulkan driver and the loader when the runner lacks them, as the test jobs do
+// (`ci_installs_software_vulkan`): a shard whose mutants include taskui's runs its renders,
+// in the baseline and for each mutant. The jobs are found by their command, in any shape
+// (`mutation_jobs_are_found_in_every_shape`), and none of them may skip the install or the
+// mutants (`a_skipped_mutation_step_is_rejected`). Only `mutants (diff, advisory)` may fail
+// while it passes, through its job-level `continue-on-error:` (ADR-0009). Each job's own
+// conditions are read, not those of the jobs it `needs:`: `mutants (full) shards` runs only on
+// the schedule and by hand, and skips `mutants-full` with it, as it should.
+#[test]
+fn mutation_jobs_install_software_vulkan() {
+    let directory = xtask::workspace_root().join(".github/workflows");
+    let entries =
+        fs::read_dir(&directory).unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+    let mut files: Vec<String> = Vec::new();
+    for entry in entries {
+        let path = entry.expect("a directory entry").path();
+        let extension = path.extension().and_then(|extension| extension.to_str());
+        if matches!(extension, Some("yml" | "yaml")) {
+            let name = path.file_name().expect("an entry has a name").to_string_lossy();
+            files.push(name.into_owned());
+        }
+    }
+    files.sort();
+    assert!(files.contains(&"mutants.yml".to_owned()), "the workflows: {files:?}");
+    let mut found: Vec<String> = Vec::new();
+    for file in &files {
+        for job in mutation_jobs(&read(&format!(".github/workflows/{file}"))) {
+            assert_eq!(mutant_check(&job), Ok(()), "{file}: job `{}`", job.key);
+            let advisory = file == "mutants.yml" && job.key == "mutants-diff";
+            let failing = at_job_level(&job, "continue-on-error:");
+            assert!(advisory || !failing, "{file}: job `{}` fails when it fails", job.key);
+            found.push(format!("{file}: {}", job.key));
+        }
+    }
+    assert_eq!(
+        found,
+        ["mutants.yml: mutants-diff", "post-merge.yml: mutants-full"],
+        "the jobs that test mutants"
+    );
 }
 
 // Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
@@ -150,11 +176,12 @@ fn ci_installs_software_vulkan() {
 // `working-directory:`, with the root in any spelling (quoted, without spaces, in another
 // letter case, with a trailing `/` or a trailing comment), in a member such as `apps/taskui`, in
 // `lints/..`, and in an absolute path, which this cannot read (`in_root_workspace`). In `lints/`
-// or below it, `lints/`'s own workspace, it is not counted, whether the directory is set before or
-// after the `run:`, and the directory does not carry over to the next step. Cargo with
-// `--workspace` counts in any directory, as `just`'s recipes do, which run at the root. A
-// `working-directory:` line inside a `run: |` block is the script's text, not the step's key. A job
-// key after the steps ends them, and a job key with a trailing comment starts a job. A step's name
+// or below it, `lints/`'s own workspace, it is not counted, also with a trailing comment, whether
+// the directory is set before or after the `run:`, and the directory does not carry over to the
+// next step. Cargo with `--workspace` counts in any directory, as `just`'s recipes do, which run at
+// the root. A `working-directory:` line inside a `run: |` block is the script's text, not the
+// step's key. A job key after the steps ends them, also where the steps are written at the
+// indentation of `steps:`, and a job key with a trailing comment starts a job. A step's name
 // runs nothing, and nor does another cargo command.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
@@ -184,7 +211,9 @@ fn test_jobs_are_found_in_every_shape() {
         "  after:\n    steps:\n      - run: cargo test --workspace --locked\n",
         "        working-directory: ${{ github.workspace }}/lints\n",
         "  commented: # a comment\n    steps:\n      - run: cargo test --locked\n",
-        "  lints:\n    steps:\n      - name: t\n        working-directory: lints\n",
+        "  flat:\n    steps:\n    - run: echo\n    timeout-minutes: 5\n",
+        "    env:\n      X: cargo test\n",
+        "  lints:\n    steps:\n      - name: t\n        working-directory: lints # its own\n",
         "        run: cargo test --locked\n",
         "  absolute:\n    steps:\n      - working-directory: /lints\n        run: cargo test\n",
         "  below:\n    steps:\n      - run: cargo nextest run --locked\n",
@@ -217,8 +246,8 @@ fn test_jobs_are_found_in_every_shape() {
 // Goal: a command that runs the workspace's tests is found in the spellings `runs_the_tests`
 // matches: a recipe of the justfile that runs them (`just check`, and `check-full` after another
 // recipe), in a quoted `run:` value or before a `;`, cargo's tests with a `+<toolchain>` in a
-// subshell, cargo and `just` called by their paths, a ` #` inside quotes in a `run: |` block,
-// which starts no comment there, and `--all` for `--workspace` in `lints/`. A recipe that runs
+// subshell or against a redirection, cargo and `just` called by their paths or after a backslash,
+// and `--all` for `--workspace` in `lints/`. A recipe that runs
 // no tests, `--all-targets` in `lints/`, and `just` as another command's argument are not
 // counted.
 #[test]
@@ -230,7 +259,8 @@ fn test_commands_are_found_in_every_spelling() {
         "  quoted:\n    steps:\n      - run: 'just check'\n",
         "  semicolon:\n    steps:\n      - run: just check;echo done\n",
         "  subshell:\n    steps:\n      - run: (cargo +nightly test)\n",
-        "  hash:\n    steps:\n      - run: |\n          echo \" #\" && just check\n",
+        "  redirected:\n    steps:\n      - run: cargo nextest run>log\n",
+        "  escaped:\n    steps:\n      - run: \\just check\n",
         "  paths:\n    steps:\n      - run: ~/.cargo/bin/cargo test --locked\n",
         "  recipe-path:\n    steps:\n      - run: /usr/bin/just check\n",
         "  all:\n    steps:\n      - run: cargo test --all\n        working-directory: lints\n",
@@ -240,8 +270,18 @@ fn test_commands_are_found_in_every_spelling() {
         "  argument:\n    steps:\n      - run: echo just; echo check\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
-    let expected =
-        ["check", "full", "quoted", "semicolon", "subshell", "hash", "paths", "recipe-path", "all"];
+    let expected = [
+        "check",
+        "full",
+        "quoted",
+        "semicolon",
+        "subshell",
+        "redirected",
+        "escaped",
+        "paths",
+        "recipe-path",
+        "all",
+    ];
     assert_eq!(keys, expected, "every spelling, and nothing else");
 }
 
@@ -253,9 +293,10 @@ fn the_test_recipes_are_read_from_the_justfile() {
     assert_eq!(recipes, ["check", "check-full", "test", "test-checked"], "the test recipes");
 }
 
-// Goal: a recipe's lines are read without just's `@` and `-` prefixes, and an alias of a test
-// recipe is a test recipe, while a recipe and an alias that run no tests are not. A job that
-// runs such a recipe or alias, or any recipe whose name starts with `test`, is selected.
+// Goal: a recipe whose line calls cargo after just's `@` or `-` prefix runs the tests, and an
+// alias of a test recipe is a test recipe, while a recipe and an alias that run no tests are
+// not. A job that runs such a recipe or alias, or any recipe whose name starts with `test`, is
+// selected.
 #[test]
 fn recipes_are_read_through_prefixes_and_aliases() {
     let justfile = concat!(
@@ -273,22 +314,142 @@ fn recipes_are_read_through_prefixes_and_aliases() {
     assert!(!tests("run: just f") && !tests("run: just fmt"), "nothing that runs no tests");
 }
 
+// Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
+// a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain>
+// mutants`, `cargo-mutants mutants`, a run after a listing on the same line, a job whose key
+// has a comment after it, a run (by `cargo` or by `cargo-mutants`) in a subshell, a
+// substitution, a quoted `bash -c` or against a redirection, a cargo option with or without a
+// value (`-q`, `-C xtask`, `--manifest-path`), `cargo` after a just recipe's `@` or a path,
+// cargo-mutants by its path, and a run after quoted text with a ` #` in it. A listing
+// of the mutants (`--list`, also in a `run: >-` block and in a substitution), the install of
+// cargo-mutants, prose that names it, a step's name and a job that runs only the tests are not
+// counted.
+#[test]
+fn mutation_jobs_are_found_in_every_shape() {
+    let workflow = concat!(
+        "name: x\njobs:\n",
+        "  plain:\n    steps:\n      - name: m\n        run: cargo mutants --in-diff pr.diff\n",
+        "  dash:\n    steps:\n      - run: cargo mutants --shard 0/2\n",
+        "  block:\n    steps:\n      - name: m\n        run: |\n",
+        "          cargo mutants --shard \"$SHARD\" \\\n            --no-shuffle\n",
+        "  toolchain:\n    steps:\n      - run: cargo +nightly mutants --shard 0/2\n",
+        "  binary:\n    steps:\n      - run: timeout 600 cargo-mutants mutants\n",
+        "  both:\n    steps:\n      - run: cargo mutants --list > all && cargo mutants\n",
+        "  commented:  # a comment\n    steps:\n      - run: cargo mutants\n",
+        "  subshell:\n    steps:\n      - run: (cd xtask && cargo mutants)\n",
+        "  substituted:\n    steps:\n      - run: out=$(cargo mutants --shard 0/2)\n",
+        "  quoted:\n    steps:\n      - run: bash -c \"cargo mutants --shard 0/2\"\n",
+        "  redirected:\n    steps:\n      - run: cargo mutants>log\n",
+        "  option:\n    steps:\n      - run: cargo -q mutants\n",
+        "  directory:\n    steps:\n      - run: cargo -C xtask mutants\n",
+        "  manifest:\n    steps:\n      - run: cargo --manifest-path x/Cargo.toml mutants\n",
+        "  binaryquoted:\n    steps:\n      - run: bash -c \"cargo-mutants mutants\"\n",
+        "  binarysubshell:\n    steps:\n      - run: (cd xtask && cargo-mutants mutants)\n",
+        "  binarysubstituted:\n    steps:\n      - run: out=$(cargo-mutants mutants)\n",
+        "  binaryredirected:\n    steps:\n      - run: cargo-mutants mutants>log\n",
+        "  recipe:\n    steps:\n      - run: \"@cargo mutants --shard 0/2\"\n",
+        "  cargopath:\n    steps:\n      - run: ~/.cargo/bin/cargo mutants --shard 0/2\n",
+        "  binarypath:\n    steps:\n      - run: ~/.cargo/bin/cargo-mutants mutants\n",
+        "  hash:\n    steps:\n      - run: echo \"Shard # $SHARD\" && cargo mutants\n",
+        "  prose:\n    steps:\n      - run: echo \"cargo-mutants exited with 2\"\n",
+        "  list:\n    steps:\n      - run: cargo mutants --list --colors never\n",
+        "  quotedlist:\n    steps:\n      - run: out=$(cargo mutants --list)\n",
+        "  folded:\n    steps:\n      - name: l\n        run: >-\n",
+        "          cargo mutants --list --shard \"$SHARD\"\n          > shard.list\n",
+        "  install:\n    steps:\n      - run: cargo install --locked cargo-mutants@27.1.0\n",
+        "  named:\n    steps:\n      - name: cargo mutants\n        run: echo\n",
+        "  tests:\n    steps:\n      - run: just test\n",
+    );
+    let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
+    let expected = [
+        "plain",
+        "dash",
+        "block",
+        "toolchain",
+        "binary",
+        "both",
+        "commented",
+        "subshell",
+        "substituted",
+        "quoted",
+        "redirected",
+        "option",
+        "directory",
+        "manifest",
+        "binaryquoted",
+        "binarysubshell",
+        "binarysubstituted",
+        "binaryredirected",
+        "recipe",
+        "cargopath",
+        "binarypath",
+        "hash",
+    ];
+    assert_eq!(keys, expected, "every shape, and nothing else");
+}
+
+// Goal: a line at a job key's indentation that is no key fails the reading, rather than
+// joining the job above it, where the checks would not see it as a job of its own.
+#[test]
+#[should_panic(expected = "a job's key under `jobs:`")]
+fn a_line_at_a_jobs_indentation_that_is_no_key_fails() {
+    let workflow = "name: x\njobs:\n  tests:\n    steps:\n      - run: echo\n  stray\n";
+    assert!(jobs(workflow).is_empty(), "the reading fails before it returns");
+}
+
+// Goal: no composite action's manifest at any depth under `.github/actions/` and no recipe of
+// the justfile runs cargo-mutants on a line of its own, so that such a run in CI is a line of a
+// workflow's job, where `mutation_jobs_install_software_vulkan` finds it. A job that ran
+// mutants through `uses:` of such an action or through a `just` recipe would not be found: when
+// one is added, this fails, and the check must learn to follow it. Known limits, in
+// `runs_mutants`: a script that a line calls, and a program that runs cargo-mutants itself,
+// such as the ratchet's `cargo xtask ratchet`, which mutates only `xtask` and `lints`.
+#[test]
+fn mutants_run_only_from_workflow_jobs() {
+    let root = xtask::workspace_root();
+    let mut files = vec!["justfile".to_owned()];
+    let mut pending = vec![root.join(".github/actions")];
+    for _ in 0..1000 {
+        let Some(directory) = pending.pop() else { break };
+        let entries = fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            let name = path.file_name().expect("an entry has a name");
+            let manifest = name == "action.yml" || name == "action.yaml";
+            if path.is_dir() {
+                pending.push(path);
+            } else if manifest {
+                let relative = path.strip_prefix(&root).expect("under the repository root");
+                files.push(relative.to_string_lossy().into_owned());
+            } else {
+                // Any other file of an action, such as a script that a step calls, is not read:
+                // a known limit, in `runs_mutants`.
+            }
+        }
+    }
+    assert!(pending.is_empty(), "the walk ends within 1000 directories: {pending:?}");
+    assert!(files.len() > 1, "the setup action is read: {files:?}");
+    for file in &files {
+        let text = read(file);
+        let lines = text.lines().map(str::trim).filter(|line| !line.starts_with('#'));
+        for line in lines {
+            assert!(!runs_mutants(line), "{file} runs no mutants: {line}");
+        }
+    }
+}
+
 // Goal: the check accepts a job that installs the driver before its tests, and rejects the same
 // job with an `if:` at the job's level, on the install step, or on the test step after its
-// `run:`, or with `continue-on-error:` on any step: each would let the tests be skipped or
-// fail while the job passes.
+// `run:`, or with `continue-on-error:` on any step or on the job: each would let the tests be
+// skipped or fail while the job passes.
 #[test]
 fn a_skipped_or_failing_test_step_is_rejected() {
     let job = |head: &str, install: &str, test: &str| {
-        let workflow = format!(
-            "name: x\njobs:\n  tests:\n{head}    runs-on: ubuntu-latest\n    steps:\n\
-             \x20     - name: m\n{install}        run: |\n{DRIVER}{LOADER}{INSTALL}\
-             \x20     - name: t\n\
-             \x20       run: just test\n{test}{LATER}"
-        );
+        let workflow = one_job(head, install, "just test", test);
         let mut found = test_jobs(&workflow);
         assert_eq!(found.len(), 1, "one test job in {workflow}");
-        check_vulkan(&found.remove(0))
+        check_test_job(&found.remove(0))
     };
     assert_eq!(job("", "", ""), Ok(()), "a job that installs first and skips nothing passes");
     let skipped = [
@@ -297,6 +458,7 @@ fn a_skipped_or_failing_test_step_is_rejected() {
         ("", "", "        if: false\n", "skips nothing"),
         ("", "", "        continue-on-error: true\n", "continue-on-error"),
         ("", "        continue-on-error: true\n", "", "continue-on-error"),
+        ("    continue-on-error: true\n", "", "", "continue-on-error"),
     ];
     for (head, install, test, reason) in skipped {
         let Err(error) = job(head, install, test) else {
@@ -306,9 +468,9 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     }
 }
 
-// Goal: the check rejects a job that checks for the driver after the install, checks for the
-// loader after the install, or runs its tests before the install step, each with an error that
-// names the order. Each case breaks one ordering and keeps the other two.
+// Goal: the check rejects a test job that checks for the driver after the install, checks for
+// the loader after the install, or runs its tests before the install step, each with the error
+// that names the order. Each case breaks one ordering and keeps the other two.
 #[test]
 fn an_install_out_of_order_is_rejected() {
     let job = |steps: &[&str]| {
@@ -318,59 +480,150 @@ fn an_install_out_of_order_is_rejected() {
         );
         let mut found = test_jobs(&workflow);
         assert_eq!(found.len(), 1, "one test job in {workflow}");
-        check_vulkan(&found.remove(0))
+        check_test_job(&found.remove(0))
     };
-    let mesa = |lines: &[&str]| format!("      - name: m\n        run: |\n{}", lines.concat());
+    let lines: Vec<&str> = MESA.split_inclusive('\n').collect();
+    let [driver_check, driver_install, loader, install] = lines.as_slice() else {
+        panic!("`MESA` has four lines: {lines:?}");
+    };
+    let driver = format!("{driver_check}{driver_install}");
+    let mesa = |parts: &[&str]| format!("      - name: m\n        run: |\n{}", parts.concat());
     let test = "      - name: t\n        run: just test\n";
-    let in_order = mesa(&[DRIVER, LOADER, INSTALL]);
+    let in_order = mesa(&[&driver, loader, install]);
     assert_eq!(job(&[&in_order, test]), Ok(()), "a job that installs first passes");
-    let driver_late = mesa(&[LOADER, INSTALL, DRIVER]);
-    let loader_late = mesa(&[DRIVER, INSTALL, LOADER]);
+    let driver_late = mesa(&[loader, install, &driver]);
+    let loader_late = mesa(&[&driver, install, loader]);
     let cases = [
-        ([driver_late.as_str(), test], "checks for Mesa's driver before it installs"),
-        ([loader_late.as_str(), test], "checks for the loader before it installs"),
-        ([test, in_order.as_str()], "installs before it tests"),
+        ("the driver's check", [driver_late.as_str(), test]),
+        ("the loader's check", [loader_late.as_str(), test]),
+        ("the tests", [test, in_order.as_str()]),
     ];
-    for (steps, order) in cases {
+    for (late, steps) in cases {
         let Err(error) = job(&steps) else {
-            panic!("rejected for {order:?}: {}", steps.concat());
+            panic!("rejected with {late} after the install: {}", steps.concat());
         };
-        assert!(error.contains(order), "rejected for {order:?}: {error}");
+        let order = "checks for the driver and the loader, installs, runs";
+        assert!(error.contains(order), "rejected for {late} after the install: {error}");
     }
 }
 
-/// The two lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml`
-/// writes its `run: |` block, that check for the driver and add it to the packages to install.
-/// With `LOADER` and `INSTALL`, these are the lines of that step the check reads, in `ci.yml`'s
-/// order. The font's check is not among them, nor are the step's `missing=()`, `if` and `echo`
-/// lines.
-const DRIVER: &str = concat!(
+// Goal: the check accepts a job that installs the driver before it tests mutants, also with
+// `continue-on-error:` at the job's level, which `mutants (diff, advisory)` has (ADR-0009). It
+// rejects the same job with an `if:` at the job's level, on the install step or on the mutants
+// step, with `continue-on-error:` on a step, or with the install after the mutants step: each
+// would let the mutants run without the driver, be skipped, or fail while the job passes.
+#[test]
+fn a_skipped_mutation_step_is_rejected() {
+    let command = "cargo mutants --shard \"$SHARD\" --test-tool nextest";
+    let check = |workflow: &str| {
+        let mut found = mutation_jobs(workflow);
+        assert_eq!(found.len(), 1, "one mutation job in {workflow}");
+        mutant_check(&found.remove(0))
+    };
+    let job = |head: &str, install: &str, run: &str| check(&one_job(head, install, command, run));
+    assert_eq!(job("", "", ""), Ok(()), "a job that installs first and skips nothing passes");
+    let advisory = job("    continue-on-error: true\n", "", "");
+    assert_eq!(advisory, Ok(()), "an advisory job passes");
+    let skipped = [
+        ("    if: false\n", "", "", "skips nothing"),
+        ("", "        if: false\n", "", "skips nothing"),
+        ("", "", "        if: false\n", "skips nothing"),
+        ("", "        continue-on-error: true\n", "", "continue-on-error"),
+        ("", "", "        continue-on-error: true\n", "continue-on-error"),
+    ];
+    for (head, install, run, reason) in skipped {
+        let error = job(head, install, run).expect_err("rejected");
+        assert!(error.contains(reason), "rejected for {reason:?}: {error}");
+    }
+    let late = format!(
+        "name: x\njobs:\n  mutants:\n    steps:\n      - run: {command}\n      - name: m\n\
+         \x20       run: |\n{MESA}"
+    );
+    let error = check(&late).expect_err("an install after the mutants is rejected");
+    assert!(error.contains("installs, runs"), "rejected for its order: {error}");
+    let again = "      - name: again\n        if: github.event_name == 'push'\n\
+                 \x20       run: cargo mutants --shard 1/2\n";
+    let second = format!("{}{again}", one_job("", "", command, ""));
+    let later = check(&second).expect_err("a later mutants step that may be skipped");
+    assert!(later.contains("skips nothing"), "rejected for its `if:`: {later}");
+}
+
+// Goal: a step's `continue-on-error:` is rejected also where the steps are written at the
+// indentation of `steps:`, so that `- continue-on-error: true` opens a step at the job's own
+// indentation: a step there is not mistaken for a key of the job.
+#[test]
+fn a_failing_step_at_the_jobs_indentation_is_rejected() {
+    let workflow = |command: &str| {
+        format!(
+            "name: x\njobs:\n  tests:\n    steps:\n    - continue-on-error: true\n      \
+             name: m\n      run: |\n{MESA}    - name: t\n      run: {command}\n"
+        )
+    };
+    let tests = test_jobs(&workflow("just test"));
+    assert_eq!(tests.len(), 1, "one test job");
+    let mutants = mutation_jobs(&workflow("cargo mutants --shard 0/2"));
+    assert_eq!(mutants.len(), 1, "one mutation job");
+    let outcomes = [check_test_job(&tests[0]), mutant_check(&mutants[0])];
+    for outcome in outcomes {
+        let error = outcome.expect_err("a failing step is rejected");
+        assert!(error.contains("step `continue-on-error:`"), "rejected for its step: {error}");
+    }
+}
+
+/// A workflow with one job, `tests`, whose first step installs Mesa's driver and whose second
+/// runs `command`. `head` goes at the job's level, `install` on the first step and `run` on
+/// the second after its `run:`; a later step follows.
+fn one_job(head: &str, install: &str, command: &str, run: &str) -> String {
+    for lines in [head, install, run] {
+        assert!(lines.is_empty() || lines.ends_with('\n'), "whole lines: {lines:?}");
+    }
+    let workflow = format!(
+        "name: x\njobs:\n  tests:\n{head}    runs-on: ubuntu-latest\n    steps:\n\
+         \x20     - name: m\n{install}        run: |\n{MESA}      - name: t\n\
+         \x20       run: {command}\n{run}{LATER}"
+    );
+    workflow
+}
+
+/// Four lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
+/// its `run: |` block: the driver's check, its install, the loader's check and `apt-get install`.
+/// The font's check is not among them, nor are the step's `missing=()`, `if` and `echo` lines.
+const MESA: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
-);
-
-/// The line of the same step that checks for the loader and adds it to the packages.
-const LOADER: &str = concat!(
     "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
     " || missing+=(libvulkan1)\n",
+    "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n",
 );
-
-/// The line of the same step that installs the packages.
-const INSTALL: &str =
-    "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n";
 
 /// A later step that may be skipped: it comes after the tests.
 const LATER: &str = "      - name: later\n        if: always()\n        run: echo\n";
 
 /// The jobs of `workflow` that run the workspace's tests.
 fn test_jobs(workflow: &str) -> Vec<Job> {
-    jobs(workflow).into_iter().filter(|job| first_tests(job).is_some()).collect()
+    jobs(workflow).into_iter().filter(|job| test_lines(job).contains(&true)).collect()
+}
+
+/// The jobs of `workflow` that test mutants with cargo-mutants.
+fn mutation_jobs(workflow: &str) -> Vec<Job> {
+    jobs(workflow).into_iter().filter(|job| running(job, runs_mutants).contains(&true)).collect()
+}
+
+/// For each line of `job`, whether `runs` matches it.
+fn running(job: &Job, runs: fn(&str) -> bool) -> Vec<bool> {
+    job.lines.iter().map(|line| runs(line)).collect()
+}
+
+/// Whether `job`, a mutation job, passes [`check_vulkan`] for its lines that test mutants.
+fn mutant_check(job: &Job) -> Result<(), String> {
+    check_vulkan(job, &running(job, runs_mutants))
 }
 
 /// The steps of `job`, each as the range of its line indices. The steps are the items of the
 /// job's `steps:` list: a step starts at a `- ` line indented as the first item, and its lines
-/// run to the next line indented no deeper than that. The list ends at a line indented less;
-/// a key of the job's after the list, at the items' indentation, fails.
+/// run to the next line indented no deeper than that. The list ends at the first such line that
+/// opens no item: a key of the job's, indented less or, for a list at the indentation of
+/// `steps:`, as much.
 fn steps_of(job: &Job) -> Vec<Range<usize>> {
     let Some(list) = job.lines.iter().position(|line| line == "steps:") else {
         return Vec::new();
@@ -385,53 +638,63 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
             step.end = index + 1;
             continue;
         }
-        if indent < dash {
+        if !line.starts_with("- ") {
             break;
         }
-        assert!(line.starts_with("- "), "job `{}`: a step starts with `- `: {line}", job.key);
         steps.push(index..index + 1);
     }
+    assert!(item.is_none() || !steps.is_empty(), "job `{}`: `steps:` lists a step", job.key);
     steps
 }
 
-/// The index of the first line of `job` that runs the workspace's tests, and the end of its
-/// step's lines, or `None` if no step runs them. Cargo without `--workspace` or `--all` runs the
-/// tests of the workspace its step's `working-directory:` is in (`in_root_workspace`), such as
-/// `lints/`'s own.
-fn first_tests(job: &Job) -> Option<(usize, usize)> {
+/// For each line of `job`, whether it runs the workspace's tests. Only lines of the job's steps
+/// run them. Cargo without `--workspace` or `--all` runs the tests of the workspace its step's
+/// `working-directory:` is in (`in_root_workspace`), such as `lints/`'s own.
+fn test_lines(job: &Job) -> Vec<bool> {
     let recipes = test_recipes(&read("justfile"));
+    let mut lines = vec![false; job.lines.len()];
     for step in steps_of(job) {
-        let lines = job.lines.get(step.clone()).expect("a step's lines are the job's");
+        let text = job.lines.get(step.clone()).expect("a step's lines are the job's");
         let indents = job.indents.get(step.clone()).expect("a step's indents are the job's");
         let dash = *indents.first().expect("a step has a first line");
-        let keys = lines.iter().zip(indents).filter(|(_, indent)| **indent <= dash + 2);
+        let keys = text.iter().zip(indents).filter(|(_, indent)| **indent <= dash + 2);
         let mut directory = keys.filter_map(|(line, _)| {
             line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
         });
         let in_root = directory.all(in_root_workspace);
-        let tests = lines.iter().position(|line| match runs_the_tests(line, &recipes) {
-            Some(Runner::Just | Runner::Workspace) => true,
-            Some(Runner::Cargo) => in_root,
-            None => false,
-        });
-        if let Some(offset) = tests {
-            return Some((step.start + offset, step.end));
+        let marks = lines.get_mut(step).expect("the same lines");
+        for (mark, line) in marks.iter_mut().zip(text) {
+            *mark = match runs_the_tests(line, &recipes) {
+                Some(Runner::Just | Runner::Workspace) => true,
+                Some(Runner::Cargo) => in_root,
+                None => false,
+            };
         }
     }
-    None
+    lines
+}
+
+/// `text` up to its comment: none if it starts with `#`, else the part before a ` #`.
+fn uncommented(text: &str) -> &str {
+    if text.trim_start().starts_with('#') {
+        return "";
+    }
+    text.split_once(" #").map_or(text, |(before, _)| before)
 }
 
 /// Whether cargo run in `directory`, a step's `working-directory:` value, works on the root
-/// workspace. The value loses its quotes, its spaces and a leading `${{ github.workspace }}` in
-/// any letter case, and is read from the repository's root, `.` and `..` resolved by name. Its
-/// directory is in the root workspace unless it or a directory above it below the root has a
-/// `Cargo.toml` with a `[workspace]` table of its own, as `lints/` has. So `.`, `'./'`,
-/// `apps/taskui` and `lints/..` are in the root workspace, and `lints/ui` is not. A directory
-/// this cannot read in the repository, such as another expression or an absolute path, counts
-/// as the root workspace's: the check then asks its job for the install too, which shows.
+/// workspace. The value loses its comment, its quotes, its spaces and a leading
+/// `${{ github.workspace }}` in any letter case, and is read from the repository's root, `.` and
+/// `..` resolved by name. Its directory is in the root workspace unless it or a directory above
+/// it below the root has a `Cargo.toml` with a `[workspace]` table of its own, as `lints/` has.
+/// So `.`, `'./'`, `apps/taskui` and `lints/..` are in the root workspace, and `lints/ui` is
+/// not. A directory this cannot read in the repository, such as another expression or an
+/// absolute path, counts as the root workspace's: the check then asks its job for the install
+/// too, which shows. Known limit: `..` is resolved by name, so a symbolic link below `lints/`
+/// could make `lints/<link>/..`, which reads as `lints/`, another directory.
 fn in_root_workspace(directory: &str) -> bool {
     const WORKSPACE: &str = "${{github.workspace}}";
-    let unquoted = directory.trim().trim_matches(['"', '\'']);
+    let unquoted = uncommented(directory).trim().trim_matches(['"', '\'']);
     let compact: String = unquoted.chars().filter(|character| !character.is_whitespace()).collect();
     let head = compact.get(..WORKSPACE.len());
     let relative = if head.is_some_and(|prefix| prefix.eq_ignore_ascii_case(WORKSPACE)) {
@@ -445,9 +708,7 @@ fn in_root_workspace(directory: &str) -> bool {
     for part in relative.split('/') {
         match part {
             "" | "." => {}
-            ".." => {
-                parts.truncate(parts.len().saturating_sub(1));
-            }
+            ".." => parts.truncate(parts.len().saturating_sub(1)),
             name => parts.push(name),
         }
     }
@@ -463,11 +724,38 @@ fn in_root_workspace(directory: &str) -> bool {
     true
 }
 
-/// Whether `job` installs Mesa's driver and the loader before it runs the workspace's tests,
-/// and has no `continue-on-error:` on any step and no `if:` at the job's level, on a step
-/// before the tests, or on the test step itself. The error says what is wrong.
-fn check_vulkan(job: &Job) -> Result<(), String> {
+/// Whether a line of `job` is one of the job's own keys and starts with `key`, such as `if:`:
+/// it is indented by four spaces and does not open a step (`- `), which a step written at the
+/// indentation of `steps:` does.
+fn at_job_level(job: &Job, key: &str) -> bool {
+    assert!(key.ends_with(':'), "a key ends in `:`: {key}");
+    let own = |line: &str, indent: usize| indent == 4 && !line.starts_with("- ");
+    job.lines
+        .iter()
+        .zip(&job.indents)
+        .any(|(line, &indent)| own(line, indent) && line.starts_with(key))
+}
+
+/// Whether `job`, a test job, passes [`check_vulkan`] and also has no `continue-on-error:` at
+/// the job's level, which would let its tests fail while the job passes.
+fn check_test_job(job: &Job) -> Result<(), String> {
+    check_vulkan(job, &test_lines(job))?;
+    if at_job_level(job, "continue-on-error:") {
+        return Err(format!("job `{}` has no job-level `continue-on-error:`", job.key));
+    }
+    Ok(())
+}
+
+/// Whether `job` installs Mesa's driver and the loader before its first line that runs, as
+/// `running` marks each line, and has no `continue-on-error:` on any step and no `if:` at the
+/// job's level, on a step before that line, on that line's step, or on any later step with a
+/// line that runs. The error says what is wrong.
+///
+/// A `continue-on-error:` at the job's level is left to the caller: `mutants (diff, advisory)`
+/// has one, as ADR-0009 keeps it advisory, and a test job may not ([`check_test_job`]).
+fn check_vulkan(job: &Job, running: &[bool]) -> Result<(), String> {
     let key = &job.key;
+    assert_eq!(running.len(), job.lines.len(), "job `{key}`: one mark for each line");
     let at = |line: &str| job.lines.iter().position(|candidate| candidate == line);
     let check = at("compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\");
     let driver = check.ok_or(format!("job `{key}` checks for Mesa's driver"))?;
@@ -478,40 +766,50 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     let found = (
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
         at(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
-        first_tests(job),
+        running.iter().position(|&runs| runs),
     );
-    let (Some(loader), Some(install), Some((tests, through))) = found else {
-        return Err(format!("job `{key}` installs the loader and the packages, and tests"));
+    let (Some(loader), Some(install), Some(tests)) = found else {
+        return Err(format!("job `{key}` installs the loader and the packages, and runs"));
     };
-    if driver > install {
-        return Err(format!("job `{key}` checks for Mesa's driver before it installs"));
+    if !(driver < install && loader < install && install < tests) {
+        return Err(format!("job `{key}` checks for the driver and the loader, installs, runs"));
     }
-    if loader > install {
-        return Err(format!("job `{key}` checks for the loader before it installs"));
+    let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));
+    let through = next_step.map_or(job.lines.len(), |offset| tests + 1 + offset);
+    assert!(tests < through, "the first running step ends after its running line");
+    if let Some(line) = skipping_line(job, running, through) {
+        return Err(format!("job `{key}` skips nothing up to its tests or that runs: `{line}`"));
     }
-    if install > tests {
-        return Err(format!("job `{key}` installs before it tests"));
-    }
-    for (line, &indent) in job.lines.iter().zip(&job.indents).take(through) {
-        let step_key = line.strip_prefix("- ").unwrap_or(line);
-        if step_key.starts_with("if:") {
-            return Err(format!("job `{key}` skips nothing up to its tests: `{line}`"));
-        }
-        assert!(indent >= 4, "a job's lines are indented under its key");
-    }
-    let job_level = job
-        .lines
-        .iter()
-        .zip(&job.indents)
-        .any(|(line, &indent)| indent == 4 && line.starts_with("if:"));
-    let failing = job
-        .lines
-        .iter()
-        .any(|line| line.strip_prefix("- ").unwrap_or(line).starts_with("continue-on-error:"));
+    let job_level = at_job_level(job, "if:");
+    let failing = job.lines.iter().zip(&job.indents).any(|(line, &indent)| {
+        let step = indent != 4 || line.starts_with("- ");
+        step && line.strip_prefix("- ").unwrap_or(line).starts_with("continue-on-error:")
+    });
     if job_level || failing {
-        return Err(format!("job `{key}` has no job-level `if:` and no `continue-on-error:`"));
+        return Err(format!("job `{key}` has no job-level `if:` and no step `continue-on-error:`"));
     }
     Ok(())
+}
+
+/// The first `if:` line of `job` that could skip a run: one before `through`, the end of the
+/// step with the first line that runs (as `running` marks each line), or one in any later step
+/// with such a line.
+fn skipping_line<'job>(job: &'job Job, running: &[bool], through: usize) -> Option<&'job str> {
+    let total = job.lines.len();
+    assert!(through <= total, "`through` is within the job's {total} lines");
+    let opening = job.lines.iter().enumerate().filter(|(_, line)| line.starts_with("- "));
+    let starts: Vec<usize> = opening.map(|(index, _)| index).collect();
+    let ends = starts.iter().skip(1).copied().chain([total]);
+    let mut in_steps = vec![false; total];
+    for (&start, end) in starts.iter().zip(ends) {
+        let step = running.get(start..end).expect("a step's marks are the job's");
+        let runs_here = step.contains(&true);
+        in_steps.get_mut(start..end).expect("the same lines").fill(runs_here);
+    }
+    job.lines.iter().zip(in_steps).enumerate().find_map(|(index, (line, in_running))| {
+        let conditional = line.strip_prefix("- ").unwrap_or(line).starts_with("if:");
+        (conditional && (index < through || in_running)).then_some(line.as_str())
+    })
 }
 
 /// What runs a step's tests: a recipe of the root justfile, which runs at the root wherever the
@@ -524,83 +822,84 @@ enum Runner {
 }
 
 /// What runs the tests on `line`, a job's trimmed line, if it runs them in one of the shapes
-/// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block. The
-/// command is cut into words at spaces, quotes and the shell's `;`, `&`, `|`, `(`, `)` and
-/// backquote. It runs the tests through `just` followed by a recipe of `recipes`
-/// (`test_recipes`) or one whose name starts with `test`, as the line match before the step
-/// reading counted `just test` by its text, or through the words `cargo test` or `cargo nextest
-/// run`, with an optional `+<toolchain>` after `cargo`; `cargo` and `just` may be called by a path
-/// (`names`). The word `--all`, or the text `--workspace` anywhere in the command, makes cargo's
-/// the workspace's tests wherever it runs. A step's `name:` runs nothing. The root `Cargo.toml` is
-/// a virtual manifest with no `default-members`, so cargo's tests at the root are every member's,
-/// with or without `--workspace`.
+/// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block
+/// ([`command`]). The command is split into commands at `&`, `|` and `;`, and each into words
+/// at whitespace, quotes, brackets, braces, backquotes, `$` and redirections. A command runs the
+/// tests through `just` followed by a recipe of `recipes` ([`test_recipes`]) or by any word that
+/// starts with `test`, or through `cargo` followed by `test` or `nextest run`, with an optional
+/// `+<toolchain>` between them. `just` and `cargo` may be called by a path or with a prefix such
+/// as a recipe's `@` ([`calls`]). The word `--all`, or the text `--workspace` anywhere in the
+/// line's command, makes cargo's the workspace's tests wherever it runs. A step's `name:` runs
+/// nothing. The root `Cargo.toml` is a virtual manifest with no `default-members`, so cargo's
+/// tests at the root are every member's, with or without `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all, such as `cargo` split from `test` by a trailing `\`, a flag between `cargo` and
-/// its subcommand (`cargo --locked test`), and cargo's aliases such as `cargo t`. Spellings
-/// made to escape the match, such as a quoted piece of a word (`c"argo" test`) or an escape
-/// (`\cargo test`), are not matched either, nor are backslash escapes read in
-/// `without_comment`; and `..` is resolved by name in `in_root_workspace`, so a symbolic link
-/// below `lints/` could make `lints/<link>/..`, which reads as `lints/`, another directory.
-/// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
-/// a missing install shows as a red run; what goes unchecked for it is an `if:` or
-/// `continue-on-error:` that hides its tests. Some commands are counted that run fewer tests or
-/// none of the workspace's: cargo narrowed by `-p` or `--manifest-path`, `--workspace` in
-/// `lints/`, cargo after a `cd` in the script, or under a `working-directory:` set by
-/// `defaults:` instead of the step. The check then asks such a job for the install too, a
-/// failure that shows and is fixed in the workflow.
+/// at all, such as `cargo` split from `test` by a trailing `\`, an option between `cargo` and
+/// its subcommand (`cargo --locked test`), cargo's aliases such as `cargo t`, and a word split
+/// on purpose by a quote (`c"argo" test`). Such a job still fails when it runs taskui's renders
+/// on a runner without a Vulkan driver, so a missing install shows as a red run; what goes
+/// unchecked for it is an `if:` or `continue-on-error:` that hides its tests. Some commands are
+/// counted that run fewer tests or none of the workspace's: cargo narrowed by `-p` or
+/// `--manifest-path`, `--workspace` in `lints/`, cargo after a `cd` in the script, under a
+/// `working-directory:` set by `defaults:` instead of the step, or in a shell comment. The check
+/// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
 fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
-    let step = line.strip_prefix("- ").unwrap_or(line);
-    if step.starts_with("name:") {
-        return None;
-    }
-    let command = step.strip_prefix("run:").map_or(step, str::trim_start);
-    let separator = |character: char| matches!(character, ';' | '&' | '|' | '(' | ')' | '`');
-    let unquoted = command.replace(['"', '\''], " ");
-    let segments: Vec<Vec<&str>> =
-        unquoted.split(separator).map(|segment| segment.split_whitespace().collect()).collect();
-    let just = segments.iter().any(|words| {
-        let mut after = words.iter().skip_while(|word| !names(word, "just")).skip(1);
-        after.any(|word| word.starts_with("test") || recipes.iter().any(|recipe| recipe == word))
+    let command = command(line)?;
+    let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
+    let split = |part: &str| -> Vec<String> {
+        let words =
+            part.split(|letter: char| letter.is_whitespace() || separators.contains(&letter));
+        words.filter(|word| !word.is_empty()).map(str::to_owned).collect()
+    };
+    let commands: Vec<Vec<String>> = command.split(['&', '|', ';']).map(split).collect();
+    let after = |words: &[String], program: &str| -> Vec<String> {
+        let start = words.iter().position(|word| calls(word, program));
+        start.map_or_else(Vec::new, |at| words.get(at + 1..).unwrap_or_default().to_vec())
+    };
+    let just = commands.iter().any(|words| {
+        let recipe = |word: &String| word.starts_with("test") || recipes.contains(word);
+        after(words, "just").iter().any(recipe)
     });
     if just {
         return Some(Runner::Just);
     }
-    let cargo = segments.iter().any(|words| {
-        let after = words.iter().skip_while(|word| !names(word, "cargo")).skip(1);
-        let mut rest = after.skip_while(|word| word.starts_with('+'));
-        let first = rest.next();
-        first == Some(&"test") || (first == Some(&"nextest") && rest.next() == Some(&"run"))
+    let cargo = commands.iter().any(|words| {
+        let called = after(words, "cargo");
+        let mut rest = called.iter().skip_while(|word| word.starts_with('+'));
+        let first = rest.next().map(String::as_str);
+        first == Some("test")
+            || (first == Some("nextest") && rest.next().map(String::as_str) == Some("run"))
     });
     if !cargo {
         return None;
     }
-    let all = segments.iter().flatten().any(|word| *word == "--all");
+    let all = commands.iter().flatten().any(|word| word == "--all");
     Some(if all || command.contains("--workspace") { Runner::Workspace } else { Runner::Cargo })
 }
 
-/// Whether `word` calls the program `program`, by its name or by a path that ends in it, as
-/// `~/.cargo/bin/cargo` calls cargo.
-fn names(word: &str, program: &str) -> bool {
-    word.rsplit('/').next() == Some(program)
+/// Whether `word` calls `program`: its last path component, without leading characters that
+/// are no letter or digit, such as a just recipe's `@` or `-` or a backslash, is `program`. So
+/// `~/.cargo/bin/cargo`, `@cargo` and `\just` call cargo and just.
+fn calls(word: &str, program: &str) -> bool {
+    let file = word.rsplit('/').next().unwrap_or(word);
+    file.trim_start_matches(|letter: char| !letter.is_alphanumeric()) == program
 }
 
-/// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those whose
-/// lines run them (`runs_the_tests`, at the root), and those that depend on or run such a
-/// recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
-/// `<name> [arguments]: <dependencies>`, and its lines are the indented lines below it, read
-/// without just's `@` (quiet) and `-` (ignore errors) prefixes. An alias, `alias <name> :=
-/// <recipe>`, depends on its recipe. A setting such as `set shell := ...` reads as a recipe with
-/// no lines, which runs nothing.
+/// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
+/// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
+/// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
+/// `<name> [arguments]: <dependencies>`, and its lines are the indented lines below it. An
+/// alias, `alias <name> := <recipe>`, depends on its recipe. A setting such as
+/// `set shell := ...` reads as a recipe with no lines, which runs nothing.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
         if line.starts_with([' ', '\t']) {
             let recipe = recipes.last_mut().expect("a recipe's lines come after its header");
-            recipe.2.push(line.trim().trim_start_matches(['@', '-']));
+            recipe.2.push(line.trim());
             continue;
         }
-        let header = without_comment(line).trim();
+        let header = uncommented(line).trim();
         if header.is_empty() {
             continue;
         }
@@ -631,6 +930,67 @@ fn test_recipes(justfile: &str) -> Vec<String> {
     assert!(!found.is_empty(), "the justfile has a recipe that runs the tests");
     found.sort();
     found
+}
+
+/// True if `line`, a job's trimmed line, tests mutants with cargo-mutants: one of the commands
+/// on its command ([`command`]), split at `&&`, `||`, `;` and `|`, runs cargo-mutants
+/// ([`runs_mutants_once`]).
+///
+/// Known limits:
+/// - A command split over lines by a trailing `\` is read line by line, so `cargo` and `mutants` on
+///   lines of their own are not matched, and a `--list` on a later line is not seen, so that
+///   command counts as a run (its job must then install the driver although it needs none, which
+///   errs on the strict side). A shell comment is read as part of the command, so a `--list` in it
+///   makes the command a listing.
+/// - Only lines of a workflow's job are read, and of composite actions' manifests and the justfile,
+///   which `mutants_run_only_from_workflow_jobs` shows run no mutants. A script that a run line
+///   calls (in a workflow, an action's directory or a recipe) is not read, nor is a program that
+///   runs cargo-mutants itself, such as `cargo xtask ratchet`: a check of the text can always be
+///   routed around through another file (ADR-20261202-1638 makes such a route a note, not a gap).
+///   The ratchet's own runs mutate only the `xtask` and `lints` workspaces
+///   (`xtask/src/ratchet/mutants.rs`), so they run no taskui test.
+fn runs_mutants(line: &str) -> bool {
+    let Some(command) = command(line) else {
+        return false;
+    };
+    command.split(['&', '|', ';']).any(runs_mutants_once)
+}
+
+/// True if `command`, one command, runs cargo-mutants on mutants. Its words are split at
+/// whitespace and at quotes, brackets, `$` and redirections, so that a word in a subshell, a
+/// substitution, a quoted `bash -c` or against a redirection is a word of its own. It runs
+/// cargo-mutants when a word `cargo`, or `cargo-mutants` (which, called directly, takes the
+/// subcommand `mutants` too: cargo-mutants 27.1.0 alone answers `Usage: cargo <COMMAND>`),
+/// also after a path or a just recipe's `@`, comes before a word `mutants`, whatever options and
+/// values lie between, such as `+<toolchain>` or `-C <dir>`; and no word is `--list` (`--list=`
+/// too), which only lists the mutants and runs no test.
+fn runs_mutants_once(command: &str) -> bool {
+    let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
+    let words: Vec<&str> = command
+        .split(|letter: char| letter.is_whitespace() || separators.contains(&letter))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let program = words.iter().position(|word| {
+        let file = word.rsplit('/').next().unwrap_or(word);
+        let name = file.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        name == "cargo" || name == "cargo-mutants"
+    });
+    let invoked = program
+        .is_some_and(|start| words.get(start + 1..).is_some_and(|rest| rest.contains(&"mutants")));
+    let listing = words.iter().any(|word| *word == "--list" || word.starts_with("--list="));
+    invoked && !listing
+}
+
+/// What `line`, a job's trimmed line, is read as a command: the text after `run:` on a `run:`
+/// or `- run:` line, and any other line as it is (the lines of a `run: |` or `run: >-` block,
+/// but also keys such as `env:` or `uses:`, which errs on the strict side), or `None` for a
+/// step's `name:`, which runs nothing.
+fn command(line: &str) -> Option<&str> {
+    let step = line.strip_prefix("- ").unwrap_or(line);
+    if step.starts_with("name:") {
+        return None;
+    }
+    Some(step.strip_prefix("run:").map_or(step, str::trim_start))
 }
 
 /// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.

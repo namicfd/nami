@@ -1,6 +1,8 @@
 # Slow and cross-platform checks that do not block merging (ADR-0009).
 # They run on every push to main and nightly. A failure here means main regressed: the offending
 # merge is reverted, not fixed forward. (The automatic bisect-and-revert bot is still to be built.)
+# The macOS gate checks only the newest main (ADR-20261204-1032): a newer push replaces its
+# waiting job, so the bisect of a macOS failure may span merges that no macOS job checked.
 name: post-merge
 
 on:
@@ -29,10 +31,18 @@ jobs:
   # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
   # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
   # blocks nothing, so it has room to spare.
+  # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
+  # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
+  # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
+  # dispatch from another branch gets a group of its own, its run's ID, so that it never
+  # replaces `main`'s waiting job.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
     timeout-minutes: 45
+    concurrency:
+      group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
@@ -167,6 +177,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
+      # shard that tests a taskui mutant runs them, its baseline first.
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
       - name: List the shard's mutants
         run: >-
           cargo mutants --list --colors never --shard "$SHARD" --sharding slice
