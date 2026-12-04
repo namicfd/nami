@@ -31,22 +31,24 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 
 1. **The key is what the mutated function shows.** A mutant's key hashes the recipe's version,
    cargo-mutants' version and the arguments it runs with (`MUTANTS_ARGS`), the fingerprints of
-   the root workspace's build and test inputs that the ratchet's outcome key takes
-   (ADR-20261204-1241) without the `xtask/` directory (`.cargo/`, `.config/`,
-   `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and `rust-toolchain.toml`), the
-   mutated package's name and `Cargo.toml`, the file's path, the
-   function's name, return type and text (the lines it spans, attributes and doc comments
-   included), and the mutation's genre, replacement and span relative to the function's first
-   line (`xtask/src/mutants/key.rs`). The tests are not in the key: cargo-mutants runs the
-   package's whole suite against every mutant, and that suite changes in most merges, so a key
-   on it would reuse nothing. Neither is the rest of the package's code.
+   the files that decide how every mutant is built and tested (`.cargo/`, `.config/`,
+   `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and `rust-toolchain.toml`, taken
+   as the ratchet's outcome key takes an input, ADR-20261204-1241), the mutated package's name
+   and `Cargo.toml`, the file's path, the function's name, return type and text (the lines it
+   spans, attributes and doc comments included), and the mutation's genre, replacement and
+   span relative to the function's first line (`xtask/src/mutants/key.rs`). The tests are not
+   in the key, nor are the files they read (workflows, ADRs, fixtures and the rest of the tree,
+   which is why the ratchet's own inputs of the root workspace are the whole tree): cargo-mutants
+   runs the package's whole suite against every mutant, and that suite and those files change
+   in most merges, so a key on them would reuse nothing. Neither is the rest of the package's
+   code.
 2. **Every stored outcome is tested again within seven nights.** Each night tests, in this
    order: the stored outcomes that are seven nights old or older (or dated after tonight, which
    only a wrong store can hold), oldest first; every mutant whose key the store lacks, in the
    listing's order; then more of the oldest stored outcomes, until at least `ceil(stored / 7)`
    of them are tested again (`xtask/src/mutants/plan.rs`). This revalidation bounds what the key
-   leaves out (a weakened or added test, a change in code that the function calls or that calls
-   it) to seven nights, the bound that the rotation gave every mutant. Overdue outcomes come
+   leaves out (a weakened or added test, a changed file that a test reads, a change in code
+   that the function calls or that calls it) to seven nights, the bound that the rotation gave every mutant. Overdue outcomes come
    first, so a night that fell short (a dropped night, a shard out of time, a day of many new
    mutants) is made up on the nights after instead of leaving a backlog that the fixed seventh
    never clears. A night tests at most four shards of 250 mutants, as before. A workspace too
@@ -123,9 +125,10 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 
 - **Keep the rotation.** Rejected: a change waits up to seven nights, and each report covers a
   seventh.
-- **Key on the test code too.** Rejected for now: the tests that run against a mutant are the
-  package's whole suite, so the key would change in nearly every merge, as a key on the whole
-  crate did on every measured day. Coverage-based test selection (#405) would let a key name
+- **Key on the test code too, or on the ratchet's inputs of the root workspace.** Rejected for
+  now: the tests that run against a mutant are the package's whole suite, and the ratchet's
+  inputs of the root workspace are the whole tree, so the key would change in nearly every
+  merge, as a key on the whole crate did on every measured day. Coverage-based test selection (#405) would let a key name
   only the tests that cover the function; then this can change.
 - **Retest every stored miss every night.** Rejected: one home-runner shard of 242 mutants had
   21 misses on 2026-12-04, so the workspace likely has hundreds, at about a minute each.
