@@ -667,12 +667,12 @@ mod tests {
         assert!(has_case(tree.root(), "e").unwrap_err().contains("symbolic link"));
     }
 
-    /// A stand-in for the head's xtask, in `bin`: run as `tidy --root <tree>` in the tree, it
-    /// runs `body`. It compares the tree with its working directory as physical paths: the
-    /// temporary directory can lie behind a symbolic link, as macOS's `/var` does, and the shell
-    /// sets `$PWD` to the resolved one.
+    /// A stand-in for the head's xtask, in `bin`: run as `tidy --root <tree>` in the tree, with
+    /// `<tree>` an absolute path, it runs `body`. It compares the tree with its working directory
+    /// as physical paths: the temporary directory can lie behind a symbolic link, as macOS's
+    /// `/var` does, and the shell sets `$PWD` to the resolved one.
     fn stand_in(bin: &Scratch, body: &str) -> PathBuf {
-        let guard = "[ $# = 3 ] && [ \"$1 $2\" = \"tidy --root\" ] \
+        let guard = "[ $# = 3 ] && [ \"$1 $2\" = \"tidy --root\" ] && [ \"${3#/}\" != \"$3\" ] \
                      && [ \"$(cd \"$3\" && pwd -P)\" = \"$(pwd -P)\" ]";
         bin.write("xtask", &format!("#!/bin/sh\n{guard} || exit 9\n{body}\n"));
         let path = bin.root().join("xtask");
