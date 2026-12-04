@@ -38,6 +38,44 @@ const FUNCTION_LINES_UNASSERTED_MAX: u32 = 10;
 /// The only crate that may contain `unsafe` code (ADR-0014).
 const UNSAFE_ALLOWED_CRATE: &str = "crates/alloc-guard";
 
+/// The build tooling, which `kernel-indirection` leaves out: it is not numerics code
+/// (ADR-20261204-1111). Every other Rust file that tidy walks, except the lints' test programs
+/// ([`INDIRECTION_TEST_PROGRAMS`]), is covered, so a new crate is too.
+const INDIRECTION_TOOLING: &str = "xtask";
+
+/// The dylint UI cases: test programs whose job is to hold the calls that the lints judge, such
+/// as a cycle through a function pointer. They are test code, like a `#[cfg(test)]` module
+/// (ADR-20261204-1111).
+const INDIRECTION_TEST_PROGRAMS: &str = "lints/ui";
+
+/// A function that may hold `dyn` trait objects and function pointers, because an API of
+/// another crate hands one over or asks for one (ADR-20261204-1111).
+struct IndirectionException {
+    /// The file, relative to the workspace root.
+    path: &'static str,
+    /// The function's name.
+    function: &'static str,
+    /// How many functions of that name in the file hold an indirection that the row excuses, in
+    /// their own signature or body: more than one only for the variants of one function under
+    /// different `#[cfg]`s. Any other count is reported, so a new function of the same name is
+    /// not excused unseen, unless the same change also removes the indirection from an excused
+    /// one (ADR-20261204-1111, known limits).
+    functions_with_indirection: u32,
+    /// Why the indirection cannot be replaced by a generic or an enum.
+    reason: &'static str,
+}
+
+/// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
+/// ADR-20261204-1111. A row whose count no longer matches is reported, so a fix that removes an
+/// indirection also corrects or removes its row.
+const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
+    path: "apps/taskui/src/headless.rs",
+    function: "text_system",
+    functions_with_indirection: 2,
+    reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
+             and `gpui_platform::current_platform(..).text_system()` returns one",
+}];
+
 /// Largest float literal that is taken for a tolerance, epsilon or floor. A literal in
 /// `(0, MAGIC_TOLERANCE_MAX]` must be a documented constant (`TIGER_STYLE.md`, Floating point).
 /// Physical values this small are rare in nami's units; a real one is named as a constant too.
@@ -84,15 +122,20 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
         in_trait_impl: false,
         const_depth: 0,
         const_holds_tolerance: false,
+        function: None,
+        functions_entered: 0,
+        excepted_functions: Vec::new(),
         violations: Vec::new(),
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
     visitor.violations.extend(naming(&visitor, &file));
+    visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     visitor.violations.extend(compile_time_paths(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
+    assert!(visitor.function.is_none(), "every function that was entered was left");
     Report { violations: visitor.violations }
 }
 
@@ -114,6 +157,17 @@ struct Visitor<'a> {
     const_depth: u32,
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
+    /// The innermost function around the current item: its name, and its number in the order
+    /// the walk entered functions, which tells apart functions of the same name. An item other
+    /// than a function item, and raw tokens (a macro's, an attribute's arguments), inside a
+    /// function belong to no function, so no row of [`INDIRECTION_EXCEPTIONS`] excuses them; a
+    /// nested function item is a function of its own.
+    function: Option<(Ident, u32)>,
+    /// The number of functions the walk has entered so far.
+    functions_entered: u32,
+    /// The functions in which a row of [`INDIRECTION_EXCEPTIONS`] excused an indirection, each
+    /// once: the row's function name and the function's number.
+    excepted_functions: Vec<(&'static str, u32)>,
     /// The violations found so far, in the order the walk finds them.
     violations: Vec<Violation>,
 }
@@ -324,7 +378,8 @@ impl Visitor<'_> {
         self.const_holds_tolerance = outer.holds_tolerance;
     }
 
-    /// Applies the rules that can be decided on tokens to one token sequence of a macro body.
+    /// Applies the bans and the tolerance rule to one token sequence of a macro body;
+    /// [`Self::check_token_indirections`] applies `kernel-indirection` to the whole body.
     fn check_macro_tokens(&mut self, sequence: &[TokenTree]) {
         let found = tokens::findings(sequence);
         for segment in found.path_starts {
@@ -341,6 +396,21 @@ impl Visitor<'_> {
         }
     }
 
+    /// Reports the `dyn` trait objects and function pointer types in raw tokens that `syn` does
+    /// not parse: a macro's arguments or body, or an attribute's arguments. Such tokens may
+    /// declare items, such as the `static` of `thread_local!`, and do not say which, so no row of
+    /// [`INDIRECTION_EXCEPTIONS`] excuses them, even inside an excused function.
+    fn check_token_indirections(&mut self, stream: proc_macro2::TokenStream) {
+        let outer = self.function.take();
+        for sequence in tokens::sequences(stream) {
+            for (span, what) in token_indirections(&sequence) {
+                self.report_kernel_indirection(span, what);
+            }
+        }
+        let left = mem::replace(&mut self.function, outer);
+        assert!(left.is_none(), "raw tokens enter no function");
+    }
+
     /// Reports `unsafe` at `span`, unless the file lies in [`UNSAFE_ALLOWED_CRATE`].
     fn report_unsafe(&mut self, span: Span) {
         if !self.path.starts_with(UNSAFE_ALLOWED_CRATE) {
@@ -350,17 +420,103 @@ impl Visitor<'_> {
         }
     }
 
-    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span` in kernels
-    /// code outside tests.
+    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span`, unless the file
+    /// is build tooling or a lint's test program, the code is in a `#[cfg(test)]` module, or a
+    /// row of [`INDIRECTION_EXCEPTIONS`] excuses the function around it.
     fn report_kernel_indirection(&mut self, span: Span, what: &str) {
-        if self.scope == Scope::Kernels && !self.in_tests() {
+        let is_exempt = self.path.starts_with(INDIRECTION_TOOLING)
+            || self.path.starts_with(INDIRECTION_TEST_PROGRAMS)
+            || self.in_tests();
+        if is_exempt {
+            return;
+        }
+        if let Some(excused) = self.indirection_exception() {
+            if !self.excepted_functions.contains(&excused) {
+                self.excepted_functions.push(excused);
+            }
+            return;
+        }
+        let message = format!(
+            "{what} outside xtask; use a generic or an enum, so that every call resolves \
+             statically. If an API of another crate requires it, the exception needs a policy \
+             ADR (ADR-0003, ADR-20261204-1111)"
+        );
+        self.report(span, "kernel-indirection", message);
+    }
+
+    /// The row of [`INDIRECTION_EXCEPTIONS`] that covers the function around the current item in
+    /// this file, if one does, as the row's function name and the function's number.
+    fn indirection_exception(&self) -> Option<(&'static str, u32)> {
+        let (function, number) = self.function.as_ref()?;
+        let row = INDIRECTION_EXCEPTIONS
+            .iter()
+            .find(|row| self.path == Path::new(row.path) && *function == row.function)?;
+        assert!(!row.reason.is_empty(), "every exception says why: {}", row.function);
+        Some((row.function, *number))
+    }
+
+    /// Runs `visit` with `name` as the innermost function, and restores the outer one after.
+    fn in_function(&mut self, name: &Ident, visit: impl FnOnce(&mut Self)) {
+        self.functions_entered += 1;
+        let entered = (name.clone(), self.functions_entered);
+        let outer = self.function.replace(entered.clone());
+        visit(self);
+        let left = mem::replace(&mut self.function, outer);
+        assert!(left == Some(entered), "the walk leaves the function it entered last");
+    }
+}
+
+/// The `dyn` trait objects and function pointer types in one sequence of raw tokens, which `syn`
+/// does not parse: each `dyn`, and each `fn` directly followed by its parameters in
+/// parentheses. A function item's `fn` is followed by its name, so it is not one.
+fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
+    let following = sequence.iter().skip(1).map(Some).chain([None]);
+    sequence
+        .iter()
+        .zip(following)
+        .filter_map(|(tree, after)| {
+            let TokenTree::Ident(ident) = tree else {
+                return None;
+            };
+            let opens_parameters = matches!(after, Some(TokenTree::Group(group))
+                if group.delimiter() == proc_macro2::Delimiter::Parenthesis);
+            if ident == "dyn" {
+                Some((ident.span(), "`dyn` trait object"))
+            } else if ident == "fn" && opens_parameters {
+                Some((ident.span(), "function pointer"))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file whose count of
+/// excused functions differs from what the walk found: a new function of the row's name with an
+/// indirection, or a fix that removed one, which also corrects or removes the row.
+fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
+    let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
+    let mut violations = Vec::new();
+    for row in rows {
+        assert!(
+            row.functions_with_indirection > 0,
+            "a row excuses at least one function: {}",
+            row.function
+        );
+        let excused = visitor.excepted_functions.iter().filter(|(name, _)| *name == row.function);
+        let found = u32::try_from(excused.count()).expect("fewer than 2^32 functions in a file");
+        if found != row.functions_with_indirection {
             let message = format!(
-                "{what} in kernels; use generics so every call resolves statically \
-                 (ADR-0003, ADR-0006)"
+                "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
+                 is for {} function(s) with a `dyn` trait object or a function pointer, but this \
+                 file has {found}; remove the indirection from a new function, and correct the \
+                 row's count or remove the row after a fix (ADR-20261204-1111)",
+                row.function, row.functions_with_indirection
             );
-            self.report(span, "kernel-indirection", message);
+            violations.push(Violation::new(visitor.path, 1, "kernel-indirection", message));
         }
     }
+    violations
 }
 
 impl<'ast> Visit<'ast> for Visitor<'_> {
@@ -369,6 +525,19 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         self.test_depth += u32::from(is_test_module);
         visit::visit_item_mod(self, node);
         self.test_depth -= u32::from(is_test_module);
+    }
+
+    // An item declared inside a function, such as a `static` table, belongs to no function, so
+    // no row of `INDIRECTION_EXCEPTIONS` excuses it. A function item names its own function.
+    fn visit_item(&mut self, node: &'ast syn::Item) {
+        if matches!(node, syn::Item::Fn(_)) {
+            visit::visit_item(self, node);
+        } else {
+            let outer = self.function.take();
+            visit::visit_item(self, node);
+            let left = mem::replace(&mut self.function, outer);
+            assert!(left.is_none(), "every function inside the item was left");
+        }
     }
 
     fn visit_item_fn(&mut self, node: &'ast syn::ItemFn) {
@@ -380,7 +549,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         });
         let is_test = has_attribute(&node.attrs, "test");
         self.test_function_depth += u32::from(is_test);
-        visit::visit_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_item_fn(visitor, node));
         self.test_function_depth -= u32::from(is_test);
     }
 
@@ -396,7 +565,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
             signature: &node.sig,
             block: &node.block,
         });
-        visit::visit_impl_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_impl_item_fn(visitor, node));
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
@@ -404,7 +573,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         if let Some(block) = &node.default {
             self.check_body(&Function { attributes: &node.attrs, signature: &node.sig, block });
         }
-        visit::visit_trait_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_trait_item_fn(visitor, node));
     }
 
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
@@ -540,6 +709,10 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
                            test (ADR-0006)";
             self.report(node.span(), "ignore-reason", message);
         }
+        // `syn` keeps a list attribute's arguments, as in `#[attr(f: fn(u8))]`, as raw tokens.
+        if let syn::Meta::List(list) = &node.meta {
+            self.check_token_indirections(list.tokens.clone());
+        }
         visit::visit_attribute(self, node);
     }
 
@@ -579,6 +752,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         for sequence in tokens::sequences(node.tokens.clone()) {
             self.check_macro_tokens(&sequence);
         }
+        self.check_token_indirections(node.tokens.clone());
         visit::visit_macro(self, node);
     }
 }
@@ -2704,14 +2878,142 @@ mod tests {
         assert_eq!(rules("struct S { v: Vec<f64> }", Scope::Tooling), NONE);
     }
 
-    // Goal: kernels reject `dyn` and function pointers, outside tests only.
+    // Goal: `dyn` and function pointers are rejected in every crate but `xtask`, whatever the
+    // file's scope, outside tests only (ADR-20261204-1111).
     #[test]
     fn kernel_indirection_rule_fires() {
         assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Kernels), ["kernel-indirection"]);
         assert_eq!(rules("fn a(f: fn(f64) -> f64) {}", Scope::Kernels), ["kernel-indirection"]);
-        assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Crate), NONE);
+        assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Crate), ["kernel-indirection"]);
+        let covered = [
+            "crates/kernels/src/lib.rs",
+            "crates/solver/src/lib.rs",
+            "crates/reference/tests/exact.rs",
+            "apps/taskui/src/main.rs",
+            "lints/src/lib.rs",
+            "lints/uix/main.rs",
+            "a-new-crate/src/lib.rs",
+        ];
+        for path in covered {
+            assert_eq!(rules_at(path, "struct S { f: fn() }"), ["kernel-indirection"], "{path}");
+        }
+        for path in ["xtask/src/tidy.rs", "xtask/tests/tidy.rs", "lints/ui/recursion.rs"] {
+            assert_eq!(rules_at(path, "fn a(f: &dyn Fn()) {}"), NONE, "{path}");
+        }
         let in_tests = "#[cfg(test)]\nmod tests { fn a(f: &dyn Fn()) {} }";
         assert_eq!(rules(in_tests, Scope::Kernels), NONE);
+        let message = &check(Path::new("a.rs"), "type F = fn();", Scope::Crate).violations[0];
+        assert!(message.message.contains("outside xtask"), "{}", message.message);
+    }
+
+    // Goal: `dyn` and function pointer types inside macro tokens and attribute arguments, which
+    // `syn` does not parse, are reported as well; a function item's `fn` and a string are not.
+    #[test]
+    fn kernel_indirection_reads_macro_tokens() {
+        let reported = [
+            "fn a() { let v = vec![Box::new(f) as Box<dyn Fn(f64) -> f64>]; }",
+            "thread_local! { static H: Cell<Option<fn()>> = Cell::new(None); }",
+            "macro_rules! m { () => { fn(f64) -> f64 } }",
+            "fn a() { assert!(call(f as unsafe extern \"C\" fn(u32)), \"message\"); }",
+            "#[attr(f: fn(u8))]\nstruct S;",
+            "#[attr(ty = Box<dyn Trait>)]\nfn a() {}",
+            "#![attr(handler = fn())]",
+            "fn a() {\n#[attr(f: fn(u8))]\nlet x = 1;\n}",
+        ];
+        for text in reported {
+            assert_eq!(rules(text, Scope::Crate), ["kernel-indirection"], "{text}");
+        }
+        let silent = [
+            "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
+            "macro_rules! m { () => { fn f(x: f64) -> f64 { x } } }",
+            "fn a() { assert!(ready, \"dyn fn(x)\"); }",
+            "fn a() { let v = vec![Box::new(f) as Box<impl Fn(f64)>]; }",
+            "#[cfg(test)]\nmod t { fn a() { let v = vec![x as Box<dyn T>]; } }",
+            "#[attr(name = \"dyn fn(x)\")]\nstruct S;",
+            "#[derive(Clone, Debug)]\nstruct S;",
+            "#[cfg(test)]\nmod t { #[attr(f: fn(u8))]\nfn a() {} }",
+        ];
+        for text in silent {
+            assert_eq!(rules(text, Scope::Crate), NONE, "{text}");
+        }
+        assert_eq!(rules_at("xtask/src/a.rs", "fn a() { vec![x as Box<dyn T>]; }"), NONE);
+    }
+
+    // Goal: a row of the exception table excuses exactly as many functions of its name in its
+    // file as it says, and nothing else; any other count is reported once, on the first line.
+    #[test]
+    fn indirection_exceptions_are_narrow() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        assert_eq!(
+            row.functions_with_indirection, 2,
+            "the cases below are written for a row of two functions"
+        );
+        let pair =
+            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}");
+        let excused = [
+            pair.clone(),
+            format!(
+                "impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}\n\
+                     trait T {{ fn {name}(&self) -> Box<dyn U>; }}"
+            ),
+            format!("{pair}\nfn {name}() {{}}"),
+        ];
+        for text in &excused {
+            assert_eq!(rules_at(path, text), NONE, "{text}");
+        }
+        let reported = [
+            format!("{pair}\nfn other(f: fn()) {{}}"),
+            format!("{pair}\nstruct S {{ f: fn() }}"),
+            format!(
+                "fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}\n\
+                 fn {name}(f: fn()) {{}}"
+            ),
+            format!(
+                "fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}\nfn {name}(f: fn()) {{}}"
+            ),
+            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}\nfn {name}(f: fn()) {{}}"),
+            format!("fn {name}(f: fn()) {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: fn()) {{}}"),
+            format!(
+                "fn {name}(f: fn()) {{ thread_local! {{ static H: Cell<Option<fn()>> = \
+                 Cell::new(None); }} }}\nfn {name}(f: fn()) {{}}"
+            ),
+            format!("#[attr(f: fn(u8))]\nfn {name}(f: fn()) {{}}\nfn {name}(f: fn()) {{}}"),
+            format!(
+                "fn {name}(f: fn()) {{ #[attr(f: fn(u8))]\nlet x = 1; }}\nfn {name}(f: fn()) {{}}"
+            ),
+        ];
+        for text in &reported {
+            assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
+        }
+        assert_eq!(rules_at("apps/taskui/src/other.rs", &pair).len(), 2, "{pair}");
+        let miscounted = [
+            format!("fn {name}() {{}}"),
+            format!("fn {name}(f: fn()) {{}}"),
+            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+        ];
+        for text in &miscounted {
+            let report = check(Path::new(path), text, Scope::of_path(Path::new(path)));
+            let [violation] = report.violations.as_slice() else {
+                panic!(
+                    "one report for the miscounted row, not {}: {text}",
+                    report.violations.len()
+                );
+            };
+            assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1), "{text}");
+            assert!(violation.message.contains("correct the row's count"), "{}", violation.message);
+        }
+    }
+
+    // Goal: every row of the exception table names a file that exists and says why, so a row
+    // never outlives its file unseen.
+    #[test]
+    fn indirection_exceptions_name_real_files() {
+        for row in &super::INDIRECTION_EXCEPTIONS {
+            let file = crate::workspace_root().join(row.path);
+            assert!(file.is_file(), "the exception's file {} exists", row.path);
+            assert!(!row.reason.is_empty(), "the exception for {} says why", row.function);
+        }
     }
 
     // Goal: `unsafe` is rejected everywhere except in the allocation guard crate.

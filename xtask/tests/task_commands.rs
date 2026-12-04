@@ -9,7 +9,7 @@ use std::{env, fs, process};
 
 use xtask::issue;
 use xtask::issue::Draft;
-use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
+use xtask::issue::github::{Comment, Editor, Edits, GitHub, Issue, LabelEvent, Timestamp};
 use xtask::queue::failure;
 use xtask::queue::failure::{Failure, Vocabulary};
 use xtask::task::acceptance::Acceptance;
@@ -25,6 +25,8 @@ enum Partly {
     Heads,
     /// The listing of the open issues and pull requests.
     Listing,
+    /// The reading of who edited an issue.
+    Edits,
 }
 
 /// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
@@ -35,6 +37,8 @@ struct Fake {
     issues: Vec<Issue>,
     events: Vec<(u32, LabelEvent)>,
     comments: Vec<(u32, Comment)>,
+    /// Who edited the issues that anyone edited; nobody edited the others or their comments.
+    edits: Vec<(u32, Edits)>,
     queued: Vec<u32>,
     /// The pull requests whose head branch is in a fork.
     forks: Vec<u32>,
@@ -73,6 +77,21 @@ impl GitHub for Fake {
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
 
+    fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+        let number = read.number;
+        if self.is_down || self.partly_down == Some(Partly::Edits) {
+            return Err(format!("cannot read who edited #{number}"));
+        }
+        if let Some((_, edits)) =
+            self.edits.iter().find(|(issue_number, _)| *issue_number == number)
+        {
+            return Ok(edits.clone());
+        }
+        let comments = self.comments.iter().filter(|(issue_number, _)| *issue_number == number);
+        let listed = comments.map(|(_, comment)| (comment.identifier, None)).collect();
+        Ok(Edits { title: None, body: None, comments: listed })
+    }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("the task commands never file issues".to_owned())
     }
@@ -81,7 +100,13 @@ impl GitHub for Fake {
         self.posted.borrow_mut().push((number, body.to_owned()));
         let time = Timestamp::parse("2026-11-26T09:00:00Z")?;
         let author = "nami-agent[bot]".to_owned();
-        Ok(Comment { author, body: body.to_owned(), created_at: time.clone(), updated_at: time })
+        Ok(Comment {
+            identifier: 99,
+            author,
+            body: body.to_owned(),
+            created_at: time.clone(),
+            updated_at: time,
+        })
     }
 
     fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
@@ -384,6 +409,7 @@ fn claimable_issues() -> Fake {
 fn claimable_records() -> Vec<(u32, Comment)> {
     let parse_time = |time: &str| Timestamp::parse(time).expect("a time");
     let record = |decider: &str, time: &str| Comment {
+        identifier: 1,
         author: "nami-agent[bot]".to_owned(),
         body: format!(
             "<!-- nami:decision -->\nDecision: Go.\nDecided by: @{decider}, 2026-11-26\n\
@@ -460,6 +486,57 @@ fn issues_are_claimed_like_tasks() {
 
     let check = check_pr(&clone, &["HEAD", "task/issue-3"]);
     assert_eq!(check, Ok(String::new()), "an issue has no owner paths to warn about");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: `ready` and `claim` take an issue only while its author or a code owner changed its
+// title and body last (ADR-0021): one that the CI app or an outsider edited, that the bot edited
+// on an owner's issue, or whose editor GitHub does not name, is neither listed nor claimed, and
+// the claim says why. When who edited an issue cannot be read, `ready` fails and leaves it out,
+// and `claim` refuses it.
+#[test]
+fn issues_that_others_edited_are_not_taken() {
+    let (root, clone) = setup("edited-issues");
+    push_code_owners(&clone);
+    let bot = "nami-agent[bot]";
+    let edited_by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited = |title, body| Edits { title, body, comments: Vec::new() };
+    let mut github = Fake {
+        issues: [(3, bot), (4, bot), (5, "owner"), (6, bot), (7, "owner"), (8, bot), (9, bot)]
+            .iter()
+            .map(|(number, author)| issue(*number, author, &["bug"]))
+            .collect(),
+        edits: vec![
+            (3, edited(None, edited_by(bot))),
+            (4, edited(edited_by("nami-ci[bot]"), None)),
+            (5, edited(edited_by("owner"), edited_by("owner"))),
+            (6, edited(None, edited_by("outsider"))),
+            (7, edited(None, edited_by(bot))),
+            (8, edited(edited_by(bot), Some(Editor::Unknown))),
+        ],
+        ..Fake::default()
+    };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let listed = "a\tTask a\nissue-3\tIssue 3\nissue-5\tIssue 5\nissue-9\tIssue 9\n";
+    assert_eq!(task(&github, &["ready"]), Ok(listed.to_owned()), "unedited, or by the author");
+    for (task_id, reason) in [
+        ("issue-4", "#4's title was last changed by `nami-ci[bot]`, who is neither its author"),
+        ("issue-6", "#6's body was last changed by `outsider`"),
+        ("issue-7", "by `nami-agent[bot]`, who is neither its author `owner` nor a code owner"),
+        ("issue-8", "#8's body was last changed by an editor whom GitHub does not name"),
+    ] {
+        let error = task(&github, &["claim", task_id]).expect_err("edited by another");
+        let start = format!("cannot claim `{task_id}`: ");
+        assert!(error.starts_with(&start) && error.contains(reason), "{task_id}: {error}");
+        assert!(!error.contains(&format!("Issue {}", &task_id[6..])), "never the title: {error}");
+    }
+
+    github.partly_down = Some(Partly::Edits);
+    let partial = task(&github, &["ready"]).expect_err("unknown edits leave the list incomplete");
+    let start = "7 issue(s) left out because their state is unknown or cannot be checked";
+    assert!(partial.starts_with(start) && partial.ends_with("\na\tTask a\n"), "{partial}");
+    let unknown = task(&github, &["claim", "issue-3"]).expect_err("unknown edits refuse it");
+    assert_eq!(unknown, "cannot claim `issue-3`: cannot read who edited #3");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 

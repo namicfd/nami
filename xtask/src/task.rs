@@ -316,8 +316,8 @@ fn ready_issues(
             left_out.push(found.number);
             continue;
         }
-        // The cheap checks first: label events cost one request per issue, and comments one
-        // more when the bot removed `needs-decision` last.
+        // The cheap checks first: label events and edits cost a request each per issue, and
+        // comments one more when the bot removed `needs-decision` last.
         let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
         if held.contains(task_id.as_str())
             || trust::unworkable(found, &[], &[], &trust).is_some()
@@ -348,15 +348,21 @@ struct Holds<'a> {
     siblings: &'a [Sibling],
 }
 
-/// True if agents may work on `found` now: its label history allows it, and it is no
-/// queue-failure issue that waits (ADR-0021, point 6), given `holds`.
+/// True if agents may work on `found` now: only its author or a code owner changed its text
+/// last, its label history allows it, and it is no queue-failure issue that waits (ADR-0021,
+/// point 6), given `holds`. An issue that others changed is named on stderr, so that someone
+/// sees it and its author or a code owner can edit it back.
 fn is_workable(
     github: &dyn GitHub,
     found: &Issue,
     trust: &trust::Trust,
     holds: &Holds<'_>,
 ) -> Result<bool, String> {
-    let (events, comments) = issue::history(github, found)?;
+    let (events, comments, edits) = issue::history(github, found, trust)?;
+    if let Some(reason) = trust::edited(found, &edits, trust) {
+        eprintln!("task: {} is left out of the list: {reason}", issue::id_of(found.number));
+        return Ok(false);
+    }
     if trust::unworkable(found, &events, &comments, trust).is_some() {
         return Ok(false);
     }
@@ -512,8 +518,14 @@ fn claim_issue(
     let trust = trust::load(root, &format!("{remote}/main"))?;
     trust::decision_label_exists(&github.repository_labels()?)
         .map_err(|why| format!("cannot claim `{task_id}`: {why}"))?;
-    let (events, comments) = issue::history(github, &found)?;
-    if let Some(reason) = trust::unworkable(&found, &events, &comments, &trust) {
+    // Its author first: a pull request or an outsider's issue costs no more requests.
+    if let Some(reason) = trust::refused(&found, &trust) {
+        return Err(format!("cannot claim `{task_id}`: {reason}"));
+    }
+    let (events, comments, edits) = issue::history(github, &found, &trust)
+        .map_err(|error| format!("cannot claim `{task_id}`: {error}"))?;
+    let edited = trust::edited(&found, &edits, &trust);
+    if let Some(reason) = edited.or_else(|| trust::unworkable(&found, &events, &comments, &trust)) {
         return Err(format!("cannot claim `{task_id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);

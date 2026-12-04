@@ -13,7 +13,7 @@ use std::process::{Command, Output, Stdio};
 use std::{env, fs, iter, process, slice};
 
 use xtask::hook::{Gate, base_trees, gate_decision, gate_state, tree_fingerprint};
-use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
+use xtask::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent};
 use xtask::pull_request::{Description, body_problems, changed_protected};
 
 /// A stand-in for `just`: it records its arguments and the toolchain overrides it inherits, and
@@ -1193,6 +1193,10 @@ impl GitHub for Issues {
     }
 
     fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
+        Err("not used".to_owned())
+    }
+
+    fn edits(&self, _read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
         Err("not used".to_owned())
     }
 

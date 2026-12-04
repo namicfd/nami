@@ -616,8 +616,8 @@ mod tests {
     };
     use super::{Wiring, execute};
     use crate::issue::github::{
-        Comment, GitHub, GitHubCli, Issue, LabelEvent, Timestamp, issue_from_json, parse_lines,
-        string_at,
+        Comment, Edits, GitHub, GitHubCli, Issue, LabelEvent, Timestamp, issue_from_json,
+        parse_lines, string_at,
     };
     use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
     use crate::json;
@@ -987,6 +987,11 @@ mod tests {
             Err(format!("not asked for #{number}"))
         }
 
+        fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+            self.serve(Serves::WorkflowToken);
+            Err(format!("not asked for #{}", read.number))
+        }
+
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
             self.serve(Serves::Filing);
             let owned = labels.iter().map(|label| (*label).to_owned()).collect();
@@ -1002,7 +1007,13 @@ mod tests {
             self.posted.borrow_mut().push((number, body.to_owned()));
             let time = Timestamp::parse("2026-12-02T00:00:00Z").unwrap();
             let (author, text) = (CI_LOGIN.to_owned(), body.to_owned());
-            Ok(Comment { author, body: text, created_at: time.clone(), updated_at: time })
+            Ok(Comment {
+                identifier: 1,
+                author,
+                body: text,
+                created_at: time.clone(),
+                updated_at: time,
+            })
         }
 
         fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {

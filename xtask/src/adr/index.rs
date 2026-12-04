@@ -134,14 +134,11 @@ fn is_amends(item: &str) -> bool {
 /// Every status line of `text`, in any form ([`status_value`]), with its 1-based number.
 #[must_use]
 pub fn status_lines(text: &str) -> Vec<(u32, String)> {
-    let found: Vec<(u32, String)> = text
-        .lines()
+    text.lines()
         .zip(1_u32..)
         .filter(|(line, _)| status_value(line).is_some())
         .map(|(line, number)| (number, line.to_owned()))
-        .collect();
-    assert!(found.is_sorted(), "the lines are in file order");
-    found
+        .collect()
 }
 
 /// The value of `line` if it is a status line in any form, or `None`.
