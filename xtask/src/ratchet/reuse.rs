@@ -4,7 +4,8 @@
 //! A pull request is observed again on every push, as GitHub's test merge with `main`. Without
 //! `--prior`, an observation runs every mutant of its rule-path diff, about ten minutes for a tidy
 //! change, even when nothing that those runs depend on changed in the test merge, such as a fix
-//! to the ADR of a lint change while `main` did not move below `lints/`. So the observer may be
+//! to the ADR of a lint change while `main` did not move in the lints' inputs. So the observer
+//! may be
 //! given the pull request's previous observation (`--prior`). A workspace whose [`Key`] equals
 //! the key that the previous mutation run recorded takes that run and its null-mutant run as
 //! they are, marked [`REUSED`], and cargo-mutants does not run for it ([`reusable`]). Every
@@ -12,11 +13,15 @@
 //! it.
 //!
 //! **The key** of a workspace is what decides what its two runs report:
-//! - the files its build and tests read in the observed head, the test merge on a pull request
-//!   ([`inputs_of`]). For `xtask` that is the whole tree: its tests read the workflows, the ADRs,
-//!   the lint library's cases and toolchain, the hooks' settings and CODEOWNERS, and tidy's own
-//!   test checks every file. The lint library's tests read only `lints/`, with cargo's
-//!   configuration in `.cargo/` and the CI setup that pins the tools;
+//! - the files in the observed head, the test merge on a pull request, that its build and tests
+//!   read, and the ratchet's code that drives its runs ([`inputs_of`]). For `xtask` that is the
+//!   whole tree: its tests read the workflows, the ADRs, the lint library's cases and toolchain,
+//!   the hooks' settings and CODEOWNERS, and tidy's own test checks every file. The lint library's
+//!   tests read only `lints/`; its key adds cargo's configuration in `.cargo/`, the CI setup that
+//!   pins the tools, and the ratchet's code that writes the diff, sets cargo-mutants' flags and
+//!   stops a null-mutant run that overruns. In CI the base's ratchet observes, and the test merge
+//!   holds `main`'s side of that code, so a change to it on `main` changes the key; a pull
+//!   request's own change to it changes the key too, though the base's code runs;
 //! - the diff that cargo-mutants is given, as the path and the base text of each mutated file:
 //!   their head text is among the inputs.
 //!
@@ -31,8 +36,11 @@
 //! outcomes were tested on other inputs. A run that records no [`REUSED`] is judged as it is,
 //! so observations without keys are read too.
 //!
-//! **What the key leaves out:** what is not in the tree, such as the runner and the versions
-//! of tools that the CI setup does not pin.
+//! **What the key leaves out:** what is not in the tree: the runner, and with it the number of
+//! mutants cargo-mutants tests at once (`--jobs`, from the runner's threads), and the versions
+//! of tools that the CI setup does not pin. For `lints`, also the files outside its inputs: the
+//! rest of `xtask/` and the workflows. A change there that altered a lint run would not run its
+//! mutants again.
 //!
 //! **Extending the key:** a key per mutant, rather than per workspace, would add the mutated
 //! function's text and the mutation to [`Key`], and keep [`Key::text`] as the one form that is
@@ -63,10 +71,24 @@ const MUTANTS: &str = "mutants";
 /// The mode of a null-mutant run, as `mutants::observe` records it.
 const NULL: &str = "null";
 
-/// The build and test inputs of each workspace whose rule paths are mutated: paths relative
-/// to the root, a directory ending in `/`, and `/` for the whole tree.
-const INPUTS: [(&str, &[&str]); 2] =
-    [("xtask", &["/"]), ("lints", &[".cargo/", ".github/actions/setup/", "lints/"])];
+/// The inputs of each workspace whose rule paths are mutated: paths relative to the root, a
+/// directory ending in `/`, and `/` for the whole tree. Besides what the workspace's build and
+/// tests read, they hold the ratchet's code that writes the diff, gives cargo-mutants its flags
+/// ([`super::mutants`]) and stops a null-mutant run that overruns ([`crate::hook`]).
+const INPUTS: [(&str, &[&str]); 2] = [
+    ("xtask", &["/"]),
+    (
+        "lints",
+        &[
+            ".cargo/",
+            ".github/actions/setup/",
+            "lints/",
+            "xtask/src/hook.rs",
+            "xtask/src/ratchet.rs",
+            "xtask/src/ratchet/",
+        ],
+    ),
+];
 
 /// The build and test inputs of `workspace`, as [`INPUTS`] lists them.
 #[must_use]
@@ -321,8 +343,8 @@ mod tests {
         (scratch.root().join("base"), scratch.root().join("head"))
     }
 
-    // Goal: a change below any entry of a workspace's inputs, each a directory, changes that
-    // workspace's key, and leaves the other workspace's key as it is unless the path is its
+    // Goal: a change to any entry of a workspace's inputs, a file or below a directory, changes
+    // that workspace's key, and leaves the other workspace's key as it is unless the path is its
     // input too.
     #[test]
     fn every_input_is_in_the_key() {
@@ -336,8 +358,7 @@ mod tests {
         let mut changes = 0_u32;
         for (workspace, input) in entries {
             let before = keys();
-            assert!(input.ends_with('/'), "{input}: every input is a directory");
-            let named = format!("{input}p");
+            let named = if input.ends_with('/') { format!("{input}p") } else { input.to_owned() };
             let probe = named.trim_start_matches('/');
             changes += 1;
             scratch.write(&format!("head/{probe}"), &format!("change {changes}\n"));
@@ -352,7 +373,7 @@ mod tests {
             let expected = names.map(|name| name == workspace || covers(name));
             assert_eq!(changed, expected, "{input}: which keys change, xtask's and lints'");
         }
-        assert_eq!(changes, 4, "every entry of both workspaces was changed");
+        assert_eq!(changes, 7, "every entry of both workspaces was changed");
     }
 
     // Goal: xtask's key changes with every file of the head, the lints' only with their own
