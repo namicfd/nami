@@ -110,12 +110,14 @@ const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
 const GATE_PASSED_FILE: &str = "passed";
 
 /// Branches that mark where the work may have started. The merge base with each one that is not
-/// checked out, and that git gives a merge base with, counts ([`base_trees`]). Full ref names,
-/// so that a local branch named `origin/main` cannot stand in for the remote one.
+/// checked out, and that git gives a merge base with, counts if [`CHECKED_BRANCH`] contains it
+/// ([`base_trees`]). Full ref names, so that a local branch named `origin/main` cannot stand in
+/// for the remote one.
 const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", CHECKED_BRANCH];
 
-/// The branch whose commits CI checked: `main` as GitHub holds it, as of the last fetch. A base
-/// counts only if this branch contains it ([`base_trees`]).
+/// `main` as GitHub holds it, as of the last fetch: the commits that reached GitHub's `main`,
+/// through the merge queue or the maintainer's admin bypass. A base counts only if this branch
+/// contains it ([`base_trees`]).
 const CHECKED_BRANCH: &str = "refs/remotes/origin/main";
 
 /// Upper bound on the characters of a session id that go into a file name or an env file.
@@ -1002,7 +1004,7 @@ pub fn base_trees(root: &Path) -> Vec<String> {
                 .filter(|tree| is_object_id(tree))
         })
         .collect();
-    assert!(trees.len() <= BASE_BRANCHES.len(), "at most one base per base branch");
+    assert!(trees.iter().all(|tree| is_object_id(tree)), "every base is a git object id");
     trees
 }
 

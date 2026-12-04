@@ -47,8 +47,8 @@ feedback only.
 
 - Every base that skips the gate is a commit on `origin/main`: one that the merge queue, or the
   maintainer through the admin bypass, wrote, as ADR-20261204-0500 says.
-- A clone without `origin/main` runs the gate at every stop, even unchanged. Agents' checkouts
-  all have it.
+- A clone without `origin/main` runs the gate at every stop whose state is not that of the
+  last passing run, even an unchanged one. Agents' checkouts all have `origin/main`.
 - The known limit of ADR-20261204-0500 stays: `refs/remotes/origin/main` is a local ref, and
   moving it on purpose to make a state a base is a deliberate act to defeat the gate.
 
@@ -56,9 +56,10 @@ feedback only.
 
 - **Keep counting local `main` when there is no `origin/main`.** Keeps the skip for a clone
   without a remote, which no agent uses, at the price of the same gap there.
-- **Drop the merge base with local `main`.** Closes the gap as well, since every base is then a
-  commit of `origin/main` too, but changes more of ADR-20261204-0500's decision than the gap
-  needs.
+- **Drop the merge base with local `main`.** Closes the gap as well. Under this rule a counted
+  merge base with local `main` is an ancestor of the merge base with `origin/main`, so it adds
+  a skip only for a state that undid later commits of `origin/main`. Dropping it would change
+  more of ADR-20261204-0500's decision than the gap needs.
 
 ## Evidence
 

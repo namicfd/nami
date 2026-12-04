@@ -2050,8 +2050,9 @@ fn assert_failures_keep_findings<'a>(
     assert_eq!(alone.len(), STEPS.len(), "one set of the step alone per step");
     assert!(!failing.is_empty(), "at least one step fails");
     let steps = STEPS.into_iter().zip(others).zip(alone);
-    let chosen = steps.filter(|((fail, _), _)| failing.contains(fail));
-    let cases = chosen.flat_map(|((fail, rest), own)| {
+    let chosen: Vec<_> = steps.filter(|((fail, _), _)| failing.contains(fail)).collect();
+    assert_eq!(chosen.len(), failing.len(), "every failing step is a step of `STEPS`");
+    let cases = chosen.into_iter().flat_map(|((fail, rest), own)| {
         [None, Some(Reason::Refused)].map(|fail_as| (fail, rest, own, fail_as))
     });
     for (fail, rest, own, fail_as) in cases {
