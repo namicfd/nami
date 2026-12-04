@@ -88,11 +88,17 @@ pub(crate) struct Snapshot {
     kind: Option<String>,
     /// The id's rows in `PATH_BANS` and `MACRO_BANS`.
     bans: Vec<Ban>,
-    /// What tidy reports on each fixture, at each path it is checked at.
+    /// The virtual path of each fixture that does not read the tree.
+    homes: BTreeMap<Outcome, String>,
+    /// What tidy reports on each fixture, at each path it is checked at; its virtual path is
+    /// [`HOME`], so that a fixture moved to another virtual path is compared with itself.
     cells: BTreeMap<(Outcome, String), Pairs>,
     /// The fixtures whose check reads the tree, which the snapshot leaves to the ratchet.
     tree: BTreeSet<Outcome>,
 }
+
+/// The path field of the cell at a fixture's own virtual path: a word that no class path is.
+const HOME: &str = "home";
 
 /// The snapshots of every rule id, keyed by id.
 pub(crate) type Snapshots = BTreeMap<String, Snapshot>;
@@ -157,7 +163,8 @@ fn record(nowhere: &Path, fixture: &Fixture, snapshot: &mut Snapshot) {
         let _new = snapshot.tree.insert(outcome);
         return;
     };
-    let _old = snapshot.cells.insert((outcome, path_text(&fixture.virtual_path)), at_home);
+    let _old_home = snapshot.homes.insert(outcome, path_text(&fixture.virtual_path));
+    let _old = snapshot.cells.insert((outcome, HOME.to_owned()), at_home);
     if !fixture.fires {
         return;
     }
@@ -168,7 +175,7 @@ fn record(nowhere: &Path, fixture: &Fixture, snapshot: &mut Snapshot) {
         }
     }
     assert!(
-        snapshot.cells.contains_key(&(outcome, path_text(&fixture.virtual_path))),
+        snapshot.cells.contains_key(&(outcome, HOME.to_owned())),
         "a case that does not read the tree has a line at its own path"
     );
 }
@@ -195,6 +202,7 @@ fn class_paths(virtual_path: &Path) -> Vec<PathBuf> {
 fn path_text(path: &Path) -> String {
     let text = path.to_string_lossy().into_owned();
     assert!(is_word(&text), "a snapshot path is one word: {text}");
+    assert_ne!(text, HOME, "no path is the word that names a fixture's own path");
     text
 }
 
@@ -240,6 +248,9 @@ fn render(id: &str, snapshot: &Snapshot) -> String {
     for outcome in &snapshot.tree {
         line(&[outcome.word(), "tree"]);
     }
+    for (outcome, path) in &snapshot.homes {
+        line(&[HOME, outcome.word(), path]);
+    }
     for ((outcome, path), pairs) in &snapshot.cells {
         if pairs.is_empty() {
             line(&[outcome.word(), path, "-"]);
@@ -276,6 +287,10 @@ fn parse(id: &str, text: &str) -> Result<Snapshot, String> {
                     scope: (*scope).to_owned(),
                     table: (*table).to_owned(),
                 });
+            }
+            ([HOME, word, path], None) if Outcome::of(word).is_some() => {
+                let outcome = Outcome::of(word).expect("the guard found the outcome");
+                let _old = snapshot.homes.insert(outcome, (*path).to_owned());
             }
             ([_, "tree"], Some(outcome)) => {
                 let _new = snapshot.tree.insert(outcome);
@@ -600,8 +615,9 @@ mod tests {
         }
         let snapshots = generate(&root).expect("the fixtures read");
         let libm = &snapshots["direct-libm"];
-        let home = (Outcome::Fires, "crates/kernels/src/example.rs".to_owned());
+        let home = (Outcome::Fires, super::HOME.to_owned());
         assert!(libm.cells.contains_key(&home), "{libm:?}");
+        assert_eq!(libm.homes[&Outcome::Fires], "crates/kernels/src/example.rs", "{libm:?}");
         let tooling = (Outcome::Fires, "xtask/src/snapshot.rs".to_owned());
         assert!(libm.cells[&tooling].iter().any(|(rule, _)| rule == "direct-libm"), "{libm:?}");
         assert_eq!(libm.bans.len(), 1, "its path ban");
@@ -624,19 +640,22 @@ mod tests {
         loosenings(&base, &head)
     }
 
-    // Goal: what only adds is no loosening; a lost pair, a changed passing case, a lost case
-    // left to the ratchet, a lost id and a widened ban are, each said in its message.
+    // Goal: what only adds, and a fixture moved to another virtual path, is no loosening; a lost
+    // pair, a changed passing case, a lost case left to the ratchet, a lost id and a widened ban
+    // are, each said in its message.
     #[test]
     fn loosenings_are_found() {
         let grown = loosened(|head| {
-            let cell = head.get_mut("unbounded-loop").expect("the rule").cells.values_mut();
+            let snapshot = head.get_mut("unbounded-loop").expect("the rule");
+            let _moved = snapshot.homes.insert(Outcome::Fires, "crates/base/src/x.rs".to_owned());
+            let cell = snapshot.cells.values_mut();
             let _new = cell.into_iter().next().expect("a cell").insert(("extra".to_owned(), 1));
             let _absent = head.insert("new-rule".to_owned(), super::Snapshot::default());
         });
         assert!(grown.is_empty(), "{grown:?}");
         let lost = loosened(|head| {
             let snapshot = head.get_mut("unbounded-loop").expect("the rule");
-            let home = (Outcome::Fires, "crates/solver/src/example.rs".to_owned());
+            let home = (Outcome::Fires, super::HOME.to_owned());
             snapshot.cells.get_mut(&home).expect("its firing case").clear();
         });
         assert!(
@@ -645,7 +664,7 @@ mod tests {
         );
         let changed = loosened(|head| {
             let snapshot = head.get_mut("unbounded-loop").expect("the rule");
-            let home = (Outcome::Passes, "crates/solver/src/example.rs".to_owned());
+            let home = (Outcome::Passes, super::HOME.to_owned());
             let _new = snapshot
                 .cells
                 .get_mut(&home)
@@ -677,7 +696,7 @@ mod tests {
         }
         let file = scratch.root().join(FIXTURE_DIRECTORY).join(format!("unbounded-loop{SUFFIX}"));
         let current = fs::read_to_string(&file).expect("the snapshot reads");
-        let claimed = format!("{current}fires crates/solver/src/example.rs claimed 9\n");
+        let claimed = format!("{current}fires home claimed 9\n");
         fs::write(&file, &claimed).expect("the scratch tree is writable");
         let orphan = scratch.root().join(FIXTURE_DIRECTORY).join(format!("gone{SUFFIX}"));
         fs::write(&orphan, "rule Source\n").expect("the scratch tree is writable");

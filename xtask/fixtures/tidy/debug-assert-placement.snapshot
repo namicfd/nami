@@ -1,6 +1,8 @@
 # What tidy reports on the cases of `debug-assert-placement`, and its table rows. Written by
 # `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
 ban MACRO_BANS Everywhere banned=debug_assert,debug_assert_eq,debug_assert_ne allowed=crates/kernels
+home fires crates/solver/src/example.rs
+home passes crates/kernels/src/example.rs
 fires crates/alloc-guard/src/snapshot.rs debug-assert-placement 5
 fires crates/alloc-guard/src/snapshot.rs debug-assert-placement 6
 fires crates/alloc-guard/src/snapshot.rs debug-assert-placement 7
@@ -13,12 +15,12 @@ fires crates/base/src/snapshot.rs debug-assert-placement 7
 fires crates/reference/src/snapshot.rs debug-assert-placement 5
 fires crates/reference/src/snapshot.rs debug-assert-placement 6
 fires crates/reference/src/snapshot.rs debug-assert-placement 7
-fires crates/solver/src/example.rs debug-assert-placement 5
-fires crates/solver/src/example.rs debug-assert-placement 6
-fires crates/solver/src/example.rs debug-assert-placement 7
 fires crates/solver/src/snapshot.rs debug-assert-placement 5
 fires crates/solver/src/snapshot.rs debug-assert-placement 6
 fires crates/solver/src/snapshot.rs debug-assert-placement 7
+fires home debug-assert-placement 5
+fires home debug-assert-placement 6
+fires home debug-assert-placement 7
 fires lints/src/snapshot.rs debug-assert-placement 5
 fires lints/src/snapshot.rs debug-assert-placement 6
 fires lints/src/snapshot.rs debug-assert-placement 7
@@ -28,4 +30,4 @@ fires xtask/src/snapshot.rs debug-assert-placement 7
 fires xtask/tests/snapshot.rs debug-assert-placement 5
 fires xtask/tests/snapshot.rs debug-assert-placement 6
 fires xtask/tests/snapshot.rs debug-assert-placement 7
-passes crates/kernels/src/example.rs -
+passes home -

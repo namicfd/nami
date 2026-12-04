@@ -1,6 +1,8 @@
 # What tidy reports on the cases of `comment-history`, and its table rows. Written by
 # `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
 rule Source
+home fires crates/solver/src/example.rs
+home passes crates/solver/src/example.rs
 fires crates/alloc-guard/src/snapshot.rs comment-history 4
 fires crates/alloc-guard/src/snapshot.rs comment-history 5
 fires crates/alloc-guard/tests/snapshot.rs comment-history 4
@@ -13,14 +15,14 @@ fires crates/kernels/tests/snapshot.rs comment-history 4
 fires crates/kernels/tests/snapshot.rs comment-history 5
 fires crates/reference/src/snapshot.rs comment-history 4
 fires crates/reference/src/snapshot.rs comment-history 5
-fires crates/solver/src/example.rs comment-history 4
-fires crates/solver/src/example.rs comment-history 5
 fires crates/solver/src/snapshot.rs comment-history 4
 fires crates/solver/src/snapshot.rs comment-history 5
+fires home comment-history 4
+fires home comment-history 5
 fires lints/src/snapshot.rs comment-history 4
 fires lints/src/snapshot.rs comment-history 5
 fires xtask/src/snapshot.rs comment-history 4
 fires xtask/src/snapshot.rs comment-history 5
 fires xtask/tests/snapshot.rs comment-history 4
 fires xtask/tests/snapshot.rs comment-history 5
-passes crates/solver/src/example.rs -
+passes home -
