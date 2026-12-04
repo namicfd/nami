@@ -39,8 +39,6 @@ UNMODELLED = [
     "examples/**",
     "build.rs",
     "tests/*/main.rs",
-    # Another package's manifest in a subdirectory, which this package's targets do not build.
-    "*/**/Cargo.toml",
 ]
 
 def cargo_package(
@@ -159,6 +157,15 @@ def all_files(exclude = []):
     package = native.package_name()
     if not package:
         fail("all_files is for a package below the root; the root lists its subpackages itself")
+
+    # Another package's manifest in a subdirectory, which no BUILD.bazel builds. With the root's
+    # check_workspace_members, every Cargo.toml is the root's or a package's own.
+    nested = native.glob(["*/**/Cargo.toml"], exclude = exclude, allow_empty = True)
+    if nested:
+        fail("{}: Cargo.toml files in no package of their own: {}; give each a BUILD.bazel".format(
+            package,
+            nested,
+        ))
     below = native.subpackages(include = ["**"], allow_empty = True)
     native.filegroup(
         name = "all_files",
@@ -197,8 +204,9 @@ def check_workspace_members(exclude):
     """Fails if a Cargo.toml below the root lies in no Bazel package. Call it from the root.
 
     A glob stops at package boundaries, so a Cargo.toml that the root package's glob sees has no
-    BUILD.bazel in its directory or above it below the root. That holds for every workspace
-    member, whatever `members` pattern adds it: it is found, not listed.
+    BUILD.bazel in its directory or above it below the root. Every package below the root calls
+    `all_files`, which fails on a Cargo.toml below the package's own. Together, every workspace
+    member, whatever `members` pattern adds it, has a BUILD.bazel of its own: found, not listed.
 
     Args:
         exclude: what a checkout holds that is not checked in, such as cargo's `target/`.
