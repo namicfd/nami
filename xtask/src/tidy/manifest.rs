@@ -286,7 +286,8 @@ fn byte_order_mark(relative: &Path) -> String {
     assert!(!relative.as_os_str().is_empty(), "the message names the file");
     format!(
         "a line of `{}` starts with a byte order mark (U+FEFF); tidy does not read such a line \
-         as a header, so it could hide a dependency or an override; remove the mark (ADR-0001)",
+         as a header, so it could hide a dependency, an override or a target table; remove the \
+         mark (ADR-0001)",
         relative.display()
     )
 }
@@ -563,30 +564,40 @@ const TARGET_RULE: &str = "cargo-target-table";
 /// targets, and the Bazel gate could test less than cargo.
 const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
 
-/// True if `relative` is a `Cargo.toml` below the root whose directory's `BUILD.bazel`, by its
-/// path, would have the one-macro form ([`is_package_build_file`]): every one except those of
-/// xtask, the lints and below `bazel/`, whose protected build files read their own tables. The
-/// path alone decides, so this is a superset of the manifests that `cargo_package` builds; the
-/// Bazel build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
+/// The manifest that [`check_target_tables`] does not read: the lints', whose `[lib]` sets the
+/// `cdylib` crate type that dylint needs. `.github/CODEOWNERS` protects it instead.
+const LINTS_MANIFEST: &str = "lints/Cargo.toml";
+
+/// True if `relative` is a `Cargo.toml` that [`check_target_tables`] reads: every one below the
+/// root except [`LINTS_MANIFEST`] and those below `bazel/`, whose build files are protected. The
+/// path alone decides, so this covers every manifest that a Bazel package builds: the Bazel
+/// build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
 pub(crate) fn is_package_manifest(relative: &Path) -> bool {
     let directory = relative.parent().unwrap_or_else(|| Path::new(""));
     relative.file_name().is_some_and(|name| name == "Cargo.toml")
         && directory != Path::new("")
-        && is_package_build_file(&directory.join("BUILD.bazel"))
+        && relative != Path::new(LINTS_MANIFEST)
+        && !relative.starts_with("bazel")
 }
 
 /// Reports Cargo's target tables in a package manifest: a `[lib]`, `[[bin]]`, `[[test]]`,
 /// `[[bench]]` or `[[example]]` header, or the same table as a key of the root table
-/// (`lib.path = ...`, `test = [...]`). Tidy does not decode escapes, so a key spelled with one
-/// is not seen; writing it so has no purpose but to hide it.
+/// (`lib.path = ...`, `test = [...]`), and a line that starts with a byte order mark, which
+/// cargo skips and tidy cannot read past. Tidy does not decode escapes, so a key spelled with
+/// one is not seen; writing it so has no purpose but to hide it.
 pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation> {
-    assert!(is_package_manifest(relative), "only a cargo_package manifest is checked");
+    assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
     let mut in_root_table = true;
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line = untrimmed.trim();
+        let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let segments = if continues {
+            Vec::new()
+        } else if line.starts_with(BYTE_ORDER_MARK) {
+            let message = byte_order_mark(relative);
+            violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
             Vec::new()
         } else if line.starts_with('[') {
             in_root_table = false;
@@ -598,16 +609,10 @@ pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation>
         };
         let first = segments.first().map_or("", String::as_str);
         if TARGET_TABLES.contains(&first) {
-            let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-            violations.push(Violation::new(
-                relative,
-                line_number,
-                TARGET_RULE,
-                target_table(first),
-            ));
+            let message = target_table(first);
+            violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
         }
     }
-    assert!(violations.len() <= text.lines().count(), "at most one violation per line");
     violations
 }
 
@@ -1435,15 +1440,31 @@ mod tests {
         assert_eq!(target_tables(text_only), []);
     }
 
-    // Goal: the rule reads every manifest below the root except the root's and those beside a
-    // protected build file, so every manifest that `cargo_package` builds among them.
+    // Goal: a line that starts with a byte order mark, which cargo skips, is reported, so that
+    // a marked header or key cannot hide a target table.
     #[test]
-    fn package_manifests_are_those_beside_a_package_build_file() {
-        for path in ["crates/a/Cargo.toml", "apps/b/Cargo.toml", "crates/a/sub/Cargo.toml"] {
-            assert!(is_package_manifest(Path::new(path)), "{path} is a package's");
+    fn a_byte_order_mark_is_reported() {
+        let path = Path::new("crates/demo/Cargo.toml");
+        for text in ["\u{feff}[lib]\npath = \"src/x.rs\"\n", "\u{feff}lib.path = \"src/x.rs\"\n"] {
+            let violations = check_target_tables(path, text);
+            let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+            assert_eq!(lines, [1], "{text:?}");
+            assert!(violations[0].message.contains("byte order mark"), "{text:?}");
         }
-        for path in ["Cargo.toml", "xtask/Cargo.toml", "lints/Cargo.toml", "crates/a/lib.toml"] {
-            assert!(!is_package_manifest(Path::new(path)), "{path} is not a package's");
+    }
+
+    // Goal: the rule reads every manifest below the root except the root's, the lints' and
+    // those below `bazel/`, so every manifest that a Bazel package builds, xtask's included.
+    #[test]
+    fn package_manifests_are_all_but_the_protected_ones() {
+        let read =
+            ["crates/a/Cargo.toml", "apps/b/Cargo.toml", "xtask/Cargo.toml", "lints/x/Cargo.toml"];
+        for path in read {
+            assert!(is_package_manifest(Path::new(path)), "{path} is read");
+        }
+        let skipped = ["Cargo.toml", "lints/Cargo.toml", "bazel/x/Cargo.toml", "crates/a/lib.toml"];
+        for path in skipped {
+            assert!(!is_package_manifest(Path::new(path)), "{path} is not read");
         }
     }
 }

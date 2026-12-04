@@ -244,8 +244,8 @@ enum FileKind {
     RustSource,
     /// `crates/<name>/Cargo.toml`.
     CrateManifest,
-    /// Any other `Cargo.toml` below the root outside xtask, the lints and `bazel/`, such as
-    /// `apps/<name>/Cargo.toml` ([`manifest::is_package_manifest`]).
+    /// Any other `Cargo.toml` below the root but the lints' and those below `bazel/`, such as
+    /// `xtask/Cargo.toml` ([`manifest::is_package_manifest`]).
     PackageManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
@@ -1092,8 +1092,8 @@ mod tests {
         assert_eq!(kind("build.rs"), FileKind::RustSource);
         assert_eq!(kind("crates/base/Cargo.toml"), FileKind::CrateManifest);
         assert_eq!(kind("Cargo.toml"), FileKind::WorkspaceManifest);
-        assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other, "a protected build file");
-        assert_eq!(kind("lints/Cargo.toml"), FileKind::Other, "a protected build file");
+        assert_eq!(kind("xtask/Cargo.toml"), FileKind::PackageManifest);
+        assert_eq!(kind("lints/Cargo.toml"), FileKind::Other, "the lints' `[lib]` is protected");
         assert_eq!(kind("apps/taskui/Cargo.toml"), FileKind::PackageManifest);
         assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::PackageManifest);
         assert_eq!(kind(".cargo/config.toml"), FileKind::CargoConfig);
