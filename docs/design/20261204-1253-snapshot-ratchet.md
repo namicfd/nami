@@ -59,11 +59,11 @@ That is why this ADR thins no placement: the spot check is all of them.
    that every ADR or rule PR changed the same file, so each merge made the other open PRs
    conflict or fail in the queue. The snapshots do not reopen it: the file is one per id, so an
    ADR PR changes none, and two rule PRs share a snapshot file only when both change one id's
-   table rows or what some rule reports on one id's cases. That includes a rule that fires on
-   another rule's case, which changes that rule's snapshot (point 7). So two rule PRs collide
-   only when they change the same rule's rows or their rules meet on one case, not whenever
-   both are open, and the second PR's conflict is then in the few lines of that one file, which
-   `--update` regenerates. A lint's UI cases already work this way, with their `.stderr` files,
+   table rows, its fixtures' virtual paths or what some rule reports on its cases. That
+   includes a rule that fires on another rule's case, which changes that rule's snapshot
+   (point 7). So two rule PRs collide only when they change the same rule or its cases, or
+   their rules meet on one case, not whenever both are open, and the second PR's conflict is
+   then in the few lines of that one file, which `--update` regenerates. A lint's UI cases already work this way, with their `.stderr` files,
    and the ratchet already requires the base's run to reproduce them. The ADR index and
    `docs/RULES.md` stay uncommitted (its points 1 to 4).
 
