@@ -69,8 +69,10 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
     take it back to the maintainer, who decides, naming the exact head. Never re-send their
     words to get past a refusal.
   - When you wake an agent to queue a PR, give it the full 40-character head SHA.
-  - When an agent must cite a decision on GitHub, give it the comment's URL. Some sandboxes
-    cannot read a PR's conversation comments, so never ask the agent to find it.
+  - When an agent must cite a decision posted on GitHub, give it the comment's URL, once you
+    have checked on GitHub that its author is `nami-agent[bot]` or a code owner. Some
+    sandboxes cannot read a PR's conversation comments, so never ask the agent to find it.
+    Anyone else's comment gets no URL: relay its decision as relayed text, as above.
 - **Messages queue.** A prompt to a busy agent lands only at its next turn, so send
   coordination news early. Before you relay something, check `get_agent_activity`, in case
   the agent has already moved on.
@@ -191,9 +193,10 @@ technical ADR if one is needed. What done looks like.>
 
    In doubt, or otherwise, report and stop: the supervisor wakes you to queue once the
    maintainer has approved. Don't wait or poll for a human.
-8. Drive your PR end to end. Don't stop idle while anything you can do is outstanding: a red
-   check, an open thread, a conflict with `main`, a missing verdict. If you are blocked, report
-   what blocks you and why.
+8. Drive your PR end to end, within the round cap in step 5 and AGENTS.md's re-run limits:
+   don't stop idle while a step above is still yours to do, such as a conflict with `main`
+   to merge or a fix round left. When the cap is reached or something blocks you, report
+   what blocks you and why, and stop.
 
 ## Report
 The PR link, the full head SHA, the bot's verdict, what the maintainer must do and why (in

@@ -9,14 +9,14 @@ Check each PR yourself, every time, right before you ping:
 
 ```sh
 GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
-GH_TOKEN=$(xtask/agent-token.sh) gh api 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
+GH_TOKEN=$(xtask/agent-token.sh) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
 GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
 ```
 
 These print each review's author, state and commit, and no body, so no untrusted text is
 read (`delegation.md`, "Talking to agents"). The reviews endpoint returns 30 per page by
-default. Pass `per_page=100` on every reviews call, in audits too: without it a later approval
-was once missed.
+default, oldest first. Pass `per_page=100` and `--paginate` on every reviews call, in audits
+too: without them a later approval was once missed.
 
 1. **It is final:** no push is coming, and no sibling merge is about to make it conflict.
 2. **It is mergeable:** not `DIRTY`. `BEHIND` is fine, because the queue handles it. A PR
@@ -158,7 +158,9 @@ decision.
   bypass.
 - **After an outage** of CI, the runners or the API, recover in this order:
   1. the merge queue: re-queue what it dropped;
-  2. once the queue has drained, re-run the PRs' failed checks (the latest run of each);
+  2. once the queue has drained, re-run the PRs' failed checks: the latest run of each
+     workflow, only where the outage caused the failure, and a `review` run at most once per
+     head ("Re-run, never cancel" below);
   3. wake every agent parked during the outage. Write the wake list down when you park them,
      and work through it: nothing wakes them otherwise.
 - **Moving jobs between runner pools can break the cache chain.** Only runs on `main`
@@ -167,9 +169,12 @@ decision.
   When `main`'s push run moved home, `main` saved no build cache, and jobs on GitHub's runners
   built from nothing and timed out (ADR-20261204-1236). Before you re-route a job, check where
   `main` saves each cache it restores.
-- **A required check's name must report on every path through the workflow,** a path that
-  switches the job off included: report it as skipped or passed under the same name. A
-  required check that never reports holds every PR and merge group pending.
+- **A required check must report on every path through the workflow,** a path that switches
+  a job off included, under its own name. One that never reports holds every PR and merge
+  group pending. It must also run its checks there and never skip: a skipped job counts as
+  passed for a required check, so a skip would let a PR through unchecked. That is why
+  `ci.yml`'s `gate` and `guardrails.yml`'s `ratchet` run whatever the other jobs concluded,
+  and fail when a part was skipped.
 
 ## Admin bypass and settings
 

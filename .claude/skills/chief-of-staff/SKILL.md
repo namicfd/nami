@@ -88,8 +88,10 @@ itself:
 
 - **Every open PR,** yours and other sessions' alike: its head, `nami-reviewer[bot]`'s verdict
   on that head, open threads, required checks, the code owner's approval, `mergeable`, and the
-  time since its last update. Act on each one: send a bot-approved, green PR on for approval
-  (`github.md`), queue one that is ready, and wake the owning agent of an idle PR that has
+  time since its last update. Act on each one: queue a PR that is ready ("What you do and do
+  not do" above: the bot approved its head, and the maintainer too where AGENTS.md sends it
+  to a human), send a bot-approved, green PR that still needs the maintainer on for approval
+  (`github.md`), and wake the owning agent of an idle PR that has
   findings, a red check or a conflict, or start a new one if it is gone.
 - **`main`:** its latest `post-merge` runs, the macOS gate included, and its `ci` push runs.
 - **Merge-queue ejections.**
@@ -146,8 +148,10 @@ of work is yours to choose.
     adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
     still blocks (the ADR's point 8): never push back on that finding.
   - While a per-PR check runs for hours, don't schedule work that would set it off, such as
-    many small PRs to the paths it watches. Park such PRs until the check is switched off or
-    made cheap, through its own change.
+    many small PRs to the paths it watches. Park such PRs until the check is made cheap; that
+    is a change of its own, and switching an advisory check off is the maintainer's call
+    (AGENTS.md, "Be pragmatic"). This is the one exception to "Fill to the agent limit" and
+    "Maximise parallelism" below.
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
