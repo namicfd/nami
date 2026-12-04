@@ -8,6 +8,7 @@
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
+//! It tests several mutants at once on a machine with the threads for it ([`jobs`]).
 //! The judge reads them strictly ([`judge`]): anything missing, unexpected or inconsistent is
 //! no verdict. A changed hunk without a mutant of its own proves nothing either, because a
 //! changed constant or a deleted line makes none, unless each of its lines is a comment, test
@@ -38,6 +39,7 @@
 //! mutants, is no verdict.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus};
 use std::time::Duration;
@@ -102,6 +104,40 @@ const NULL_COMMENT: &str = "// The ratchet's null mutant: a change that alters n
 /// Seconds a test run may take under one mutant before it counts as timed out.
 const TEST_SECONDS_MAX: &str = "300";
 
+/// Threads the machine must have for each cargo-mutants job. Jobs that run at once slow each
+/// other's tests, and a test that nextest kills at its per-test limit (`.config/nextest.toml`)
+/// counts as a caught mutant, so the machine has this many threads per job for the tests that
+/// the other jobs slow to stay far from that limit (ADR-20261203-1958).
+const THREADS_PER_JOB: usize = 3;
+
+/// The most mutants that cargo-mutants builds and tests at once: the most that was measured
+/// (ADR-20261203-1958). Each job builds in its own copy of the tree, with a target directory of
+/// its own.
+const JOBS_MAX: usize = 2;
+
+/// How many mutants cargo-mutants builds and tests at once on a machine with `threads` threads:
+/// one per [`THREADS_PER_JOB`] threads, at least one and at most [`JOBS_MAX`]. A 4-thread
+/// GitHub runner gets 1 and a 6-thread one gets 2. Which mutants run does not depend on it; a
+/// mutant whose test comes near nextest's per-test limit can be judged differently under the
+/// contention of other jobs (ADR-20261203-1958).
+#[must_use]
+pub(crate) fn jobs(threads: usize) -> usize {
+    assert!(threads > 0, "a machine has at least one thread");
+    let jobs = threads.div_euclid(THREADS_PER_JOB).clamp(1, JOBS_MAX);
+    assert!(jobs == 1 || jobs * THREADS_PER_JOB <= threads, "each extra job has its threads");
+    jobs
+}
+
+/// The flags of a mutation run besides its output directory: the same limits for every run,
+/// and `jobs` mutants at once.
+#[must_use]
+fn run_flags(jobs: usize) -> [String; 6] {
+    assert!((1..=JOBS_MAX).contains(&jobs), "1 to {JOBS_MAX} jobs");
+    let job_count = jobs.to_string();
+    ["--cargo-arg=--locked", "--no-shuffle", "--timeout", TEST_SECONDS_MAX, "--jobs", &job_count]
+        .map(str::to_owned)
+}
+
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
 const LISTED: &str = "listed";
 /// cargo-mutants' outcomes file, which an observation keeps under the same name.
@@ -114,6 +150,15 @@ const TIMEOUT: &str = "timeout.txt";
 /// The number of non-blank lines of `text`.
 fn line_count(text: &str) -> u64 {
     u64::try_from(text.lines().filter(|line| !line.trim().is_empty()).count()).expect("counts fit")
+}
+
+/// True if the ratchet mutates `path` when it is a changed rule path: a Rust source below the
+/// source directory of one of its workspaces, as [`sources`] selects them, but for the check
+/// that the head holds a regular file there, which needs the head's tree. `mutants.yml` leaves
+/// out these (ADR-20261203-2351); a symbolic link among them makes the ratchet refuse the head.
+pub(crate) fn is_mutated(path: &str) -> bool {
+    assert!(!path.starts_with('/'), "paths are relative to the root");
+    is_rust_source(path) && WORKSPACES.iter().any(|workspace| path.starts_with(workspace.sources))
 }
 
 /// The changed rule-path Rust sources of the head that belong to `workspace`: regular files,
@@ -225,7 +270,7 @@ fn run_null(
             .map_err(|error| format!("cannot write the null mutant of {file}: {error}"))?;
     }
     let target = tools.work.join(format!("null-target-{}", workspace.name));
-    let mut command = super::command(&tools.cargo, &directory);
+    let mut command = super::cargo(&tools.cargo, &directory, &directory)?;
     let _command = command.args(workspace.tests).arg("--target-dir").arg(&target);
     let log = tools.work.join(format!("null-{}", workspace.name));
     let (exit, stdout, stderr) = output_within(&mut command, &log, NULL_SECONDS_MAX)?;
@@ -840,8 +885,10 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let flags = run_flags(jobs(threads));
     let mutants = |list: bool| {
-        let mut command = super::command(&tools.cargo, &directory);
+        let mut command = super::cargo(&tools.cargo, &directory, &directory)?;
         let _command = command
             .args(["mutants", "--in-diff"])
             .arg(&diff_file)
@@ -851,12 +898,7 @@ fn run_mutants(
         if list {
             let _list = command.arg("--list");
         } else {
-            let _run = command.arg("--output").arg(&output_directory).args([
-                "--cargo-arg=--locked",
-                "--no-shuffle",
-                "--timeout",
-                TEST_SECONDS_MAX,
-            ]);
+            let _run = command.arg("--output").arg(&output_directory).args(&flags);
         }
         super::output(&mut command, "`cargo mutants`")
     };
@@ -921,7 +963,7 @@ pub(crate) fn missed_findings(missed: &str, directory: &str) -> Vec<Finding> {
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
-    use std::process::Command;
+    use std::process::{self, Command};
     use std::time::Duration;
     use std::{fs, thread};
 
@@ -965,7 +1007,10 @@ mod tests {
 
     // Goal: a command that finishes in time gives its exit code and what it printed, in files
     // named for its log; one that does not is killed with its whole process group, so that a
-    // process it started dies too, gives no exit code, and says why on its stderr.
+    // process it started dies too, gives no exit code, and says why on its stderr. Both runs get
+    // the same 5 s, and the started process must show that it started (a file it writes) before
+    // the kill is checked, so a host too slow to start it fails the test rather than skipping
+    // the check; once started, it is found by a marker in its command line.
     #[cfg(unix)]
     #[test]
     fn the_null_run_has_a_time_limit() {
@@ -977,23 +1022,33 @@ mod tests {
         assert_eq!((exit, stdout.as_str(), stderr.as_str()), (Some(3), "out\n", "err\n"));
         let kept = fs::read_to_string(work.root().join("null-lints.stderr")).unwrap();
         assert_eq!(kept, "err\n", "the output is kept per workspace");
-        let pid_file = work.root().join("grandchild.pid");
-        let script = format!("sleep 30 & echo $! > {}; wait", pid_file.display());
+        // The grandchild is a shell whose `$0`, and so its command line, is the marker; the `:`
+        // after `sleep` keeps it from exec-ing `sleep`, which would drop the marker.
+        let marker = format!("nami-null-grandchild-{}", process::id());
+        let started = work.root().join("grandchild-started");
+        let grandchild = format!("echo $0 > {}; sleep 30; :", started.display());
+        let script = format!("sh -c '{grandchild}' {marker} & wait");
         let mut slow = Command::new("sh");
         let _slow = slow.args(["-c", &script]);
-        let (killed, _, why) = super::output_within(&mut slow, &log, 1).unwrap();
+        let (killed, _, why) = super::output_within(&mut slow, &log, 5).unwrap();
         assert_eq!(killed, None);
-        assert!(why.contains("did not finish within 1 s; its process group was killed"), "{why}");
-        let pid = fs::read_to_string(&pid_file).unwrap();
+        assert!(why.contains("did not finish within 5 s; its process group was killed"), "{why}");
+        let wrote = fs::read_to_string(&started).unwrap_or_default();
+        assert_eq!(
+            wrote.trim(),
+            marker,
+            "the grandchild started within the 5 s, as a precondition"
+        );
         let alive = || {
-            let probe = Command::new("kill").args(["-0", pid.trim()]).output();
-            probe.unwrap().status.success()
+            let probe = Command::new("pgrep").args(["-f", &marker]).output().unwrap();
+            assert!(matches!(probe.status.code(), Some(0 | 1)), "pgrep failed: {probe:?}");
+            probe.status.success()
         };
         let gone = (0..50).any(|_| {
             thread::sleep(Duration::from_millis(100));
             !alive()
         });
-        assert!(gone, "the grandchild {} was killed with its group", pid.trim());
+        assert!(gone, "the grandchild {marker} was killed with its group");
         assert_eq!(super::polls_within(1), 5, "200 ms apart");
         assert_eq!(super::polls_within(super::NULL_SECONDS_MAX), 18_000, "an hour");
     }
@@ -1052,6 +1107,24 @@ mod tests {
         let added = with_headers(diff, "src/a.rs", Change::Added);
         assert!(added.contains("\n--- /dev/null\n+++ b/src/a.rs\n"), "{added}");
         assert_eq!(with_headers("Binary files differ\n", "src/a.rs", Change::Modified), "");
+    }
+
+    // Goal: cargo-mutants runs one job per three threads, at least one and at most two, so a
+    // 4-thread GitHub runner runs one mutant at a time and a 6-thread one runs two; a mutation
+    // run's flags carry that job count after the same `--timeout` as every run.
+    #[test]
+    fn jobs_follow_the_threads() {
+        let by_threads: Vec<usize> = (1..=8).map(super::jobs).collect();
+        assert_eq!(by_threads, [1, 1, 1, 1, 1, 2, 2, 2]);
+        assert_eq!(super::jobs(4), 1, "a GitHub runner runs one at a time");
+        assert_eq!(super::jobs(6), 2, "a home runner");
+        assert_eq!(super::jobs(32), 2, "capped");
+        let flags = super::run_flags(2);
+        assert_eq!(
+            flags,
+            ["--cargo-arg=--locked", "--no-shuffle", "--timeout", "300", "--jobs", "2"]
+        );
+        assert_eq!(super::run_flags(1)[5], "1", "one at a time");
     }
 
     // Goal: each missed mutant becomes a finding at its place, below the workspace directory.

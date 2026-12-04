@@ -12,6 +12,14 @@
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
 //!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the pinned
 //!   one.
+//! - `pre-bash`: refuses a Bash command that holds a heredoc ([`heredoc`]) and tells the agent to
+//!   write the text with the Write tool and pass the file. It needs no checkout. A payload it
+//!   cannot read is refused only if it holds `<<`, so that a broken payload never blocks every
+//!   command. Like the other hooks, it lets the command run when xtask cannot build or the hook
+//!   times out: failing closed would also block the commands that repair xtask.
+//!   `.claude/settings.json` builds it in its own target directory, `target/pre-bash-hook`: in the
+//!   shared one, every Bash command would wait for cargo's build lock while a build runs in the
+//!   project checkout.
 //!
 //! # Which checkout, and whose rules
 //!
@@ -65,7 +73,9 @@ use std::{env, fs, path, process, thread};
 
 use crate::fmt::{EDITION, pinned_nightly, toolchain_argument};
 use crate::tidy::cli::EXIT_VIOLATIONS;
-use crate::{doctor, tidy};
+use crate::{doctor, json, tidy};
+
+pub mod heredoc;
 
 /// Exit code that makes Claude Code show stderr to the agent.
 const EXIT_FEEDBACK: u8 = 2;
@@ -146,6 +156,8 @@ pub enum Event {
     Stop,
     /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
+    /// `PreToolUse` for `Bash`: refuses a command that holds a heredoc.
+    PreBash,
 }
 
 impl Event {
@@ -156,6 +168,7 @@ impl Event {
             "post-edit" => Self::PostEdit,
             "stop" => Self::Stop,
             "session-start" => Self::SessionStart,
+            "pre-bash" => Self::PreBash,
             _ => return None,
         };
         assert_eq!(event.name(), name, "the name round-trips");
@@ -169,6 +182,7 @@ impl Event {
             Self::PostEdit => "post-edit",
             Self::Stop => "stop",
             Self::SessionStart => "session-start",
+            Self::PreBash => "pre-bash",
         }
     }
 }
@@ -177,7 +191,10 @@ impl Event {
 /// payload is about (see [`hook_root`]).
 pub fn run(event_name: &str) -> ExitCode {
     let Some(event) = Event::parse(event_name) else {
-        eprintln!("hook: unknown event `{event_name}`; expected post-edit, stop or session-start");
+        eprintln!(
+            "hook: unknown event `{event_name}`; expected post-edit, stop, session-start or \
+             pre-bash"
+        );
         return ExitCode::FAILURE;
     };
     let mut payload = String::new();
@@ -204,6 +221,7 @@ pub fn run(event_name: &str) -> ExitCode {
             }
         }
         Event::SessionStart => session_start(hook_checkout.as_deref(), &payload),
+        Event::PreBash => pre_bash(&payload),
     }
 }
 
@@ -213,7 +231,8 @@ pub fn run(event_name: &str) -> ExitCode {
 /// - at stop and session start, the one around the payload's `cwd`, or, if the payload has no
 ///   `cwd`, around `project` (`CLAUDE_PROJECT_DIR`), or else around the current directory.
 ///
-/// `None` if that is not in a nami checkout, or if an edit names no file.
+/// `None` if that is not in a nami checkout, if an edit names no file, or before a Bash command,
+/// whose check needs no checkout.
 #[must_use]
 pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<PathBuf> {
     let start = match event {
@@ -222,6 +241,7 @@ pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<
             .map(PathBuf::from)
             .or_else(|| project.map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from(".")),
+        Event::PreBash => return None,
     };
     let root = checkout_around(&start)?;
     assert!(root.is_absolute(), "the checkout is named by an absolute path");
@@ -701,6 +721,73 @@ fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) 
             eprintln!("{output_tail}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Handles `PreToolUse` for `Bash`: exit code 2 with the refusal on stderr if the command holds
+/// a heredoc, which blocks it and shows the agent why; success otherwise.
+fn pre_bash(payload: &str) -> ExitCode {
+    match bash_refusal(payload) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(refusal) => {
+            assert!(refusal.contains("Write tool"), "the refusal names the way out: {refusal}");
+            eprintln!("{refusal}");
+            ExitCode::from(EXIT_FEEDBACK)
+        }
+    }
+}
+
+/// Characters of the command, from its heredoc operator on, that a refusal quotes.
+const QUOTED_CHARACTERS_MAX: usize = 40;
+
+/// What a refusal tells the agent to do instead when the command holds a heredoc, or when the
+/// hook cannot read the command and its payload holds `<<`.
+const WRITE_INSTEAD: &str = "A heredoc that ends early makes bash run the rest of its text as \
+     commands (AGENTS.md, Workflow). Write the text to a file with the Write tool, then pass the \
+     file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh api -F \
+     body=@<file>`, `cmd < <file>`. Here-strings (`<<<`) and a `<<` inside quotes or `$((..))` \
+     are allowed; if this `<<` is not a heredoc, quote it.";
+
+/// Checks the Bash command in a `PreToolUse` `payload` for a heredoc ([`heredoc::operator`]).
+///
+/// A command nested too deep to check is refused too. A payload that is not JSON or holds no
+/// command is refused only if its raw text holds `<<` (JSON leaves `<` unescaped), and passes
+/// otherwise, so that a payload the hook cannot read never blocks every command.
+///
+/// # Errors
+///
+/// Returns the message for the agent when the command is refused.
+pub fn bash_refusal(payload: &str) -> Result<(), String> {
+    let event = json::parse(payload).ok();
+    let input = event.as_ref().and_then(|parsed| parsed.get("tool_input")?.get("command"));
+    let Some(command) = input.and_then(json::Value::as_str) else {
+        if payload.contains("<<") {
+            return Err(format!(
+                "hook pre-bash: the hook cannot read the command in its payload, which holds \
+                 `<<`, so it was not run. {WRITE_INSTEAD}"
+            ));
+        }
+        return Ok(());
+    };
+    match heredoc::operator(command) {
+        None => Ok(()),
+        Some(heredoc::Finding::Heredoc(offset)) => {
+            let operator = command.get(offset..).expect("the operator is at a character boundary");
+            let line = operator.lines().next().unwrap_or_default();
+            let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
+            assert!(quoted.starts_with('<'), "the quote starts at the operator: {quoted:?}");
+            Err(format!(
+                "hook pre-bash: this command holds a heredoc (`{quoted}`), so it was not run. \
+                 {WRITE_INSTEAD}"
+            ))
+        }
+        Some(heredoc::Finding::TooDeep(_)) => Err(format!(
+            "hook pre-bash: this command nests subshells, substitutions, quotes or arithmetic \
+             more than {} levels deep, too deep to check for a heredoc, so it was not run. \
+             Flatten the nesting, or write the commands to a script file with the Write tool \
+             and run it.",
+            heredoc::DEPTH_MAX
+        )),
     }
 }
 
@@ -1582,7 +1669,7 @@ mod tests {
     #[test]
     fn events_are_parsed() {
         use super::Event;
-        for event in [Event::PostEdit, Event::Stop, Event::SessionStart] {
+        for event in [Event::PostEdit, Event::Stop, Event::SessionStart, Event::PreBash] {
             assert_eq!(Event::parse(event.name()), Some(event));
         }
         assert_eq!(Event::parse("subagent-stop"), None);
