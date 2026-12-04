@@ -56,6 +56,10 @@ exit "$code"
 "#;
 
 /// A stand-in for cargo.
+/// - Like cargo behind rustup with no default toolchain, as on a runner whose image sets none, it
+///   fails unless `RUSTUP_TOOLCHAIN` names the toolchain or a `rust-toolchain.toml` in the
+///   directory it runs in or above does. A `RUSTUP_TOOLCHAIN` that is not the channel of that file
+///   fails too, so a command that names a toolchain names the one its tree pins.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
 ///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
@@ -84,6 +88,22 @@ exit "$code"
 ///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its size: a
 ///   test that pins the source text.
 const FAKE_CARGO: &str = r#"#!/bin/sh
+pinned=""
+directory="$PWD"
+while [ -z "$pinned" ] && [ "$directory" != / ]; do
+    [ -e "$directory/rust-toolchain.toml" ] && pinned="$directory/rust-toolchain.toml"
+    directory=$(dirname "$directory")
+done
+if [ -z "$RUSTUP_TOOLCHAIN" ] && [ -z "$pinned" ]; then
+    echo "error: rustup could not choose a version of cargo to run, because one wasn't" \
+        "specified explicitly, and no default is configured." >&2
+    exit 1
+fi
+if [ -n "$RUSTUP_TOOLCHAIN" ] && [ -n "$pinned" ] \
+    && ! grep -q -F -x "channel = \"$RUSTUP_TOOLCHAIN\"" "$pinned"; then
+    echo "fake cargo: RUSTUP_TOOLCHAIN $RUSTUP_TOOLCHAIN is not the channel of $pinned" >&2
+    exit 1
+fi
 if [ "$1" = build ]; then
     if [ -e broken-build ]; then
         echo "error: could not compile xtask" >&2
@@ -330,7 +350,7 @@ fn nami_tree(root: &Path) {
         ("crates/solver/src/step.rs", "//! A second file.\n".to_owned()),
         ("lints/Cargo.toml", "[package]\nname = \"nami_lints\"\n".to_owned()),
         ("lints/Cargo.lock", "version = 4\n".to_owned()),
-        ("lints/rust-toolchain.toml", "[toolchain]\n".to_owned()),
+        ("lints/rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-2026-08-20\"\n".to_owned()),
         (
             "lints/src/lib.rs",
             "declare_lint! { pub NAMI_FAKE, Deny, \"a fake lint\" }\n\

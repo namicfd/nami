@@ -74,7 +74,7 @@
 use std::mem;
 
 use crate::issue::trust::Trust;
-use crate::pr;
+use crate::{doctor, pr};
 
 pub mod canonical;
 pub mod carry;
@@ -105,9 +105,13 @@ use tree::Scratch;
 
 /// Variables that the tools the ratchet runs never inherit: the GitHub token, which only the
 /// review check needs, and the overrides of rustup and cargo, so that each tree's pinned
-/// toolchain and own target directory apply.
+/// toolchain and own target directory apply. [`cargo`] sets `RUSTUP_TOOLCHAIN` again, to the
+/// channel that the tree pins.
 const WITHHELD_VARIABLES: [&str; 5] =
     ["GH_TOKEN", "GITHUB_TOKEN", "RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE", "CARGO_TARGET_DIR"];
+
+/// The file that pins a toolchain, in a tree's root and in its `lints/`.
+const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
 
 /// What the tools the ratchet runs are told about color: none. The ratchet parses what they
 /// print, so their output must not depend on the caller's environment: CI sets
@@ -1386,7 +1390,7 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
 
 /// Builds the head's xtask with `cargo` and returns the binary.
 fn build_xtask(cargo: &OsStr, head: &Path) -> Result<PathBuf, String> {
-    let mut command = command(cargo, head);
+    let mut command = self::cargo(cargo, head, head)?;
     let _command =
         command.args(["build", "--locked", "--quiet", "--package", "xtask", "--bin", "xtask"]);
     let output = output(&mut command, "`cargo build` of the head's xtask")?;
@@ -1423,6 +1427,33 @@ fn command(program: impl AsRef<OsStr>, directory: &Path) -> Command {
         "every command the ratchet runs prints without color"
     );
     command
+}
+
+/// A command for `cargo` in `directory`, as [`command`] makes it, with `RUSTUP_TOOLCHAIN` set to
+/// the channel of the [`TOOLCHAIN_FILE`] in `pinned`. rustup reads that file only in the
+/// directory that cargo runs in and above it, and the UI-case packages in the work directory are
+/// outside every tree, where rustup takes its default toolchain, which a runner need not have
+/// (the self-hosted runner had none). So every cargo the ratchet runs names its toolchain.
+///
+/// # Errors
+///
+/// Returns why not: the file cannot be read or names no channel.
+fn cargo(cargo: &OsStr, pinned: &Path, directory: &Path) -> Result<Command, String> {
+    let file = pinned.join(TOOLCHAIN_FILE);
+    let text = fs::read_to_string(&file)
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let channel = doctor::toolchain_channel(&text).ok_or_else(|| {
+        format!("{} names no toolchain: it needs a `channel = \"...\"` line", file.display())
+    })?;
+    let mut command = command(cargo, directory);
+    let _toolchain = command.env("RUSTUP_TOOLCHAIN", &channel);
+    assert!(
+        command.get_envs().any(|set| {
+            set == (OsStr::new("RUSTUP_TOOLCHAIN"), Some(OsStr::new(channel.as_str())))
+        }),
+        "every cargo the ratchet runs names the toolchain its tree pins"
+    );
+    Ok(command)
 }
 
 /// Runs `command` to the end and returns its output; `what` names it in the error.
@@ -1482,6 +1513,36 @@ mod tests {
         assert_ne!(tools(Some("p"), None).seed("c", "t"), tools(Some("q"), None).seed("c", "t"));
         let fixed = Tools { seed: Some(3), ..tools(Some("p"), None) };
         assert_eq!(fixed.seed("c", "t"), 3);
+    }
+
+    // Goal: a cargo command names the channel of the toolchain file it is given, in place of
+    // the inherited `RUSTUP_TOOLCHAIN`, whatever directory it runs in, and a file that is
+    // missing or names no channel is an error, never a fallback to rustup's default.
+    #[test]
+    fn cargo_names_the_pinned_toolchain() {
+        use std::ffi::OsStr;
+
+        use crate::tidy::scratch::Scratch;
+        let scratch = Scratch::new("ratchet-cargo-toolchain");
+        scratch.write("tree/lints/keep.txt", "");
+        scratch.write("outside/keep.txt", "");
+        let tree = scratch.root().join("tree");
+        let outside = scratch.root().join("outside");
+        let missing = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
+        assert!(missing.starts_with("cannot read") && missing.contains("rust-toolchain"));
+        scratch.write("tree/rust-toolchain.toml", "[toolchain]\nprofile = \"minimal\"\n");
+        let none = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
+        assert!(none.contains("names no toolchain"), "{none}");
+        scratch.write("tree/rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.0\"\n");
+        scratch.write("tree/lints/rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-x\"\n");
+        let toolchain = |pinned: &Path, directory: &Path| {
+            let command = super::cargo(OsStr::new("cargo"), pinned, directory).unwrap();
+            let named = command.get_envs().find(|(name, _)| *name == "RUSTUP_TOOLCHAIN");
+            named.and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(toolchain(&tree, &outside).as_deref(), Some("1.100.0"));
+        let lints = tree.join("lints");
+        assert_eq!(toolchain(&lints, &lints).as_deref(), Some("nightly-x"));
     }
 
     // Goal: `Compared` shows its two trees; its tools hold trait objects, so they are elided.

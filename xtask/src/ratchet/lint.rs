@@ -985,7 +985,9 @@ fn run_library(
     check_lock(tools, root, side)?;
     let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
-    let mut command = super::command(&tools.cargo, package);
+    // The package lies outside the tree, so cargo is told the toolchain of the tree's root;
+    // cargo-dylint builds and runs the library with the one that `lints/` pins.
+    let mut command = super::cargo(&tools.cargo, root, package)?;
     let _command = command
         .args(["dylint", "--path"])
         .arg(root.join("lints"))
@@ -1018,7 +1020,7 @@ fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> 
     if !fs::symlink_metadata(&library).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(format!("the {side} has no `lints/` directory, so it has no lint library"));
     }
-    let mut command = super::command(&tools.cargo, &library);
+    let mut command = super::cargo(&tools.cargo, &library, &library)?;
     let _command = command
         .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
         .arg(library.join("Cargo.toml"));
