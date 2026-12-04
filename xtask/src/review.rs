@@ -649,7 +649,7 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// and message are set to them (`docs/operations/github-setup.md`); GitHub adds only the pull
 /// request's number to the title, and a separator line and co-author trailers to the message.
 /// So, while that setting holds, a closing word in a commit message, which this does not read,
-/// closes nothing. The co-author trailers are a known limit, recorded in the module doc.
+/// closes nothing, except through a co-author trailer: the known limit in the module doc.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
     let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
