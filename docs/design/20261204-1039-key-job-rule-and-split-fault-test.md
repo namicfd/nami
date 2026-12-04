@@ -47,14 +47,15 @@ This ADR decides nothing new. Each point says which text is now wrong and what h
    `gh pr checkout`, the whole `github` or `github.event` context, or a field of
    `github.event.workflow_run` outside a short list), or when an `actions/checkout` step has a
    `ref:` or `repository:` (rule 4); and when a step uses the setup action or an action whose
-   name contains `cache`, or has a `cache:` key other than `cache: false` (rule 5). A job that names the CI app's key must
-   mint its token with `xtask/agent-token.sh`, in a step that sets `NAMI_AGENT_APP: ci`, runs
-   exactly one `cargo xtask` command that the rule allows with the step's
-   `NAMI_AGENT_PERMISSIONS` (today `queue failed` with issues and contents write), and runs no
-   other program than the mint, `rm`, `export`, `trap` and `echo`, with no `gh`, `curl` or
-   `wget`, no redirect, a `trap` only to delete a file, and an `export` only of the minted
-   token. A shape the rule cannot read, such as `secrets: inherit` or `toJSON(secrets)`, is
-   reported too. The rule's detail (`cargo xtask rules`) states exactly what it reads."
+   name contains `cache`, or has a `cache:` key other than `cache: false` (rule 5). A job that
+   names the CI app's key must mint its token with `xtask/agent-token.sh`, in a step that
+   sets `NAMI_AGENT_APP: ci`, runs exactly one `cargo xtask` command that the rule allows with
+   the step's `NAMI_AGENT_PERMISSIONS` (today `queue failed` with issues and contents write),
+   and runs no other program than the mint, `rm`, `export`, `trap` and `echo`, with no `gh`,
+   `curl` or `wget`, no redirect, a `trap` only to delete a file, and an `export` only of the
+   minted token. A shape the rule cannot read, such as `secrets: inherit` or
+   `toJSON(secrets)`, is reported too. The rule's detail (`cargo xtask rules`) states exactly
+   what it reads."
 2. **ADR-0023, Enforcement, the CODEOWNERS item.** Read "This is the only check that a job
    narrows its tokens to what it needs (rule 2), keeps the secret in one step (rule 3), runs no
    PR code (rule 4) and restores no cache (rule 5): a human reads the job" as "With
