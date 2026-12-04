@@ -72,6 +72,8 @@
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 #[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, ExitStatus, Stdio};
@@ -705,6 +707,19 @@ enum GateRun {
     },
 }
 
+/// Whether `file` is a file that can be run, as `bazel/bazel.sh` needs bazelisk to be: a
+/// bazelisk without the execute bit makes the gate fail instead of falling back to `just`.
+fn is_executable(file: &Path) -> bool {
+    let metadata = fs::metadata(file);
+    #[cfg(unix)]
+    let runnable =
+        metadata.is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0);
+    #[cfg(not(unix))]
+    let runnable = metadata.is_ok_and(|found| found.is_file());
+    assert!(!runnable || file.is_file(), "{} runs, so it is a file", file.display());
+    runnable
+}
+
 impl GateRun {
     /// Chooses Bazel when the checkout at `root` has a Bazel build and its gate script, and
     /// bazelisk is on `path` (the `PATH` the gate inherits) or in [`LOCAL_BAZELISK`], where
@@ -716,9 +731,10 @@ impl GateRun {
             return Self::Just { why: format!("the checkout has no `{file}`") };
         }
         let on_path = path.is_some_and(|directories| {
-            env::split_paths(directories).any(|directory| directory.join("bazelisk").is_file())
+            env::split_paths(directories)
+                .any(|directory| is_executable(&directory.join("bazelisk")))
         });
-        if on_path || root.join(LOCAL_BAZELISK).is_file() {
+        if on_path || is_executable(&root.join(LOCAL_BAZELISK)) {
             Self::Bazel
         } else {
             Self::Just { why: format!("no bazelisk on `PATH` or in `{LOCAL_BAZELISK}`") }
@@ -1814,8 +1830,12 @@ mod tests {
         just(GateRun::choose(root, Some(bin.as_os_str())), "bazelisk");
         just(GateRun::choose(root, None), "bazelisk");
         scratch.write("bin/bazelisk", "#!/bin/sh\n");
+        just(GateRun::choose(root, Some(bin.as_os_str())), "bazelisk");
+        fs::set_permissions(bin.join("bazelisk"), PermissionsExt::from_mode(0o755)).unwrap();
         assert_eq!(GateRun::choose(root, Some(bin.as_os_str())), GateRun::Bazel);
         scratch.write(LOCAL_BAZELISK, "#!/bin/sh\n");
+        just(GateRun::choose(root, None), "bazelisk");
+        fs::set_permissions(root.join(LOCAL_BAZELISK), PermissionsExt::from_mode(0o755)).unwrap();
         assert_eq!(GateRun::choose(root, None), GateRun::Bazel, "tools-local/ counts too");
     }
 
