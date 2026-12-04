@@ -45,7 +45,7 @@ def fmt_test(name, data):
     checkout_test(name = name, data = data, args = ["fmt", "--check"], rustup = True)
 
 def deny_test(name, metadata, manifest, config):
-    """Runs `cargo deny --offline check` on a graph of crate_sources, with `config`.
+    """Runs `cargo deny --offline check bans licenses sources` on a graph of crate_sources.
 
     Args:
         name: the test's name.
@@ -61,14 +61,11 @@ def deny_test(name, metadata, manifest, config):
             "$(rootpath @cargo_deny//:cargo-deny)",
             "$(rootpath {})".format(metadata),
             "$(rootpath {})".format(config),
-            "$(rootpath @advisory_db//:README.md)",
             manifest,
         ],
         data = [
             config,
             metadata,
-            "@advisory_db",
-            "@advisory_db//:README.md",
             "@cargo_deny//:cargo-deny",
             "@crate_sources//:top_level_files",
             "@crate_sources//:workspace",

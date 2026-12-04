@@ -140,7 +140,7 @@ filegroup(
 )
 
 # `cargo xtask deny` (just deny): the workspace against deny.toml, and taskui, under apps/, against
-# apps/deny.toml. The advisory database is the revision MODULE.bazel pins.
+# apps/deny.toml: bans, licenses and sources, with no advisory database (ADR-20261204-1031).
 deny_test(
     name = "deny_workspace",
     config = "deny.toml",

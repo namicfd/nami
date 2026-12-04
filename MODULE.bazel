@@ -135,10 +135,6 @@ http_archive(
           "cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz",
 )
 
-# The RustSec advisory database at a pinned commit, in a file of its own that the scheduled bump
-# rewrites (bazel/bump-advisory-db.sh, ADR-20261204-1031).
-include("//bazel:advisory_db.MODULE.bazel")
-
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
 # the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).
 crate_sources = use_repo_rule("//bazel/deny:crate_sources.bzl", "crate_sources")

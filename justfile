@@ -44,16 +44,16 @@ test-checked:
 dylint:
     cargo xtask dylint
 
-# Licenses, advisories, bans and sources (ADR-0001). Downloads the advisory database, retrying,
-# then checks offline; fails if every download fails (ADR-20261202-1842). Then checks each app
-# under `apps/` against `apps/deny.toml`, offline with that database (ADR-20261201-2115,
+# Bans, licenses and sources (ADR-0001), offline: no advisories check, so no database
+# (ADR-20261204-1031). Then each app under `apps/` against `apps/deny.toml` (ADR-20261201-2115,
 # point 3). The checks resolve the crates of every target offline, so the fetch downloads them
 # first: a build downloads only its own platform's.
 deny:
     cargo fetch --locked
     cargo xtask deny
     for manifest in apps/*/Cargo.toml; do \
-      cargo deny --locked --offline --manifest-path "$manifest" --config apps/deny.toml check; \
+      cargo deny --locked --offline --manifest-path "$manifest" --config apps/deny.toml check \
+        bans licenses sources; \
     done
 
 # Check that the installed tools are the versions that CI pins.

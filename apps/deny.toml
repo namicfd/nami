@@ -17,9 +17,6 @@ no-default-features = false
 [output]
 feature-depth = 1
 
-[advisories]
-ignore = []
-
 [licenses]
 # Each licence that some crate of the tree needs: no crate's licence expression is met without
 # it. MPL-2.0 is for `cbindgen` (a build tool), `dwrote` and `option-ext`; Unicode-3.0 for the
