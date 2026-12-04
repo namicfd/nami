@@ -22,9 +22,13 @@ subagent stop the hook ran the whole `just check dylint` cold in it: a full buil
 the lints, for no change (#359). On the maintainer's machine, where many sessions run at once,
 that costs the host's CPU.
 
-Both bases mean "nothing differs from `main`": `origin/main` is `main` as GitHub holds it, and
-every commit on it passed CI in the merge queue. The maintainer decides on this rule as written
-here by approving its pull request (ADR-20261129-1613).
+Both bases mean "nothing differs from `main`": `origin/main` is `main` as GitHub holds it, as
+of the last fetch. Nearly every commit on it passed CI in the merge queue. The exception is a
+pull request that the admin role merged with the bypass of ADR-0017, point 5, which skips the
+other required checks; only the maintainer holds that role. This ADR counts such commits as
+known good for the stop gate too: they are `main`, which ADR-0019 already trusts, and an agent
+cannot make one. The maintainer decides on this rule as written here by approving its pull
+request (ADR-20261129-1613).
 
 ## Decision
 
@@ -50,8 +54,14 @@ here by approving its pull request (ADR-20261129-1613).
 ## Consequences
 
 - An unchanged worktree made from `origin/main` stops at once, also while local `main` lags.
-- No state that an agent changed is newly skipped: the new base is a commit on `origin/main`,
-  which only a fetch moves and which only the merge queue writes.
+- No state that an agent changed is newly skipped, as long as `refs/remotes/origin/main` names
+  what GitHub's `main` held at a fetch: a commit that the merge queue, or the maintainer through
+  the admin bypass, wrote.
+- Known limit: the ref is local. An agent that runs `git update-ref refs/remotes/origin/main
+  HEAD` makes its own committed state a base, and the gate then skips it. That is a deliberate
+  act whose only purpose is to defeat the gate, like the same command on local `main` before
+  this ADR; the stop gate gives fast feedback to honest agents, and CI checks every pushed state
+  regardless (ADR-0009).
 - Known gap, older than this ADR: the merge base with local `main` can be a commit that CI never
   saw, made on local `main` before the agent switched branch. #376 proposes to count it only
   when `origin/main` also contains it. CI checks every pushed state regardless (ADR-0009).
