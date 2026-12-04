@@ -2,7 +2,7 @@
 
 - Date: 2026-12-03
 - Deciders: maintainer
-- Amends: ADR-20261203-2138 (the first bullet under Enforcement, "No mechanism")
+- Amends: ADR-20261203-2138 (the first bullet under "No mechanism" in Enforcement)
 - Summary: The CI review's issue descriptions, `issue file`'s duplicate list, `queue failed`
   and the queue-failure sibling holds believe a trusted author's title, body or comment only
   while its author or a code owner changed it last and it is still the text that was read, as
@@ -36,8 +36,9 @@ as filed. Since ADR-20261129-1613, that section changes only through a new ADR.
      PR it holds is unknown, and leaving it out would lift its hold while a session may hold
      its claim.
 2. **Fail closed, by what each read decides.** When the edits cannot be read, the CI review
-   says the issue could not be confirmed, `issue file` lists the number only, and `queue
-   failed` does not count the issue, so a failure is at worst filed twice, never not at all.
+   says the issue could not be confirmed, `issue file` lists the number and the reason only,
+   and `queue failed` does not count the issue, so a failure is at worst filed twice, never
+   not at all.
    For the sibling holds, what every queue-failure issue waits for is then unknown: `ready`
    leaves all of them out and fails, `claim` refuses them, and `status` says so.
 
