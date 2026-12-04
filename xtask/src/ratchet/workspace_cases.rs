@@ -172,13 +172,20 @@ pub(crate) fn cases(base: &Path) -> Result<Vec<Case>, String> {
 ///
 /// # Errors
 ///
-/// Returns what is wrong: text before the first file, a path that is not plain and relative,
-/// a path named twice, a path that is both a file and a directory, or no file at all.
+/// Returns what is wrong: text before the first file, a line that starts with `==>` and is
+/// no file's line (trailing whitespace aside), a path that is not plain and relative, a path
+/// named twice, a path that is both a file and a directory, or no file at all.
 pub(crate) fn parse(text: &str) -> Result<Vec<(String, String)>, String> {
     let (start, end) = HEADER;
     let mut found: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
-        if let Some(path) = line.strip_prefix(start).and_then(|rest| rest.strip_suffix(end)) {
+        if line.starts_with(start.trim_end()) {
+            let header = line.trim_end();
+            let path = header
+                .strip_prefix(start)
+                .and_then(|rest| rest.strip_suffix(end))
+                .filter(|path| path.trim() == *path)
+                .ok_or_else(|| format!("`{line}` is no line `{start}<path>{end}`"))?;
             if !is_plain_relative(Path::new(path)) {
                 return Err(format!("`{path}` is not a plain relative path"));
             }
@@ -275,7 +282,6 @@ pub(crate) fn observe(compared: &Compared<'_>, head_xtask: &Path, observed: &mut
         Ok(cases) => cases,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
-    let before = observed.runs.len();
     for (index, case) in cases.iter().enumerate() {
         let tree = tools.work.join(format!("workspace-{index}"));
         match write(case, &tree) {
@@ -288,7 +294,8 @@ pub(crate) fn observe(compared: &Compared<'_>, head_xtask: &Path, observed: &mut
             observed.fail(Step::TidyCorpus, format!("cannot remove {}: {error}", tree.display()));
         }
     }
-    assert!(observed.runs.len() - before <= cases.len(), "at most one run per case");
+    let runs = observed.runs.iter().filter(|run| run.mode == MODE);
+    assert!(runs.count() <= cases.len(), "one run per case, from one phase of observe");
 }
 
 /// Runs the head's `xtask tidy --root` on the tree at `tree`, written from `case`.
@@ -551,7 +558,8 @@ mod tests {
         let expected: Vec<(String, String)> =
             written.iter().map(|(path, body)| ((*path).to_owned(), (*body).to_owned())).collect();
         assert_eq!(parsed, expected);
-        assert_eq!(parse("==> a <==\n==>b <==\n").unwrap()[0].1, "==>b <==\n", "not a header");
+        let spaced = parse("==> a <==  \nA\n==> b <==\t\n").unwrap();
+        assert_eq!(spaced.len(), 2, "trailing whitespace on a file's line is no text");
     }
 
     // Goal: a case that does not say plainly which files it holds is refused.
@@ -564,6 +572,10 @@ mod tests {
             ("==> /a <==\n", "not a plain relative path"),
             ("==> a <==\n==> a/b <==\n", "both a file and a directory"),
             ("", "names no file"),
+            ("==> a <==\n==>b <==\n", "is no line"),
+            ("==> a <==\n==> b<==\n", "is no line"),
+            ("==> a <==\n==>  b <==\n", "is no line"),
+            ("==> a <==\n==> b <== \n==>\n", "is no line"),
         ];
         for (text, why) in refused {
             let error = parse(text).unwrap_err();
@@ -610,6 +622,24 @@ mod tests {
         let garbled = Scratch::new("workspace-cases-garbled");
         garbled.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fires.fixture"), "no header\n");
         assert!(cases(garbled.root()).unwrap_err().contains("rules-doc/a.fires.fixture"));
+    }
+
+    // Goal: only a case directory that is not there means no cases: one that cannot be reached
+    // is an error, for the listing and for the lookup by rule, and so is a file in its place.
+    #[test]
+    fn an_unreadable_case_directory_is_no_empty_one() {
+        let tree = Scratch::new("workspace-cases-unreadable");
+        tree.write(&format!("{CASE_DIRECTORY}/a/one.fires.fixture"), "==> x <==\n");
+        let parent = tree.root().join("xtask/fixtures");
+        fs::set_permissions(&parent, Permissions::from_mode(0o000)).unwrap();
+        let listed = files(tree.root());
+        let found = has_case(tree.root(), "a");
+        fs::set_permissions(&parent, Permissions::from_mode(0o755)).unwrap();
+        assert!(listed.unwrap_err().contains("cannot read"), "the listing fails");
+        assert!(found.unwrap_err().contains("cannot read"), "the lookup fails");
+        let plain = Scratch::new("workspace-cases-file");
+        plain.write(CASE_DIRECTORY, "a file where the directory belongs\n");
+        assert_eq!(files(plain.root()), Err(format!("{CASE_DIRECTORY} is not a directory")));
     }
 
     // Goal: a rule has a firing case only through a regular `.fires.fixture` file in its own

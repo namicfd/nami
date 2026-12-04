@@ -263,7 +263,9 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
         hash = dylint::fnv1a(hash, bytes);
     }
     let files = u32::try_from(corpus.len()).map_err(|_| "the corpus has too many files")?;
-    assert!(corpus.iter().all(|(relative, _)| !relative.is_empty()), "every file has a path");
+    let mut paths: Vec<&String> = corpus.iter().map(|(relative, _)| relative).collect();
+    paths.dedup();
+    assert_eq!(paths.len(), corpus.len(), "each file of the corpus is hashed once");
     Ok((format!("{hash:016x}"), files))
 }
 

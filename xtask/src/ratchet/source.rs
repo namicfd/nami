@@ -30,6 +30,10 @@ pub const REGISTRY: &str = "xtask/src/tidy/registry.rs";
 const LINT_LIBRARY: &str = "lints/src/lib.rs";
 
 /// The rule-path modules whose `check_*` call sites must stay (the registry has none).
+///
+/// Their rule ids need cases. `workspace.rs` and `rules_doc.rs` call no `check_*` outside their
+/// tests: their rules are called from `check_tree` in `tidy.rs`, which is core
+/// (ADR-20261204-0428).
 pub const RULE_MODULES: [&str; 9] = [
     "xtask/src/tidy/docs.rs",
     "xtask/src/tidy/lints.rs",
@@ -764,7 +768,8 @@ mod tests {
     }
 
     // Goal: a new rule's case must come with the head. The canonical new rule with its fixtures
-    // has none missing; without its firing fixture it is named; and a head with no registry, or a
+    // has none missing; without its firing fixture it is named unless a firing workspace case
+    // stands in; and a head with no registry, or a
     // rule of the base, is not this check's.
     #[test]
     fn a_new_rule_needs_its_case_in_the_head() {
@@ -780,6 +785,14 @@ mod tests {
         fs::remove_file(head.join(fires)).unwrap();
         let missing = super::new_rules_without_cases(&base, &head).unwrap();
         assert_eq!(missing, ["trailing-space (xtask/src/tidy/text.rs)"]);
+        // A firing workspace case stands in for the fixture; a passing one does not.
+        let cases = "xtask/fixtures/workspace/trailing-space";
+        scratch.write(&format!("head/{cases}/a.passes.fixture"), "==> x <==\n");
+        let passing = super::new_rules_without_cases(&base, &head).unwrap();
+        assert_eq!(passing, ["trailing-space (xtask/src/tidy/text.rs)"], "a passing case alone");
+        scratch.write(&format!("head/{cases}/a.fires.fixture"), "==> x <==\n");
+        let firing = super::new_rules_without_cases(&base, &head).unwrap();
+        assert_eq!(firing, Vec::<String>::new(), "a firing workspace case");
         let unchanged = super::new_rules_without_cases(&base, &base).unwrap();
         assert_eq!(unchanged, Vec::<String>::new(), "no new rule");
         fs::remove_file(head.join(super::REGISTRY)).unwrap();
