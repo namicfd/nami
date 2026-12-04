@@ -59,7 +59,7 @@ jobs:
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo, dylint and cargo-mutants, as a pull request's run and then as the merge group's, with
-  # the mutation testing that CI's ratchet no longer runs (ADR-20261204-2002). They
+  # the mutation testing that CI's ratchet leaves out (ADR-20261204-2002). They
   # are `#[ignore]` in the gate, being past nextest's limit; here they run nightly. A failure
   # means one of three things. The ratchet no longer passes them as additive, which is a
   # regression. A live file no longer holds one of their anchors exactly once: the test names
