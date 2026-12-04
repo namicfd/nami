@@ -1,0 +1,17 @@
+# What tidy reports on the cases of `line-length`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+fires crates/alloc-guard/src/snapshot.rs line-length 3
+fires crates/alloc-guard/tests/snapshot.rs line-length 3
+fires crates/base/src/snapshot.rs line-length 3
+fires crates/kernels/src/snapshot.rs line-length 3
+fires crates/kernels/tests/snapshot.rs line-length 3
+fires crates/reference/src/snapshot.rs line-length 3
+fires crates/solver/src/snapshot.rs line-length 3
+fires crates/solver/tests/snapshot.rs line-length 3
+fires docs/snapshot.rs line-length 3
+fires lints/src/snapshot.rs line-length 3
+fires xtask/src/example.rs line-length 3
+fires xtask/src/snapshot.rs line-length 3
+fires xtask/tests/snapshot.rs line-length 3
+passes xtask/src/example.rs -

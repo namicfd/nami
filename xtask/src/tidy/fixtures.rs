@@ -82,13 +82,15 @@ fn every_source_rule_passes_on_its_fixture() {
     assert_eq!(problems, "", "passing fixtures on which a rule fires");
 }
 
-// Goal: the fixture directory holds exactly the two fixtures of every source rule: no leftovers
-// of removed rules and no misspelt names that no test would read.
+// Goal: the fixture directory holds exactly the two fixtures of every source rule and the
+// snapshot of every rule (ADR-20261204-1253): no leftovers of removed rules and no misspelt
+// names that no test would read.
 #[test]
 fn fixture_directory_matches_the_registry() {
-    let expected: BTreeSet<String> = registry::rule_ids_of(RuleKind::Source)
+    let mut expected: BTreeSet<String> = registry::rule_ids_of(RuleKind::Source)
         .flat_map(|id| OUTCOMES.map(|outcome| format!("{id}.{outcome}.fixture")))
         .collect();
+    expected.extend(registry::rule_ids().map(|id| format!("{id}.snapshot")));
     let found: BTreeSet<String> = fs::read_dir(fixture_directory())
         .expect("the fixture directory exists")
         .map(|entry| entry.expect("entry is readable").file_name().to_string_lossy().into_owned())

@@ -1,0 +1,17 @@
+# What tidy reports on the cases of `test-goal`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+fires crates/alloc-guard/src/snapshot.rs test-goal 4
+fires crates/alloc-guard/tests/snapshot.rs test-goal 4
+fires crates/base/src/snapshot.rs test-goal 4
+fires crates/kernels/src/snapshot.rs test-goal 4
+fires crates/kernels/tests/snapshot.rs test-goal 4
+fires crates/reference/src/snapshot.rs test-goal 4
+fires crates/solver/src/example.rs test-goal 4
+fires crates/solver/src/snapshot.rs test-goal 4
+fires crates/solver/tests/snapshot.rs test-goal 4
+fires docs/snapshot.rs test-goal 4
+fires lints/src/snapshot.rs test-goal 4
+fires xtask/src/snapshot.rs test-goal 4
+fires xtask/tests/snapshot.rs test-goal 4
+passes crates/solver/src/example.rs -

@@ -1,0 +1,31 @@
+# What tidy reports on the cases of `vec-field`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+fires crates/alloc-guard/src/snapshot.rs vec-field 5
+fires crates/alloc-guard/src/snapshot.rs vec-field 9
+fires crates/alloc-guard/src/snapshot.rs vec-field 13
+fires crates/alloc-guard/tests/snapshot.rs vec-field 5
+fires crates/alloc-guard/tests/snapshot.rs vec-field 9
+fires crates/alloc-guard/tests/snapshot.rs vec-field 13
+fires crates/base/src/snapshot.rs vec-field 5
+fires crates/base/src/snapshot.rs vec-field 9
+fires crates/base/src/snapshot.rs vec-field 13
+fires crates/kernels/src/snapshot.rs vec-field 5
+fires crates/kernels/src/snapshot.rs vec-field 9
+fires crates/kernels/src/snapshot.rs vec-field 13
+fires crates/kernels/tests/snapshot.rs vec-field 5
+fires crates/kernels/tests/snapshot.rs vec-field 9
+fires crates/kernels/tests/snapshot.rs vec-field 13
+fires crates/reference/src/snapshot.rs vec-field 5
+fires crates/reference/src/snapshot.rs vec-field 9
+fires crates/reference/src/snapshot.rs vec-field 13
+fires crates/solver/src/example.rs vec-field 5
+fires crates/solver/src/example.rs vec-field 9
+fires crates/solver/src/example.rs vec-field 13
+fires crates/solver/src/snapshot.rs vec-field 5
+fires crates/solver/src/snapshot.rs vec-field 9
+fires crates/solver/src/snapshot.rs vec-field 13
+fires crates/solver/tests/snapshot.rs vec-field 5
+fires crates/solver/tests/snapshot.rs vec-field 9
+fires crates/solver/tests/snapshot.rs vec-field 13
+passes crates/solver/src/example.rs -
