@@ -14,7 +14,14 @@
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
 //!   [--no-mutants] [--work <dir>]                             all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
+//!
+//! cargo xtask ratchet rule-paths [--base <ref>] [--head <ref>]
 //! ```
+//!
+//! `rule-paths` prints the rule paths, as this build names them, that differ between the merge
+//! base of the two refs and the head ref, one a line; by default the refs are `origin/main`
+//! and `HEAD`. `mutants.yml` leaves their mutants out, because the ratchet tests them already;
+//! it runs the base's xtask, as the ratchet does, so that both agree on what a rule path is.
 //!
 //! `--base` must be the checkout whose ratchet runs, because the base's tidy judges in-process.
 //! `--pr-head` is the pull request's head commit that was judged: reviews count only on it,
@@ -46,7 +53,8 @@ const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
                      [--commit <sha>] [--carried <dir>] \
-                     [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>]";
+                     [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>] \
+                     | rule-paths [--base <ref>] [--head <ref>]";
 
 /// True for a full commit hash.
 fn is_commit(text: &str) -> bool {
@@ -246,8 +254,27 @@ fn directory(path: &Path, what: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
+/// `cargo xtask ratchet rule-paths`: prints the changed rule paths, one a line.
+fn run_rule_paths(options: &[&str]) -> ExitCode {
+    match super::scope::changed_rule_paths(&crate::workspace_root(), options) {
+        Ok(paths) => {
+            for path in &paths {
+                println!("{path}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error[ratchet rule-paths]: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `cargo xtask ratchet`: see the module documentation of [`super`] for the protocol.
 pub fn run(options: &[&str]) -> ExitCode {
+    if let Some((&"rule-paths", rest)) = options.split_first() {
+        return run_rule_paths(rest);
+    }
     match run_checked(options) {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some(verdict)) => {

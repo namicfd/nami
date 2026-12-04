@@ -1074,6 +1074,95 @@ fn protected_changes_are_found_since_the_merge_base() {
     assert!(unreadable.starts_with("cannot read .github/CODEOWNERS"), "{unreadable}");
 }
 
+/// A scratch workspace whose branch `work`, checked out, changes rule paths and core files and
+/// moves a rule path away, while `main` moves on with a rule-path change of its own.
+fn scratch_with_rule_path_changes(name: &str) -> Scratch {
+    let scratch = Scratch::new(name);
+    scratch.write("xtask/src/tidy/text.rs", "fn text() {}\n");
+    scratch.commit("workspace");
+    scratch.git(&["switch", "--quiet", "--create", "work"]);
+    scratch.write("xtask/src/tidy/tokens.rs", "fn tokens() {}\n");
+    scratch.write("xtask/src/ratchet.rs", "fn core() {}\n");
+    scratch.write("xtask/fixtures/tidy/a.fires.fixture", "x\n");
+    scratch.git(&["mv", "xtask/src/tidy/text.rs", "xtask/src/tidy/moved.rs"]);
+    scratch.commit("work");
+    scratch.git(&["switch", "--quiet", "main"]);
+    scratch.write("lints/src/lib.rs", "fn lints() {}\n");
+    scratch.commit("main moves on");
+    scratch.git(&["switch", "--quiet", "work"]);
+    scratch
+}
+
+/// Runs `xtask ratchet rule-paths` with `options` in `root`: its exit code, stdout and stderr.
+fn rule_paths_in(root: &Path, options: &[&str]) -> (Option<i32>, String, String) {
+    let xtask = env::var_os("CARGO_BIN_EXE_xtask")
+        .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
+    assert!(root.is_dir(), "the checkout exists");
+    let output = Command::new(&xtask)
+        .args(["ratchet", "rule-paths"])
+        .args(options)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .output()
+        .expect("xtask runs");
+    let stdout = String::from_utf8(output.stdout).expect("xtask prints UTF-8");
+    let stderr = String::from_utf8(output.stderr).expect("xtask prints UTF-8");
+    (output.status.code(), stdout, stderr)
+}
+
+// Goal: `ratchet rule-paths` prints the rule paths among the changes since the merge base that
+// the ratchet mutates, one a line, and nothing else, not a changed fixture; a moved rule path
+// at its old path; from `HEAD` or the ref `--head` names. A ref or an option it cannot use is an
+// error with exit code 1, never an empty list.
+// Method: run the binary in a scratch workspace with rule-path changes on both branches.
+#[test]
+fn rule_paths_are_the_changed_rule_paths_since_the_merge_base() {
+    let scratch = scratch_with_rule_path_changes("rule-paths");
+    let root = scratch.root();
+    let rule_paths = |options: &[&str]| rule_paths_in(&root, options);
+    let expected = "xtask/src/tidy/text.rs\nxtask/src/tidy/tokens.rs\n";
+    let found = (Some(0), expected.to_owned(), String::new());
+    assert_eq!(rule_paths(&["--base", "main"]), found);
+    scratch.git(&["switch", "--quiet", "main"]);
+    assert_eq!(rule_paths(&["--head", "work", "--base", "main"]), found, "`--head` names it");
+    let main_only = (Some(0), "lints/src/lib.rs\n".to_owned(), String::new());
+    assert_eq!(rule_paths(&["--base", "work"]), main_only, "the head is `HEAD` by default");
+    scratch.git(&["switch", "--quiet", "work"]);
+    let none = (Some(0), String::new(), String::new());
+    assert_eq!(rule_paths(&["--base", "HEAD"]), none, "nothing differs from itself");
+
+    let failures = [
+        (vec![], "`git diff --name-only origin/main...HEAD` failed"),
+        (vec!["--base", "no-such-ref"], "`git diff --name-only no-such-ref...HEAD` failed"),
+        (vec!["--base", "main", "--head", "nope"], "`git diff --name-only main...nope` failed"),
+        (vec!["--base", "--output=x"], "cannot read the options `--base --output=x`"),
+        (vec!["--head", "-x"], "cannot read the options `--head -x`"),
+        (vec!["--base"], "cannot read the options `--base`"),
+        (vec!["--tip", "main"], "cannot read the options `--tip main`"),
+    ];
+    for (options, why) in failures {
+        let (code, stdout, stderr) = rule_paths(&options);
+        assert_eq!((code, stdout.as_str()), (Some(1), ""), "{options:?}: {stderr}");
+        let prefix = format!("error[ratchet rule-paths]: {why}");
+        assert!(stderr.starts_with(&prefix), "{options:?}: {stderr}");
+    }
+    assert!(!root.join("x").exists(), "git never saw `--output=x` as an option");
+}
+
+// Goal: a changed rule path with a line break, which one path a line would print as two, is an
+// error with exit code 1 and nothing printed. Method: commit such a lint module on `work`.
+#[test]
+fn a_rule_path_with_a_line_break_is_an_error() {
+    let scratch = scratch_with_rule_path_changes("rule-paths-line-break");
+    scratch.write("lints/src/two\nlines.rs", "fn two() {}\n");
+    scratch.commit("a rule path with a line break");
+    let (code, stdout, stderr) = rule_paths_in(&scratch.root(), &["--base", "main"]);
+    assert_eq!((code, stdout.as_str()), (Some(1), ""), "never a list that splits a path");
+    assert!(
+        stderr.ends_with("holds a line break, which one path a line cannot print; rename it\n")
+    );
+}
+
 /// GitHub with the issues 12 by the bot and 13 by an outsider.
 struct Issues;
 
