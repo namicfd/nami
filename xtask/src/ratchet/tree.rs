@@ -29,14 +29,23 @@ use crate::dylint;
 use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or lists as files: version control, build
-/// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`) and
-/// cargo-mutants' output. Git ignores them at the root: `.git` by design, and the others
+/// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`),
+/// cargo-mutants' output, and Claude Code's worktrees (`.claude/worktrees/`: other checkouts,
+/// and the cache that `bazel/bazel.sh` shares between them). Git ignores them at the root:
+/// `.git` by design, and the others
 /// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
 /// skipped otherwise; a directory or file at one other than `.git` is refused when git tracks
 /// it or a path below it, and skipped otherwise. A scratch copy never holds any of them.
-const SKIPPED_AT_ROOT: [&str; 6] =
-    [".git", ".bazel", "target", "lints/target", "mutants.out", "mutants.out.old"];
+const SKIPPED_AT_ROOT: [&str; 7] = [
+    ".git",
+    ".bazel",
+    ".claude/worktrees",
+    "target",
+    "lints/target",
+    "mutants.out",
+    "mutants.out.old",
+];
 
 /// Upper bound on the directories one walk visits (`TIGER_STYLE.md`, Put a limit on
 /// everything).
@@ -620,12 +629,17 @@ mod tests {
         // Bazel's convenience links point into its output base, outside the tree.
         tree.write(".bazel/x", "committed");
         unix::fs::symlink("/elsewhere", tree.root().join(".bazel/bin")).unwrap();
+        // The worktrees' shared Bazel cache holds no `.git`, so only the root's name skips it.
+        tree.write(".claude/worktrees/bazel-cache/x", "committed");
+        tree.write(".claude/settings.json", "{}");
         git(tree.root(), &["init", "--quiet"]);
         assert_eq!(super::refused(tree.root()).unwrap(), [], "untracked build output is skipped");
         let paths: Vec<String> = entries(tree.root()).unwrap().into_keys().collect();
-        assert_eq!(paths, ["xtask/src/a.rs"], "nothing at a skipped name is listed");
+        let kept = [".claude/settings.json", "xtask/src/a.rs"];
+        assert_eq!(paths, kept, "nothing at a skipped name is listed");
         let committed = [
             ".bazel/x",
+            ".claude/worktrees/bazel-cache/x",
             "lints/target/release/built",
             "mutants.out",
             "mutants.out.old/log",
@@ -635,8 +649,11 @@ mod tests {
         add.extend(committed);
         git(tree.root(), &add);
         let refused = super::refused(tree.root()).unwrap();
-        let expected = [".bazel", "lints/target", "mutants.out", "mutants.out.old", "target"]
+        let skipped =
+            [".bazel", ".claude/worktrees", "lints/target", "mutants.out", "mutants.out.old"];
+        let expected = skipped
             .into_iter()
+            .chain(["target"])
             .zip(committed)
             .map(|(name, path)| {
                 let why =
