@@ -35,7 +35,7 @@
 //! headers, so a head written to recognise a case could pass it. That takes code whose only
 //! purpose is to defeat the check, which the threat model leaves to review (ADR-0022, point 4).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fs, io};
 
@@ -130,12 +130,18 @@ fn sorted_entries(directory: &Path) -> io::Result<Vec<String>> {
     let mut names = Vec::new();
     for listed in fs::read_dir(directory)? {
         let name = listed?.file_name().into_string().map_err(|name| {
-            io::Error::new(io::ErrorKind::InvalidData, format!("a name not in UTF-8: {name:?}"))
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("a name not in UTF-8: {}", name.display()),
+            )
         })?;
         names.push(name);
     }
     names.sort();
-    assert!(names.windows(2).all(|pair| pair[0] < pair[1]), "a directory lists a name once");
+    assert!(
+        names.windows(2).all(|pair| matches!(pair, [first, second] if first < second)),
+        "a directory lists a name once"
+    );
     Ok(names)
 }
 
@@ -299,7 +305,7 @@ fn run_tidy(head_xtask: &Path, case: &Case, tree: &Path) -> Run {
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |done| lossy(&done.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |done| lossy(&done.stderr)),
-        files: std::collections::BTreeMap::new(),
+        files: BTreeMap::new(),
     }
 }
 
@@ -532,9 +538,9 @@ mod tests {
     fn cases_are_parsed_into_files() {
         let text = "==> a/b.txt <==\none\ntwo\n==> empty <==\n==> c.rs <==\nfn c() {}";
         let parsed = parse(text).unwrap();
-        let expected = [("a/b.txt", "one\ntwo\n"), ("empty", ""), ("c.rs", "fn c() {}\n")];
+        let written = [("a/b.txt", "one\ntwo\n"), ("empty", ""), ("c.rs", "fn c() {}\n")];
         let expected: Vec<(String, String)> =
-            expected.iter().map(|(path, text)| ((*path).to_owned(), (*text).to_owned())).collect();
+            written.iter().map(|(path, body)| ((*path).to_owned(), (*body).to_owned())).collect();
         assert_eq!(parsed, expected);
         assert_eq!(parse("==> a <==\n==>b <==\n").unwrap()[0].1, "==>b <==\n", "not a header");
     }
