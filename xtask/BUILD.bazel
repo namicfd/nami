@@ -84,6 +84,8 @@ INTEGRATION = {
         "//:deny.toml",
         "//:apps/deny.toml",
         "//apps/taskui:Cargo.toml",
+        # `in_root_workspace` reads it to tell `lints/`'s own workspace from the root's.
+        "//lints:Cargo.toml",
     ],
     "workspace_root": [],
 }
