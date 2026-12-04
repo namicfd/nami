@@ -112,7 +112,11 @@ const GATE_PASSED_FILE: &str = "passed";
 /// Branches that mark where the work may have started. The merge base with each one that is not
 /// checked out, and that git gives a merge base with, counts ([`base_trees`]). Full ref names,
 /// so that a local branch named `origin/main` cannot stand in for the remote one.
-const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/remotes/origin/main"];
+const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", CHECKED_BRANCH];
+
+/// The branch whose commits CI checked: `main` as GitHub holds it, as of the last fetch. A base
+/// counts only if this branch contains it ([`base_trees`]).
+const CHECKED_BRANCH: &str = "refs/remotes/origin/main";
 
 /// Upper bound on the characters of a session id that go into a file name or an env file.
 pub const SESSION_ID_CHARACTERS_MAX: usize = 128;
@@ -974,25 +978,32 @@ pub fn tree_fingerprint(root: &Path) -> Option<String> {
 }
 
 /// The trees of the commits where the work in the checkout at `root` may have started: the
-/// merge base of `HEAD` with each of `main` and `origin/main` that gives one, in that order.
+/// merge base of `HEAD` with each of `main` and `origin/main` that gives one and that
+/// `origin/main` contains, in that order.
 ///
 /// Each of them counts, not only the first: local `main` often lags `origin/main`, and a
 /// worktree made from `origin/main` that changed nothing has the tree of its merge base with
 /// `origin/main`, not with `main`. The merge base with `origin/main` is a commit that `main`
-/// passed in CI; the one with local `main` is trusted as the unchanged start of the work.
+/// passed in CI. The one with local `main` counts only when `origin/main` contains it too, since
+/// local `main` can hold a commit that CI never saw, made there before the agent switched
+/// branch. Without `origin/main`, no base counts.
 #[must_use]
 pub fn base_trees(root: &Path) -> Vec<String> {
     let branch = git(root, None, &["symbolic-ref", "--quiet", "HEAD"]);
     let is_full = branch.as_deref().is_none_or(|name| name.starts_with("refs/"));
     assert!(is_full, "git names the checked-out branch by its full ref name");
-    base_candidates(branch.as_deref())
+    let trees: Vec<String> = base_candidates(branch.as_deref())
         .filter_map(|base| {
             let commit = git(root, None, &["merge-base", "HEAD", base])?;
+            let checked = ["merge-base", "--is-ancestor", &commit, CHECKED_BRANCH];
+            let _contained = git(root, None, &checked)?;
             let revision = format!("{commit}^{{tree}}");
             git(root, None, &["rev-parse", "--verify", "--quiet", &revision])
                 .filter(|tree| is_object_id(tree))
         })
-        .collect()
+        .collect();
+    assert!(trees.len() <= BASE_BRANCHES.len(), "at most one base per base branch");
+    trees
 }
 
 /// The branches to take the merge base with, given the full ref name of the branch that is

@@ -197,6 +197,11 @@ impl Scratch {
         git_output(&self.root(), &["rev-parse", "HEAD^{tree}"])
     }
 
+    /// Records `HEAD` as `origin/main`, as a fetch does once CI checked `HEAD` and it merged.
+    fn fetch_head_as_main(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
     /// Runs `xtask hook <event>` in the checkout, as `.claude/settings.json` does in the project
     /// directory, with `payload` on stdin and the fake `just` and `cargo` first on `PATH`.
     fn hook(&self, event: &str, payload: &str, environment: &[(&str, &Path)]) -> Output {
@@ -305,8 +310,10 @@ fn committed_work_runs_the_gate_until_it_passes() {
     assert_eq!(base_trees(&root), Vec::<String>::new(), "`main` is not its own base");
     assert_eq!(decide(None), Gate::Run, "so work on `main` is checked");
 
+    scratch.fetch_head_as_main();
     scratch.git(&["switch", "--quiet", "--create", "work"]);
-    assert_eq!(base_trees(&root), [scratch.head_tree()], "the base is where `work` started");
+    let start = scratch.head_tree();
+    assert_eq!(base_trees(&root), [start.clone(), start], "both bases are where `work` started");
     assert_eq!(decide(None), Gate::Skip, "nothing changed since `main`");
 
     scratch.write("src/new.rs", "fn new() {}\n");
@@ -348,6 +355,35 @@ fn base_falls_back_to_origin_main() {
     assert_eq!(decision, Gate::Run, "so a commit on `main` is checked");
 }
 
+// Goal: a commit on local `main` that `origin/main` lacks is no base, since CI never saw it, so
+// a branch switched from it runs the gate; once `origin/main` contains it, it is a base. Without
+// `origin/main`, local `main` gives no base either. Method: commit on `main` in a checkout whose
+// `origin/main` stays at the first commit, then switch to a new branch.
+#[test]
+fn a_commit_only_on_local_main_is_no_base() {
+    let scratch = Scratch::new("local-main");
+    let root = scratch.root();
+    let decide = || gate_decision(tree_fingerprint(&root).as_deref(), &base_trees(&root), None);
+    scratch.git(&["switch", "--quiet", "--create", "unfetched"]);
+    assert_eq!(base_trees(&root), Vec::<String>::new(), "no `origin/main`, no base");
+    assert_eq!(decide(), Gate::Run, "so even the unchanged start is checked");
+
+    scratch.git(&["switch", "--quiet", "main"]);
+    scratch.fetch_head_as_main();
+    let checked = scratch.head_tree();
+    scratch.write("crates/base/src/x.rs", "fn x() {}\n");
+    scratch.commit("only on local main");
+    let unchecked = scratch.head_tree();
+    scratch.git(&["switch", "--quiet", "--create", "fix"]);
+    assert_eq!(tree_fingerprint(&root), Some(unchecked.clone()), "the state is the new commit");
+    assert_eq!(base_trees(&root), [checked], "only the merge base with `origin/main` counts");
+    assert_eq!(decide(), Gate::Run, "so the commit made on `main` is checked");
+
+    scratch.fetch_head_as_main();
+    assert_eq!(base_trees(&root), [unchecked.clone(), unchecked], "both bases, once fetched");
+    assert_eq!(decide(), Gate::Skip, "a commit that `origin/main` holds is known good");
+}
+
 // Goal: a worktree that changed nothing since `origin/main` may stop without the gate while
 // local `main` lags behind `origin/main`, and work on top of it still runs the gate. Method: a
 // clone whose `origin/main` moves on with a fetch while its local `main` stays behind, with
@@ -379,6 +415,7 @@ fn an_unchanged_worktree_is_skipped_while_main_lags() {
 #[test]
 fn stop_blocks_a_committed_violation_then_gives_up() {
     let scratch = Scratch::new("stop-blocks");
+    scratch.fetch_head_as_main();
     scratch.git(&["switch", "--quiet", "--create", "work"]);
     assert_eq!(
         scratch.stop(Some("s1"), StopHook::Inactive).code,
