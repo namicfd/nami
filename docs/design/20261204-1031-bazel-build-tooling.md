@@ -160,7 +160,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   opt-level 2 with debug assertions. They produce tokens and configuration, not numbers.
 - **Tidy and the ratchet skip the root's `.bazel/`**, as they skip `target/`: it holds Bazel's
   convenience links into its output base, outside the tree, so ADR-20261202-1021's ban on links
-  in the walked tree does not reach them. The ratchet still refuses anything git tracks there.
+  in the walked tree does not reach them. The ratchet also skips the root's `.claude/worktrees/`,
+  which tidy skips with `.claude/`: the worktrees there are other checkouts, and `bazel/bazel.sh`
+  puts their shared cache beside them. The ratchet still refuses anything git tracks in either.
 - **A narrower check.** No check reports a crate with a known vulnerability, or a yanked
   crate. A Dependabot alert reports the first, to whoever reads it, and blocks nothing. A future runtime
   dependency beyond `libm` needs an ADR anyway (ADR-0001), which should then decide whether an
