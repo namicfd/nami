@@ -133,8 +133,9 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   is about a megabyte and is read nightly. An eviction costs about six failing nights
   (point 6), not wrong outcomes.
 - Of two nightly runs at the same time, the earlier saves its store only if the later has not
-  saved yet; the next night restores the newer store, and the other run's outcomes are tested
-  again later.
+  saved yet when it looks. If both look before either saves, both save, and the next night
+  restores whichever saved last; the other run's outcomes are tested again later. Neither
+  case gives a wrong outcome.
 
 ## Alternatives considered
 

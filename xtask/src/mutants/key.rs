@@ -134,7 +134,11 @@ pub fn environment(root: &Path, settings: &str) -> Result<Digest, String> {
         field(&mut message, input.as_bytes());
         field(&mut message, reuse::input_fingerprint(root, input)?.as_bytes());
     }
-    assert!(message.len() > RECIPE.len() + settings.len(), "the message covers the inputs");
+    let fields = 2 + 2 * ENVIRONMENT_INPUTS.len();
+    assert!(
+        message.len() >= 8 * fields + RECIPE.len() + settings.len(),
+        "the recipe, the settings and each input's path and fingerprint, each after its length"
+    );
     Ok(sha256(&message))
 }
 
@@ -270,7 +274,10 @@ fn base_message(
     for position in [start_line - first, start_column, end_line - first, end_column] {
         field(&mut message, &position.to_be_bytes());
     }
-    assert!(message.len() > environment.len(), "the message covers the mutant");
+    assert!(
+        message.len() >= 13 * 8 + environment.len() + 4 * 4,
+        "thirteen fields, each after its length: the environment, eight texts and four positions"
+    );
     Ok(message)
 }
 

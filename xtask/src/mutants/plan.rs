@@ -236,8 +236,8 @@ mod tests {
         assert_eq!((future.shards, future.revalidated), (vec![vec![0]], 1), "night 50 is wrong");
     }
 
-    // Goal: night after night, from a cold store, every outcome is tested again within
-    // `nights` nights once every mutant has one, and a night tests no more than it must.
+    // Goal: night after night, a cold store fills in five nights; from then on every outcome is
+    // tested again within `nights` nights, and a night tests no more than it must.
     #[test]
     fn nights_in_a_row_keep_every_outcome_within_the_bound() {
         let mutants = listing(100);
@@ -251,9 +251,11 @@ mod tests {
                 let entry = stored(&[(0, tonight)]).into_values().next().expect("one entry");
                 let _old = store.insert(mutant.key, entry);
             }
-            if store.len() < mutants.len() {
+            if tonight < 5 {
+                assert!(store.len() < mutants.len(), "night {tonight}: 20 a night fill 100 in 5");
                 continue;
             }
+            assert_eq!(store.len(), mutants.len(), "night {tonight}: the store is full");
             let oldest = store.values().map(|entry| entry.night).min().expect("a full store");
             assert!(tonight - oldest < 7, "night {tonight}: an outcome from night {oldest}");
             if tonight > 30 {
