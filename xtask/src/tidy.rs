@@ -68,6 +68,10 @@ const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 /// the nested-checkout rule alone does not catch them there.
 const ROOT_AGENT_DIRECTORY: &str = ".claude";
 
+/// Skipped only at the workspace root: Bazel's convenience links (`--symlink_prefix` in
+/// `.bazelrc`), which point into its output base, outside the tree.
+const BAZEL_LINK_DIRECTORY: &str = ".bazel";
+
 /// The directories of the ADRs, each with its own index.
 ///
 /// They hold the policy ADRs, which the code owner approves, and the technical ADRs, which merge
@@ -476,9 +480,9 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips the root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`,
-/// tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a directory that holds a
-/// `.git` file or directory.
+/// sorted order. Skips the root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/` (Bazel's
+/// links), `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a
+/// directory that holds a `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
@@ -515,7 +519,8 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
 /// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
 /// the excluded directories that ADR-20261202-1021 (point 6) names, the root's `.git/` and
 /// `target/` and `lints/target/`, or the root's `docs/`, tidy's fixtures and the root's
-/// `.claude/`. Any other directory is read, whatever its name, such as a module directory
+/// `.claude/`, or the root's `.bazel/`, Bazel's links (ADR-20261204-1031 amends point 6 with
+/// it). Any other directory is read, whatever its name, such as a module directory
 /// `src/target/` or an action's directory `docs/`.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     assert!(relative.is_relative(), "the walk names directories relative to the root");
@@ -528,6 +533,7 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
         DOCUMENTS_DIRECTORY,
         FIXTURE_DIRECTORY,
         ROOT_AGENT_DIRECTORY,
+        BAZEL_LINK_DIRECTORY,
     ];
     let is_excluded = excluded.map(Path::new).contains(&relative);
     is_checkout || is_excluded
@@ -821,6 +827,8 @@ mod tests {
         assert!(!super::is_skipped(&root, Path::new("crates/fixtures")), "only tidy's fixtures");
         assert!(super::is_skipped(&root, Path::new(".claude")), "agent configuration is skipped");
         assert!(!super::is_skipped(&root, Path::new("crates/.claude")), "only at the root");
+        assert!(super::is_skipped(&root, Path::new(".bazel")), "Bazel's links are skipped");
+        assert!(!super::is_skipped(&root, Path::new("crates/.bazel")), "only at the root");
         assert!(super::is_skipped(&root, Path::new("docs")), "the documents have their own walk");
         assert!(super::is_skipped(&root, Path::new("lints/target")), "the lints' build output");
         assert!(super::is_skipped(&root, Path::new(".git")), "the root's git data");

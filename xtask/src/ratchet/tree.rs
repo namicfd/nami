@@ -29,13 +29,14 @@ use crate::dylint;
 use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or lists as files: version control, build
-/// output and cargo-mutants' output. Git ignores them at the root: `.git` by design, and the
-/// others through `.gitignore`, as directories only. A
+/// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`) and
+/// cargo-mutants' output. Git ignores them at the root: `.git` by design, and the others
+/// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
 /// skipped otherwise; a directory or file at one other than `.git` is refused when git tracks
 /// it or a path below it, and skipped otherwise. A scratch copy never holds any of them.
-const SKIPPED_AT_ROOT: [&str; 5] =
-    [".git", "target", "lints/target", "mutants.out", "mutants.out.old"];
+const SKIPPED_AT_ROOT: [&str; 6] =
+    [".git", ".bazel", "target", "lints/target", "mutants.out", "mutants.out.old"];
 
 /// Upper bound on the directories one walk visits (`TIGER_STYLE.md`, Put a limit on
 /// everything).
@@ -616,17 +617,25 @@ mod tests {
         tree.write("lints/target/release/built", "built");
         tree.write("mutants.out", "a file");
         tree.write("mutants.out.old/log", "a log");
+        // Bazel's convenience links point into its output base, outside the tree.
+        tree.write(".bazel/x", "committed");
+        unix::fs::symlink("/elsewhere", tree.root().join(".bazel/bin")).unwrap();
         git(tree.root(), &["init", "--quiet"]);
         assert_eq!(super::refused(tree.root()).unwrap(), [], "untracked build output is skipped");
         let paths: Vec<String> = entries(tree.root()).unwrap().into_keys().collect();
         assert_eq!(paths, ["xtask/src/a.rs"], "nothing at a skipped name is listed");
-        let committed =
-            ["lints/target/release/built", "mutants.out", "mutants.out.old/log", "target/x.rs"];
+        let committed = [
+            ".bazel/x",
+            "lints/target/release/built",
+            "mutants.out",
+            "mutants.out.old/log",
+            "target/x.rs",
+        ];
         let mut add = vec!["add", "--force", "--"];
         add.extend(committed);
         git(tree.root(), &add);
         let refused = super::refused(tree.root()).unwrap();
-        let expected = ["lints/target", "mutants.out", "mutants.out.old", "target"]
+        let expected = [".bazel", "lints/target", "mutants.out", "mutants.out.old", "target"]
             .into_iter()
             .zip(committed)
             .map(|(name, path)| {
