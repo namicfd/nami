@@ -153,7 +153,7 @@ impl Key {
 /// # Errors
 ///
 /// An input that cannot be read.
-fn input_fingerprint(head: &Path, input: &str) -> Result<String, String> {
+pub(crate) fn input_fingerprint(head: &Path, input: &str) -> Result<String, String> {
     let path = head.join(input.trim_end_matches('/'));
     let unreadable = |error: io::Error| format!("cannot read the input {input}: {error}");
     let metadata = match fs::symlink_metadata(&path) {

@@ -88,7 +88,7 @@ mod lint;
 mod mutants;
 pub mod observations;
 pub mod plant;
-mod reuse;
+pub(crate) mod reuse;
 pub mod review;
 pub mod scope;
 pub mod source;
