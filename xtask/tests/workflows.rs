@@ -119,30 +119,36 @@ fn ci_installs_software_vulkan() {
 
 // Goal: the key of the cache that holds Mesa's packages ends in the names of the packages the
 // step may install, in the step's order, so that a package added to the step misses every
-// cache saved without it, instead of restoring a cache that lacks it.
+// cache saved without it, instead of restoring a cache that lacks it. The job passes the names
+// to the action `mesa-cache`, which ends its key with them.
 #[test]
 fn mesa_cache_key_names_every_package() {
     for job in test_jobs(&read(".github/workflows/ci.yml")) {
         assert_eq!(mesa_cache_key(&job), Ok(()), "job `{}`", job.key);
     }
-    let job = |key: &str| {
+    let action = read(".github/actions/mesa-cache/action.yml");
+    let key = "key: ${{ steps.image.outputs.key }}-${{ inputs.packages }}";
+    let keys = action.lines().filter(|line| line.trim() == key).count();
+    assert_eq!(keys, 1, "the action's cache key ends in the names it is given: `{key}`");
+    let job = |packages: &str| {
         let workflow = format!(
-            "name: x\njobs:\n  tests:\n    steps:\n      - uses: actions/cache/restore@v6\n\
-             \x20       with:\n          key: {key}\n      - run: |\n{MESA}      - run: just test\n"
+            "name: x\njobs:\n  tests:\n    steps:\n      - uses: {MESA_CACHE}\n\
+             \x20       with:\n          packages: {packages}\n      - run: |\n{MESA}\
+             \x20     - run: just test\n"
         );
         mesa_cache_key(&test_jobs(&workflow).remove(0))
     };
-    let prefix = "${{ steps.image.outputs.key }}";
-    assert_eq!(job(&format!("{prefix}-mesa-vulkan-drivers-libvulkan1")), Ok(()), "both names");
-    for key in [format!("{prefix}-mesa-vulkan-drivers"), format!("{prefix}-libvulkan1")] {
-        assert!(job(&key).is_err(), "a name is missing from {key}");
+    assert_eq!(job("mesa-vulkan-drivers-libvulkan1"), Ok(()), "both names, in order");
+    for packages in ["mesa-vulkan-drivers", "libvulkan1", "libvulkan1-mesa-vulkan-drivers"] {
+        assert!(job(packages).is_err(), "both names, in the step's order: {packages}");
     }
-    let reordered = format!("{prefix}-libvulkan1-mesa-vulkan-drivers");
-    assert!(job(&reordered).is_err(), "the step's order: {reordered}");
 }
 
-/// Whether `job`'s one `key:` line that starts with the runner image's key ends in `-` and the
-/// names of the packages its lines add to `missing`, in their order, joined by `-`.
+/// The step that restores the cache of Mesa's packages uses this action.
+const MESA_CACHE: &str = "./.github/actions/mesa-cache";
+
+/// Whether `job` uses [`MESA_CACHE`] once, and its one `packages:` line names the packages
+/// that its lines add to `missing`, in their order, joined by `-`.
 fn mesa_cache_key(job: &Job) -> Result<(), String> {
     let names: Vec<&str> = job
         .lines
@@ -151,11 +157,16 @@ fn mesa_cache_key(job: &Job) -> Result<(), String> {
         .map(|(name, _)| name)
         .collect();
     assert!(!names.is_empty(), "job `{}` adds packages to `missing`", job.key);
-    let prefix = "key: ${{ steps.image.outputs.key }}-";
-    let keys: Vec<&str> = job.lines.iter().filter_map(|line| line.strip_prefix(prefix)).collect();
+    let uses = format!("uses: {MESA_CACHE}");
+    let actions = job.lines.iter().filter(|line| line.trim_start_matches("- ") == uses).count();
+    let given: Vec<&str> =
+        job.lines.iter().filter_map(|line| line.strip_prefix("packages: ")).collect();
     let expected = names.join("-");
-    if keys != [expected.as_str()] {
-        return Err(format!("job `{}`: one cache key `{prefix}{expected}`: {keys:?}", job.key));
+    if actions != 1 || given != [expected.as_str()] {
+        return Err(format!(
+            "job `{}`: one step `{uses}` with `packages: {expected}`: {given:?}",
+            job.key
+        ));
     }
     Ok(())
 }
