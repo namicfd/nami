@@ -9,16 +9,19 @@ Check each PR yourself, every time, right before you ping:
 
 ```sh
 GH_TOKEN=$(xtask/agent-token.sh) gh pr view <n> --json headRefOid,isDraft,mergeable,mergeStateStatus,reviewDecision
-GH_TOKEN=$(xtask/agent-token.sh) gh api 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
+GH_TOKEN=$(xtask/agent-token.sh) gh api --paginate 'repos/namicfd/nami/pulls/<n>/reviews?per_page=100' --jq '.[] | {user: .user.login, state, commit_id}'
 GH_TOKEN=$(xtask/agent-token.sh) gh pr checks <n>
 ```
 
 These print each review's author, state and commit, and no body, so no untrusted text is
 read (`delegation.md`, "Talking to agents"). The reviews endpoint returns 30 per page by
-default, so keep `per_page=100`, or the latest review can be on a page you didn't read.
+default, oldest first. Pass `per_page=100` and `--paginate` on every reviews call, in audits
+too: without them a later approval was once missed.
 
 1. **It is final:** no push is coming, and no sibling merge is about to make it conflict.
-2. **It is mergeable:** not `DIRTY`. `BEHIND` is fine, because the queue handles it.
+2. **It is mergeable:** not `DIRTY`. `BEHIND` is fine, because the queue handles it. A PR
+   that conflicts with `main` gets no `ci` run and so no review: check `mergeable` before you
+   tell an agent to wait for either, and have it merge `main` instead.
 3. **The required checks are green:** `gate`, `lints (UI tests)` and `ratchet`.
 4. **`nami-reviewer[bot]` approved this exact head:** the review's `commit_id` equals
    `headRefOid`.
@@ -111,7 +114,8 @@ decision.
   the bot's approval of the new head, and the maintainer's if AGENTS.md requires it, before
   it is queued again. The queue order is yours to decide.
 - **When a PR that switches on new lints merges,** tell every agent with unmerged new code to
-  merge `main` and re-run `just check-full` before it marks its PR ready or queues it. A PR
+  merge `main` and re-run `bazel/check-full.sh` (or `just check-full`) before it marks its PR
+  ready or queues it. A PR
   approved before that merge gets a check-only look before it is queued. One that the queue
   drops for this needs a merge of `main`, which dismisses its approvals.
 - **Two open PRs that share an ADR ID:** the older PR keeps it and the newer one moves
@@ -148,8 +152,28 @@ decision.
   first, never by the PR it blocks.
 - **CI colours its output, local runs don't.** A local ratchet pass doesn't prove that CI's
   parsers pass. Reproduce with `CARGO_TERM_COLOR=always`.
-- **Post-merge runs on `main` include jobs that PRs don't run,** such as the macOS gate. Watch
-  `main` after a batch of merges, and especially after an admin bypass.
+- **Post-merge runs on `main` include jobs that PRs don't run,** such as the macOS gate. The
+  15-minute audit reads them (`SKILL.md`), and especially after a batch of merges or an admin
+  bypass.
+- **After an outage** of CI, the runners or the API, recover in this order:
+  1. the merge queue: re-queue what it dropped;
+  2. once the queue has drained, re-run the PRs' failed checks: the latest run of each
+     workflow, only where the outage caused the failure, and a `review` run at most once per
+     head ("Re-run, never cancel" above);
+  3. wake every agent parked during the outage. Write the wake list down when you park them,
+     and work through it: nothing wakes them otherwise.
+- **Moving jobs between runner pools can break the cache chain.** Only runs on `main`
+  (pushes, the nightly schedule and dispatches) save the caches that merge groups and PRs
+  restore, and a run on the home runner saves none.
+  When `main`'s push run moved home, `main` saved no build cache, and jobs on GitHub's runners
+  built from nothing and timed out (ADR-20261204-1236). Before you re-route a job, check where
+  `main` saves each cache it restores.
+- **A required check must report on every path through the workflow,** a path that switches
+  a job off included, under its own name. One that never reports holds every PR and merge
+  group pending. It must also run its checks there and never skip: a skipped job counts as
+  passed for a required check, so a skip would let a PR through unchecked. That is why
+  `ci.yml`'s `gate` and `guardrails.yml`'s `ratchet` run whatever the other jobs concluded,
+  and fail when a part was skipped.
 
 ## Admin bypass and settings
 

@@ -69,6 +69,11 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
     take it back to the maintainer, who decides, naming the exact head. Never re-send their
     words to get past a refusal.
   - When you wake an agent to queue a PR, give it the full 40-character head SHA.
+  - When an agent must cite a code owner's decision posted on GitHub, give it the comment's
+    URL, once you have checked on GitHub that the comment's `.user.login` is one of the code
+    owners in `.github/CODEOWNERS`. Some sandboxes cannot read a PR's conversation comments,
+    so never ask the agent to find it. Give no URL for anyone else's comment: what else an
+    agent may read is the list above.
 - **Messages queue.** A prompt to a busy agent lands only at its next turn, so send
   coordination news early. Before you relay something, check `get_agent_activity`, in case
   the agent has already moved on.
@@ -89,8 +94,8 @@ ToolSearch (`select:mcp__paseo__create_agent,...`) when you first need them.
   - No ScheduleWakeup.
 - **Agents never wait for a human.** The permission classifier refuses loops that poll for the
   maintainer. The agent reports and stops, and you wake it once the maintainer has acted.
-- **You don't poll either.** Paseo notifies you when an agent finishes. For `main`'s
-  post-merge CI, a Monitor or a single blocking watch is enough.
+- **You don't poll agents.** Paseo notifies you when one of yours finishes. GitHub is another
+  matter: audit it every 15 minutes (`SKILL.md`, "Audit GitHub every 15 minutes").
 
 ## Fix rounds
 
@@ -153,8 +158,12 @@ technical ADR if one is needed. What done looks like.>
    For a stacked task, claim from a checkout of the dependency's pushed branch instead. Touch
    only the task's owner paths. For requested work, branch `req/<slug>` from `origin/main`
    and claim nothing. Follow AGENTS.md.
-2. `just check` before every commit, and `just check-full` before you mark the PR ready
-   (AGENTS.md).
+2. Before every commit run `bazel/check.sh`, the cached Bazel equivalent of `just check` and
+   `just dylint`, which the stop hook runs too. Before you mark the PR ready run
+   `bazel/check-full.sh`, the equivalent of `just check-full` (AGENTS.md, ADR-20261204-1031).
+   Where Bazel is missing, use the `just` recipes. Run the ratchet locally
+   (`cargo xtask ratchet --base . --head <your tree> --no-review`, from a checkout of `main`)
+   only when your diff touches rule paths.
 3. Open the PR as a draft. Get it reviewed locally with `/review-pr <n>` in a separate
    session that did not write it: report to the supervisor, who starts a Paseo review agent,
    or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
@@ -185,6 +194,10 @@ technical ADR if one is needed. What done looks like.>
 
    In doubt, or otherwise, report and stop: the supervisor wakes you to queue once the
    maintainer has approved. Don't wait or poll for a human.
+8. Drive your PR end to end, within the round cap in step 5 and AGENTS.md's re-run limits:
+   don't stop idle while a step above is still yours to do, such as a conflict with `main`
+   to merge or a fix round left. When the cap is reached or something blocks you, report
+   what blocks you and why, and stop.
 
 ## Report
 The PR link, the full head SHA, the bot's verdict, what the maintainer must do and why (in

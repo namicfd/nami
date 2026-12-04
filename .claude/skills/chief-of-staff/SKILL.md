@@ -78,6 +78,26 @@ follow AGENTS.md and the ADRs, and tell the maintainer about the conflict.
 7. **Report:** the state in a few lines, then `## Waiting on you` and `## Not waiting on you`
    (`reporting.md`). Then start the work you decided on.
 
+## Audit GitHub every 15 minutes
+
+Agent notifications are not enough: an agent told to end its turn is never woken by itself,
+agents of other sessions never notify you, and `main`'s post-merge jobs notify nobody. PRs once
+sat for hours, approved by the bot and never sent on, or idle with open threads, and `main`'s
+macOS gate stayed red for hours. So every 15 minutes, and after every outage, read GitHub
+itself:
+
+- **Every open PR,** yours and other sessions' alike: its head, `nami-reviewer[bot]`'s verdict
+  on that head, open threads, required checks, the code owner's approval, `mergeable`, and the
+  time since its last update. Act on each one: queue a PR that is ready ("What you do and do
+  not do" above: the bot approved its head, and the maintainer too where AGENTS.md sends it
+  to a human), send a bot-approved, green PR that still needs the maintainer on for approval
+  (`github.md`), and wake the owning agent of an idle PR that has
+  findings, a red check or a conflict, or start a new one if it is gone.
+- **`main`:** its latest `post-merge` runs, the macOS gate included, and its `ci` push runs.
+- **Merge-queue ejections.**
+
+Never repeat a status from memory: check GitHub again before you report it.
+
 ## Reporting, in short
 
 The full format and an example are in `reporting.md`.
@@ -127,6 +147,11 @@ of work is yours to choose.
     expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
     adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
     still blocks (the ADR's point 8): never push back on that finding.
+  - While a per-PR check runs for hours, order work so that the agents' slots go first to
+    lines that don't set it off, and start the PRs that would (such as many small PRs to the
+    paths it watches) after them. This only orders work: it never lowers the agent limit, and
+    when nothing else is startable, start them ("Fill to the agent limit" below,
+    ADR-20261203-1940, point 5).
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
@@ -167,7 +192,8 @@ of work is yours to choose.
   that says `Fixes #<n>` for each (`docs/exec-plans/README.md`, "Issues"). Related means the
   same files or the same subsystem or tool, such as the AI review, tidy or the ratchet, and
   the Summary names what they share; no fix may wait there for an approval it would not need
-  alone (ADR-20261204-1631).
+  alone (ADR-20261204-1631). Check a bundle against these tests before you brief it: the
+  reviewer blocks one that fails them.
 
 ## When the maintainer is away
 
