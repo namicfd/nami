@@ -98,6 +98,7 @@ pub mod plant;
 pub(crate) mod reuse;
 pub mod review;
 pub mod scope;
+pub mod snapshot;
 pub mod source;
 pub mod tree;
 mod workspace_cases;

@@ -111,7 +111,7 @@ pub fn disguise(text: &str, rng: &mut Rng) -> String {
 
 /// The suffix of a file name that decides its kind: everything from the first `.`, or the
 /// whole name if it has none.
-fn suffix(name: &str) -> &str {
+pub(crate) fn suffix(name: &str) -> &str {
     name.find('.').map_or(name, |index| name.get(index..).unwrap_or(name))
 }
 

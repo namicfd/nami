@@ -19,6 +19,7 @@ fn main() -> ExitCode {
         ["rules"] => tidy::cli::rules(&xtask::workspace_root()),
         ["rules", "--write"] => tidy::cli::refuse_rules_write(),
         ["adr", rest @ ..] => adr::run(rest),
+        ["ratchet", "snapshot", options @ ..] => ratchet::snapshot::run(options),
         ["ratchet", options @ ..] => ratchet::cli::run(options),
         ["deny"] => deny::run(&xtask::workspace_root(), &deny::cargo_program()),
         ["doctor"] => doctor::run(),

@@ -1,0 +1,12 @@
+# What tidy reports on the cases of `cargo-config-override`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires .cargo/config.toml
+home passes .cargo/config.toml
+fires home cargo-config-override 3
+fires home cargo-config-override 6
+fires home cargo-config-override 12
+fires home cargo-config-override 16
+fires home cargo-config-override 20
+fires home cargo-config-override 23
+passes home -

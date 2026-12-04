@@ -1,0 +1,17 @@
+# What tidy reports on the cases of `snapshot-draft`, and its table rows. Written by
+# `cargo xtask ratchet snapshot --update` (ADR-20261204-1253); do not edit it by hand.
+rule Source
+home fires crates/demo/tests/snapshots/update__pencil.snap.new
+home passes crates/demo/tests/snapshots/update__pencil.snap
+fires crates/alloc-guard/src/snapshot.snap.new snapshot-draft 0
+fires crates/alloc-guard/tests/snapshot.snap.new snapshot-draft 0
+fires crates/base/src/snapshot.snap.new snapshot-draft 0
+fires crates/kernels/src/snapshot.snap.new snapshot-draft 0
+fires crates/kernels/tests/snapshot.snap.new snapshot-draft 0
+fires crates/reference/src/snapshot.snap.new snapshot-draft 0
+fires crates/solver/src/snapshot.snap.new snapshot-draft 0
+fires home snapshot-draft 0
+fires lints/src/snapshot.snap.new snapshot-draft 0
+fires xtask/src/snapshot.snap.new snapshot-draft 0
+fires xtask/tests/snapshot.snap.new snapshot-draft 0
+passes home -
