@@ -279,8 +279,8 @@ fn foreign_gate_section() -> Vec<String> {
              because a tree with a different registry fails them by construction: {skipped}, \
              and the `[tidy:<name>]` and `[planned:<name>]` tags of `doc-tag`. Every other rule \
              runs, `doc-tool-name` on the style guide included, because it reads only the \
-             guide's text, and so does `doc-tag` on the other tags, whose lints the tree itself \
-             declares."
+             guide's text. `doc-tag` still checks the other tags, against the tree's own \
+             `Cargo.toml` lint tables and `lints/` declarations."
         ),
     ]
 }
