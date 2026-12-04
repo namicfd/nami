@@ -1,5 +1,7 @@
 """The dylint driver for --config=dylint (dylint.bzl)."""
 
+load("//bazel:cargo_package.bzl", "all_files")
+
 load("@rules_rust//rust:defs.bzl", "rust_binary")
 
 # What dylint_driver's build script writes for nightly-2026-08-20 (MODULE.bazel).
@@ -18,4 +20,4 @@ rust_binary(
     ],
 )
 
-filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+all_files()

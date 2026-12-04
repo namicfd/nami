@@ -33,19 +33,10 @@ NOT_CHECKED_IN = [
     "mutants.out*/**",
 ]
 
-# Every package's files. A glob stops at package boundaries, so each package adds its own.
-PACKAGES = [
-    "//apps/taskui:all_files",
-    "//bazel:all_files",
-    "//bazel/dylint:all_files",
-    "//crates/alloc-guard:all_files",
-    "//crates/base:all_files",
-    "//crates/kernels:all_files",
-    "//crates/reference:all_files",
-    "//crates/solver:all_files",
-    "//lints:all_files",
-    "//xtask:all_files",
-]
+# Every package's files. A glob stops at package boundaries, so each package below the root
+# adds its own `all_files`, which holds its subpackages' in turn (bazel/cargo_package.bzl). Found,
+# not listed: a new package is in without an edit here.
+PACKAGES = ["//{}:all_files".format(package) for package in subpackages(include = ["**"])]
 
 # The whole checkout as test data, for tests that walk the tree (tidy on the workspace).
 filegroup(

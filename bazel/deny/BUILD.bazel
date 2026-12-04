@@ -1,5 +1,7 @@
 """cargo deny as Bazel tests: crate_sources.bzl fetches its inputs, deny_test.sh runs it."""
 
+load("//bazel:cargo_package.bzl", "all_files")
+
 exports_files(["deny_test.sh"])
 
-filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+all_files()

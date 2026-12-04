@@ -1,6 +1,7 @@
 """The dylint library, on the nightly of rust-toolchain.toml here; built only by --config=dylint."""
 
 load("@rules_rust//rust:defs.bzl", "rust_shared_library")
+load("//bazel:cargo_package.bzl", "all_files")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -10,13 +11,7 @@ exports_files([
     "rust-toolchain.toml",
 ])
 
-filegroup(
-    name = "all_files",
-    srcs = glob(
-        ["**"],
-        exclude = ["target/**"],
-    ),
-)
+all_files(exclude = ["target/**"])
 
 # The lints' sources: tidy's rule registry checks that each mechanism it names exists.
 filegroup(name = "sources", srcs = glob(["src/**"]))

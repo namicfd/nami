@@ -5,8 +5,8 @@ does this macro, so that the two builds cannot drift apart:
 
 - targets, by cargo's discovery: `src/lib.rs` is the library, `src/main.rs` the binary named
   after the package, and each `tests/<name>.rs` an integration test. A layout that cargo reads
-  and this macro does not model (`src/bin/`, `benches/`, `examples/`, `build.rs`) fails the
-  build, so a new kind of target cannot go unbuilt by Bazel;
+  and this macro does not model (`src/bin/`, `benches/`, `examples/`, `build.rs`, and
+  `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go unbuilt by Bazel;
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
   Cargo.toml; only path dependencies on other workspace packages are listed by hand, and one
   that is missing fails the compile;
@@ -18,8 +18,8 @@ not read: no package has one, and a package that adds one needs this macro exten
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
-binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Files: `all_files`, and
-`sources` for `src/`.
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Files: `all_files` (see
+`all_files`), and `sources` for `src/`.
 
 A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
 `test_env` or `test_tags` (tidy's `build-file-form`, ADR-20261204-1031): those arguments are
@@ -33,7 +33,7 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library
 LINTS = "//:workspace_lints"
 
 # Layouts that cargo turns into targets and cargo_package does not model.
-UNMODELLED = ["src/bin/**", "benches/**", "examples/**", "build.rs"]
+UNMODELLED = ["src/bin/**", "benches/**", "examples/**", "build.rs", "tests/*/main.rs"]
 
 def cargo_package(
         name,
@@ -128,16 +128,36 @@ def cargo_package(
                 lint_config = LINTS,
             )
     native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
-    native.filegroup(
-        name = "all_files",
-        srcs = native.glob(["**"]),
-        visibility = ["//visibility:public"],
-    )
+    all_files()
 
     # The package's sources, for tests that read them (the style guide quotes the kernels).
     native.filegroup(
         name = "sources",
         srcs = native.glob(["src/**"]),
+        visibility = ["//visibility:public"],
+    )
+
+def all_files(exclude = []):
+    """Defines `all_files`: every file of this package and of the packages below it.
+
+    A glob stops at package boundaries, so each subpackage adds its own `all_files`, found with
+    `subpackages`: a new package is included without a list to update, and one without an
+    `all_files` fails the build. The root BUILD.bazel collects its subpackages the same way, so
+    that the tests that read the checkout (tidy, fmt_check) see every file.
+
+    Args:
+        exclude: patterns of this package's files to leave out, such as cargo's `target/`.
+    """
+    package = native.package_name()
+    if not package:
+        fail("all_files is for a package below the root; the root lists its subpackages itself")
+    below = native.subpackages(include = ["**"], allow_empty = True)
+    native.filegroup(
+        name = "all_files",
+        srcs = native.glob(["**"], exclude = exclude, allow_empty = True) + [
+            "//{}/{}:all_files".format(package, subpackage)
+            for subpackage in below
+        ],
         visibility = ["//visibility:public"],
     )
 
