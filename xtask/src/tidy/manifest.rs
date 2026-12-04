@@ -563,9 +563,11 @@ const TARGET_RULE: &str = "cargo-target-table";
 /// targets, and the Bazel gate could test less than cargo.
 const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
 
-/// True if `relative` is the manifest of a package that `cargo_package` builds: a `Cargo.toml`
-/// below the root whose directory's `BUILD.bazel` has the one-macro form
-/// ([`is_package_build_file`]). The packages with a protected build file read their own tables.
+/// True if `relative` is a `Cargo.toml` below the root whose directory's `BUILD.bazel`, by its
+/// path, would have the one-macro form ([`is_package_build_file`]): every one except those of
+/// xtask, the lints and below `bazel/`, whose protected build files read their own tables. The
+/// path alone decides, so this is a superset of the manifests that `cargo_package` builds; the
+/// Bazel build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
 pub(crate) fn is_package_manifest(relative: &Path) -> bool {
     let directory = relative.parent().unwrap_or_else(|| Path::new(""));
     relative.file_name().is_some_and(|name| name == "Cargo.toml")
@@ -1433,7 +1435,8 @@ mod tests {
         assert_eq!(target_tables(text_only), []);
     }
 
-    // Goal: the rule reads exactly the manifests of the packages that `cargo_package` builds.
+    // Goal: the rule reads every manifest below the root except the root's and those beside a
+    // protected build file, so every manifest that `cargo_package` builds among them.
     #[test]
     fn package_manifests_are_those_beside_a_package_build_file() {
         for path in ["crates/a/Cargo.toml", "apps/b/Cargo.toml", "crates/a/sub/Cargo.toml"] {

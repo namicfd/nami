@@ -244,8 +244,8 @@ enum FileKind {
     RustSource,
     /// `crates/<name>/Cargo.toml`.
     CrateManifest,
-    /// Any other manifest of a package that `cargo_package` builds
-    /// ([`manifest::is_package_manifest`]), such as `apps/<name>/Cargo.toml`.
+    /// Any other `Cargo.toml` below the root outside xtask, the lints and `bazel/`, such as
+    /// `apps/<name>/Cargo.toml` ([`manifest::is_package_manifest`]).
     PackageManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,

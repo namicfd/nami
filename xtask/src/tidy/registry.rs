@@ -257,11 +257,13 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "cargo-target-table",
         kind: RuleKind::Source,
-        summary: "The manifest of a package that `cargo_package` builds has no Cargo target \
-                  table: no `[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`.",
-        detail: "Reads `crates/<name>/Cargo.toml` and every other `Cargo.toml` whose \
-                 directory's `BUILD.bazel` has `build-file-form`'s form; xtask and the lints \
-                 have protected build files and are not read. Reports a header whose first \
+        summary: "No package manifest outside xtask's and the lints' has a Cargo target \
+                  table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`), which \
+                  `cargo_package` does not read.",
+        detail: "Reads every `Cargo.toml` that the source walk reads below the root, except \
+                 xtask's, the lints' and those below `bazel/`, whose protected build files read \
+                 their own tables; the path decides, so this covers every manifest that \
+                 `cargo_package` builds. Reports a header whose first \
                  key is one of the five tables, and a key of the root table that starts with \
                  one (`lib.path = ...`, `test = [...]`). The macro builds the targets Cargo \
                  finds by its default layout, so a table would make Bazel build other targets \
