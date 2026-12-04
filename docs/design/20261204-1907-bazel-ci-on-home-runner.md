@@ -6,7 +6,8 @@
   cache disk is the one mount a job's virtual machine shares with the host; point 7, that disk
   is the one cache a job there reads); ADR-20261204-1031 (point 6, the week of agreeing runs
   before a phase replaces the earlier one's checks; point 6.2, how phase 2 shares its cache and
-  when the `just` jobs leave)
+  when the `just` jobs leave); ADR-0009 ("Only infrastructure failures ... are retried,
+  automatically and once"), for the downloads of `--config=ci` in point 8 only
 - Summary: the repository variable `NAMI_BAZEL_RUNNER` switches the gate between two paths,
   and only one runs. Set, a pull request from `namicfd/nami` runs `gate (bazel)` at home,
   `bazel/check-full.sh --config=ci`, with Bazel in the cache builder's exact environment, on a
@@ -136,8 +137,10 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
 8. **`--config=ci` retries downloads.** It sets Bazel's downloader retries and HTTP attempts
    above Bazel's defaults and doubles its HTTP timeouts, for the Bazel Central Registry, GitHub
    releases, `static.rust-lang.org` and `static.crates.io`, which a cold cache or a new pin
-   fetches; a transient DNS failure while fetching the nightly once failed a whole run.
-   `bazel/check-full.sh` reports each part's exit code to the file `CHECK_FULL_STATUS_FILE`
+   fetches; a transient DNS failure while fetching the nightly once failed a whole run. This
+   amends ADR-0009's "once" for these downloads alone, as ADR-20261202-1842 did for the
+   advisory database: when the last attempt fails, the run fails. Every other retry rule of
+   ADR-0009 and ADR-20261202-0658 stands. `bazel/check-full.sh` reports each part's exit code to the file `CHECK_FULL_STATUS_FILE`
    names, so that the builder tells a failing test (Bazel's exit code 3, after which the build
    and the passing tests are still cached, and the failing test reruns) from a broken build
    or download.
@@ -160,8 +163,12 @@ head's xtask with Bazel beside the base's, and the question is what the two buil
   part, `gate (bazel)`, is the Bazel path and its job runs no `just` and has the step that
   runs `bazel/check-full.sh --config=ci` to the letter (`BAZEL_STEP`: the command under
   `env -i` with point 6's list, and nothing else), that every other part is on the cargo
-  path, and that the cargo path's `run:
-  just` lines run every recipe of `just check-full` once, with no `continue-on-error`.
+  path, and that the cargo path's `run: just` lines run every recipe of `just check-full`
+  once, with no `continue-on-error`. Its table `BAZEL_PARTS` names the part of
+  `bazel/check-full.sh` that covers each recipe of `check-full`, and the test checks that the
+  table lists every recipe and that the script runs each of the table's parts once, so a
+  recipe added to `check-full` fails until the table names a part for it. That the part
+  really runs the recipe, through its `--config` in `.bazelrc`, is for the code owner's review.
   `xtask/tests/workflow_runners.rs` pins the Bazel job's `runs-on:` line, `BAZEL_RUNS_ON`,
   and `xtask/tests/workflows.rs` lets a job that runs the tests have no job-level `if:` but the
   cargo path's. CODEOWNERS on `.github/`, `.bazelrc` and `bazel/` makes every change to the

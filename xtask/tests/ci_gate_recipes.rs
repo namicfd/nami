@@ -1,7 +1,10 @@
-//! `ci`'s gate runs every recipe of `just check-full`, each once (ADR-0009). The gate's jobs
-//! name their recipes on `run: just ...` lines of `.github/workflows/ci.yml` instead of running
-//! `just check-full`, so a recipe added to `check-full` runs in CI only once a job names it.
-//! This test, which `just check` runs, fails until then.
+//! `ci`'s gate runs every recipe of `just check-full`, each once (ADR-0009), on either of its
+//! two paths (ADR-20261204-1907). The cargo path's jobs name their recipes on `run: just ...`
+//! lines of `.github/workflows/ci.yml` instead of running `just check-full`, so a recipe added
+//! to `check-full` runs in CI only once a job names it. The Bazel path runs the parts of
+//! `bazel/check-full.sh`, and [`BAZEL_PARTS`] names the part that covers each recipe, so a
+//! recipe added to `check-full` fails until it names one. These tests, which `just check`
+//! runs, fail until then.
 //!
 //! Both files are read only in the shapes they use; any other shape fails the test, so that a
 //! recipe cannot escape the comparison by being written differently.
@@ -710,6 +713,54 @@ fn ci_gate_runs_every_check_full_recipe_once() {
         "the `run: just` lines of .github/workflows/ci.yml must run every recipe of `just \
          check-full`, each once: add a missing recipe to a gate job's `run: just` line"
     );
+}
+
+/// The part of `bazel/check-full.sh` that covers each recipe of `just check-full`, sorted by
+/// recipe: `check` (`--config=check`) runs the formatting, tidy, clippy, deny and the tests,
+/// `dylint` the dylint lints, and `test-checked` the tests in the `release-checked` profile.
+const BAZEL_PARTS: [(&str, &str); 7] = [
+    ("clippy", "check"),
+    ("deny", "check"),
+    ("dylint", "dylint"),
+    ("fmt-check", "check"),
+    ("test", "check"),
+    ("test-checked", "test-checked"),
+    ("tidy", "check"),
+];
+
+/// The parts of `bazel/check-full.sh`, sorted: the first word of each line that starts with
+/// `run `, the script's calls of its function `run <part> <name> <bazel arguments>`.
+fn script_parts(script: &str) -> Vec<String> {
+    let mut parts: Vec<String> = Vec::new();
+    for rest in script.lines().filter_map(|line| line.strip_prefix("run ")) {
+        let part = rest.split_whitespace().next().unwrap_or_else(|| panic!("a part: {rest}"));
+        assert!(is_recipe_name(part), "a plain part name: {rest}");
+        parts.push(part.to_owned());
+    }
+    assert!(!parts.is_empty(), "bazel/check-full.sh runs parts");
+    parts.sort();
+    parts
+}
+
+// Goal: the Bazel path covers every recipe of `just check-full`: each recipe has a part in
+// BAZEL_PARTS, and bazel/check-full.sh runs each part that the table names, once, and no
+// other. A recipe that `check-full` gains fails until the table names the part that covers
+// it; a part that the script loses, gains or runs twice fails too. Method: compare the
+// recipes of BAZEL_PARTS with `check-full`'s leaf recipes, and its parts with the script's.
+#[test]
+fn bazel_check_full_covers_every_check_full_recipe() {
+    let expected = leaf_recipes(&recipes(&read("justfile")), "check-full");
+    let mapped: Vec<String> = BAZEL_PARTS.iter().map(|(recipe, _)| (*recipe).to_owned()).collect();
+    assert_eq!(
+        mapped, expected,
+        "BAZEL_PARTS names a part of bazel/check-full.sh for every recipe of `just check-full`: \
+         run a new recipe in a part (its --config in .bazelrc) and add the pair"
+    );
+    let mut named: Vec<String> = BAZEL_PARTS.iter().map(|(_, part)| (*part).to_owned()).collect();
+    named.sort();
+    named.dedup();
+    let parts = script_parts(&read("bazel/check-full.sh"));
+    assert_eq!(parts, named, "bazel/check-full.sh runs each part of BAZEL_PARTS once");
 }
 
 /// The message of the panic that `run` raises; fails if it returns instead.
