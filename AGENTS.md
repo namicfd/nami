@@ -228,6 +228,10 @@ The protected paths are:
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
   `cargo xtask rules` lists it.
+- **The Bazel build:** `MODULE.bazel`, `MODULE.bazel.lock`, the root `BUILD.bazel`, `.bazelrc`,
+  `.bazelversion`, `.bazeliskrc`, `.bazelignore` and `bazel/` (ADR-20261204-1031). A package's
+  own `BUILD.bazel` is not protected: tidy's `build-file-form` holds it to one `cargo_package`
+  call, so it cannot switch a test off.
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.

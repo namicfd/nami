@@ -601,6 +601,7 @@ mod tests {
     use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
     use crate::ratchet::scope;
+    use crate::tidy::manifest::CUSTOM_BUILD_FILES;
 
     /// A description that passes when `xtask/src/hook.rs` and `justfile` are the protected
     /// changes and issue 12 is a follow-up issue.
@@ -706,13 +707,23 @@ mod tests {
     fn real_codeowners_protects_the_documented_paths() {
         let patterns = real_codeowners();
         let changed = paths(&[
+            ".bazelignore",
+            ".bazeliskrc",
+            ".bazelrc",
+            ".bazelversion",
             ".cargo/mutants.toml",
             ".claude/settings.json",
             ".github/workflows/ci.yml",
             "AGENTS.md",
+            "BUILD.bazel",
             "Cargo.lock",
             "Cargo.toml",
+            "MODULE.bazel",
+            "MODULE.bazel.lock",
             "README.md",
+            "apps/taskui/BUILD.bazel",
+            "bazel/cargo_package.bzl",
+            "crates/base/BUILD.bazel",
             "crates/base/Cargo.toml",
             "crates/base/src/lib.rs",
             "crates/reference/src/lib.rs",
@@ -730,6 +741,8 @@ mod tests {
         ]);
         let unprotected = paths(&[
             "README.md",
+            "apps/taskui/BUILD.bazel",
+            "crates/base/BUILD.bazel",
             "crates/base/src/lib.rs",
             "docs/research/notes.md",
             "lints/src/lib.rs",
@@ -740,6 +753,25 @@ mod tests {
         let expected: Vec<String> =
             changed.iter().filter(|path| !unprotected.contains(path)).cloned().collect();
         assert_eq!(protected_paths(&patterns, &changed), expected);
+    }
+
+    // Goal: every build file that tidy's `build-file-form` exempts is protected, so that a
+    // BUILD file that can switch a test off always waits for the code owner.
+    #[test]
+    fn real_codeowners_protects_the_custom_build_files() {
+        let customs = CUSTOM_BUILD_FILES;
+        let build_files: Vec<String> = customs
+            .iter()
+            .map(|custom| {
+                if custom.ends_with('/') {
+                    format!("{custom}BUILD.bazel")
+                } else {
+                    (*custom).to_owned()
+                }
+            })
+            .collect();
+        assert_eq!(build_files.len(), customs.len(), "one build file per exemption");
+        assert_eq!(protected_paths(&real_codeowners(), &build_files), build_files);
     }
 
     // Goal: CODEOWNERS leaves exactly the ratchet's rule paths without an owner, as the policy
