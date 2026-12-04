@@ -1,5 +1,6 @@
 # ADR-20261202-1842: Retry the advisory-database download up to three times, then fail
 
+- Status: Superseded by ADR-20261204-1031
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-0009 ("Only infrastructure failures ... are retried, automatically and once"),

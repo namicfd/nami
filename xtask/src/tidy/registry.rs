@@ -181,6 +181,25 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "build-file-form",
+        kind: RuleKind::Source,
+        summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
+                  it, with no argument that can switch a test off.",
+        detail: "Reads every file named `BUILD.bazel` or `BUILD` that the source walk reads, \
+                 except the protected ones: the root `BUILD.bazel`, everything below \
+                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`, \
+                 which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
+                 comments and a docstring dropped, and must be exactly \
+                 `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
+                 `cargo_package(...)` with `name` as a string and `workspace_deps`, `data` \
+                 and `test_data` as lists of strings: no \
+                 `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
+                 expression. A string with a backslash is reported, since tidy does not \
+                 decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
+                 which are protected instead.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "cargo-config-override",
         kind: RuleKind::Source,
         summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \
@@ -236,6 +255,26 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
+        id: "cargo-target-table",
+        kind: RuleKind::Source,
+        summary: "No package manifest but the lints' and those below `bazel/` has a Cargo \
+                  target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`) \
+                  or a `[package]` key `build` or `auto*`, which `cargo_package` does not read.",
+        detail: "Reads every `Cargo.toml` that the source walk reads below the root, except \
+                 `lints/Cargo.toml`, whose `[lib]` sets dylint's `cdylib` crate type and which \
+                 `.github/CODEOWNERS` protects instead, and those below `bazel/`; the path \
+                 decides, so this covers every manifest that `cargo_package` builds. Reports a \
+                 header whose first key is one of the five tables, a key of the root table \
+                 that starts with one (`lib.path = ...`, `test = [...]`), a `[package]` key \
+                 `build`, `autolib`, `autobins`, `autotests`, `autobenches` or \
+                 `autoexamples`, in that table, as `package.build` or in `package = { ... }`, \
+                 and a line that starts with a byte order mark, which cargo skips at the start \
+                 of a file. The macro builds the targets that Cargo finds by its default layout \
+                 and refuses a `build.rs`, so a table or key would make Bazel build other code \
+                 than cargo. Not seen: a key spelled with an escape, which tidy does not decode.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
@@ -272,8 +311,9 @@ pub const RULES: &[Rule] = &[
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
                  when that is a string literal, raw strings included. The walk skips the \
-                 root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`, tidy's \
-                 fixtures (`xtask/fixtures/`), and every nested checkout, a directory that \
+                 root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/`, \
+                 `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested \
+                 checkout, a directory that \
                  holds a `.git` file or directory; any other directory is read, such as a \
                  `docs/` or `target/` module directory. Allowed: variables that hold no path, \
                  such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")` or `option_env!` of it as \

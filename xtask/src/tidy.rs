@@ -24,7 +24,7 @@ pub(crate) mod docs;
 #[cfg(test)]
 mod fixtures;
 pub(crate) mod lints;
-mod manifest;
+pub(crate) mod manifest;
 pub mod registry;
 mod rules_doc;
 mod rust_source;
@@ -69,6 +69,10 @@ const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 /// are other checkouts. Copies of the tree (cargo-mutants) drop the worktrees' `.git` files, so
 /// the nested-checkout rule alone does not catch them there.
 const ROOT_AGENT_DIRECTORY: &str = ".claude";
+
+/// Skipped only at the workspace root: Bazel's convenience links (`--symlink_prefix` in
+/// `.bazelrc`), which point into its output base, outside the tree.
+const BAZEL_LINK_DIRECTORY: &str = ".bazel";
 
 /// The directories of the ADRs, each with its own index.
 ///
@@ -242,6 +246,9 @@ enum FileKind {
     RustSource,
     /// `crates/<name>/Cargo.toml`.
     CrateManifest,
+    /// Any other `Cargo.toml` below the root but the lints' and those below `bazel/`, such as
+    /// `xtask/Cargo.toml` ([`manifest::is_package_manifest`]).
+    PackageManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
     /// `config.toml` or `config` in a directory named `.cargo`, at any depth: cargo reads them
@@ -259,6 +266,9 @@ enum FileKind {
     CompositeAction,
     /// The root `justfile`.
     Justfile,
+    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the protected ones
+    /// ([`manifest::is_package_build_file`]).
+    BuildFile,
     /// Anything else: no rule applies.
     Other,
 }
@@ -276,6 +286,8 @@ impl FileKind {
             Self::CrateManifest
         } else if relative == Path::new("Cargo.toml") {
             Self::WorkspaceManifest
+        } else if manifest::is_package_manifest(relative) {
+            Self::PackageManifest
         } else if directory.file_name().is_some_and(|parent| parent == ".cargo")
             && (name == "config.toml" || name == "config")
         {
@@ -290,6 +302,8 @@ impl FileKind {
             Self::CompositeAction
         } else if relative == Path::new("justfile") {
             Self::Justfile
+        } else if manifest::is_package_build_file(relative) {
+            Self::BuildFile
         } else {
             Self::Other
         }
@@ -345,22 +359,137 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
     check_tree(root, Some(policy_root))
 }
 
+/// A part of [`check`]; the parts' violations together are [`check`]'s.
+///
+/// A build system runs each part over only the files it reads: a document edit leaves the
+/// sources' part alone, and a source edit the documents'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Every file the walk lists ([`files_below`]), which leaves out the documents under `docs/`,
+    /// with the rules that add up over them: the `#[expect]` budget and each crate's assertion
+    /// density.
+    Sources,
+    /// The documents with rules (the ADRs and the style guide), the plans, the ADR indexes, and
+    /// the documents generated from the registry.
+    Documents,
+    /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist.
+    /// It reads every file, so any edit reruns it; it only scans text, so it is cheap.
+    References,
+}
+
+impl Part {
+    /// Every part, in the order [`check`] runs them.
+    pub const ALL: [Self; 3] = [Self::Sources, Self::Documents, Self::References];
+
+    /// The part that `cargo xtask tidy --part <name>` names: `sources`, `documents` or
+    /// `references`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let part = match name {
+            "sources" => Self::Sources,
+            "documents" => Self::Documents,
+            "references" => Self::References,
+            _ => return None,
+        };
+        assert!(Self::ALL.contains(&part), "a parsed part is one of the parts");
+        Some(part)
+    }
+}
+
+/// Checks one part of the workspace at `root` and returns its violations, sorted by path and
+/// line. Over [`Part::ALL`], the parts' violations are [`check`]'s.
+///
+/// # Errors
+///
+/// Returns an error if a directory or file that the part reads cannot be read.
+pub fn check_part(root: &Path, part: Part) -> io::Result<Vec<Violation>> {
+    check_parts(root, None, &[part])
+}
+
 /// Checks the tree at `root`, as [`check`] does without `policy_root` and as
 /// [`check_with_policy`] does with it.
 fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    check_parts(root, policy_root, &Part::ALL)
+}
+
+/// Checks `parts` of the tree at `root`; [`check_tree`] says what `policy_root` changes.
+fn check_parts(
+    root: &Path,
+    policy_root: Option<&Path>,
+    parts: &[Part],
+) -> io::Result<Vec<Violation>> {
     assert!(root.is_dir(), "tidy root must be a directory");
+    assert!(!parts.is_empty(), "tidy checks at least one part");
     let is_foreign = policy_root.is_some();
-    let is_registry_bound = |rule: &str| registry::REGISTRY_BOUND_RULES.contains(&rule);
+    let mut violations = Vec::new();
+    for part in parts {
+        match part {
+            Part::Sources => violations.extend(check_sources(root, policy_root)?),
+            Part::Documents => violations.extend(check_documents(root, policy_root)?),
+            Part::References => violations.extend(adr::check_references(root)?),
+        }
+    }
+    assert!(
+        !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
+        "a foreign gate skips the rules that are bound to the registry"
+    );
+    violations.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+    Ok(violations)
+}
+
+/// True for a rule that compares the tree's documents with this binary's registry, which a
+/// foreign gate skips ([`check_with_policy`]).
+fn is_registry_bound(rule: &str) -> bool {
+    registry::REGISTRY_BOUND_RULES.contains(&rule)
+}
+
+/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget, read
+/// from `policy_root` if given, and each crate's assertion density.
+fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    let paths = files_below(root, Path::new(""))?;
+    let mut tally = workspace::Tally::new();
+    let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
+    violations.extend(workspace::density_violations(&tally.stats_by_crate));
+    let budget_root = policy_root.unwrap_or(root);
+    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
+    Ok(violations)
+}
+
+/// [`Part::Documents`]: the source rules on the documents, then the rules on the plans, the ADR
+/// indexes and the generated documents. A foreign gate (`policy_root`) skips the planned tasks'
+/// rule.
+fn check_documents(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    let paths = document_files(root)?;
+    let mut tally = workspace::Tally::new();
+    let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
+    assert_eq!(tally.expect_count, 0, "documents hold no Rust, so no #[expect]");
+    assert!(tally.stats_by_crate.is_empty(), "documents lie in no crate");
+    violations.extend(plan::check(root)?);
+    violations.extend(adr::check(root)?);
+    violations.extend(rules_doc::check(root)?);
+    if policy_root.is_none() {
+        violations.extend(rules_doc::check_planned_tasks(root)?);
+    }
+    Ok(violations)
+}
+
+/// Runs the source rules on each of `paths` below `root` and adds their counts to `tally`. A
+/// foreign gate (`policy_root`) drops the violations of the rules bound to the registry, and
+/// `doc-tag` skips the registry's tags.
+fn check_files(
+    root: &Path,
+    paths: &[PathBuf],
+    policy_root: Option<&Path>,
+    tally: &mut workspace::Tally,
+) -> io::Result<Vec<Violation>> {
+    let is_foreign = policy_root.is_some();
     let tag_scope = if is_foreign {
         style_guide::TagScope::WithoutRegistry
     } else {
         style_guide::TagScope::All
     };
     let mut violations = Vec::new();
-    let mut tally = workspace::Tally::new();
-    let mut paths = files_below(root, Path::new(""))?;
-    paths.extend(document_files(root)?);
-    for relative in &paths {
+    for relative in paths {
         let kind = FileKind::of(relative);
         let text = if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
@@ -375,20 +504,6 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
         tally.add(relative, report.expect_count, report.stats);
     }
-    violations.extend(workspace::density_violations(&tally.stats_by_crate));
-    let budget_root = policy_root.unwrap_or(root);
-    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
-    violations.extend(plan::check(root)?);
-    violations.extend(adr::check(root)?);
-    violations.extend(rules_doc::check(root)?);
-    if !is_foreign {
-        violations.extend(rules_doc::check_planned_tasks(root)?);
-    }
-    assert!(
-        !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
-        "a foreign gate skips the rules that are bound to the registry"
-    );
-    violations.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
     Ok(violations)
 }
 
@@ -396,7 +511,8 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
 /// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
-/// a composite action or the root `justfile`. Any other file has no rules and yields nothing.
+/// a composite action, the root `justfile` or a package's Bazel build file. Any other file has
+/// no rules and yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
@@ -428,6 +544,10 @@ fn check_file(
         FileKind::CrateManifest => {
             let crates = manifest::workspace_crates(root)?;
             report.violations = manifest::check_manifest(relative, text, &crates);
+            report.violations.extend(manifest::check_target_tables(relative, text));
+        }
+        FileKind::PackageManifest => {
+            report.violations = manifest::check_target_tables(relative, text);
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
@@ -453,6 +573,9 @@ fn check_file(
         }
         FileKind::CompositeAction | FileKind::Justfile => {
             report.violations = text::check_cargo_locked(relative, text);
+        }
+        FileKind::BuildFile => {
+            report.violations = manifest::check_build_file(relative, text);
         }
         FileKind::Other => {}
     }
@@ -492,9 +615,9 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips the root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`,
-/// tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a directory that holds a
-/// `.git` file or directory.
+/// sorted order. Skips the root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/` (Bazel's
+/// links), `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a
+/// directory that holds a `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
@@ -531,7 +654,8 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
 /// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
 /// the excluded directories that ADR-20261202-1021 (point 6) names, the root's `.git/` and
 /// `target/` and `lints/target/`, or the root's `docs/`, tidy's fixtures and the root's
-/// `.claude/`. Any other directory is read, whatever its name, such as a module directory
+/// `.claude/`, or the root's `.bazel/`, Bazel's links (ADR-20261204-1031 amends point 6 with
+/// it). Any other directory is read, whatever its name, such as a module directory
 /// `src/target/` or an action's directory `docs/`.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
     assert!(relative.is_relative(), "the walk names directories relative to the root");
@@ -544,6 +668,7 @@ fn is_skipped(root: &Path, relative: &Path) -> bool {
         DOCUMENTS_DIRECTORY,
         FIXTURE_DIRECTORY,
         ROOT_AGENT_DIRECTORY,
+        BAZEL_LINK_DIRECTORY,
     ];
     let is_excluded = excluded.map(Path::new).contains(&relative);
     is_checkout || is_excluded
@@ -556,8 +681,8 @@ mod tests {
 
     use super::scratch::Scratch;
     use super::{
-        FileKind, Scope, check, check_single_file, check_with_policy, registry, rules_doc,
-        style_guide,
+        FileKind, Scope, check, check_single_file, check_with_policy, is_registry_bound, registry,
+        rules_doc, style_guide,
     };
 
     // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
@@ -749,6 +874,37 @@ mod tests {
         assert_eq!(fired(&lint_tag), BTreeSet::from(["doc-tag"]), "the tree declares its lints");
     }
 
+    // Goal: tidy's parts together are the whole check, and each reports only what it reads, so
+    // that a build system may run each part over just those files. Method: violations in a
+    // clean workspace's sources, documents and citations; the parts' violations, merged and
+    // sorted, are the whole check's, and each part reports only its own kind.
+    #[test]
+    fn the_parts_together_are_the_whole_check() {
+        use super::{Part, check_part};
+        let tree = clean_workspace("parts-tree");
+        tree.write("crates/demo/src/lib.rs", "fn a() { loop {} }\n");
+        tree.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
+        tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
+        tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
+        // Built at run time, so that this file cites no missing ADR itself.
+        tree.write("crates/demo/src/cites.rs", &format!("//! See ADR-{}.\n", "9999"));
+        let parts = Part::ALL.map(|part| check_part(tree.root(), part).unwrap());
+        let [sources, documents, references] = &parts;
+        assert!(parts.iter().all(|found| !found.is_empty()), "each part finds its violations");
+        let in_docs = |violation: &super::Violation| violation.path.starts_with("docs");
+        assert!(!sources.iter().any(in_docs), "the sources part reports no document");
+        assert!(documents.iter().all(in_docs), "the documents part reports only documents");
+        let cited = |violation: &super::Violation| violation.rule == "adr-reference";
+        assert!(references.iter().all(cited), "the references part reports only citations");
+        assert!(!sources.iter().chain(documents).any(cited), "citations are judged once");
+        let mut merged = parts.concat();
+        merged.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+        assert_eq!(merged, check(tree.root()).unwrap(), "the parts are the whole check");
+        let names = ["sources", "documents", "references"];
+        assert_eq!(Part::ALL.map(Some), names.map(Part::parse), "each part has its name");
+        assert_eq!(Part::parse("all"), None, "only the parts are names");
+    }
+
     // Goal: a foreign gate still runs every other rule, the guards against a committed rules
     // document or ADR index included, and reads the `#[expect]` budget from the policy
     // directory, not from the tree it judges.
@@ -845,6 +1001,8 @@ mod tests {
         assert!(!super::is_skipped(&root, Path::new("crates/fixtures")), "only tidy's fixtures");
         assert!(super::is_skipped(&root, Path::new(".claude")), "agent configuration is skipped");
         assert!(!super::is_skipped(&root, Path::new("crates/.claude")), "only at the root");
+        assert!(super::is_skipped(&root, Path::new(".bazel")), "Bazel's links are skipped");
+        assert!(!super::is_skipped(&root, Path::new("crates/.bazel")), "only at the root");
         assert!(super::is_skipped(&root, Path::new("docs")), "the documents have their own walk");
         assert!(super::is_skipped(&root, Path::new("lints/target")), "the lints' build output");
         assert!(super::is_skipped(&root, Path::new(".git")), "the root's git data");
@@ -951,6 +1109,15 @@ mod tests {
         assert!(!is_adr_file_name("0013-x.txt"), "ADRs are Markdown");
     }
 
+    // Goal: exactly the registry's bound rules are the ones a foreign gate drops.
+    #[test]
+    fn registry_bound_rules_are_named_by_the_registry() {
+        for rule in registry::REGISTRY_BOUND_RULES {
+            assert!(is_registry_bound(rule), "{rule} is bound to the registry");
+        }
+        assert!(!is_registry_bound("build-file-form"), "a file rule is not bound");
+    }
+
     // Goal: paths map to the file kinds whose rules apply to them, and near misses do not.
     #[test]
     fn file_kinds_follow_the_layout() {
@@ -959,8 +1126,10 @@ mod tests {
         assert_eq!(kind("build.rs"), FileKind::RustSource);
         assert_eq!(kind("crates/base/Cargo.toml"), FileKind::CrateManifest);
         assert_eq!(kind("Cargo.toml"), FileKind::WorkspaceManifest);
-        assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other);
-        assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::Other);
+        assert_eq!(kind("xtask/Cargo.toml"), FileKind::PackageManifest);
+        assert_eq!(kind("lints/Cargo.toml"), FileKind::Other, "the lints' `[lib]` is protected");
+        assert_eq!(kind("apps/taskui/Cargo.toml"), FileKind::PackageManifest);
+        assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::PackageManifest);
         assert_eq!(kind(".cargo/config.toml"), FileKind::CargoConfig);
         assert_eq!(kind(".cargo/config"), FileKind::CargoConfig, "the older name");
         assert_eq!(kind("lints/.cargo/config.toml"), FileKind::CargoConfig, "cargo reads any");

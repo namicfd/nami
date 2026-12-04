@@ -1,0 +1,39 @@
+"""The dylint library, on the nightly of rust-toolchain.toml here; built only by --config=dylint."""
+
+load("@rules_rust//rust:defs.bzl", "rust_shared_library")
+load("//bazel:cargo_package.bzl", "all_files")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+    "rust-toolchain.toml",
+])
+
+all_files(exclude = ["target/**"])
+
+# The lints' sources: tidy's rule registry checks that each mechanism it names exists.
+filegroup(name = "sources", srcs = glob(["src/**"]))
+
+rust_shared_library(
+    name = "nami_lints",
+    srcs = glob(["src/**/*.rs"]),
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    # Needs the nightly and its rustc-dev: never part of a plain `bazel build //...`.
+    tags = ["manual"],
+    deps = [
+        "@lint_crates//:clippy_utils",
+        "@lint_crates//:dylint_linting",
+    ],
+)
+
+# The name the dylint driver parses: lib<name>@<toolchain>.so.
+genrule(
+    name = "nami_lints_for_driver",
+    srcs = [":nami_lints"],
+    outs = ["libnami_lints@nightly-2026-08-20-x86_64-unknown-linux-gnu.so"],
+    cmd = "cp $< $@",
+    tags = ["manual"],
+)

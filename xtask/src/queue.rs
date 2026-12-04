@@ -360,8 +360,8 @@ fn not_a_queue_failure(details: &Run, run: u64) -> Result<Option<String>, String
     // Only a run that concludes `failure` is filed. A cancelled run concludes `cancelled`,
     // even when an `if: always()` job in it, such as `ci`'s `gate` or `guardrails`' `ratchet`,
     // failed. A job that hits its `timeout-minutes` concludes `cancelled` too, and so does its
-    // run (`.github/workflows/mutants.yml` says the same), so a job's conclusion cannot tell a
-    // timeout from a cancellation, and neither run is filed here.
+    // run, so a job's conclusion cannot tell a timeout from a cancellation, and neither run is
+    // filed here.
     if details.event != "merge_group" || details.conclusion.as_deref() != Some("failure") {
         return Ok(Some(format!("run {run} is not a failed merge-queue run; nothing to file\n")));
     }

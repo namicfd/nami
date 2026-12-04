@@ -282,5 +282,5 @@ jobs:
         working-directory: lints
         run: cargo test --locked
 
-  # Mutation testing of the PR's changed lines is in `mutants.yml`, so that it cannot decide
-  # this workflow's conclusion, which `review.yml` waits for (#108).
+  # No mutation testing runs on a pull request (ADR-20261204-2002): the nightly
+  # `mutants (full)` in `post-merge.yml` is the mutation check.

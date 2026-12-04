@@ -1,0 +1,5 @@
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
+
+load("//bazel:cargo_package.bzl", "cargo_package")
+
+cargo_package(name = "base")
