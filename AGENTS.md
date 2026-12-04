@@ -285,25 +285,32 @@ The authoritative list is `.github/CODEOWNERS`.
   - `just check-full` passes;
   - the task's acceptance tests pass;
   - no new `#[expect]` without a real reason;
-  - the AI review has approved the PR's head. **Review once, at the end:** the CI review costs
-    API money on every push to a PR that is ready for review, and the local one does not.
+  - the AI review has approved the PR's head. **The local review first, the CI review at the
+    end:** the CI review costs API money on every push to a PR that is ready for review, and
+    the local one does not.
     1. Open the PR as a draft: `gh pr create --draft`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        a fresh session, never the one that wrote the PR, fix, push, and re-review.
-    3. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
+    3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
+       fix what it confirms wrong, and push.
+    4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
        after `ci` passes (`.github/workflows/review.yml`, #59), posting as
        `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
-       finding. It also runs on every later push while the PR is ready, so push once more only
-       to fix what it found.
+       finding. It also runs on every later push while the PR is ready, and reviews only the
+       change since its last verdict (ADR-20261202-0631), so push once more only to fix what
+       it found.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
     an approval of the last push.
-    - Fix each finding and push, or reply on the thread with why it is wrong. Before you push
-      fixes to a ready PR, turn it back into a draft (`gh pr ready --undo <n>`), push
-      everything, then mark it ready again: that is one CI review, not one per push. Each push
-      to a ready PR dismisses the approval and is reviewed again. That run reads the replies by
-      `nami-agent[bot]` and the code owners (nobody else's), and resolves
-      the threads that the new head fixes or that a reply shows to be wrong. A reply alone
+    - Fix each finding, or reply on the thread with why it is wrong. **Push a round's fixes as
+      one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
+      `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
+      confirms, then push once. That is one `ci` run and one CI review. Never turn a ready PR
+      back into a draft to push fixes: marking it ready again runs `ci` and `mutants` again on
+      a head they already tested. Each push to a ready PR dismisses the approval and is
+      reviewed again. That run reads the replies by `nami-agent[bot]` and the code owners
+      (nobody else's), and resolves the threads that the new head fixes or that a reply shows
+      to be wrong. A reply alone
       starts no run: push, or re-run the latest `review` run. Never resolve the reviewer's
       threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
