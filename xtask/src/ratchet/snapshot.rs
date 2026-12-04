@@ -329,7 +329,8 @@ fn registry_of(snapshots: &Snapshots) -> Registry {
 /// Every way in which `head` loosens `base`, one message each: a table row as the ratchet's
 /// rule-set check judges it ([`source::loosened_rows`]); a pair that a firing case no longer
 /// reports at a path; a passing case that reports anything else at a path; a case that the
-/// snapshot left to the ratchet and that is gone. An id missing from `head` loosens everything
+/// snapshot left to the ratchet and that is gone, or, if it fires, now reports nothing at its own
+/// path. An id missing from `head` loosens everything
 /// that `base` records for it. What `head` adds loosens nothing.
 #[must_use]
 pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
@@ -348,10 +349,16 @@ pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
 fn cell_loosenings(id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
     let mut found = Vec::new();
     for outcome in &before.tree {
-        let kept =
-            after.tree.contains(outcome) || after.cells.keys().any(|(kind, _)| kind == outcome);
-        if !kept {
-            found.push(format!("the {} case of `{id}` is gone", outcome.word()));
+        let at_home = after.cells.get(&(*outcome, HOME.to_owned()));
+        if after.tree.contains(outcome) {
+            continue;
+        }
+        match (outcome, at_home) {
+            (_, None) => found.push(format!("the {} case of `{id}` is gone", outcome.word())),
+            (Outcome::Fires, Some(pairs)) if pairs.is_empty() => found.push(format!(
+                "the firing case of `{id}` was left to the ratchet and now reports nothing"
+            )),
+            (Outcome::Fires | Outcome::Passes, Some(_)) => {}
         }
     }
     let nothing = Pairs::new();
@@ -575,7 +582,9 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use super::{Mode, Outcome, SUFFIX, Snapshots, generate, loosenings, parse, render, sync};
+    use super::{
+        Mode, Outcome, Pairs, SUFFIX, Snapshots, generate, loosenings, parse, render, sync,
+    };
     use crate::ratchet::corpus::FIXTURE_DIRECTORY;
     use crate::tidy;
     use crate::tidy::scratch::Scratch;
@@ -679,6 +688,16 @@ mod tests {
         assert!(changed.len() == 1 && changed[0].contains("now x:2"), "{changed:?}");
         let gone = loosened(|head| drop(head.remove("adr-number")));
         assert!(gone.iter().any(|message| message.contains("fires case of `adr-number` is gone")));
+        let silent = loosened(|head| {
+            let snapshot = head.get_mut("adr-number").expect("the rule");
+            assert!(snapshot.tree.remove(&Outcome::Fires), "its firing case reads the tree");
+            let home = (Outcome::Fires, super::HOME.to_owned());
+            let _silent = snapshot.cells.insert(home, Pairs::new());
+        });
+        assert!(
+            silent.len() == 1 && silent[0].contains("`adr-number` was left to the ratchet"),
+            "{silent:?}"
+        );
         let row = "`adr-number` is registered in the base and not in the head";
         assert!(gone.iter().any(|message| message.contains(row)), "its row: {gone:?}");
         let widened = loosened(|head| {
