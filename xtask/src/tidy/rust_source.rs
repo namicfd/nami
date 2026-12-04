@@ -1453,7 +1453,8 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
     }
 }
 
-/// The abbreviations that `TIGER_STYLE.md`, Naming, forbids, each with what to write instead.
+/// The abbreviations that `TIGER_STYLE.md`, Naming, forbids, each with what to write instead;
+/// an empty replacement marks a vague word, for which the message asks what the value holds.
 /// `clippy.toml`'s `disallowed-names` lists the same words, which clippy reports as whole
 /// binding names; `abbreviation` reports them as segments of any name the code declares.
 const ABBREVIATIONS: [(&str, &str); 14] = [
@@ -1461,10 +1462,10 @@ const ABBREVIATIONS: [(&str, &str); 14] = [
     ("cfg", "configuration"),
     ("cnt", "count"),
     ("ctx", "context"),
-    ("data", "a noun for what it holds"),
+    ("data", ""),
     ("dst", "target"),
     ("idx", "index"),
-    ("info", "a noun for what it holds"),
+    ("info", ""),
     ("res", "result"),
     ("ret", "result"),
     ("src", "source"),
@@ -1570,9 +1571,17 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
         lists: Vec::new(),
         impl_block: ImplBlock::Inherent,
         impl_callback_generics: Vec::new(),
+        oversized: Vec::new(),
     };
     finder.visit_file(file);
     let mut violations = Vec::new();
+    for line in &finder.oversized {
+        let message = format!(
+            "this macro has an arm of more than {MACRO_TOKENS_MAX} tokens, too large for the \
+             naming rules to read; split it into smaller macros (TIGER_STYLE.md, Naming)"
+        );
+        violations.push(Violation::new(path, *line, "abbreviation", message));
+    }
     for name in &finder.names {
         let line = line_of(name.ident.span());
         if let Some(message) = abbreviation_message(name) {
@@ -1600,12 +1609,20 @@ fn abbreviation_message(name: &DeclaredName) -> Option<String> {
     }
     let text = name.ident.unraw().to_string();
     let segments = name_segments(&text);
-    let (short, long) = segments
-        .iter()
-        .find_map(|segment| ABBREVIATIONS.iter().find(|(short, _long)| short == segment))?;
+    let (short, long) = segments.iter().find_map(|segment| {
+        let singular = segment.strip_suffix('s').unwrap_or(segment);
+        ABBREVIATIONS.iter().find(|(short, _long)| short == segment || *short == singular)
+    })?;
+    let fix = if long.is_empty() {
+        format!(
+            "`{short}` says nothing of what the value is; name what it holds, such as `fluxes` \
+             or `cells_count`"
+        )
+    } else {
+        format!("`{short}` is an abbreviation; write {long} instead")
+    };
     Some(format!(
-        "`{text}` abbreviates `{short}`; write {long} instead (TIGER_STYLE.md, Naming). A name \
-         that a trait dictates is exempt"
+        "`{text}`: {fix} (TIGER_STYLE.md, Naming). A name that a trait dictates is exempt"
     ))
 }
 
@@ -1619,11 +1636,13 @@ fn qualifier_message(name: &DeclaredName) -> Option<String> {
     }
     let text = name.ident.unraw().to_string();
     let lower = text.to_lowercase();
+    let unmarked = lower.trim_start_matches('_');
+    let underscores = &lower[..lower.len() - unmarked.len()];
     let (qualifier, suffix, rest) = QUALIFIERS.iter().find_map(|(qualifier, suffix)| {
-        let rest = lower.strip_prefix(qualifier)?.strip_prefix('_')?;
+        let rest = unmarked.strip_prefix(qualifier)?.strip_prefix('_')?;
         (!rest.is_empty()).then_some((qualifier, suffix, rest))
     })?;
-    let lower_rewritten = format!("{rest}_{suffix}");
+    let lower_rewritten = format!("{underscores}{rest}_{suffix}");
     let rewritten = if text == lower { lower_rewritten } else { lower_rewritten.to_uppercase() };
     Some(format!(
         "`{text}` starts with the qualifier `{qualifier}`; put qualifiers last: `{rewritten}` \
@@ -1789,6 +1808,8 @@ struct NameFinder {
     /// The generic parameters of that `impl` block that a callback trait bounds, which its
     /// methods' parameters may name.
     impl_callback_generics: Vec<Ident>,
+    /// The lines of the macro calls with an arm too large to read, past [`MACRO_TOKENS_MAX`].
+    oversized: Vec<u32>,
 }
 
 /// The kind of `impl` block around an item, which decides who chose the item's names.
@@ -2047,8 +2068,7 @@ impl<'ast> Visit<'ast> for NameFinder {
             }
         } else if is_definition || !self.visit_tokens(node.tokens.clone()) {
             for arm in arrow_arms(&node.tokens) {
-                let visibilities = visibility_fragments(&arm.matcher);
-                let _: bool = self.visit_tokens(without_metavariables(arm.body, &visibilities));
+                self.visit_arm(arm, line_of(node.path.span()));
             }
         } else {
             // The tokens parsed, and `visit_tokens` read them.
@@ -2088,14 +2108,14 @@ const VISIBILITY_FRAGMENT_TOKENS: usize = 4;
 
 /// The names of the metavariables that the matcher `tokens` declares as visibilities,
 /// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
-/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`].
-fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`]: `None` past the bound.
+fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Option<Vec<String>> {
     let mut found = Vec::new();
     let mut stack = vec![tokens.clone().into_iter()];
     let mut window: Vec<TokenTree> = Vec::new();
     for _ in 0..MACRO_TOKENS_MAX {
         let Some(rest) = stack.last_mut() else {
-            break;
+            return Some(found);
         };
         let Some(token) = rest.next() else {
             let _: Option<token_stream::IntoIter> = stack.pop();
@@ -2125,13 +2145,26 @@ fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Vec<String> {
             found.push(name.to_string());
         }
     }
-    found
+    None
 }
 
 /// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
 type MacroArguments = Punctuated<Expr, Comma>;
 
 impl NameFinder {
+    /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
+    /// records the macro's `line` as too large to read.
+    fn visit_arm(&mut self, arm: ArrowArm, line: u32) {
+        let rewritten = visibility_fragments(&arm.matcher)
+            .and_then(|visibilities| without_metavariables(arm.body, &visibilities));
+        match rewritten {
+            Some(body) => {
+                let _: bool = self.visit_tokens(body);
+            }
+            None => self.oversized.push(line),
+        }
+    }
+
     /// Reads the names that `tokens` declare, if they parse as items, comma-separated
     /// expressions or statements, and returns whether they did.
     fn visit_tokens(&mut self, tokens: proc_macro2::TokenStream) -> bool {
@@ -2154,8 +2187,9 @@ impl NameFinder {
     }
 }
 
-/// Upper bound on the tokens that [`without_metavariables`] reads, so the walk is bounded.
-const MACRO_TOKENS_MAX: u32 = 1_000_000;
+/// Upper bound on the tokens that [`without_metavariables`] and [`visibility_fragments`] read,
+/// so the walks are bounded. A `macro_rules!` arm with more is reported, not skipped.
+const MACRO_TOKENS_MAX: u32 = 100_000;
 
 /// A group of tokens that [`without_metavariables`] is rebuilding.
 struct TokenFrame {
@@ -2183,11 +2217,11 @@ impl TokenFrame {
 
 /// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, a `$name` among
 /// `visibilities` goes, and `$( .. ) sep op` becomes what it repeats, once. Walks the nested groups
-/// with a stack, so it is bounded by [`MACRO_TOKENS_MAX`]; beyond that it gives no tokens.
+/// with a stack, so it is bounded by [`MACRO_TOKENS_MAX`]; beyond that it gives `None`.
 fn without_metavariables(
     tokens: proc_macro2::TokenStream,
     visibilities: &[String],
-) -> proc_macro2::TokenStream {
+) -> Option<proc_macro2::TokenStream> {
     let mut stack = vec![TokenFrame::new(tokens, None)];
     for _ in 0..MACRO_TOKENS_MAX {
         let Some(frame) = stack.last_mut() else {
@@ -2198,7 +2232,7 @@ fn without_metavariables(
             None => {
                 let done = stack.pop().expect("the frame that ended is on the stack");
                 let Some(parent) = stack.last_mut() else {
-                    return done.written.into_iter().collect();
+                    return Some(done.written.into_iter().collect());
                 };
                 if let Some((delimiter, span)) = done.group {
                     let mut group =
@@ -2226,7 +2260,7 @@ fn without_metavariables(
             Some(other) => frame.written.push(other),
         }
     }
-    proc_macro2::TokenStream::new()
+    None
 }
 
 /// An arm of a `macro_rules!` definition, or of a call such as `select!(a => { .. })`.
@@ -3059,6 +3093,9 @@ mod tests {
         assert_eq!(fires("fn a() { match b { MAX_X => {} } }"), none, "a constant matched");
         assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
         assert_eq!(fires("fn a() { let r#max_x = 1; }").len(), 1, "a raw identifier");
+        assert_eq!(fires("fn a(_max_dt: f64) {}").len(), 1, "a leading underscore");
+        let underscored = naming_messages("fn a(__n_cells: u32) {}");
+        assert!(underscored[0].contains("`__cells_count`"), "kept in the rewrite: {underscored:?}");
         let raw_constant = "const STEPS_MAX: u32 = 1;\nfn a() { match b { r#MAX_X => {} } }";
         assert_eq!(fires(raw_constant), none, "a raw constant matched is no binding");
         let in_test = "#[test]\nfn a() { let max_x = 1; }";
@@ -3134,7 +3171,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(idx: u32) {}"), none, "compiler test input");
         let messages = naming_messages("fn a(dst: u32, info: u32) {}");
         assert!(messages[0].contains("`dst`") && messages[0].contains("write target"));
-        assert!(messages[1].contains("a noun for what it holds"), "{messages:?}");
+        assert!(messages[1].contains("`info` says nothing of what the value is"), "{messages:?}");
+        let plurals = "fn a(vals: u32, bufs: u32, src_files: u32, idxs: u32, datas: u32) {}";
+        assert_eq!(tooling(plurals).len(), 5, "plurals, beside singular segments");
+        assert_eq!(tooling("fn a(values: u32, buffers: u32, sources: u32) {}"), none, "words");
     }
 
     // Goal: the names that a macro call declares are read where its tokens parse: as items,
@@ -3179,6 +3219,12 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
         let other_kind = "macro_rules! m { ($v:ident) => { struct $v { tmp: usize } }; }";
         assert_eq!(tooling(other_kind).len(), 1, "only a `vis` fragment is left out");
+        let large = format!("macro_rules! m {{ () => {{ {} }}; }}", "a ".repeat(100_001));
+        assert_eq!(tooling(&large), [("abbreviation", 1)], "an arm too large to read");
+        let messages = naming_messages(&large);
+        assert!(messages[0].contains("too large for the naming rules"), "{messages:?}");
+        let wide = format!("macro_rules! m {{ ({}) => {{}}; }}", "a ".repeat(100_001));
+        assert_eq!(tooling(&wide).len(), 1, "a matcher too large to read");
         let per_arm = "macro_rules! m { ($vis:vis) => {}; \
                        ($vis:ident) => { struct $vis { max_len: usize } }; }";
         assert_eq!(crate_file(per_arm).len(), 1, "a `$vis:vis` in another arm leaves `$vis`");

@@ -70,7 +70,8 @@ pub const RULES: &[Rule] = &[
                   `TIGER_STYLE.md`, Naming, forbids: `tmp`, `temp`, `val`, `idx`, `buf`, \
                   `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`.",
         detail: "Splits a name at `_`, at a lower-case letter followed by an upper-case one and \
-                 between letters and digits, so `buf_len`, `BufReader` and `idx2` are reported. \
+                 between letters and digits, so `buf_len`, `BufReader` and `idx2` are reported; \
+                 a segment that is one of the words with an `s` added (`vals`) is too. \
                  Reads bindings, parameters, fields, functions, constants, statics, types, \
                  traits, variants, modules, generic parameters and `use` renames, in every \
                  crate and in tests, but not in `lints/ui/`, whose files are compiler test \
@@ -86,9 +87,10 @@ pub const RULES: &[Rule] = &[
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
                  `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
-                 as none of these are not read. An \
-                 acronym in capitals before an abbreviation stays one segment (`IOCtx`), which \
-                 `upper_case_acronyms` reports in type names.",
+                 as none of these are not read. A `macro_rules!` arm of more than 100,000 \
+                 tokens is reported as too large to read. An acronym in capitals before an \
+                 abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
+                 in type names.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
@@ -518,7 +520,8 @@ pub const RULES: &[Rule] = &[
         summary: "In nami crates, no binding, parameter, field, function or constant name starts \
                   with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
                   `first_`, `last_`.",
-        detail: "Compares in lower case, so `MAX_STEPS` is reported too. The message gives the \
+        detail: "Compares in lower case and after leading underscores, so `MAX_STEPS` and \
+                 `_max_dt` are reported too. The message gives the \
                  name with the qualifier last (`wave_speed_max`; `num_` and `n_` become \
                  `_count`). Exempt: a `#[test]` function's own name, which is a sentence. A \
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
