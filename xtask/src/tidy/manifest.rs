@@ -1291,6 +1291,37 @@ mod tests {
         }
     }
 
+    // Goal: the message names what the file holds where the form departs, and what belongs
+    // there, and quotes a long string only up to its fortieth character.
+    #[test]
+    fn departures_name_what_is_found_and_what_belongs() {
+        let forty = "a".repeat(40);
+        let cases = [
+            (
+                format!("{LOAD}cargo_package[name = \"x\")\n"),
+                "found `[` where `(` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = \"{forty}\")\n"),
+                format!("found the string \"{forty}\" where `[` belongs"),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = \"{forty}b\")\n"),
+                format!("found the string \"{forty}...\" where `[` belongs"),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = x)\n"),
+                "found `x` where a string belongs".to_owned(),
+            ),
+        ];
+        for (text, found) in &cases {
+            let violations = check_build_file(Path::new("crates/demo/BUILD.bazel"), text);
+            assert_eq!(violations.len(), 1, "{text}");
+            let message = &violations[0].message;
+            assert!(message.contains(&format!("{found}. ")), "{message} names {found}");
+        }
+    }
+
     // Goal: the rule reads both names Bazel accepts, everywhere except the protected build
     // files, which are free to hold more.
     #[test]
