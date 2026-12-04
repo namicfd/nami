@@ -14,7 +14,7 @@
 //! (`pub $name: u32,`) or to match arms, is not read and not reported, since reporting it would
 //! fire on ordinary macros. Known limit: a name that a call passes to a macro for its body to
 //! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
-//! `abbreviation` and `qualifier-last`.
+//! `abbreviation` and `qualifier-last` (ADR-20261204-1501, point 4).
 
 use std::path::Path;
 use std::{cmp, mem};
@@ -1895,8 +1895,7 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
 }
 
 /// The generic type parameters among `generics`, a function's, an `impl` block's or a trait's,
-/// that a
-/// callback trait bounds, inline or in the `where` clause.
+/// that a callback trait bounds, inline or in the `where` clause.
 fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     let mut found = Vec::new();
     for parameter in generics.type_params() {

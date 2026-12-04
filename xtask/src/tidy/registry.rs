@@ -93,7 +93,7 @@ pub const RULES: &[Rule] = &[
                  with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
                  capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
-                 in type names.",
+                 in type names, and so does a name in capitals without `_` (`TMPDIR`).",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
