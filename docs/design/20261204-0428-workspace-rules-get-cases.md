@@ -146,11 +146,11 @@ rule.
 - Issue #54, filed by `nami-agent[bot]` during task issue-50 (the ratchet).
 - The tests named under Enforcement, on this ADR's PR.
 - `cargo xtask ratchet --no-review --no-mutants` with this ADR's branch as the base, on heads
-  that each loosen one rule in `workspace.rs` and change nothing else:
+  that each change one thing in `workspace.rs` and nothing else:
 
   | Head | Verdict |
   |---|---|
   | `check_expect_budget` returns no violation when the count is below the budget | fail (edit): `under.fires.fixture`, `expect-budget` at `xtask/expect-budget.txt:1` |
-  | `expect_count` no longer counts inside `cfg_attr` and other nested groups | fail (edit): `exact.passes.fixture`, the head reports `expect-budget` |
+  | `expect_calls` no longer looks inside the nested groups of an attribute, such as `cfg_attr(..)` | fail (edit): `exact.passes.fixture`, the head reports `expect-budget` |
   | `crate_root` no longer counts `crates/<name>` as a crate | fail (edit): `one-function.fires.fixture`, three missing `assertion-density` reports |
-  | none, the branch itself | pass, outside the rule paths |
+  | a doc comment in `workspace.rs` reworded | no finding; class additive, `no verdict` only for the skipped mutation testing and review |
