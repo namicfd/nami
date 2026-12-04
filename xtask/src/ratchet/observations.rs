@@ -5,7 +5,7 @@
 //! the base's code. The head's code can lie in what it prints; the threat model covers that.
 //! What the judge cannot read is no verdict, never a pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fmt, fs};
 
@@ -263,8 +263,7 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
         hash = dylint::fnv1a(hash, bytes);
     }
     let files = u32::try_from(corpus.len()).map_err(|_| "the corpus has too many files")?;
-    let mut paths: Vec<&String> = corpus.iter().map(|(relative, _)| relative).collect();
-    paths.dedup();
+    let paths: BTreeSet<&str> = corpus.iter().map(|(relative, _)| relative.as_str()).collect();
     assert_eq!(paths.len(), corpus.len(), "each file of the corpus is hashed once");
     Ok((format!("{hash:016x}"), files))
 }

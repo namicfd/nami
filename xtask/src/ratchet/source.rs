@@ -769,8 +769,7 @@ mod tests {
 
     // Goal: a new rule's case must come with the head. The canonical new rule with its fixtures
     // has none missing; without its firing fixture it is named unless a firing workspace case
-    // stands in; and a head with no registry, or a
-    // rule of the base, is not this check's.
+    // stands in; and a head with no registry, or a rule of the base, is not this check's.
     #[test]
     fn a_new_rule_needs_its_case_in_the_head() {
         let diff = TEXT_RULE;

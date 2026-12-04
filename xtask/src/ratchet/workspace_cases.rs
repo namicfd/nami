@@ -172,14 +172,15 @@ pub(crate) fn cases(base: &Path) -> Result<Vec<Case>, String> {
 ///
 /// # Errors
 ///
-/// Returns what is wrong: text before the first file, a line that starts with `==>` and is
-/// no file's line (trailing whitespace aside), a path that is not plain and relative, a path
-/// named twice, a path that is both a file and a directory, or no file at all.
+/// Returns what is wrong: text before the first file, a line that starts with `==>`, after any
+/// leading whitespace, and is no file's line (trailing whitespace aside), a path that is not
+/// plain and relative, a path named twice, a path that is both a file and a directory, or no
+/// file at all.
 pub(crate) fn parse(text: &str) -> Result<Vec<(String, String)>, String> {
     let (start, end) = HEADER;
     let mut found: Vec<(String, String)> = Vec::new();
     for line in text.lines() {
-        if line.starts_with(start.trim_end()) {
+        if line.trim_start().starts_with(start.trim_end()) {
             let header = line.trim_end();
             let path = header
                 .strip_prefix(start)
@@ -278,6 +279,8 @@ pub(crate) fn has_case(root: &Path, id: &str) -> Result<bool, String> {
 pub(crate) fn observe(compared: &Compared<'_>, head_xtask: &Path, observed: &mut Observations) {
     let Compared { base, tools, .. } = *compared;
     assert!(!head_xtask.as_os_str().is_empty(), "the head's xtask is named");
+    let is_case_run = |run: &Run| run.mode == MODE;
+    assert!(!observed.runs.iter().any(is_case_run), "the workspace cases are observed once");
     let cases = match cases(base) {
         Ok(cases) => cases,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
@@ -294,8 +297,8 @@ pub(crate) fn observe(compared: &Compared<'_>, head_xtask: &Path, observed: &mut
             observed.fail(Step::TidyCorpus, format!("cannot remove {}: {error}", tree.display()));
         }
     }
-    let runs = observed.runs.iter().filter(|run| run.mode == MODE);
-    assert!(runs.count() <= cases.len(), "one run per case, from one phase of observe");
+    let runs = observed.runs.iter().filter(|run| is_case_run(run)).count();
+    assert!(runs <= cases.len(), "at most one run per case");
 }
 
 /// Runs the head's `xtask tidy --root` on the tree at `tree`, written from `case`.
@@ -559,7 +562,8 @@ mod tests {
             written.iter().map(|(path, body)| ((*path).to_owned(), (*body).to_owned())).collect();
         assert_eq!(parsed, expected);
         let spaced = parse("==> a <==  \nA\n==> b <==\t\n").unwrap();
-        assert_eq!(spaced.len(), 2, "trailing whitespace on a file's line is no text");
+        let spaced_files = [("a".to_owned(), "A\n".to_owned()), ("b".to_owned(), String::new())];
+        assert_eq!(spaced, spaced_files, "trailing whitespace on a file's line is no text");
     }
 
     // Goal: a case that does not say plainly which files it holds is refused.
@@ -573,6 +577,7 @@ mod tests {
             ("==> a <==\n==> a/b <==\n", "both a file and a directory"),
             ("", "names no file"),
             ("==> a <==\n==>b <==\n", "is no line"),
+            ("==> a <==\n  ==> b <==\n", "is no line"),
             ("==> a <==\n==> b<==\n", "is no line"),
             ("==> a <==\n==>  b <==\n", "is no line"),
             ("==> a <==\n==> b <== \n==>\n", "is no line"),
