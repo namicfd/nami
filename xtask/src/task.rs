@@ -698,8 +698,10 @@ struct Sibling {
 ///
 /// # Errors
 ///
-/// When who edited one of them cannot be read: which PR it holds is then unknown, so the holds
-/// of every queue-failure issue are too.
+/// When one of them was changed by others, or who edited it cannot be read: which PR it holds,
+/// and whether it is claimed for that PR, is then unknown, so the holds of every queue-failure
+/// issue are too. Leaving it out instead would lift its hold while a session may hold its
+/// claim, and let a second session push to the same PR.
 fn queue_failures(
     github: &dyn GitHub,
     open: &[Issue],
@@ -713,11 +715,12 @@ fn queue_failures(
         let Some(pull) = queue_failure_pull(found) else {
             continue;
         };
-        let edits = github.edits(found, &[]).map_err(|error| {
-            format!("which PR queue-failure issue #{} holds is unknown: {error}", found.number)
-        })?;
-        if trust::edited(found, &edits, trust).is_some() {
-            continue;
+        let unknown = |why: String| {
+            format!("which PR queue-failure issue #{} holds is unknown: {why}", found.number)
+        };
+        let edits = github.edits(found, &[]).map_err(&unknown)?;
+        if let Some(reason) = trust::edited(found, &edits, trust) {
+            return Err(unknown(reason));
         }
         let is_claimed = held.contains(issue::id_of(found.number).as_str());
         let named = queue::shape::other_failures_named(&found.body);

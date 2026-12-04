@@ -468,10 +468,9 @@ fn only_transient(forge: &dyn Forge, run: u64) -> Result<bool, String> {
 ///
 /// An issue counts only while its author or a code owner changed its title and body last, and
 /// they are still as `open` lists them, as `issues` say when asked after (ADR-20261203-2138):
-/// a title that someone
-/// else wrote could otherwise claim a failure that nobody filed. One whose edits cannot be read
-/// does not count either, so at worst a failure is filed twice, never not at all. Each issue
-/// that does not count for its edits is named in the job's log.
+/// a title that someone else wrote could otherwise claim a failure that nobody filed. One whose
+/// edits cannot be read does not count either, so at worst a failure is filed twice, never not
+/// at all. Each issue that does not count for its edits is named in the job's log.
 fn failures_of(
     issues: &dyn GitHub,
     open: &[issue::github::Issue],
@@ -1404,10 +1403,9 @@ mod tests {
 
     // Goal: a queue-failure issue whose title or body anyone but its author or a code owner
     // changed last, that changed after it was listed, or whose edits cannot be read, records no
-    // failure (ADR-20261203-2138): the
-    // failure is filed, and the new issue does not name it. One that a code owner renamed still
-    // counts. Only the trusted issues about the PR have their edits read, with the workflow's
-    // token.
+    // failure (ADR-20261203-2138): the failure is filed, and the new issue does not name it.
+    // One that a code owner renamed still counts. Only the trusted issues about the PR have
+    // their edits read, with the workflow's token.
     #[test]
     fn a_failure_issue_that_others_changed_counts_for_nothing() {
         let by = |login: &str| Some(Editor::Login(login.to_owned()));

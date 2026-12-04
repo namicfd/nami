@@ -439,12 +439,45 @@ fn issues_that_the_title_or_description_mentions_are_described() {
 
 // Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone
 // but its author or a code owner changed last, or that changed while it was read, is not
-// described, in fixed words that name nobody; one whose edits cannot be read is not
-// confirmed; and the bot's decision record that
-// someone else edited no longer answers the bot's removal of `needs-decision`, while the
-// unedited record does.
+// described, in fixed words that name nobody, while a code owner's rename is believed; one whose
+// edits cannot be read is not confirmed; and the bot's decision record that someone else edited no
+// longer answers the bot's removal of `needs-decision`, while the unedited record does.
 #[test]
 fn follow_up_issues_that_others_changed_are_not_described() {
+    let mut fake = recorded_follow_ups_fake();
+    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    fake.edits = vec![
+        (23, Ok(Edits { title: None, body: None, comments: vec![(23, by("outsider"))] })),
+        (24, Ok(Edits { title: by("outsider"), body: None, comments: Vec::new() })),
+        (25, Err("cannot read who edited #25".to_owned())),
+        (26, Ok(Edits { title: None, body: Some(Editor::Changed), comments: Vec::new() })),
+        (27, Ok(Edits { title: by("owner"), body: None, comments: Vec::new() })),
+    ];
+    let listed = "## Follow-up issues\n\n#22 #23 #24 #25 #26 #27\n";
+    let text = describe_follow_ups(&fake, &owners(), listed);
+    assert!(text.contains("- #22: open and workable (trusted,"), "the record counts: {text}");
+    let owners_title = "- #27: open and workable (trusted, one kind label, no pending decision), \
+                        opened by `nami-agent[bot]`, title \"Owner's title\"\n";
+    assert!(text.contains(owners_title), "a code owner's rename is believed: {text}");
+    assert!(text.contains("- #23: not described: #23 "), "the rewritten record: {text}");
+    for number in [24, 26] {
+        let edited = format!(
+            "- #{number}: not described: its title or body was last changed by someone who is \
+             neither its author nor a code owner, or changed while it was read; `cargo xtask \
+             task ready` does not list it\n"
+        );
+        assert!(text.contains(&edited), "{text}");
+    }
+    assert!(text.contains("- #25: not found, or GitHub could not be asked"), "{text}");
+    for hidden in ["Record rewritten", "Renamed", "Unknown edits", "Changed", "outsider"] {
+        assert!(!text.contains(hidden), "{hidden}: {text}");
+    }
+}
+
+/// The follow-up fake with only six open issues by the bot, numbered from 22, one kind label
+/// each. On the first two the bot added and removed `needs-decision`, and its record of a code
+/// owner's decision, unedited, answers the removal.
+fn recorded_follow_ups_fake() -> Fake {
     let at = |time: &str| Timestamp::parse(time).unwrap();
     let mut fake = follow_up_fake();
     let issue = |number: u32, title: &str| Issue {
@@ -456,7 +489,8 @@ fn follow_up_issues_that_others_changed_are_not_described() {
         labels: vec!["bug".to_owned()],
         body: String::new(),
     };
-    let titles = ["Recorded", "Record rewritten", "Renamed", "Unknown edits", "Changed"];
+    let titles =
+        ["Recorded", "Record rewritten", "Renamed", "Unknown edits", "Changed", "Owner's title"];
     fake.issues = (22..).zip(titles).map(|(number, title)| issue(number, title)).collect();
     for number in [22, 23] {
         let event = |added: bool, time: &str| LabelEvent {
@@ -478,29 +512,9 @@ fn follow_up_issues_that_others_changed_are_not_described() {
         };
         fake.issue_comments.push((number, record));
     }
-    let by = |login: &str| Some(Editor::Login(login.to_owned()));
-    fake.edits = vec![
-        (23, Ok(Edits { title: None, body: None, comments: vec![(23, by("outsider"))] })),
-        (24, Ok(Edits { title: by("outsider"), body: None, comments: Vec::new() })),
-        (25, Err("cannot read who edited #25".to_owned())),
-        (26, Ok(Edits { title: None, body: Some(Editor::Changed), comments: Vec::new() })),
-    ];
-    let listed = "## Follow-up issues\n\n#22 #23 #24 #25 #26\n";
-    let text = describe_follow_ups(&fake, &owners(), listed);
-    assert!(text.contains("- #22: open and workable (trusted,"), "the record counts: {text}");
-    assert!(text.contains("- #23: not described: #23 "), "the rewritten record: {text}");
-    for number in [24, 26] {
-        let edited = format!(
-            "- #{number}: not described: its title or body was last changed by someone who is \
-             neither its author nor a code owner, or changed while it was read; `cargo xtask \
-             task ready` does not list it\n"
-        );
-        assert!(text.contains(&edited), "{text}");
-    }
-    assert!(text.contains("- #25: not found, or GitHub could not be asked"), "{text}");
-    for hidden in ["Record rewritten", "Renamed", "Unknown edits", "Changed", "outsider"] {
-        assert!(!text.contains(hidden), "{hidden}: {text}");
-    }
+    assert_eq!(fake.issues.len(), 6, "one issue per title");
+    assert_eq!(fake.issue_comments.len(), 2, "one record on each of the first two");
+    fake
 }
 
 // Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
