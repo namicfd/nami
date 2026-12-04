@@ -83,8 +83,9 @@ So the number of jobs must leave the tests far inside 120 s.
   under a mutant counts as caught. Such a test is a bug in the test (ADR-0009: no retries for
   test failures), but no check finds it. The one known, `the_null_run_has_a_time_limit` in
   `ratchet::mutants`, which read a file that a shell had to write within 1 s, is fixed in this
-  ADR's PR (#365): it now finds the process by a marker in its command line, so a slow host can
-  make it check less, never fail.
+  ADR's PR (#365): it gives the shell the same 5 s as its other run, checks that the process it
+  starts did start, and then finds it by a marker in its command line. A host that cannot start
+  a shell within 5 s still fails it, and fails it loudly, as it fails the other run.
 - **Reproducibility.** ADR-20261202-0854 keeps the corpus's observations reproducible from the
   seed. The mutation run never was, fully: under one job its outcomes already depend on the
   machine's speed, through cargo-mutants' timeout and nextest's limit. Two jobs add a dependence
