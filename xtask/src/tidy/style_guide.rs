@@ -272,8 +272,9 @@ fn without_markers(line: &str) -> &str {
     rest
 }
 
-/// The columns of `line`'s indentation of spaces and tabs, a tab counting four as in
-/// `CommonMark`.
+/// The columns of `line`'s indentation of spaces and tabs, each tab counting four. `CommonMark`'s
+/// tab stops count a tab after a space as fewer, but a line with a tab in its indentation is at
+/// four columns or more either way.
 fn indentation(line: &str) -> usize {
     let blank = line.chars().take_while(|character| [' ', '\t'].contains(character));
     blank.map(|character| if character == '\t' { 4 } else { 1 }).sum()
@@ -293,11 +294,11 @@ fn opening_fence(line: &str) -> Option<Fence> {
 }
 
 /// True if `line` closes a code block that `opening` opened: a fence of the same character, at
-/// least as long, with nothing after it but spaces.
+/// least as long, with nothing after it but spaces and tabs.
 fn closes_fence(line: &str, opening: Fence) -> bool {
     assert!(opening.1 >= 3, "only a fence opens a code block");
     fence_and_rest(line).is_some_and(|((character, length), rest)| {
-        character == opening.0 && length >= opening.1 && rest.trim().is_empty()
+        character == opening.0 && length >= opening.1 && rest.trim_matches([' ', '\t']).is_empty()
     })
 }
 
@@ -1073,6 +1074,10 @@ mod tests {
         let odd_space = "## R\n\n\u{a0}```\n- tidy.\n\u{a0}```\n";
         says(odd_space, 3, "other than a space or a tab");
         says(odd_space, 5, "other than a space or a tab");
+        let odd_closer = "## R\n\n```\ncode\n```\u{a0}\n- tidy.\n```\n";
+        says(odd_closer, 5, "inside a code block");
+        let closer = "## R\n\n```\nx\n``` \t\n- tidy.\n";
+        assert_eq!(tool_names(closer), [6], "spaces and tabs after a closer still close");
         let outdented = "## R\n\n- A.\n\n  ```rust\n  let x = 1;\nfn f() {}\n  ```\n";
         says(outdented, 7, "indented less than the fence");
         assert_eq!(tool_names(outdented), [7], "only the outdented line");
