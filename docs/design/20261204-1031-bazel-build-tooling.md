@@ -5,11 +5,11 @@
 - Extends: ADR-0001 (the dependency policy), with a category for pinned, sha256-checked
   build-time tooling
 - Amends: ADR-20261202-1842 (the advisory-database download): the cargo deny checks run
-  against one pinned database, locally and in CI, and a daily bump moves the pin
+  against one pinned database, locally and in CI, and a weekly bump moves the pin
 - Summary: Bazel builds and tests the workspace from `Cargo.toml` and `Cargo.lock`, with every
   download pinned by sha256; its shared files are protected, a package's `BUILD.bazel` is one
-  `cargo_package` call, cargo deny checks one pinned advisory database that a daily bump PR
-  moves, and CI moves to Bazel in three phases.
+  `cargo_package` call, cargo deny checks one pinned advisory database that a weekly bump PR
+  moves and that merges on a required check, and CI moves to Bazel in three phases.
 
 ## Context
 
@@ -64,16 +64,31 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    `bazel/advisory_db.MODULE.bazel`, downloaded by sha256. This replaces, for the Bazel checks,
    ADR-20261202-1842's download on every run and its three tries: the archive is fetched once
    into the repository cache, and a wrong hash fails closed.
-6. **A daily bump keeps the pin fresh.** A scheduled workflow runs `bazel/bump-advisory-db.sh`
-   once a day. When the head of rustsec/advisory-db's `main` moved, it opens a PR as
+6. **A weekly bump keeps the pin fresh.** A scheduled workflow runs
+   `bazel/bump-advisory-db.sh` once a week. When the head of rustsec/advisory-db's `main` moved, it opens a PR as
    `nami-agent[bot]` that changes only `bazel/advisory_db.MODULE.bazel`; that PR's CI runs the
    deny tests against the new database. A new advisory against a locked crate therefore shows up
    as a failing bump PR, which an agent fixes by updating or replacing the crate, in the same PR
    or one before it. Until the bump PR merges, every other PR checks against the old pin and is
    not blocked by an advisory it did not cause. Once CI runs the Bazel checks (phase 2),
    `cargo xtask deny` is no longer the freshness check, and ADR-20261202-1842 then governs only
-   the bump's download.
-7. **CI moves to Bazel in three phases.** Each phase is its own PR and keeps the earlier one's
+   the bump's download. Weekly is enough because the only runtime dependency is `libm`
+   (ADR-0001); a pin that never moved would hide new advisories, a week's delay does not. The
+   cadence is the workflow's schedule and may be changed by a PR to it, without a new ADR.
+7. **A bump-only PR merges on a required check, without the code owner.** Although
+   `bazel/advisory_db.MODULE.bazel` is protected, a PR that only moves the pin forward needs no
+   code owner's approval. A required check, `advisory-bump`, proves it, and passes only if all of
+   these hold:
+   - the PR changes `bazel/advisory_db.MODULE.bazel` and no other file;
+   - the new `ADVISORY_DB_COMMIT` descends from the old one on rustsec/advisory-db's `main`
+     (a forward move; never back, never to another branch);
+   - the new `sha256` is the hash of that commit's archive;
+   - `//:deny_workspace` and `//:deny_apps` pass against the new database.
+
+   A PR that fails any of these, or changes anything else, is an ordinary PR to a protected path
+   and waits for the code owner. The AI review's approval of the head still satisfies the
+   ruleset's last-push rule, as for additive rule PRs (ADR-0022).
+8. **CI moves to Bazel in three phases.** Each phase is its own PR and keeps the earlier one's
    checks until the next phase has run green for a week.
    1. **Local tooling.** Agents and the hooks may run Bazel (`bazel/check-full.sh` is
       `just check-full`); CI still runs `just`. Cargo remains complete on its own.
@@ -105,8 +120,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - Point 5: `bazel/deny/deny_test.sh` copies the pinned database into cargo deny's home and runs
   it `--offline`.
 - Point 6: `bazel/bump-advisory-db.sh` downloads the new archive twice and refuses a hash that
-  differs. The scheduled workflow is not built yet (Consequences).
-- Point 7: the phases are PRs that touch `.github/`, which the code owner approves.
+  differs. Point 7: the `advisory-bump` check, required on `main`'s ruleset. The scheduled
+  workflow and the check are not built yet; they come with phase 2 (Consequences).
+- Point 8: the phases are PRs that touch `.github/`, which the code owner approves.
 
 ## Consequences
 
@@ -129,12 +145,13 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - **No yanked check** in the Bazel deny tests: they have no crates.io index. The pinned
   database still reports advisories, and `cargo xtask deny` keeps the yanked check until
   phase 2 removes it; then a yanked crate goes unreported (`deny.toml` makes it a warning today).
-- **The bump PR touches a protected file**, so it waits for the code owner every day it moves.
-  A follow-up can let a PR whose only change is a forward move of the pin (the new commit a
-  descendant of the old on rustsec's `main`, the hash checked) merge on a required check, as the
-  ratchet lets additive rule PRs merge; that needs its own policy point.
-- **Follow-ups:** the scheduled bump workflow and its bot PR (phase 2), the forward-move check
-  above, and phases 2 and 3.
+- **The bump costs the code owner nothing** when it only moves the pin forward (point 7). A
+  new advisory still fails the bump PR, which then needs a crate update and goes through the
+  usual review.
+- **A new advisory can take up to a week to show**, plus the time to fix the bump PR. Point 6
+  says how to shorten it.
+- **To build:** the weekly bump workflow and its bot PR, the `advisory-bump` check and its
+  entry in the ruleset (all with phase 2), and phases 2 and 3.
 
 ## Alternatives considered
 

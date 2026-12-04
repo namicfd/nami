@@ -163,9 +163,10 @@ Two differences from `just deny`, neither of which changes a verdict today:
 
 - **The database is pinned** (`bazel/advisory_db.MODULE.bazel`), the same locally and in CI
   (ADR-20261204-1031). `cargo xtask deny` downloads the latest database every run
-  (ADR-20261202-1842). Here a new advisory fails once the pin moves: a daily bump PR runs
+  (ADR-20261202-1842). Here a new advisory fails once the pin moves: a weekly bump PR runs
   `bazel/bump-advisory-db.sh`, so the advisory fails that PR and no other. (The scheduled
-  workflow is a follow-up; run the script by hand meanwhile.)
+  workflow, and the required check that merges a bump-only PR without the code owner, come
+  with CI's phase 2; run the script by hand meanwhile.)
 - **No yanked check.** The test has no crates.io index, so cargo deny cannot tell whether a crate
   was yanked; `deny.toml` leaves that at its default, a warning. cargo deny logs three errors
   about the missing cargo and index; `deny_test.sh` expects exactly those and fails on any other.
