@@ -23,9 +23,9 @@ cargo-mutant and switch to cargo-gamma entirely." This ADR records that switch a
 it leaves open. It does not reopen the decision.
 
 cargo-mutants builds every mutant on its own. At the spike's load, a mutant cost about 31 s,
-nearly all of it build (`docs/research/mutants-c-spike.md`). The whole of `xtask`, about 5,300
-cargo-mutants mutants, comes to about 43 h of one job. That is why the nightly rotates over
-seven nights (ADR-20261202-1025) and why an outcome store was built (#435). cargo-gamma, from
+nearly all of it build (`docs/research/mutants-c-spike.md`). The whole of `xtask`, 4,993
+cargo-mutants mutants in the spike's count, comes to about 43 h of one job. That is why the
+nightly rotates over seven nights (ADR-20261202-1025) and why an outcome store was built (#435). cargo-gamma, from
 Microsoft's `ox-tools`, compiles all mutants of a crate into one build (mutant schemata). It
 picks the active mutant at run time through the environment variable `GAMMA_ACTIVE`.
 
@@ -47,7 +47,7 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
   with their 19 tests were left out). And the two tidy tests that read the tree
   (`workspace_is_tidy`, `tidy_exit_code_follows_the_result`) read gamma's instrumented copy.
 - **Not tried.** The trial did not run gamma on the `lints/` workspace (its pinned nightly and
-  dylint's UI tests), did not run a whole crate's population to the end, and did not measure or
+  dylint's UI tests), did not run a whole xtask population to the end, and did not measure or
   limit memory (the sandbox gives no cgroup).
 
 ## Decision
@@ -76,9 +76,10 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
 2. **Every mutation run uses gamma.**
    - **The ratchet's mutation check** (ADR-0022, point 3, the Mutants row) runs
      `cargo gamma run --in-diff` over the rule-path diff of each workspace, with `--no-config`
-     and every setting passed by the base's ratchet code, as cargo-mutants' flags are today.
-     The head cannot choose them through a `gamma.toml`. The judge reads gamma's listing
-     (`cargo gamma list mutants --in-diff`), its JSON report and its exit code, and they must
+     and every setting passed by the base's ratchet code. That is a tightening: today
+     cargo-mutants reads the head's `.cargo/mutants.toml`, so the head's exclusions shape the
+     ratchet's run. Under gamma the head cannot choose any setting through a `gamma.toml`.
+     The judge reads gamma's listing (`cargo gamma list mutants --in-diff`), its JSON report and its exit code, and they must
      agree. It maps the verdicts as follows:
      - `killed` is caught;
      - `survived` and `uncovered` are missed, and so are findings;
@@ -107,18 +108,22 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
      it changes. The week's nightly reports merge into one picture with `cargo gamma merge`
      (point 9). Every other rule of ADR-20261202-1025 holds: at most four runners a night, a
      report per shard, and a miss fails its shard.
-   - **Every run that counts starts cold:** `--incremental no`, a fresh target directory and no
-     restored gamma cache. Run records and hints file (`gamma-hints.yaml`) only order tests,
-     and are not committed.
+   - **Every run that counts starts cold:** a fresh target directory, no restored gamma cache,
+     and `--incremental no`. The fresh state is what matters. gamma's run record and its
+     compiler-exclusion inventory live in its cache below the target directory, and they can
+     withdraw mutants as unviable without building them, even under `--incremental no`. The
+     hints file (`gamma-hints.yaml`) also lists unviable mutants. Neither is committed.
 3. **Choice (A), the mutant set.**
    - (A1) gamma's default set: 1,626 mutants on the samples. It misses 91 of cargo-mutants'
      mutants, 60 of them caught today.
    - (A2) `--mutators all`: 1,707. It misses 66, 35 of them caught today.
-   - (A3) the default set plus the cargo-mutants operators that gamma lacks. gamma has no such
-     operators to turn on: most of the 91 come from replacement values that gamma cannot
-     type-check from source (`Ok(Default::default())`, `Box::leak`, values of unknown types),
-     which it leaves out on purpose. A3 means an upstream change or our own mutator, which
-     this ADR does not plan.
+   - (A3) the default set plus the cargo-mutants operators that gamma lacks. Beyond what A2
+     turns on, gamma has no such operators. The 91 are 31 `Some(_)` values (25 of them come
+     back under A2), 25 operator mutants (`&&` to `||` in `let` chains, integer `+=` to `*=`
+     and `-=` to `/=`, `>=` to `<` and `<` to `==`), 33 values that gamma cannot type-check
+     from source and leaves out on purpose (`Ok(Default::default())`, `Default::default()`
+     of unknown types, leaked values), and 2 `&str` literals. A3 therefore means an upstream
+     change or our own mutator, which this ADR does not plan.
 
    **Recommendation: A2, `--mutators all`,** if the time allows. It costs 5% more mutants
    than A1, and it adds `fn_value.some`, which gives back 25 of the 31 `Some(_)` mutants (30
@@ -155,8 +160,8 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
    configuration, so mutants of the code that loads it lose those tests as an oracle while
    they are left out.
 
-   **Recommendation: C3.** `tidy::unmutated` learns to recognise gamma's copy as well,
-   instead of cargo-mutants'. The fixture binaries are passed to `--exclude-test` with a
+   **Recommendation: C3.** `tidy::unmutated` learns to recognise gamma's copy instead of
+   cargo-mutants'. The fixture binaries are passed to `--exclude-test` with a
    comment that names this ADR and the upstream issue that we file.
 
    **Maintainer's pick:** open.
@@ -179,16 +184,20 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
      cut off by gamma's budget or its stall detector and gets `timeout`. In the ratchet that
      is no verdict.
    - (E2) `--nextest`: one process per test. nextest kills a test at 120 s
-     (`.config/nextest.toml`), and a killed test fails, so a mutant that hangs one test is
-     caught, as it is today under cargo-mutants.
+     (`.config/nextest.toml`), and a killed test fails. With gamma's own budget set above
+     that, a mutant that hangs one test is caught. That matches today's ratchet, where a hang
+     is caught when the hanging test starts within 180 s of the run (#428's ADR). In
+     `mutants (diff)` and `mutants (full)` a hang is a timeout today: cargo-mutants' 120 s
+     limit, counted from the run's start, comes before nextest's kill.
    - (E3) nextest in the ratchet, libtest in the nightly and the advisory job.
 
    Under E1, every mutant that makes a loop run without end blocks the rule-path pull request
    that touches it with no verdict. gamma's larger set (its `loop` family, deleted
    statements) makes those more common than with cargo-mutants.
 
-   **Recommendation: E3.** In the nightly a timeout already fails its shard, so libtest only
-   reports a hang as a timeout where nextest would have caught it.
+   **Recommendation: E3.** It keeps each job's handling of a hang as it is today: caught in
+   the ratchet, and a timeout, which fails the shard, in the nightly and the advisory job.
+   The nightly and the advisory job get libtest's speed.
 
    **Maintainer's pick:** open.
 8. **Choice (F), in-source suppressions.** gamma reads directives in the source, such as
@@ -302,7 +311,8 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
   ruled this out ("switch to cargo-gamma entirely"). It would also keep two tools, two
   configurations and the slow path.
 - **Build our own schemata (the spike).** The trial's recommendation replaced it: gamma
-  matched cargo-mutants' verdicts and was faster than the prototype on both xtask samples,
+  matched cargo-mutants' verdicts and, under libtest, was faster than the prototype on both
+  xtask samples,
   with no code of ours (no recursion-free walk, no blame for build errors).
 - **The trial's step 1, a nightly beside cargo-mutants before the switch.** Superseded by the
   maintainer's decision. The nightly's first nights under gamma do that measuring instead.
