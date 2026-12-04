@@ -1,18 +1,19 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic;
 use std::sync::atomic::AtomicU32;
-use std::{env, fs, process};
+use std::{env, fs, process, slice};
 
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
-    App, Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
-    describe_threads, execute, select, unsettled,
+    App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
+    describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -27,7 +28,16 @@ const REVIEWER: &str = "nami-reviewer[bot]";
 /// A fake GitHub: one pull request, its files and the reviewer's open threads; it records
 /// every write in order.
 struct Fake {
+    /// The pull request's number, when only that one exists; `None` answers any number.
+    number: Option<u32>,
+    /// The first read of the pull request.
     pull: PullFacts,
+    /// The later reads, in order, the last one repeated; none repeats `pull`.
+    later: Vec<PullFacts>,
+    /// How many times the pull request was read.
+    reads: Cell<usize>,
+    /// Issue numbers that GitHub answers with another issue: (asked, answered).
+    renumbered: Vec<(u32, u32)>,
     files: Vec<ChangedFile>,
     threads: Vec<OpenThread>,
     issues: Vec<Issue>,
@@ -38,8 +48,17 @@ struct Fake {
 }
 
 impl Forge for Fake {
-    fn pull(&self, _number: u32) -> Result<PullFacts, String> {
-        Ok(self.pull.clone())
+    fn pull(&self, number: u32) -> Result<PullFacts, String> {
+        if self.number.is_some_and(|only| only != number) {
+            return Err(format!("no pull request #{number}: Not Found (HTTP 404)"));
+        }
+        let read = self.reads.get();
+        self.reads.set(read + 1);
+        let answer = match read.checked_sub(1) {
+            Some(later) => self.later.get(later).or(self.later.last()).unwrap_or(&self.pull),
+            None => &self.pull,
+        };
+        Ok(answer.clone())
     }
 
     fn files(&self, _number: u32) -> Result<Vec<ChangedFile>, String> {
@@ -52,7 +71,9 @@ impl Forge for Fake {
     }
 
     fn issue(&self, number: u32) -> Result<Issue, String> {
-        let found = self.issues.iter().find(|issue| issue.number == number);
+        let renumbered = self.renumbered.iter().find(|(asked, _)| *asked == number);
+        let answered = renumbered.map_or(number, |(_, answered)| *answered);
+        let found = self.issues.iter().find(|issue| issue.number == answered);
         found.cloned().ok_or_else(|| "Not Found (HTTP 404)".to_owned())
     }
 
@@ -84,7 +105,7 @@ impl Poster for Fake {
 
     fn review(&self, number: u32, request: &str) -> Result<String, String> {
         self.writes.borrow_mut().push(format!("review #{number} {request}"));
-        Ok("https://github.com/o/n/pull/1#review".to_owned())
+        Ok(format!("https://github.com/o/n/pull/{number}#review"))
     }
 }
 
@@ -121,7 +142,11 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
         patch: Some("@@ -1,2 +1,3 @@\n a\n+b\n c".to_owned()),
     }];
     Fake {
+        number: None,
         pull,
+        later: Vec::new(),
+        reads: Cell::new(0),
+        renumbered: Vec::new(),
         files,
         threads,
         issues: Vec::new(),
@@ -358,7 +383,36 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     }
 }
 
-// Goal: past `FOLLOW_UPS_MAX` numbers, the rest are only counted; `None` lists no issue.
+// Goal: every issue that the title or the description mentions is described as a follow-up
+// is, in any form and whatever comes before or after it: a closing word, punctuation, a fence
+// or nothing, so no closing form is missed. A queue failure, an issue that waits for a decision
+// and a stranger's issue are not described, so the lead cannot take them for workable issues;
+// a pull request that mentions none says so.
+#[test]
+fn issues_that_the_title_or_description_mentions_are_described() {
+    let fake = follow_up_fake();
+    let mut mentioning = pull("nami-agent[bot]", Account::App, "task/issue-11");
+    mentioning.title = "Fix the gap, Fixes".to_owned();
+    mentioning.body = "#11—the em dash. **closes #17**. See \
+                       https://github.com/o/n/issues/14 and o/n#13.\n\n````\n```\nFixes #21**\n\
+                       ```\n````\n"
+        .to_owned();
+    let text = describe_mentions(&fake, &owners(), &mentioning);
+    assert!(text.starts_with("The issues that the title or description mentions (5)"), "{text}");
+    assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
+    for number in [13, 14] {
+        assert!(text.contains(&format!("- #{number}: not described: ")), "{text}");
+    }
+    assert!(text.contains("- #17: not described: #17 waits for the maintainer's decision"));
+    assert!(text.contains("- #21: not described: #21 is closed"), "{text}");
+    assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
+    mentioning.title = "Fix the gap".to_owned();
+    mentioning.body = "No issue here.\n".to_owned();
+    let none = describe_mentions(&fake, &owners(), &mentioning);
+    assert_eq!(none, "The title and description mention no issue.\n");
+}
+
+// Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
 #[test]
 fn follow_up_issues_are_capped() {
     let fake = fake(pull("nami-agent[bot]", Account::App, "fix"), vec![]);
@@ -606,6 +660,7 @@ fn approval_needs_no_finding_and_no_open_thread() {
     assert_eq!((clean.event, clean.comments.len()), ("APPROVE", 0));
     assert!(clean.body.starts_with("**Approved** `0123"), "{}", clean.body);
     assert!(clean.body.contains("- Rename it.") && clean.body.contains("Cost: 0.5 USD"));
+    assert!(!clean.body.contains("no open thread of mine"), "none ignored: {}", clean.body);
     let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &diff(&files), "1");
     assert_eq!(found.event, "COMMENT");
     assert_eq!(found.comments[0].0, "a.rs");
@@ -645,13 +700,18 @@ fn post_with(fake: &Fake, answer: &str, extra: &[&str]) -> String {
 /// `post_with`, with `execute`'s error returned rather than a panic. The result file exists,
 /// so an error is never about reading it.
 fn try_post(fake: &Fake, answer: &str, extra: &[&str]) -> Result<String, String> {
+    try_post_on(fake, "1", answer, extra)
+}
+
+/// `try_post` on the pull request `number`.
+fn try_post_on(fake: &Fake, number: &str, answer: &str, extra: &[&str]) -> Result<String, String> {
     static CALLS: AtomicU32 = AtomicU32::new(0);
     let call = CALLS.fetch_add(1, atomic::Ordering::Relaxed);
     let name = format!("nami-review-{}-{call}", process::id());
     let path = env::temp_dir().join(name);
     fs::write(&path, answer).unwrap();
     let file = path.display().to_string();
-    let mut arguments = vec!["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    let mut arguments = vec!["post", "--pr", number, "--head", HEAD, "--result", &file];
     arguments.extend_from_slice(extra);
     let app = App { forge: fake, poster: fake, reviewer: REVIEWER };
     let output = execute(&crate::workspace_root(), &app, &arguments);
@@ -881,6 +941,8 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
+    assert!(read("fixes.md").starts_with("The title and description mention no issue."));
+    assert!(prompt.contains(&format!("`{out_text}/fixes.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));
     assert!(prompt.contains(&format!("`{out_text}/scope.md`")));
@@ -960,4 +1022,178 @@ fn definitions_are_read_from_front_matter() {
     let text = "---\nname: x\ndescription: Reviews.\ntools: Read\n---\n\nYou review.\n";
     assert_eq!(definition(text), Some(("Reviews.".to_owned(), "You review.\n".to_owned())));
     assert_eq!(definition("You review.\n"), None);
+}
+
+// Goal: `App` shows its login; its clients hold trait objects, so they are elided.
+#[test]
+fn app_debug_shows_the_reviewer() {
+    let fake = fake(pull("someone", Account::App, "task/x"), Vec::new());
+    let app = App { forge: &fake, poster: &fake, reviewer: REVIEWER };
+    assert_eq!(format!("{app:?}"), r#"App { reviewer: "nami-reviewer[bot]", .. }"#);
+}
+
+// Goal: the reading client never sees the reviewer app's token, and the writing client acts
+// as it (ADR-0023, rule 2): swapping them, or giving both the token, fails here.
+#[test]
+fn only_the_writer_takes_the_review_token() {
+    let environment = |gh: &super::Gh| -> Vec<(String, Option<String>)> {
+        let tokens = |name: &str| (name == "NAMI_REVIEW_TOKEN").then(|| "write".to_owned());
+        let command = gh.command(&["x"], &tokens).expect("the token is set");
+        let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
+        command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
+    };
+    let removed = ("NAMI_REVIEW_TOKEN".to_owned(), None);
+    let (reads, writes) = super::clients(Path::new("."));
+    let hidden = slice::from_ref(&removed);
+    assert_eq!(environment(&reads), hidden, "GH_TOKEN, the read token, is inherited");
+    let review = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
+    assert_eq!(environment(&writes), [review, removed]);
+}
+
+// Goal: wired as in production, every read goes to the first client and every write to the
+// second, the reviewer app's (ADR-0023, rule 2).
+// Method: `execute_wired`, which `run` calls with the clients in the order that `clients`
+// returns them. The second fake's PR has moved on to another head, so a read from it posts
+// nothing; a write to the first fake shows in its own record.
+#[test]
+fn reads_and_writes_go_to_their_own_clients() {
+    let open = || pull("nami-agent[bot]", Account::App, "fix");
+    let moved = PullFacts { head_sha: "e".repeat(40), ..open() };
+    let clients = (fake(open(), vec![thread("T1")]), fake(moved, vec![thread("T1")]));
+    let path = env::temp_dir().join(format!("nami-review-wired-{}", process::id()));
+    fs::write(&path, answer(r#""T1""#)).expect("the result file is written");
+    let file = path.display().to_string();
+    let arguments = ["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    let output = super::execute_wired(&crate::workspace_root(), &clients, REVIEWER, &arguments);
+    fs::remove_file(&path).expect("the result file is removed");
+    let printed = output.expect("the review is posted");
+    assert!(printed.starts_with("APPROVE on #1"), "{printed}");
+    let (reads, writes) = &clients;
+    assert!(reads.writes.borrow().is_empty(), "the reading client writes nothing");
+    let posted = writes.writes.borrow();
+    assert_eq!(posted[0], "resolve T1", "{posted:?}");
+    assert!(posted[1].contains(r#""event": "APPROVE""#), "{posted:?}");
+}
+
+// Goal: a thread's note names the left-out replies and the unread later comments each on its
+// own, and a thread with neither gets no note.
+#[test]
+fn a_thread_s_note_names_only_what_was_left_out() {
+    let reply = |author: &str| Reply {
+        author: author.to_owned(),
+        body: "A reply.".to_owned(),
+        editor: None,
+    };
+    let text = |replies: Vec<Reply>, more_replies: bool| {
+        let found = OpenThread { replies, more_replies, ..thread("T1") };
+        describe_threads(&[found], &owners())
+    };
+    let whole = text(vec![reply("nami-agent[bot]")], false);
+    assert!(whole.contains("A reply.") && !whole.contains("left out"), "{whole}");
+    let strangers = text(vec![reply("stranger"), reply("someone")], false);
+    let left_out = "\n(2 replies by other accounts, or edited by them, were left out.)\n";
+    assert!(strangers.ends_with(left_out), "{strangers}");
+    let unread = text(vec![], true);
+    let more = "\n(0 replies by other accounts, or edited by them, were left out, and later \
+                comments were not read.)\n";
+    assert!(unread.ends_with(more), "{unread}");
+}
+
+// Goal: a code owner's comment of exactly `OWNER_COMMENT_MAX` characters is read whole, and
+// with nothing edited by others and nothing over `OWNER_COMMENTS_MAX`, no note says that
+// something was left out.
+#[test]
+fn owner_comments_at_their_limits_lose_nothing() {
+    let exact = "z".repeat(super::OWNER_COMMENT_MAX);
+    let comment = PullComment {
+        author: "owner".to_owned(),
+        place: "a comment".to_owned(),
+        body: exact.clone(),
+        editor: None,
+        created_at: "2026-11-29T00:00:00Z".to_owned(),
+    };
+    let text = describe_owner_comments(&[comment], &owners());
+    assert!(text.ends_with(&format!("\n\n{exact}\n")), "read whole: {text}");
+    assert!(!text.contains("cut here") && !text.contains("left out"), "{text}");
+    let none = describe_owner_comments(&[], &owners());
+    let empty = "No code owner has commented on this pull request outside the open threads.\n";
+    assert_eq!(none, empty, "no note when nothing was left out");
+}
+
+// Goal: a follow-up issue that GitHub answers under another number is not described, even
+// when the issue it answered is a trusted, workable one; a list within `FOLLOW_UPS_MAX` notes
+// no number left out.
+#[test]
+fn a_follow_up_answered_under_another_number_is_not_described() {
+    let mut fake = follow_up_fake();
+    fake.renumbered = vec![(30, 11)];
+    let text = describe_follow_ups(&fake, &owners(), "## Follow-up issues\n\n- #11, #30\n");
+    assert!(text.contains("- #11: open and workable"), "{text}");
+    assert!(text.contains("- #30: not found, or GitHub could not be asked\n"), "{text}");
+    assert_eq!(text.matches("Gap one").count(), 1, "#11's title only once: {text}");
+    assert!(!text.contains("more numbers"), "{text}");
+}
+
+// Goal: the review gives no verdict when numerical files changed and numerics-verifier did not
+// run, and it still opens again the thread that the author resolved (ADR-20261129-2029).
+#[test]
+fn a_missing_numerics_review_still_reopens_threads() {
+    let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
+    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let mut cleared = thread("T1");
+    cleared.resolved_by_other = true;
+    let decision = decide(&findings(vec![], &[]), &[cleared, thread("T2")], &numerical, "1");
+    assert!(decision.body.starts_with("**No verdict**"), "{}", decision.body);
+    assert_eq!(decision.reopen, ["T1"], "{decision:?}");
+}
+
+// Goal: `select` and `post` act on the pull request that `--pr` names, here number 7, not
+// the 1 that every other test uses: `select` prints its outputs, and `post` reviews that pull
+// request and says so.
+#[test]
+fn the_commands_act_on_the_named_pull_request() {
+    let mut seven = fake(pull("nami-agent[bot]", Account::App, "fix"), vec![]);
+    seven.number = Some(7);
+    let app = App { forge: &seven, poster: &seven, reviewer: REVIEWER };
+    let arguments = ["select", "--pr", "7", "--head", HEAD];
+    let selected = execute(&crate::workspace_root(), &app, &arguments);
+    let ai = "kind=ai\nreason=a trusted author's pull request\n";
+    assert_eq!(selected, Ok(ai.to_owned()));
+    let posted = try_post_on(&seven, "7", &answer(""), &[]);
+    let line = format!("APPROVE on #7 at {HEAD}: https://github.com/o/n/pull/7#review\n");
+    assert_eq!(posted, Ok(line));
+    assert!(seven.writes.borrow()[0].starts_with("review #7 "), "{:?}", seven.writes);
+}
+
+// Goal: `post` reads the pull request again before it posts and posts nothing when it closed or
+// its head moved on since `select` read it; after posting it reads the head once more, and says
+// so only when the head moved on meanwhile.
+#[test]
+fn post_reads_the_head_again() {
+    let open = pull("nami-agent[bot]", Account::App, "fix");
+    let mut closed = open.clone();
+    closed.is_open = false;
+    let mut moved = open.clone();
+    moved.head_sha = "1".repeat(40);
+    let url = "https://github.com/o/n/pull/1#review";
+    let skipped = format!("#1 is closed or its head moved on from {HEAD}; posted nothing\n");
+    let cases = [
+        (vec![closed], skipped.clone()),
+        (vec![moved.clone()], skipped),
+        (
+            vec![open.clone(), moved],
+            format!(
+                "APPROVE on #1 at {HEAD}: {url}; the head moved on meanwhile, and its own run \
+                 reviews it\n"
+            ),
+        ),
+        (vec![open.clone()], format!("APPROVE on #1 at {HEAD}: {url}\n")),
+    ];
+    for (later, printed) in cases {
+        let mut read = fake(open.clone(), vec![]);
+        read.later = later;
+        assert_eq!(post(&read, &answer("")), printed);
+        let posted = read.writes.borrow().len();
+        assert_eq!(posted, usize::from(printed.starts_with("APPROVE")), "{printed}");
+    }
 }

@@ -1,0 +1,11 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> docs/exec-plans/active/demo/plan.md <==
+# A plan
+
+### unrelated
+==> docs/exec-plans/active/demo/tasks.json <==
+{"tasks": [{"id": "unrelated", "title": "A task that no planned mechanism names",
+  "depends_on": [], "owner_paths": ["crates/demo"], "acceptance": ["a_test"], "passes": false}]}

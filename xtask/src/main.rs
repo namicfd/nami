@@ -36,10 +36,8 @@ fn main() -> ExitCode {
             eprintln!("       | ratchet <options> | fmt [--check]");
             eprintln!("       | deny | doctor | dylint | protected [--base <ref>]");
             eprintln!("       | pr-body [--base <ref>]");
-            eprintln!(
-                "       | hook <post-edit|stop|session-start> | task <command> | issue <command>"
-            );
-            eprintln!("       | queue <command> | review <command>");
+            eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
+            eprintln!("       | issue <command> | queue <command> | review <command>");
             ExitCode::FAILURE
         }
     }

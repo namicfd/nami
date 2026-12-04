@@ -1,0 +1,47 @@
+==> xtask/expect-budget.txt <==
+6
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/demo/src/lib.rs <==
+#![expect(missing_docs, reason = "an inner attribute counts")]
+//! Each `expect(..)` inside an attribute counts once, at any depth: six in this file, and one
+//! more in the tooling below, seven in all. The budget is one short.
+
+#[expect(dead_code, reason = "an outer attribute counts")]
+fn outer() {}
+
+#[cfg_attr(all(), expect(clippy::indexing_slicing, reason = "inside `cfg_attr`"))]
+fn conditional() {}
+
+#[cfg_attr(test, expect(unused, reason = "one"), expect(dead_code, reason = "two"))]
+fn twice() {}
+
+macro_rules! hidden {
+    () => {
+        #[expect(dead_code, reason = "inside a macro body")]
+        fn generated() {}
+    };
+}
+
+/// Not counted: a method, a string, comments, another attribute, no lint, a macro call.
+/// #[expect(dead_code)]
+#[expect]
+fn decoys(value: Option<u32>) -> u32 {
+    // #[expect(dead_code)]
+    let text = "#[expect(dead_code)]";
+    let _list = vec![expect(1)];
+    value.expect(text)
+}
+
+#[should_panic(expected = "x")]
+#[derive(Debug)]
+struct Plain;
+==> xtask/src/tool.rs <==
+#[expect(dead_code, reason = "tooling counts toward the budget as well")]
+fn tool() {}
+==> xtask/fixtures/skipped.rs <==
+#[expect(dead_code, reason = "the walk skips xtask/fixtures, so this one does not count")]
+fn skipped() {}
+==> target/debug/skipped.rs <==
+#[expect(dead_code, reason = "nor build output")]
+fn skipped() {}
