@@ -1577,8 +1577,9 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     let mut violations = Vec::new();
     for line in &finder.oversized {
         let message = format!(
-            "this macro has an arm of more than {MACRO_TOKENS_MAX} tokens, too large for the \
-             naming rules to read; split it into smaller macros (TIGER_STYLE.md, Naming)"
+            "this macro has an arm too large for the naming rules to read: reading it takes \
+             more than {MACRO_TOKENS_MAX} steps, about one per token; split it into smaller \
+             macros (TIGER_STYLE.md, Naming)"
         );
         violations.push(Violation::new(path, *line, "abbreviation", message));
     }
@@ -1808,7 +1809,8 @@ struct NameFinder {
     /// The generic parameters of that `impl` block that a callback trait bounds, which its
     /// methods' parameters may name.
     impl_callback_generics: Vec<Ident>,
-    /// The lines of the macro calls with an arm too large to read, past [`MACRO_TOKENS_MAX`].
+    /// The lines of the macro calls with an arm too large to read: its walk passes
+    /// [`MACRO_TOKENS_MAX`] steps.
     oversized: Vec<u32>,
 }
 
@@ -2187,8 +2189,9 @@ impl NameFinder {
     }
 }
 
-/// Upper bound on the tokens that [`without_metavariables`] and [`visibility_fragments`] read,
-/// so the walks are bounded. A `macro_rules!` arm with more is reported, not skipped.
+/// Upper bound on the steps of the walks of [`without_metavariables`] and
+/// [`visibility_fragments`] over an arm's tokens: about one per token and one per group's end,
+/// one for a `$name` pair. An arm whose walk needs more is reported, not skipped.
 const MACRO_TOKENS_MAX: u32 = 100_000;
 
 /// A group of tokens that [`without_metavariables`] is rebuilding.

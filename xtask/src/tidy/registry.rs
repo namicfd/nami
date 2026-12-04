@@ -87,8 +87,9 @@ pub const RULES: &[Rule] = &[
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
                  `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
-                 as none of these are not read. A `macro_rules!` arm of more than 100,000 \
-                 tokens is reported as too large to read. An acronym in capitals before an \
+                 as none of these are not read. A `macro_rules!` arm whose reading takes more \
+                 than 100,000 steps, about one per token, is reported as too large to read. An \
+                 acronym in capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names.",
         reference: "TIGER_STYLE.md, Naming",
