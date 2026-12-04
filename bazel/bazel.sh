@@ -15,8 +15,8 @@
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
-# It runs bazelisk from PATH, or tools-local/bazelisk (gitignored) where PATH has none, and only
-# when that file has the pinned sha256 of bazelisk v1.31.0 for linux-amd64. Bazelisk
+# It runs the first of PATH's bazelisk and tools-local/bazelisk (gitignored) that has the pinned
+# sha256 of bazelisk v1.31.0 for linux-amd64, and fails when neither has it. Bazelisk
 # runs the Bazel of .bazelversion and checks it against .bazeliskrc's sha256. It exports BAZEL
 # for `bazel run //:ratchet`, which builds the head tree with the same Bazel.
 set -euo pipefail
@@ -77,28 +77,32 @@ if [[ ! -f "$local_rc" ]] || [[ "$(cat "$local_rc")" != "$wanted" ]]; then
   printf '%s\n' "$wanted" > "$local_rc"
 fi
 
-# tools-local/ is gitignored, so no diff shows what is there: its bazelisk runs only when it is
-# the pinned release, else any file there could pass the stop gate without running a test.
+# Bazelisk runs only when it is the pinned release, checked before every run and failing closed:
+# neither PATH nor the gitignored tools-local/ shows in a diff, so any other file there could
+# pass the stop gate without running a test. Only linux-amd64 is pinned; elsewhere nothing runs.
+# The stop hook holds the same pin (BAZELISK_SHA256 in xtask/src/hook.rs).
 pinned="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
-if command -v bazelisk > /dev/null; then
-  bazelisk="$(command -v bazelisk)"
-elif [[ -x "$root/tools-local/bazelisk" ]]; then
-  bazelisk="$root/tools-local/bazelisk"
+sha256() {
   if command -v sha256sum > /dev/null; then
-    actual="$(sha256sum "$bazelisk")"
+    sha256sum "$1" | cut -d ' ' -f 1
   else
-    actual="$(shasum -a 256 "$bazelisk")"
+    shasum -a 256 "$1" | cut -d ' ' -f 1
   fi
-  if [[ "${actual%% *}" != "$pinned" ]]; then
-    echo "bazel.sh: tools-local/bazelisk has sha256 ${actual%% *}, not the pinned" >&2
-    echo "$pinned of bazelisk v1.31.0 (bazelisk-linux-amd64); replace it, or put" >&2
-    echo "bazelisk on PATH" >&2
-    exit 1
+}
+bazelisk=""
+for candidate in "$(command -v bazelisk || true)" "$root/tools-local/bazelisk"; do
+  if [[ -z "$bazelisk" && -n "$candidate" && -x "$candidate" ]]; then
+    if [[ "$(sha256 "$candidate")" == "$pinned" ]]; then
+      bazelisk="$candidate"
+    else
+      echo "bazel.sh: $candidate is not the pinned bazelisk; skipped" >&2
+    fi
   fi
-else
-  echo "bazel.sh: no bazelisk on PATH or in tools-local/: install bazelisk v1.31.0" >&2
-  echo "(github.com/bazelbuild/bazelisk/releases, bazelisk-linux-amd64, sha256" >&2
-  echo "$pinned)" >&2
+done
+if [[ -z "$bazelisk" ]]; then
+  echo "bazel.sh: no bazelisk with the pinned sha256 on PATH or in tools-local/: install" >&2
+  echo "bazelisk v1.31.0 (github.com/bazelbuild/bazelisk/releases, bazelisk-linux-amd64," >&2
+  echo "sha256 $pinned)" >&2
   exit 1
 fi
 export BAZELISK_HOME="$cache/bazelisk"

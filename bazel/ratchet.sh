@@ -20,7 +20,14 @@
 # Usage (from bazel run): ratchet.sh <xtask> <ratchet arguments...>
 set -euo pipefail
 
-xtask="$PWD/$1"
+# The base judges the head, so the judge is copied out of Bazel's output base before the head
+# builds: the head's build runs the PR's code (build scripts, proc-macros, repository rules), and
+# Bazel's sandbox on the agents' machine does not isolate it from the output base.
+judge="$(mktemp -d)"
+trap 'rm -rf "$judge"' EXIT
+cp "$PWD/$1" "$judge/xtask"
+chmod 0500 "$judge/xtask"
+xtask="$judge/xtask"
 shift
 cd "${BUILD_WORKING_DIRECTORY:?run this with bazel run}"
 
@@ -37,12 +44,13 @@ extra=()
 if ! $has_head_xtask && [[ -n "$head" && -f "$head/MODULE.bazel" ]]; then
   # The head's own Bazel configuration builds the head's xtask, and nothing is written to the
   # head tree, which the ratchet reads: no convenience links, MODULE.bazel.lock only read. This
-  # checkout's machine-local settings (caches) apply, so the two trees share their caches.
+  # checkout's machine-local settings apply, but the head's build gets no disk cache, so it
+  # cannot write action results that a later build of the base would read.
   bazel="${BAZEL:-bazel}"
   startup=()
   [[ -f "$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local" ]] &&
     startup=(--bazelrc="$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local")
-  flags=(--symlink_prefix=/ --lockfile_mode=error --noshow_progress)
+  flags=(--symlink_prefix=/ --lockfile_mode=error --noshow_progress --disk_cache=)
   echo "ratchet.sh: building the head's xtask with Bazel in $head" >&2
   if (cd "$head" && "$bazel" "${startup[@]}" build "${flags[@]}" //xtask:xtask >&2); then
     execution_root="$(cd "$head" && "$bazel" "${startup[@]}" info "${flags[@]}" execution_root)"
@@ -54,4 +62,4 @@ if ! $has_head_xtask && [[ -n "$head" && -f "$head/MODULE.bazel" ]]; then
   fi
 fi
 
-exec "$xtask" ratchet "$@" "${extra[@]}"
+"$xtask" ratchet "$@" "${extra[@]}"
