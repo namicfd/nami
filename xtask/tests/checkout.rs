@@ -1076,7 +1076,7 @@ fn protected_changes_are_found_since_the_merge_base() {
 /// A scratch workspace whose branch `work`, checked out, changes rule paths and core files and
 /// moves a rule path away, while `main` moves on with a rule-path change of its own.
 fn scratch_with_rule_path_changes(name: &str) -> Scratch {
-    let scratch = scratch_workspace(name);
+    let scratch = Scratch::new(name);
     scratch.write("xtask/src/tidy/text.rs", "fn text() {}\n");
     scratch.commit("workspace");
     scratch.git(&["switch", "--quiet", "--create", "work"]);
