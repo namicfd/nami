@@ -1,0 +1,96 @@
+"""nami: Bazel proof of concept beside the cargo build. Cargo stays the source of truth."""
+
+module(name = "nami", version = "0.0.0")
+
+bazel_dep(name = "rules_rust", version = "0.75.0")
+bazel_dep(name = "rules_shell", version = "0.6.1")
+bazel_dep(name = "bazel_skylib", version = "1.8.2")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.9")
+
+# The stable toolchain of rust-toolchain.toml, and rustfmt from the nightly of
+# lints/rust-toolchain.toml (rustfmt.toml uses unstable options).
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust.toolchain(
+    # rustc-dev for the dylint library and driver, which link against the compiler.
+    dev_components = True,
+    edition = "2024",
+    rustfmt_version = "nightly/2026-08-20",
+    # The nightly of lints/rust-toolchain.toml, selected by --config=dylint.
+    versions = ["1.100.0", "nightly/2026-08-20"],
+)
+use_repo(rust, "rust_toolchains")
+
+register_toolchains("@rust_toolchains//:all")
+
+# cargo for crate_universe's splicing: the same version as the build.
+rust_host_tools = use_extension("@rules_rust//rust:extensions.bzl", "rust_host_tools")
+rust_host_tools.host_tools(
+    name = "nami_host_tools",
+    version = "1.100.0",
+)
+use_repo(rust_host_tools, "nami_host_tools")
+
+# Third-party crates, resolved from the workspace's own Cargo.lock.
+crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
+crate.from_cargo(
+    name = "crates",
+    cargo_lockfile = "//:Cargo.lock",
+    host_tools = "@nami_host_tools",
+    manifests = [
+        "//:Cargo.toml",
+        "//crates/alloc-guard:Cargo.toml",
+        "//crates/base:Cargo.toml",
+        "//crates/kernels:Cargo.toml",
+        "//crates/reference:Cargo.toml",
+        "//crates/solver:Cargo.toml",
+        "//xtask:Cargo.toml",
+        "//apps/taskui:Cargo.toml",
+    ],
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+# gpui uses gpui_macros' inspector derive under `cfg(debug_assertions)`. Cargo builds the proc
+# macro with debug assertions in dev builds; Bazel builds it for the exec configuration, which
+# has none. The feature exports the derive without them.
+crate.annotation(
+    crate = "gpui_macros",
+    crate_features = ["inspector"],
+    repositories = ["crates"],
+)
+use_repo(crate, "crates")
+
+# The dylint library's own workspace (lints/), on its nightly, and the dylint driver, which
+# `cargo dylint` would build itself.
+DYLINT_TOOLCHAIN = "nightly-2026-08-20-x86_64-unknown-linux-gnu"
+
+crate.from_cargo(
+    name = "lint_crates",
+    cargo_lockfile = "//lints:Cargo.lock",
+    host_tools = "@nami_host_tools",
+    manifests = ["//lints:Cargo.toml"],
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+crate.spec(
+    package = "dylint_driver",
+    repositories = ["dylint_driver_crates"],
+    version = "=6.4.0",
+)
+crate.spec(
+    package = "anyhow",
+    repositories = ["dylint_driver_crates"],
+    version = "1",
+)
+crate.annotation(
+    # Its build script reads the toolchain's name, then clones rust-clippy from GitHub to list
+    # the symbols that clippy_utils adds for that nightly: not hermetic.
+    build_script_env = {"RUSTUP_TOOLCHAIN": DYLINT_TOOLCHAIN},
+    crate = "dylint_driver",
+    repositories = ["dylint_driver_crates"],
+    rustc_env = {"RUSTUP_TOOLCHAIN": DYLINT_TOOLCHAIN},
+)
+crate.from_specs(
+    name = "dylint_driver_crates",
+    host_tools = "@nami_host_tools",
+    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+)
+use_repo(crate, "dylint_driver_crates", "lint_crates")

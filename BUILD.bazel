@@ -1,0 +1,100 @@
+"""Root package: shared configuration for the Bazel proof of concept."""
+
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    "Cargo.lock",
+    "Cargo.toml",
+    "apps/deny.toml",
+    "clippy.toml",
+    "deny.toml",
+    "justfile",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+])
+
+# The whole checkout as test data, for tests that walk the tree (tidy on the workspace).
+# A glob stops at package boundaries, so each package adds its own `all_files`.
+filegroup(
+    name = "checkout",
+    srcs = glob(
+        ["**"],
+        exclude = [
+            ".git",
+            ".claude/worktrees/**",
+            ".bazelrc.local",
+            "bazel-*/**",
+            "target/**",
+            "tools-local/**",
+            "mutants.out*/**",
+        ],
+    ) + [
+        "//apps/taskui:all_files",
+        "//bazel:all_files",
+        "//crates/alloc-guard:all_files",
+        "//crates/base:all_files",
+        "//crates/kernels:all_files",
+        "//crates/reference:all_files",
+        "//crates/solver:all_files",
+        "//lints:all_files",
+        "//xtask:all_files",
+    ],
+)
+
+# Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
+# The tooling's own files: what the xtask unit tests read, everything but the crates' code.
+filegroup(
+    name = "tooling",
+    srcs = glob(
+        [
+            ".cargo/**",
+            ".claude/agents/**",
+            ".claude/settings.json",
+            ".claude/skills/**",
+            ".config/**",
+            ".github/**",
+            "docs/**",
+            "apps/deny.toml",
+            "clippy.toml",
+            "deny.toml",
+            "justfile",
+            "rust-toolchain.toml",
+            "rustfmt.toml",
+        ],
+    ) + [
+        # Tests list the crate directories; their manifests stand for them.
+        "//apps/taskui:Cargo.toml",
+        "//crates/alloc-guard:Cargo.toml",
+        "//crates/base:Cargo.toml",
+        "//crates/kernels:Cargo.toml",
+        "//crates/reference:Cargo.toml",
+        "//crates/solver:Cargo.toml",
+        "//lints:all_files",
+        "//xtask:fixtures",
+    ],
+)
+
+filegroup(name = "workflows", srcs = glob([".github/workflows/**"]))
+
+filegroup(name = "style_guide", srcs = ["docs/TIGER_STYLE.md"])
+
+filegroup(
+    name = "toolchains",
+    srcs = [
+        ".cargo/config.toml",
+        "clippy.toml",
+        "//lints:rust-toolchain.toml",
+        "rust-toolchain.toml",
+        "rustfmt.toml",
+    ],
+)
+
+# `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with
+# `[lints] workspace = true`, so one extraction serves them all.
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "//xtask:Cargo.toml",
+    workspace = "//:Cargo.toml",
+)

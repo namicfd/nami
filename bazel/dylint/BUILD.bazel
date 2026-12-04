@@ -1,0 +1,16 @@
+"""The dylint driver for --config=dylint (dylint.bzl)."""
+
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+rust_binary(
+    name = "driver",
+    srcs = ["driver.rs"],
+    edition = "2024",
+    # Needs the nightly and its rustc-dev: never part of a plain `bazel build //...`.
+    tags = ["manual"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@dylint_driver_crates//:anyhow",
+        "@dylint_driver_crates//:dylint_driver",
+    ],
+)

@@ -1,0 +1,51 @@
+# Bazel proof of concept. Cargo stays the source of truth; see bazel/README.md.
+
+# The machine is shared: cap Bazel's parallelism.
+common --jobs=8
+common --local_resources=cpu=8
+common --local_test_jobs=8
+
+common --enable_bzlmod
+common --lockfile_mode=update
+
+build --incompatible_strict_action_env
+# No bazel-* symlinks at the root: tidy walks the tree, follows them into the output base and
+# fails. Use `bazel/bazel.sh info bazel-bin` instead.
+build --symlink_prefix=/
+test --test_output=errors
+test --test_summary=terse
+# xtask test binaries run through their xtask_test.sh wrappers, never directly.
+test --test_tag_filters=-xtask_bin
+
+# .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
+
+# Workspace clippy and rustfmt configuration.
+build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+
+# `--config=clippy`: run the clippy aspect, warnings denied, as `just clippy`.
+build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:clippy --output_groups=+clippy_checks
+build:clippy --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+
+# `--config=rustfmt`: check formatting, as `just fmt-check`.
+build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:rustfmt --output_groups=+rustfmt_checks
+
+# `--config=dylint`: the dylint library on every target, as `just dylint`. The driver links
+# against the nightly compiler, so the whole build switches to the nightly.
+build:dylint --@rules_rust//rust/toolchain/channel=nightly
+build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
+build:dylint --output_groups=+dylint_checks
+
+# `--config=release-checked`: Cargo.toml's profile: release with debug assertions on.
+build:release-checked --compilation_mode=opt
+build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
+build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
+build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on
+build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
+
+# Machine-local paths (output root, disk and repository caches), with absolute paths.
+# bazel/setup-local.sh writes it; it is gitignored.
+try-import %workspace%/.bazelrc.local

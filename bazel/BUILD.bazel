@@ -1,0 +1,5 @@
+"""Helpers of the Bazel proof of concept."""
+
+exports_files(["xtask_test.sh"])
+
+filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])

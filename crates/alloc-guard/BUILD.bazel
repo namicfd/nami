@@ -1,0 +1,17 @@
+"""Bazel targets for this crate; Cargo.toml stays the source of truth."""
+
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//bazel:crate.bzl", "LINTS", "nami_crate")
+
+nami_crate(name = "alloc-guard")
+
+rust_test(
+    name = "counting_test",
+    srcs = ["tests/counting.rs"],
+    edition = "2024",
+    lint_config = LINTS,
+    deps = [":alloc-guard"],
+)
+exports_files(["Cargo.toml"])
+
+filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])

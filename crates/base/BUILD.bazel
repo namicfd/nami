@@ -1,0 +1,9 @@
+"""Bazel targets for this crate; Cargo.toml stays the source of truth."""
+
+load("//bazel:crate.bzl", "nami_crate")
+
+nami_crate(name = "base")
+
+exports_files(["Cargo.toml"])
+
+filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])

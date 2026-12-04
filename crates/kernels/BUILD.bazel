@@ -1,0 +1,15 @@
+"""Bazel targets for this crate; Cargo.toml stays the source of truth."""
+
+load("//bazel:crate.bzl", "nami_crate")
+
+nami_crate(
+    name = "kernels",
+    deps = ["@crates//:libm"],
+)
+
+exports_files(["Cargo.toml"])
+
+filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+
+# The style guide quotes these sources (xtask:style_guide_examples).
+filegroup(name = "sources", srcs = glob(["src/**"]), visibility = ["//visibility:public"])

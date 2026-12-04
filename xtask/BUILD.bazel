@@ -1,0 +1,177 @@
+"""Bazel targets for xtask; Cargo.toml stays the source of truth.
+
+Each test declares the checkout files it reads (traced with strace, bazel/README.md), so that
+Bazel reruns it only when one of them changes. Tests that run rustup's cargo, clippy, rustfmt or
+nextest are split into `*_rustup` targets: they inherit PATH and are not hermetic.
+"""
+
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library")
+load("//bazel:crate.bzl", "LINTS")
+load("//bazel:xtask.bzl", "skip", "xtask_test", "xtask_test_binary")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["Cargo.toml"])
+
+filegroup(name = "all_files", srcs = glob(["**"]))
+
+filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
+
+rust_library(
+    name = "xtask_lib",
+    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+    crate_name = "xtask",
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    lint_config = LINTS,
+    deps = [
+        "@crates//:proc-macro2",
+        "@crates//:syn",
+    ],
+)
+
+rust_binary(
+    name = "xtask",
+    srcs = ["src/main.rs"],
+    edition = "2024",
+    lint_config = LINTS,
+    deps = [":xtask_lib"],
+)
+
+rust_doc_test(
+    name = "xtask_doc_test",
+    crate = ":xtask_lib",
+)
+
+# Unit tests: one binary, three runs.
+xtask_test_binary(
+    name = "unit_test_bin",
+    crate = ":xtask_lib",
+)
+
+# The tests that read the whole tree, the crates' code included.
+UNIT_TREE = [
+    "doctor::tests::findings_are_well_formed_on_this_workspace",
+    "ratchet::dialect::tests::the_rule_paths_are_in_the_dialect",
+    "tidy::cli::tests::tidy_exit_code_follows_the_result",
+    "tidy::tests::workspace_is_tidy",
+]
+
+# The tests that run rustup's rustfmt.
+UNIT_RUSTUP = [
+    "hook::tests::edit_hook_formats_with_the_pinned_nightly",
+    "hook::tests::format_in_place_leaves_a_formatted_file_alone",
+    "hook::tests::format_in_place_reports_syntax_errors_and_write_failures",
+    "hook::tests::format_in_place_rewrites_an_unformatted_file",
+    "hook::tests::the_worktree_edit_work_shares_one_budget",
+]
+
+xtask_test(
+    name = "unit_test",
+    args = ["--exact"] + skip(UNIT_TREE + UNIT_RUSTUP),
+    binary = "unit_test_bin",
+    data = ["//:tooling"],
+)
+
+xtask_test(
+    name = "unit_test_tree",
+    args = ["--exact"] + UNIT_TREE,
+    binary = "unit_test_bin",
+    data = ["//:checkout"],
+)
+
+xtask_test(
+    name = "unit_test_rustup",
+    args = ["--exact"] + UNIT_RUSTUP,
+    binary = "unit_test_bin",
+    data = ["//:tooling"],
+    rustup = True,
+)
+
+# Integration tests: one binary per file in tests/, with the data it reads.
+INTEGRATION = {
+    "agent_token": ["agent-token.sh"],
+    "checkout": [],
+    "ci_gate_recipes": ["//:workflows", "//:justfile"],
+    "clippy_fixtures": [],
+    "ratchet": [":fixtures"],
+    "style_guide_examples": [],
+    "task_claims": [],
+    "task_commands": ["//:workflows"],
+    "task_passes": [],
+    "workflow_runners": ["//:workflows"],
+    "workflows": [
+        "//:workflows",
+        "//:justfile",
+        "//:deny.toml",
+        "//:apps/deny.toml",
+        "//apps/taskui:Cargo.toml",
+    ],
+    "workspace_root": [],
+}
+
+[
+    xtask_test_binary(
+        name = test + "_bin",
+        srcs = ["tests/{}.rs".format(test)],
+    )
+    for test in INTEGRATION
+]
+
+[
+    xtask_test(
+        name = test,
+        binary = test + "_bin",
+        data = data,
+    )
+    for test, data in INTEGRATION.items()
+    if test not in ["clippy_fixtures", "style_guide_examples", "task_passes"]
+]
+
+# Every test runs cargo clippy on the fixtures.
+xtask_test(
+    name = "clippy_fixtures_rustup",
+    binary = "clippy_fixtures_bin",
+    data = [":fixtures", "//:style_guide", "//:toolchains"],
+    rustup = True,
+)
+
+# The excerpts in the style guide quote the kernels: an edit there reruns these.
+STYLE_GUIDE_DATA = ["//:style_guide", "//:toolchains", "//crates/kernels:sources"]
+
+STYLE_GUIDE_RUSTUP = [
+    "compiler_problems_name_the_style_guide_line",
+    "every_code_block_passes_the_gate",
+]
+
+xtask_test(
+    name = "style_guide_examples",
+    args = ["--exact"] + skip(STYLE_GUIDE_RUSTUP),
+    binary = "style_guide_examples_bin",
+    data = STYLE_GUIDE_DATA,
+)
+
+xtask_test(
+    name = "style_guide_examples_rustup",
+    args = ["--exact"] + STYLE_GUIDE_RUSTUP,
+    binary = "style_guide_examples_bin",
+    data = STYLE_GUIDE_DATA,
+    rustup = True,
+)
+
+xtask_test(
+    name = "task_passes",
+    args = ["--exact", "--skip", "nextest_passes_only_names_that_ran_and_passed"],
+    binary = "task_passes_bin",
+    data = ["//:rust-toolchain.toml"],
+)
+
+# Runs the installed cargo-nextest, whose version no input pins: never cached.
+xtask_test(
+    name = "task_passes_rustup",
+    args = ["--exact", "nextest_passes_only_names_that_ran_and_passed"],
+    binary = "task_passes_bin",
+    cached = False,
+    data = ["//:rust-toolchain.toml"],
+    rustup = True,
+)
