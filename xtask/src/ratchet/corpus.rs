@@ -204,6 +204,7 @@ fn files_of(root: &Path) -> Result<Vec<String>, String> {
 /// nothing. What fails is recorded as the phase's failure, and the runs gathered are kept.
 /// The plantings run on several threads ([`run_plantings`]), each in a copy of the scratch
 /// tree of its own, which itself stays as it was copied; they are recorded in their order.
+/// The base's workspace cases run first ([`super::workspace_cases::observe`]).
 pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &mut Observations) {
     let Compared { base, tools, .. } = *compared;
     let Readied { copied, built } = readied;
@@ -212,6 +213,7 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
         Ok(ready) => ready,
         Err(reason) => return observed.fail(Step::TidyCorpus, reason),
     };
+    super::workspace_cases::observe(compared, head_xtask, observed);
     let drawing = fixtures(base).and_then(|fixtures| {
         let files = files_of(scratch.root())?;
         let ground = Ground { base, tree: scratch.root(), files: &files };

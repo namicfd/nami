@@ -1,0 +1,82 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/free/src/lib.rs <==
+//! One non-trivial function with one assertion: one short of two. Nothing else here counts,
+//! so counting any of it, or not counting the function, lifts the crate to the density.
+
+/// Counted: one assertion.
+pub fn counted(value: u32) -> u32 {
+    assert!(value > 0, "positive");
+    let doubled = value * 2;
+    // assert!(doubled > 0, "a comment is no assertion");
+    let text = "assert!(false, \"a string is no assertion\")";
+    doubled + u32::from(text.is_empty())
+}
+
+/// Trivial: five lines, so neither it nor its assertions count.
+pub fn short() {
+    assert!(true, "one");
+    assert!(true, "two");
+    assert!(true, "three");
+}
+
+/// Test code does not count.
+#[test]
+fn checks() {
+    assert!(true, "one");
+    assert!(true, "two");
+    assert!(true, "three");
+    assert!(true, "four");
+}
+
+#[cfg(test)]
+mod tests {
+    fn helper() {
+        assert!(true, "one");
+        assert!(true, "two");
+        assert!(true, "three");
+        assert!(true, "four");
+    }
+}
+==> crates/method/src/lib.rs <==
+//! One non-trivial method with one assertion.
+
+/// A type with a method.
+pub struct Thing;
+
+impl Thing {
+    /// Counted: one assertion, in a method.
+    pub fn counted(&self, value: u32) -> u32 {
+        debug_assert_ne!(value, 7, "not seven");
+        let tripled = value * 3;
+        let more = tripled + 1;
+        more * 2
+    }
+}
+==> crates/default/src/lib.rs <==
+//! One non-trivial default method of a trait with one assertion.
+
+/// A trait with a default method.
+pub trait Scaled {
+    /// Counted: one assertion, in a default method.
+    fn scaled(&self, value: u32) -> u32 {
+        assert_eq!(value % 2, 0, "even");
+        let halved = value / 2;
+        let more = halved + 1;
+        more * 2
+    }
+}
+==> crates/thick/src/lib.rs <==
+//! Another crate, well above the density. Crates are judged one by one, so its surplus lifts
+//! none of the others.
+
+/// Counted: four assertions.
+pub fn surplus(value: u32) -> u32 {
+    assert!(value > 0, "positive");
+    assert!(value < 100, "small");
+    assert_ne!(value, 7, "not seven");
+    debug_assert!(value != 8, "not eight");
+    value
+}
