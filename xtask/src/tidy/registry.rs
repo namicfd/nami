@@ -219,15 +219,14 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter that one of those bounds \
-                 inline or in the `where` clause, behind references, parentheses, `Box`, \
-                 `Arc`, `Rc` and `Option`. \
-                 Reads free functions, inherent methods and a trait's own methods, in every \
-                 crate and in tests, outside `lints/ui/`, but not the methods of an \
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function or of its \
+                 `impl` block that one of those bounds inline or in a `where` clause, behind \
+                 references, parentheses, `Box`, `Arc`, `Rc` and `Option`. Reads free \
+                 functions, inherent methods and a trait's own methods, in every crate and in \
+                 tests, outside `lints/ui/`, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
                  callback that a parameter follows. Does not see a callback inside another type \
-                 (`Vec<fn()>`), behind a type alias or a trait other than the three, or a \
-                 generic parameter of the `impl` block that a callback trait bounds.",
+                 (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {

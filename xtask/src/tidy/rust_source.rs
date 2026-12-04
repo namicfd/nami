@@ -1564,8 +1564,12 @@ fn naming(visitor: &Visitor<'_>, file: &syn::File) -> Vec<Violation> {
     if path.starts_with(NAMING_EXEMPT) {
         return Vec::new();
     }
-    let mut finder =
-        NameFinder { names: Vec::new(), lists: Vec::new(), impl_block: ImplBlock::Inherent };
+    let mut finder = NameFinder {
+        names: Vec::new(),
+        lists: Vec::new(),
+        impl_block: ImplBlock::Inherent,
+        impl_callback_generics: Vec::new(),
+    };
     finder.visit_file(file);
     let mut violations = Vec::new();
     for name in &finder.names {
@@ -1593,9 +1597,8 @@ fn abbreviation_message(name: &DeclaredName) -> Option<String> {
     if name.chooser == Chooser::Trait {
         return None;
     }
-    let text = name.ident.to_string();
+    let text = name.ident.unraw().to_string();
     let segments = name_segments(&text);
-    assert!(!segments.is_empty() || text.chars().all(|character| character == '_'), "split");
     let (short, long) = segments
         .iter()
         .find_map(|segment| ABBREVIATIONS.iter().find(|(short, _long)| short == segment))?;
@@ -1613,7 +1616,7 @@ fn qualifier_message(name: &DeclaredName) -> Option<String> {
     if name.chooser == Chooser::Test || name.kind == NameKind::Other {
         return None;
     }
-    let text = name.ident.to_string();
+    let text = name.ident.unraw().to_string();
     let lower = text.to_lowercase();
     let (qualifier, suffix, rest) = QUALIFIERS.iter().find_map(|(qualifier, suffix)| {
         let rest = lower.strip_prefix(qualifier)?.strip_prefix('_')?;
@@ -1691,21 +1694,21 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
 
 /// The generic type parameters of `signature` that a callback trait bounds, inline or in its
 /// `where` clause.
-fn callback_generics(signature: &Signature) -> Vec<&Ident> {
+fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     let mut found = Vec::new();
-    for parameter in signature.generics.type_params() {
+    for parameter in generics.type_params() {
         if has_callback_bound(&parameter.bounds) {
-            found.push(&parameter.ident);
+            found.push(parameter.ident.clone());
         }
     }
-    let predicates = signature.generics.where_clause.iter().flat_map(|clause| &clause.predicates);
+    let predicates = generics.where_clause.iter().flat_map(|clause| &clause.predicates);
     for predicate in predicates {
         if let syn::WherePredicate::Type(typed) = predicate
             && let Type::Path(bounded) = &typed.bounded_ty
             && let Some(ident) = bounded.path.get_ident()
             && has_callback_bound(&typed.bounds)
         {
-            found.push(ident);
+            found.push(ident.clone());
         }
     }
     found
@@ -1714,7 +1717,7 @@ fn callback_generics(signature: &Signature) -> Vec<&Ident> {
 /// True if `written` is a callback: a function pointer, an `impl` or `dyn` callback trait, or a
 /// generic parameter among `generics`, behind references, parentheses and
 /// [`CALLBACK_WRAPPER_TYPES`], up to [`CALLBACK_WRAPPERS_MAX`] of them.
-fn is_callback(written: &Type, generics: &[&Ident]) -> bool {
+fn is_callback(written: &Type, generics: &[Ident]) -> bool {
     let mut current = written;
     for _ in 0..CALLBACK_WRAPPERS_MAX {
         match unwrapped(current) {
@@ -1750,13 +1753,13 @@ fn unwrapped(written: &Type) -> Option<&Type> {
 
 /// True if `written`, unwrapped, is a callback: a function pointer, an `impl` or `dyn` callback
 /// trait, or one of the generic parameters `generics`.
-fn is_callback_type(written: &Type, generics: &[&Ident]) -> bool {
+fn is_callback_type(written: &Type, generics: &[Ident]) -> bool {
     if let Type::ImplTrait(implemented) = written {
         has_callback_bound(&implemented.bounds)
     } else if let Type::TraitObject(object) = written {
         has_callback_bound(&object.bounds)
     } else if let Type::Path(path) = written {
-        path.path.get_ident().is_some_and(|ident| generics.contains(&ident))
+        path.path.get_ident().is_some_and(|ident| generics.contains(ident))
     } else {
         matches!(written, Type::FnPtr(_))
     }
@@ -1782,6 +1785,9 @@ struct NameFinder {
     lists: Vec<ParameterList>,
     /// The kind of `impl` block whose items the walk is visiting.
     impl_block: ImplBlock,
+    /// The generic parameters of that `impl` block that a callback trait bounds, which its
+    /// methods' parameters may name.
+    impl_callback_generics: Vec<Ident>,
 }
 
 /// The kind of `impl` block around an item, which decides who chose the item's names.
@@ -1826,7 +1832,8 @@ impl NameFinder {
         parameter_chooser: Chooser,
     ) {
         self.declare(&signature.ident, NameKind::Function, name_chooser);
-        let generics = callback_generics(signature);
+        let mut generics = callback_generics(&signature.generics);
+        generics.extend(self.impl_callback_generics.iter().cloned());
         let mut parameters = Vec::new();
         let typed = signature.inputs.iter().filter_map(|input| {
             if let syn::FnArg::Typed(typed) = input { Some(typed) } else { None }
@@ -1885,10 +1892,13 @@ impl<'ast> Visit<'ast> for NameFinder {
     fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
         self.visit_generics(&node.generics);
         let outer = mem::replace(&mut self.impl_block, impl_block_of(node));
+        let outer_generics =
+            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
         for item in &node.items {
             self.visit_impl_item(item);
         }
         self.impl_block = outer;
+        self.impl_callback_generics = outer_generics;
     }
 
     fn visit_local(&mut self, node: &'ast syn::Local) {
@@ -2901,6 +2911,7 @@ mod tests {
         assert_eq!(fires("struct MaxNorm;\ntrait MinMod {}\nenum Max { First }"), none, "types");
         assert_eq!(fires("fn a() { match b { MAX_X => {} } }"), none, "a constant matched");
         assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
+        assert_eq!(fires("fn a() { let r#max_x = 1; }").len(), 1, "a raw identifier");
         let in_test = "#[test]\nfn a() { let max_x = 1; }";
         assert_eq!(fires(in_test).len(), 1, "a binding in a test is still checked");
         let dictated = "impl T for S { fn max_x(&self, n_y: u32) {} }";
@@ -2934,6 +2945,7 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling("fn a(buf_len: u32) {}").len(), 1, "a segment of a parameter");
         assert_eq!(tooling("struct ReadBuf;").len(), 1, "a segment after a case change");
         assert_eq!(tooling("fn idx2() {}").len(), 1, "a segment before a digit");
+        assert_eq!(tooling("fn a(r#tmp: u32) {}").len(), 1, "a raw identifier");
         assert_eq!(tooling("fn a2val() {}").len(), 1, "a segment after a digit");
         assert_eq!(tooling("const SRC_DIR: u32 = 1;").len(), 1, "a constant, in upper case");
         assert_eq!(tooling("static DST: u32 = 1;").len(), 1, "a static");
@@ -3067,6 +3079,12 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(twice), one, "a generic bounded inline and in the `where` clause");
         let outer = "impl<T> S<T> { fn a(&self, value: u32) where T: Fn() {} }";
         assert_eq!(fires(outer), none, "a `where` clause on the block's generic");
+        let block = "impl<F: Fn(u32)> Cache<F> { fn get(&self, f: F, key: u32) {} }";
+        assert_eq!(fires(block), one, "a callback generic declared on the `impl` block");
+        let block_where = "impl<F> Cache<F> where F: FnMut() { fn get(&self, f: F, key: u32) {} }";
+        assert_eq!(fires(block_where), one, "bounded in the block's `where` clause");
+        let after = "impl<F: Fn()> Cache<F> {}\nfn get<F: Clone>(f: F, key: u32) {}";
+        assert_eq!(fires(after), none, "the block's generics end with the block");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), none, "test input");
         let messages = naming_messages("fn walk(visit: fn(), (a, b): (u32, u32), depth: u32) {}");
         assert_eq!(messages.len(), 1, "one report per function: {messages:?}");
