@@ -590,6 +590,16 @@ hide.
   - The only planned exceptions are the offline Python reference generators (ADR-0007).
 
   `[review]`
+- **No build compiles in a path of the tree that built it.** The manifest directory, the target
+  directory and a test binary's location, read at compile time, name the checkout of the first
+  build, and a caching compiler wrapper hands that build to every other worktree, which then
+  checks or runs the wrong tree. Read such a variable at run time, or, in `xtask`, search up
+  from the current directory (`xtask::workspace_root_of`). Include data files by a path
+  relative to the source, and never include code: code lives in modules (ADR-20261202-1021,
+  point 6). For example, write `std::env::var_os("CARGO_BIN_EXE_xtask")`, not
+  `env!("CARGO_BIN_EXE_xtask")`. The one exception is `env!("OUT_DIR")`, for data that a build
+  script writes for the same build and that `include_str!` or `include_bytes!` reads; code is
+  never included, generated or not. `[tidy:compile-time-path]`
 
 > "The right tool for the job is often the tool you are already using — adding new tools has a
 > higher cost than many people appreciate." — John Carmack

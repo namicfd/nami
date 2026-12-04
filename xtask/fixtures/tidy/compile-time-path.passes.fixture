@@ -1,0 +1,25 @@
+// path: xtask/tests/example.rs
+//! Paths found at run time, and compile-time values that hold no path.
+
+use std::path::PathBuf;
+
+fn root() -> Option<PathBuf> {
+    let current = std::env::current_dir().ok()?;
+    xtask::workspace_root_of(&current)
+}
+
+fn binary() -> Option<std::ffi::OsString> {
+    std::env::var_os("CARGO_BIN_EXE_xtask")
+}
+
+fn package() -> &'static str {
+    env!("CARGO_PKG_NAME")
+}
+
+fn template() -> &'static str {
+    include_str!("../fixtures/template.md")
+}
+
+fn generated() -> &'static [u8] {
+    include_bytes!(concat!(env!("OUT_DIR"), "/table.bin"))
+}

@@ -24,6 +24,14 @@
 # - a diff with 150 mutants or more needs about 50 minutes at 15 to 20 seconds a mutant, more
 #   than one job's budget. `shards` counts the mutants and splits them into slices of at most
 #   `PER_SHARD`, each tested by its own job, which may take 17 minutes.
+#
+# The changed rule-path Rust sources that the required `ratchet` check mutates (ADR-0022) are
+# left out, with `--exclude` (ADR-20261203-2351): the ratchet runs `cargo mutants --in-diff` on
+# them and fails on a missed mutant, so testing them here again would only hold runners.
+# `shards` lists them with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs
+# the base's xtask and so mutates what the base calls a rule path, and says in its summary which
+# it left out. Every other changed Rust file of the root workspace is tested here. That
+# includes a file that the PR itself makes a rule path: the base's ratchet does not mutate it.
 name: mutants
 
 on:
@@ -48,6 +56,7 @@ jobs:
     outputs:
       shards: ${{ steps.count.outputs.shards }}
       matrix: ${{ steps.count.outputs.matrix }}
+      rule_paths: ${{ steps.count.outputs.rule_paths }}
     env:
       # Mutants per shard: 30 caught ones at 15 to 20 seconds each and a baseline of up to three
       # minutes leave about four to six of the step's 17 minutes. A missed mutant runs the whole
@@ -66,12 +75,41 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: git diff "origin/${BASE_REF}...HEAD" > pr.diff
+      - name: Check out the base next to the PR
+        run: |
+          # A PR is checked out as GitHub's test merge, whose first parent is the base branch:
+          # the commit whose xtask the ratchet runs (guardrails.yml, `ratchet (head)`).
+          git worktree add --detach "${RUNNER_TEMP}/base" "$(git rev-parse HEAD^1)"
+      - name: List the changed rule paths, whose mutants the ratchet tests
+        # The base's xtask, as the ratchet runs it: a PR that adds a rule path gets no mutants
+        # from the base's ratchet for it, so its mutants stay here. The same range as the diff.
+        # A failure fails the job: an empty list would only test more mutants, but a list that
+        # cannot be made means something is broken.
+        working-directory: ${{ runner.temp }}/base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          # The base's binary is built outside every cached path, as in guardrails.yml.
+          CARGO_TARGET_DIR: ${{ runner.temp }}/base-target
+        run: |
+          list="${GITHUB_WORKSPACE}/rule-paths.txt"
+          if ! grep --quiet '"rule-paths"' xtask/src/ratchet/cli.rs; then
+            echo "The base's xtask has no \`ratchet rule-paths\`: no mutants are left out." \
+              | tee -a "${GITHUB_STEP_SUMMARY}"
+            : > "${list}"
+            exit 0
+          fi
+          cargo xtask ratchet rule-paths --base "origin/${BASE_REF}" \
+            --head "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" > "${list}"
       - name: Count the mutants and split them into shards
         id: count
         run: |
+          excludes=()
+          while IFS= read -r path; do
+            excludes+=(--exclude "$path")
+          done < rule-paths.txt
           # Without colour, as the ratchet lists them (#151): the workflow sets
           # CARGO_TERM_COLOR=always, which colours the mutant names in the listing.
-          cargo mutants --in-diff pr.diff --list --colors never > mutants.list
+          cargo mutants --in-diff pr.diff --list --colors never "${excludes[@]}" > mutants.list
           # Only mutant lines: on a diff with no Rust, cargo-mutants prints a log line instead.
           # grep exits 1 when it counts none; any other failure stops the step.
           count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
@@ -81,8 +119,26 @@ jobs:
             printf '{"k":%d,"label":"%d/%d"}\n' "$k" "$(( k + 1 ))" "$shards"
           done | paste -sd, -)
           echo "${count} mutants in ${shards} shard(s)"
+          {
+            echo "${count} mutants in ${shards} shard(s)."
+            if [ -s rule-paths.txt ]; then
+              echo
+              echo "Passed to \`--exclude\`: these changed rule-path Rust sources, whose" \
+                "mutants the required \`ratchet\` check tests (ADR-0022, ADR-20261203-2351)." \
+                "A deleted path or one below \`lints/\` has no mutants here anyway:"
+              echo
+              sed 's/^/- /' rule-paths.txt
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "shards=${shards}" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+          # One path a line. Every rule path starts with `docs/`, `lints/` or `xtask/`, so none
+          # is the delimiter.
+          {
+            echo "rule_paths<<RULE_PATHS_END"
+            cat rule-paths.txt
+            echo "RULE_PATHS_END"
+          } >> "$GITHUB_OUTPUT"
 
   mutants-diff:
     name: mutants (diff, advisory) ${{ matrix.label }}
@@ -112,10 +168,18 @@ jobs:
         timeout-minutes: 17
         env:
           SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
+          RULE_PATHS: ${{ needs.shards.outputs.rule_paths }}
         run: |
+          # The same exclusions as `shards` counted with, so that the shards split the same list.
+          excludes=()
+          while IFS= read -r path; do
+            if [ -n "$path" ]; then
+              excludes+=(--exclude "$path")
+            fi
+          done <<< "${RULE_PATHS}"
           status=0
           cargo mutants --in-diff pr.diff --shard "$SHARD" --test-tool nextest \
-            --cargo-arg=--locked \
+            --cargo-arg=--locked "${excludes[@]}" \
             --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
           echo "$status" > mutants.exit
           exit "$status"

@@ -2,30 +2,37 @@
 //!
 //! A rule path holds code or data that decides *what a rule reports on given input*: the tidy
 //! rule tables and the modules that implement source rules, the dylint lints, their fixtures and
-//! UI cases, and the generated `docs/RULES.md`. Everything that decides *which files are
-//! checked, how results become exit codes, or how CI and hooks run* is the trusted core, and so
-//! is the code of the workspace rules, which the corpus does not cover.
+//! UI cases, the generated `docs/RULES.md`, and the workspace rules of `workspace.rs` and
+//! `rules_doc.rs` with their workspace cases (ADR-20261204-0428). Everything that decides *which
+//! files are checked, how results become exit codes, or how CI and hooks run* is the trusted
+//! core, and so is the code of the workspace rules that have no cases: assertion density's
+//! threshold and counting (`assertions.rs`), the ADR rules and the plan rules.
 //!
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
 //! `pr.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
+
+use std::path::Path;
 
 use crate::pr;
 use crate::pr::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
-pub const RULE_PATHS: [&str; 12] = [
+pub const RULE_PATHS: [&str; 15] = [
     "/docs/RULES.md",
     "/lints/src/",
     "/lints/ui/",
     "/xtask/fixtures/tidy/",
+    "/xtask/fixtures/workspace/",
     "/xtask/src/tidy/docs.rs",
     "/xtask/src/tidy/lints.rs",
     "/xtask/src/tidy/manifest.rs",
     "/xtask/src/tidy/registry.rs",
+    "/xtask/src/tidy/rules_doc.rs",
     "/xtask/src/tidy/rust_source.rs",
     "/xtask/src/tidy/style_guide.rs",
     "/xtask/src/tidy/text.rs",
     "/xtask/src/tidy/tokens.rs",
+    "/xtask/src/tidy/workspace.rs",
 ];
 
 /// Directories whose changes make the ratchet run its checks, even when no rule path changed:
@@ -81,6 +88,71 @@ pub fn is_rule_path(path: &str) -> bool {
     rule_patterns().iter().any(|pattern| pattern.matches(path))
 }
 
+/// The changed rule paths of the checkout at `root` that the ratchet mutates, in git's order.
+///
+/// They are the rule paths, as this build's [`RULE_PATHS`] name them, among the paths that
+/// differ between the merge base of the base and head refs and the head, kept if the ratchet
+/// mutates them ([`super::mutants::is_mutated`]). `options` are `[--base <ref>] [--head <ref>]`,
+/// by default `origin/main` and `HEAD`. `cargo xtask ratchet rule-paths` prints them, so that
+/// `mutants.yml` leaves out the mutants that the ratchet tests already (ADR-20261203-2351).
+/// The ratchet runs the base's xtask, so `mutants.yml` runs the base's too, with `--head`
+/// naming the pull request's commit.
+///
+/// # Errors
+///
+/// Returns what failed and how to fix it if the options are not understood, if git cannot
+/// compare the two commits, or if a changed rule path holds a line break, which one path a line
+/// cannot print.
+pub fn changed_rule_paths(root: &Path, options: &[&str]) -> Result<Vec<String>, String> {
+    assert!(root.is_absolute(), "the checkout is named by an absolute path");
+    let (base, head) = refs_of(options)?;
+    let changed = pr::changed_paths(root, base, head)?;
+    let rules = mutated_rule_paths(&changed);
+    if let Some(broken) = rules.iter().find(|path| path.contains(['\n', '\r'])) {
+        return Err(format!(
+            "the rule path {broken:?} holds a line break, which one path a line cannot print; \
+             rename it"
+        ));
+    }
+    Ok(rules)
+}
+
+/// The base and head refs from the options of `ratchet rule-paths`:
+/// `[--base <ref>] [--head <ref>]`, by default `origin/main` and `HEAD`.
+fn refs_of<'a>(options: &[&'a str]) -> Result<(&'a str, &'a str), String> {
+    let (mut base, mut head) = (pr::BASE_DEFAULT, "HEAD");
+    let mut rest = options.iter();
+    for _ in 0..options.len() {
+        let Some(option) = rest.next() else {
+            break;
+        };
+        // A ref that starts with a dash would reach git as an option.
+        let value =
+            rest.next().copied().filter(|value| !value.is_empty() && !value.starts_with('-'));
+        match (*option, value) {
+            ("--base", Some(given)) => base = given,
+            ("--head", Some(given)) => head = given,
+            _ => {
+                return Err(format!(
+                    "cannot read the options `{}`; the options are `--base <ref>` and \
+                     `--head <ref>`",
+                    options.join(" ")
+                ));
+            }
+        }
+    }
+    assert!(rest.next().is_none(), "the loop reads every option");
+    Ok((base, head))
+}
+
+/// The rule paths among `changed` that the ratchet mutates, relative to the root with `/`
+/// separators, in their order.
+fn mutated_rule_paths(changed: &[String]) -> Vec<String> {
+    assert!(changed.iter().all(|path| !path.starts_with('/')), "paths are relative to the root");
+    let mutated = |path: &&String| is_rule_path(path) && super::mutants::is_mutated(path);
+    changed.iter().filter(mutated).cloned().collect()
+}
+
 /// True if a change to `path` can change what tidy or dylint reports.
 #[must_use]
 pub fn is_tooling(path: &str) -> bool {
@@ -95,10 +167,13 @@ pub fn is_lint_tooling(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, rule_patterns};
+    use super::{
+        RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, mutated_rule_paths, rule_patterns,
+    };
 
-    // Goal: the rule paths are what decides what a rule reports; the walk, the command line,
-    // the fixture harness, the workspace rules and the lint library's manifests are not.
+    // Goal: the rule paths are what decides what a rule reports, the workspace rules with cases
+    // among them; the walk, the command line, the fixture harness, the workspace rules without
+    // cases, the ratchet and the lint library's manifests are not.
     #[test]
     fn rule_paths_are_the_rule_definitions() {
         let rules = [
@@ -108,9 +183,12 @@ mod tests {
             "lints/ui/main.rs",
             "lints/ui/main.stderr",
             "xtask/fixtures/tidy/usize.fires.fixture",
+            "xtask/fixtures/workspace/rules-doc/committed.fires.fixture",
             "xtask/src/tidy/registry.rs",
+            "xtask/src/tidy/rules_doc.rs",
             "xtask/src/tidy/rust_source.rs",
             "xtask/src/tidy/tokens.rs",
+            "xtask/src/tidy/workspace.rs",
         ];
         for path in rules {
             assert!(is_rule_path(path), "{path} is a rule path");
@@ -119,9 +197,10 @@ mod tests {
             "xtask/src/tidy.rs",
             "xtask/src/tidy/cli.rs",
             "xtask/src/tidy/fixtures.rs",
-            "xtask/src/tidy/workspace.rs",
-            "xtask/src/tidy/rules_doc.rs",
+            "xtask/src/tidy/assertions.rs",
+            "xtask/src/task/plan.rs",
             "xtask/src/ratchet.rs",
+            "xtask/src/ratchet/workspace_cases.rs",
             "xtask/src/dylint.rs",
             "xtask/expect-budget.txt",
             "lints/Cargo.toml",
@@ -146,5 +225,30 @@ mod tests {
         assert!(!is_tooling("crates/kernels/src/lib.rs") && !is_tooling("docs/design/README.md"));
         assert!(is_lint_tooling("lints/ui/main.rs") && is_lint_tooling("xtask/src/dylint.rs"));
         assert!(!is_lint_tooling("xtask/src/tidy/registry.rs"));
+    }
+
+    // Goal: of a list of changed paths, exactly the rule paths that the ratchet mutates, Rust
+    // sources below `xtask/src/` or `lints/src/`, are kept, in their order: not core sources,
+    // and not rule paths without mutants there, such as a UI case, a fixture or `RULES.md`.
+    #[test]
+    fn the_mutated_rule_paths_are_kept_in_order() {
+        let changed = [
+            "xtask/src/tidy/tokens.rs",
+            "xtask/src/ratchet.rs",
+            "docs/RULES.md",
+            "lints/src/lib.rs",
+            "lints/ui/main.rs",
+            ".github/workflows/mutants.yml",
+            "xtask/fixtures/tidy/usize.fires.fixture",
+            "xtask/fixtures/tidy/case.rs",
+            "xtask/src/tidy/registry.rs",
+        ]
+        .map(str::to_owned);
+        let expected =
+            ["xtask/src/tidy/tokens.rs", "lints/src/lib.rs", "xtask/src/tidy/registry.rs"]
+                .map(str::to_owned);
+        assert_eq!(mutated_rule_paths(&changed), expected);
+        assert_eq!(mutated_rule_paths(&[]), Vec::<String>::new());
+        assert_eq!(mutated_rule_paths(&["xtask/src/pr.rs".to_owned()]), Vec::<String>::new());
     }
 }
