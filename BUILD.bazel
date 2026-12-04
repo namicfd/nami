@@ -1,7 +1,7 @@
 """Root package: shared configuration for the Bazel proof of concept."""
 
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
-load("//bazel:checks.bzl", "tidy_test")
+load("//bazel:checks.bzl", "deny_test", "tidy_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -127,6 +127,22 @@ filegroup(
         "rust-toolchain.toml",
         "rustfmt.toml",
     ],
+)
+
+# `cargo xtask deny` (just deny): the workspace against deny.toml, and taskui, under apps/, against
+# apps/deny.toml. The advisory database is the revision MODULE.bazel pins.
+deny_test(
+    name = "deny_workspace",
+    config = "deny.toml",
+    manifest = "Cargo.toml",
+    metadata = "@crate_sources//:workspace.json",
+)
+
+deny_test(
+    name = "deny_apps",
+    config = "apps/deny.toml",
+    manifest = "apps/taskui/Cargo.toml",
+    metadata = "@crate_sources//:taskui.json",
 )
 
 # `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with

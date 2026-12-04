@@ -6,7 +6,7 @@ bazel_dep(name = "rules_rust", version = "0.75.0")
 bazel_dep(name = "rules_shell", version = "0.6.1")
 bazel_dep(name = "bazel_skylib", version = "1.8.2")
 bazel_dep(name = "platforms", version = "1.1.0")
-bazel_dep(name = "rules_cc", version = "0.2.9")
+bazel_dep(name = "rules_cc", version = "0.2.17")
 
 # The stable toolchain of rust-toolchain.toml, and rustfmt from the nightly of
 # lints/rust-toolchain.toml (rustfmt.toml uses unstable options).
@@ -32,21 +32,24 @@ rust_host_tools.host_tools(
 use_repo(rust_host_tools, "nami_host_tools")
 
 # Third-party crates, resolved from the workspace's own Cargo.lock.
+# The workspace's manifests: the root first, then every member.
+WORKSPACE_MANIFESTS = [
+    "//:Cargo.toml",
+    "//crates/alloc-guard:Cargo.toml",
+    "//crates/base:Cargo.toml",
+    "//crates/kernels:Cargo.toml",
+    "//crates/reference:Cargo.toml",
+    "//crates/solver:Cargo.toml",
+    "//xtask:Cargo.toml",
+    "//apps/taskui:Cargo.toml",
+]
+
 crate = use_extension("@rules_rust//crate_universe:extensions.bzl", "crate")
 crate.from_cargo(
     name = "crates",
     cargo_lockfile = "//:Cargo.lock",
     host_tools = "@nami_host_tools",
-    manifests = [
-        "//:Cargo.toml",
-        "//crates/alloc-guard:Cargo.toml",
-        "//crates/base:Cargo.toml",
-        "//crates/kernels:Cargo.toml",
-        "//crates/reference:Cargo.toml",
-        "//crates/solver:Cargo.toml",
-        "//xtask:Cargo.toml",
-        "//apps/taskui:Cargo.toml",
-    ],
+    manifests = WORKSPACE_MANIFESTS,
     supported_platform_triples = ["x86_64-unknown-linux-gnu"],
 )
 # gpui uses gpui_macros' inspector derive under `cfg(debug_assertions)`. Cargo builds the proc
@@ -94,3 +97,48 @@ crate.from_specs(
     supported_platform_triples = ["x86_64-unknown-linux-gnu"],
 )
 use_repo(crate, "dylint_driver_crates", "lint_crates")
+
+# cargo deny (bazel/deny/). Each pin is a version or revision and its sha256; bazel/README.md
+# says how to bump them.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# cargo-deny's release binary, the version .github/actions/setup installs.
+http_archive(
+    name = "cargo_deny",
+    build_file_content = 'exports_files(["cargo-deny"])',
+    sha256 = "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d",
+    strip_prefix = "cargo-deny-0.22.1-x86_64-unknown-linux-musl",
+    url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/" +
+          "cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz",
+)
+
+# The RustSec advisory database at a fixed commit of its main branch (2026-12-03).
+ADVISORY_DB_COMMIT = "7a3b44c6877a878e00632e8177af5636e07403ee"
+
+http_archive(
+    name = "advisory_db",
+    build_file_content = """
+exports_files(["README.md"])
+
+filegroup(name = "advisory_db", srcs = glob(["**"]), visibility = ["//visibility:public"])
+""",
+    sha256 = "00b62256dd65661f344c8e003d22a7ec21099ed0f52b2c354abf174a83830b55",
+    strip_prefix = "advisory-db-" + ADVISORY_DB_COMMIT,
+    url = "https://github.com/rustsec/advisory-db/archive/{}.tar.gz".format(ADVISORY_DB_COMMIT),
+)
+
+# Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
+# the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).
+crate_sources = use_repo_rule("//bazel/deny:crate_sources.bzl", "crate_sources")
+
+crate_sources(
+    name = "crate_sources",
+    cargo = "@nami_host_tools//:bin/cargo",
+    lockfile = "//:Cargo.lock",
+    manifests = WORKSPACE_MANIFESTS,
+    metadata = {
+        "taskui": ["apps/taskui/Cargo.toml"],
+        "workspace": ["Cargo.toml", "--all-features"],
+    },
+    rustc = "@nami_host_tools//:bin/rustc",
+)

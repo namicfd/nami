@@ -1,4 +1,4 @@
-"""Checks of the checkout that run an xtask command over declared data: tidy's parts."""
+"""Checks of the checkout as tests: tidy's parts and cargo deny."""
 
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -28,3 +28,34 @@ def tidy_test(name, part, data):
         data: the files the part reads (traced; bazel/README.md says how).
     """
     checkout_test(name = name, data = data, args = ["tidy", "--part", part])
+
+def deny_test(name, metadata, manifest, config):
+    """Runs `cargo deny --offline check` on a graph of crate_sources, with `config`.
+
+    Args:
+        name: the test's name.
+        metadata: the graph: a metadata file of @crate_sources.
+        manifest: the graph's root manifest, below the workspace.
+        config: the deny.toml to check against.
+    """
+    sh_test(
+        name = name,
+        size = "small",
+        srcs = ["//bazel/deny:deny_test.sh"],
+        args = [
+            "$(rootpath @cargo_deny//:cargo-deny)",
+            "$(rootpath {})".format(metadata),
+            "$(rootpath {})".format(config),
+            "$(rootpath @advisory_db//:README.md)",
+            manifest,
+        ],
+        data = [
+            config,
+            metadata,
+            "@advisory_db",
+            "@advisory_db//:README.md",
+            "@cargo_deny//:cargo-deny",
+            "@crate_sources//:top_level_files",
+            "@crate_sources//:workspace",
+        ],
+    )
