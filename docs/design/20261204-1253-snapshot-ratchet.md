@@ -40,10 +40,11 @@ That is why this ADR thins no placement: the spot check is all of them.
      `(rule, line)` pair that tidy reports on it there, under the path `home`, or `-` when it
      reports nothing; so a fixture moved to another virtual path is compared with itself;
    - for a firing fixture, the same at a fixed path (`snapshot.<kind>`) in each of 10 class
-     directories that tidy's walk reads: the `src` of each of the five crates, the `tests` of
-     the two crates that have them, `lints/src`, `xtask/src` and `xtask/tests`; wherever tidy
-     reports anything there. So the file also records which of these classes a rule applies
-     in, which a narrowed scope changes;
+     directories that tidy's walk reads: the `src` of each of the five crates under `crates/`,
+     the `tests` of the two of them that have them, `lints/src`, `xtask/src` and `xtask/tests`
+     (not `apps/`, which the ratchet's scope classes leave out too); wherever tidy reports
+     anything there. So the file also records which of these classes a rule applies in, which
+     a narrowed scope changes;
    - `fires tree` or `passes tree` for a fixture whose check reads the tree (an ADR, the style
      guide, a crate's manifest: 13 of the 70). The snapshot leaves these to the ratchet, which
      judges them on a real tree.
