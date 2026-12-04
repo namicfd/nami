@@ -2,16 +2,17 @@
 
 The spike that #405 asks for, decided by the maintainer on 2026-12-04: build further only if it
 shows at least a 5x saving. Measured on 2026-12-04 at `6e92148`. The throwaway prototype is on
-the branch `research/mutants-c-spike` (commit `a15eabd`, never merged), with a README that
-says how to reproduce every number here.
+the branch `research/mutants-c-spike` (never merged), with a README that gives the commands for
+the baselines and the spike's runs.
 
 ## Result in short
 
 - **Build further: both ideas clear 5x.** Over the three samples (426 mutants), cargo-mutants
-  spent 11,941 s. Schemata alone took 961 s end to end (**12.4x**). Schemata plus coverage-based
-  selection took 1,369 s (**8.7x**). Both totals include the mutants the schema can't hold, at
-  the time cargo-mutants spent on them. The lowest single result is 6.7x (selection on
-  `lints.rs`), and the highest 20.8x (schemata on `kernels`).
+  spent 11,941 s. Schemata alone took 983 s end to end (**12.1x**). Schemata plus
+  coverage-based selection took 1,391 s (**8.6x**). Both totals include the whole preparation,
+  and the mutants the schema can't hold at the time cargo-mutants spent on them. The lowest
+  single result is 6.7x (selection on `lints.rs`), and the highest 13.0x (schemata on
+  `kernels`).
 - **The outcomes match, with one exception.** The 391 mutants in a schema were tested against
   the whole suite and against the selected tests. With the whole suite, all 391 matched
   cargo-mutants exactly. With selection, 390 matched. The exception is a mutant that
@@ -57,13 +58,15 @@ The prototype has three steps:
    1.100.0 toolchain has no `llvm-tools` either.
 3. **Run.** For each mutant: write its id to the control file, apply its cargo-mutants diff to
    the source on disk (tests read the tree, see the finding below), and run nextest on the
-   prebuilt binaries (`--binaries-metadata`, which costs 0.15 s per call). It runs against
+   prebuilt binaries (`--binaries-metadata`), so nothing is compiled. It runs against
    either the whole suite or the tests that reach the mutant. A mutant no test reaches would
    count as missed without a run; none occurred.
 
 The tables give one job's time: the sum of the per-mutant durations in cargo-mutants'
 `outcomes.json` (its baseline build and test included), against the prototype's wall time,
-one mutant at a time. The machine is shared: 32 cores at a load of 30 to 150, with the
+one mutant at a time. The prototype's time includes its whole preparation: listing the
+mutants, copying the tree, rewriting, the build rounds and reading the test lists. The
+machine is shared: 32 cores at a load of 30 to 150 (sampled with `uptime`), with the
 baselines and the spike runs overlapping. Single numbers can be off by 2x, so the ratios
 matter more than the seconds.
 
@@ -76,15 +79,15 @@ matter more than the seconds.
 | Baseline time | 9,063 s (76 min wall at `-j 2`) | 2,587 s | 291 s |
 | In the schema | 258 | 78 | 55 |
 | Left out, unviable in the baseline | 23 | 8 | 0 |
-| Left out, viable (`-> impl Iterator`) | 4 | 0 | 0 |
-| Schema builds | 76 s, 4 rounds | 62 s, 2 rounds | 10 s, 1 round |
+| Left out, viable (finding 4) | 4 | 0 | 0 |
+| Preparation (of it, builds) | 85 s (76 s, 4 rounds) | 67 s (62 s, 2 rounds) | 18 s (10 s, 1) |
 | Trace (719, 719 and 17 tests) | 292 s | 203 s | 3 s |
 | Whole suite, immediate stop | 98 s (0.38 s per mutant) | 67 s (0.86 s) | 3.9 s (0.07 s) |
 | Selected tests, immediate stop | 37 s (0.14 s) | 30 s (0.38 s) | 10 s (0.19 s) |
 | Median tests selected per mutant | 12 of 719 | 56 of 719 | 3 of 17 |
 | Left-out mutants at baseline cost | 555 s | 89 s | 0 s |
-| **Schemata alone, end to end** | 729 s: **12.4x** | 218 s: **11.9x** | 14 s: **20.8x** |
-| **Schemata plus selection** | 961 s: **9.4x** | 384 s: **6.7x** | 24 s: **12.2x** |
+| **Schemata alone, end to end** | 738 s: **12.3x** | 223 s: **11.6x** | 22 s: **13.0x** |
+| **Schemata plus selection** | 970 s: **9.3x** | 389 s: **6.7x** | 32 s: **9.1x** |
 | Outcomes as baseline (whole suite) | 258 of 258 | 78 of 78 | 55 of 55 |
 | Outcomes as baseline (selected) | 258 of 258 | 77 of 78 | 55 of 55 |
 
@@ -92,8 +95,8 @@ Notes on the table:
 
 - The end-to-end rows charge every left-out mutant at cargo-mutants' price, so they run the old
   way. Most of them are unviable, and the schema build already showed that. If that verdict
-  is trusted, only the 4 viable ones remain: `json.rs` + `hook.rs` then reach 24.8x (schemata)
-  and 15.2x (with selection), and `lints.rs` 20x and 8.8x.
+  is trusted, only the 4 viable ones remain: `json.rs` + `hook.rs` then reach 24.2x (schemata)
+  and 14.9x (with selection), and `lints.rs` 19.4x and 8.6x.
 - With nextest's default fail-fast, which waits for running tests, the same runs took longer.
   The 208 mutants of the first xtask build took 516 s (whole suite) and 128 s (selected),
   against 75 s and 37 s with the immediate stop. The 55 of the first `lints.rs` build took
@@ -105,8 +108,10 @@ Notes on the table:
   job at this load. With schemata, the builds are a few minutes, and 0.4 to 0.9 s per mutant
   makes 35 to 75 min. The 37 mutants that cannot go in (impl Trait, struct fields) take about
   20 min the old way. That comes to roughly 1 to 1.7 h, or 25x to 40x. If the unviable
-  mutants (about 8%) are checked again with cargo-mutants instead of trusting the schema
-  build, add about 3.5 h, which gives about 9x. These projections are not measured: a schema
+  mutants (about 8%, about 400) are checked again with cargo-mutants instead of trusting the
+  schema build, add about 1.6 h: an unviable mutant stops at the build, and cost 14.6 s on
+  average in the baselines (11.2 s in `lints.rs`, 15.8 s in xtask's other sample). That gives
+  about 13x to 16x. These projections are not measured: a schema
   of the whole crate may need more build rounds, and takes longer to compile.
 
 ## Findings
@@ -114,8 +119,8 @@ Notes on the table:
 1. **Tests read the source tree, so the text on disk must match cargo-mutants'.** Two tidy
    tests (`workspace_is_tidy`, `tidy_exit_code_follows_the_result`) check the tree on disk.
    With the schema alone and the original text, they would never see a mutant. Applying the
-   mutant's diff on disk before each run (5 ms) made the whole-suite runs match the baseline
-   exactly.
+   mutant's diff on disk before each run (one `patch` call) made the whole-suite runs match
+   the baseline exactly.
 2. **Selection cannot see a catch that comes from text alone** (#414). `lints.rs:387:32`
    (`replace match guard self.root with true`) is caught in the baseline only because
    cargo-mutants' marker comment makes the line 104 columns long. No test reaches it in a way
@@ -127,13 +132,16 @@ Notes on the table:
    prototype does not handle, they fall back to cargo-mutants.
 4. **Blaming build errors is the weak point.** The first version also read the locations of
    warnings. It dropped 23 viable `lints.rs` mutants, which cut that sample to 2.5x to 3x.
-   Reading only errors fixed it: then every dropped mutant was unviable in the baseline,
-   except the 4 impl Trait ones, where a type error lands on code next to the mutant. A
+   Reading only errors helped: then every dropped mutant was unviable in the baseline, except
+   4 in `hook.rs`'s `base_candidates`. Three of those are the impl Trait mutants of finding 3.
+   The fourth (`hook.rs:1015:62: replace != with ==`) is an operator mutant that the schema
+   could hold. It was dropped because the impl Trait mutants' type error lands on its line. A
    production version needs exact attribution: re-admit dropped mutants in halves until the
    build passes, or fall back to cargo-mutants for every dropped mutant.
 5. **The schema grows the source only moderately.** Nested operators are copied into each
-   arm, which could blow up in theory. Measured on token text, the files grew 1.14x
-   (`hook.rs`), 1.76x (`json.rs`) and 1.61x (`lints.rs`).
+   arm, which could blow up in theory. Measured as the bytes of the tool's token text, without
+   and with the final mutant sets, the files grew 1.14x (`hook.rs`), 1.63x (`json.rs`) and
+   1.72x (`lints.rs`).
 6. **One mutant at a time per copy.** The baked control path means two mutants can't run
    in the same copy at once. That was fine here, because nextest runs tests in parallel and a
    mutant takes under a second. For several jobs, give each job its own copy, or find the
