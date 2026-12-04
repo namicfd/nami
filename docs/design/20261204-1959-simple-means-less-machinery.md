@@ -2,6 +2,9 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
+- Amends: ADR-0009 (its plan for `cargo mutants --in-diff` on each PR to become blocking once
+  it reliably fits the gate's budget: it runs on every PR only if it becomes very cheap,
+  point 5)
 - Summary: Take the simplest design that works. Build nothing special to soften a failure:
   let it fail hard, with one plain switch back. Caches are optimisations, old and new do not
   run side by side to save resources, and an expensive check does not run on every PR. A
@@ -25,7 +28,8 @@ kill 356 and wait until per-PR mutation checks were turned off. this is crazy."
 These are the maintainer's decisions of 2026-12-04:
 
 1. **Pragmatic over thorough.** Prefer the simplest thing that works. Small, related changes
-   may share one PR (ADR-20261204-1631 says when).
+   may share one PR (ADR-20261203-1940, points 6 and 7, amended by ADR-20261204-1631, say
+   when).
 2. **Simple means less machinery, not quieter failure.** Do not build special-case logic to
    soften a failure: no quiet skips, shadow or side-by-side runs, trial periods or extra
    toggles. Let it fail hard, and keep one plain switch or fallback to go back.
@@ -34,11 +38,13 @@ These are the maintainer's decisions of 2026-12-04:
 4. **Do not run old and new side by side** when the goal is to save resources. Switch over,
    and keep the switch back.
 5. **An expensive check, such as mutation testing, does not run on every PR** unless it
-   becomes very cheap.
+   becomes very cheap. This applies to new checks and to changes of existing ones. So the
+   per-PR `cargo mutants --in-diff` of ADR-0009 does not become a blocking check on every PR
+   just because it fits the gate's budget (amends ADR-0009).
 6. **Guardrails protect against honest mistakes, not malicious agents.** A hypothetical
-   evasion route is a non-blocking note. This restates ADR-20261202-1638, which keeps its
-   exceptions: a route that the PR's own diff takes or adds, a weakened check and a route for
-   outsiders' input still block.
+   evasion route is a non-blocking note. This restates ADR-20261202-1638, which keeps all
+   its blocking cases: a route that the PR's own diff takes or adds, an honest-mistake gap, a
+   weakened check and a route for outsiders' input still block.
 7. **Reviewers do not ask for such machinery.** A review does not block on, or suggest, a
    skip, shadow run, trial period, extra toggle or side-by-side run, and treats a PR that
    adds one as a finding. Points 1 to 6 do not relax the non-negotiables, the rules in
@@ -49,7 +55,8 @@ These are the maintainer's decisions of 2026-12-04:
 
 Review only: whether a design is the simplest that works is a judgement.
 
-- `AGENTS.md` ("Be pragmatic") states points 1 to 6 for every agent.
+- `AGENTS.md` ("Be pragmatic") states points 1 to 6 for every agent; its Workflow section
+  already says when small, related changes share a PR (point 1).
 - The reviewer's prompts state point 7: `.claude/skills/review-pr/ci.md` for the CI review and
   `.claude/skills/review-pr/SKILL.md` for the local one.
 - The `chief-of-staff` skill applies them when it briefs agents and decides
@@ -59,9 +66,10 @@ Review only: whether a design is the simplest that works is a judgement.
 
 - Fewer review rounds spent on machinery, and designs with fewer moving parts.
 - A failure is louder until someone flips the switch back. That is the intended trade.
-- This ADR changes no check. Point 5 applies to new checks and to changes of existing ones;
-  the advisory `mutants` workflow, which runs on every pull request today, and the
-  `ratchet`'s mutation proof (ADR-0022) stay as they are until a change of their own.
+- This ADR changes no check. The advisory `mutants` workflow, which runs on every pull
+  request today, and the `ratchet`'s mutation proof (ADR-0022) stay as they are until a
+  change of their own; point 5 only stops the per-PR `mutants` run from becoming blocking on
+  ADR-0009's terms.
 
 ## Alternatives considered
 

@@ -82,9 +82,10 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   failure: no quiet skips, shadow or side-by-side runs, trial periods or extra toggles. Let it
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
   optimisations: without them everything still works, only slower. When the goal is to save
-  resources, switch over rather than run old and new side by side. An expensive check, such as
-  mutation testing, does not run on every PR unless it becomes very cheap. Reviewers do not ask
-  for such machinery.
+  resources, switch over rather than run old and new side by side. Do not add an expensive
+  check, such as mutation testing, to every PR, or make one blocking there, unless it becomes
+  very cheap; the advisory per-PR `mutants` workflow stays until a change of its own.
+  Reviewers do not ask for such machinery.
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
   filed as an issue or task and comes soon. Name that issue or task in the PR, and do not build a
   workaround to close the gap meanwhile. This is about the order in which safeguards are built
