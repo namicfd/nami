@@ -110,8 +110,8 @@ const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
 const GATE_PASSED_FILE: &str = "passed";
 
 /// Branches that mark where the work may have started. The merge base with each one that is not
-/// checked out counts ([`base_trees`]). Full ref names, so that a local branch named
-/// `origin/main` cannot stand in for the remote one.
+/// checked out, and that git gives a merge base with, counts ([`base_trees`]). Full ref names,
+/// so that a local branch named `origin/main` cannot stand in for the remote one.
 const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", "refs/remotes/origin/main"];
 
 /// Upper bound on the characters of a session id that go into a file name or an env file.
