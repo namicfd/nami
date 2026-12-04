@@ -464,10 +464,10 @@ finite-volume codes, and especially in agent-written ones.
   their parameters or its associated items is exempt where the implementation may not rename it
   (`renamed_function_params`), such as `f` in `fmt` and `ptr` in `GlobalAlloc`; syn's `Visit` and
   the conversions `From`, `TryFrom` and `FromStr` leave their parameters' names to the code
-  (ADR-20261202-2241). The check of a name's words spares such names. The checks of a whole
-  name's length and of whole forbidden names cannot tell them apart and spare only the allowed
-  symbols, such as `f`: a trait's other short parameter names, such as `n` in `Iterator::nth`,
-  are reported there. Scripts use long flags (`--force`, not `-f`). `[clippy:min_ident_chars]`
+  (ADR-20261202-2241). The checks of a name's length and of its words spare such names; the
+  check of whole forbidden names cannot tell them apart, so a forbidden word that a trait chose
+  as a whole parameter name, such as `buf` in `io::Write::write`, is reported there. Scripts use
+  long flags (`--force`, not `-f`). `[clippy:min_ident_chars]`
   `[clippy:disallowed_names]` `[tidy:abbreviation]` `[review]`
 - **Put units and qualifiers last,** ordered by descending significance:
   - `wave_speed_max`, `dt_max`, `density_floor`, `time_end_s`, `cells_interior_count`;
