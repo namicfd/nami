@@ -12,6 +12,7 @@
 //!    | --no-review)                                           judge and neither
 //!   [--commits <base>..<head>]                                judge and neither
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
+//!   [--prior <file>]                                          observe
 //!   [--no-mutants] [--work <dir>]                             all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
 //!
@@ -31,7 +32,10 @@
 //! from a seed of the head's content, so that a re-run draws the same ones. `--carried` names a
 //! directory with a pull request's `observations.json` and the trees `base/` and `head/` it
 //! observed; a merge group's judge reads its mutation evidence when the rule-path diffs are
-//! identical, and gives no verdict otherwise ([`super::carry`]).
+//! identical, and gives no verdict otherwise ([`super::carry`]). `--prior` names the pull
+//! request's previous `observations.json`, whose mutation and null-mutant runs a workspace
+//! with the same outcome key takes instead of running them ([`super::reuse`]); one that cannot
+//! be read is left out, with a warning, and every mutant runs.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -52,7 +56,7 @@ const EXIT_NO_VERDICT: u8 = 2;
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
-                     [--commit <sha>] [--carried <dir>] \
+                     [--commit <sha>] [--carried <dir>] [--prior <file>] \
                      [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>] \
                      | rule-paths [--base <ref>] [--head <ref>]";
 
@@ -103,6 +107,9 @@ struct Arguments {
     /// A directory with a pull request's observation and the trees it observed, whose mutation
     /// evidence a merge group's judge reads ([`super::carry`]).
     carried: Option<PathBuf>,
+    /// `--prior`: the pull request's previous observations, whose mutation runs `observe`
+    /// may reuse ([`super::reuse`]).
+    prior: Option<PathBuf>,
 }
 
 /// The value `text` of the option `option`, parsed as a number.
@@ -118,8 +125,8 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         _ => ("", command_line),
     };
     let mut rest = options.iter();
-    let (mut base, mut head, mut pull, mut reviewer, mut no_review) =
-        (None, None, None, None, NoReview::Absent);
+    let (mut base, mut head, mut pull, mut reviewer, mut no_review, mut prior) =
+        (None, None, None, None, NoReview::Absent, None);
     let (mut pull_head, mut commits, mut commit, mut carried) = (None, None, None, None);
     let (mut mutants, mut head_xtask, mut seed, mut work, mut file) =
         (true, None, None, None, None);
@@ -144,6 +151,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--out" if subcommand == "observe" => file = Some(PathBuf::from(value()?)),
             "--observations" if subcommand == "judge" => file = Some(PathBuf::from(value()?)),
             "--carried" if subcommand == "judge" => carried = Some(PathBuf::from(value()?)),
+            "--prior" if subcommand == "observe" => prior = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown option `{other}`; {USAGE}")),
         }
     }
@@ -169,6 +177,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         seed,
         work,
         carried,
+        prior,
     })
 }
 
@@ -242,6 +251,19 @@ fn work_directory(work: Option<&Path>, head: &Path) -> Result<PathBuf, String> {
         ));
     }
     Ok(chosen)
+}
+
+/// The prior observations in `file`, or `None`, with a warning, if they cannot be read: reuse
+/// only saves time, so without them every mutant runs.
+fn prior_observations(file: &Path) -> Option<Observations> {
+    assert!(!file.as_os_str().is_empty(), "`--prior` names a file");
+    match Observations::read(file) {
+        Ok(prior) => Some(prior),
+        Err(error) => {
+            eprintln!("ratchet observe: the prior observations are not used: {error}");
+            None
+        }
+    }
 }
 
 /// Resolves a directory argument to an absolute, canonical path.
@@ -337,6 +359,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
         pr_head: arguments.pull_head.clone(),
         commit: arguments.commit.clone(),
         carried,
+        prior: arguments.prior.as_deref().and_then(prior_observations),
         faults: super::Faults::default(),
     };
     match &arguments.mode {
@@ -366,9 +389,11 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
 #[cfg(test)]
 mod tests {
     use std::env;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use super::{Mode, parse};
+    use crate::ratchet::observations::Observations;
+    use crate::tidy::scratch::Scratch;
 
     const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -444,6 +469,23 @@ mod tests {
             (recorded.pull_head.as_deref(), recorded.commit.as_deref()),
             (Some(SHA), Some(SHA))
         );
+    }
+
+    // Goal: only `observe` takes `--prior`; prior observations that cannot be read are left
+    // out, and readable ones are used.
+    #[test]
+    fn observe_takes_the_prior_observations() {
+        let observing = ["observe", "--base", "b", "--head", "h", "--out", "o", "--prior", "p"];
+        assert_eq!(parse(&observing).unwrap().prior, Some(PathBuf::from("p")));
+        let judging = ["judge", "--base", "b", "--head", "h", "--observations", "o", "--prior"];
+        assert!(parse(&[&judging[..], &["p", "--no-review"]].concat()).is_err(), "judge");
+        let scratch = Scratch::new("ratchet-cli-prior");
+        scratch.write("prior.json", &Observations::default().to_json());
+        scratch.write("broken.json", "{");
+        let read = super::prior_observations(&scratch.root().join("prior.json"));
+        assert_eq!(read, Some(Observations::default()));
+        assert_eq!(super::prior_observations(&scratch.root().join("broken.json")), None);
+        assert_eq!(super::prior_observations(&scratch.root().join("missing.json")), None);
     }
 
     // Goal: the work directory is never inside the head, by default or by choice.
