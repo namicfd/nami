@@ -13,6 +13,15 @@
 //! test run at another, clean tree. A cargo-mutants copy without the variable fails them too:
 //! cargo-mutants 27.1.0 sets no variable of its own in the tests' environment that would say
 //! where the checkout is, and reading the copy would count marker-only catches again.
+//!
+//! Known limits, none of them reachable from CI, where the variable is always the checkout that
+//! the run copies and no run uses `--in-place`:
+//! - a copy is told by its directory name only, so a checkout named `cargo-mutants-*.tmp` with the
+//!   variable set reads the tree it names;
+//! - any checkout's root is accepted, so a local run that names another worktree, or a symlink to
+//!   the copy, reads that tree;
+//! - `cargo mutants --in-place` mutates the checkout itself, which is no copy: with the variable
+//!   set the tests fail, and without it they read the marked tree as before.
 
 use std::env;
 use std::ffi::OsStr;

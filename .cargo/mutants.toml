@@ -1,7 +1,9 @@
 # cargo-mutants configuration (ADR-0009).
 # Run it from the checkout's root as `NAMI_UNMUTATED_ROOT="$PWD" cargo mutants ...`: tidy's tests
 # over the workspace then read the checkout, not the copy that holds the mutant and its marker,
-# and they fail without the variable (`xtask/src/tidy/unmutated.rs`).
+# and they fail without the variable (`xtask/src/tidy/unmutated.rs`). Name this checkout: with
+# another one, they read that tree instead. Do not use `--in-place`: with the variable they
+# fail, and without it they read the marked tree.
 # Process glue is excluded: it reads stdin or the environment, prints, and maps exit codes.
 # Everything it calls is tested. The stop and session-start hooks are not excluded:
 # `xtask/tests/checkout.rs` runs them end to end.
