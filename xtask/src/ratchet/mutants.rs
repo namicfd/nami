@@ -998,10 +998,10 @@ mod tests {
 
     // Goal: a command that finishes in time gives its exit code and what it printed, in files
     // named for its log; one that does not is killed with its whole process group, so that a
-    // process it started dies too, gives no exit code, and says why on its stderr. The started
-    // process is found by a marker in its command line, not by a file the command writes, so
-    // a slow host cannot fail the test: a grandchild that had not started when the limit hit
-    // leaves nothing to check, never a failure.
+    // process it started dies too, gives no exit code, and says why on its stderr. Both runs get
+    // the same 5 s, and the started process must show that it started (a file it writes) before
+    // the kill is checked, so a host too slow to start it fails the test rather than skipping
+    // the check; once started, it is found by a marker in its command line.
     #[cfg(unix)]
     #[test]
     fn the_null_run_has_a_time_limit() {
@@ -1016,12 +1016,20 @@ mod tests {
         // The grandchild is a shell whose `$0`, and so its command line, is the marker; the `:`
         // after `sleep` keeps it from exec-ing `sleep`, which would drop the marker.
         let marker = format!("nami-null-grandchild-{}", process::id());
-        let script = format!("sh -c 'sleep 30; :' {marker} & wait");
+        let started = work.root().join("grandchild-started");
+        let grandchild = format!("echo $0 > {}; sleep 30; :", started.display());
+        let script = format!("sh -c '{grandchild}' {marker} & wait");
         let mut slow = Command::new("sh");
         let _slow = slow.args(["-c", &script]);
-        let (killed, _, why) = super::output_within(&mut slow, &log, 1).unwrap();
+        let (killed, _, why) = super::output_within(&mut slow, &log, 5).unwrap();
         assert_eq!(killed, None);
-        assert!(why.contains("did not finish within 1 s; its process group was killed"), "{why}");
+        assert!(why.contains("did not finish within 5 s; its process group was killed"), "{why}");
+        let wrote = fs::read_to_string(&started).unwrap_or_default();
+        assert_eq!(
+            wrote.trim(),
+            marker,
+            "the grandchild started within the 5 s, as a precondition"
+        );
         let alive = || {
             let probe = Command::new("pgrep").args(["-f", &marker]).output().unwrap();
             assert!(matches!(probe.status.code(), Some(0 | 1)), "pgrep failed: {probe:?}");
