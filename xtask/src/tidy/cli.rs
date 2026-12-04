@@ -119,8 +119,8 @@ mod tests {
     use std::process::ExitCode;
 
     use super::{rules, tidy};
-    use crate::tidy::rules_doc;
     use crate::tidy::scratch::Scratch;
+    use crate::tidy::{rules_doc, unmutated};
 
     /// `ExitCode` has no equality, so compare what it prints.
     fn is(code: ExitCode, expected: ExitCode) -> bool {
@@ -147,10 +147,11 @@ mod tests {
     }
 
     // Goal: the exit code says whether the tree is tidy. A tree with violations, a tree that
-    // cannot be read and a directory that does not exist are failures, not crashes.
+    // cannot be read and a directory that does not exist are failures, not crashes. A mutation
+    // run reads the unmutated checkout (`unmutated`), as `workspace_is_tidy` does.
     #[test]
     fn tidy_exit_code_follows_the_result() {
-        let workspace = crate::workspace_root();
+        let workspace = unmutated::tidied_root();
         let root = workspace.to_str().expect("the workspace path is UTF-8");
         assert!(is(tidy(root, None), ExitCode::SUCCESS), "this workspace is tidy");
         assert!(is(tidy(root, Some(root)), ExitCode::SUCCESS), "and tidy under its own policy");

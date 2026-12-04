@@ -203,6 +203,10 @@ jobs:
       - name: cargo mutants
         id: mutants
         timeout-minutes: 185
+        env:
+          # The checkout that cargo-mutants copies: tidy's tests over the workspace read it, not
+          # the copy with the mutant's marker in it (`xtask/src/tidy/unmutated.rs`).
+          NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
         run: |
           status=0
           cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
