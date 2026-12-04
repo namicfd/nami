@@ -6,6 +6,7 @@
 //! lines of its `run: |` block. A workflow in any other shape fails these tests.
 
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 
 /// The text of the file at `relative` from the repository root.
@@ -119,22 +120,46 @@ fn ci_installs_software_vulkan() {
 }
 
 // Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
-// a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, and cargo
-// with `--workspace`. A step's name runs nothing. Cargo's tests without `--workspace` are not
-// counted (here the lints job's, which runs in `lints/`): a known limit, in `runs_the_tests`.
+// a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, `just test`,
+// and cargo's `test` or `nextest run`, with or without `--workspace` or a `+<toolchain>`, in a
+// step that runs at the root (no `working-directory:`, or `.`, `./` or the workspace's path).
+// The root `Cargo.toml` is a virtual manifest with no
+// `default-members`, so a plain `cargo test` there runs every member's tests, taskui's renders
+// among them. Cargo in a step whose `working-directory:` is another directory (the lints job's
+// `lints/`, set before or after the `run:`) is not counted, and that directory does not carry
+// over to the next step. `just` finds the only justfile, the root's, from any directory below
+// it and runs its recipes at the root, so `just test` counts in any step. A `working-directory:`
+// line inside a `run: |` block is the script's text, not the step's key, and a job key after the
+// steps ends them. A step's name runs nothing, and nor does another cargo command.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
     let workflow = concat!(
         "name: x\njobs:\n",
         "  plain:\n    steps:\n      - name: t\n        run: just test\n",
-        "  dash:\n    steps:\n      - run: just test-checked\n",
+        "  dash:\n    steps:\n      - run: just test-checked\n        working-directory: lints\n",
         "  block:\n    steps:\n      - name: t\n        run: |\n          just test\n",
         "  cargo:\n    steps:\n      - run: cargo nextest run --workspace --locked\n",
-        "  lints:\n    steps:\n      - run: cargo test --locked\n",
+        "        working-directory: ${{ github.workspace }}\n",
+        "  workspace:\n    steps:\n      - name: t\n        working-directory: ./\n",
+        "        run: cargo test --workspace --locked\n",
+        "  root:\n    steps:\n      - run: cargo test --locked\n    timeout-minutes: 5\n",
+        "  toolchain:\n    steps:\n      - working-directory: .\n",
+        "        run: cargo +nightly nextest run --locked\n",
+        "  next:\n    steps:\n      - working-directory: lints\n        run: echo\n",
+        "      - name: t\n        run: cargo test --locked\n",
+        "  script:\n    steps:\n      - run: |\n          working-directory: lints\n",
+        "          cargo test --locked\n",
+        "  lints:\n    steps:\n      - name: t\n        working-directory: lints\n",
+        "        run: cargo test --locked\n",
+        "  after:\n    steps:\n      - run: cargo test --workspace --locked\n",
+        "        working-directory: lints\n",
         "  named:\n    steps:\n      - name: just test\n        run: echo\n",
+        "  other:\n    steps:\n      - run: cargo build --workspace && cargo xtask test\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
-    assert_eq!(keys, ["plain", "dash", "block", "cargo"], "every shape, and nothing else");
+    let expected =
+        ["plain", "dash", "block", "cargo", "workspace", "root", "toolchain", "next", "script"];
+    assert_eq!(keys, expected, "every shape, and nothing else");
 }
 
 // Goal: the check accepts a job that installs the driver before its tests, and rejects the same
@@ -146,7 +171,8 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     let job = |head: &str, install: &str, test: &str| {
         let workflow = format!(
             "name: x\njobs:\n  tests:\n{head}    runs-on: ubuntu-latest\n    steps:\n\
-             \x20     - name: m\n{install}        run: |\n{MESA}      - name: t\n\
+             \x20     - name: m\n{install}        run: |\n{DRIVER}{LOADER}{INSTALL}\
+             \x20     - name: t\n\
              \x20       run: just test\n{test}{LATER}"
         );
         let mut found = test_jobs(&workflow);
@@ -162,32 +188,126 @@ fn a_skipped_or_failing_test_step_is_rejected() {
         ("", "        continue-on-error: true\n", "", "continue-on-error"),
     ];
     for (head, install, test, reason) in skipped {
-        let outcome = job(head, install, test);
-        let error = outcome.expect_err("rejected");
+        let Err(error) = job(head, install, test) else {
+            panic!("rejected: job {head:?}, install step {install:?}, test step {test:?}");
+        };
         assert!(error.contains(reason), "rejected for {reason:?}: {error}");
     }
 }
 
-/// Four lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
-/// its `run: |` block: the driver's check, its install, the loader's check and `apt-get install`.
-/// The font's check is not among them, nor are the step's `missing=()`, `if` and `echo` lines.
-const MESA: &str = concat!(
+// Goal: the check rejects a job that checks for the driver after the install, checks for the
+// loader after the install, or runs its tests before the install step, each with an error that
+// names the order. Each case breaks one ordering and keeps the other two.
+#[test]
+fn an_install_out_of_order_is_rejected() {
+    let job = |steps: &[&str]| {
+        let workflow = format!(
+            "name: x\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n{}",
+            steps.concat()
+        );
+        let mut found = test_jobs(&workflow);
+        assert_eq!(found.len(), 1, "one test job in {workflow}");
+        check_vulkan(&found.remove(0))
+    };
+    let mesa = |lines: &[&str]| format!("      - name: m\n        run: |\n{}", lines.concat());
+    let test = "      - name: t\n        run: just test\n";
+    let in_order = mesa(&[DRIVER, LOADER, INSTALL]);
+    assert_eq!(job(&[&in_order, test]), Ok(()), "a job that installs first passes");
+    let driver_late = mesa(&[LOADER, INSTALL, DRIVER]);
+    let loader_late = mesa(&[DRIVER, INSTALL, LOADER]);
+    let cases = [
+        ([driver_late.as_str(), test], "checks for Mesa's driver before it installs"),
+        ([loader_late.as_str(), test], "checks for the loader before it installs"),
+        ([test, in_order.as_str()], "installs before it tests"),
+    ];
+    for (steps, order) in cases {
+        let Err(error) = job(&steps) else {
+            panic!("rejected for {order:?}: {}", steps.concat());
+        };
+        assert!(error.contains(order), "rejected for {order:?}: {error}");
+    }
+}
+
+/// The two lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml`
+/// writes its `run: |` block, that check for the driver and add it to the packages to install.
+/// With `LOADER` and `INSTALL`, these are the lines of that step the check reads, in `ci.yml`'s
+/// order. The font's check is not among them, nor are the step's `missing=()`, `if` and `echo`
+/// lines.
+const DRIVER: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
+);
+
+/// The line of the same step that checks for the loader and adds it to the packages.
+const LOADER: &str = concat!(
     "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
     " || missing+=(libvulkan1)\n",
-    "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n",
 );
+
+/// The line of the same step that installs the packages.
+const INSTALL: &str =
+    "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n";
 
 /// A later step that may be skipped: it comes after the tests.
 const LATER: &str = "      - name: later\n        if: always()\n        run: echo\n";
 
 /// The jobs of `workflow` that run the workspace's tests.
 fn test_jobs(workflow: &str) -> Vec<Job> {
-    jobs(workflow)
-        .into_iter()
-        .filter(|job| job.lines.iter().any(|line| runs_the_tests(line)))
-        .collect()
+    jobs(workflow).into_iter().filter(|job| first_tests(job).is_some()).collect()
+}
+
+/// The steps of `job`, each as the range of its line indices. The steps are the items of the
+/// job's `steps:` list: a step starts at a `- ` line indented as the first item, and its lines
+/// run to the next line indented no deeper than that. The list ends at a line indented less;
+/// a key of the job's after the list, at the items' indentation, fails.
+fn steps_of(job: &Job) -> Vec<Range<usize>> {
+    let Some(list) = job.lines.iter().position(|line| line == "steps:") else {
+        return Vec::new();
+    };
+    let lines = job.lines.iter().zip(&job.indents).enumerate().skip(list + 1);
+    let mut steps: Vec<Range<usize>> = Vec::new();
+    let mut item = None;
+    for (index, (line, &indent)) in lines {
+        let dash = *item.get_or_insert(indent);
+        if indent > dash {
+            let step = steps.last_mut().expect("a step's first line comes before its others");
+            step.end = index + 1;
+            continue;
+        }
+        if indent < dash {
+            break;
+        }
+        assert!(line.starts_with("- "), "job `{}`: a step starts with `- `: {line}", job.key);
+        steps.push(index..index + 1);
+    }
+    assert!(steps.iter().all(|step| !step.is_empty()), "every step has a line");
+    steps
+}
+
+/// The index of the first line of `job` that runs the workspace's tests, and the end of its
+/// step's lines, or `None` if no step runs them. A step that sets a `working-directory:` other
+/// than the root runs cargo's tests of another workspace, such as `lints/`'s.
+fn first_tests(job: &Job) -> Option<(usize, usize)> {
+    let root = |dir: &str| matches!(dir, "." | "./" | "${{ github.workspace }}");
+    for step in steps_of(job) {
+        let lines = job.lines.get(step.clone()).expect("a step's lines are the job's");
+        let indents = job.indents.get(step.clone()).expect("a step's indents are the job's");
+        let dash = *indents.first().expect("a step has a first line");
+        let keys = lines.iter().zip(indents).filter(|(_, indent)| **indent <= dash + 2);
+        let directory = keys.filter_map(|(line, _)| {
+            line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
+        });
+        let at_root = directory.map(str::trim).all(root);
+        let tests = lines.iter().position(|line| match runs_the_tests(line) {
+            Some(Runner::Just) => true,
+            Some(Runner::Cargo) => at_root,
+            None => false,
+        });
+        if let Some(offset) = tests {
+            return Some((step.start + offset, step.end));
+        }
+    }
+    None
 }
 
 /// Whether `job` installs Mesa's driver and the loader before it runs the workspace's tests,
@@ -205,16 +325,20 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     let found = (
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
         at(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
-        job.lines.iter().position(|line| runs_the_tests(line)),
+        first_tests(job),
     );
-    let (Some(loader), Some(install), Some(tests)) = found else {
+    let (Some(loader), Some(install), Some((tests, through))) = found else {
         return Err(format!("job `{key}` installs the loader and the packages, and tests"));
     };
-    if !(driver < install && loader < install && install < tests) {
-        return Err(format!("job `{key}` checks for the driver and the loader, installs, tests"));
+    if driver > install {
+        return Err(format!("job `{key}` checks for Mesa's driver before it installs"));
     }
-    let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));
-    let through = next_step.map_or(job.lines.len(), |offset| tests + 1 + offset);
+    if loader > install {
+        return Err(format!("job `{key}` checks for the loader before it installs"));
+    }
+    if install > tests {
+        return Err(format!("job `{key}` installs before it tests"));
+    }
     for (line, &indent) in job.lines.iter().zip(&job.indents).take(through) {
         let step_key = line.strip_prefix("- ").unwrap_or(line);
         if step_key.starts_with("if:") {
@@ -237,26 +361,46 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     Ok(())
 }
 
-/// True if `line`, a job's trimmed line, runs the workspace's tests in one of the shapes `ci.yml`
-/// uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block, where the
-/// command contains `just test` (`just test-checked` too), or cargo's `test` or `nextest run`
-/// with `--workspace` on the same line. A step's `name:` runs nothing.
+/// What runs a step's tests: `just`, whose recipes run at the root wherever the step is, or
+/// cargo, which runs the tests of the workspace in the step's directory.
+enum Runner {
+    Just,
+    Cargo,
+}
+
+/// What runs the tests on `line`, a job's trimmed line, if it runs them in one of the shapes
+/// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block, where the
+/// command contains `just test` (`just test-checked` too), or the words `cargo test` or
+/// `cargo nextest run`, with an optional `+<toolchain>` after `cargo`. Cargo's are the
+/// workspace's tests when its step runs at the root (`first_tests`): the root `Cargo.toml` is a
+/// virtual manifest with no `default-members`, so cargo's tests there are every member's, with
+/// or without `--workspace`. A step's `name:` runs nothing.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
-/// at all: a command split over lines by a trailing `\`, `cargo +<toolchain> test`, `--all`,
-/// and a plain `cargo test` at the root, which this line-by-line match cannot tell apart from
-/// the lints job's `cargo test` in `lints/` without reading the step's `working-directory:`.
+/// at all: `cargo` split from `test` by a trailing `\`, and cargo's aliases such as `cargo t`.
 /// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
 /// a missing install shows as a red run; what goes unchecked for it is an `if:` or
-/// `continue-on-error:` that hides its tests.
-fn runs_the_tests(line: &str) -> bool {
+/// `continue-on-error:` that hides its tests. Some commands are counted that run fewer tests or
+/// none of the workspace's: cargo narrowed by `-p` or `--manifest-path`, after a `cd` in the
+/// script, or under a `working-directory:` set by `defaults:` instead of the step. The check
+/// then asks such a job for the install too, a failure that shows and is fixed in the workflow.
+fn runs_the_tests(line: &str) -> Option<Runner> {
     let step = line.strip_prefix("- ").unwrap_or(line);
     if step.starts_with("name:") {
-        return false;
+        return None;
     }
     let command = step.strip_prefix("run:").map_or(step, str::trim_start);
-    let cargo = command.contains("cargo test") || command.contains("cargo nextest run");
-    command.contains("just test") || (cargo && command.contains("--workspace"))
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let cargo = words.iter().enumerate().filter(|(_, word)| **word == "cargo").any(|(at, _)| {
+        let after = words.get(at + 1..).unwrap_or_default();
+        let toolchain = after.first().is_some_and(|word| word.starts_with('+'));
+        let subcommand = if toolchain { after.get(1..).unwrap_or_default() } else { after };
+        subcommand.first() == Some(&"test") || subcommand.starts_with(&["nextest", "run"])
+    });
+    if command.contains("just test") {
+        return Some(Runner::Just);
+    }
+    cargo.then_some(Runner::Cargo)
 }
 
 /// The package names of the apps: the `name` of each `apps/<dir>/Cargo.toml`, sorted.
