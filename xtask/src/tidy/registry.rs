@@ -266,7 +266,12 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
                   rule, a lint that is switched on, or a planned mechanism that exists.",
-        detail: "",
+        detail: "Reads the tags in backticks from the first `## ` heading on, outside fenced code \
+                 blocks, and reports every fence line that readers may take differently, as \
+                 `doc-tool-name` does, because such a fence decides which tags are read. A foreign \
+                 gate (`--policy`) skips the `[tidy:<name>]` and `[planned:<name>]` tags, whose \
+                 names this binary's registry decides, and checks the others against the tree's \
+                 own lint tables and `lints/` declarations.",
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
@@ -277,37 +282,41 @@ pub const RULES: &[Rule] = &[
                   in this document.",
         detail: "Read from the first `## ` heading on, outside fenced code blocks, line by line \
                  and ignoring case. A code block closes as in CommonMark, at a bare fence of its \
-                 opening fence's character (backtick or tilde) that is at least as long, but \
-                 fences are read at any indentation. Every fence-like line (three or more \
+                 opening fence's character (backtick or tilde) that is at least as long. From the \
+                 top of the guide, the legend included, every fence-like line (three or more \
                  backticks or tildes after the indentation) is reported unless it is a plain \
-                 three-backtick fence that opens a block, with an info string or none, or a bare \
-                 one that closes it: a tilde or longer fence, a fence-like line inside a block, a \
-                 line that starts like a fence but is inline code, and a fence whose block never \
-                 closes. Readers then agree on which lines are code, so no rule line is read as \
-                 code without a report. It reports the words `tidy`, `clippy`, `dylint`, \
-                 `rustfmt`, `rustc`, `lints`, `nextest`, `miri`, `cargo-deny` and `cargo-mutants`, \
-                 and the phrases `cargo deny`, `cargo mutants` and `the lint`, as whole words in \
-                 the prose outside code spans. A dash ends a word, so `clippy-clean` is reported. \
-                 A code span counts when one of its commands runs that tool. Commands end at `;`, \
-                 `&`, pipes and parentheses outside quotes, and quotes around a word are dropped. \
-                 A command runs the tool when the tool's name comes first, alone or followed by \
-                 arguments, after any `VAR=value` words, the wrappers `command`, `env`, `exec`, \
-                 `nice`, `sudo`, `time`, `timeout <duration>` and `rustup run <toolchain>` with \
-                 their options, and a runner (`just`, `cargo` or `cargo xtask`) with the options \
-                 that precede the tool (`+nightly`, `--locked`, `--color always`), such as `cargo \
-                 xtask tidy` or `cd x && env -u A just dylint`; so a tag, `clippy.toml` and \
-                 `clippy::float_cmp` are not reported. A word after an option is read both as its \
-                 value and as the command. A quote that never closes is read as a plain character. \
-                 `just` alone is left out because it is an everyday English word. A rule line with \
-                 an odd number of backticks is reported too, because a code span that runs across \
-                 lines would swap code and prose. Known false positives, which have to be \
-                 reworded: tidy as an English adjective, lints as a verb, and a span such as \
-                 `cargo --locked build tidy`, where `build` could be the value of `--locked`. Not \
-                 seen: a phrase broken across two lines, other wrappers, such as `xargs`, a fence \
-                 indented four or more spaces outside a list item, which CommonMark reads as \
-                 indented code, and prose that describes a check without naming its tool, such as \
-                 a list of the syntax a rule reports. A foreign gate (`--policy`) runs this rule \
-                 too, because it reads only the style guide's text.",
+                 three-backtick fence, indented less than four columns, that opens a block, with \
+                 an info string or none, or a bare one that closes it: a tilde or longer fence, a \
+                 fence-like line inside a block, a line that starts like a fence but is inline \
+                 code, a fence indented four or more columns, which CommonMark reads as indented \
+                 code, and a fence whose block never closes. On a guide with none of these, \
+                 CommonMark and a reader that toggles at every line that starts with three \
+                 backticks agree on which lines are code, so no rule line is read as code without \
+                 a report. It reports the words `tidy`, `clippy`, `dylint`, `rustfmt`, `rustc`, \
+                 `lints`, `nextest`, `miri`, `cargo-deny` and `cargo-mutants`, and the phrases \
+                 `cargo deny`, `cargo mutants` and `the lint`, as whole words in the prose outside \
+                 code spans. A dash ends a word, so `clippy-clean` is reported. A code span counts \
+                 when one of its commands runs that tool. Commands end at `;`, `&`, pipes and \
+                 parentheses outside quotes, and quotes around a word are dropped. A command runs \
+                 the tool when the tool's name comes first, alone or followed by arguments, after \
+                 any `VAR=value` words, the wrappers `command`, `env`, `exec`, `nice`, `sudo`, \
+                 `time`, `timeout <duration>` and `rustup run <toolchain>` with their options, and \
+                 a runner (`just`, `cargo` or `cargo xtask`) with the options that precede the \
+                 tool (`+nightly`, `--locked`, `--color always`), such as `cargo xtask tidy` or \
+                 `cd x && env -u A just dylint`; so a tag, `clippy.toml` and `clippy::float_cmp` \
+                 are not reported. A word after an option is read both as its value and as the \
+                 command. A quote that never closes is read as a plain character. `just` alone is \
+                 left out because it is an everyday English word. A rule line with an odd number \
+                 of backticks is reported too, because a code span that runs across lines would \
+                 swap code and prose. Known false positives, which have to be reworded: tidy as an \
+                 English adjective, lints as a verb, and a span such as `cargo --locked build \
+                 tidy`, where `build` could be the value of `--locked`. Not seen: a phrase broken \
+                 across two lines; other wrappers, such as `xargs`; a quote inside a word, as in \
+                 `cargo cl\"ip\"py`; a command substitution inside double quotes; a command passed \
+                 as one quoted argument, as in `env -S \"cargo clippy\"`; and prose that describes \
+                 a check without naming its tool, such as a list of the syntax a rule reports. A \
+                 foreign gate (`--policy`) runs this rule too, because it reads only the style \
+                 guide's text.",
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
