@@ -105,6 +105,7 @@ mod tests {
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
         assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
+        assert_eq!(super::ANCESTORS_MAX, 64, "the search looks at most 64 directories up");
         let bound = usize::try_from(super::ANCESTORS_MAX).expect("the bound fits in usize");
         let levels = |count: usize| root.join(vec!["d"; count].join("/"));
         assert_eq!(super::workspace_root_of(&levels(bound)), None, "past the bound");
