@@ -1,6 +1,8 @@
 //! Command-line entry points beyond plain `cargo xtask tidy`.
 //!
 //! - `cargo xtask tidy --file <path>` checks one file in the checkout around it.
+//! - `cargo xtask tidy --part <sources|documents|references>` checks one part of the checkout
+//!   around the current directory ([`Part`]); Bazel runs each part as a test over its files.
 //! - `cargo xtask tidy --root <dir> [--policy <dir>]` checks another tree with this binary.
 //! - `cargo xtask rules` prints the rules document, which is not committed (ADR-20261201-1517).
 //!
@@ -11,7 +13,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::{fs, io};
 
-use super::{Violation, check, check_with_policy, rules_doc};
+use super::{Part, Violation, check, check_part, check_with_policy, rules_doc};
 use crate::hook;
 
 /// Checks the tree at `root` with this binary's rules and prints the violations.
@@ -29,6 +31,18 @@ pub fn tidy(root: &str, policy: Option<&str>) -> ExitCode {
         None => check(Path::new(root)),
     };
     report(result)
+}
+
+/// Checks the part named `name` (`sources`, `documents` or `references`) of the checkout
+/// around the current directory, and prints its violations. Over every part, this is plain
+/// `cargo xtask tidy`.
+pub fn tidy_part(name: &str) -> ExitCode {
+    let Some(part) = Part::parse(name) else {
+        eprintln!("tidy --part: `{name}` is not a part: sources, documents or references");
+        return ExitCode::FAILURE;
+    };
+    assert!(Part::ALL.contains(&part), "the part is one of tidy's parts");
+    report(check_part(&crate::workspace_root(), part))
 }
 
 /// Exit code of `tidy --file` for a file that breaks a rule. Any other failure exits 1, so that

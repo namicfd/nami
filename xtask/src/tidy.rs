@@ -345,17 +345,130 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
     check_tree(root, Some(policy_root))
 }
 
+/// A part of [`check`]; the parts' violations together are [`check`]'s.
+///
+/// A build system runs each part over only the files it reads: a document edit leaves the
+/// sources' part alone, and a source edit the documents'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// Every file the walk lists, which is every file but the documents under `docs/`, with the
+    /// rules that add up over them: the `#[expect]` budget and each crate's assertion density.
+    Sources,
+    /// The documents with rules (the ADRs and the style guide), the plans, the ADR indexes, and
+    /// the documents generated from the registry.
+    Documents,
+    /// `adr-reference`: the ADRs that every walked file, document and agent file cites exist.
+    /// It reads every file, so any edit reruns it; it only scans text, so it is cheap.
+    References,
+}
+
+impl Part {
+    /// Every part, in the order [`check`] runs them.
+    pub const ALL: [Self; 3] = [Self::Sources, Self::Documents, Self::References];
+
+    /// The part that `cargo xtask tidy --part <name>` names: `sources`, `documents` or
+    /// `references`.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        let part = match name {
+            "sources" => Self::Sources,
+            "documents" => Self::Documents,
+            "references" => Self::References,
+            _ => return None,
+        };
+        assert!(Self::ALL.contains(&part), "a parsed part is one of the parts");
+        Some(part)
+    }
+}
+
+/// Checks one part of the workspace at `root` and returns its violations, sorted by path and
+/// line. Over [`Part::ALL`], the parts' violations are [`check`]'s.
+///
+/// # Errors
+///
+/// Returns an error if a directory or file that the part reads cannot be read.
+pub fn check_part(root: &Path, part: Part) -> io::Result<Vec<Violation>> {
+    check_parts(root, None, &[part])
+}
+
 /// Checks the tree at `root`, as [`check`] does without `policy_root` and as
 /// [`check_with_policy`] does with it.
 fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    check_parts(root, policy_root, &Part::ALL)
+}
+
+/// Checks `parts` of the tree at `root`; [`check_tree`] says what `policy_root` changes.
+fn check_parts(
+    root: &Path,
+    policy_root: Option<&Path>,
+    parts: &[Part],
+) -> io::Result<Vec<Violation>> {
     assert!(root.is_dir(), "tidy root must be a directory");
+    assert!(!parts.is_empty(), "tidy checks at least one part");
     let is_foreign = policy_root.is_some();
-    let is_registry_bound = |rule: &str| registry::REGISTRY_BOUND_RULES.contains(&rule);
     let mut violations = Vec::new();
+    for part in parts {
+        match part {
+            Part::Sources => violations.extend(check_sources(root, policy_root)?),
+            Part::Documents => violations.extend(check_documents(root, policy_root)?),
+            Part::References => violations.extend(adr::check_references(root)?),
+        }
+    }
+    assert!(
+        !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
+        "a foreign gate skips the rules that are bound to the registry"
+    );
+    violations.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+    Ok(violations)
+}
+
+/// True for a rule that compares the tree's documents with this binary's registry, which a
+/// foreign gate skips ([`check_with_policy`]).
+fn is_registry_bound(rule: &str) -> bool {
+    registry::REGISTRY_BOUND_RULES.contains(&rule)
+}
+
+/// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget, read
+/// from `policy_root` if given, and each crate's assertion density.
+fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
-    let mut paths = files_below(root, Path::new(""))?;
-    paths.extend(document_files(root)?);
-    for relative in &paths {
+    let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
+    violations.extend(workspace::density_violations(&tally.stats_by_crate));
+    let budget_root = policy_root.unwrap_or(root);
+    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
+    Ok(violations)
+}
+
+/// [`Part::Documents`]: the source rules on the documents, then the rules on the plans, the ADR
+/// indexes and the generated documents. A foreign gate (`policy_root`) skips the planned tasks'
+/// rule.
+fn check_documents(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
+    let paths = document_files(root)?;
+    let mut tally = workspace::Tally::new();
+    let mut violations = check_files(root, &paths, policy_root, &mut tally)?;
+    assert_eq!(tally.expect_count, 0, "documents hold no Rust, so no #[expect]");
+    assert!(tally.stats_by_crate.is_empty(), "documents lie in no crate");
+    violations.extend(plan::check(root)?);
+    violations.extend(adr::check(root)?);
+    violations.extend(rules_doc::check(root)?);
+    if policy_root.is_none() {
+        violations.extend(rules_doc::check_planned_tasks(root)?);
+    }
+    Ok(violations)
+}
+
+/// Runs the source rules on each of `paths` below `root` and adds their counts to `tally`. A
+/// foreign gate (`policy_root`) drops the violations of the rules bound to the registry.
+fn check_files(
+    root: &Path,
+    paths: &[PathBuf],
+    policy_root: Option<&Path>,
+    tally: &mut workspace::Tally,
+) -> io::Result<Vec<Violation>> {
+    let is_foreign = policy_root.is_some();
+    let mut violations = Vec::new();
+    for relative in paths {
         let kind = FileKind::of(relative);
         let text = if kind.reads_text() {
             fs::read_to_string(root.join(relative))?
@@ -369,20 +482,6 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
         tally.add(relative, report.expect_count, report.stats);
     }
-    violations.extend(workspace::density_violations(&tally.stats_by_crate));
-    let budget_root = policy_root.unwrap_or(root);
-    violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
-    violations.extend(plan::check(root)?);
-    violations.extend(adr::check(root)?);
-    violations.extend(rules_doc::check(root)?);
-    if !is_foreign {
-        violations.extend(rules_doc::check_planned_tasks(root)?);
-    }
-    assert!(
-        !is_foreign || !violations.iter().any(|violation| is_registry_bound(violation.rule)),
-        "a foreign gate skips the rules that are bound to the registry"
-    );
-    violations.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
     Ok(violations)
 }
 
@@ -729,6 +828,37 @@ mod tests {
         assert_eq!(fired(&own), BTreeSet::from(registry::REGISTRY_BOUND_RULES));
         let foreign = check_with_policy(tree.root(), policy.root()).unwrap();
         assert_eq!(foreign, Vec::new(), "a foreign gate does not judge another registry");
+    }
+
+    // Goal: tidy's parts together are the whole check, and each reports only what it reads, so
+    // that a build system may run each part over just those files. Method: violations in a
+    // clean workspace's sources, documents and citations; the parts' violations, merged and
+    // sorted, are the whole check's, and each part reports only its own kind.
+    #[test]
+    fn the_parts_together_are_the_whole_check() {
+        use super::{Part, check_part};
+        let tree = clean_workspace("parts-tree");
+        tree.write("crates/demo/src/lib.rs", "fn a() { loop {} }\n");
+        tree.write("crates/demo/Cargo.toml", "[dependencies]\nserde = \"1\"\n");
+        tree.write("docs/design/0001-x.md", "- Status: Accepted\n");
+        tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- Tidy sees it. `[tidy:no-such]`\n");
+        // Built at run time, so that this file cites no missing ADR itself.
+        tree.write("crates/demo/src/cites.rs", &format!("//! See ADR-{}.\n", "9999"));
+        let parts = Part::ALL.map(|part| check_part(tree.root(), part).unwrap());
+        let [sources, documents, references] = &parts;
+        assert!(parts.iter().all(|found| !found.is_empty()), "each part finds its violations");
+        let in_docs = |violation: &super::Violation| violation.path.starts_with("docs");
+        assert!(!sources.iter().any(in_docs), "the sources part reports no document");
+        assert!(documents.iter().all(in_docs), "the documents part reports only documents");
+        let cited = |violation: &super::Violation| violation.rule == "adr-reference";
+        assert!(references.iter().all(cited), "the references part reports only citations");
+        assert!(!sources.iter().chain(documents).any(cited), "citations are judged once");
+        let mut merged = parts.concat();
+        merged.sort_by(|a, b| (&a.path, a.line, a.rule).cmp(&(&b.path, b.line, b.rule)));
+        assert_eq!(merged, check(tree.root()).unwrap(), "the parts are the whole check");
+        let names = ["sources", "documents", "references"];
+        assert_eq!(Part::ALL.map(Some), names.map(Part::parse), "each part has its name");
+        assert_eq!(Part::parse("all"), None, "only the parts are names");
     }
 
     // Goal: a foreign gate still runs every other rule, the guards against a committed rules
