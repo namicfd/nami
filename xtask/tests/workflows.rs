@@ -68,6 +68,7 @@ fn jobs(workflow: &str) -> Vec<Job> {
 /// whose value holds no quote or is quoted whole. Known limit: in a plain value with a quote
 /// inside, such as `run: echo " #" && just test`, YAML ends the value at ` #` and this keeps the
 /// rest, so the check may count a command that does not run, and asks its job for the install.
+/// Backslash escapes are not read: a `#` after an escaped quote may end a line too early.
 fn without_comment(line: &str) -> &str {
     let mut quote = None;
     let mut previous = ' ';
@@ -173,6 +174,8 @@ fn test_jobs_are_found_in_every_shape() {
         "        run: cargo +nightly nextest run --locked\n",
         "  member:\n    steps:\n      - working-directory: apps/taskui\n",
         "        run: cargo test --locked\n",
+        "  members:\n    steps:\n      - working-directory: apps/taskui\n",
+        "        run: cargo nextest run --workspace --locked\n",
         "  up:\n    steps:\n      - working-directory: lints/..\n        run: cargo test\n",
         "  next:\n    steps:\n      - working-directory: lints\n        run: echo\n",
         "      - name: t\n        run: cargo test --locked\n",
@@ -200,6 +203,7 @@ fn test_jobs_are_found_in_every_shape() {
         "root",
         "toolchain",
         "member",
+        "members",
         "up",
         "next",
         "script",
@@ -245,8 +249,28 @@ fn test_commands_are_found_in_every_spelling() {
 // `test-checked`, which run cargo's tests, and `check` and `check-full`, which depend on them.
 #[test]
 fn the_test_recipes_are_read_from_the_justfile() {
-    let recipes = test_recipes();
+    let recipes = test_recipes(&read("justfile"));
     assert_eq!(recipes, ["check", "check-full", "test", "test-checked"], "the test recipes");
+}
+
+// Goal: a recipe's lines are read without just's `@` and `-` prefixes, and an alias of a test
+// recipe is a test recipe, while a recipe and an alias that run no tests are not. A job that
+// runs such a recipe or alias, or any recipe whose name starts with `test`, is selected.
+#[test]
+fn recipes_are_read_through_prefixes_and_aliases() {
+    let justfile = concat!(
+        "set shell := [\"bash\", \"-c\"]\n",
+        "slow:\n    @cargo nextest run --workspace\n",
+        "loose:\n    -cargo test\n",
+        "fmt:\n    @cargo fmt\n",
+        "alias s := slow\n",
+        "alias f := fmt\n",
+    );
+    let recipes = test_recipes(justfile);
+    assert_eq!(recipes, ["loose", "s", "slow"], "the recipes that run the tests");
+    let tests = |command: &str| runs_the_tests(command, &recipes).is_some();
+    assert!(tests("run: just s") && tests("run: just test-later"), "an alias, a `test` name");
+    assert!(!tests("run: just f") && !tests("run: just fmt"), "nothing that runs no tests");
 }
 
 // Goal: the check accepts a job that installs the driver before its tests, and rejects the same
@@ -375,7 +399,7 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 /// tests of the workspace its step's `working-directory:` is in (`in_root_workspace`), such as
 /// `lints/`'s own.
 fn first_tests(job: &Job) -> Option<(usize, usize)> {
-    let recipes = test_recipes();
+    let recipes = test_recipes(&read("justfile"));
     for step in steps_of(job) {
         let lines = job.lines.get(step.clone()).expect("a step's lines are the job's");
         let indents = job.indents.get(step.clone()).expect("a step's indents are the job's");
@@ -503,16 +527,21 @@ enum Runner {
 /// `ci.yml` uses: `run: <command>`, `- run: <command>`, or a line of a `run: |` block. The
 /// command is cut into words at spaces, quotes and the shell's `;`, `&`, `|`, `(`, `)` and
 /// backquote. It runs the tests through `just` followed by a recipe of `recipes`
-/// (`test_recipes`), or through the words `cargo test` or `cargo nextest run`, with an optional
-/// `+<toolchain>` after `cargo`; `cargo` and `just` may be called by a path (`names`). The word
-/// `--all`, or the text `--workspace` anywhere in the command, makes cargo's the workspace's tests
-/// wherever it runs. A step's `name:` runs nothing. The root `Cargo.toml` is a virtual manifest
-/// with no `default-members`, so cargo's tests at the root are every member's, with or without
-/// `--workspace`.
+/// (`test_recipes`) or one whose name starts with `test`, as the line match before the step
+/// reading counted `just test` by its text, or through the words `cargo test` or `cargo nextest
+/// run`, with an optional `+<toolchain>` after `cargo`; `cargo` and `just` may be called by a path
+/// (`names`). The word `--all`, or the text `--workspace` anywhere in the command, makes cargo's
+/// the workspace's tests wherever it runs. A step's `name:` runs nothing. The root `Cargo.toml` is
+/// a virtual manifest with no `default-members`, so cargo's tests at the root are every member's,
+/// with or without `--workspace`.
 ///
 /// Known limit: other spellings are not matched, and a job that uses only them is not checked
 /// at all, such as `cargo` split from `test` by a trailing `\`, a flag between `cargo` and
-/// its subcommand (`cargo --locked test`), and cargo's aliases such as `cargo t`.
+/// its subcommand (`cargo --locked test`), and cargo's aliases such as `cargo t`. Spellings
+/// made to escape the match, such as a quoted piece of a word (`c"argo" test`) or an escape
+/// (`\cargo test`), are not matched either, nor are backslash escapes read in
+/// `without_comment`; and `..` is resolved by name in `in_root_workspace`, so a symbolic link
+/// below `lints/` could make `lints/<link>/..`, which reads as `lints/`, another directory.
 /// Such a job still fails when it runs taskui's renders on a runner without a Vulkan driver, so
 /// a missing install shows as a red run; what goes unchecked for it is an `if:` or
 /// `continue-on-error:` that hides its tests. Some commands are counted that run fewer tests or
@@ -532,7 +561,7 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         unquoted.split(separator).map(|segment| segment.split_whitespace().collect()).collect();
     let just = segments.iter().any(|words| {
         let mut after = words.iter().skip_while(|word| !names(word, "just")).skip(1);
-        after.any(|word| recipes.iter().any(|recipe| recipe == word))
+        after.any(|word| word.starts_with("test") || recipes.iter().any(|recipe| recipe == word))
     });
     if just {
         return Some(Runner::Just);
@@ -556,22 +585,28 @@ fn names(word: &str, program: &str) -> bool {
     word.rsplit('/').next() == Some(program)
 }
 
-/// The recipes of the root justfile that run the workspace's tests: those whose lines run them
-/// (`runs_the_tests`, at the root), and those that depend on or run such a recipe, as `check`
-/// depends on `test`. A recipe's header is a line at the left margin, `<name> [arguments]:
-/// <dependencies>`, and its lines are the indented lines below it. A setting such as
-/// `set shell := ...` reads as a recipe with no lines, which runs nothing.
-fn test_recipes() -> Vec<String> {
-    let justfile = read("justfile");
+/// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those whose
+/// lines run them (`runs_the_tests`, at the root), and those that depend on or run such a
+/// recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
+/// `<name> [arguments]: <dependencies>`, and its lines are the indented lines below it, read
+/// without just's `@` (quiet) and `-` (ignore errors) prefixes. An alias, `alias <name> :=
+/// <recipe>`, depends on its recipe. A setting such as `set shell := ...` reads as a recipe with
+/// no lines, which runs nothing.
+fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
     for line in justfile.lines() {
         if line.starts_with([' ', '\t']) {
             let recipe = recipes.last_mut().expect("a recipe's lines come after its header");
-            recipe.2.push(line.trim());
+            recipe.2.push(line.trim().trim_start_matches(['@', '-']));
             continue;
         }
         let header = without_comment(line).trim();
         if header.is_empty() {
+            continue;
+        }
+        if let Some(alias) = header.strip_prefix("alias ") {
+            let (name, target) = alias.split_once(":=").expect("an alias names its recipe");
+            recipes.push((name.trim(), vec![target.trim()], Vec::new()));
             continue;
         }
         let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
