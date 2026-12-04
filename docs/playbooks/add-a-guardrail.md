@@ -78,8 +78,8 @@ Then run `cargo xtask ratchet snapshot --update`. It writes `xtask/fixtures/tidy
 (ADR-20261204-1253): the rule's table rows and what tidy reports on its fixtures. A change to an
 existing rule updates that rule's snapshot, and those of other rules whose fixtures it touches;
 commit them. If the update refuses because it loosens a snapshot, fix the rule: a pair that a
-firing fixture no longer reports, or a passing fixture that reports anything new, is the
-loosening the ratchet fails in CI too.
+firing fixture no longer reports, or a passing fixture that reports anything other than before,
+is a loosening. The ratchet fails it in CI too, wherever its placements meet it.
 
 ### A dylint lint
 

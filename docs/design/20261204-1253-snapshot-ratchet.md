@@ -38,10 +38,11 @@ placement: the spot check is all of them.
      (ADR-0022, point 3): `rule <kind>`, and `ban <table> <scope> banned=.. allowed=..`;
    - for each of the id's two fixtures, each `(rule, line)` pair that tidy reports on it at its
      virtual path, or `-` when it reports nothing;
-   - for a firing fixture, the same at a fixed path in each of 12 class directories, each
-     crate's code and tests, `docs`, `lints/src`, `xtask/src` and `xtask/tests`
-     (`snapshot.<kind>`), wherever tidy reports anything there; so the file also records where a
-     rule applies, which a narrowed scope changes;
+   - for a firing fixture, the same at a fixed path (`snapshot.<kind>`) in each of 10 class
+     directories that tidy's walk reads: the `src` of each of the five crates, the `tests` of
+     the two crates that have them, `lints/src`, `xtask/src` and `xtask/tests`; wherever tidy
+     reports anything there. So the file also records which of these classes a rule applies
+     in, which a narrowed scope changes;
    - `fires tree` or `passes tree` for a fixture whose check reads the tree (an ADR, the style
      guide, a crate's manifest: 12 of the 66). The snapshot leaves these to the ratchet, which
      judges them on a real tree.
@@ -155,7 +156,7 @@ placement: the spot check is all of them.
   A PR that forgets fails `just check` with the command to run.
 - **CI time.** Stage 1 adds 0.08 s. Stage 2 cuts the tidy corpus's whole-tree runs from 250 to
   about 22: about 150 s of CPU a ratchet run, 21 s to about 3 s of wall time on 8 threads, and
-  more on GitHub's 4-core runners. Stage 3 adds a few seconds (about 460 `tidy --file` runs at
+  more on GitHub's 4-core runners. Stage 3 adds a few seconds (about 400 `tidy --file` runs at
   5 ms) and saves none: the CI ratchet stays uncached, because the placements still follow the
   head. The larger costs are elsewhere: mutation testing (640 s, #403 to #405) and CI tool setup
   (479 to 532 s, #401).
@@ -209,8 +210,8 @@ placement: the spot check is all of them.
   0.10 s), `cargo xtask ratchet snapshot` 0.08 s (debug build). From #406: a local ratchet run on
   a rule-path edit 662 s, mutants 640 s, the tidy corpus 21 s wall and 155 s summed; CI's
   `ratchet (head)` 586 to 726 s, of which 479 to 532 s tool setup.
-- **The snapshot**: 49 files, 681 data lines: 263 cells (27 firing and 27 passing cases at their
-  own paths, 209 class cells) and 12 cases left to the ratchet.
+- **The snapshot**: 49 files, 605 data lines: 231 cells (27 firing and 27 passing cases at their
+  own paths, 177 class cells) and 12 cases left to the ratchet.
 - **Probabilities**: one minus `C(280 - m, k) / C(280, k)`, sampling without replacement.
 - **Prior art**: committed baselines (Metalava API files, `buf breaking`, rustc's `.stderr` UI
   files) and git-ref ratchets (Spotless `ratchetFrom`), from #406's research comment.
