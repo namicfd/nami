@@ -199,7 +199,7 @@ fn cargo_xtask_is_not_a_mutation_run() {
         "  xtask:\n    steps:\n      - run: cargo xtask mutants plan --out plan\n",
         "  substituted:\n    steps:\n      - run: out=$(cargo xtask mutants record)\n",
         "  after:\n    steps:\n      - run: cargo xtask mutants plan && cargo mutants\n",
-        "  same:\n    steps:\n      - run: x=$(cargo xtask a) cargo mutants\n",
+        "  same:\n    steps:\n      - run: x=$(cargo xtask mutants plan) cargo mutants\n",
         "  binary:\n    steps:\n      - run: cargo-mutants xtask mutants\n",
         "  other:\n    steps:\n      - run: cargo xtask mutants run\n",
         "  later:\n    steps:\n      - run: cargo xtask ratchet mutants\n",

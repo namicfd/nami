@@ -87,7 +87,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    this ADR.
 5. **The store stays on GitHub's runners.** The plan and record jobs, on GitHub's runners,
    restore and save it. The shards on the home runner download only this run's
-   `mutants-plan-shards` artifact, the arguments that name their mutants; the plan with the
+   `mutants-plan-shards` artifact, the arguments that name their mutants and their counts; the
+   plan with the
    old store goes as another artifact only to the record job (ADR-20261202-2031, point 5,
    holds).
 6. **A lost store starts again.** A store that GitHub evicted or that cannot be read counts as
@@ -104,9 +105,9 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    word of the command as before. This narrows the check by exactly those two commands: any other
    `cargo xtask` command with a word `mutants` still counts (`cargo xtask mutants run`), and so does
    a cargo-mutants run after them on the same line, in a later command or in the same one
-   (`x=$(cargo xtask a) cargo mutants`); test shapes pin these. Installing the driver in the plan
-   and record jobs instead would not do, since the test also forbids a job-level `if:`, and the plan
-   job runs only on the schedule and by hand.
+   (`x=$(cargo xtask mutants plan) cargo mutants`); test shapes pin these. Installing the driver in
+   the plan and record jobs instead would not do, since the test also forbids a job-level `if:`, and
+   the plan job runs only on the schedule and by hand.
 
 ## Enforcement
 

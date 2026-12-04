@@ -152,7 +152,8 @@ jobs:
             printf '{"k":%d,"label":"%d/%d"}\n' "$k" "$(( k + 1 ))" "$shards"
           done | paste -sd, -)
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
-      # Two artifacts: the shards download only their arguments, the names of their mutants;
+      # Two artifacts: the shards download only their arguments, the names of their mutants,
+      # and their counts;
       # the whole plan, with the old store, goes only to the record job on GitHub's runners.
       - uses: actions/upload-artifact@v7
         with:
@@ -172,7 +173,8 @@ jobs:
   # GitHub's runners when it is unset (ADR-20261202-2031,
   # docs/operations/self-hosted-runners.md). They restore no outcome store, and on the home
   # runner no cache at all: they download only this run's `mutants-plan-shards` artifact, the
-  # arguments that name their mutants, and the store stays on GitHub's runners.
+  # arguments that name their mutants and how many those arguments test, and the store stays
+  # on GitHub's runners.
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
