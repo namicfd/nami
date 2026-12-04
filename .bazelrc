@@ -9,9 +9,10 @@ common --enable_bzlmod
 common --lockfile_mode=update
 
 build --incompatible_strict_action_env
-# No bazel-* symlinks at the root: tidy walks the tree, follows them into the output base and
-# fails. Use `bazel/bazel.sh info bazel-bin` instead.
-build --symlink_prefix=/
+# Bazel's convenience links go in .bazel/ (.bazel/bin, .bazel/testlogs, ...), never as bazel-*
+# at the root: tidy and the ratchet skip .bazel/ at the root like target/, .bazelignore keeps
+# Bazel's own globs out of it, and .gitignore keeps it out of git.
+build --symlink_prefix=.bazel/
 test --test_output=errors
 test --test_summary=terse
 # xtask test binaries run through their xtask_test.sh wrappers, never directly.

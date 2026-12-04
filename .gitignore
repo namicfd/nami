@@ -7,7 +7,7 @@
 
 # Bazel proof of concept: local tools and outputs.
 /tools-local/
-/bazel-*
+/.bazel/
 /.bazelrc.local
 /.bazel-out-root/
 /.bazel-disk-cache/
