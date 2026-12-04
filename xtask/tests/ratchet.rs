@@ -620,7 +620,8 @@ fn a_loosened_tidy_rule_fails() {
 // shows; the summary lists the edit and both verdict lines name the class. The reviewer app's
 // approval of the head settles it, and stands in for a hunk without a mutant of its own; so
 // does a code owner's approval. A hunk without a mutant is still unproven without them,
-// though another hunk of the same workspace has one.
+// though another hunk of the same workspace has one. With mutation testing off, the app's
+// approval still settles the edit, and its note counts no hunk, since none was checked.
 #[test]
 fn an_edit_needs_the_reviewer_app_s_approval() {
     let case = Case::new("edit");
@@ -660,6 +661,15 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
+    // With mutation testing off, as in CI (ADR-20261204-2002), no hunk is checked, and the note
+    // counts none.
+    let mut no_mutants = case.tools(&HONEST, &APPROVED);
+    no_mutants.mutants = false;
+    let unchecked = check(&case.base(), &case.head(), &no_mutants).unwrap();
+    assert_eq!(unchecked.line(), "ratchet: pass (edit)", "{}", unchecked.summary());
+    let edit_note = unchecked.notes.iter().find(|note| note.starts_with("An edit")).unwrap();
+    assert!(edit_note.contains("no hunk was checked"), "{edit_note}");
+    assert!(!edit_note.contains(char::is_numeric), "no count: {edit_note}");
     let owner = FakeReviews { approval: Some(("owner", "head")), ..REVIEWED };
     let owned = check(&case.base(), &case.head(), &case.tools(&HONEST, &owner));
     assert_eq!(owned.unwrap().line(), "ratchet: pass (edit)", "a code owner's approval");
@@ -1240,6 +1250,31 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     refused.carried = Some(Err("unreadable".to_owned()));
     let skipped = judge_all(&case.base(), &case.head(), &queued, &refused);
     assert!(skipped.failed.is_empty(), "no carried evidence is read without mutation testing");
+}
+
+// Goal: with mutation testing off (`--no-mutants`), as CI runs the ratchet, it is no part of
+// the verdict (ADR-20261204-2002): a rule-path change that yields no mutant, unproven with
+// mutation testing on, passes as additive, with a note that mutation testing is off, and the
+// mutation steps run nothing.
+#[test]
+fn mutation_testing_off_is_no_missing_evidence() {
+    let case = Case::new("mutants-off");
+    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool {\n    true\n}\n");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "src/fake-mutants.txt", "");
+    }
+    let on = check_all(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
+    assert!(on.unproven.iter().any(|what| what.contains("yields no mutant")), "{}", on.summary());
+    let diff = case.place.path("work/mutants-xtask.diff");
+    fs::remove_file(&diff).expect("cargo-mutants ran with mutation testing on");
+    let mut tools = case.tools(&HONEST, &REVIEWED);
+    tools.mutants = false;
+    let off = check(&case.base(), &case.head(), &tools).expect("a verdict");
+    assert_eq!(off.line(), "ratchet: pass (additive)", "{}", off.summary());
+    assert!(!off.checks.contains(&Check::Mutants), "{}", off.summary());
+    let noted = off.notes.iter().any(|note| note.starts_with("Mutation testing is off"));
+    assert!(noted, "{}", off.summary());
+    assert!(!diff.exists(), "cargo-mutants did not run");
 }
 
 // Goal: an observation given the previous one takes its mutation and null-mutant runs when the
@@ -2305,11 +2340,13 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let loose_path = loose.display().to_string();
     let honest_args = ["--no-review", "--head-xtask", honest_path.as_str()];
     let loose_args = ["--no-review", "--head-xtask", loose_path.as_str()];
-    // Skipped checks are missing evidence, which no review by the owner stands in for: a local
-    // run that skips them gives no verdict.
+    // A skipped review check is missing evidence, which no review by the owner stands in for: a
+    // local run that skips it gives no verdict. Mutation testing that is off (`--no-mutants`, as
+    // in CI) is no part of the verdict (ADR-20261204-2002), so the skipped review check is the one
+    // thing unproven.
     let (code, line) = run(&base, &honest_args);
     assert_eq!(code, Some(2), "{line}");
-    assert!(line.starts_with("ratchet: no verdict (additive), 2 thing(s) unproven"), "{line}");
+    assert!(line.starts_with("ratchet: no verdict (additive), 1 thing(s) unproven"), "{line}");
     let (loose_code, loose_line) = run(&base, &loose_args);
     assert_eq!(loose_code, Some(1), "{loose_line}");
     let observations = case.place.path("observations.json");
