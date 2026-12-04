@@ -75,8 +75,8 @@ jobs:
   # only some of the mutants and the store remembers the rest:
   # - `mutants-full-shards` keys every mutant of the listing on what decides its outcome as far
   #   as its function shows: the function's text, the mutation, the package's manifest, the
-  #   ratchet's environment inputs (toolchain, `Cargo.lock`, cargo, nextest and cargo-mutants
-  #   configuration, this setup action), cargo-mutants' version and `MUTANTS_ARGS`
+  #   environment (toolchain, `Cargo.lock`, the workspace manifest, cargo, nextest and
+  #   cargo-mutants configuration, this setup action), cargo-mutants' version and `MUTANTS_ARGS`
   #   (`xtask/src/mutants/key.rs`). It plans tonight's mutants: the stored outcomes about to go
   #   stale, every mutant whose key the store lacks, then more of the oldest stored outcomes
   #   until a seventh of them is tested again, at most `PER_NIGHT_MAX` shards of `PER_SHARD`
