@@ -1,6 +1,6 @@
 # Self-hosted runners
 
-nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here. The policy is ADR-20261202-2031 (the nightly mutants shards), ADR-20261203-0937 (the required checks) and ADR-20261204-1236 (`main`'s pushes on GitHub's runners); this page says what contributors need, and how to set up and check the GitHub side is in [github-setup.md](github-setup.md), step 12.
+nami's CI runs on GitHub's hosted runners, except for the jobs listed here, which may run on a self-hosted runner on the maintainer's machine. The host, its image, the pool of runners, the gatekeeper's policy, the `nami-runners` app and the repository variables all belong to the maintainer. The host's own runbook is in the maintainer's local repository, not here. The policy is ADR-20261202-2031 (the nightly mutants shards), ADR-20261203-0937 (the required checks), ADR-20261204-1236 (`main`'s pushes on GitHub's runners) and ADR-20261204-0829 (merge groups on GitHub's runners); this page says what contributors need, and how to set up and check the GitHub side is in [github-setup.md](github-setup.md), step 12.
 
 ## The `nami-home` runner
 
@@ -11,7 +11,7 @@ nami's CI runs on GitHub's hosted runners, except for the jobs listed here, whic
 
 ## What a job there cannot reach
 
-A job on the home runner runs the code of `main`, of a pull request from `namicfd/nami` or of a merge group, build scripts and tests included, on the machine where the agents work. So the virtual machine is the boundary (ADR-20261202-2031, point 4; ADR-20261203-0937, point 6):
+A job on the home runner runs the code of `main`, or of a pull request from `namicfd/nami`, build scripts and tests included, on the machine where the agents work. So the virtual machine is the boundary (ADR-20261202-2031, point 4; ADR-20261203-0937, point 6):
 
 - it holds no app key: not `nami-agent`'s (where it lives: [github-setup.md](github-setup.md), step 5), not the `nami-runners` key, and none of the keys of `nami-ci` and `nami-reviewer`, which live only in their GitHub environments;
 - it shares no folder or mount with the host, so neither the maintainer's home directory nor the agents' checkouts are in it;
@@ -31,19 +31,19 @@ Two repository variables, each read as a job's `runs-on`, send two sets of jobs 
 | `NAMI_CHECKS_RUNNER` | `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)` (`checks`, `tests`, `release-checked`, `lints`) | `ci.yml` |
 | `NAMI_CHECKS_RUNNER` | `base gate`, `ratchet (head)` and `ratchet` (`base-gate`, `ratchet-head`, `ratchet`) | `guardrails.yml` |
 
-The jobs behind `NAMI_CHECKS_RUNNER` run at home for pull requests from `namicfd/nami` and merge groups. A push to `main` and a pull request from a fork always ask for `ubuntu-latest`; a push does so that it saves the caches that every run on GitHub's runners restores (ADR-20261204-1236). Their `runs-on` is
+The jobs behind `NAMI_CHECKS_RUNNER` run at home only for pull requests from `namicfd/nami`. Every other event, a merge group or a push to `main`, and a pull request from a fork always ask for `ubuntu-latest` (ADR-20261204-1236, ADR-20261204-0829): home queueing cannot time out the merge queue, and `main`'s pushes save on GitHub the caches that the merge groups restore, which a run at home never saves. Their `runs-on` is
 
 ```text
-${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
 ```
 
-On `merge_group` events `github.event.pull_request` is null, so the variable decides. The required checks keep their names.
+The required checks keep their names.
 
-**Set it up in this order** (ADR-20261203-0937, point 10; the steps are in [github-setup.md](github-setup.md), step 12). First the host side: its configuration installed, the image rebuilt with the gatekeeper's policy below, and the pool restarted with its 6 slots. Then, last, `NAMI_CHECKS_RUNNER`. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, the variable sends the required checks of every same-repository pull request and merge group home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows first is harmless while the variable is unset. The first pull request by `nami-agent[bot]` with its checks at home is the live test.
+**Set it up in this order** (ADR-20261203-0937, point 10; the steps are in [github-setup.md](github-setup.md), step 12). First the host side: its configuration installed, the image rebuilt with the gatekeeper's policy below, and the pool restarted with its 6 slots. Then, last, `NAMI_CHECKS_RUNNER`. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, the variable sends the required checks of every same-repository pull request home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows first is harmless while the variable is unset. The first pull request by `nami-agent[bot]` with its checks at home is the live test.
 
 Everything else stays on GitHub's runners: the aggregator `gate`, `ratchet (pull request head)`, the job that counts the shards, `ratchet (canonical diffs)`, `gate (macOS arm64)`, and every job of `mutants.yml`, `queue.yml`, `review.yml`, `ratchet-review.yml` and `pr-body.yml`. The test `xtask/tests/workflow_runners.rs` pins this: it fails if any other job asks for anything but `ubuntu-latest` or `macos-latest`, or if a listed job's `runs-on` changes.
 
-The setup action, `.github/actions/setup`, restores and saves its two caches only on GitHub's runners (`runner.environment == 'github-hosted'`). At home the image already holds the tools and the crates, and restoring a cached `target/` would download gigabytes over the maintainer's connection. Its step "Install pinned tools" then runs there and finds each tool already installed at its pinned version. Only runs on `main` save the caches, so `ci.yml`'s pushes to `main` run on GitHub's runners (ADR-20261204-1236): at home they would save nothing, and every run that restores them on GitHub's runners, such as a merge group sent there or any check while the variable is unset, would build from nothing. The judge `ratchet` uses no cache anywhere; on a pull request that changes `lints/`, it installs `cargo-dylint` into `RUNNER_TEMP`, at home too.
+The setup action, `.github/actions/setup`, restores and saves its two caches only on GitHub's runners (`runner.environment == 'github-hosted'`). At home the image already holds the tools and the crates, and restoring a cached `target/` would download gigabytes over the maintainer's connection. Its step "Install pinned tools" then runs there and finds each tool already installed at its pinned version. Only runs on `main` save the caches, and the merge groups restore them, so the jobs of `ci.yml` run `main`'s pushes on GitHub's runners (ADR-20261204-1236; ADR-20261204-0829, point 2): at home they would save nothing, and every merge group would build from nothing. The judge `ratchet` uses no cache anywhere; on a pull request that changes `lints/`, it installs `cargo-dylint` into `RUNNER_TEMP`, at home too.
 
 ## What may run there
 
@@ -63,7 +63,7 @@ nami-home runner refused this job: <reason>
 
 So the jobs that hold an app's key, in `queue.yml` and `review.yml`, never run at home, and neither do a fork's pull request's own runs. A fork's pull request runs its own workflow files, so it could ask for the runner's labels; the gatekeeper refuses it, and before that its workflows wait for the maintainer's approval (github-setup.md, step 1). The fork guard in `runs-on` only spares an honest fork that refusal.
 
-The merge queue is the exception: a `merge_group` event names no pull request, so a fork's pull request that the code owner approved and queued runs its merge group at home. That is code approved for `main`, which runs at home after the merge anyway (ADR-20261203-0937, point 4).
+A `merge_group` event names no pull request, so the gatekeeper still admits merge groups (ADR-20261203-0937, point 4), but the workflows send merge groups to `ubuntu-latest` (ADR-20261204-0829). A fork's pull request that the code owner approved runs at home only after the merge, through the nightly shards.
 
 ## Registration: the `nami-runners` app
 
@@ -74,8 +74,8 @@ The runners join the organisation's **Default** runner group. That group allows 
 ## When something goes wrong
 
 - **Look at the run's log first.** The job's first lines say where it ran: `Runner name: nami-home-…` for the home runner. The step "Set up runner" shows the gatekeeper's verdict, and a refusal's reason.
-- **A job waits for a runner and never starts:** the pool is down or full. A pull request's checks wait; a merge queue entry whose checks have not finished in 30 minutes times out and leaves the queue; GitHub cancels any job that waits more than 24 hours. The maintainer looks at the host, or deletes the variable.
+- **A job waits for a runner and never starts:** the pool is down or full. A pull request's checks wait; a merge group or a push to `main` never waits for the pool, because it runs on GitHub's runners (ADR-20261204-0829); GitHub cancels any job that waits more than 24 hours. The maintainer looks at the host, or deletes the variable.
 - **A job is killed for lack of memory** (a step ends with exit code 137, or the runner loses contact in the middle of a job): a slot has 12 GB, less than GitHub's 16 GB. The host's slot memory needs raising; meanwhile delete `NAMI_CHECKS_RUNNER`. It is not a flaky test.
 - **A refusal for a job that should run there:** compare the run's workflow, ref and event with the rules above. A job that should not run there must not ask for the labels.
 - **Anything on the host itself** (the pool, the virtual machines, the gatekeeper's own logs) is in the maintainer's local runbook.
-- **The quick fallback** is to delete the variable. Without `NAMI_CHECKS_RUNNER`, the next runs of the checks go to GitHub's runners, with their caches, as before; a job already waiting for the home runner keeps waiting until a new push to its pull request replaces its run (both workflows cancel a pull request's older run), its merge queue entry times out, or the maintainer cancels it. Without `NAMI_NIGHTLY_RUNNER`, the next night's shards run on GitHub's runners.
+- **The quick fallback** is to delete the variable. Without `NAMI_CHECKS_RUNNER`, the next runs of the checks go to GitHub's runners, with their caches, as before; a job already waiting for the home runner keeps waiting until a new push to its pull request replaces its run (both workflows cancel a pull request's older run) or the maintainer cancels it. Without `NAMI_NIGHTLY_RUNNER`, the next night's shards run on GitHub's runners.

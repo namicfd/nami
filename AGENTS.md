@@ -9,8 +9,8 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
 
 - `just check`: run before every commit, and make sure it passes. It runs fmt-check, tidy, clippy
   with warnings denied, the tests and the doctests.
-- `just check-full`: `just check` plus `cargo deny`, the dylint lints (no recursion, no naive
-  float sums) and the tests in the `release-checked` profile. This is what CI runs.
+- `just check-full`: `just check` plus `cargo deny`, the dylint lints (`cargo xtask rules`
+  lists them) and the tests in the `release-checked` profile. This is what CI runs.
 - `just fmt`: format everything.
 - `cargo nextest run -p <crate> <filter>`: run some tests while iterating.
 - `cargo xtask tidy`: style rules that clippy cannot express. `cargo xtask rules` prints them,
@@ -249,8 +249,8 @@ The authoritative list is `.github/CODEOWNERS`.
 - **Actions write is for re-runs only** (ADR-0023). You may re-run the latest run of a workflow
   when its failure's cause is gone. A `review` run costs model time: re-run it at most once
   per head. Never delete, cancel or disable anything in Actions, and never approve a fork's run.
-  Never approve a pull request from a fork either: its code would reach the merge queue, whose
-  checks run on the maintainer's runner (ADR-20261203-0937).
+  Never approve a pull request from a fork either: its code would reach `main`, whose nightly
+  mutants shards may run on the maintainer's runner (ADR-20261202-2031, ADR-20261204-0829).
 - **Tasks come from `docs/exec-plans/active/<plan>/tasks.json`** (format and rules:
   `docs/exec-plans/README.md`).
   - Find work with `cargo xtask task ready`, and take it with `cargo xtask task claim <id>`
