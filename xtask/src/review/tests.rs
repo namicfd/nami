@@ -1,10 +1,11 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
 use std::cell::RefCell;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic;
 use std::sync::atomic::AtomicU32;
-use std::{env, fs, process};
+use std::{env, fs, process, slice};
 
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
@@ -977,12 +978,13 @@ fn only_the_writer_takes_the_review_token() {
     let environment = |gh: &super::Gh| -> Vec<(String, Option<String>)> {
         let tokens = |name: &str| (name == "NAMI_REVIEW_TOKEN").then(|| "write".to_owned());
         let command = gh.command(&["x"], &tokens).expect("the token is set");
-        let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+        let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
         command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
     };
     let removed = ("NAMI_REVIEW_TOKEN".to_owned(), None);
     let (reads, writes) = super::clients(Path::new("."));
-    assert_eq!(environment(&reads), [removed.clone()], "GH_TOKEN, the read token, is inherited");
+    let hidden = slice::from_ref(&removed);
+    assert_eq!(environment(&reads), hidden, "GH_TOKEN, the read token, is inherited");
     let review = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
     assert_eq!(environment(&writes), [review, removed]);
 }
