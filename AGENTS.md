@@ -18,8 +18,9 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   Neither is committed (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
 - `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
-- `cargo xtask ratchet --base . --head <your tree> --no-review`: run inside a checkout of `main` to
-  see the findings and the class (`additive` or `edit`) of your rule change (ADR-0022). Without
+- `cargo xtask ratchet --base . --head <your tree> --no-review --no-mutants`: run inside a
+  checkout of `main` to see the findings and the class (`additive` or `edit`) of your rule change
+  (ADR-0022). `--no-mutants` skips mutation testing, as CI does (ADR-20261204-2002). Without
   the reviews the review check is skipped, which is missing evidence, so for a change to rule
   paths the local verdict line says `no verdict` even when CI would pass. Read the findings and
   the unproven items above it.
@@ -209,8 +210,9 @@ The protected paths are:
     fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,
     and its approval is what satisfies the ruleset's last-push rule). The check proves
-    that every case `main` writes down still holds, the rule tables only tighten, and mutation
-    testing misses nothing; an open request for changes or thread by the reviewer app
+    that every case `main` writes down still holds and the rule tables only tighten (mutation
+    testing runs only nightly, after merge: ADR-20261204-2002); an open request for changes or
+    thread by the reviewer app
     (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
     new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
