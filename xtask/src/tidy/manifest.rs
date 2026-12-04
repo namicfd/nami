@@ -72,17 +72,19 @@ fn continuation_lines(text: &str) -> Vec<bool> {
         continues.push(open.brackets > 0 || open.string.is_some());
         let before = open;
         lex_line(line, &mut open);
-        let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{').count();
-        assert!(
-            usize::try_from(open.brackets.saturating_sub(before.brackets))
-                .is_ok_and(|more| more <= opening),
-            "a line opens at most one array or inline table per bracket: {line}"
-        );
-        assert!(
-            open.string == before.string || line.contains("\"\"\"") || line.contains("'''"),
-            "a multi-line string opens or closes only at a delimiter: {line}"
-        );
+        // The count can also fall, as a line closes brackets.
+        let opened = open.brackets.saturating_sub(before.brackets);
+        let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{');
+        let brackets = u32::try_from(opening.count()).expect("a manifest line has < 2^32 bytes");
+        assert!(opened <= brackets, "a line opens one value at most per bracket: {line}");
+        if open.string != before.string {
+            assert!(
+                line.contains("\"\"\"") || line.contains("'''"),
+                "a multi-line string opens or closes only at a delimiter: {line}"
+            );
+        }
     }
+    assert_eq!(continues.len(), text.lines().count(), "the callers zip the flags with the lines");
     continues
 }
 
@@ -90,7 +92,8 @@ fn continuation_lines(text: &str) -> Vec<bool> {
 /// comment end with their line; a multi-line string, an array and an inline table do not.
 fn lex_line(line: &str, open: &mut Open) {
     let bytes = line.as_bytes();
-    // The quotes in a row from `index`, up to six: more than five is never valid TOML.
+    // The quotes in a row from `index`. Counting stops at six: an opening delimiter needs three
+    // quotes, and a closing run takes at most five, two of content and three of delimiter.
     let run_at = |index: usize, quote: u8| -> usize {
         let rest = bytes.get(index..).unwrap_or_default();
         rest.iter().take(6).take_while(|&&byte| byte == quote).count()
@@ -131,10 +134,9 @@ fn lex_line(line: &str, open: &mut Open) {
         }
     }
     assert_eq!(skip, 0, "the quotes of a delimiter are on its line: {line}");
-    assert!(
-        !escaped || single.or(open.string) == Some(b'"'),
-        "an escape is read only inside a basic string: {line}"
-    );
+    if escaped {
+        assert_eq!(single.or(open.string), Some(b'"'), "an escape is only in a basic string");
+    }
 }
 
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
@@ -885,8 +887,8 @@ mod tests {
         // Inside a dependency table such a line is still reported, as a line that is not
         // `name = ...`.
         assert_eq!(lines("[dependencies]\nlibm = { features = [\n[\"x\"]\n] }\n"), [3, 4]);
-        // A header-like line that cargo reads as string content is not reported any more: cargo
-        // applies no table there. A setting in a string is no lint either.
+        // A header-like line that cargo reads as string content applies no table, so it is not a
+        // header and is not reported. A setting in a string is no lint either.
         let in_string = |inner: &str| format!("note = \"\"\"\n{inner}\n\"\"\"\n");
         assert_eq!(workspace(&in_string("[patch.crates-io]")), []);
         assert_eq!(config(&in_string("[source.v]")), NONE);
