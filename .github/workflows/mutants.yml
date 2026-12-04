@@ -1,13 +1,12 @@
-# Mutation testing of a pull request's changed lines (ADR-0009). Advisory until it reliably fits
-# the time budget; then it becomes a required check with zero surviving mutants.
+# Mutation testing of a pull request's changed lines (ADR-0009). Advisory: it becomes a required
+# check on every pull request only if it becomes very cheap (ADR-20261204-1959, point 5).
 #
 # It is a workflow of its own, not a job in `ci.yml`, so that it can never decide `ci`'s
 # conclusion (#108): a job that hits its timeout is cancelled, `continue-on-error` does not cover
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
 #
-# ADR-0009 caps this check at a fixed time budget, and keeps it advisory until it fits the
-# gate's; this workflow's budget is 20 minutes a job, and a push may hold up to `SHARDS_MAX`
+# ADR-0009 caps this check at a fixed time budget; this workflow's budget is 20 minutes a job, and a push may hold up to `SHARDS_MAX`
 # runners for that long. A shard fails when cargo-mutants reports a
 # missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the
 # shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff

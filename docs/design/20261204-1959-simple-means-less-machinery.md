@@ -3,8 +3,8 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0009 (its plan for `cargo mutants --in-diff` on each PR to become blocking once
-  it reliably fits the gate's budget: it runs on every PR only if it becomes very cheap,
-  point 5)
+  it reliably fits the gate's budget: it becomes blocking on every PR only if it becomes very
+  cheap, point 5)
 - Summary: Take the simplest design that works. Build nothing special to soften a failure:
   let it fail hard, with one plain switch back. Caches are optimisations, old and new do not
   run side by side to save resources, and an expensive check does not run on every PR. A
@@ -28,8 +28,8 @@ kill 356 and wait until per-PR mutation checks were turned off. this is crazy."
 These are the maintainer's decisions of 2026-12-04:
 
 1. **Pragmatic over thorough.** Prefer the simplest thing that works. Small, related changes
-   may share one PR (ADR-20261203-1940, points 6 and 7, amended by ADR-20261204-1631, say
-   when).
+   may share one PR (ADR-20261203-1940, points 6 and 7, point 7 as amended by
+   ADR-20261204-1631, say when).
 2. **Simple means less machinery, not quieter failure.** Do not build special-case logic to
    soften a failure: no quiet skips, shadow or side-by-side runs, trial periods or extra
    toggles. Let it fail hard, and keep one plain switch or fallback to go back.
