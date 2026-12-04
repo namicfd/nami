@@ -4,9 +4,10 @@
 - Deciders: maintainer
 - Amends: ADR-0022 (point 1, the rule paths and the trusted core; point 3, the checks;
   Consequences)
-- Summary: A tidy workspace rule may have workspace cases, small broken trees in
-  `xtask/fixtures/workspace/<rule-id>/<case>.fixture`, and the ratchet requires the head's
-  `cargo xtask tidy --root` to report the case's rule wherever the base's tidy does. With
+- Summary: A tidy workspace rule may have workspace cases, small trees in
+  `xtask/fixtures/workspace/<rule-id>/`, and the ratchet requires the head's
+  `cargo xtask tidy --root` to report the case's rule exactly where the base's tidy does on a
+  firing case, and not at all on a passing one. With
   cases for their rules, `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rules_doc.rs`
   become rule paths, and so do the cases.
 
@@ -27,26 +28,33 @@ rule.
 
 ## Decision
 
-1. **Workspace cases.** A workspace case is a whole tree written as one text file,
-   `xtask/fixtures/workspace/<rule-id>/<case>.fixture`. Each of its files follows a line
-   `==> <path> <==`, and its text is the lines up to the next such line. The directory names the
-   rule the case must fire. A rule may have several cases: the `#[expect]` budget has one with a
-   budget one below the count, one with a budget one above it, and one whose budget is not a
-   number.
+1. **Workspace cases.** A workspace case is a whole tree written as one text file in
+   `xtask/fixtures/workspace/<rule-id>/`, the directory that names the case's rule: a firing
+   case, `<case>.fires.fixture`, on which the rule fires, or a passing case,
+   `<case>.passes.fixture`, on which it does not. Each of its files follows a line
+   `==> <path> <==`, and its text is the lines up to the next such line. A rule may have several
+   cases. The `#[expect]` budget has firing cases with a budget one below the count, one above
+   it, and one that is not a number, and a passing case whose budget equals the count: the
+   rule fires on a count off in either direction, so only the passing case shows a head that
+   counts one `#[expect]` more or fewer. Assertion density has a firing case with one crate per
+   kind of counted function, each holding one such function with one assertion, beside test
+   code, short functions, comments and strings that hold assertions and do not count.
 2. **The check.** It is part of the tidy corpus step of ADR-0022, point 3, and its findings are
    named `ratchet-workspace-corpus`.
    - The observer writes each base case into a scratch directory and runs the head's
      `cargo xtask tidy --root` on it.
-   - The judge writes the case again, runs the base's tidy on it, and requires from the head
-     every `(path, line)` at which the base reports the case's rule. Each one that the head
-     does not report is a finding. Reports of other rules are not compared.
+   - The judge writes the case again, runs the base's tidy on it, and compares the
+     `(path, line)` pairs at which each reports the case's rule. On a firing case, each pair of
+     the base's that the head does not report is a finding. On a passing case, each pair that
+     the head reports is a finding. Reports of other rules are not compared.
    - A case without its run, a run whose exit code disagrees with the violations it printed, a
-     run of no case, or a case whose rule the base's own tidy does not report gives no
-     verdict, and no approval settles it.
+     run of no case, a firing case whose rule the base's own tidy does not report, or a passing
+     case on which it does, gives no verdict, and no approval settles it.
    - The cases are part of the corpus fingerprint, so the observations must be of the base's
      cases.
-3. **A workspace case is a firing case.** The rule-set check counts a workspace case as a
-   rule's firing case: in the base for a rule of the base, and in the head for a new rule.
+3. **A firing workspace case is a firing case.** The rule-set check counts a firing
+   workspace case as a rule's firing case: in the base for a rule of the base, and in the head
+   for a new rule.
 4. **New rule paths.** `/xtask/fixtures/workspace/`, `/xtask/src/tidy/rules_doc.rs` and
    `/xtask/src/tidy/workspace.rs` join `RULE_PATHS`, and so lose their owner in
    `.github/CODEOWNERS`. The two modules join `RULE_MODULES`: their `check_*` call sites must
@@ -78,11 +86,11 @@ rule.
 - `xtask/src/ratchet/workspace_cases.rs`: the format (`files`, `cases`, `parse`), the observer
   (`observe`) and the judge (`judge`), called from `ratchet::observe` and `ratchet::judge_with`.
   Its tests:
-  - `every_workspace_case_fires_its_rule`: each case on `main` fires its rule under `main`'s
-    tidy, and the counting cases sit one step from the line, so a head that counts one
-    `#[expect]` more or fewer, or one assertion more, stops reporting one of them;
+  - `every_workspace_case_holds`: each firing case on `main` fires its rule under `main`'s
+    tidy and each passing case does not, and the counting cases sit one step from the line;
   - `every_rule_in_a_rule_path_has_a_case_on_main`;
-  - `the_head_must_report_each_case`, `missing_inputs_are_recorded`,
+  - `the_head_must_report_each_firing_case`, `the_head_must_accept_each_passing_case`,
+    `missing_inputs_are_recorded`,
     `cases_are_parsed_into_files`, `malformed_cases_are_refused`,
     `the_case_directory_is_read_strictly` and `cases_are_found_by_rule`.
 - `RULE_PATHS` in `xtask/src/ratchet/scope.rs` and the owner-less lines of `.github/CODEOWNERS`,
@@ -102,8 +110,11 @@ rule.
   fixtures, planted in the head tree, then miss their reports; one that narrows it misses
   `snapshot-draft`'s fixture.
 - Known limits:
-  - The cases only fire. A change that makes a workspace rule fire on a correct tree is not a
-    loosening, and `workspace_is_tidy` finds one that fires on `main`'s tree.
+  - Only `expect-budget` has a passing case. A change that makes another workspace rule fire
+    on a correct tree is not a loosening, and `workspace_is_tidy` finds one that fires on
+    `main`'s tree.
+  - A passing case also fails a change that only tightens, such as a budget that counts a new
+    form of `#[expect]`. Such a PR edits the case to match, which makes it an edit.
   - The `planned-task` case shows only that the rule fires when no task names a planned
     mechanism. It cannot pin which files count as tasks, since the planned ids change with the
     registry. The unit test `planned_mechanisms_need_tasks` and mutation testing cover that.
@@ -111,7 +122,7 @@ rule.
     head written to recognise a case could pass it. That needs code whose only purpose is to
     defeat the check (ADR-0022, point 4; ADR-20261202-1638).
   - Once `PLANNED` is empty, `planned-task` fires nowhere. The PR that removes its last row
-    must delete the case too, or `every_workspace_case_fires_its_rule` fails, and the ratchet
+    must delete the case too, or `every_workspace_case_holds` fails, and the ratchet
     reports that the head no longer fires the base's case. Retiring a rule already needs the
     admin bypass (ADR-0022).
 
@@ -134,3 +145,12 @@ rule.
 
 - Issue #54, filed by `nami-agent[bot]` during task issue-50 (the ratchet).
 - The tests named under Enforcement, on this ADR's PR.
+- `cargo xtask ratchet --no-review --no-mutants` with this ADR's branch as the base, on heads
+  that each loosen one rule in `workspace.rs` and change nothing else:
+
+  | Head | Verdict |
+  |---|---|
+  | `check_expect_budget` returns no violation when the count is below the budget | fail (edit): `under.fires.fixture`, `expect-budget` at `xtask/expect-budget.txt:1` |
+  | `expect_count` no longer counts inside `cfg_attr` and other nested groups | fail (edit): `exact.passes.fixture`, the head reports `expect-budget` |
+  | `crate_root` no longer counts `crates/<name>` as a crate | fail (edit): `one-function.fires.fixture`, three missing `assertion-density` reports |
+  | none, the branch itself | pass, outside the rule paths |

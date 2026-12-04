@@ -1,9 +1,10 @@
 //! The workspace corpus: the cases of tidy's workspace rules (ADR-20261204-0428).
 //!
 //! A workspace rule, such as `expect-budget` or `rules-doc`, reports on a whole tree, so its
-//! case is a whole tree: a small broken workspace, written as one text file at
-//! `xtask/fixtures/workspace/<rule-id>/<case>.fixture`. The directory names the rule the case
-//! must fire. The file holds every file of the tree, each after a line `==> <path> <==` that
+//! case is a whole tree, written as one text file in `xtask/fixtures/workspace/<rule-id>/`, the
+//! directory that names the rule. A firing case, `<case>.fires.fixture`, is a small broken
+//! workspace on which the rule fires; a passing case, `<case>.passes.fixture`, is one on which
+//! it does not. The file holds every file of the tree, each after a line `==> <path> <==` that
 //! names it, the way `head` prints several files:
 //!
 //! ```text
@@ -21,10 +22,14 @@
 //!
 //! For each base case the observer writes the tree into a scratch directory and runs the
 //! head's `cargo xtask tidy --root` on it ([`observe`]). The judge writes the tree again, runs
-//! the base's tidy on it, which is the code running here, and requires from the head every
-//! `(path, line)` at which the base reports the case's rule ([`judge`]). Reports of other rules
-//! are not compared: a case pins its own rule, and the rules that happen to fire on it as well,
-//! such as `planned-task` on every tree without plans, change with the registry.
+//! the base's tidy on it, which is the code running here, and compares what each reports of
+//! the case's rule, as `(path, line)` pairs ([`judge`]). On a firing case the head must report
+//! every pair the base reports; on a passing case, where the base reports none, the head must
+//! report none either. A passing case pins a count from both sides: `expect-budget` fires
+//! whether the count is above or below the budget, so only a tree whose count equals its budget
+//! shows a head that counts one more or one fewer. Reports of other rules are not compared: a
+//! case pins its own rule, and the rules that happen to fire on it as well, such as
+//! `planned-task` on every tree without plans, change with the registry.
 //!
 //! Known limit: the trees are not disguised the way the tidy corpus disguises its fixtures'
 //! headers, so a head written to recognise a case could pass it. That takes code whose only
@@ -43,8 +48,11 @@ use crate::tidy;
 /// Where the workspace cases live, relative to the root.
 pub(crate) const CASE_DIRECTORY: &str = "xtask/fixtures/workspace";
 
-/// The name ending of a case.
-const CASE_SUFFIX: &str = ".fixture";
+/// The name ending of a firing case.
+const FIRES_SUFFIX: &str = ".fires.fixture";
+
+/// The name ending of a passing case.
+const PASSES_SUFFIX: &str = ".passes.fixture";
 
 /// The start and the end of the line that names a file of a case.
 const HEADER: (&str, &str) = ("==> ", " <==");
@@ -58,11 +66,13 @@ const EXIT_TREE_VIOLATIONS: i32 = 1;
 /// Lines of a failing tool's output that a failure quotes.
 const QUOTED_LINES: usize = 8;
 
-/// A workspace case of the base, which must still fire through the head's tidy.
+/// A workspace case of the base, which must still hold through the head's tidy.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Case {
-    /// The id of the rule it must fire: the name of its directory.
+    /// The id of the rule it is about: the name of its directory.
     pub id: String,
+    /// True for `<case>.fires.fixture`, false for `<case>.passes.fixture`.
+    pub fires: bool,
     /// Its path below the root, which names it in runs and findings.
     pub file: String,
     /// The files of its tree: each path, relative to the tree, with its text.
@@ -70,7 +80,8 @@ pub(crate) struct Case {
 }
 
 /// The files of [`CASE_DIRECTORY`] below `root`, by path below `root`, with their bytes: each a
-/// regular file `<rule-id>/<case>.fixture`. A tree without the directory has no cases.
+/// regular file `<rule-id>/<case>.fires.fixture` or `<rule-id>/<case>.passes.fixture`. A tree
+/// without the directory has no cases.
 ///
 /// # Errors
 ///
@@ -96,14 +107,17 @@ pub(crate) fn files(root: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
         for name in sorted_entries(&root.join(&directory)).map_err(unreadable)? {
             let file = format!("{directory}/{name}");
             let is_file = fs::symlink_metadata(root.join(&file)).map_err(unreadable)?.is_file();
-            let stem = name.strip_suffix(CASE_SUFFIX).unwrap_or_default();
-            if !is_file || stem.is_empty() {
-                return Err(format!("{file} is no regular file `<case>{CASE_SUFFIX}`"));
+            let stem = name.strip_suffix(FIRES_SUFFIX).or_else(|| name.strip_suffix(PASSES_SUFFIX));
+            if !is_file || stem.is_none_or(str::is_empty) {
+                return Err(format!(
+                    "{file} is no regular file `<case>{FIRES_SUFFIX}` or `<case>{PASSES_SUFFIX}`"
+                ));
             }
             found.push((file.clone(), fs::read(root.join(&file)).map_err(unreadable)?));
         }
     }
-    assert!(found.iter().all(|(file, _)| file.ends_with(CASE_SUFFIX)), "only cases are listed");
+    let is_case = |file: &str| file.ends_with(FIRES_SUFFIX) || file.ends_with(PASSES_SUFFIX);
+    assert!(found.iter().all(|(file, _)| is_case(file)), "only cases are listed");
     Ok(found)
 }
 
@@ -141,7 +155,8 @@ pub(crate) fn cases(base: &Path) -> Result<Vec<Case>, String> {
         let text = String::from_utf8(bytes)
             .map_err(|_| format!("the base's {file} is not valid UTF-8"))?;
         let parsed = parse(&text).map_err(|reason| format!("the base's {file}: {reason}"))?;
-        found.push(Case { id, file, files: parsed });
+        let fires = file.ends_with(FIRES_SUFFIX);
+        found.push(Case { id, fires, file, files: parsed });
     }
     assert!(found.iter().all(|case| !case.files.is_empty()), "every case holds a file");
     Ok(found)
@@ -205,9 +220,9 @@ fn write(case: &Case, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// True if `root` holds a workspace case of the rule `id`: a regular file `<case>.fixture` in
-/// `xtask/fixtures/workspace/<id>/`, reached without a symbolic link. An id that is not one
-/// plain path component, which the head's registry could hold, has none.
+/// True if `root` holds a firing workspace case of the rule `id`: a regular file
+/// `<case>.fires.fixture` in `xtask/fixtures/workspace/<id>/`, reached without a symbolic link. An
+/// id that is not one plain path component, which the head's registry could hold, has none.
 ///
 /// # Errors
 ///
@@ -236,7 +251,7 @@ pub(crate) fn has_case(root: &Path, id: &str) -> Result<bool, String> {
     }
     for name in sorted_entries(&path).map_err(unreadable)? {
         let metadata = fs::symlink_metadata(path.join(&name)).map_err(unreadable)?;
-        if metadata.is_file() && name.len() > CASE_SUFFIX.len() && name.ends_with(CASE_SUFFIX) {
+        if metadata.is_file() && name.len() > FIRES_SUFFIX.len() && name.ends_with(FIRES_SUFFIX) {
             return Ok(true);
         }
     }
@@ -290,8 +305,8 @@ fn run_tidy(head_xtask: &Path, case: &Case, tree: &Path) -> Run {
 
 /// The workspace half of [`Step::TidyCorpus`]: judges the recorded runs of the head's tidy on
 /// the base's workspace cases, read from the base's own checkout. A case without its run, a run
-/// that cannot be read, a case the base's own tidy does not fire, or a run of no case each fail
-/// the step, and none of them drops a finding of another case. Without `observations` of these
+/// that cannot be read, a case that the base's own tidy does not hold, or a run of no case each
+/// fail the step, and none of them drops a finding of another case. Without `observations` of these
 /// trees it judges nothing: the tidy corpus's half of the step records that.
 pub(crate) fn judge(
     compared: &Compared<'_>,
@@ -311,7 +326,7 @@ pub(crate) fn judge(
         let tree = tools.work.join(format!("workspace-base-{index}"));
         let judged = base_reports(case, &tree).and_then(|expected| {
             let run = run_of(observed, case)?;
-            Ok(missing(case, &expected, &head_reports(case, run)?))
+            Ok(compare(case, &expected, &head_reports(case, run)?))
         });
         match verdict.inject(Step::TidyCorpus, tools, judged) {
             Ok(found) => found.into_iter().for_each(|finding| verdict.record(finding)),
@@ -345,8 +360,9 @@ fn run_of<'a>(observed: &'a Observations, case: &'a Case) -> Result<&'a Run, Str
 ///
 /// # Errors
 ///
-/// When the tree cannot be written, checked or removed, or the base does not report the rule:
-/// then the base is broken, and the ratchet cannot judge against it.
+/// When the tree cannot be written, checked or removed, or the base does not report the rule on
+/// a firing case or reports it on a passing one: then the base is broken, and the ratchet
+/// cannot judge against it.
 fn base_reports(case: &Case, tree: &Path) -> Result<BTreeSet<(String, u32)>, String> {
     write(case, tree).map_err(|error| format!("cannot write {}: {error}", case.file))?;
     let checked = tidy::check(tree);
@@ -359,10 +375,11 @@ fn base_reports(case: &Case, tree: &Path) -> Result<BTreeSet<(String, u32)>, Str
         .filter(|violation| violation.rule == case.id)
         .map(|violation| (violation.path.to_string_lossy().into_owned(), violation.line))
         .collect();
-    if pairs.is_empty() {
+    if pairs.is_empty() == case.fires {
+        let what = if case.fires { "does not fire" } else { "fires" };
         return Err(format!(
-            "the base's {} does not fire `{}` under the base's own tidy; the base is broken, and \
-             the ratchet cannot judge against it",
+            "the base's {} {what} `{}` under the base's own tidy; the base is broken, and the \
+             ratchet cannot judge against it",
             case.file, case.id
         ));
     }
@@ -396,26 +413,39 @@ fn head_reports(case: &Case, run: &Run) -> Result<BTreeSet<(String, u32)>, Strin
     Ok(pairs)
 }
 
-/// A finding for each pair of `expected` that the head did not report.
-fn missing(
+/// The findings for one case: on a firing case, each pair of `expected` that the head did not
+/// report; on a passing case, where `expected` is empty, each pair the head reported.
+fn compare(
     case: &Case,
     expected: &BTreeSet<(String, u32)>,
     found: &BTreeSet<(String, u32)>,
 ) -> Vec<Finding> {
+    assert!(case.fires || expected.is_empty(), "the base reports nothing on a passing case");
     let rule = &case.id;
-    let findings: Vec<Finding> = expected
-        .difference(found)
-        .map(|(path, line)| {
-            let message = format!(
+    let message = |path: &str, line: u32| {
+        if case.fires {
+            format!(
                 "this case breaks `{rule}` at {path}:{line}, which the base's tidy reports and \
                  the head's `cargo xtask tidy` does not, so the PR loosens `{rule}`; make it \
                  report this case again (ADR-20261204-0428)"
-            );
-            Finding::new(&case.file, Check::WorkspaceCorpus, message)
-        })
-        .collect();
-    assert!(findings.len() <= expected.len(), "at most one finding per expected report");
-    findings
+            )
+        } else {
+            format!(
+                "the head's `cargo xtask tidy` reports `{rule}` at {path}:{line} on this passing \
+                 case, which the base accepts, so the PR changes what `{rule}` counts or makes it \
+                 fire on a correct tree; make it accept this case again (ADR-20261204-0428)"
+            )
+        }
+    };
+    let differing: Vec<&(String, u32)> = if case.fires {
+        expected.difference(found).collect()
+    } else {
+        found.difference(expected).collect()
+    };
+    differing
+        .into_iter()
+        .map(|(path, line)| Finding::new(&case.file, Check::WorkspaceCorpus, message(path, *line)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -447,29 +477,37 @@ mod tests {
             .collect()
     }
 
-    // Goal: every workspace case on `main` fires its rule under `main`'s tidy, so that the
-    // ratchet can judge against it, and the counting cases sit one step from the line: a head
-    // that counts one more `#[expect]`, one fewer, or one more assertion stops firing them.
+    // Goal: every workspace case on `main` holds under `main`'s tidy, so that the ratchet can
+    // judge against it: a firing case fires its rule, a passing one does not. The counting cases
+    // sit one step from the line: each density crate holds one function of one kind with one
+    // assertion, so a head that counts one assertion more or drops that kind of function stops
+    // firing it, and the budget's passing case catches a count one off either way.
     #[test]
-    fn every_workspace_case_fires_its_rule() {
+    fn every_workspace_case_holds() {
         let all = cases(&crate::workspace_root()).unwrap();
-        let ids: Vec<&str> = all.iter().map(|case| case.id.as_str()).collect();
+        let ids: Vec<&str> =
+            all.iter().filter(|case| case.fires).map(|case| case.id.as_str()).collect();
         for id in ["assertion-density", "expect-budget", "planned-task", "rules-doc"] {
-            assert!(ids.contains(&id), "{id} has a workspace case");
+            assert!(ids.contains(&id), "{id} has a firing workspace case");
         }
-        let work = Scratch::new("workspace-cases-fire");
+        assert!(all.iter().any(|case| !case.fires), "a passing case");
+        let work = Scratch::new("workspace-cases-hold");
         let mut messages = Vec::new();
         for case in &all {
             let found = fired(case, work.root());
-            assert!(!found.is_empty(), "{} does not fire `{}`", case.file, case.id);
+            assert_eq!(!found.is_empty(), case.fires, "{} on `{}`: {found:?}", case.file, case.id);
             messages.extend(found);
         }
         let pinned = [
-            "crates/thin:0: 3 assertions across 2 non-trivial functions",
+            "crates/default:0: 1 assertions across 1 non-trivial functions",
+            "crates/free:0: 1 assertions across 1 non-trivial functions",
+            "crates/method:0: 1 assertions across 1 non-trivial functions",
             "xtask/expect-budget.txt:1: 7 `#[expect]` attributes, but the budget is 6",
             "xtask/expect-budget.txt:1: only 7 `#[expect]` attributes remain",
             "xtask/expect-budget.txt:1: the budget file must contain a single",
         ];
+        let density = messages.iter().filter(|message| message.starts_with("crates/")).count();
+        assert_eq!(density, 3, "only the three thin crates fall short: {messages:#?}");
         for start in pinned {
             let is_there = messages.iter().any(|message| message.starts_with(start));
             assert!(is_there, "a case reports `{start}`: {messages:#?}");
@@ -518,23 +556,30 @@ mod tests {
         }
     }
 
-    // Goal: the case directory holds only `<rule-id>/<case>.fixture`; anything else is refused,
-    // and a tree without it has no cases.
+    // Goal: the case directory holds only `<rule-id>/<case>.fires.fixture` and
+    // `<rule-id>/<case>.passes.fixture`; anything else is refused, and a tree without it has no
+    // cases.
     #[test]
     fn the_case_directory_is_read_strictly() {
         let tree = Scratch::new("workspace-cases-layout");
         assert_eq!(files(tree.root()), Ok(Vec::new()), "no directory, no cases");
-        tree.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fixture"), "==> docs/RULES.md <==\n");
+        let committed = format!("{CASE_DIRECTORY}/rules-doc/a.fires.fixture");
+        tree.write(&committed, "==> docs/RULES.md <==\n");
+        tree.write(&format!("{CASE_DIRECTORY}/rules-doc/b.passes.fixture"), "==> x <==\n");
         let listed = files(tree.root()).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].0, format!("{CASE_DIRECTORY}/rules-doc/a.fixture"));
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].0, committed);
         let read = cases(tree.root()).unwrap();
-        assert_eq!((read[0].id.as_str(), read[0].files.len()), ("rules-doc", 1));
+        let summary: Vec<(&str, bool, usize)> =
+            read.iter().map(|case| (case.id.as_str(), case.fires, case.files.len())).collect();
+        assert_eq!(summary, [("rules-doc", true, 1), ("rules-doc", false, 1)]);
         let strays = [
             ("rules-doc/notes.md", "no regular file"),
-            ("rules-doc/.fixture", "no regular file"),
-            ("rules-doc/deeper/a.fixture", "no regular file"),
-            ("top.fixture", "no directory named after a rule"),
+            ("rules-doc/a.fixture", "no regular file"),
+            ("rules-doc/.fires.fixture", "no regular file"),
+            ("rules-doc/.passes.fixture", "no regular file"),
+            ("rules-doc/deeper/a.fires.fixture", "no regular file"),
+            ("top.fires.fixture", "no directory named after a rule"),
         ];
         for (stray, why) in strays {
             let other = Scratch::new("workspace-cases-stray");
@@ -543,25 +588,28 @@ mod tests {
             assert!(error.contains(why), "{stray}: {error}");
         }
         let linked = Scratch::new("workspace-cases-link");
-        linked.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fixture"), "==> a <==\n");
-        let target = linked.root().join(CASE_DIRECTORY).join("rules-doc/a.fixture");
-        unix::fs::symlink(&target, target.with_file_name("b.fixture")).unwrap();
+        linked.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fires.fixture"), "==> a <==\n");
+        let target = linked.root().join(CASE_DIRECTORY).join("rules-doc/a.fires.fixture");
+        unix::fs::symlink(&target, target.with_file_name("b.fires.fixture")).unwrap();
         assert!(files(linked.root()).unwrap_err().contains("no regular file"), "a link");
         let garbled = Scratch::new("workspace-cases-garbled");
-        garbled.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fixture"), "no header\n");
-        assert!(cases(garbled.root()).unwrap_err().contains("rules-doc/a.fixture"));
+        garbled.write(&format!("{CASE_DIRECTORY}/rules-doc/a.fires.fixture"), "no header\n");
+        assert!(cases(garbled.root()).unwrap_err().contains("rules-doc/a.fires.fixture"));
     }
 
-    // Goal: a rule has a case only through a regular `.fixture` file in its own directory,
-    // reached without a link; an id that is no single path component has none.
+    // Goal: a rule has a firing case only through a regular `.fires.fixture` file in its own
+    // directory, reached without a link; a passing case alone is none, and an id that is no
+    // single path component has none.
     #[test]
     fn cases_are_found_by_rule() {
         let tree = Scratch::new("workspace-cases-has");
-        tree.write(&format!("{CASE_DIRECTORY}/a/one.fixture"), "==> x <==\n");
+        tree.write(&format!("{CASE_DIRECTORY}/a/one.fires.fixture"), "==> x <==\n");
         tree.write(&format!("{CASE_DIRECTORY}/b/notes.md"), "not a case\n");
         tree.write(&format!("{CASE_DIRECTORY}/c"), "a file, not a directory\n");
+        tree.write(&format!("{CASE_DIRECTORY}/f/one.passes.fixture"), "==> x <==\n");
+        tree.write(&format!("{CASE_DIRECTORY}/g/.fires.fixture"), "==> x <==\n");
         assert_eq!(has_case(tree.root(), "a"), Ok(true));
-        for id in ["b", "c", "d", "", "a/one.fixture", "..", "."] {
+        for id in ["b", "c", "d", "f", "g", "", "a/one.fires.fixture", "..", "."] {
             assert_eq!(has_case(tree.root(), id), Ok(false), "{id:?}");
         }
         let directory = tree.root().join(CASE_DIRECTORY);
@@ -605,35 +653,60 @@ mod tests {
     // does not is a finding, and one that does not answer, a run of no case, or a base whose
     // own tidy does not fire the case is no verdict.
     #[test]
-    fn the_head_must_report_each_case() {
+    fn the_head_must_report_each_firing_case() {
         let base = Scratch::new("workspace-cases-base");
-        let tree = "==> xtask/expect-budget.txt <==\n0\n==> docs/design/README.md <==\n# P\n";
-        let case = format!("{tree}==> docs/RULES.md <==\nA copy.\n");
-        base.write(&format!("{CASE_DIRECTORY}/rules-doc/committed.fixture"), &case);
+        let file = format!("{CASE_DIRECTORY}/rules-doc/committed.fires.fixture");
+        base.write(&file, &format!("{TREE}==> docs/RULES.md <==\nA copy.\n"));
         let bin = Scratch::new("workspace-cases-bin");
-        let reports = "[ -f docs/RULES.md ] && echo 'docs/RULES.md:0: error[rules-doc]: x' >&2 \
-                       && exit 1; exit 0";
-        let verdict = observe_and_judge(base.root(), &stand_in(&bin, reports), None);
+        let verdict = observe_and_judge(base.root(), &stand_in(&bin, REPORTS), None);
         assert_eq!((verdict.findings.len(), verdict.failed.len()), (0, 0), "{verdict:?}");
         assert!(verdict.checks.contains(&Check::WorkspaceCorpus), "the check ran");
         let silent = observe_and_judge(base.root(), &stand_in(&bin, "exit 0"), None);
         assert_eq!(silent.findings.len(), 1, "{silent:?}");
         assert!(silent.findings[0].message.contains("loosens `rules-doc`"));
-        assert_eq!(
-            silent.findings[0].place,
-            format!("{CASE_DIRECTORY}/rules-doc/committed.fixture")
-        );
+        assert_eq!(silent.findings[0].place, file);
         let other = "echo 'docs/RULES.md:0: error[other]: x' >&2; exit 1";
         let elsewhere = observe_and_judge(base.root(), &stand_in(&bin, other), None);
         assert_eq!(elsewhere.findings.len(), 1, "another rule does not stand in for it");
         let broken = observe_and_judge(base.root(), &stand_in(&bin, "exit 1"), None);
         assert!(broken.failed[0].contains("exited with Some(1)"), "{broken:?}");
-        let stray = observe_and_judge(base.root(), &stand_in(&bin, reports), Some("x.fixture"));
+        let stray = observe_and_judge(base.root(), &stand_in(&bin, REPORTS), Some("x.fixture"));
         assert!(stray.failed[0].contains("2 `tidy --root` run(s)"), "{stray:?}");
-        base.write(&format!("{CASE_DIRECTORY}/rules-doc/committed.fixture"), tree);
-        let unfired = observe_and_judge(base.root(), &stand_in(&bin, reports), None);
-        assert!(unfired.failed[0].contains("the base is broken"), "{unfired:?}");
+        base.write(&file, TREE);
+        let unfired = observe_and_judge(base.root(), &stand_in(&bin, REPORTS), None);
+        assert!(unfired.failed[0].contains("does not fire `rules-doc`"), "{unfired:?}");
     }
+
+    // Goal: on a passing case, the head must report nothing of the case's rule: a head that
+    // reports the rule there is a finding, another rule's report is not, and a base whose own
+    // tidy fires the passing case is no verdict.
+    #[test]
+    fn the_head_must_accept_each_passing_case() {
+        let base = Scratch::new("workspace-cases-passing");
+        let file = format!("{CASE_DIRECTORY}/rules-doc/absent.passes.fixture");
+        base.write(&file, TREE);
+        let bin = Scratch::new("workspace-cases-passing-bin");
+        let verdict = observe_and_judge(base.root(), &stand_in(&bin, REPORTS), None);
+        assert_eq!((verdict.findings.len(), verdict.failed.len()), (0, 0), "{verdict:?}");
+        let always = "echo 'docs/RULES.md:0: error[rules-doc]: x' >&2; exit 1";
+        let eager = observe_and_judge(base.root(), &stand_in(&bin, always), None);
+        assert_eq!(eager.findings.len(), 1, "{eager:?}");
+        assert!(eager.findings[0].message.contains("on this passing case"));
+        assert_eq!(eager.findings[0].place, file);
+        let other = "echo 'docs/RULES.md:0: error[other]: x' >&2; exit 1";
+        let elsewhere = observe_and_judge(base.root(), &stand_in(&bin, other), None);
+        assert_eq!(elsewhere.findings.len(), 0, "another rule is not this case's");
+        base.write(&file, &format!("{TREE}==> docs/RULES.md <==\nA copy.\n"));
+        let fired = observe_and_judge(base.root(), &stand_in(&bin, REPORTS), None);
+        assert!(fired.failed[0].contains("fires `rules-doc`"), "{fired:?}");
+    }
+
+    /// The smallest tree that tidy checks: a budget and the ADR directory.
+    const TREE: &str = "==> xtask/expect-budget.txt <==\n0\n==> docs/design/README.md <==\n# P\n";
+
+    /// A stand-in's body that reports `rules-doc` when the tree holds a rules document.
+    const REPORTS: &str = "[ -f docs/RULES.md ] && echo 'docs/RULES.md:0: error[rules-doc]: x' \
+                           >&2 && exit 1; exit 0";
 
     // Goal: a judge without observations of these trees judges nothing here, and a base whose
     // cases cannot be read fails the phase and the step without a run.
@@ -645,7 +718,7 @@ mod tests {
         let mut verdict = Verdict::default();
         judge(&compared, None, &mut verdict);
         assert_eq!(verdict, Verdict::default(), "nothing judged");
-        base.write(&format!("{CASE_DIRECTORY}/stray.fixture"), "==> a <==\n");
+        base.write(&format!("{CASE_DIRECTORY}/stray.fires.fixture"), "==> a <==\n");
         let mut observed = Observations::default();
         observe(&compared, Path::new("/no/xtask"), &mut observed);
         assert_eq!(observed.failures.len(), 1, "{:?}", observed.failures);
