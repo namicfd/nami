@@ -1,19 +1,21 @@
 //! Outcomes of mutation testing reused by a later observation with the same inputs
 //! (ADR-20261204-1241, amending ADR-0022): the outcome key.
 //!
-//! A pull request is observed again on every push. Without `--prior`, an observation runs every
-//! mutant of its rule-path diff, about ten minutes for a tidy change, even when the push changed
-//! nothing that those runs depend on: a merge of `main` that brought no change to the
-//! workspace's inputs, or a fix to an ADR. So the observer may be given the pull request's
-//! previous observation (`--prior`). A workspace whose [`Key`] equals the key that the previous
-//! mutation run recorded takes that run and its null-mutant run as they are, marked
-//! [`REUSED`], and cargo-mutants does not run for it ([`reusable`]). Every fresh run records its
-//! key ([`KEY`]), so that the next observation can reuse it.
+//! A pull request is observed again on every push, as GitHub's test merge with `main`. Without
+//! `--prior`, an observation runs every mutant of its rule-path diff, about ten minutes for a tidy
+//! change, even when nothing that those runs depend on changed in the test merge: a fix to an
+//! ADR, or any push while `main` did not move in the workspace's inputs. So the observer may be
+//! given the pull request's previous observation (`--prior`). A workspace whose [`Key`] equals
+//! the key that the previous mutation run recorded takes that run and its null-mutant run as
+//! they are, marked [`REUSED`], and cargo-mutants does not run for it ([`reusable`]). Every
+//! fresh run whose key can be read records it ([`KEY`]), so that the next observation can reuse
+//! it.
 //!
 //! **The key** of a workspace is what decides what its two runs report:
-//! - its build and test inputs in the head ([`inputs_of`]): its directory, the cargo manifests,
-//!   lockfile, toolchain file and the cargo and nextest configuration that apply to it, and the CI
-//!   setup that pins cargo-mutants and nextest;
+//! - its build and test inputs in the observed head, the test merge on a pull request
+//!   ([`inputs_of`]): its directory, the cargo manifests, lockfile, toolchain file and the cargo
+//!   and nextest configuration that apply to it, and the CI setup that pins cargo-mutants and
+//!   nextest;
 //! - the diff that cargo-mutants is given, as the path and the base text of each mutated file:
 //!   their head text is among the inputs.
 //!
@@ -293,8 +295,38 @@ mod tests {
         (scratch.root().join("base"), scratch.root().join("head"))
     }
 
-    // Goal: the key changes with every input of its workspace and with the base side of the
-    // diff, and with nothing else: a document, or the other workspace's inputs.
+    // Goal: a change to any entry of a workspace's inputs, a directory or a file, changes that
+    // workspace's key, and leaves the other workspace's key as it is unless the entry is its
+    // input too.
+    #[test]
+    fn every_input_is_in_the_key() {
+        let scratch = Scratch::new("ratchet-reuse-inputs");
+        let (base, head) = trees(&scratch);
+        let names = ["xtask", "lints"];
+        let keys = || names.map(|workspace| Key::of(&base, &head, workspace, &[]).unwrap());
+        let entries = INPUTS
+            .iter()
+            .flat_map(|(workspace, inputs)| inputs.iter().map(move |input| (*workspace, *input)));
+        let mut changes = 0_u32;
+        for (workspace, input) in entries {
+            let before = keys();
+            let probe = input.strip_suffix('/').map_or(input.to_owned(), |dir| format!("{dir}/p"));
+            changes += 1;
+            scratch.write(&format!("head/{probe}"), &format!("change {changes}\n"));
+            let after = keys();
+            let changed = names.map(|name| {
+                let index = usize::from(name == "lints");
+                before[index] != after[index]
+            });
+            let expected = names.map(|name| name == workspace || inputs_of(name).contains(&input));
+            assert_eq!(changed, expected, "{input}: which keys change, xtask's and lints'");
+        }
+        assert_eq!(changes, 10, "every entry of both workspaces was changed");
+    }
+
+    // Goal: the key changes with the workspace's own inputs, the base side of the diff and the
+    // set of mutated files; a document, the base's other files and the other workspace's own
+    // inputs leave it as it is.
     #[test]
     fn the_key_follows_the_inputs_and_the_diff() {
         let scratch = Scratch::new("ratchet-reuse-key");
@@ -378,9 +410,11 @@ mod tests {
         let (base, head) = trees(&scratch);
         let rule = "xtask/src/tidy/text.rs".to_owned();
         let key = Key::of(&base, &head, "xtask", &[&rule]).unwrap();
-        let fresh = run("mutants", 0, &key, "1");
+        let mut fresh = run("mutants", 0, &key, "1");
         let unused = || -> Result<Key, String> { panic!("a fresh run's key is not computed") };
         assert_eq!(check(&fresh, unused), Ok(None), "a fresh run");
+        let _key = fresh.files.remove(KEY);
+        assert_eq!(check(&fresh, unused), Ok(None), "a fresh run without a key");
         let prior = Observations {
             commit: "c".to_owned(),
             pr_head: "p".to_owned(),
