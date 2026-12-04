@@ -71,8 +71,10 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 
 ## Consequences
 
-- In every crate except `xtask`, a call resolves statically or is a named exception, so
-  `nami_recursion` has no `dyn` call and no stored function pointer to miss there. The one
+- In every crate except `xtask`, outside `#[cfg(test)]` modules, a call resolves statically or
+  is a named exception, so `nami_recursion` has no `dyn` call and no stored function pointer to
+  miss there. In `#[cfg(test)]` modules, which `cargo xtask dylint` checks too
+  (`--all-targets`), the gap stays open. The one
   exception, in `apps/taskui`, hands a `dyn` value to gpui, which calls it; a cycle through it
   would cross crates, which the lint does not follow in any case. Dylint skips `taskui` until
   the lints move to a newer nightly (ADR-20261203-0900).
@@ -86,9 +88,9 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   through an associated type or `dyn Trait`), and listed in the lint's module doc.
 - A UI case may use any indirection. That is the point of a UI case; a lint's own code in
   `lints/src/` is covered.
-- **Known limits of the walk,** shared by every tidy rule: tidy skips directories named
-  `target`, `.git` or `docs` at any depth, and nested checkouts, so a crate below such a
-  directory is not checked. The walk follows symbolic links, so a link below `xtask/` or
+- **Known limits of the walk,** shared by every tidy rule: tidy skips the root's `target/`,
+  `docs/`, `.git/` and `.claude/`, `lints/target/`, `xtask/fixtures/`, and nested checkouts, so
+  a crate below one of those is not checked. The walk follows symbolic links, so a link below `xtask/` or
   `lints/ui/` to a file that no other path reaches would leave that file unchecked; no such
   link exists.
 

@@ -29,7 +29,8 @@ const FUNCTION_LINES_UNASSERTED_MAX: u32 = 10;
 const UNSAFE_ALLOWED_CRATE: &str = "crates/alloc-guard";
 
 /// The build tooling, which `kernel-indirection` leaves out: it is not numerics code
-/// (ADR-20261204-1111). Every other Rust file that tidy walks is covered, so a new crate is too.
+/// (ADR-20261204-1111). Every other Rust file that tidy walks, except the lints' test programs
+/// ([`INDIRECTION_TEST_PROGRAMS`]), is covered, so a new crate is too.
 const INDIRECTION_TOOLING: &str = "xtask";
 
 /// The dylint UI cases: test programs whose job is to hold the calls that the lints judge, such
