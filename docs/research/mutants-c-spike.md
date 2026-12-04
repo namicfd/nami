@@ -2,7 +2,7 @@
 
 The spike that #405 asks for, decided by the maintainer on 2026-12-04: build further only if it
 shows at least a 5x saving. Measured on 2026-12-04 at `6e92148`. The throwaway prototype is on
-the branch `research/mutants-c-spike` (commit `bcaac8f`, never merged), with a README that
+the branch `research/mutants-c-spike` (commit `a15eabd`, never merged), with a README that
 says how to reproduce every number here.
 
 ## Result in short
@@ -20,9 +20,10 @@ says how to reproduce every number here.
 - **Most of the gain comes from not rebuilding.** At this load a cargo-mutants mutant costs
   about 31 s, nearly all of it build: on the `lints.rs` shard below, tests were 119 s of
   1,009 s. A mutant in a schema costs 0.1 to 0.9 s.
-- **Selection adds 2 to 3x per mutant, but costs a fixed 3.5 to 5 min per crate** to trace
-  the suite. On these samples that trace is most of selection's time, so selection wins only
-  on a whole crate. It is also the part whose evidence the maintainer has still to judge.
+- **On xtask, selection adds 2 to 3x per mutant, but costs a fixed 3.5 to 5 min per crate**
+  to trace the suite. On `kernels`, whose suite has 17 tests, it was slower per mutant. On
+  these samples that trace is most of selection's time, so selection wins only on a whole
+  crate. It is also the part whose evidence the maintainer has still to judge.
 - **Stopping at the first failure matters for both ideas.** nextest's default fail-fast waits
   for tests that are already running. `--max-fail=1:immediate` cut the xtask schema runs 3.3x
   to 21x, with identical outcomes. Passed to today's cargo-mutants (`--cargo-test-arg`), it
@@ -50,7 +51,7 @@ The prototype has three steps:
    `off`, `run <id>` or `trace <dir>` once per process, from a control file whose absolute
    path is compiled in. That way the hooks' child processes, whose environment the tests
    clear, still see it. The copy is built once. A mutant that breaks the build is dropped,
-   and the build runs again, until it passes (2 to 4 rounds).
+   and the build runs again, until it passes (1 to 4 rounds).
 2. **Trace.** Each test runs alone. Every mutation point a process reaches is recorded under
    that test. Unlike line coverage, this needs no instrumented build or LLVM tools. The pinned
    1.100.0 toolchain has no `llvm-tools` either.
@@ -147,8 +148,8 @@ Notes on the table:
 - **No new runtime dependency.** The switch is generated into the scratch copy only and
   uses `std` alone. No crate's manifest changes. The generator uses syn, quote and proc-macro2,
   which are already in `Cargo.lock`. A production version in xtask would need syn's
-  `visit-mut` feature, and proc-macro2's `span-locations` feature. That is a manifest change,
-  which the code owner approves, but no new crate.
+  `visit-mut` feature (xtask already turns on proc-macro2's `span-locations`). That is a
+  manifest change, which the code owner approves, but no new crate.
 - **Dev tools:** cargo-mutants (the mutant list and diffs) and cargo-nextest (reuse-build,
   `--max-fail`), both already pinned. Also rustfmt, used only to give build errors line
   numbers.
@@ -186,8 +187,8 @@ can't hold runs the old way.
    tests as today. It needs: the source on disk to match cargo-mutants' text, nextest's
    immediate stop, exact blame for build errors, and a fallback to cargo-mutants for the
    mutants the schema can't hold.
-2. **Then selection, if the maintainer accepts it as evidence.** It adds 2 to 3x per mutant
-   and a fixed trace cost. It cannot see catches made only by mutated text (#414), which
+2. **Then selection, if the maintainer accepts it as evidence.** On xtask it adds 2 to 3x per
+   mutant, for a fixed trace cost. It cannot see catches made only by mutated text (#414), which
    argues for fixing #414 first, whatever is decided.
 3. **Before building our own, try cargo-gamma** on xtask, if the maintainer approves
    installing it. It may already do step 1, but its operators differ from cargo-mutants', so
