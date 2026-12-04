@@ -1075,8 +1075,8 @@ fn the_commands_act_on_the_named_pull_request() {
     let app = App { forge: &seven, poster: &seven, reviewer: REVIEWER };
     let arguments = ["select", "--pr", "7", "--head", HEAD];
     let selected = execute(&crate::workspace_root(), &app, &arguments);
-    let ai = "kind=ai\nreason=a trusted author's pull request\n";
-    assert_eq!(selected, Ok(ai.to_owned()));
+    let model_kind = "kind=ai\nreason=a trusted author's pull request\n";
+    assert_eq!(selected, Ok(model_kind.to_owned()));
     let posted = try_post_on(&seven, "7", &answer(""), &[]);
     let line = format!("APPROVE on #7 at {HEAD}: https://github.com/o/n/pull/7#review\n");
     assert_eq!(posted, Ok(line));
