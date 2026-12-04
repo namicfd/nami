@@ -131,8 +131,8 @@ placement: the spot check is all of them.
    whether to accept this ADR as written; thinning would be a separate one.
 
 9. **Staging.** Stage 1 (points 1 to 3) lands with this ADR; the ratchet's behaviour in CI is
-   unchanged by it. Stage 2 (point 5) and stage 3 (point 6) land each in a pull request of its
-   own, filed as issues. Both change the ratchet's core, so the code owner reviews them.
+   unchanged by it. Stage 2 (point 5, #410) and stage 3 (point 6, #411) land each in a pull
+   request of its own. Both change the ratchet's core, so the code owner reviews them.
 
 ## Enforcement
 
@@ -142,8 +142,8 @@ placement: the spot check is all of them.
   `loosenings_are_found` and `an_update_refuses_a_loosening`.
 - Point 4: the placements are `ratchet::plant` and `ratchet::corpus`, unchanged; the judge
   draws them again from the recorded seed and requires a run at each (ADR-0022, point 3).
-- Points 5 and 6: their pull requests, with the fault-injection test of ADR-0022, point 3.
-  Until they land, these points have no mechanism.
+- Points 5 and 6: their pull requests (#410, #411), with the fault-injection test of ADR-0022,
+  point 3. Until they land, these points have no mechanism.
 - Point 7: `ratchet::class`, unchanged.
 
 ## Consequences
