@@ -97,10 +97,12 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    mutants first installs Mesa's software Vulkan (`mutation_jobs_install_software_vulkan` in
    `xtask/tests/workflows.rs`, #335) counts a line as a cargo-mutants run when `cargo` comes
    before a word `mutants`, so it counted the plan and record jobs, which run
-   `cargo xtask mutants plan|record` and test no mutant. Its detector now skips a command
-   whose word right after `cargo` is `xtask`, the alias that runs the repository's own xtask.
-   This narrows the check by exactly that alias: a cargo-mutants run after a `cargo xtask`
-   command on the same line still counts, and a test shape pins both. Installing the driver
+   `cargo xtask mutants plan|record` and test no mutant. Its detector now skips a word
+   `cargo` followed right away by `xtask`, the alias that runs the repository's own xtask, and
+   tries every other `cargo` or `cargo-mutants` word of the command as before. This narrows
+   the check by exactly that alias: a cargo-mutants run after a `cargo xtask` on the same line
+   still counts, in a later command or in the same one (`x=$(cargo xtask a) cargo mutants`),
+   and test shapes pin these. Installing the driver
    in the plan and record jobs instead would not do, since the test also forbids a job-level
    `if:`, and the plan job runs only on the schedule and by hand.
 
@@ -116,7 +118,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 - **`cargo xtask mutants`** (`xtask/src/mutants.rs` and its modules, code-owned) computes the
   keys (point 1), the plan (point 2) and the record (point 3), with unit tests.
 - **`cargo_xtask_is_not_a_mutation_run`** (`xtask/tests/workflows.rs`) pins point 8:
-  `cargo xtask mutants` is not counted, and a run after it on the same line is.
+  `cargo xtask mutants` is not counted, and a run after it on the same line is, in a later
+  command or in the same one.
 - **The shard step** refuses a plan file without a `--re`, which would test every mutant of
   its files.
 
