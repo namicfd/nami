@@ -601,6 +601,35 @@ fn queue_failures_wait_for_their_fix() {
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
+// Goal: when the open issues cannot be listed, `status` says that a claimed queue failure's
+// fix is in an unknown state and why, and still shows a claimed ordinary issue as just claimed.
+#[test]
+fn status_without_the_open_issues_shows_queue_failures_as_unknown() {
+    let (root, clone) = setup("queue-failures-unlisted");
+    push_code_owners(&clone);
+    let issues =
+        vec![queue_failure(3, 900), issue(4, "nami-agent[bot]", &["bug"]), pull_45("Summary.\n")];
+    let mut github = Fake { issues, ..Fake::default() };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    for id in ["issue-3", "issue-4"] {
+        let claimed = task(&github, &["claim", id]).expect("work for an agent");
+        assert!(claimed.starts_with(&format!("claimed {id}: ")), "{claimed}");
+    }
+    github.partly_down = Some(Partly::Listing);
+    let status = task(&github, &["status"]).expect("status works without the listing");
+    let line_of = |id: &str| {
+        let prefix = format!("{id} ");
+        let found = status.lines().find(|line| line.starts_with(&prefix));
+        found.unwrap_or_else(|| panic!("{id} is listed: {status}")).to_owned()
+    };
+    let failure = line_of("issue-3");
+    assert!(failure.contains(" claimed "), "{failure}");
+    assert!(failure.ends_with("; its fix's state is unknown: GitHub is down"), "{failure}");
+    let ordinary = line_of("issue-4");
+    assert!(ordinary.contains(" claimed ") && !ordinary.contains(';'), "{ordinary}");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
 // Goal: without the repository's `needs-decision` label, renamed or deleted, nobody can tell
 // which issues wait for a decision: `ready` lists no issue and says why, still naming the plan
 // tasks, and `claim` refuses every issue.
@@ -865,6 +894,42 @@ fn a_second_queue_failure_is_ready_while_the_first_waits() {
     );
     github.issues[2].body = "Fixes #3\nFixes #4".to_owned();
     assert_eq!(task(&github, &["ready"]), Ok("a\tTask a\n".to_owned()), "both wait now");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: the CI app's issue of a later merge group, whose checked body names the earlier
+// issue, is work while the earlier one is claimed. The earlier one, which does not name it,
+// waits while it is claimed, and its claim does not call it the same merge group's. A claimed
+// issue whose body was edited names nothing, so `status` still shows what holds it.
+#[test]
+fn a_ci_issue_that_names_a_sibling_is_a_later_merge_group() {
+    let (root, clone, vocabulary) = ci_setup("queue-failures-ci-named");
+    let first = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
+    let later = CiIssue { number: 4, run: 950, repository: "namicfd/nami" };
+    let second = ci_failure_naming(&vocabulary, &later, &[3]);
+    let second_line = format!("issue-4\t{}\n", second.title);
+    let mut github = Fake { issues: vec![first, second, pull_45("Summary.")], ..Fake::default() };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let claimed = task(&github, &["claim", "issue-3"]).expect("the earlier failure is work");
+    assert!(claimed.contains("add `Fixes #3` to #45's description"), "{claimed}");
+    assert!(!claimed.contains("Open issue"), "#4 names #3, so it is no sibling: {claimed}");
+    let ready = task(&github, &["ready"]).expect("ready works");
+    assert!(ready.ends_with(&second_line), "#4 names #3, so #3's claim holds nothing: {ready}");
+    let main = git(&clone, &["rev-parse", "HEAD"]).trim().to_owned();
+    let raced = claims::claim(
+        &clone,
+        "origin",
+        &ClaimCommit { task: "issue-4", holder: "second", parent: &main, environment: &[] },
+    );
+    let _: String = raced.expect("the later failure's claim");
+    // The earlier issue's body, edited to name the later one, is not what `queue failed` writes.
+    let edited = ci_failure_naming(&vocabulary, &CiIssue { number: 3, ..later }, &[4]);
+    github.issues[0].body = edited.body + "More.\n";
+    let status = task(&github, &["status"]).expect("status works");
+    let line = |id: &str| status.lines().find(|line| line.starts_with(id)).unwrap_or("");
+    let held = "; issue #4 is claimed, and it records a failure of #45 that issue #3 does not";
+    assert!(line("issue-3 ").contains(held), "{status}");
+    assert!(!line("issue-4 ").contains(';'), "#4 names #3: {status}");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 

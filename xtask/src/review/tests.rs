@@ -1,18 +1,19 @@
 //! Tests of `cargo xtask review` against a fake GitHub.
 
 use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic;
 use std::sync::atomic::AtomicU32;
-use std::{env, fs, process};
+use std::{env, fs, process, slice};
 
 use super::findings::{self, Finding, Findings};
 use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
-    App, Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
-    describe_threads, execute, select, unsettled,
+    App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
+    describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -382,7 +383,36 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     }
 }
 
-// Goal: past `FOLLOW_UPS_MAX` numbers, the rest are only counted; `None` lists no issue.
+// Goal: every issue that the title or the description mentions is described as a follow-up
+// is, in any form and whatever comes before or after it: a closing word, punctuation, a fence
+// or nothing, so no closing form is missed. A queue failure, an issue that waits for a decision
+// and a stranger's issue are not described, so the lead cannot take them for workable issues;
+// a pull request that mentions none says so.
+#[test]
+fn issues_that_the_title_or_description_mentions_are_described() {
+    let fake = follow_up_fake();
+    let mut mentioning = pull("nami-agent[bot]", Account::App, "task/issue-11");
+    mentioning.title = "Fix the gap, Fixes".to_owned();
+    mentioning.body = "#11—the em dash. **closes #17**. See \
+                       https://github.com/o/n/issues/14 and o/n#13.\n\n````\n```\nFixes #21**\n\
+                       ```\n````\n"
+        .to_owned();
+    let text = describe_mentions(&fake, &owners(), &mentioning);
+    assert!(text.starts_with("The issues that the title or description mentions (5)"), "{text}");
+    assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
+    for number in [13, 14] {
+        assert!(text.contains(&format!("- #{number}: not described: ")), "{text}");
+    }
+    assert!(text.contains("- #17: not described: #17 waits for the maintainer's decision"));
+    assert!(text.contains("- #21: not described: #21 is closed"), "{text}");
+    assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
+    mentioning.title = "Fix the gap".to_owned();
+    mentioning.body = "No issue here.\n".to_owned();
+    let none = describe_mentions(&fake, &owners(), &mentioning);
+    assert_eq!(none, "The title and description mention no issue.\n");
+}
+
+// Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
 #[test]
 fn follow_up_issues_are_capped() {
     let fake = fake(pull("nami-agent[bot]", Account::App, "fix"), vec![]);
@@ -911,6 +941,8 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
+    assert!(read("fixes.md").starts_with("The title and description mention no issue."));
+    assert!(prompt.contains(&format!("`{out_text}/fixes.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));
     assert!(prompt.contains(&format!("`{out_text}/scope.md`")));
@@ -990,6 +1022,57 @@ fn definitions_are_read_from_front_matter() {
     let text = "---\nname: x\ndescription: Reviews.\ntools: Read\n---\n\nYou review.\n";
     assert_eq!(definition(text), Some(("Reviews.".to_owned(), "You review.\n".to_owned())));
     assert_eq!(definition("You review.\n"), None);
+}
+
+// Goal: `App` shows its login; its clients hold trait objects, so they are elided.
+#[test]
+fn app_debug_shows_the_reviewer() {
+    let fake = fake(pull("someone", Account::App, "task/x"), Vec::new());
+    let app = App { forge: &fake, poster: &fake, reviewer: REVIEWER };
+    assert_eq!(format!("{app:?}"), r#"App { reviewer: "nami-reviewer[bot]", .. }"#);
+}
+
+// Goal: the reading client never sees the reviewer app's token, and the writing client acts
+// as it (ADR-0023, rule 2): swapping them, or giving both the token, fails here.
+#[test]
+fn only_the_writer_takes_the_review_token() {
+    let environment = |gh: &super::Gh| -> Vec<(String, Option<String>)> {
+        let tokens = |name: &str| (name == "NAMI_REVIEW_TOKEN").then(|| "write".to_owned());
+        let command = gh.command(&["x"], &tokens).expect("the token is set");
+        let text = |value: &OsStr| value.to_str().expect("UTF-8").to_owned();
+        command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
+    };
+    let removed = ("NAMI_REVIEW_TOKEN".to_owned(), None);
+    let (reads, writes) = super::clients(Path::new("."));
+    let hidden = slice::from_ref(&removed);
+    assert_eq!(environment(&reads), hidden, "GH_TOKEN, the read token, is inherited");
+    let review = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
+    assert_eq!(environment(&writes), [review, removed]);
+}
+
+// Goal: wired as in production, every read goes to the first client and every write to the
+// second, the reviewer app's (ADR-0023, rule 2).
+// Method: `execute_wired`, which `run` calls with the clients in the order that `clients`
+// returns them. The second fake's PR has moved on to another head, so a read from it posts
+// nothing; a write to the first fake shows in its own record.
+#[test]
+fn reads_and_writes_go_to_their_own_clients() {
+    let open = || pull("nami-agent[bot]", Account::App, "fix");
+    let moved = PullFacts { head_sha: "e".repeat(40), ..open() };
+    let clients = (fake(open(), vec![thread("T1")]), fake(moved, vec![thread("T1")]));
+    let path = env::temp_dir().join(format!("nami-review-wired-{}", process::id()));
+    fs::write(&path, answer(r#""T1""#)).expect("the result file is written");
+    let file = path.display().to_string();
+    let arguments = ["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    let output = super::execute_wired(&crate::workspace_root(), &clients, REVIEWER, &arguments);
+    fs::remove_file(&path).expect("the result file is removed");
+    let printed = output.expect("the review is posted");
+    assert!(printed.starts_with("APPROVE on #1"), "{printed}");
+    let (reads, writes) = &clients;
+    assert!(reads.writes.borrow().is_empty(), "the reading client writes nothing");
+    let posted = writes.writes.borrow();
+    assert_eq!(posted[0], "resolve T1", "{posted:?}");
+    assert!(posted[1].contains(r#""event": "APPROVE""#), "{posted:?}");
 }
 
 // Goal: a thread's note names the left-out replies and the unread later comments each on its

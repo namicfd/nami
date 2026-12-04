@@ -68,7 +68,11 @@ virtual path that decides which rules apply:
 
 Use `# path: ..` in a manifest and `<!-- path: .. -->` in Markdown. The firing fixture must
 produce your rule and nothing else. The passing fixture must produce nothing. A workspace rule
-has no fixture files: make it fire in `broken_workspace()` in `xtask/src/tidy.rs`.
+has no fixture files: make it fire in `broken_workspace()` in `xtask/src/tidy.rs`. If its code
+is in a rule path (`workspace.rs` or `rules_doc.rs`), also give it a workspace case: a small
+tree in which it fires, as `xtask/fixtures/workspace/<id>/<case>.fires.fixture`, and if it
+counts something, a passing tree at its line as `<case>.passes.fixture` (format and checks:
+`xtask/src/ratchet/workspace_cases.rs`, ADR-20261204-0428).
 
 ### A dylint lint
 
@@ -133,7 +137,8 @@ not ready: file an issue and leave it out.
 CI's base gate then shows the code owner what your rule finds in `main`'s tree.
 
 If the PR changes only rule paths (ADR-0022: the rule tables and source-rule modules of tidy,
-`lints/src/`, the fixtures, the UI cases and `docs/RULES.md`, which is no longer committed), the
+the workspace rules of `workspace.rs` and `rules_doc.rs`, `lints/src/`, the fixtures, the
+workspace cases, the UI cases and `docs/RULES.md`, which is no longer committed), the
 required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
 that `main` writes down no longer holds through your tools, or when a mutant of your changed
 lines survives your tests. A finding
