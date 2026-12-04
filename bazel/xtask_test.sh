@@ -40,6 +40,32 @@ cd "$checkout"
 
 "$test_binary" --list --format terse "$@" | sed -n 's/: test$//p' > "$TEST_TMPDIR/tests.txt"
 count="$(wc -l < "$TEST_TMPDIR/tests.txt")"
+# A filter that matches nothing, such as a renamed test, would pass with "0 passed": refuse it,
+# and with --exact, refuse fewer tests than the names given. A binary run without arguments may
+# hold no test (xtask's binary has none yet).
+exact=false
+names=0
+skip_next=false
+for arg in "$@"; do
+  if [[ "$skip_next" == true ]]; then
+    skip_next=false
+    continue
+  fi
+  case "$arg" in
+    --skip) skip_next=true ;;
+    --exact) exact=true ;;
+    -*) ;;
+    *) names=$((names + 1)) ;;
+  esac
+done
+if [[ "$#" -gt 0 && "$count" -eq 0 ]]; then
+  echo "xtask_test.sh: the arguments $* select no test of $test_relative" >&2
+  exit 1
+fi
+if [[ "$exact" == true && "$names" -gt 0 && "$count" -ne "$names" ]]; then
+  echo "xtask_test.sh: $names exact names given, $count tests found; is one renamed?" >&2
+  exit 1
+fi
 outputs="$TEST_TMPDIR/outputs"
 mkdir -p "$outputs"
 
