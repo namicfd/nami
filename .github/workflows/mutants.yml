@@ -122,8 +122,9 @@ jobs:
         # why, while a job that hits its own is cancelled with no failed step. That holds while
         # the steps before it take under three minutes together: setup does with the tools
         # cache, and the Mesa install, when the runner lacks the packages, adds its apt time to
-        # that; a cache miss builds the tools and may still run into the job's limit. A `timeout` wrapper's interrupt did
-        # not stop cargo-mutants within a minute in a local test.
+        # that; a cache miss builds the tools and may still run into the job's limit. A
+        # `timeout` wrapper's interrupt did not stop cargo-mutants within a minute in a local
+        # test.
         timeout-minutes: 17
         env:
           SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}

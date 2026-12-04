@@ -188,9 +188,11 @@ fn test_jobs_are_found_in_every_shape() {
 
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
 // a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain>
-// mutants`, `cargo-mutants`, a run after a listing on the same line, and a job whose key has
-// a comment after it. A listing of the mutants (`--list`, here also in a `run: >-` block), the
-// install of cargo-mutants, a step's name and a job that runs only the tests are not counted.
+// mutants`, `cargo-mutants`, a run after a listing on the same line, a job whose key has a
+// comment after it, and a run in a subshell, a substitution, a quoted `bash -c`, with a
+// redirection against it, or with a cargo option. A listing of the mutants (`--list`, also in
+// a `run: >-` block and in a substitution), the install of cargo-mutants, a step's name and a
+// job that runs only the tests are not counted.
 #[test]
 fn mutation_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -203,7 +205,13 @@ fn mutation_jobs_are_found_in_every_shape() {
         "  binary:\n    steps:\n      - run: timeout 600 cargo-mutants mutants\n",
         "  both:\n    steps:\n      - run: cargo mutants --list > all && cargo mutants\n",
         "  commented:  # a comment\n    steps:\n      - run: cargo mutants\n",
+        "  subshell:\n    steps:\n      - run: (cd xtask && cargo mutants)\n",
+        "  substituted:\n    steps:\n      - run: out=$(cargo mutants --shard 0/2)\n",
+        "  quoted:\n    steps:\n      - run: bash -c \"cargo mutants --shard 0/2\"\n",
+        "  redirected:\n    steps:\n      - run: cargo mutants>log\n",
+        "  option:\n    steps:\n      - run: cargo -q mutants\n",
         "  list:\n    steps:\n      - run: cargo mutants --list --colors never\n",
+        "  quotedlist:\n    steps:\n      - run: out=$(cargo mutants --list)\n",
         "  folded:\n    steps:\n      - name: l\n        run: >-\n",
         "          cargo mutants --list --shard \"$SHARD\"\n          > shard.list\n",
         "  install:\n    steps:\n      - run: cargo install --locked cargo-mutants@27.1.0\n",
@@ -211,7 +219,20 @@ fn mutation_jobs_are_found_in_every_shape() {
         "  tests:\n    steps:\n      - run: just test\n",
     );
     let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
-    let expected = ["plain", "dash", "block", "toolchain", "binary", "both", "commented"];
+    let expected = [
+        "plain",
+        "dash",
+        "block",
+        "toolchain",
+        "binary",
+        "both",
+        "commented",
+        "subshell",
+        "substituted",
+        "quoted",
+        "redirected",
+        "option",
+    ];
     assert_eq!(keys, expected, "every shape, and nothing else");
 }
 
@@ -224,26 +245,36 @@ fn a_line_at_a_jobs_indentation_that_is_no_key_fails() {
     assert!(jobs(workflow).is_empty(), "the reading fails before it returns");
 }
 
-// Goal: no composite action under `.github/actions/` and no recipe of the justfile runs
-// cargo-mutants, so that every run of it in CI is a line of a workflow's job, where
-// `mutation_jobs_install_software_vulkan` finds it. A job that ran mutants through `uses:` of
-// such an action or through a `just` recipe would not be found: when one is added, this fails,
-// and the check must learn to follow it.
+// Goal: no composite action at any depth under `.github/actions/` and no recipe of the justfile
+// runs cargo-mutants, so that every run of it in CI, but the ratchet's, is a line of a
+// workflow's job, where `mutation_jobs_install_software_vulkan` finds it. A job that ran
+// mutants through `uses:` of such an action or through a `just` recipe would not be found: when
+// one is added, this fails, and the check must learn to follow it. The ratchet's runs, from
+// `cargo xtask ratchet`, mutate only the `xtask` and `lints` workspaces (`runs_mutants`).
 #[test]
 fn mutants_run_only_from_workflow_jobs() {
-    let actions = xtask::workspace_root().join(".github/actions");
-    let entries =
-        fs::read_dir(&actions).unwrap_or_else(|error| panic!("{}: {error}", actions.display()));
+    let root = xtask::workspace_root();
     let mut files = vec!["justfile".to_owned()];
-    for entry in entries {
-        let directory = entry.expect("a directory entry").path();
-        let name = directory.file_name().expect("an entry has a name").to_string_lossy();
-        for manifest in ["action.yml", "action.yaml"] {
-            if directory.join(manifest).is_file() {
-                files.push(format!(".github/actions/{name}/{manifest}"));
+    let mut pending = vec![root.join(".github/actions")];
+    for _ in 0..1000 {
+        let Some(directory) = pending.pop() else { break };
+        let entries = fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+        for entry in entries {
+            let path = entry.expect("a directory entry").path();
+            let name = path.file_name().expect("an entry has a name");
+            let manifest = name == "action.yml" || name == "action.yaml";
+            if path.is_dir() {
+                pending.push(path);
+            } else if manifest {
+                let relative = path.strip_prefix(&root).expect("under the repository root");
+                files.push(relative.to_string_lossy().into_owned());
+            } else {
+                // Any other file of an action, such as a script, is not a step list.
             }
         }
     }
+    assert!(pending.is_empty(), "the walk ends within 1000 directories: {pending:?}");
     assert!(files.len() > 1, "the setup action is read: {files:?}");
     for file in &files {
         let text = read(file);
@@ -502,24 +533,32 @@ fn runs_the_tests(line: &str) -> bool {
 /// Known limit: a command split over lines by a trailing `\` is read line by line, so `cargo`
 /// and `mutants` on lines of their own are not matched, and a `--list` on a later line is not
 /// seen, so that command counts as a run (its job must then install the driver although it
-/// needs none, which errs on the strict side). Runs that are no line of a workflow's job are
-/// not read either: a composite action's or a `just` recipe's, which
-/// `mutants_run_only_from_workflow_jobs` shows there are none of, and `cargo xtask ratchet`'s,
-/// which mutates only the `xtask` and `lints` workspaces (`xtask/src/ratchet/mutants.rs`) and
-/// so runs no taskui test.
+/// needs none, which errs on the strict side). A cargo option with a value of its own, such as
+/// `cargo -C <dir> mutants`, and cargo-mutants called by a path (`~/.cargo/bin/cargo-mutants`)
+/// are not matched. Runs that are no line of a workflow's job are not read either: a composite
+/// action's or a `just` recipe's, which `mutants_run_only_from_workflow_jobs` shows there are none
+/// of, and `cargo xtask ratchet`'s, which mutates only the `xtask` and `lints` workspaces
+/// (`xtask/src/ratchet/mutants.rs`) and so runs no taskui test.
 fn runs_mutants(line: &str) -> bool {
     command(line).is_some_and(|command| command.split(['&', '|', ';']).any(runs_mutants_once))
 }
 
-/// True if `command`, one command, runs cargo-mutants on mutants: its words hold `cargo
-/// mutants`, perhaps with a `+<toolchain>` between, or the word `cargo-mutants`, and no
-/// `--list`, which only lists the mutants and runs no test.
+/// True if `command`, one command, runs cargo-mutants on mutants: once its words that start
+/// with `+` or `-` (a toolchain, cargo's options) are left out, it contains `cargo mutants`
+/// anywhere, also after `(`, `$(` or a quote, or it has the word `cargo-mutants`; and no word,
+/// stripped of quotes, brackets and redirections, is `--list`, which only lists the mutants
+/// and runs no test.
 fn runs_mutants_once(command: &str) -> bool {
-    let words: Vec<&str> =
-        command.split_whitespace().filter(|word| !word.starts_with('+')).collect();
-    let cargo = words.windows(2).any(|pair| pair == ["cargo", "mutants"]);
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let kept: Vec<&str> =
+        words.iter().copied().filter(|word| !word.starts_with(['+', '-'])).collect();
+    let cargo = kept.join(" ").contains("cargo mutants");
     let binary = words.contains(&"cargo-mutants");
-    let listing = words.iter().any(|word| *word == "--list" || word.starts_with("--list="));
+    let quoting: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
+    let listing = words
+        .iter()
+        .map(|word| word.trim_matches(quoting))
+        .any(|word| word == "--list" || word.starts_with("--list=") || word.starts_with("--list>"));
     (cargo || binary) && !listing
 }
 
