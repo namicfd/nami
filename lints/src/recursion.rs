@@ -112,15 +112,16 @@
 //! - Calls through `dyn Trait` are followed only into the trait's default methods, not into the
 //!   impls whose values were coerced to `dyn Trait`. For the same reason, dropping a `dyn Trait`
 //!   drops nothing that the lint sees, and a type that holds itself through a `Box<dyn Any>` or
-//!   another `dyn Trait` is not reported.
+//!   another `dyn Trait` is not reported. Tidy bans `dyn` outside `xtask`, tests and a table of
+//!   excused functions (ADR-20261204-1111), so the gap is open in those.
 //! - A type that holds itself only in some instantiation is not reported. A type is checked with
 //!   its own generic parameters, so in `struct Node<F: Family> { next: F::Next }` with `type Next =
 //!   Option<Box<Node<Boxed>>>` in `impl Family for Boxed`, the field's type stays the opaque `<F as
 //!   Family>::Next`, and dropping a `Node<Boxed>` recurses unreported.
 //! - A call through a function pointer or an `Fn` bound is not an edge. A function value is seen
 //!   only where it is named, so a pointer that is stored (in a struct, a static or a table) and
-//!   called from a function that did not name it closes no cycle. Kernels ban `dyn` and function
-//!   pointers (ADR-0003), but not `impl Fn` parameters.
+//!   called from a function that did not name it closes no cycle. Tidy bans function pointers where
+//!   it bans `dyn` (ADR-20261204-1111), but not `impl Fn` parameters.
 //! - A drop inside a function of another crate is not seen. `self.held.clear()` drops the elements
 //!   of a `Vec` inside `Vec::clear`, whose body is not in this crate, so `impl Drop for Guard { fn
 //!   drop(&mut self) { self.held.clear() } }` with `held: Vec<Guard>` is not reported. The same
