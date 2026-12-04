@@ -647,17 +647,18 @@ pub const RULES: &[Rule] = &[
                  by default without a `cache:` input; a local action or script that restores \
                  a cache or checks out a PR; and the reviewer app's commands, which no \
                  allow-list narrows; and a whole-`github` read in an `if:` written without \
-                 `${{ }}`, which yields only a boolean. Known limits, accepted by the code \
-                 owner on PR #356 as a partial check and tracked in issue #397, which also \
-                 evaluates a pinned workflow linter instead of more text rules: a `''` outside \
-                 an index shifts the literal quoting of the whole-`github` check (as in \
-                 `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
+                 `${{ }}`, which yields only a boolean. Known limits, tracked in issue #397, \
+                 which also evaluates a pinned workflow linter instead of more text rules: a \
+                 `''` outside an index shifts the literal quoting of the whole-`github` check \
+                 (as in `github.ref != '' && toJSON(github)`); a `$(` or backtick inside double \
                  quotes is not a command start, so a `trap` or `export` there is not checked; \
                  white space after an unclosed `[` is dropped to the end of the line, which \
                  hides `gh pr checkout` there; a `trap` or `export` in the token's step can \
                  still hand the token on through such forms, a quoted first word \
-                 (`\"trap\"`) or a `\\\"` outside quotes; and `github .event`, with white \
-                 space before the dot, is not read as `github.event`.",
+                 (`\"trap\"`), a `\\\"` or `\\'` outside quotes, or a quote that a line opens \
+                 and the next line closes, since each line is cut with no quote open; and \
+                 `github .event`, with white space before the dot, is not read as \
+                 `github.event`.",
         reference: "ADR-0023",
     },
 ];
