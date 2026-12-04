@@ -6,7 +6,8 @@
   to its test runs, through `.cargo/mutants.toml`. A mutant's test run stops at its first failing
   test. In `mutants (diff)` and `mutants (full)`, a mutant that makes one test fail and another
   hang therefore counts as caught, not as timed out. This loosens the timeout outcome of those two
-  gates. What counts as missed does not change.
+  checks: the advisory `mutants (diff)` and the nightly `mutants (full)`. No required check
+  changes, and what counts as missed does not change.
 
 ## Context
 
@@ -22,8 +23,11 @@ after that test starts (`.config/nextest.toml`). Take a mutant that makes one te
 another hang. nextest waited for the hanging test, and cargo-mutants' limit, counted from the
 start of the run, came first. So the mutant timed out, and a timed-out mutant fails the shard
 (`mutants.yml`, `post-merge.yml`). With the flag, the run stops at the failure and the mutant
-is caught. The ratchet gives each run 300 s, so nextest's kill already came first there, and its
-verdict does not move (ADR-20261203-1958).
+is caught. `mutants (diff)` is advisory (`continue-on-error`), and `mutants (full)` is the
+nightly rotation, so no required check changes. The ratchet gives each run 300 s. nextest kills a
+hanging test there before that limit whenever the test starts within 180 s of the run's start,
+which holds in practice: the xtask suite takes 42 to 53 s (ADR-20261203-1958). So the ratchet's
+verdict does not move.
 
 ## Decision
 
@@ -37,14 +41,16 @@ verdict does not move (ADR-20261203-1958).
    fails on it. A mutant whose only effect is a hang still times out.
 3. **The lints workspace and the ratchet's null mutant are unchanged.** `lints/` is its own
    workspace, with no `.cargo/mutants.toml`, and runs `cargo test`. The null mutant runs without
-   the flag. It must pass every test, and the flag acts only after a failure. Issue #429 brings
-   its docs in line.
+   the flag. It must pass every test, and the flag acts only after a failure. Its docs in
+   `xtask/src/ratchet/mutants.rs` still say that it runs the tests "as cargo-mutants runs them",
+   which is inexact until issue #429 lands.
 
 ## Enforcement
 
 `.cargo/mutants.toml` is a protected path (CODEOWNERS), so removing the flag or changing it needs
-the code owner. No check verifies that a run gets the flag; the mutant logs show it in each test
-command.
+the code owner. That is the only enforcement: no check verifies that a run gets the flag. CI
+keeps no mutant logs, so the evidence that the flag reaches each test command, and no build, is
+the local measurement under Evidence.
 
 ## Consequences
 

@@ -17,7 +17,8 @@ exclude_re = [
 # tests still running, instead of waiting for them as its default fail-fast does. Only test runs
 # get this: builds and their failures are unchanged. Every run on the root workspace uses
 # nextest. The lints workspace has no config of its own, so its `cargo test` runs never get the
-# flag. Under the 120 s limit of `mutants (diff)` and `mutants (full)`, a failing test now
-# catches a mutant that another hanging test used to time out (ADR-20261204-1713).
+# flag. Under the 120 s limit of `mutants (diff)` and `mutants (full)`, a failing test catches
+# a mutant even when another test in its run hangs (ADR-20261204-1713). `test_tool` keeps a
+# plain local `cargo mutants` on nextest, since `cargo test` rejects `--max-fail`.
 test_tool = "nextest"
 additional_cargo_test_args = ["--max-fail=1:immediate"]
