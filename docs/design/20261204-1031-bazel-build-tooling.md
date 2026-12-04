@@ -6,11 +6,13 @@
   build-time tooling
 - Amends: ADR-0001 (Enforcement, "`[licenses]` and `[advisories]` enabled"): the advisories
   check is dropped; ADR-0019 (point 2, "What it runs"): the stop gate runs `bazel/check.sh`
-  where Bazel is available; ADR-20261201-2115 (Enforcement, points 2 and 3): `just deny` runs
-  only bans, licenses and sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
+  where Bazel is available; ADR-20261201-2115 (point 3, "advisories denied" in
+  `apps/deny.toml`, and Enforcement, points 2 and 3): `just deny` runs only bans, licenses and
+  sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
   directories): the root's `.bazel/`, Bazel's convenience links, is excluded too
 - Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
-  `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256; its shared files are
+  `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256 (a git dependency by its
+  locked commit); its shared files are
   protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
   licenses and sources, offline, and drops the advisories check for Dependabot's alerts, and CI
   moves to Bazel in three phases.
@@ -26,9 +28,10 @@ comment (`bazel/README.md`, Timings). The maintainer leans towards adopting it a
 points below through a proxy session on 2026-12-04.
 
 Bazel brings tooling that ADR-0001 does not list: Bazel itself (through bazelisk), its modules
-(rules_rust, rules_shell, bazel_skylib, platforms, rules_cc), the Rust toolchains it downloads,
-and the cargo-deny release binary. None of them is linked into a
-nami crate. ADR-0001 asks for a new ADR for anything added to its lists; this is that ADR.
+(rules_rust, rules_shell, bazel_skylib, platforms, rules_cc) and the Rust toolchains it
+downloads. It also downloads cargo-deny's release binary, which ADR-0001 lists among the
+binaries installed at pinned versions, in a new way. None of them is linked into a nami crate.
+ADR-0001 asks for a new ADR for anything added to its lists; this is that ADR.
 
 Bazel's cache needs every input of a test to be fixed. cargo deny's advisory check, run as
 ADR-20261202-1842 decides, downloads the latest database on every run, so its result depends
@@ -49,7 +52,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    cargo's layout, and a layout the macro does not model fails the build. Every Bazel config
    matches a cargo profile: the default build `dev`, `--config=release` `release`, and
    `--config=release-checked` `release-checked`, flag for flag on the target crates.
-2. **Pinned build-time tooling is allowed (ADR-0001's fifth list).** A tool that the build
+2. **Pinned build-time tooling is allowed (a sixth list of ADR-0001's).** A tool that the build
    downloads, and that is never linked into a nami crate, may be added when it is pinned to an
    exact version and checked by sha256 on download: `.bazeliskrc` for Bazel, `MODULE.bazel.lock`
    for the modules and crates, `RUST_SHA256S` for the toolchains, and an `http_archive`'s
@@ -74,7 +77,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    and `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no
    advisory database and downloads nothing; both `deny.toml` files lose their `[advisories]`
    table. This supersedes ADR-20261202-1842, whose download and three tries exist only to give
-   that check a fresh database, and ADR-0001's "`[advisories]` enabled". cargo-deny's yanked
+   that check a fresh database, ADR-0001's "`[advisories]` enabled", and the "advisories
+   denied" of ADR-20261201-2115's point 3 for `apps/deny.toml`. cargo-deny's yanked
    check is part of the advisories check and goes with it.
 
    Why the narrowing is acceptable: the workspace's only runtime dependency is `libm`
@@ -88,8 +92,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    Vulnerability awareness moves to GitHub's Dependabot security alerts on `Cargo.lock`. They
    are informational and gate nothing: no check reads them, and Dependabot's security-update
    PRs stay off. An agent or the maintainer who sees an alert that matters files an issue
-   (`cargo xtask issue file --kind bug`). **The maintainer's action:** turn on the dependency
-   graph and Dependabot alerts in the repository's security settings.
+   (`cargo xtask issue file --kind bug`). The maintainer turned on the dependency graph and
+   Dependabot alerts in the repository's security settings on 2026-12-04.
 6. **CI moves to Bazel in three phases.** Each phase is its own PR and keeps the earlier one's
    checks until the next phase has run green for a week.
    1. **Local tooling.** Agents may run Bazel (`bazel/check-full.sh` is `just check-full`),
@@ -138,7 +142,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 ## Consequences
 
 - An agent's `just check` drops from about 28 s to about 4 s when little changed; a new crate
-  costs one four-line BUILD file and a line in `MODULE.bazel`, beside its cargo manifest.
+  costs a BUILD file of one `load` and one call, and a line in `MODULE.bazel`, beside its cargo
+  manifest.
 - **Two build definitions** until cargo's own checks retire: a manifest key that
   `cargo_package` does not model, such as an explicit target table, needs the macro extended.
 - **Feature unification.** crate_universe gives each crate the union of the features the
@@ -162,8 +167,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   advisories check comes back.
 - **cargo deny needs no network** and gives the same verdict every day, so Bazel caches it and
   a transient download failure no longer fails the gate.
-- **To build:** phases 2 and 3. **The maintainer's action:** turn on the Dependabot alerts
-  (point 5).
+- **To build:** phases 2 and 3.
 
 ## Alternatives considered
 

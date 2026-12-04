@@ -12,11 +12,12 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1`. It runs the Bazel of
   `.bazelversion` and checks it against the sha256 in `.bazeliskrc`.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
-  gitignored `.bazelrc.local`: every cache on one disk, shared by all worktrees under
-  `.claude/worktrees/` (`NAMI_BAZEL_CACHE` moves them), at most `NAMI_BAZEL_JOBS` cores (8),
+  gitignored `.bazelrc.local`: every cache on one disk, never inside a checkout, shared by all
+  worktrees under `.claude/worktrees/` (beside them), else in
+  `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE` moves them), at most `NAMI_BAZEL_JOBS` cores (8),
   and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
-  sha256.
+  sha256, or a git dependency by its locked commit.
 
 ## Commands
 
@@ -245,8 +246,8 @@ xtask's tests find the root from the current directory, walk the tree and reject
 they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
 real tree and runs each test in a process of its own.
 
-Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 9 unit
-tests; the tooling files, never crate code), `unit_test_tree` (the 4 that walk the whole
+Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 10 unit
+tests; the tooling files, never crate code), `unit_test_tree` (the 5 that walk the whole
 checkout), and the integration tests, which run `git`, `bash` and `openssl` from `/usr/bin` on
 scratch repositories.
 
@@ -317,7 +318,7 @@ three, warm, each run started at a 1-minute load under 32 (it was 25 to 32).
 |---|---|---|---|
 | none | 27.7 s | 4.1 s | 1 of 38: `task_passes_rustup`, never cached |
 | a comment in `xtask/src/tidy/text.rs` | 56.9 s | 26.6 s | 23 of 38: every xtask test, tidy's three parts |
-| a line in `docs/ARCHITECTURE.md` | 27.3 s | 6.3 s | 5 of 38: `tidy_references`, xtask's `unit_test`, `unit_test_tree` and the two uncached ones |
+| a line in `docs/ARCHITECTURE.md` | 27.3 s | 6.3 s | 5 of 38: `tidy_references`, xtask's `unit_test`, `unit_test_tree`, `unit_test_rustup` (its data holds `docs/`) and the uncached `task_passes_rustup` |
 | a comment in `crates/kernels/src/update.rs` | 29.0 s | 4.9 s | 8 of 38: the kernels' tests, `tidy_sources`, `tidy_references`, `unit_test_tree`, the style guide's examples |
 
 Cargo reruns every check every time; its floor is tidy and nextest themselves. A docs edit
