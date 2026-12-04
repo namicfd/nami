@@ -90,7 +90,9 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     // Goal: the root search climbs from a member crate to the directory that holds both the
-    // workspace manifest and xtask/, and finds nothing outside a checkout.
+    // workspace manifest and xtask/, and finds nothing outside a checkout. The search looks at
+    // the start and its ANCESTORS_MAX - 1 nearest ancestors: a root 63 levels up is found, and
+    // one 64 levels up is not.
     #[test]
     fn workspace_root_is_found_from_any_directory_inside_it() {
         let scratch = Scratch::new("workspace-root-of");
@@ -103,10 +105,9 @@ mod tests {
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
         assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
-        let deep = root.join(["d"; 70].join("/"));
-        assert_eq!(super::workspace_root_of(&deep), None, "beyond the nearest ancestors");
-        let near = root.join(["d"; 60].join("/"));
-        assert_eq!(super::workspace_root_of(&near), Some(root), "within them");
+        let levels = |count: usize| root.join(vec!["d"; count].join("/"));
+        assert_eq!(super::workspace_root_of(&levels(64)), None, "past the bound");
+        assert_eq!(super::workspace_root_of(&levels(63)), Some(root.clone()), "at the bound");
     }
 
     // Goal: a root manifest whose first line is `[workspace]` after a byte order mark declares
