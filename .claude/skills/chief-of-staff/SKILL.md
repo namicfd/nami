@@ -121,6 +121,11 @@ of work is yours to choose.
 **Further rules:**
 
 - **Be pragmatic,** within AGENTS.md's "Be pragmatic" and its limits.
+  - Simple means less machinery, not quieter failure (ADR-20261204-1959). Brief and decide for
+    the design with the fewest moving parts: let it fail hard, with one plain switch back. Do
+    not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
+    expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
+    adds or asks for them.
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
