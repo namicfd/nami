@@ -8,6 +8,8 @@
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
+//! Given the pull request's previous observation, it takes that observation's runs for a
+//! workspace whose outcome key is the same, and the judge checks that key ([`super::reuse`]).
 //! The judge reads them strictly ([`judge`]): anything missing, unexpected or inconsistent is
 //! no verdict. A changed hunk without a mutant of its own proves nothing either, because a
 //! changed constant or a deleted line makes none, unless each of its lines is a comment, test
@@ -493,7 +495,7 @@ fn observed_key(inputs: &Inputs<'_>, workspace: &Workspace) -> Result<reuse::Key
     let (base, head) = inputs.observed;
     assert!(base.is_absolute() && head.is_absolute(), "the observed trees have absolute paths");
     let mutated = sources(head, inputs.rule_paths, workspace);
-    assert!(!mutated.is_empty(), "a key is asked only for a workspace with mutated files");
+    assert!(mutated.is_sorted(), "the rule paths are in order");
     reuse::Key::of(base, head, workspace.name, &mutated)
 }
 
