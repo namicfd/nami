@@ -7,7 +7,8 @@
 - Amends: ADR-0001 (Enforcement, "`[licenses]` and `[advisories]` enabled"): the advisories
   check is dropped; ADR-0019 (point 2, "What it runs"): the stop gate runs `bazel/check.sh`
   where Bazel is available; ADR-20261201-2115 (Enforcement, points 2 and 3): `just deny` runs
-  only bans, licenses and sources on the apps
+  only bans, licenses and sources on the apps; ADR-20261202-1021 (point 6, the walk's excluded
+  directories): the root's `.bazel/`, Bazel's convenience links, is excluded too
 - Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
   `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256; its shared files are
   protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
@@ -152,6 +153,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - **Host tools are built differently.** Bazel builds proc-macros and build scripts in its exec
   configuration (opt-level 3, no debug assertions); cargo's dev profile builds them at
   opt-level 2 with debug assertions. They produce tokens and configuration, not numbers.
+- **Tidy and the ratchet skip the root's `.bazel/`**, as they skip `target/`: it holds Bazel's
+  convenience links into its output base, outside the tree, so ADR-20261202-1021's ban on links
+  in the walked tree does not reach them. The ratchet still refuses anything git tracks there.
 - **A narrower check.** No check reports a crate with a known vulnerability, or a yanked
   crate. A Dependabot alert reports the first, to whoever reads it, and blocks nothing. A future runtime
   dependency beyond `libm` needs an ADR anyway (ADR-0001), which should then decide whether an
