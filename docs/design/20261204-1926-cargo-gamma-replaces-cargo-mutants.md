@@ -63,7 +63,12 @@ The choices below were open in this pull request's first draft, each with a reco
 The maintainer took the recommendations ("yeah the recs sounds good", 2026-12-04), except for
 the version, where he chose 0.8.0. He decided the per-PR question on the same day: "depends on
 how fast mutants run and how good their expected signal is. 3 sounds good for now, but let's
-monitor." Both were relayed by his proxy through the supervisor session.
+monitor." Both were relayed by his proxy through the supervisor session. He then confirmed,
+through the supervisor session on the same day: the advisory `mutants (diff)` leaves pull
+requests; nextest in the ratchet and libtest in the nightly; gamma's skip comments are treated
+as `#[expect]` is (a reason each, a budget, and listed for review); and the per-PR cap is twice
+the condition run, at most 20 minutes, with a run over the cap as no verdict that the code
+owner settles.
 
 ## Decision
 
@@ -217,6 +222,7 @@ monitor." Both were relayed by his proxy through the supervisor session.
     comments, such as `// #[gamma::skip(<mutators>, reason = "…")]` and
     `// #[gamma::expect_survived]`. The attribute form does not compile without gamma.
     - A directive needs a `reason` and counts in the same budget as `#[expect]`.
+    - A pull request that adds one lists it in its description, for review.
     - In a rule path, a new directive makes the ratchet class the change an edit, so the
       reviewer app or a code owner approves it.
     - This is how a mutant that cannot be killed (an equivalent mutant) is answered. A missed
@@ -267,7 +273,8 @@ monitor." Both were relayed by his proxy through the supervisor session.
   workflow triggered by pull requests runs gamma outside the ratchet.
 - **`cargo xtask doctor`** compares the local gamma with the pin (ADR-0019).
 - **Tidy's ban table** holds point 15's names. The `#[expect]` budget counts gamma's
-  directives (point 12).
+  directives (point 12). That a pull request lists a new directive in its description rests
+  on the review; no check enforces it.
 - **The condition run** (point 4) and **the review** (point 5) are steps for the session that
   does them, reported on the pull request and to the maintainer. No check runs them.
 - **Not enforced:** the home image's version (the maintainer's, as today), and whether gamma
