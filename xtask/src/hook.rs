@@ -735,7 +735,8 @@ fn pre_bash(payload: &str) -> ExitCode {
 /// Characters of the command, from its heredoc operator on, that a refusal quotes.
 const QUOTED_CHARACTERS_MAX: usize = 40;
 
-/// What a refusal for a heredoc tells the agent to do instead.
+/// What a refusal tells the agent to do instead when the command holds a heredoc, or when the
+/// hook cannot read the command and its payload holds `<<`.
 const WRITE_INSTEAD: &str = "A heredoc that ends early makes bash run the rest of its text as \
      commands (AGENTS.md, Workflow). Write the text to a file with the Write tool, then pass the \
      file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh api -F \
@@ -769,7 +770,7 @@ pub fn bash_refusal(payload: &str) -> Result<(), String> {
             let operator = command.get(offset..).expect("the operator is at a character boundary");
             let line = operator.lines().next().unwrap_or_default();
             let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
-            assert!(quoted.starts_with("<<"), "the quote starts at the operator: {quoted:?}");
+            assert!(quoted.starts_with('<'), "the quote starts at the operator: {quoted:?}");
             Err(format!(
                 "hook pre-bash: this command holds a heredoc (`{quoted}`), so it was not run. \
                  {WRITE_INSTEAD}"

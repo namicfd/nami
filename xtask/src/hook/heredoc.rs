@@ -7,7 +7,8 @@
 //!
 //! The scan is a conservative tokenizer, not a shell parser. A heredoc operator is `<<`, an
 //! optional `-`, optional blanks, then the start of a word, which may be quoted (`<<EOF`,
-//! `<<-'EOF'`, `<< "EOF"`). It counts in shell words: the command itself, a subshell, and the
+//! `<<-'EOF'`, `<< "EOF"`); a line continuation (backslash-newline) between its `<`s is
+//! removed, as bash removes it. It counts in shell words: the command itself, a subshell, and the
 //! inside of `$(..)`, `<(..)`, `>(..)` and backquotes, also when those sit inside double quotes,
 //! as in `git commit -m "$(cat <<'EOF' ..)"`. It does not count:
 //!
@@ -15,8 +16,10 @@
 //! - text in single quotes, `$'..'` or double quotes, such as a `--jq` filter;
 //! - `$((..))` and `((..))` arithmetic, such as `$((1 << 3))`;
 //! - a comment, from a `#` that starts a word to the end of its line, or inside backquotes to the
-//!   closing backquote. A `#` after an escaped blank, as in `a\ #b`, is inside its word; a
-//!   backslash-newline is removed, as bash removes it, so what precedes it decides;
+//!   closing backquote that no backslash escapes. A `#` after an escaped blank, as in `a\ #b`, is
+//!   inside its word. A line continuation that the scan reads in shell words is removed, as bash
+//!   removes it, so what precedes it decides; an escaped backslash before a newline, or one that
+//!   ends a comment, is no continuation;
 //! - a backslash-escaped `<`.
 //!
 //! Nesting of more than [`DEPTH_MAX`] constructs is refused too, since the scan cannot tell
@@ -35,8 +38,8 @@
 //!   as in `${x//<<EOF/}`, is refused.
 //! - `$((` and `((` always open arithmetic, even where bash would read a subshell in a subshell, as
 //!   in `((cd a; cat <<EOF) )`.
-//! - A backslash-newline inside an operator, as in `<\` and a newline then `<EOF`, splits it for
-//!   the scan, though bash joins it.
+//! - Line continuations are removed only between the `<`s of an operator and before a `#`;
+//!   elsewhere the scan reads the bytes as they stand.
 
 /// Most constructs (subshells, substitutions, quotes and arithmetic) that the scan follows
 /// nested in one another.
@@ -73,8 +76,14 @@ enum Context {
 /// too deep to follow, whichever comes first; `None` if there is neither.
 #[must_use]
 pub fn operator(command: &str) -> Option<Finding> {
-    let mut scan =
-        Scan { bytes: command.as_bytes(), position: 0, stack: vec![Context::Words], escaped: 0 };
+    let mut scan = Scan {
+        bytes: command.as_bytes(),
+        position: 0,
+        stack: vec![Context::Words],
+        escaped: 0,
+        continued: 0,
+        continued_from: 0,
+    };
     // Every step moves past at least one byte, so the scan ends within this bound.
     for _ in 0..=command.len() {
         let before = scan.position;
@@ -91,7 +100,7 @@ pub fn operator(command: &str) -> Option<Finding> {
             Step::Next => assert!(scan.position > before, "every step moves forward"),
             Step::Heredoc => {
                 let rest = command.get(before..).unwrap_or_default();
-                assert!(rest.starts_with("<<"), "a heredoc starts with `<<`: {rest:?}");
+                assert!(rest.starts_with('<'), "a heredoc starts with `<`: {rest:?}");
                 return Some(Finding::Heredoc(before));
             }
             Step::TooDeep => {
@@ -125,6 +134,10 @@ struct Scan<'a> {
     stack: Vec<Context>,
     /// The offset just past the last byte that a backslash escaped, or 0.
     escaped: usize,
+    /// The offset just past the last line continuation read in shell words, or 0.
+    continued: usize,
+    /// Where the run of adjacent line continuations that ends at `continued` starts.
+    continued_from: usize,
 }
 
 impl Scan<'_> {
@@ -193,8 +206,7 @@ impl Scan<'_> {
             b'(' => self.open(Context::Words, 1),
             b')' if context == Context::Words => self.close(1),
             b'#' if self.starts_word() => self.skip_comment(context),
-            b'<' if self.continues_with(b"<<<") => self.advance(3),
-            b'<' if self.continues_with(b"<<") && self.word_follows(2) => Step::Heredoc,
+            b'<' => self.less_than(),
             _ => self.advance(1),
         }
     }
@@ -287,34 +299,35 @@ impl Scan<'_> {
         step
     }
 
-    /// Moves past a backslash in shell words and the byte it escapes, and remembers where that
-    /// byte ends, so that an escaped blank does not start a word. A backslash-newline is a line
-    /// continuation, which bash removes, so it escapes nothing.
+    /// Moves past a backslash in shell words and the byte it escapes. An escaped byte's end is
+    /// remembered, so that an escaped blank does not start a word. A backslash-newline is a line
+    /// continuation, which bash removes, so it escapes nothing; the run of adjacent
+    /// continuations it ends is remembered instead, so that what precedes the run decides
+    /// whether a `#` after it starts a word.
     fn skip_escaped(&mut self) -> Step {
         assert_eq!(self.at(0), Some(b'\\'), "the scan is at a backslash");
+        let start = self.position;
         let continuation = self.at(1) == Some(b'\n');
         let step = self.advance(2);
-        if !continuation {
+        if continuation {
+            if self.continued != start {
+                self.continued_from = start;
+            }
+            self.continued = self.position;
+            assert!(self.continued_from < self.continued, "a run of continuations is not empty");
+        } else {
             self.escaped = self.position;
-            assert!(self.escaped > 0, "an escape ends past the start");
+            assert!(self.escaped > start, "an escape ends past its backslash");
         }
         step
     }
 
     /// True if the byte at the position starts a word: it is first, or follows a blank, a
-    /// newline or a metacharacter that no backslash escaped. Line continuations before it are
-    /// removed first, as bash removes them.
+    /// newline or a metacharacter that no backslash escaped. The line continuations that the
+    /// scan read just before it are removed first, as bash removes them.
     fn starts_word(&self) -> bool {
-        let mut end = self.position;
-        // Each continuation removed takes two bytes, so this bound is never reached.
-        for _ in 0..self.position {
-            let before_continuation = end.checked_sub(2);
-            let Some(start) = before_continuation.filter(|&start| self.is_continuation(start))
-            else {
-                break;
-            };
-            end = start;
-        }
+        let end = if self.continued == self.position { self.continued_from } else { self.position };
+        assert!(end <= self.position, "removing continuations moves back");
         let Some(before) = end.checked_sub(1) else { return true };
         if self.escaped == end {
             return false;
@@ -323,25 +336,69 @@ impl Scan<'_> {
         previous.is_ascii_whitespace() || METACHARACTERS.contains(&previous)
     }
 
-    /// True if a backslash-newline starts at offset `start`.
-    fn is_continuation(&self, start: usize) -> bool {
-        self.bytes.get(start..start + 2) == Some(b"\\\n".as_slice())
+    /// The first offset from `from` on that is not the start of a line continuation.
+    fn past_continuations(&self, from: usize) -> usize {
+        let mut offset = from;
+        // Each continuation takes two bytes, so this bound is never reached.
+        for _ in 0..self.bytes.len() {
+            if self.bytes.get(offset..offset + 2) != Some(b"\\\n".as_slice()) {
+                break;
+            }
+            offset += 2;
+        }
+        assert!(offset >= from, "skipping continuations moves forward");
+        offset
+    }
+
+    /// At a `<` in shell words: a here-string, a heredoc operator, or a plain redirection, with
+    /// any line continuations between the `<`s removed.
+    fn less_than(&mut self) -> Step {
+        assert_eq!(self.at(0), Some(b'<'), "the scan is at a `<`");
+        let second = self.past_continuations(self.position + 1);
+        if self.bytes.get(second) != Some(&b'<') {
+            return self.advance(1);
+        }
+        let third = self.past_continuations(second + 1);
+        if self.bytes.get(third) == Some(&b'<') {
+            self.advance(third + 1 - self.position)
+        } else if self.word_follows(third) {
+            Step::Heredoc
+        } else {
+            self.advance(second + 1 - self.position)
+        }
     }
 
     /// Moves to the newline that ends a comment in `context`, or inside backquotes to the
-    /// closing backquote if that comes first, or to the end of the command.
+    /// closing backquote that no backslash escapes, if that comes first, or to the end of the
+    /// command.
     fn skip_comment(&mut self, context: Context) -> Step {
         assert_eq!(self.at(0), Some(b'#'), "a comment starts with `#`");
-        let ends = |byte: u8| byte == b'\n' || (context == Context::Backquoted && byte == b'`');
+        let backquoted = context == Context::Backquoted;
         let rest = self.bytes.get(self.position..).unwrap_or_default();
-        let length = rest.iter().position(|&byte| ends(byte)).unwrap_or(rest.len());
+        let mut escaped = false;
+        let mut length = rest.len();
+        for (index, &byte) in rest.iter().enumerate() {
+            match byte {
+                b'\n' => {
+                    length = index;
+                    break;
+                }
+                _ if escaped => escaped = false,
+                b'\\' if backquoted => escaped = true,
+                b'`' if backquoted => {
+                    length = index;
+                    break;
+                }
+                _ => {}
+            }
+        }
         self.advance(length)
     }
 
-    /// True if a heredoc word follows `offset` bytes past the position: an optional `-`,
-    /// optional blanks, then a byte that may start a word (quotes included).
-    fn word_follows(&self, offset: usize) -> bool {
-        let after = self.bytes.get(self.position + offset..).unwrap_or_default();
+    /// True if a heredoc word follows from offset `start` of the command: an optional `-`,
+    /// optional blanks, then a byte that may start a word (quotes and backslashes included).
+    fn word_follows(&self, start: usize) -> bool {
+        let after = self.bytes.get(start..).unwrap_or_default();
         let word = after.strip_prefix(b"-").unwrap_or(after);
         let first = word.iter().find(|&&byte| byte != b' ' && byte != b'\t');
         first.is_some_and(|byte| !byte.is_ascii_whitespace() && !METACHARACTERS.contains(byte))
@@ -373,6 +430,8 @@ mod tests {
             ("cat<<EOF\nx\nEOF", 3),
             ("echo $# <<EOF\nx\nEOF", 8),
             ("echo é <<EOF\nx\nEOF", 8),
+            ("cat <\\\n<EOF\nx\nEOF", 4),
+            ("cat <<\\\nEOF\nx\nEOF", 4),
         ];
         for (command, offset) in cases {
             assert_eq!(operator(command), Some(Finding::Heredoc(offset)), "{command:?}");
@@ -408,6 +467,12 @@ mod tests {
             ("echo a\\ \\\n#b; cat <<EOF\nx\nEOF", true),
             ("echo a \\\n# b; cat <<EOF", false),
             ("echo `ls #` && cat <<EOF\nx\nEOF", true),
+            ("echo a\\\\\n# don't\ncat <<EOF\nx\nEOF", true),
+            ("echo a # see C:\\\n# don't\ncat <<EOF\nx\nEOF", true),
+            ("echo \\\\\n# cat <<EOF", false),
+            ("echo a \\\n\\\n# b; cat <<EOF", false),
+            ("echo `a #\\`'\ncat <<EOF\nx\nEOF\n`", true),
+            ("grep x <\\\n<< \"$t\"", false),
         ];
         for (command, found) in cases {
             let expected = if found { command.rfind("<<").map(Finding::Heredoc) } else { None };
