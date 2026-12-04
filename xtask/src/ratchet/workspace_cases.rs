@@ -466,6 +466,7 @@ mod tests {
     use crate::ratchet::observations::Observations;
     use crate::ratchet::{Check, Compared, Tools, Verdict, plain_tools, source};
     use crate::tidy;
+    use crate::tidy::registry::{self, RuleKind};
     use crate::tidy::scratch::Scratch;
 
     /// The violations of the case's own rule that tidy reports on its tree, as
@@ -497,9 +498,7 @@ mod tests {
             assert!(ids.contains(&id), "{id} has a firing workspace case");
         }
         assert!(all.iter().any(|case| !case.fires), "a passing case");
-        let registered: Vec<&str> =
-            crate::tidy::registry::rule_ids_of(crate::tidy::registry::RuleKind::Workspace)
-                .collect();
+        let registered: Vec<&str> = registry::rule_ids_of(RuleKind::Workspace).collect();
         for case in &all {
             assert!(
                 registered.contains(&case.id.as_str()),
