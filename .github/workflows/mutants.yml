@@ -188,10 +188,15 @@ jobs:
               sudo apt-get clean
               sudo apt-get update -q
               sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
-              mkdir -p "${debs}"
-              cp /var/cache/apt/archives/*.deb "${debs}/"
-              sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
-              echo "save=true" >> "$GITHUB_OUTPUT"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
             fi
           fi
       - name: Diff against the base branch

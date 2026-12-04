@@ -198,6 +198,13 @@ fn mesa_cache_key_names_every_package() {
         mesa_cache_key(&test_jobs(&workflow).remove(0))
     };
     assert_eq!(job("mesa-vulkan-drivers-libvulkan1"), Ok(()), "both names, in order");
+    let late = format!(
+        "name: x\njobs:\n  tests:\n    steps:\n      - run: |\n{MESA}      - uses: {MESA_CACHE}\n\
+         \x20       with:\n          packages: mesa-vulkan-drivers-libvulkan1\n      \
+         - run: just test\n"
+    );
+    let after = mesa_cache_key(&test_jobs(&late).remove(0));
+    assert!(after.is_err(), "a restore after the install is rejected: {after:?}");
     for packages in ["mesa-vulkan-drivers", "libvulkan1", "libvulkan1-mesa-vulkan-drivers"] {
         assert!(job(packages).is_err(), "both names, in the step's order: {packages}");
     }
@@ -206,8 +213,9 @@ fn mesa_cache_key_names_every_package() {
 /// The step that restores the cache of Mesa's packages uses this action.
 const MESA_CACHE: &str = "./.github/actions/mesa-cache";
 
-/// Whether `job` uses [`MESA_CACHE`] once, and its one `packages:` line names the packages
-/// that its lines add to `missing`, in their order, joined by `-`.
+/// Whether `job` uses [`MESA_CACHE`] once, before the step's first check for a missing
+/// package, so that the install finds what the cache restored, and its one `packages:` line
+/// names the packages that its lines add to `missing`, in their order, joined by `-`.
 fn mesa_cache_key(job: &Job) -> Result<(), String> {
     let names: Vec<&str> = job
         .lines
@@ -217,13 +225,18 @@ fn mesa_cache_key(job: &Job) -> Result<(), String> {
         .collect();
     assert!(!names.is_empty(), "job `{}` adds packages to `missing`", job.key);
     let uses = format!("uses: {MESA_CACHE}");
-    let actions = job.lines.iter().filter(|line| line.trim_start_matches("- ") == uses).count();
+    let restores = |line: &String| line.trim_start_matches("- ") == uses;
+    let actions = job.lines.iter().filter(|line| restores(line)).count();
+    let restore = job.lines.iter().position(restores);
+    let check = job.lines.iter().position(|line| line.contains("missing+=("));
+    let before = matches!((restore, check), (Some(at), Some(first)) if at < first);
     let given: Vec<&str> =
         job.lines.iter().filter_map(|line| line.strip_prefix("packages: ")).collect();
     let expected = names.join("-");
-    if actions != 1 || given != [expected.as_str()] {
+    if actions != 1 || !before || given != [expected.as_str()] {
         return Err(format!(
-            "job `{}`: one step `{uses}` with `packages: {expected}`: {given:?}",
+            "job `{}`: one step `{uses}` with `packages: {expected}`, before the checks: \
+             {given:?}",
             job.key
         ));
     }
@@ -494,7 +507,7 @@ const MESA: &str = concat!(
     "              sudo dpkg --configure -a\n",
     "              sudo apt-get install -y -q --no-install-recommends --download-only",
     " \"${missing[@]}\"\n",
-    "              sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
+    "                sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
 );
 
 /// The line that installs the downloaded packages from the cache's directory, after the
