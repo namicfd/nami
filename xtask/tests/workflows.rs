@@ -122,11 +122,12 @@ fn ci_installs_software_vulkan() {
 // Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
 // a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, `just test`,
 // and cargo's `test` or `nextest run`, with or without `--workspace` or a `+<toolchain>`, in a
-// step that runs at the root (no `working-directory:`, or `.`, `./` or the workspace's path).
-// The root `Cargo.toml` is a virtual manifest with no
-// `default-members`, so a plain `cargo test` there runs every member's tests, taskui's renders
-// among them. Cargo in a step whose `working-directory:` is another directory (the lints job's
-// `lints/`, set before or after the `run:`) is not counted, and that directory does not carry
+// step that runs at the root: no `working-directory:`, or `.` or the workspace's path in any
+// spelling (`is_root`), quoted or not, with or without a trailing `/`. The root `Cargo.toml` is
+// a virtual manifest with no `default-members`, so a plain `cargo test` there runs every
+// member's tests, taskui's renders among them. Cargo in a step whose `working-directory:` is
+// another directory (the lints job's `lints/`, set before or after the `run:`, or as a path
+// under the workspace's) is not counted, and that directory does not carry
 // over to the next step. `just` finds the only justfile, the root's, from any directory below
 // it and runs its recipes at the root, so `just test` counts in any step. A `working-directory:`
 // line inside a `run: |` block is the script's text, not the step's key, and a job key after the
@@ -140,8 +141,10 @@ fn test_jobs_are_found_in_every_shape() {
         "  block:\n    steps:\n      - name: t\n        run: |\n          just test\n",
         "  cargo:\n    steps:\n      - run: cargo nextest run --workspace --locked\n",
         "        working-directory: ${{ github.workspace }}\n",
-        "  workspace:\n    steps:\n      - name: t\n        working-directory: ./\n",
+        "  workspace:\n    steps:\n      - name: t\n        working-directory: \"./\"\n",
         "        run: cargo test --workspace --locked\n",
+        "  compact:\n    steps:\n      - working-directory: '${{github.workspace}}/'\n",
+        "        run: cargo test --locked\n",
         "  root:\n    steps:\n      - run: cargo test --locked\n    timeout-minutes: 5\n",
         "  toolchain:\n    steps:\n      - working-directory: .\n",
         "        run: cargo +nightly nextest run --locked\n",
@@ -152,13 +155,23 @@ fn test_jobs_are_found_in_every_shape() {
         "  lints:\n    steps:\n      - name: t\n        working-directory: lints\n",
         "        run: cargo test --locked\n",
         "  after:\n    steps:\n      - run: cargo test --workspace --locked\n",
-        "        working-directory: lints\n",
+        "        working-directory: ${{ github.workspace }}/lints\n",
         "  named:\n    steps:\n      - name: just test\n        run: echo\n",
         "  other:\n    steps:\n      - run: cargo build --workspace && cargo xtask test\n",
     );
     let keys: Vec<String> = test_jobs(workflow).into_iter().map(|job| job.key).collect();
-    let expected =
-        ["plain", "dash", "block", "cargo", "workspace", "root", "toolchain", "next", "script"];
+    let expected = [
+        "plain",
+        "dash",
+        "block",
+        "cargo",
+        "workspace",
+        "compact",
+        "root",
+        "toolchain",
+        "next",
+        "script",
+    ];
     assert_eq!(keys, expected, "every shape, and nothing else");
 }
 
@@ -280,7 +293,9 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
         assert!(line.starts_with("- "), "job `{}`: a step starts with `- `: {line}", job.key);
         steps.push(index..index + 1);
     }
-    assert!(steps.iter().all(|step| !step.is_empty()), "every step has a line");
+    let adjacent =
+        steps.windows(2).all(|pair| matches!(pair, [first, second] if first.end == second.start));
+    assert!(adjacent, "job `{}`: each step ends where the next starts", job.key);
     steps
 }
 
@@ -288,16 +303,15 @@ fn steps_of(job: &Job) -> Vec<Range<usize>> {
 /// step's lines, or `None` if no step runs them. A step that sets a `working-directory:` other
 /// than the root runs cargo's tests of another workspace, such as `lints/`'s.
 fn first_tests(job: &Job) -> Option<(usize, usize)> {
-    let root = |dir: &str| matches!(dir, "." | "./" | "${{ github.workspace }}");
     for step in steps_of(job) {
         let lines = job.lines.get(step.clone()).expect("a step's lines are the job's");
         let indents = job.indents.get(step.clone()).expect("a step's indents are the job's");
         let dash = *indents.first().expect("a step has a first line");
         let keys = lines.iter().zip(indents).filter(|(_, indent)| **indent <= dash + 2);
-        let directory = keys.filter_map(|(line, _)| {
+        let mut directory = keys.filter_map(|(line, _)| {
             line.strip_prefix("- ").unwrap_or(line).strip_prefix("working-directory:")
         });
-        let at_root = directory.map(str::trim).all(root);
+        let at_root = directory.all(is_root);
         let tests = lines.iter().position(|line| match runs_the_tests(line) {
             Some(Runner::Just) => true,
             Some(Runner::Cargo) => at_root,
@@ -308,6 +322,16 @@ fn first_tests(job: &Job) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+/// Whether `directory`, a step's `working-directory:` value, is the repository's root: after
+/// its quotes, its spaces and a leading `${{ github.workspace }}` go, nothing is left but `.`
+/// and `/`, as in `.`, `'./'` or `"${{github.workspace}}/"`.
+fn is_root(directory: &str) -> bool {
+    let unquoted = directory.trim().trim_matches(['"', '\'']);
+    let compact: String = unquoted.chars().filter(|character| !character.is_whitespace()).collect();
+    let relative = compact.strip_prefix("${{github.workspace}}").unwrap_or(&compact);
+    relative.split('/').all(|part| part.is_empty() || part == ".")
 }
 
 /// Whether `job` installs Mesa's driver and the loader before it runs the workspace's tests,
