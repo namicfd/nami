@@ -2,10 +2,9 @@
 //!
 //! cargo-mutants (27.1.0) tests each mutant in a copy of the checkout, in a temporary directory
 //! named `cargo-mutants-<name>-<random>.tmp`, and marks the mutated line with the comment
-//! `/* ~ changed by cargo-mutants ~ */`. That comment can push the line past the length limit,
-//! and the mutation itself can break a rule (a function body replaced by a value keeps none of
-//! its assertions). A test that runs tidy over the copy then fails although nothing noticed the
-//! mutant's behaviour, and the mutant counts as caught. So, in such a copy, those tests read the
+//! `/* ~ changed by cargo-mutants ~ */`. That comment can push the line past the length limit.
+//! A test that runs tidy over the copy then fails although nothing noticed the mutant's
+//! behaviour, and the mutant counts as caught. So, in such a copy, those tests read the
 //! checkout that cargo-mutants copied, which [`UNMUTATED_ROOT`] names: the mutant is still in
 //! the tidy code that the test runs, and only the tree it reads is the unmutated one.
 //!
