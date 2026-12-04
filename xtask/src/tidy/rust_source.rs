@@ -3382,7 +3382,13 @@ mod tests {
     fn naming_messages(text: &str) -> Vec<String> {
         let path = Path::new("crates/solver/src/example.rs");
         let report = check(path, text, Scope::of_path(path));
-        report.violations.into_iter().map(|violation| violation.message).collect()
+        let naming = ["abbreviation", "qualifier-last", "callbacks-last"];
+        report
+            .violations
+            .into_iter()
+            .filter(|violation| naming.contains(&violation.rule))
+            .map(|violation| violation.message)
+            .collect()
     }
 
     // Goal: a binding, parameter, field, function or constant that a nami crate names with a
