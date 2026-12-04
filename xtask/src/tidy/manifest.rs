@@ -580,40 +580,79 @@ pub(crate) fn is_package_manifest(relative: &Path) -> bool {
         && !relative.starts_with("bazel")
 }
 
+/// The keys of `[package]` that change which targets or build script cargo builds:
+/// `cargo_package` reads none of them, and finds `build.rs` and the targets by the default
+/// layout only.
+const PACKAGE_KEYS: [&str; 6] =
+    ["build", "autolib", "autobins", "autotests", "autobenches", "autoexamples"];
+
 /// Reports Cargo's target tables in a package manifest: a `[lib]`, `[[bin]]`, `[[test]]`,
 /// `[[bench]]` or `[[example]]` header, or the same table as a key of the root table
-/// (`lib.path = ...`, `test = [...]`), and a line that starts with a byte order mark, which
-/// cargo skips at the start of a file and tidy cannot read past. Tidy does not decode escapes, so a
-/// key spelled with one is not seen; writing it so has no purpose but to hide it.
+/// (`lib.path = ...`, `test = [...]`); a [`PACKAGE_KEYS`] key of `[package]`, also written
+/// `package.build = ...` or `package = { build = ... }`; and a line that starts with a byte
+/// order mark, which cargo skips at the start of a file and tidy cannot read past. Tidy does not
+/// decode escapes, so a key spelled with one is not seen; writing it so has no purpose but to
+/// hide it.
 pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
-    let mut in_root_table = true;
+    // The header the lines are under; empty for the root table.
+    let mut table: Vec<String> = Vec::new();
     let lines = text.lines().zip(continuation_lines(text));
     for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line = untrimmed.trim();
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
-        let segments = if continues {
-            Vec::new()
-        } else if line.starts_with(BYTE_ORDER_MARK) {
-            let message = byte_order_mark(relative);
+        let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
-            Vec::new()
-        } else if line.starts_with('[') {
-            in_root_table = false;
-            header_segments(line)
-        } else if in_root_table {
-            key_of(line).unwrap_or_default()
-        } else {
-            Vec::new()
         };
-        let first = segments.first().map_or("", String::as_str);
-        if TARGET_TABLES.contains(&first) {
-            let message = target_table(first);
-            violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
+        if continues || line.is_empty() || line.starts_with('#') {
+            // Inside a value an earlier line opened, or no key at all.
+        } else if line.starts_with(BYTE_ORDER_MARK) {
+            report(byte_order_mark(relative));
+        } else if line.starts_with('[') {
+            table = header_segments(line);
+            let first = table.first().map_or("", String::as_str);
+            if TARGET_TABLES.contains(&first) {
+                report(target_table(first));
+            }
+        } else {
+            let key = key_of(line).unwrap_or_default();
+            let first = key.first().map_or("", String::as_str);
+            if table.is_empty() && TARGET_TABLES.contains(&first) {
+                report(target_table(first));
+            }
+            let mut path = table.clone();
+            path.extend(key);
+            let value = line.split_once('=').map_or("", |(_key, value)| value);
+            for package_key in package_keys(&path, value) {
+                report(package_key_message(&package_key));
+            }
         }
     }
     violations
+}
+
+/// The [`PACKAGE_KEYS`] that a line sets, from the full dotted path of its key (its table's
+/// header and the key) and its value: `["package", "build"]`, or `["package"]` with an inline
+/// table that holds one.
+fn package_keys(path: &[String], value: &str) -> Vec<String> {
+    let is_package = path.first().is_some_and(|first| first == "package");
+    let named: Vec<String> = match path {
+        [_package, key] => vec![key.clone()],
+        [_package] => inline_table_keys(value),
+        _ => Vec::new(),
+    };
+    let set = named.into_iter().filter(|key| PACKAGE_KEYS.contains(&key.as_str()));
+    if is_package { set.collect() } else { Vec::new() }
+}
+
+/// The message for the `[package]` key `key`, one of [`PACKAGE_KEYS`].
+fn package_key_message(key: &str) -> String {
+    format!(
+        "`[package]` key `{key}`: `cargo_package` reads neither it nor the build script or \
+         targets it changes, so Bazel would build other code than cargo. Use Cargo's default \
+         layout, or extend `bazel/cargo_package.bzl` first (ADR-20261204-1031)"
+    )
 }
 
 /// The message for the target table `table` in a package manifest.
@@ -1438,6 +1477,26 @@ mod tests {
         let text_only = "[package]\nname = \"demo\"\ndescription = \"\"\"\n[lib]\n\"\"\"\n\
                          keywords = [\n[\"bin\"],\n]\n";
         assert_eq!(target_tables(text_only), []);
+    }
+
+    // Goal: a `[package]` key that moves the build script or switches off the default targets is
+    // reported in each of its spellings, and the same names elsewhere are not.
+    #[test]
+    fn package_keys_that_change_the_targets_are_reported() {
+        let path = Path::new("crates/demo/Cargo.toml");
+        let reported = |text: &str| -> Vec<u32> {
+            let violations = check_target_tables(path, text);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let header = "[package]\nname = \"demo\"\nbuild = \"gen/build.rs\"\nautotests = false\n";
+        assert_eq!(reported(header), [3, 4]);
+        assert_eq!(reported("package.build = \"gen/build.rs\"\n"), [1], "a dotted root key");
+        assert_eq!(reported("package = { name = \"d\", autobins = false }\n"), [1], "inline");
+        let elsewhere = "[package]\nmetadata.build = 1\n[features]\nbuild = []\n[dependencies]\n\
+                         build = \"1\"\n";
+        assert_eq!(reported(elsewhere), NONE, "a key of another table");
+        let message = &check_target_tables(path, "[package]\nbuild = \"b.rs\"\n")[0].message;
+        assert!(message.contains("`build`"), "the message names the key: {message}");
     }
 
     // Goal: a line that starts with a byte order mark, which cargo skips at the start of a file,

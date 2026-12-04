@@ -119,8 +119,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   workspace member's, lies in no package (`check_workspace_members`), and every package when
   one lies below its own (`all_files`); and tidy's rule
   `cargo-target-table` refuses Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`,
-  `[[bench]]`, `[[example]]`), which the macro does not read, in the manifest of every package
-  that `cargo_package` builds. `crates/kernels/tests/determinism.rs` pins the result
+  `[[bench]]`, `[[example]]`) and the `[package]` keys `build` and `auto*`, which the macro
+  does not read, in the manifest of every package that `cargo_package` builds. `crates/kernels/tests/determinism.rs` pins the result
   bits of the kernels' reductions, `sqrt`, an explicit `mul_add` against a separate multiply
   and add, and a hundred conservative updates; cargo and Bazel must reproduce them in every
   profile. It pins results, not flags: these values are correctly rounded IEEE arithmetic, the

@@ -12,8 +12,9 @@ does this macro, so that the two builds cannot drift apart:
   that is missing fails the compile;
 - the edition, through `crate_edition`, from Cargo.toml.
 
-Explicit target tables in Cargo.toml (`[lib]`, `[[bin]]`, `[[test]]`, `autotests = false`) are
-not read: no package has one, and a package that adds one needs this macro extended.
+Explicit target tables in Cargo.toml (`[lib]`, `[[bin]]`, `[[test]]`, ...) and the `[package]`
+keys `build` and `auto*` are not read: tidy's `cargo-target-table` refuses them, and a package
+that needs one needs this macro extended.
 
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is

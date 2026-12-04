@@ -258,18 +258,20 @@ pub const RULES: &[Rule] = &[
         id: "cargo-target-table",
         kind: RuleKind::Source,
         summary: "No package manifest but the lints' and those below `bazel/` has a Cargo \
-                  target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`), \
-                  which `cargo_package` does not read.",
+                  target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`) \
+                  or a `[package]` key `build` or `auto*`, which `cargo_package` does not read.",
         detail: "Reads every `Cargo.toml` that the source walk reads below the root, except \
                  `lints/Cargo.toml`, whose `[lib]` sets dylint's `cdylib` crate type and which \
                  `.github/CODEOWNERS` protects instead, and those below `bazel/`; the path \
                  decides, so this covers every manifest that `cargo_package` builds. Reports a \
                  header whose first key is one of the five tables, a key of the root table \
-                 that starts with one (`lib.path = ...`, `test = [...]`), and a line that \
-                 starts with a byte order mark, which cargo skips at the start of a file. The \
-                 macro builds the targets Cargo finds by its default layout, so a table would \
-                 make Bazel build other targets than cargo. Not seen: a key spelled with an \
-                 escape, which tidy does not decode.",
+                 that starts with one (`lib.path = ...`, `test = [...]`), a `[package]` key \
+                 `build`, `autolib`, `autobins`, `autotests`, `autobenches` or \
+                 `autoexamples`, in that table, as `package.build` or in `package = { ... }`, \
+                 and a line that starts with a byte order mark, which cargo skips at the start \
+                 of a file. The macro builds the targets that Cargo finds by its default layout \
+                 and refuses a `build.rs`, so a table or key would make Bazel build other code \
+                 than cargo. Not seen: a key spelled with an escape, which tidy does not decode.",
         reference: "ADR-20261204-1031",
     },
     Rule {

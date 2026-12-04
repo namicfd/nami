@@ -681,8 +681,8 @@ mod tests {
 
     use super::scratch::Scratch;
     use super::{
-        FileKind, Scope, check, check_single_file, check_with_policy, registry, rules_doc,
-        style_guide,
+        FileKind, Scope, check, check_single_file, check_with_policy, is_registry_bound, registry,
+        rules_doc, style_guide,
     };
 
     // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
@@ -1107,6 +1107,15 @@ mod tests {
         assert!(!is_adr_file_name("0013_x.md"), "the number must be followed by a dash");
         assert!(!is_adr_file_name("abcd-x.md"), "the prefix must be digits");
         assert!(!is_adr_file_name("0013-x.txt"), "ADRs are Markdown");
+    }
+
+    // Goal: exactly the registry's bound rules are the ones a foreign gate drops.
+    #[test]
+    fn registry_bound_rules_are_named_by_the_registry() {
+        for rule in registry::REGISTRY_BOUND_RULES {
+            assert!(is_registry_bound(rule), "{rule} is bound to the registry");
+        }
+        assert!(!is_registry_bound("build-file-form"), "a file rule is not bound");
     }
 
     // Goal: paths map to the file kinds whose rules apply to them, and near misses do not.

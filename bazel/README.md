@@ -97,7 +97,8 @@ The build fails, rather than silently building less than cargo, when:
 - xtask's `BUILD.bazel` does not run every file of `xtask/tests/`.
 
 The macro does not read Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
-`[[example]]`), so tidy's rule `cargo-target-table` refuses them in every manifest below the
+`[[example]]`) or the `[package]` keys `build` and `auto*`, so tidy's rule `cargo-target-table`
+refuses them in every manifest below the
 root except the lints' (whose `[lib]` sets `crate-type`, and which `.github/CODEOWNERS` protects
 instead) and those below `bazel/`; a package that needs one needs the macro extended. A path
 dependency on another workspace package is the one thing listed by hand (`workspace_deps`); one
