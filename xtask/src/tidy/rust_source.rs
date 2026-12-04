@@ -1894,8 +1894,9 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
     })
 }
 
-/// The generic type parameters among `generics`, a function's, an `impl` block's or a trait's,
-/// that a callback trait bounds, inline or in the `where` clause.
+/// The names that a callback trait bounds in `generics`, a function's, an `impl` block's or a
+/// trait's: its type parameters bounded inline, and any single-name type that its `where`
+/// clause bounds, such as an `impl` block's parameter in a method's `where` clause.
 fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     let mut found = Vec::new();
     for parameter in generics.type_params() {
