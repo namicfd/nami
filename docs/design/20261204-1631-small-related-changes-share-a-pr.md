@@ -2,7 +2,8 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
-- Amends: ADR-20261203-1940 (point 7: what "related" means for issues that share one PR)
+- Amends: ADR-20261203-1940 (point 7: what "related" means for issues that share one PR, what
+  the Summary names, and the approvals a bundle may wait for)
 - Summary: Small issues may share one PR when they touch the same files or belong to the same
   subsystem or tool, such as the AI review, tidy, the ratchet or the task tooling. The Summary
   names what they share, the PR says `Fixes #<n>` for each, and no fix waits there for an
@@ -12,13 +13,13 @@
 
 On 2026-12-03 the maintainer said about bundling, as relayed by their supervisor session: "I
 think we should be pragmatic. if the changes are small and somewhat related, I think it should
-be ok to merge tasks". ADR-20261203-1940 point 7 quotes those words, but wrote the rule more
-strictly: "Related means that they touch the same files or the same part of the code."
+be ok to merge tasks". ADR-20261203-1940's Context quotes those words, but its point 7 wrote
+the rule more strictly: "Related means that they touch the same files or the same part of the code."
 
 The CI reviewer read "the same part of the code" narrowly. PR #420 bundles #124, which changes
 the review-pr skill (`.claude/skills/review-pr/`), with #419, which changes
-`xtask/src/review.rs`, the program that gathers the CI review's context and runs the skill's
-`ci.md`. Both are the AI review's tooling, but they share no file, so the reviewer blocked the
+`xtask/src/review.rs`, the program that gathers the CI review's context, with the skill's
+`ci.md` as the lead's prompt. Both are the AI review's tooling, but they share no file, so the reviewer blocked the
 bundle, and a code owner had to settle it with a comment on the thread.
 
 On 2026-12-04 the maintainer asked, through their proxy, for point 7 to match their words:
@@ -42,7 +43,9 @@ small and related changes may share one PR, with a test that the reviewer can ap
      own: for example, an issue whose fix would merge on the `ratchet`'s proof is not bundled
      with one that touches a protected path.
 
-   The rest of point 7 holds unchanged: how the issues are claimed and released, that a plan
+   So this replaces point 7's second sentence, adds what the issues share to what its third
+   sentence asks the Summary to name, and adds the condition on approvals, as point 6 asks of
+   merged tasks. The rest of point 7 holds unchanged: how the issues are claimed and released, that a plan
    task's PR may fix a related issue within the task's `owner_paths`, and that a merge-queue
    failure or an issue with `needs-decision` is never bundled.
 
@@ -54,7 +57,8 @@ small and related changes may share one PR, with a test that the reviewer can ap
   that ADR-20261203-1940's Enforcement names for point 7 (`fixes.md`, `task ready` and `claim`,
   `pr-body`) is unchanged.
 - `AGENTS.md`, `docs/exec-plans/README.md` ("Issues") and the `chief-of-staff` skill state the
-  test where they restate point 7.
+  test where they restate point 7: what related means, that the Summary names what the issues
+  share, and the condition on approvals.
 
 ## Consequences
 
