@@ -14,7 +14,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 
-use super::{identifiers, is_cfg_test, is_doc, outside, parse, path_text};
+use super::{identifiers, is_doc, is_test_only, outside, parse, path_text};
 use crate::tidy::lints::DylintLint;
 
 /// The lint library's directory.
@@ -281,12 +281,12 @@ impl Reader<'_> {
             if file_module && !(self.root && self.depth == 1) {
                 return Some(format!("the file module `{}` outside `lib.rs`", module.ident));
             }
-            if module.attrs.iter().any(is_cfg_test) && module.ident != "tests" {
+            if module.attrs.iter().any(is_test_only) && module.ident != "tests" {
                 return Some(format!("`#[cfg(test)]` on the module `{}`", module.ident));
             }
         }
         if let syn::Item::Fn(function) = node
-            && function.attrs.iter().any(is_cfg_test)
+            && function.attrs.iter().any(is_test_only)
         {
             return Some(format!("`#[cfg(test)]` on the function `{}`", function.sig.ident));
         }
@@ -305,7 +305,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
         let path = node.path();
         if path.is_ident("path")
             || path.is_ident("cfg_attr")
-            || (path.is_ident("cfg") && !is_cfg_test(node))
+            || (path.is_ident("cfg") && !is_test_only(node))
         {
             self.flag(format!("the attribute `#[{}]`", path_text(path)));
         }
@@ -327,7 +327,7 @@ impl<'ast> Visit<'ast> for Reader<'_> {
             .path
             .segments
             .last()
-            .is_some_and(|name| DECLARING.iter().any(|d| name.ident == d));
+            .is_some_and(|name| DECLARING.iter().any(|declaring| name.ident == declaring));
         if declaring {
             self.flag("a lint declaration inside a function".to_owned());
         }

@@ -1,0 +1,25 @@
+// path: crates/solver/src/example.rs
+//! Qualifiers last. A test function's name is a sentence, and a type is not read.
+
+const STEPS_MAX: u32 = 100;
+
+struct MaxNorm {
+    cells_count: u32,
+}
+
+impl MaxNorm {
+    fn steps_max(&self) -> u32 {
+        self.cells_count + STEPS_MAX
+    }
+}
+
+fn cell_first(ghosts_count: u32) -> u32 {
+    let maximum = ghosts_count + 1;
+    maximum
+}
+
+// Goal: the first interior cell follows the ghost cells.
+#[test]
+fn first_cell_is_interior() {
+    assert_eq!(cell_first(2), 3, "the first interior cell follows the ghosts");
+}

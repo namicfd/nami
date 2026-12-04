@@ -678,10 +678,11 @@ pub(crate) fn uncovered_hunks(
             None => Ok(Vec::new()),
         }
     };
-    let of = |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
+    let ranges_of =
+        |map: &BTreeMap<String, Vec<(u32, u32)>>| map.get(path).cloned().unwrap_or_default();
     let (base_ranges, mut head_ranges) = (ranges(base)?, ranges(head)?);
-    head_ranges.extend(of(&class.dispatch));
-    head_ranges.extend(of(&class.declarations));
+    head_ranges.extend(ranges_of(&class.dispatch));
+    head_ranges.extend(ranges_of(&class.declarations));
     let lines = starts.get(path).map_or(&[][..], Vec::as_slice);
     let mut unproven = Vec::new();
     for hunk in super::hunks::hunks(base, head, path, work)? {

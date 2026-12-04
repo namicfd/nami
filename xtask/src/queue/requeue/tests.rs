@@ -46,7 +46,7 @@ fn the_egress_limit_is_transient() {
 #[test]
 fn only_the_ci_app_s_comment_records_a_re_queue() {
     let posted = |author: &str, head: &str| PullComment {
-        id: 1,
+        identifier: 1,
         author: author.to_owned(),
         body: comment(51, 900, head, GROUP),
     };

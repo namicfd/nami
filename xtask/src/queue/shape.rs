@@ -110,14 +110,14 @@ fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
         Some(quoted) => quoted.split_once("` failed")?,
         None => ("", item.strip_prefix("Another job failed")?),
     };
-    let (at, rest) = after_name.split_once(" ([log](")?;
-    let failed_steps = match at.strip_prefix(" at ") {
+    let (steps_part, rest) = after_name.split_once(" ([log](")?;
+    let failed_steps = match steps_part.strip_prefix(" at ") {
         Some(list) => steps_of_list(list)?,
-        None if at.is_empty() => Vec::new(),
+        None if steps_part.is_empty() => Vec::new(),
         None => return None,
     };
     let (url, codes_text) = rest.split_once(")). ")?;
-    let id = url.rsplit_once("/job/")?.1.parse::<u64>().ok()?;
+    let job_id = url.rsplit_once("/job/")?.1.parse::<u64>().ok()?;
     let codes = match codes_text {
         "Its log could not be read." => None,
         "Read the log for the error." => Some(Codes::default()),
@@ -127,7 +127,7 @@ fn job_of_line(line: &str, vocabulary: &Vocabulary) -> Option<FailedJob> {
         return None;
     }
     let conclusion = Some("failure".to_owned());
-    let job = Job { id, name: name.to_owned(), conclusion, failed_steps };
+    let job = Job { identifier: job_id, name: name.to_owned(), conclusion, failed_steps };
     Some(FailedJob { job, codes })
 }
 
@@ -204,10 +204,14 @@ pub(crate) mod tests {
         }
     }
 
-    fn failed(id: u64, name: &str, steps: &[&str], codes: Option<Codes>) -> FailedJob {
+    fn failed(job_id: u64, name: &str, steps: &[&str], codes: Option<Codes>) -> FailedJob {
         let failed_steps = steps.iter().map(|step| (*step).to_owned()).collect();
-        let job =
-            Job { id, name: name.to_owned(), conclusion: Some("failure".into()), failed_steps };
+        let job = Job {
+            identifier: job_id,
+            name: name.to_owned(),
+            conclusion: Some("failure".into()),
+            failed_steps,
+        };
         FailedJob { job, codes }
     }
 
@@ -452,7 +456,7 @@ pub(crate) mod tests {
         let url = "([log](https://github.com/o/r/actions/runs/9/job/7))";
         let line = format!("- Job `gate` failed {url}. Read the log for the error.");
         let read = super::job_of_line(&line, &vocabulary).expect("a job line");
-        assert_eq!((read.job.id, read.job.name.as_str()), (7, "gate"));
+        assert_eq!((read.job.identifier, read.job.name.as_str()), (7, "gate"));
         assert_eq!(read.codes, Some(Codes::default()));
         let stray = format!("- Job `gate` failed!{url}. Read the log for the error.");
         assert!(super::job_of_line(&stray, &vocabulary).is_none(), "no blank before the link");

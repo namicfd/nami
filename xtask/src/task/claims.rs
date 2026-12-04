@@ -113,7 +113,7 @@ fn remote_heads(root: &Path, remote: &str) -> Result<Heads, ClaimError> {
         }
         let named =
             reference.strip_prefix("refs/heads/").and_then(|rest| rest.strip_prefix(PREFIX));
-        if let Some(task) = named.filter(|id| !id.is_empty() && !id.contains('/')) {
+        if let Some(task) = named.filter(|name| !name.is_empty() && !name.contains('/')) {
             tips.push((task.to_owned(), tip.to_owned()));
         }
     }

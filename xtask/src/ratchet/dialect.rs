@@ -149,16 +149,16 @@ fn is_doc(attribute: &syn::Attribute) -> bool {
 }
 
 /// True for exactly `#[cfg(test)]`.
-fn is_cfg_test(attribute: &syn::Attribute) -> bool {
+fn is_test_only(attribute: &syn::Attribute) -> bool {
     attribute.path().is_ident("cfg")
         && attribute.parse_args::<syn::Ident>().is_ok_and(|ident| ident == "test")
 }
 
 /// True for an inline `mod tests { .. }` whose only attributes are docs and `#[cfg(test)]`.
 pub(crate) fn is_test_module(module: &syn::ItemMod) -> bool {
-    let cfg_test = module.attrs.iter().filter(|attribute| is_cfg_test(attribute)).count();
-    let others = module.attrs.iter().all(|attribute| is_doc(attribute) || is_cfg_test(attribute));
-    module.ident == "tests" && module.content.is_some() && cfg_test == 1 && others
+    let test_only = module.attrs.iter().filter(|attribute| is_test_only(attribute)).count();
+    let others = module.attrs.iter().all(|attribute| is_doc(attribute) || is_test_only(attribute));
+    module.ident == "tests" && module.content.is_some() && test_only == 1 && others
 }
 
 /// Checks every rule-path Rust file of the head against the dialect.
@@ -246,9 +246,9 @@ mod tests {
     }
 
     /// Replaces the one occurrence of `from` in `text`.
-    fn replaced(text: &str, from: &str, to: &str) -> String {
+    fn replaced(text: &str, from: &str, target: &str) -> String {
         assert_eq!(text.matches(from).count(), 1, "the probe's anchor `{from}`");
-        text.replacen(from, to, 1)
+        text.replacen(from, target, 1)
     }
 
     // Goal: one probe per rule of a rule module's dialect, each the only form outside it in
@@ -308,15 +308,13 @@ mod tests {
         let conditional = "    if session.is_nightly_build() {\n        \
                            lint_store.register_lints(&[NAMI_RECURSION]);\n    }";
         let guarded =
-            library_with("ratchet-lints-if", |text| replaced(text, registration, conditional), &[]);
+            library_with("ratchet-lints-if", &[], |text| replaced(text, registration, conditional));
         assert!(guarded.unwrap_err().contains("unconditional"), "an `if` around it");
         let closure = "    let register = || lint_store.register_lints(&[NAMI_RECURSION]);\n    \
                        register();";
-        let probe = library_with(
-            "ratchet-lints-closure",
-            |text| replaced(text, registration, closure),
-            &[],
-        );
+        let probe = library_with("ratchet-lints-closure", &[], |text| {
+            replaced(text, registration, closure)
+        });
         assert!(probe.is_err(), "a closure around it");
         let exits = [
             "    if session.is_nightly_build() { return; }\n",
@@ -325,17 +323,15 @@ mod tests {
         ];
         for (index, exit) in exits.iter().enumerate() {
             let name = format!("ratchet-lints-exit-{index}");
-            let early = library_with(
-                &name,
-                |text| replaced(text, registration, &format!("{exit}{registration}")),
-                &[],
-            );
+            let early = library_with(&name, &[], |text| {
+                replaced(text, registration, &format!("{exit}{registration}"))
+            });
             assert!(early.unwrap_err().contains("unconditional"), "{exit}");
         }
         let last = "    lint_store.register_late_lint_pass(Box::new(|_| \
                     Box::new(NamiUnderscoreMustUse)));";
         let after = format!("{last}\n    if session.is_nightly_build() {{ return; }}");
-        let late = library_with("ratchet-lints-late", |text| replaced(text, last, &after), &[]);
+        let late = library_with("ratchet-lints-late", &[], |text| replaced(text, last, &after));
         assert!(late.is_ok(), "a way out after the registrations: {late:?}");
     }
 
@@ -563,8 +559,8 @@ mod tests {
     /// files written.
     fn library_with(
         name: &str,
-        edit: impl Fn(&str) -> String,
         extra: &[(&str, &str)],
+        edit: impl Fn(&str) -> String,
     ) -> Result<lints::Library, String> {
         let scratch = Scratch::new(name);
         let modules = [
@@ -589,7 +585,7 @@ mod tests {
     // declaration inside a function, and a macro that may declare a lint.
     #[test]
     fn lint_library_forms_outside_the_dialect_give_no_verdict() {
-        let real_library = library_with("ratchet-lints-real", str::to_owned, &[]).unwrap();
+        let real_library = library_with("ratchet-lints-real", &[], str::to_owned).unwrap();
         let levels: Vec<(String, &str)> = real_library
             .declarations
             .iter()
@@ -642,12 +638,12 @@ mod tests {
             (description, "\"function that can call itself (ADR-0006)\"suffix\n}"),
             (description, "\"function that can call itself (ADR-0006)\", extra\n}"),
         ];
-        for (index, (from, to)) in edits.iter().chain(&more).enumerate() {
-            let probe = library_with("ratchet-lints-probe", |text| replaced(text, from, to), &[]);
+        for (index, (old, new)) in edits.iter().chain(&more).enumerate() {
+            let probe = library_with("ratchet-lints-probe", &[], |text| replaced(text, old, new));
             assert!(probe.is_err(), "probe {index} must give no verdict: {probe:?}");
         }
         let stray = [("lints/src/notes/levels.rs", "pub NAMI_RECURSION, Deny, \"x\"\n")];
-        let uncompiled = library_with("ratchet-lints-stray", str::to_owned, &stray).unwrap_err();
+        let uncompiled = library_with("ratchet-lints-stray", &stray, str::to_owned).unwrap_err();
         assert!(uncompiled.contains("does not declare"), "{uncompiled}");
     }
 
@@ -670,7 +666,7 @@ mod tests {
         for (extra, reason) in in_module {
             let text = format!("{}\n{extra}", real("lints/src/recursion.rs"));
             let files = [("lints/src/recursion.rs", text.as_str())];
-            let error = library_with("ratchet-lints-module", str::to_owned, &files).unwrap_err();
+            let error = library_with("ratchet-lints-module", &files, str::to_owned).unwrap_err();
             assert!(error.contains(reason), "{extra}: {error}");
         }
     }

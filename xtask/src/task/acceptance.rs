@@ -233,7 +233,7 @@ impl Nextest {
                 return Err(format!(
                     "the acceptance tests of `{}` failed in `{workspace}`; nextest's output is \
                      above",
-                    task.id
+                    task.identifier
                 ));
             }
         }

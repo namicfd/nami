@@ -25,7 +25,7 @@
 use std::{env, iter};
 
 use crate::hook::{SESSION_ID_CHARACTERS_MAX, SESSION_ID_VARIABLE};
-use crate::{hook, pr};
+use crate::{hook, pull_request};
 
 pub mod acceptance;
 pub mod claims;
@@ -42,7 +42,7 @@ use claims::{Claim, ClaimCommit};
 use passes::Services;
 use plan::{Stage, Task};
 
-use crate::issue::github::{Gh, GitHub, Issue};
+use crate::issue::github::{GitHub, GitHubCli, Issue};
 use crate::issue::{self, trust};
 use crate::queue;
 
@@ -54,7 +54,7 @@ const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | relea
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
-    let github = Gh::new(&root);
+    let github = GitHubCli::new(&root);
     let result = match arguments.first() {
         // Only here, at the process's edge: `execute` does not read `CLAUDECODE`, so the
         // tests behave alike under Claude Code and in CI.
@@ -95,34 +95,34 @@ pub fn execute(
     github: &dyn GitHub,
     arguments: &[&str],
 ) -> Result<String, String> {
-    if let ["claim" | "release", id] = arguments {
-        check_task_id(id)?;
+    if let ["claim" | "release", task_id] = arguments {
+        check_task_id(task_id)?;
     }
     match arguments {
         ["status"] => status(root, remote, github),
         ["ready"] => ready(root, remote, github),
-        ["claim", id] => claim(root, remote, github, id),
-        ["release", id] => claims::release(root, remote, id)
+        ["claim", task_id] => claim(root, remote, github, task_id),
+        ["release", task_id] => claims::release(root, remote, task_id)
             .map(|local_too| {
-                let branch = format!("{}{id}", claims::PREFIX);
+                let branch = format!("{}{task_id}", claims::PREFIX);
                 let local = if local_too { ", and the local one, which held no work" } else { "" };
                 format!(
-                    "released {id}: deleted `{branch}` on {remote}{local}, which closes an open \
-                     PR from it\n"
+                    "released {task_id}: deleted `{branch}` on {remote}{local}, which closes an \
+                     open PR from it\n"
                 )
             })
-            .map_err(|error| format!("cannot release `{id}`: {error}")),
+            .map_err(|error| format!("cannot release `{task_id}`: {error}")),
         ["validate"] => valid_tasks(root).map(|_| "tasks are valid\n".to_owned()),
         _ => Err(USAGE.to_owned()),
     }
 }
 
 /// A task ID given on the command line is user input: reject what cannot be an ID.
-fn check_task_id(id: &str) -> Result<(), String> {
-    if !plan::is_valid_id(id) {
-        return Err(format!("`{id}` is not a task id (lowercase letters, digits and dashes)"));
+fn check_task_id(task_id: &str) -> Result<(), String> {
+    if !plan::is_valid_id(task_id) {
+        return Err(format!("`{task_id}` is not a task id (lowercase letters, digits and dashes)"));
     }
-    issue::number_of_id(id).map(|_| ())
+    issue::number_of_id(task_id).map(|_| ())
 }
 
 /// A plan task's state, from its `passes` flag, the claims and its dependencies, which
@@ -143,7 +143,7 @@ pub enum State {
 #[must_use]
 pub fn states(tasks: &[Task], claims: &[Claim]) -> Vec<State> {
     let passing: BTreeSet<&str> =
-        tasks.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
+        tasks.iter().filter(|task| task.passes).map(|task| task.identifier.as_str()).collect();
     let claimed: BTreeMap<&str, &Claim> =
         claims.iter().map(|claim| (claim.task.as_str(), claim)).collect();
     let result: Vec<State> = tasks
@@ -152,7 +152,7 @@ pub fn states(tasks: &[Task], claims: &[Claim]) -> Vec<State> {
             if task.passes {
                 return State::Done;
             }
-            if let Some(&claim) = claimed.get(task.id.as_str()) {
+            if let Some(&claim) = claimed.get(task.identifier.as_str()) {
                 return State::Claimed(claim.clone());
             }
             let waiting: Vec<String> = task
@@ -198,7 +198,7 @@ fn snapshot(root: &Path, remote: &str) -> Result<Snapshot, String> {
 fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, String> {
     let (tasks, current, _) = snapshot(root, remote)?;
     let mut lines = Vec::with_capacity(tasks.len());
-    let is_claimed = |id: &String| current.iter().any(|claim| claim.task == *id);
+    let is_claimed = |task_id: &String| current.iter().any(|claim| claim.task == *task_id);
     for (task, state) in tasks {
         let description = match state {
             State::Done => "done".to_owned(),
@@ -206,12 +206,12 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
             State::Ready => "ready".to_owned(),
             State::Blocked(waiting) if waiting.iter().all(is_claimed) => {
                 let branches: Vec<String> =
-                    waiting.iter().map(|id| format!("{}{id}", claims::PREFIX)).collect();
+                    waiting.iter().map(|task_id| format!("{}{task_id}", claims::PREFIX)).collect();
                 format!("blocked on {}; can stack on {}", waiting.join(", "), branches.join(", "))
             }
             State::Blocked(waiting) => format!("blocked on {}", waiting.join(", ")),
         };
-        lines.push(format!("{:<32} {:<10} {}\n", task.id, description, task.title));
+        lines.push(format!("{:<32} {:<10} {}\n", task.identifier, description, task.title));
     }
     let repository = issue::github::repository_of(root, remote);
     let is_issue = |claim: &Claim| matches!(issue::number_of_id(&claim.task), Ok(Some(_)));
@@ -262,7 +262,7 @@ fn ready(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Strin
     let ready_lines: Vec<String> = tasks
         .iter()
         .filter(|(_, state)| *state == State::Ready)
-        .map(|(task, _)| format!("{}\t{}\n", task.id, task.title))
+        .map(|(task, _)| format!("{}\t{}\n", task.identifier, task.title))
         .collect();
     let ready = ready_lines.concat();
     match ready_issues(root, remote, github, &current) {
@@ -304,13 +304,13 @@ fn ready_issues(
     let mut lines = Vec::new();
     let mut left_out = Vec::new();
     for found in candidates {
-        let id = issue::id_of(found.number);
+        let task_id = issue::id_of(found.number);
         // An issue by the CI app that cannot be checked here is left out loudly, not silently:
         // it may be work, and the reason says what to fix.
         let unchecked = (found.author == trust::CI_LOGIN).then(|| trust.ci_unavailable());
-        if let Some(Some(reason)) = unchecked.filter(|_| !held.contains(id.as_str())) {
+        if let Some(Some(reason)) = unchecked.filter(|_| !held.contains(task_id.as_str())) {
             eprintln!(
-                "task: {id} is left out of the list: the CI app's issues cannot be checked \
+                "task: {task_id} is left out of the list: the CI app's issues cannot be checked \
                  here: {reason}"
             );
             left_out.push(found.number);
@@ -319,7 +319,7 @@ fn ready_issues(
         // The cheap checks first: label events cost one request per issue, and comments one
         // more when the bot removed `needs-decision` last.
         let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
-        if held.contains(id.as_str())
+        if held.contains(task_id.as_str())
             || trust::unworkable(found, &[], &[], &trust).is_some()
             || fixing.is_some()
         {
@@ -327,10 +327,10 @@ fn ready_issues(
         }
         let holds = Holds { repository: repository.as_deref(), siblings: &siblings };
         match is_workable(github, found, &trust, &holds) {
-            Ok(true) => lines.push(format!("{id}\t{}\n", found.title)),
+            Ok(true) => lines.push(format!("{task_id}\t{}\n", found.title)),
             Ok(false) => {}
             Err(error) => {
-                eprintln!("task: {id} is left out of the list: {error}");
+                eprintln!("task: {task_id} is left out of the list: {error}");
                 left_out.push(found.number);
             }
         }
@@ -363,21 +363,21 @@ fn is_workable(
     Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
 }
 
-/// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
+/// `claim <id>`: takes task or issue `task_id` by pushing its claim branch, on top of its claimed
 /// dependencies if it has any.
-fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<String, String> {
-    if let Some(number) = issue::number_of_id(id)? {
+fn claim(root: &Path, remote: &str, github: &dyn GitHub, task_id: &str) -> Result<String, String> {
+    if let Some(number) = issue::number_of_id(task_id)? {
         return claim_issue(root, remote, github, number);
     }
     let (tasks, current, main) = snapshot(root, remote)?;
     let (task, state) = tasks
         .into_iter()
-        .find(|(task, _)| task.id == id)
-        .ok_or_else(|| format!("no active task `{id}`"))?;
+        .find(|(task, _)| task.identifier == task_id)
+        .ok_or_else(|| format!("no active task `{task_id}`"))?;
     let waiting = match state {
         State::Ready => Vec::new(),
-        State::Done => return Err(format!("`{id}` is already done")),
-        State::Claimed(claim) => return Err(format!("`{id}` is claimed by {}", claim.holder)),
+        State::Done => return Err(format!("`{task_id}` is already done")),
+        State::Claimed(claim) => return Err(format!("`{task_id}` is claimed by {}", claim.holder)),
         State::Blocked(waiting) => waiting,
     };
     let head = head_commit(root)?;
@@ -390,9 +390,9 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
         };
         if !on_its_branch {
             return Err(format!(
-                "`{id}` is blocked on {}: `{dependency}` does not pass, and `HEAD` is not on its \
-                 branch `{}{dependency}`; to stack `{id}` on it, claim from a checkout of that \
-                 branch",
+                "`{task_id}` is blocked on {}: `{dependency}` does not pass, and `HEAD` is not on \
+                 its branch `{}{dependency}`; to stack `{task_id}` on it, claim from a checkout of \
+                 that branch",
                 waiting.join(", "),
                 claims::PREFIX
             ));
@@ -405,7 +405,7 @@ fn claim(root: &Path, remote: &str, github: &dyn GitHub, id: &str) -> Result<Str
         .map(|claim| claim.tip.as_str())
         .collect();
     let placement = Placement { head: &head, bases: &bases(remote, main.as_deref(), &stacked)? };
-    take(root, remote, id, &placement)
+    take(root, remote, task_id, &placement)
 }
 
 /// The commit that `HEAD` names.
@@ -438,9 +438,14 @@ struct Placement<'a> {
     bases: &'a [&'a str],
 }
 
-/// Claims `id` with a claim commit at `placement`, and points the local branch `task/<id>` at
+/// Claims `task_id` with a claim commit at `placement`, and points the local branch `task/<id>` at
 /// it.
-fn take(root: &Path, remote: &str, id: &str, placement: &Placement<'_>) -> Result<String, String> {
+fn take(
+    root: &Path,
+    remote: &str,
+    task_id: &str,
+    placement: &Placement<'_>,
+) -> Result<String, String> {
     let Placement { head, bases } = *placement;
     assert!(!bases.is_empty(), "a claim stands on main at least");
     let git = |arguments: &[&str]| claims::git(root, arguments, &[], None);
@@ -450,18 +455,19 @@ fn take(root: &Path, remote: &str, id: &str, placement: &Placement<'_>) -> Resul
     let extra = git(&range).map_err(|error| error.to_string())?;
     if extra.trim() != "0" {
         return Err(format!(
-            "cannot claim `{id}`: `HEAD` has {} commit(s) that are neither on {remote}'s `main` \
-             nor on a claimed dependency's branch, and a claim would publish them; claim from a \
-             checkout of `main`, or of the branch you stack on",
+            "cannot claim `{task_id}`: `HEAD` has {} commit(s) that are neither on {remote}'s \
+             `main` nor on a claimed dependency's branch, and a claim would publish them; claim \
+             from a checkout of `main`, or of the branch you stack on",
             extra.trim()
         ));
     }
-    let local = format!("refs/heads/{}{id}", claims::PREFIX);
+    let local = format!("refs/heads/{}{task_id}", claims::PREFIX);
     let current = git(&["symbolic-ref", "--quiet", "HEAD"]).unwrap_or_default();
     let on_it = current.trim() == local;
     if !on_it && git(&["rev-parse", "--verify", "--quiet", &local]).is_ok() {
         return Err(format!(
-            "cannot claim `{id}`: the local branch `{}{id}` exists; claim from it, or delete it",
+            "cannot claim `{task_id}`: the local branch `{}{task_id}` exists; claim from it, or \
+             delete it",
             claims::PREFIX
         ));
     }
@@ -469,22 +475,25 @@ fn take(root: &Path, remote: &str, id: &str, placement: &Placement<'_>) -> Resul
     let commit = claims::claim(
         root,
         remote,
-        &ClaimCommit { task: id, holder: &holder, parent: head, environment: &[] },
+        &ClaimCommit { task: task_id, holder: &holder, parent: head, environment: &[] },
     )
-    .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
+    .map_err(|error| format!("cannot claim `{task_id}`: {error}"))?;
     // The claim commit has `head`'s tree, so moving the branch changes no file.
     let moved = git(&["update-ref", "-m", "claim", &local, &commit, if on_it { head } else { "" }]);
     let _: String =
-        moved.map_err(|error| format!("claimed `{id}`, but cannot set `{local}`: {error}"))?;
+        moved.map_err(|error| format!("claimed `{task_id}`, but cannot set `{local}`: {error}"))?;
     let next = if on_it {
         String::new()
     } else {
         format!(
-            "; work on it with `git switch {0}{id}`, or `git worktree add <dir> {0}{id}`",
+            "; work on it with `git switch {0}{task_id}`, or `git worktree add <dir> {0}{task_id}`",
             claims::PREFIX
         )
     };
-    Ok(format!("claimed {id}: `{}{id}` is at the claim commit {commit}{next}\n", claims::PREFIX))
+    Ok(format!(
+        "claimed {task_id}: `{}{task_id}` is at the claim commit {commit}{next}\n",
+        claims::PREFIX
+    ))
 }
 
 /// Claims issue `number` if agents may work on it (ADR-0021).
@@ -494,45 +503,45 @@ fn claim_issue(
     github: &dyn GitHub,
     number: u32,
 ) -> Result<String, String> {
-    let id = issue::id_of(number);
+    let task_id = issue::id_of(number);
     let (_, current, main) = snapshot(root, remote)?;
-    if let Some(claim) = current.iter().find(|claim| claim.task == id) {
-        return Err(format!("`{id}` is claimed by {}", claim.holder));
+    if let Some(claim) = current.iter().find(|claim| claim.task == task_id) {
+        return Err(format!("`{task_id}` is claimed by {}", claim.holder));
     }
     let found = github.issue(number)?;
     let trust = trust::load(root, &format!("{remote}/main"))?;
     trust::decision_label_exists(&github.repository_labels()?)
-        .map_err(|why| format!("cannot claim `{id}`: {why}"))?;
+        .map_err(|why| format!("cannot claim `{task_id}`: {why}"))?;
     let (events, comments) = issue::history(github, &found)?;
     if let Some(reason) = trust::unworkable(&found, &events, &comments, &trust) {
-        return Err(format!("cannot claim `{id}`: {reason}"));
+        return Err(format!("cannot claim `{task_id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);
     let open = github.open_issues().map_err(|error| {
         format!(
-            "cannot claim `{id}`: cannot list the open pull requests, so whether one fixes it is \
-             unknown: {error}"
+            "cannot claim `{task_id}`: cannot list the open pull requests, so whether one fixes it \
+             is unknown: {error}"
         )
     })?;
     let siblings = queue_failures(&open, &trust, &current);
     if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
-        return Err(format!("cannot claim `{id}`: {reason}"));
+        return Err(format!("cannot claim `{task_id}`: {reason}"));
     }
     if let Some(reason) = fixing_pull_hold(&found, &open, &trust, repository.as_deref()) {
-        return Err(format!("cannot claim `{id}`: {reason}"));
+        return Err(format!("cannot claim `{task_id}`: {reason}"));
     }
     let head = head_commit(root)?;
     let placement = Placement { head: &head, bases: &bases(remote, main.as_deref(), &[])? };
-    let claimed = take(root, remote, &id, &placement)?;
+    let claimed = take(root, remote, &task_id, &placement)?;
     let work = match queue_failure_pull(&found) {
         Some(pull) => format!(
             "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \
              re-queue #{pull}, and keep the claim: #{pull}'s merge closes the issue, and then \
-             `cargo xtask task release {id}` deletes the claim's branch (ADR-0021, point 6){}",
+             `cargo xtask task release {task_id}` deletes the claim's branch (ADR-0021, point 6){}",
             unnamed_note(&unnamed_siblings(&found, pull, &siblings), pull)
         ),
         None => format!(
-            "work on the branch `{}{id}`, and write `Fixes #{number}` in the PR description",
+            "work on the branch `{}{task_id}`, and write `Fixes #{number}` in the PR description",
             claims::PREFIX
         ),
     };
@@ -541,16 +550,16 @@ fn claim_issue(
 
 /// Why agents may not take issue `found` now, or `None`: the description of an open pull
 /// request in `open` closes it (`Fixes #<n>`, `Closes #<n>` or another form that
-/// [`crate::pr::closes`] reads), so its fix is in flight, claimed or not. Work the maintainer
-/// requests directly fixes issues unclaimed, on a `req/<slug>` branch (ADR-20261202-0629,
-/// point 5). The reason quotes none of the description's words, so it is the same whichever
-/// closing word or form the description uses.
+/// [`crate::pull_request::closes`] reads), so its fix is in flight, claimed or not. Work the
+/// maintainer requests directly fixes issues unclaimed, on a `req/<slug>` branch
+/// (ADR-20261202-0629, point 5). The reason quotes none of the description's words, so it is the
+/// same whichever closing word or form the description uses.
 ///
 /// Only the descriptions of pull requests that the bot or a code owner opened are checked:
 /// anyone can open one on a public repository (ADR-0021), so a stranger's never holds an issue.
 /// `open` is [`GitHub::open_issues`], which lists the open pull requests with their
 /// descriptions, so this costs no request; when that listing fails, `ready` and `claim` fail.
-/// `repository` is this repository's `owner/name`, as [`crate::pr::closes`] takes it.
+/// `repository` is this repository's `owner/name`, as [`crate::pull_request::closes`] takes it.
 fn fixing_pull_hold(
     found: &Issue,
     open: &[Issue],
@@ -562,7 +571,7 @@ fn fixing_pull_hold(
     let pull = open
         .iter()
         .filter(|other| other.is_pull_request && trust.is_trusted(&other.author))
-        .find(|other| pr::closes(&other.body, number, repository))?;
+        .find(|other| pull_request::closes(&other.body, number, repository))?;
     assert!(pull.is_open, "#{} is in the listing of open issues, so it is open", pull.number);
     assert_ne!(pull.number, number, "an issue is no pull request, so it never fixes itself");
     let fix = pull.number;
@@ -627,7 +636,7 @@ fn queue_failure_hold(
             "#{pull}'s branch is not in this repository (a fork's, or deleted), so agents do not \
              check it out or push to it; a human handles #{pull} and closes issue #{number}"
         )
-    } else if pr::closes(&fix.body, number, repository) {
+    } else if pull_request::closes(&fix.body, number, repository) {
         format!(
             "#{pull} says `Fixes #{number}`: the fix is in flight and #{pull}'s merge closes the \
              issue, so take other work"
@@ -709,7 +718,7 @@ fn sibling_hold(
         if other.is_claimed {
             Some(format!("issue #{other_number} is claimed"))
         } else {
-            pr::closes(&fix.body, other_number, repository)
+            pull_request::closes(&fix.body, other_number, repository)
                 .then(|| format!("#{pull} says `Fixes #{other_number}`"))
         }
     })?;
@@ -823,12 +832,12 @@ enum Harness {
 /// or without a letter or digit, as `-` is; or, under Claude Code, if it is unset or empty.
 fn claim_session(session: Option<&str>, harness: Harness) -> Result<String, String> {
     let variable = SESSION_ID_VARIABLE;
-    let is_id = |id: &str| {
-        hook::is_safe_session_id(id)
-            && id.chars().any(|character| character.is_ascii_alphanumeric())
+    let is_id = |session_id: &str| {
+        hook::is_safe_session_id(session_id)
+            && session_id.chars().any(|character| character.is_ascii_alphanumeric())
     };
     match session.filter(|given| !given.is_empty()) {
-        Some(id) if is_id(id) => Ok(id.to_owned()),
+        Some(session_id) if is_id(session_id) => Ok(session_id.to_owned()),
         Some(_) => Err(format!(
             "cannot claim: {variable} must be 1 to {SESSION_ID_CHARACTERS_MAX} letters, digits, \
              `_` and `-`, with a letter or digit among them"
@@ -861,14 +870,14 @@ fn owner_path_warnings(
     base: &str,
     base_tasks: &[Task],
 ) -> Result<String, String> {
-    let Some(id) = passes::task_of_branch(branch) else {
+    let Some(task_id) = passes::task_of_branch(branch) else {
         return Ok(String::new());
     };
     let git = |arguments: &[&str]| {
         claims::git(root, arguments, &[], None).map_err(|error| error.to_string())
     };
     let changed = git(&["diff", "--name-only", base, "HEAD"])?;
-    let own_path = base_tasks.iter().find(|task| task.id == id).map(|task| &task.file);
+    let own_path = base_tasks.iter().find(|task| task.identifier == task_id).map(|task| &task.file);
     let own_file = own_path.map(|file| file.to_string_lossy().into_owned());
     let only_its_flip = |file: &str| {
         let at_base = git(&["show", &format!("{base}:{file}")]);
@@ -882,7 +891,7 @@ fn owner_path_warnings(
         .lines()
         .filter(|file| own_file.as_deref() != Some(*file) || !only_its_flip(file))
         .collect();
-    let warnings = outside_owner_paths(base_tasks, id, &kept);
+    let warnings = outside_owner_paths(base_tasks, task_id, &kept);
     let lines: Vec<String> =
         warnings.iter().map(|warning| format!("warning: {warning}\n")).collect();
     assert_eq!(lines.len(), warnings.len(), "one line per warning");
@@ -929,22 +938,24 @@ pub fn plan_stage(file: &str) -> Option<Stage> {
     is_plan.then_some(stage)
 }
 
-/// Advisory: changed files that lie outside task `id`'s owner paths, as defined in `tasks`.
+/// Advisory: changed files that lie outside task `task_id`'s owner paths, as defined in `tasks`.
 ///
 /// The task's `plan.md` is exempt, so that a task may record notes there; its `tasks.json` is
 /// not, so that a change to the task's own definition is always reported (the caller leaves
 /// out a change that only sets its `passes`).
 #[must_use]
-pub fn outside_owner_paths(tasks: &[Task], id: &str, changed: &[&str]) -> Vec<String> {
-    let Some(task) = tasks.iter().find(|task| task.id == id) else {
-        return vec![format!("the branch names task `{id}`, which does not exist at the base")];
+pub fn outside_owner_paths(tasks: &[Task], task_id: &str, changed: &[&str]) -> Vec<String> {
+    let Some(task) = tasks.iter().find(|task| task.identifier == task_id) else {
+        return vec![format!(
+            "the branch names task `{task_id}`, which does not exist at the base"
+        )];
     };
     let plan_file = task.file.with_file_name("plan.md").to_string_lossy().into_owned();
     let outside: Vec<String> = changed
         .iter()
         .filter(|file| !task.owner_paths.iter().any(|owned| plan::overlaps(file, owned)))
         .filter(|file| **file != plan_file)
-        .map(|file| format!("`{file}` is outside the owner_paths of `{id}` (ADR-0011)"))
+        .map(|file| format!("`{file}` is outside the owner_paths of `{task_id}` (ADR-0011)"))
         .collect();
     assert!(outside.len() <= changed.len(), "at most every changed file is outside");
     outside
@@ -963,23 +974,23 @@ mod tests {
     use crate::task::plan::Task;
     use crate::tidy::scratch::Scratch;
 
-    /// Task `id`, which does not pass yet.
-    fn task(id: &str, depends_on: &[&str]) -> Task {
+    /// Task `task_id`, which does not pass yet.
+    fn task(task_id: &str, depends_on: &[&str]) -> Task {
         Task {
-            id: id.to_owned(),
-            title: id.to_uppercase(),
-            depends_on: depends_on.iter().map(|&d| d.to_owned()).collect(),
-            owner_paths: vec![format!("crates/{id}")],
-            acceptance: vec![format!("{id}::works")],
+            identifier: task_id.to_owned(),
+            title: task_id.to_uppercase(),
+            depends_on: depends_on.iter().map(|&dependency| dependency.to_owned()).collect(),
+            owner_paths: vec![format!("crates/{task_id}")],
+            acceptance: vec![format!("{task_id}::works")],
             passes: false,
             file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
             active: true,
         }
     }
 
-    /// Task `id`, which passes.
-    fn passing(id: &str, depends_on: &[&str]) -> Task {
-        Task { passes: true, ..task(id, depends_on) }
+    /// Task `task_id`, which passes.
+    fn passing(task_id: &str, depends_on: &[&str]) -> Task {
+        Task { passes: true, ..task(task_id, depends_on) }
     }
 
     // Goal: done, claimed, ready and blocked are told apart; a claim outranks readiness and

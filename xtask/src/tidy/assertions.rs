@@ -117,7 +117,7 @@ impl Density {
 
 impl<'ast> Visit<'ast> for Density {
     fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
-        let is_test_module = is_cfg_test(&node.attrs);
+        let is_test_module = is_test_only(&node.attrs);
         self.test_depth += u32::from(is_test_module);
         visit::visit_item_mod(self, node);
         self.test_depth -= u32::from(is_test_module);
@@ -142,7 +142,7 @@ impl<'ast> Visit<'ast> for Density {
 }
 
 /// True if `attributes` hold a `#[cfg(..)]` that names `test`.
-fn is_cfg_test(attributes: &[Attribute]) -> bool {
+fn is_test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().filter(|attribute| attribute.path().is_ident("cfg")).any(|attribute| {
         let mut found = false;
         let parsed = attribute.parse_nested_meta(|meta| {

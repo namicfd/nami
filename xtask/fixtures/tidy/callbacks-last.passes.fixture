@@ -1,0 +1,32 @@
+// path: xtask/src/example.rs
+//! Callbacks last: one or several, of every form, after the receiver and the other parameters.
+//! An implementation of a trait keeps the trait's order.
+
+use other::Fold;
+
+struct Cells {
+    values: Vec<u32>,
+}
+
+impl Cells {
+    fn each(&self, visitor: &mut dyn FnMut(u32)) {
+        for value in &self.values {
+            visitor(*value);
+        }
+    }
+
+    fn split<Keep: Fn(u32) -> bool>(&self, label: &str, keep: Keep, report: fn(&str)) -> usize {
+        report(label);
+        self.values.iter().filter(|value| keep(**value)).count()
+    }
+}
+
+impl Fold for Cells {
+    fn fold(&self, combine: Box<dyn Fn(u32, u32) -> u32>, start: u32) -> u32 {
+        self.values.iter().fold(start, |total, value| combine(total, *value))
+    }
+}
+
+fn scaled(factor: u32, values: &[u32]) -> Vec<u32> {
+    values.iter().map(|value| value * factor).collect()
+}

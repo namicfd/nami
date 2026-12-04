@@ -1,0 +1,31 @@
+// path: xtask/src/example.rs
+//! Names written out. Names the code only uses (`cfg_attr`, `BufReader`) are not its to choose,
+//! and neither are the method and parameter names that a trait dictates (`buf` in `write`).
+
+use std::fs::File;
+use std::io::{self, BufReader, Write};
+
+#[cfg_attr(test, derive(Debug))]
+struct Reader {
+    source: BufReader<File>,
+}
+
+struct Sink {
+    written: usize,
+}
+
+impl Write for Sink {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.written += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn configuration_index(reader: &Reader, metadata: &str) -> usize {
+    let temporary = metadata.len();
+    temporary + usize::from(reader.source.buffer().is_empty())
+}

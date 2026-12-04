@@ -26,7 +26,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use decision::Record;
-use github::{Comment, Gh, GitHub, Issue, LabelEvent};
+use github::{Comment, GitHub, GitHubCli, Issue, LabelEvent};
 use trust::{BOT_LOGIN, KINDS, NEEDS_DECISION, Trust};
 
 /// The usage line that the argument errors of `cargo xtask issue` end with.
@@ -53,7 +53,7 @@ const COMMON_WORDS: [&str; 16] = [
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());
-    match execute(&root, &remote, &Gh::new(&root), arguments) {
+    match execute(&root, &remote, &GitHubCli::new(&root), arguments) {
         Ok(output) => {
             print!("{output}");
             ExitCode::SUCCESS
@@ -114,13 +114,13 @@ pub fn id_of(number: u32) -> String {
 /// # Errors
 ///
 /// An ID that starts with `issue-` but has no valid number after it.
-pub fn number_of_id(id: &str) -> Result<Option<u32>, String> {
-    let Some(digits) = id.strip_prefix(ID_PREFIX) else {
+pub fn number_of_id(task_id: &str) -> Result<Option<u32>, String> {
+    let Some(digits) = task_id.strip_prefix(ID_PREFIX) else {
         return Ok(None);
     };
     let number = canonical_number(digits)
-        .ok_or_else(|| format!("`{id}` is not an issue's ID; write `{ID_PREFIX}<number>`"))?;
-    assert_eq!(id_of(number), id, "the ID round-trips");
+        .ok_or_else(|| format!("`{task_id}` is not an issue's ID; write `{ID_PREFIX}<number>`"))?;
+    assert_eq!(id_of(number), task_id, "the ID round-trips");
     Ok(Some(number))
 }
 
@@ -280,7 +280,7 @@ impl<'arguments> FileOptions<'arguments> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecideOptions<'arguments> {
     /// The code owner who decided.
-    pub by: &'arguments str,
+    pub author: &'arguments str,
     /// The day of the decision, `YYYY-MM-DD`.
     pub date: &'arguments str,
     /// Where it was decided: a session or a PR.
@@ -321,9 +321,9 @@ impl<'arguments> DecideOptions<'arguments> {
         let [Some(given_by), Some(date), Some(source)] = values else {
             return Err(format!("give `--by`, `--date` and `--source`; {USAGE}"));
         };
-        let by = given_by.strip_prefix('@').unwrap_or(given_by);
-        if !decision::is_login(by) {
-            return Err(format!("`--by {by}` is not a GitHub login"));
+        let author = given_by.strip_prefix('@').unwrap_or(given_by);
+        if !decision::is_login(author) {
+            return Err(format!("`--by {author}` is not a GitHub login"));
         }
         if !decision::is_date(date) {
             return Err(format!("`--date {date}` is not a day in the form YYYY-MM-DD"));
@@ -334,7 +334,7 @@ impl<'arguments> DecideOptions<'arguments> {
         let [path] = paths[..] else {
             return Err(format!("give exactly one Markdown file with the decision; {USAGE}"));
         };
-        Ok(Self { by, date, source, path })
+        Ok(Self { author, date, source, path })
     }
 
     /// The record of the decision in `text`: one paragraph, joined onto one line.
@@ -350,7 +350,7 @@ impl<'arguments> DecideOptions<'arguments> {
         let decision: Vec<&str> = paragraph.split_whitespace().collect();
         let record = Record {
             decision: decision.join(" "),
-            decider: self.by.to_owned(),
+            decider: self.author.to_owned(),
             date: self.date.to_owned(),
             source: self.source.to_owned(),
         };
@@ -521,8 +521,12 @@ impl Draft {
         if !found_in {
             missing.push(format!("a line `{FOUND_IN}<task id or PR>`"));
         }
-        missing
-            .extend(SECTIONS.iter().filter(|section| !has_line(section)).map(|s| format!("`{s}`")));
+        missing.extend(
+            SECTIONS
+                .iter()
+                .filter(|section| !has_line(section))
+                .map(|section_name| format!("`{section_name}`")),
+        );
         if !missing.is_empty() {
             return Err(format!(
                 "the finding needs {}; see `docs/exec-plans/README.md`, Issues",
@@ -736,7 +740,7 @@ mod tests {
         FileOptions::parse(arguments)
     }
 
-    fn at(text: &str) -> Timestamp {
+    fn timestamp(text: &str) -> Timestamp {
         Timestamp::parse(text).expect("a time")
     }
 
@@ -745,8 +749,8 @@ mod tests {
         Comment {
             author: author.to_owned(),
             body: String::new(),
-            created_at: at(time),
-            updated_at: at(time),
+            created_at: timestamp(time),
+            updated_at: timestamp(time),
         }
     }
 
@@ -766,19 +770,19 @@ mod tests {
             label: "needs-decision".to_owned(),
             actor: actor.to_owned(),
             added: true,
-            created_at: at("2026-11-26T08:00:00Z"),
+            created_at: timestamp("2026-11-26T08:00:00Z"),
         }
     }
 
     /// `actor` adds `needs-decision` on 2026-11-26 at `hour`:00 UTC.
     fn labelled(actor: &str, hour: u32) -> Vec<LabelEvent> {
-        let created_at = at(&format!("2026-11-26T{hour:02}:00:00Z"));
+        let created_at = timestamp(&format!("2026-11-26T{hour:02}:00:00Z"));
         vec![LabelEvent { created_at, ..addition(actor) }]
     }
 
-    /// Complete `issue decide` options for a decision that `by` made on 2026-11-26.
-    fn decide_options(by: &'static str) -> DecideOptions<'static> {
-        let arguments = ["d.md", "--by", by, "--date", "2026-11-26", "--source", "PR #64"];
+    /// Complete `issue decide` options for a decision that `author` made on 2026-11-26.
+    fn decide_options(author: &'static str) -> DecideOptions<'static> {
+        let arguments = ["d.md", "--by", author, "--date", "2026-11-26", "--source", "PR #64"];
         DecideOptions::parse(&arguments).expect("complete options")
     }
 
@@ -924,7 +928,7 @@ mod tests {
     fn decide_options_are_read() {
         let parsed = decide_options("@owner");
         let wanted =
-            DecideOptions { by: "owner", date: "2026-11-26", source: "PR #64", path: "d.md" };
+            DecideOptions { author: "owner", date: "2026-11-26", source: "PR #64", path: "d.md" };
         assert_eq!(parsed, wanted);
         let record = parsed.record("\n  Agents may\nremove   it.\n\n").expect("one paragraph");
         assert_eq!(record.decision, "Agents may remove it.");
@@ -961,7 +965,7 @@ mod tests {
     fn history(steps: &[(&str, &str)]) -> Vec<LabelEvent> {
         let event = |step: usize, (actor, time): &(&str, &str)| LabelEvent {
             added: step.is_multiple_of(2),
-            created_at: at(time),
+            created_at: timestamp(time),
             ..addition(actor)
         };
         steps.iter().enumerate().map(|(step, entry)| event(step, entry)).collect()
@@ -991,7 +995,7 @@ mod tests {
         let issues = vec![untrusted, issue(8, BOT_LOGIN, "Gap"), owners, queue];
         let quiet = Fake { issues, events: labelled(BOT_LOGIN, 8), ..Fake::default() };
         let outsider = decide_options("outsider").record("Do it.").unwrap();
-        for (number, by, expected) in [
+        for (number, author, expected) in [
             (9, &outsider, "`outsider` is not a code owner"),
             (9, &record, "neither the bot nor a code owner"),
             (8, &record, "#8 has no `needs-decision` label"),
@@ -999,7 +1003,7 @@ mod tests {
             (5, &record, "#5 is a merge-queue failure; who works on it follows ADR-0021, point 6"),
             (7, &record, "no #7"),
         ] {
-            let error = decide(number, by, &quiet, &trust()).expect_err("refused");
+            let error = decide(number, author, &quiet, &trust()).expect_err("refused");
             assert!(error.contains(expected), "{expected}: {error}");
         }
         assert!(quiet.posted.borrow().is_empty(), "a refusal posts nothing");
@@ -1093,7 +1097,7 @@ mod tests {
         let record = decide_options("owner").record("Do it.").unwrap();
         let at_time = |actor: &str, added: bool, time: &str| LabelEvent {
             added,
-            created_at: at(time),
+            created_at: timestamp(time),
             ..addition(actor)
         };
         let reasked = vec![
@@ -1154,7 +1158,10 @@ mod tests {
             ]
         );
         let mut asked = removed.clone();
-        asked.push(LabelEvent { created_at: at("2026-11-26T08:40:00Z"), ..addition(BOT_LOGIN) });
+        asked.push(LabelEvent {
+            created_at: timestamp("2026-11-26T08:40:00Z"),
+            ..addition(BOT_LOGIN)
+        });
         let pending = "--- comment by nami-agent[bot]: a decision record that does not count: the \
                        bot did not remove `needs-decision` last";
         assert_eq!(

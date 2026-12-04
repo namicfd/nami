@@ -158,7 +158,8 @@ pub(crate) fn check_manifest(
     text: &str,
     workspace_crates: &[String],
 ) -> Vec<Violation> {
-    let is_allowed = |name: &str| name == "libm" || workspace_crates.iter().any(|ok| ok == name);
+    let is_allowed =
+        |name: &str| name == "libm" || workspace_crates.iter().any(|member| member == name);
     let mut violations = Vec::new();
     let mut section = Section::Other;
     let lines = text.lines().zip(continuation_lines(text));

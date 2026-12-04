@@ -83,6 +83,11 @@ const SIGNATURE_LINTS: [&str; 4] = [
 /// (ADR-0033, point 2; strict-rust task `lints-signatures-division`).
 const INTEGER_DIVISION_LINTS: [&str; 1] = ["integer_division_remainder_used"];
 
+/// The lints that keep names whole: no name shorter than three characters but the equation
+/// symbols, and none of the abbreviations that `clippy.toml` forbids (ADR-0033,
+/// point 3; strict-rust task `naming-rules`).
+const IDENTIFIER_LINTS: [&str; 2] = ["min_ident_chars", "disallowed_names"];
+
 /// One diagnostic from clippy's JSON output.
 struct Diagnostic {
     code: String,
@@ -194,6 +199,14 @@ fn integer_division_lints_fire() {
     assert_lints_fire(&INTEGER_DIVISION_LINTS, "integer-division");
 }
 
+// Goal: the lints against short names and forbidden abbreviations (ADR-0033, point 3) stay
+// switched on and keep firing, on a two-letter name and on `tmp`. Method: as
+// `one_form_lints_fire`.
+#[test]
+fn identifier_lints_fire() {
+    assert_lints_fire(&IDENTIFIER_LINTS, "identifier");
+}
+
 /// Asserts that the root's lint tables switch on each of `lints`, and that clippy reports the
 /// planted violation of each, in a crate of their fixtures alone. `family` names the lints in
 /// the messages.
@@ -206,8 +219,10 @@ fn assert_lints_fire(lints: &[&str], family: &str) {
     for table in LINT_TABLES {
         enabled.extend(enabled_lints(&manifest, &format!("[workspace.lints.{table}]")));
     }
-    let off: Vec<&&str> =
-        lints.iter().filter(|lint| !enabled.iter().any(|on| on == **lint)).collect();
+    let off: Vec<&&str> = lints
+        .iter()
+        .filter(|lint| !enabled.iter().any(|enabled_lint| enabled_lint == **lint))
+        .collect();
     assert!(off.is_empty(), "the lint table does not switch on {off:?} (ADR-0033, point 2)");
     let fixtures: Vec<(String, String)> = fixtures(&root)
         .into_iter()

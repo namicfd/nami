@@ -70,7 +70,10 @@ impl Observations {
 
     /// Why the phase of `observe` for `step` failed, each time it did.
     pub fn failures_of(&self, step: Step) -> impl Iterator<Item = &str> {
-        self.failures.iter().filter(move |(of, _)| *of == step).map(|(_, why)| why.as_str())
+        self.failures
+            .iter()
+            .filter(move |(failed_step, _)| *failed_step == step)
+            .map(|(_, why)| why.as_str())
     }
 
     /// The runs in mode `mode` on the case `subject`, in the order they ran.

@@ -384,9 +384,9 @@ pub(crate) fn observe(compared: &Compared<'_>, readied: Readied<'_>, observed: &
         .iter()
         .map(|case| (format!("{UI_DIRECTORY}/{}.rs", case.stem), case.text.as_str()))
         .chain([(PROBE_SUBJECT.to_owned(), PROBE)]);
-    let at = placements.cases.iter().chain([&placements.probe]);
+    let placements_all = placements.cases.iter().chain([&placements.probe]);
     let dylint = Dylint { scratch, head_xtask, tools };
-    for ((subject, text), placement) in planted.zip(at) {
+    for ((subject, text), placement) in planted.zip(placements_all) {
         match dylint.run(&subject, text, placement) {
             Ok(run) => observed.runs.push(run),
             Err(reason) => observed.fail(Step::LintCases, reason),
@@ -1286,8 +1286,8 @@ mod tests {
         elsewhere.write("ui/main.rs", "fn main() {}\n");
         let head = Scratch::new("ratchet-ui-linked");
         head.write("lints/src/lib.rs", "\n");
-        let link = |from: &Path, to: &str| {
-            symlink(from, head.root().join(to)).expect("a link");
+        let link = |from: &Path, target: &str| {
+            symlink(from, head.root().join(target)).expect("a link");
         };
         link(&elsewhere.root().join("ui"), "lints/ui");
         let directory = cases(head.root(), "head").expect_err("lints/ui is a link");
@@ -1514,18 +1514,19 @@ mod tests {
             files: BTreeMap::new(),
         };
         let expected = diagnostic("main.rs:4:1", "nami_recursion", "error");
-        let at = "crates/a/examples/r1.rs";
+        let placement = "crates/a/examples/r1.rs";
         let printed = "error: recursive\n  --> crates/a/examples/r1.rs:4:1\n";
-        assert_eq!(judge_dylint(&run(at, Some(101), printed), &[&expected]), Ok(Vec::new()));
-        assert_eq!(judge_dylint(&run(at, Some(0), ""), &[&expected]).unwrap().len(), 1);
-        assert!(judge_dylint(&run(at, None, printed), &[&expected]).is_err(), "killed");
-        let clean_exit = judge_dylint(&run(at, Some(0), printed), &[&expected]).unwrap_err();
+        assert_eq!(judge_dylint(&run(placement, Some(101), printed), &[&expected]), Ok(Vec::new()));
+        assert_eq!(judge_dylint(&run(placement, Some(0), ""), &[&expected]).unwrap().len(), 1);
+        assert!(judge_dylint(&run(placement, None, printed), &[&expected]).is_err(), "killed");
+        let clean_exit = judge_dylint(&run(placement, Some(0), printed), &[&expected]).unwrap_err();
         assert!(clean_exit.contains("exited 0 and printed 1 error"), "{clean_exit}");
-        let broke = judge_dylint(&run(at, Some(101), "error: could not compile"), &[&expected]);
+        let broke =
+            judge_dylint(&run(placement, Some(101), "error: could not compile"), &[&expected]);
         assert!(broke.unwrap_err().contains("exited 101 without an error diagnostic"));
         let colored = "\u{1b}[1m\u{1b}[91merror\u{1b}[0m: recursive\n  --> \
                        crates/a/examples/r1.rs:9:9\n";
-        let quoted = judge_dylint(&run(at, Some(101), colored), &[&expected]).unwrap();
+        let quoted = judge_dylint(&run(placement, Some(101), colored), &[&expected]).unwrap();
         assert_eq!(quoted.len(), 1, "read in color, the error is at another place");
         assert!(quoted.iter().all(|f| !f.message.contains('\u{1b}')), "quoted without color");
         assert!(judge_dylint(&run("crates/a/src/r1.rs", Some(101), printed), &[]).is_err());
@@ -1537,7 +1538,7 @@ mod tests {
             super::judge_dylint(&run(bench, Some(101), in_bench), "benches", &[&expected]);
         assert_eq!(as_bench, Ok(Vec::new()), "a test harness is judged in benches/");
         assert!(judge_dylint(&run(bench, Some(101), in_bench), &[]).is_err(), "not an example");
-        let example = super::judge_dylint(&run(at, Some(101), printed), "benches", &[]);
+        let example = super::judge_dylint(&run(placement, Some(101), printed), "benches", &[]);
         assert!(example.unwrap_err().contains("not in benches/"), "not a benchmark");
     }
 
@@ -1556,11 +1557,11 @@ mod tests {
             files: BTreeMap::new(),
         };
         let expected = diagnostic("tests/probe.rs:3:1", "nami_recursion", "error");
-        let at = "crates/a/tests/r1.rs";
+        let placement = "crates/a/tests/r1.rs";
         let printed = "error: recursive\n  --> crates/a/tests/r1.rs:3:1\n";
         let judge = |probe: &Run| judge_dylint(probe, "tests", &[&expected]);
-        assert_eq!(judge(&run(at, Some(101), printed)), Ok(Vec::new()), "reported");
-        let missing = judge(&run(at, Some(0), "")).unwrap();
+        assert_eq!(judge(&run(placement, Some(101), printed)), Ok(Vec::new()), "reported");
+        let missing = judge(&run(placement, Some(0), "")).unwrap();
         let places: Vec<&str> = missing.iter().map(|finding| finding.place.as_str()).collect();
         assert_eq!(places, ["xtask/src/dylint.rs"], "{missing:?}");
         assert!(missing[0].message.contains("the ratchet's probe, an integration test"));

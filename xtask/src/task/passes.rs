@@ -115,7 +115,7 @@ const USAGE: &str = "usage: cargo xtask task test <id> | check-pr <base> [<branc
 pub fn execute(root: &Path, services: Services<'_>, arguments: &[&str]) -> Result<String, String> {
     let change = |base, branch, pull| Change { base, branch, pull, head: None };
     match arguments {
-        ["test", id] => test(root, services.tests, id),
+        ["test", task_id] => test(root, services.tests, task_id),
         ["check-pr", base] => check_pr(root, &change(base, "", None), services),
         ["check-pr", base, branch] => check_pr(root, &change(base, branch, None), services),
         ["check-pr", base, branch, pull] => {
@@ -157,26 +157,28 @@ fn pull_number(text: &str) -> Result<Option<u32>, String> {
     number.map(Some).ok_or_else(|| format!("`{text}` is not a pull request number"))
 }
 
-/// `test <id>`: runs task `id`'s acceptance tests as `check-pr` does, so that its PR knows
+/// `test <id>`: runs task `task_id`'s acceptance tests as `check-pr` does, so that its PR knows
 /// before it sets `passes`. The names come from this checkout's plans; `check-pr` takes them
 /// from the base, so a PR that edits its own list is judged on `main`'s.
-fn test(root: &Path, tests: &dyn Acceptance, id: &str) -> Result<String, String> {
+fn test(root: &Path, tests: &dyn Acceptance, task_id: &str) -> Result<String, String> {
     let tasks = super::valid_tasks(root)?;
-    let found = tasks.iter().find(|task| task.id == id);
-    let task = found.ok_or_else(|| format!("no task `{id}` in the plans"))?;
+    let found = tasks.iter().find(|task| task.identifier == task_id);
+    let task = found.ok_or_else(|| format!("no task `{task_id}` in the plans"))?;
     let verdicts = tests.check(&[task])?;
     assert_eq!(verdicts.len(), 1, "one verdict per task");
     let verdict = verdicts.into_iter().next().expect("one verdict per task");
-    verdict.map_err(|reason| format!("`{id}` does not pass: {reason}"))?;
-    Ok(format!("`{id}` passes: its acceptance tests ran and passed; its PR may set its `passes`\n"))
+    verdict.map_err(|reason| format!("`{task_id}` does not pass: {reason}"))?;
+    Ok(format!(
+        "`{task_id}` passes: its acceptance tests ran and passed; its PR may set its `passes`\n"
+    ))
 }
 
 /// The task that `branch` belongs to: `<id>` for `task/<id>`, unless that names an issue.
 #[must_use]
 pub fn task_of_branch(branch: &str) -> Option<&str> {
-    let id = branch.strip_prefix(claims::PREFIX)?;
-    let is_task = super::plan::is_valid_id(id) && !id.starts_with(ID_PREFIX);
-    is_task.then_some(id)
+    let task_id = branch.strip_prefix(claims::PREFIX)?;
+    let is_task = super::plan::is_valid_id(task_id) && !task_id.starts_with(ID_PREFIX);
+    is_task.then_some(task_id)
 }
 
 /// The commit that `check-pr` compares the change with.
@@ -210,11 +212,11 @@ pub fn own_base(root: &Path, base: &str, branch: &str) -> Result<String, String>
 #[must_use]
 pub fn flips(base: &[Task], head: &[Task]) -> Vec<String> {
     let base_passing: BTreeSet<&str> =
-        base.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
+        base.iter().filter(|task| task.passes).map(|task| task.identifier.as_str()).collect();
     let flipped: Vec<String> = head
         .iter()
-        .filter(|task| task.passes && !base_passing.contains(task.id.as_str()))
-        .map(|task| task.id.clone())
+        .filter(|task| task.passes && !base_passing.contains(task.identifier.as_str()))
+        .map(|task| task.identifier.clone())
         .collect();
     assert!(flipped.len() <= head.len(), "at most every task flips");
     flipped
@@ -228,32 +230,33 @@ pub fn flips(base: &[Task], head: &[Task]) -> Vec<String> {
 /// changes on purpose, so they are not refused (ADR-20261129-1827, known gaps).
 #[must_use]
 pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
-    let at_head: BTreeMap<&str, &Task> = head.iter().map(|task| (task.id.as_str(), task)).collect();
+    let at_head: BTreeMap<&str, &Task> =
+        head.iter().map(|task| (task.identifier.as_str(), task)).collect();
     let base_passing: BTreeSet<&str> =
-        base.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
+        base.iter().filter(|task| task.passes).map(|task| task.identifier.as_str()).collect();
     let mut lines = Vec::new();
     for task in base {
-        let Some(now) = at_head.get(task.id.as_str()) else {
+        let Some(now) = at_head.get(task.identifier.as_str()) else {
             continue;
         };
         let dropped = task.depends_on.iter().filter(|dependency| {
-            let id = dependency.as_str();
-            at_head.contains_key(id)
-                && !base_passing.contains(id)
+            let task_id = dependency.as_str();
+            at_head.contains_key(task_id)
+                && !base_passing.contains(task_id)
                 && !now.depends_on.contains(dependency)
         });
         lines.extend(dropped.map(|dependency| {
             format!(
                 "warning: `{}` no longer depends on `{dependency}`, which does not pass; a later \
                  PR may set `{}`'s `passes` before it (ADR-20261129-1827, known gaps)\n",
-                task.id, task.id
+                task.identifier, task.identifier
             )
         }));
         if !task.passes && now.acceptance != task.acceptance {
             lines.push(format!(
                 "warning: the acceptance names of `{}` change; a later PR that sets its \
                  `passes` runs the new ones (ADR-20261129-1827, known gaps)\n",
-                task.id
+                task.identifier
             ));
         }
     }
@@ -268,13 +271,16 @@ pub fn plan_warnings(base: &[Task], head: &[Task]) -> Vec<String> {
 #[must_use]
 pub fn reopened(base: &[Task], head: &[Task]) -> Vec<String> {
     let head_passing: BTreeSet<&str> =
-        head.iter().filter(|task| task.passes).map(|task| task.id.as_str()).collect();
+        head.iter().filter(|task| task.passes).map(|task| task.identifier.as_str()).collect();
     let found: Vec<String> = base
         .iter()
-        .filter(|task| task.passes && !head_passing.contains(task.id.as_str()))
-        .map(|task| task.id.clone())
+        .filter(|task| task.passes && !head_passing.contains(task.identifier.as_str()))
+        .map(|task| task.identifier.clone())
         .collect();
-    assert!(found.iter().all(|id| !head_passing.contains(id.as_str())), "none passes at the head");
+    assert!(
+        found.iter().all(|task_id| !head_passing.contains(task_id.as_str())),
+        "none passes at the head"
+    );
     found
 }
 
@@ -344,9 +350,9 @@ pub fn check_pr(
     let flipped = flips(&base_tasks, &head_tasks);
     let mut problems: Vec<String> = reopened(&base_tasks, &head_tasks)
         .iter()
-        .map(|id| {
+        .map(|task_id| {
             format!(
-                "`{id}` passes at the base and not after this change, which sets it back to \
+                "`{task_id}` passes at the base and not after this change, which sets it back to \
                  false, removes it or renames it; no PR does that, and the maintainer reopens or \
                  removes a done task with the admin bypass"
             )
@@ -364,8 +370,10 @@ pub fn check_pr(
     if problems.is_empty() {
         let passed: Vec<String> = flipped
             .iter()
-            .map(|id| {
-                format!("`{id}` sets its own `passes`: its acceptance tests passed in this run\n")
+            .map(|task_id| {
+                format!(
+                    "`{task_id}` sets its own `passes`: its acceptance tests passed in this run\n"
+                )
             })
             .collect();
         assert!(passed.len() <= 1, "a change sets at most its own task's passes");
@@ -387,18 +395,18 @@ pub fn check_pr(
 /// branch, and a task that is not at the base or already passes there give `None`.
 #[must_use]
 pub fn left_unset(branch: &str, base_tasks: &[Task]) -> Option<String> {
-    let id = task_of_branch(branch)?;
-    assert_eq!(branch.strip_prefix(claims::PREFIX), Some(id), "a task's branch is task/<id>");
-    assert!(!id.starts_with(ID_PREFIX), "an issue's branch sets no passes");
-    let task = base_tasks.iter().find(|task| task.id == id)?;
+    let task_id = task_of_branch(branch)?;
+    assert_eq!(branch.strip_prefix(claims::PREFIX), Some(task_id), "a task's branch is task/<id>");
+    assert!(!task_id.starts_with(ID_PREFIX), "an issue's branch sets no passes");
+    let task = base_tasks.iter().find(|task| task.identifier == task_id)?;
     if task.passes {
         return None;
     }
     Some(format!(
-        "this PR from `{branch}` leaves `passes` of `{id}` false, and the merge deletes the \
-         branch, so `{id}` would be ready again although its PR merged; set it to true in this \
-         PR once `cargo xtask task test {id}` passes, or, to stop unfinished, run \
-         `cargo xtask task release {id}` and record why in a PR from a `plan/<name>` branch"
+        "this PR from `{branch}` leaves `passes` of `{task_id}` false, and the merge deletes the \
+         branch, so `{task_id}` would be ready again although its PR merged; set it to true in \
+         this PR once `cargo xtask task test {task_id}` passes, or, to stop unfinished, run \
+         `cargo xtask task release {task_id}` and record why in a PR from a `plan/<name>` branch"
     ))
 }
 
@@ -420,31 +428,35 @@ pub fn flip_problems(
     let own = task_of_branch(branch);
     let mut problems: Vec<String> = flipped
         .iter()
-        .filter(|id| Some(id.as_str()) != own)
-        .map(|id| {
+        .filter(|task_id| Some(task_id.as_str()) != own)
+        .map(|task_id| {
             format!(
-                "this change sets `passes` on `{id}`, but comes from `{branch}`; only a PR from \
-                 `{}{id}` in this repository may",
+                "this change sets `passes` on `{task_id}`, but comes from `{branch}`; only a PR \
+                 from `{}{task_id}` in this repository may",
                 claims::PREFIX
             )
         })
         .collect();
-    let Some(id) = own.filter(|id| flipped.iter().any(|flip| flip == id)) else {
+    let Some(task_id) = own.filter(|task_id| flipped.iter().any(|flip| flip == task_id)) else {
         return problems;
     };
-    let Some(task) = base_tasks.iter().find(|task| task.id == id) else {
-        problems.push(format!("`{id}` is new in this change; a task starts with `passes` false"));
+    let Some(task) = base_tasks.iter().find(|task| task.identifier == task_id) else {
+        problems
+            .push(format!("`{task_id}` is new in this change; a task starts with `passes` false"));
         return problems;
     };
-    let head_passing: BTreeSet<&str> =
-        head_tasks.iter().filter(|other| other.passes).map(|other| other.id.as_str()).collect();
+    let head_passing: BTreeSet<&str> = head_tasks
+        .iter()
+        .filter(|other| other.passes)
+        .map(|other| other.identifier.as_str())
+        .collect();
     problems.extend(
         task.depends_on
             .iter()
             .filter(|dependency| !head_passing.contains(dependency.as_str()))
             .map(|dependency| {
                 format!(
-                    "`{id}` depends on `{dependency}` at the base, which does not pass after \
+                    "`{task_id}` depends on `{dependency}` at the base, which does not pass after \
                      this change; a task passes only after its dependencies"
                 )
             }),
@@ -457,7 +469,7 @@ pub fn flip_problems(
             // One verdict per task asked about: with none, the flip would pass unchecked.
             assert_eq!(verdicts.len(), 1, "one verdict for the one flipped task");
             let failed = verdicts.into_iter().filter_map(Result::err);
-            problems.extend(failed.map(|reason| format!("`{id}` does not pass: {reason}")));
+            problems.extend(failed.map(|reason| format!("`{task_id}` does not pass: {reason}")));
         }
         Err(error) => problems.push(format!("cannot run the acceptance tests: {error}")),
     }
@@ -473,23 +485,23 @@ mod tests {
     use crate::task::plan::Task;
     use crate::task::pulls::{GhProcess, GitHubPulls};
 
-    /// Task `id`, which does not pass yet.
-    fn task(id: &str) -> Task {
+    /// Task `task_id`, which does not pass yet.
+    fn task(task_id: &str) -> Task {
         Task {
-            id: id.to_owned(),
-            title: id.to_uppercase(),
+            identifier: task_id.to_owned(),
+            title: task_id.to_uppercase(),
             depends_on: Vec::new(),
-            owner_paths: vec![format!("crates/{id}")],
-            acceptance: vec![format!("{id}::works")],
+            owner_paths: vec![format!("crates/{task_id}")],
+            acceptance: vec![format!("{task_id}::works")],
             passes: false,
             file: PathBuf::from("docs/exec-plans/active/p/tasks.json"),
             active: true,
         }
     }
 
-    /// Task `id`, which passes.
-    fn passing(id: &str) -> Task {
-        Task { passes: true, ..task(id) }
+    /// Task `task_id`, which passes.
+    fn passing(task_id: &str) -> Task {
+        Task { passes: true, ..task(task_id) }
     }
 
     // Goal: a flip is a task that passes now and did not pass, or did not exist, at the base;
@@ -521,8 +533,8 @@ mod tests {
     #[test]
     fn services_debug_names_the_type() {
         let root = Path::new("checkout");
-        let gh = GhProcess::new(root);
-        let pulls = GitHubPulls::new(&gh);
+        let cli = GhProcess::new(root);
+        let pulls = GitHubPulls::new(&cli);
         let tests = Nextest::new(root);
         let services = Services { pulls: &pulls, tests: &tests };
         assert_eq!(format!("{services:?}"), "Services { .. }");

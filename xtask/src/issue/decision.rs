@@ -117,14 +117,14 @@ pub fn is_login(text: &str) -> bool {
 pub fn is_date(text: &str) -> bool {
     let bytes = text.as_bytes();
     let is_shaped = bytes.len() == 10
-        && bytes.iter().enumerate().all(|(at, byte)| match at {
+        && bytes.iter().enumerate().all(|(position, byte)| match position {
             4 | 7 => *byte == b'-',
             _ => byte.is_ascii_digit(),
         });
     if !is_shaped {
         return false;
     }
-    let number = |range: Range<usize>| text.get(range).and_then(|t| t.parse().ok());
+    let number = |range: Range<usize>| text.get(range).and_then(|digits| digits.parse().ok());
     let (Some(year), Some(month), Some(day)) = (number(0..4), number(5..7), number(8..10)) else {
         return false;
     };

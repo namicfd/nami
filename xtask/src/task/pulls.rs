@@ -169,10 +169,10 @@ mod tests {
     fn heads_are_read_from_the_pull() {
         let answer = r#"{"user": {"login": "nami-agent[bot]"}, "base": {"repo": {"full_name":
             "o/n"}}, "head": {"ref": "task/a", "repo": {"full_name": "o/n"}}}"#;
-        let gh = Fake { answer: answer.to_owned(), calls: RefCell::new(Vec::new()) };
-        let head = GitHubPulls::new(&gh).head(9).expect("a head");
+        let cli = Fake { answer: answer.to_owned(), calls: RefCell::new(Vec::new()) };
+        let head = GitHubPulls::new(&cli).head(9).expect("a head");
         assert_eq!(head.branch, "task/a");
-        assert_eq!(gh.calls.borrow().as_slice(), ["api repos/{owner}/{repo}/pulls/9"]);
+        assert_eq!(cli.calls.borrow().as_slice(), ["api repos/{owner}/{repo}/pulls/9"]);
     }
 
     // Goal: a head in this repository gives its branch name, and a fork's gives
@@ -240,11 +240,11 @@ mod tests {
     // left out, without asking GitHub anything.
     #[test]
     fn pulls_debug_names_the_type() {
-        let gh = Fake { answer: String::new(), calls: RefCell::new(Vec::new()) };
-        let pulls = GitHubPulls::new(&gh);
+        let cli = Fake { answer: String::new(), calls: RefCell::new(Vec::new()) };
+        let pulls = GitHubPulls::new(&cli);
         assert_eq!(format!("{pulls:?}"), "GitHubPulls { .. }");
         assert_eq!(format!("{pulls:#?}"), "GitHubPulls { .. }", "with no field, `#` adds no lines");
-        assert!(gh.calls.borrow().is_empty(), "formatting calls no API");
+        assert!(cli.calls.borrow().is_empty(), "formatting calls no API");
     }
 
     // Goal: gh's output is returned only when it succeeded; a failure names the command and

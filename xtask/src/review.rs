@@ -45,7 +45,7 @@
 
 use std::{env, fs};
 
-use crate::{issue, json, pr};
+use crate::{issue, json, pull_request};
 
 pub mod findings;
 pub mod forge;
@@ -61,7 +61,7 @@ use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
 use scope::Scope;
 
-use crate::issue::github::Gh;
+use crate::issue::github::GitHubCli;
 use crate::issue::trust::{BOT_LOGIN, CI_LOGIN, Trust};
 use crate::task::plan::{self, Task};
 
@@ -104,8 +104,8 @@ const CI_NOTE: &str = "\n\n## In CI\n\nYou run in the CI-hosted review (#59). Yo
 /// Runs one `cargo xtask review` command in this checkout: prints its output, or its error.
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
-    let reader = Gh::new(&root).hiding(REVIEW_TOKEN);
-    let writer = Gh::with_token_from(&root, REVIEW_TOKEN);
+    let reader = GitHubCli::new(&root).hiding(REVIEW_TOKEN);
+    let writer = GitHubCli::with_token_from(&root, REVIEW_TOKEN);
     let reviewer = env::var(REVIEWER_LOGIN).unwrap_or_default();
     let app = App { forge: &reader, poster: &writer, reviewer: &reviewer };
     match execute(&root, &app, arguments) {
@@ -193,7 +193,7 @@ pub fn execute(root: &Path, app: &App<'_>, arguments: &[&str]) -> Result<String,
             // The post job judges the PR itself: it never takes another job's word for it.
             let trust = trust(root)?;
             let selection = select(forge, &trust, number, &head)?;
-            if selection != Selection::Ai {
+            if selection != Selection::Model {
                 return Ok(format!(
                     "#{number} is not for the model's review: {}",
                     selection.output()
@@ -252,7 +252,7 @@ fn trust(root: &Path) -> Result<Trust, String> {
 pub enum Selection {
     /// The model reviews it: an open, ready pull request into `main`, from a branch of this
     /// repository, by the bot or a code owner, whose `ci` passed on its current head.
-    Ai,
+    Model,
     /// Nothing runs, for this reason.
     None(String),
 }
@@ -262,7 +262,7 @@ impl Selection {
     #[must_use]
     pub fn output(&self) -> String {
         let (kind, reason) = match self {
-            Self::Ai => ("ai", "a trusted author's pull request"),
+            Self::Model => ("ai", "a trusted author's pull request"),
             Self::None(reason) => ("none", reason.as_str()),
         };
         assert!(!reason.contains('\n'), "one line per output");
@@ -301,7 +301,7 @@ pub fn select(
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
-        return Ok(Selection::Ai);
+        return Ok(Selection::Model);
     }
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
 }
@@ -425,12 +425,12 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
     if branch.starts_with("req/") {
         return Some(format!("- Requested work: no plan task; {summary}.\n"));
     }
-    let id = branch.strip_prefix("task/")?;
+    let task_id = branch.strip_prefix("task/")?;
     let none = format!(
         "- Task: none. The branch names neither an issue nor a task that a plan on `main` \
          defines, so there is no plan section and no `owner_paths`: {summary}.\n"
     );
-    match issue::number_of_id(id) {
+    match issue::number_of_id(task_id) {
         Ok(Some(issue)) => {
             return Some(format!(
                 "- Issue: #{issue}, which the branch fixes. An issue's branch has no plan section \
@@ -442,14 +442,14 @@ fn describe_scope(branch: &str, tasks: &[Task]) -> Option<String> {
         Err(_) => return Some(none),
         Ok(None) => {}
     }
-    let Some(task) = tasks.iter().find(|task| task.id == id) else {
+    let Some(task) = tasks.iter().find(|task| task.identifier == task_id) else {
         return Some(none);
     };
     let plan_file = task.file.with_file_name("plan.md");
     let line = format!(
         "- Task: `{0}`. Its section is `### {0}` in `{1}`, and its `owner_paths` are in `{2}`, \
          in the tree.\n",
-        task.id,
+        task.identifier,
         plan_file.display(),
         task.file.display()
     );
@@ -482,7 +482,7 @@ fn describe_threads(threads: &[OpenThread], trust: &Trust) -> String {
         };
         parts.push(format!(
             "\n## Thread `{}`, `{}`, {line}{resolved}\n\n{finding}\n",
-            thread.id, thread.path
+            thread.identifier, thread.path
         ));
         let trusted: Vec<_> = thread
             .replies
@@ -609,7 +609,7 @@ const TITLE_MAX: usize = 120;
 /// never follow-ups. No body, no comment and no untrusted login is ever written: the
 /// repository is public, and a stranger's text must not reach the model.
 fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
-    let numbers = pr::follow_up_numbers(body);
+    let numbers = pull_request::follow_up_numbers(body);
     if numbers.is_empty() {
         return "The description lists no follow-up issue.\n".to_owned();
     }
@@ -772,11 +772,11 @@ fn post(
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
         }
     };
-    for id in &decision.reopen {
-        poster.unresolve(id)?;
+    for thread_id in &decision.reopen {
+        poster.unresolve(thread_id)?;
     }
-    for id in &decision.resolve {
-        poster.resolve(id)?;
+    for thread_id in &decision.resolve {
+        poster.resolve(thread_id)?;
     }
     let request = forge::review_request(head, decision.event, &decision.body, &decision.comments);
     let url = poster.review(number, &request)?;
@@ -839,7 +839,7 @@ fn reopened(threads: &[OpenThread]) -> Vec<String> {
     let ids: Vec<String> = threads
         .iter()
         .filter(|thread| thread.resolved_by_other)
-        .map(|thread| thread.id.clone())
+        .map(|thread| thread.identifier.clone())
         .collect();
     assert!(ids.len() <= threads.len(), "only threads that are open");
     ids
@@ -890,12 +890,13 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
     }
     // A thread whose finding was withheld, because someone else edited it, is never resolved:
     // the model did not see it, so its word that it is fixed counts for nothing.
-    let is_open =
-        |id: &String| threads.iter().any(|thread| &thread.id == id && !thread.body_edited_by_other);
+    let is_open = |thread_id: &String| {
+        threads.iter().any(|thread| &thread.identifier == thread_id && !thread.body_edited_by_other)
+    };
     let resolve: Vec<String> =
-        found.fixed_threads.iter().filter(|id| is_open(id)).cloned().collect();
+        found.fixed_threads.iter().filter(|thread_id| is_open(thread_id)).cloned().collect();
     let ignored = found.fixed_threads.len() - resolve.len();
-    let still_open = threads.iter().filter(|thread| !resolve.contains(&thread.id)).count();
+    let still_open = threads.iter().filter(|thread| !resolve.contains(&thread.identifier)).count();
     let mut comments = Vec::new();
     for finding in &found.blocking {
         let Some(placed) = placement::place(diff.files, &finding.path, finding.line) else {

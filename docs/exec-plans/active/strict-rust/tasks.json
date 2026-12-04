@@ -147,7 +147,7 @@
         "xtask::tidy::rust_source::tests::abbreviation_rule_fires",
         "xtask::tidy::rust_source::tests::callbacks_last_rule_fires"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "kernel-shape",

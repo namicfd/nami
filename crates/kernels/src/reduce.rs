@@ -25,8 +25,9 @@ pub fn sum_fixed(values: &[f64]) -> f64 {
         }
     }
     // Fixed combination tree. Lane i pairs with lane i + 4, then neighbours pair up.
-    let [l0, l1, l2, l3, l4, l5, l6, l7] = lanes;
-    let mut total = ((l0 + l4) + (l1 + l5)) + ((l2 + l6) + (l3 + l7));
+    let [lane_0, lane_1, lane_2, lane_3, lane_4, lane_5, lane_6, lane_7] = lanes;
+    let mut total =
+        ((lane_0 + lane_4) + (lane_1 + lane_5)) + ((lane_2 + lane_6) + (lane_3 + lane_7));
     for &value in remainder {
         total += value;
     }
@@ -94,7 +95,8 @@ mod tests {
     // everywhere, and that needs a human (ADR-0005, ADR-0008).
     #[test]
     fn sum_fixed_order_is_stable() {
-        let values: Vec<f64> = (1_u32..=100).map(|i| 1.0 / f64::from(i)).collect();
+        let values: Vec<f64> =
+            (1_u32..=100).map(|denominator| 1.0 / f64::from(denominator)).collect();
         assert_eq!(sum_fixed(&values).to_bits(), 0x4014_BFDF_E459_1243, "harmonic sum H_100");
     }
 

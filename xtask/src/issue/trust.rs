@@ -45,7 +45,7 @@ pub struct Trust {
     owners: BTreeSet<String>,
     /// What a CI app's issue body is checked against, or why it cannot be checked here. Without
     /// it, no issue by the CI app is trusted, and the refusal says why.
-    ci: Result<CiScope, String>,
+    ci_scope: Result<CiScope, String>,
 }
 
 /// What the body of a CI app's issue is checked against (ADR-0023).
@@ -73,8 +73,8 @@ impl Trust {
             .filter(|login| !login.is_empty() && !login.contains(['/', '@']))
             .map(str::to_ascii_lowercase)
             .collect();
-        let ci = Err("nothing was given to check them against".to_owned());
-        Self { owners, ci }
+        let ci_scope = Err("nothing was given to check them against".to_owned());
+        Self { owners, ci_scope }
     }
 
     /// This trust, with `vocabulary` and this repository's `owner/name` to check the bodies
@@ -82,13 +82,13 @@ impl Trust {
     #[must_use]
     pub fn with_ci(self, vocabulary: Vocabulary, repository: &str) -> Self {
         assert!(!vocabulary.rules.is_empty(), "a vocabulary has tidy's rules");
-        Self { ci: Ok(CiScope { vocabulary, repository: repository.to_owned() }), ..self }
+        Self { ci_scope: Ok(CiScope { vocabulary, repository: repository.to_owned() }), ..self }
     }
 
     /// This trust, with the reason why the CI app's issues cannot be checked here.
     #[must_use]
     pub fn without_ci(self, reason: String) -> Self {
-        Self { ci: Err(reason), ..self }
+        Self { ci_scope: Err(reason), ..self }
     }
 
     /// True for the bot and for a code owner.
@@ -107,7 +107,7 @@ impl Trust {
     /// Why the CI app's issues cannot be checked here, or `None` if they can.
     #[must_use]
     pub fn ci_unavailable(&self) -> Option<&str> {
-        self.ci.as_ref().err().map(String::as_str)
+        self.ci_scope.as_ref().err().map(String::as_str)
     }
 }
 
@@ -154,7 +154,7 @@ pub fn refused(issue: &Issue, trust: &Trust) -> Option<String> {
         return Some(format!("#{number} is a pull request, not an issue"));
     }
     if issue.author == CI_LOGIN {
-        let scope = match &trust.ci {
+        let scope = match &trust.ci_scope {
             Ok(scope) => scope,
             Err(reason) => {
                 return Some(format!(
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// 2026-11-26 at 08:`minute`:00 UTC.
-    fn at(minute: u32) -> Timestamp {
+    fn at_minute(minute: u32) -> Timestamp {
         Timestamp::parse(&format!("2026-11-26T08:{minute:02}:00Z")).expect("a time")
     }
 
@@ -458,7 +458,7 @@ mod tests {
             label: "needs-decision".to_owned(),
             actor: actor.to_owned(),
             added: true,
-            created_at: at(minute),
+            created_at: at_minute(minute),
         }
     }
 
@@ -477,8 +477,8 @@ mod tests {
         Comment {
             author: author.to_owned(),
             body: body.to_owned(),
-            created_at: at(posted),
-            updated_at: at(edited),
+            created_at: at_minute(posted),
+            updated_at: at_minute(edited),
         }
     }
 
@@ -710,8 +710,9 @@ mod tests {
         assert!(gone.contains("no removal is on record, so it still waits"), "{gone}");
         assert!(gone.contains("a code owner restores it; otherwise a code owner adds"), "{gone}");
         assert!(!gone.contains("cargo xtask issue decide"), "decide cannot help: {gone}");
-        let on = unworkable(&issue(BOT_LOGIN, &["bug", "needs-decision"]), &added, &[], &trust);
-        assert!(on.expect("on").contains("waits for the maintainer"));
+        let unworkable_issue =
+            unworkable(&issue(BOT_LOGIN, &["bug", "needs-decision"]), &added, &[], &trust);
+        assert!(unworkable_issue.expect("on").contains("waits for the maintainer"));
 
         let names =
             |list: &[&str]| -> Vec<String> { list.iter().map(|name| (*name).to_owned()).collect() };
