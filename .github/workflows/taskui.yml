@@ -54,9 +54,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # Only nextest: on a miss, the other tools would take minutes to build on macOS.
       - uses: ./.github/actions/setup
         with:
           cache: taskui-macos
+          tools: cargo-nextest
       - name: The tests that do not render
         run: cargo nextest run --locked --no-tests=fail -p taskui
       - name: Build the app
