@@ -78,6 +78,24 @@ follow AGENTS.md and the ADRs, and tell the maintainer about the conflict.
 7. **Report:** the state in a few lines, then `## Waiting on you` and `## Not waiting on you`
    (`reporting.md`). Then start the work you decided on.
 
+## Audit GitHub every 15 minutes
+
+Agent notifications are not enough: an agent told to end its turn is never woken by itself,
+agents of other sessions never notify you, and `main`'s post-merge jobs notify nobody. PRs once
+sat for hours, approved by the bot and never sent on, or idle with open threads, and `main`'s
+macOS gate stayed red for hours. So every 15 minutes, and after every outage, read GitHub
+itself:
+
+- **Every open PR,** yours and other sessions' alike: its head, `nami-reviewer[bot]`'s verdict
+  on that head, open threads, required checks, the code owner's approval, `mergeable`, and the
+  time since its last update. Act on each one: send a bot-approved, green PR on for approval
+  (`github.md`), queue one that is ready, and wake the owning agent of an idle PR that has
+  findings, a red check or a conflict, or start a new one if it is gone.
+- **`main`:** its latest `post-merge` runs, the macOS gate included, and its `ci` push runs.
+- **Merge-queue ejections.**
+
+Never repeat a status from memory: check GitHub again before you report it.
+
 ## Reporting, in short
 
 The full format and an example are in `reporting.md`.
@@ -127,6 +145,9 @@ of work is yours to choose.
     expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
     adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
     still blocks (the ADR's point 8): never push back on that finding.
+  - While a per-PR check runs for hours, don't schedule work that would set it off, such as
+    many small PRs to the paths it watches. Park such PRs until the check is switched off or
+    made cheap, through its own change.
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
@@ -167,7 +188,8 @@ of work is yours to choose.
   that says `Fixes #<n>` for each (`docs/exec-plans/README.md`, "Issues"). Related means the
   same files or the same subsystem or tool, such as the AI review, tidy or the ratchet, and
   the Summary names what they share; no fix may wait there for an approval it would not need
-  alone (ADR-20261204-1631).
+  alone (ADR-20261204-1631). Check a bundle against these tests before you brief it: the
+  reviewer blocks one that fails them.
 
 ## When the maintainer is away
 
