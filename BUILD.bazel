@@ -1,6 +1,7 @@
 """Root package: shared configuration for the Bazel proof of concept."""
 
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("//bazel:checks.bzl", "tidy_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -15,33 +16,70 @@ exports_files([
     "rustfmt.toml",
 ])
 
+# What a checkout holds besides the sources and the documents, and never a test input: git's
+# directory, worktrees, the machine-local Bazel settings and the outputs of cargo and mutants.
+NOT_CHECKED_IN = [
+    ".git",
+    ".claude/worktrees/**",
+    ".bazelrc.local",
+    "target/**",
+    "tools-local/**",
+    "mutants.out*/**",
+]
+
+# Every package's files. A glob stops at package boundaries, so each package adds its own.
+PACKAGES = [
+    "//apps/taskui:all_files",
+    "//bazel:all_files",
+    "//bazel/dylint:all_files",
+    "//crates/alloc-guard:all_files",
+    "//crates/base:all_files",
+    "//crates/kernels:all_files",
+    "//crates/reference:all_files",
+    "//crates/solver:all_files",
+    "//lints:all_files",
+    "//xtask:all_files",
+]
+
 # The whole checkout as test data, for tests that walk the tree (tidy on the workspace).
-# A glob stops at package boundaries, so each package adds its own `all_files`.
 filegroup(
     name = "checkout",
-    srcs = glob(
-        ["**"],
-        exclude = [
-            ".git",
-            ".claude/worktrees/**",
-            ".bazelrc.local",
-            "bazel-*/**",
-            "target/**",
-            "tools-local/**",
-            "mutants.out*/**",
-        ],
+    srcs = glob(["**"], exclude = NOT_CHECKED_IN) + PACKAGES,
+)
+
+# What tidy walks: the checkout but the documents (docs/) and the agent configuration (.claude/).
+filegroup(
+    name = "walked",
+    srcs = glob(["**"], exclude = NOT_CHECKED_IN + ["docs/**", ".claude/**"]) + PACKAGES,
+)
+
+# What tidy's documents part reads: the documents with rules and what they are checked against,
+# the workspace manifest and the lint library's sources (the registry's mechanisms).
+filegroup(
+    name = "ruled_documents",
+    srcs = glob([
+        "docs/TIGER_STYLE.md",
+        "docs/decisions/**",
+        "docs/design/**",
+        "docs/exec-plans/**",
+    ]) + glob(
+        # Generated, never committed: tidy's `rules-doc` reports a copy in the tree.
+        ["docs/RULES.md"],
+        allow_empty = True,
     ) + [
-        "//apps/taskui:all_files",
-        "//bazel:all_files",
-        "//crates/alloc-guard:all_files",
-        "//crates/base:all_files",
-        "//crates/kernels:all_files",
-        "//crates/reference:all_files",
-        "//crates/solver:all_files",
-        "//lints:all_files",
-        "//xtask:all_files",
+        "Cargo.toml",
+        "//lints:sources",
+        "//xtask:Cargo.toml",
     ],
 )
+
+# `cargo xtask tidy`, as three tests that each read only their part's files, so that an edit
+# reruns only the parts that read it. Together they are plain `cargo xtask tidy`.
+tidy_test(name = "tidy_sources", data = [":walked"], part = "sources")
+
+tidy_test(name = "tidy_documents", data = [":ruled_documents"], part = "documents")
+
+tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
 
 # Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
 # The tooling's own files: what the xtask unit tests read, everything but the crates' code.

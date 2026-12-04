@@ -14,3 +14,5 @@ rust_binary(
         "@dylint_driver_crates//:dylint_driver",
     ],
 )
+
+filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
