@@ -129,7 +129,9 @@ const BAZEL_GATE: &str = "bazel/check.sh";
 /// The file that makes a checkout a Bazel workspace.
 const BAZEL_MODULE: &str = "MODULE.bazel";
 
-/// Where `bazel/bazel.sh` looks for bazelisk when `PATH` has none, below the checkout.
+/// Where `bazel/bazel.sh` looks for bazelisk when `PATH` has none, below the checkout. The
+/// script runs it only when its sha256 is the pinned release's and fails otherwise, so a file
+/// there that is not bazelisk fails the gate instead of passing it.
 const LOCAL_BAZELISK: &str = "tools-local/bazelisk";
 
 /// Where the stop gate keeps its state, below the checkout root.
