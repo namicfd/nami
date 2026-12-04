@@ -1,0 +1,40 @@
+name: mesa-cache
+description: >-
+  On GitHub's runners, restore the cached packages of Mesa's software Vulkan driver, the Vulkan
+  loader and a font into `$RUNNER_TEMP/mesa-debs`, where the job's install step looks for them.
+
+inputs:
+  packages:
+    description: >-
+      The names of every package the job's install step may install, in its order, joined by
+      `-`. They end the cache's key, so that a package added to the step misses every cache
+      saved without it.
+    required: true
+
+outputs:
+  key:
+    description: >-
+      The cache's key, for the job's save step after its tests. Empty on a self-hosted runner.
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+
+runs:
+  using: composite
+  steps:
+    # Both steps are for GitHub's runners only, as the setup action's caches are: no cache is
+    # restored or saved on the home runner (ADR-20261203-0937, point 7), whose image has the
+    # packages. The key holds the runner's image, as a cache holds the packages that image
+    # lacked, at the versions that its index then chose.
+    - name: The runner's image, which keys the cache
+      id: image
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        echo "key=mesa-${ImageOS:-none}-${ImageVersion:-none}-${RUNNER_ARCH}" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the packages, if a job on this image saved them
+      id: restore
+      if: runner.environment == 'github-hosted'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ runner.temp }}/mesa-debs
+        key: ${{ steps.image.outputs.key }}-${{ inputs.packages }}

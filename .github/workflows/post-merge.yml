@@ -178,8 +178,16 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
-      # shard that tests a taskui mutant runs them, its baseline first.
+      # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
+      # the packages come from `main`'s cache when it holds them.
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -188,8 +196,30 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
           fi
       - name: List the shard's mutants
         run: >-
@@ -287,3 +317,13 @@ jobs:
             mutants.out/*.txt
           retention-days: 14
           if-no-files-found: warn
+      # After the mutants, whatever they concluded, and on `main` only: the packages the
+      # install downloaded, for the next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.key }}
