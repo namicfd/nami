@@ -2,7 +2,9 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
-- Amends: ADR-0022 (point 3, the tidy corpus and end to end; point 5, the judge's steps)
+- Amends: ADR-0022 (point 3, the tidy corpus and end to end; point 5, the judge's steps),
+  ADR-20261201-1517 (generated files are not committed: the snapshots are, one per rule id;
+  point 1)
 - Summary: Every tidy rule has a committed snapshot, `xtask/fixtures/tidy/<id>.snapshot`: its
   table rows and what tidy reports on its fixtures at fixed paths. `just check` and Bazel check
   it from cache, and `cargo xtask ratchet snapshot --update` writes it but refuses a loosening.
@@ -50,10 +52,16 @@ That is why this ADR thins no placement: the spot check is all of them.
      judges them on a real tree.
 
    The checks run against a root that does not exist, so a snapshot depends only on the fixtures
-   and the tidy that made it, never on the tree around them. The file is one per id so that two
-   rule PRs share a snapshot file only when both change what one rule's cases report: a shared
-   generated file is what ADR-20261201-1517 removed. A lint's UI cases already have theirs, the
-   `.stderr` files, and the ratchet already requires the base's run to reproduce them.
+   and the tidy that made it, never on the tree around them.
+
+   This amends ADR-20261201-1517, which stopped committing generated files: the snapshots are
+   generated and committed, and `just check` fails when one is stale. That ADR's problem was
+   that every ADR or rule PR changed the same file, so each merge made the other open PRs
+   conflict or fail in the queue. The snapshots do not reopen it: the file is one per id, so two
+   rule PRs share a snapshot file only when both change what one rule's cases report, and then
+   they change the same rule anyway. A lint's UI cases already work this way, with their
+   `.stderr` files, and the ratchet already requires the base's run to reproduce them. The ADR
+   index and `docs/RULES.md` stay uncommitted.
 
 2. **The check.** A unit test regenerates every snapshot with the tree's own tidy and compares it
    with the committed files byte for byte (`the_committed_snapshots_are_current`). `just check`
@@ -69,7 +77,8 @@ That is why this ADR thins no placement: the spot check is all of them.
    - a pair that a firing case no longer reports at a path;
    - a passing case that reports anything other than before at its path (a pair more, which is
      today's corpus finding, or a pair less, which loosens another rule);
-   - a case left to the ratchet that is gone, or a snapshot file that is gone.
+   - a case left to the ratchet that is gone, a firing one of them that the head records at its
+     own path but that reports nothing there, or a snapshot file that is gone.
 
    What only adds is no loosening: new ids, rows, paths and pairs on a firing case. `--loosen`
    only lets the files say what the code does: a deliberate loosening still needs an ADR and the
