@@ -107,8 +107,10 @@ TigerStyle starts from NASA's [Power of Ten](https://spinroot.com/gerard/pdf/P10
   that caps how deep its values nest, and only where the walk of what the type holds finishes
   (ADR-20261202-0649, point 2; ADR-20261202-1348). `[dylint:nami_recursion]`
   `[planned:recursion-cross-crate]`
-- **No `dyn Trait` and no function pointers in `kernels`.** Static dispatch keeps the call
+- **No `dyn Trait` and no function pointers outside `xtask`.** Static dispatch keeps the call
   graph fully resolvable for the recursion check and keeps inner loops free of indirect calls.
+  Exempt are inline `#[cfg(test)]` modules, the test programs of ADR-20261204-1111 (point 3)
+  and the excused functions of its point 4; integration tests are not.
   `[tidy:kernel-indirection]`
 - **No `async`.** Functions run to completion, so precondition assertions hold for the whole
   function. `[tidy:async]`

@@ -154,6 +154,20 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
+      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
+      # shard that tests a taskui mutant runs them, its baseline first.
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
       - name: Diff against the base branch
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -162,9 +176,11 @@ jobs:
         id: mutants
         # Below the job's 20 minutes: a step that hits its limit fails, and the next step says
         # why, while a job that hits its own is cancelled with no failed step. That holds while
-        # setup takes under three minutes, as it does with the tools cache; a cache miss builds
-        # the tools and may still run into the job's limit. A `timeout` wrapper's interrupt did
-        # not stop cargo-mutants within a minute in a local test.
+        # the steps before it take under three minutes together: setup does with the tools
+        # cache, and the Mesa install, when the runner lacks the packages, adds its apt time to
+        # that; a cache miss builds the tools and may still run into the job's limit. A
+        # `timeout` wrapper's interrupt did not stop cargo-mutants within a minute in a local
+        # test.
         timeout-minutes: 17
         env:
           SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
