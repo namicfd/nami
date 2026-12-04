@@ -2,10 +2,14 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
+- Amends: ADR-0033 (point 3: the forbidden abbreviations are checked by tidy's `abbreviation`
+  rule, not by clippy's `disallowed-names`)
 - Summary: `xtask/expect-budget.txt` is 5, not 2, while three
   `#[expect(clippy::min_ident_chars)]` sit on the `id` fields of the tidy registry's `Rule`,
   `PathBan` and `MacroBan` rows; issue #342 renames those fields in two steps and sets the
-  budget back to 2.
+  budget back to 2. A trait implementation's parameter may keep the name the trait chose, such
+  as `buf` in `io::Write::write`, so the forbidden abbreviations are tidy's to check, not
+  clippy's `disallowed-names`.
 
 ## Context
 
@@ -19,6 +23,13 @@ head whose rows say `identifier` gives no verdict until the base has learned the
 ADR-0006 makes the expect budget a count that only a human raises. The three expects take it
 from 2 to 5, which loosens that check for as long as they stay.
 
+The same task first listed the forbidden abbreviations in `clippy.toml`'s `disallowed-names`,
+as ADR-0033, point 3, says. That lint reports every binding with such a name, also a trait
+implementation's parameter that keeps the trait's name, such as `buf` in `io::Write::write`.
+Renaming it trips `renamed_function_params`, so such an implementation could pass only with
+one more expect. ADR-20261202-2241, point 1, lets a trait's short and abbreviated names win,
+and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_names` cannot.
+
 ## Decision
 
 1. `xtask/expect-budget.txt` is 5. The three extra expects are the
@@ -28,8 +39,14 @@ from 2 to 5, which loosens that check for as long as they stay.
 2. The raise is temporary. Issue #342 takes it back in two pull requests, in order: the ratchet
    learns to read the rows' identifier under either name, then the fields are renamed, the
    three expects go and the budget returns to 2.
+3. A trait implementation's parameter may keep the name the trait chose, such as `buf` in
+   `io::Write::write`; the code's own names stay under ADR-20261202-2241, point 1, and Naming.
+   So the abbreviations that Naming forbids are checked by tidy's `abbreviation` rule alone,
+   which spares a name that a trait dictates, and `clippy.toml` configures no
+   `disallowed-names`.
 
-The maintainer decided both points in a code-owner comment on pull request #336 on 2026-12-04.
+The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
+2026-12-04, and point 3 in another code-owner comment on the same pull request on 2026-12-04.
 
 ## Enforcement
 
@@ -37,10 +54,16 @@ The maintainer decided both points in a code-owner comment on pull request #336 
   `xtask/expect-budget.txt`, so a sixth expect fails it. It compares a count and does not name
   the three, so an expect that replaces one of them is left to review.
 - Point 2: issue #342. No check makes the rename happen; the issue tracks it.
+- Point 3: tidy's `abbreviation` rule spares the names an `impl Trait for Type` block's trait
+  dictates (`abbreviation_rule_fires`); `min_ident_chars` spares a parameter that keeps its
+  trait's name (`trait_parameter_names_stay_silent` in `xtask/tests/clippy_fixtures.rs`); and
+  `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
 
 ## Consequences
 
 - `min_ident_chars` is silent on three fields until #342 is done.
+- Clippy's `disallowed_names` no longer reports the forbidden abbreviations. Tidy's
+  `abbreviation` reports them, as whole names and as segments of longer ones, in every crate.
 - The ratchet's row reader keeps the name `id` meanwhile, so rules added in the meantime keep
   writing `id:` in their rows.
 
@@ -52,6 +75,9 @@ The maintainer decided both points in a code-owner comment on pull request #336 
   ADR-0033, point 3, for a problem in three fields.
 - **Do #342's two steps before `naming-rules`.** It delays the task by two pull requests for
   three names; the maintainer chose the temporary raise.
+- **Keep the abbreviations in `disallowed-names` and put an expect on each trait
+  implementation that keeps such a name.** Each one would raise the budget again, for a name
+  the code did not choose.
 
 ## Evidence
 
