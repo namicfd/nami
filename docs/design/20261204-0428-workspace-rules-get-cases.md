@@ -1,0 +1,136 @@
+# ADR-20261204-0428: Workspace rules get cases
+
+- Date: 2026-12-04
+- Deciders: maintainer
+- Amends: ADR-0022 (point 1, the rule paths and the trusted core; point 3, the checks;
+  Consequences)
+- Summary: A tidy workspace rule may have workspace cases, small broken trees in
+  `xtask/fixtures/workspace/<rule-id>/<case>.fixture`, and the ratchet requires the head's
+  `cargo xtask tidy --root` to report the case's rule wherever the base's tidy does. With
+  cases for their rules, `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rules_doc.rs`
+  become rule paths, and so do the cases.
+
+## Context
+
+ADR-0022 lets a change to a rule path merge on the ratchet's proof, because every rule in a
+rule path has a case the ratchet runs through the head's tools. Tidy's workspace rules judge a
+whole tree, not one file, so a tidy fixture cannot hold their cases. ADR-0022 therefore kept
+their code in the trusted core (point 1: "the workspace rules, which have no cases"), and issue
+#54 recorded the gap: every change to the `#[expect]` budget's count, to `rules-doc` or to
+`planned-task` waited for the maintainer, even one that only tightened. Their only tests were
+the PR's own, `broken_workspace()` in `xtask/src/tidy.rs`, which a PR can change along with the
+rule.
+
+#54 also named a gap in a rule path: the assertion count in `rust_source.rs` fed both
+`unasserted-function` and `assertion-density`. That count has since moved to
+`xtask/src/tidy/assertions.rs`, in the core, so the gap is closed there.
+
+## Decision
+
+1. **Workspace cases.** A workspace case is a whole tree written as one text file,
+   `xtask/fixtures/workspace/<rule-id>/<case>.fixture`. Each of its files follows a line
+   `==> <path> <==`, and its text is the lines up to the next such line. The directory names the
+   rule the case must fire. A rule may have several cases: the `#[expect]` budget has one with a
+   budget one below the count, one with a budget one above it, and one whose budget is not a
+   number.
+2. **The check.** It is part of the tidy corpus step of ADR-0022, point 3, and its findings are
+   named `ratchet-workspace-corpus`.
+   - The observer writes each base case into a scratch directory and runs the head's
+     `cargo xtask tidy --root` on it.
+   - The judge writes the case again, runs the base's tidy on it, and requires from the head
+     every `(path, line)` at which the base reports the case's rule. Each one that the head
+     does not report is a finding. Reports of other rules are not compared.
+   - A case without its run, a run whose exit code disagrees with the violations it printed, a
+     run of no case, or a case whose rule the base's own tidy does not report gives no
+     verdict, and no approval settles it.
+   - The cases are part of the corpus fingerprint, so the observations must be of the base's
+     cases.
+3. **A workspace case is a firing case.** The rule-set check counts a workspace case as a
+   rule's firing case: in the base for a rule of the base, and in the head for a new rule.
+4. **New rule paths.** `/xtask/fixtures/workspace/`, `/xtask/src/tidy/rules_doc.rs` and
+   `/xtask/src/tidy/workspace.rs` join `RULE_PATHS`, and so lose their owner in
+   `.github/CODEOWNERS`. The two modules join `RULE_MODULES`: their `check_*` call sites must
+   stay, and every rule id they name needs a case. Their rules have cases: `expect-budget`,
+   `assertion-density`, `rules-doc` and `planned-task` have workspace cases, and
+   `snapshot-draft` already had tidy fixtures. ADR-0022's list of workspace rules in the trusted
+   core shrinks to `tidy/assertions.rs` (assertion density's threshold, cut-off and count),
+   the ADR rules and the plan rules in `task/plan.rs`. `tidy.rs`, which calls the workspace
+   rules, stays in the core as the walk.
+5. **What newly merges without the code owner.** Once the ratchet passes:
+   - a new workspace case, as an additive data file;
+   - an additive change to `workspace.rs` or `rules_doc.rs` under ADR-0022, point 2. A new
+     workspace rule is still called from `check_tree` in `tidy.rs`, which is core, so a PR that
+     adds one still waits for the owner;
+   - an edit to existing code in these two files, with the reviewer app's approval of the head
+     instead of the maintainer's: how the `#[expect]` budget counts and compares, how
+     assertion density groups files into crates and words its finding, which files are
+     snapshot drafts, `rules-doc`, `planned-task`, and the rules document that
+     `cargo xtask rules` prints;
+   - a changed or deleted workspace case, also as an edit with the reviewer app's approval.
+     The base's cases are what the ratchet judges against, so changing the head's copy does
+     not change what the PR must keep reporting.
+
+   The budget's number (`xtask/expect-budget.txt`, ADR-0006), the density's threshold and
+   count, and the walk stay with the owner.
+
+## Enforcement
+
+- `xtask/src/ratchet/workspace_cases.rs`: the format (`files`, `cases`, `parse`), the observer
+  (`observe`) and the judge (`judge`), called from `ratchet::observe` and `ratchet::judge_with`.
+  Its tests:
+  - `every_workspace_case_fires_its_rule`: each case on `main` fires its rule under `main`'s
+    tidy, and the counting cases sit one step from the line, so a head that counts one
+    `#[expect]` more or fewer, or one assertion more, stops reporting one of them;
+  - `every_rule_in_a_rule_path_has_a_case_on_main`;
+  - `the_head_must_report_each_case`, `missing_inputs_are_recorded`,
+    `cases_are_parsed_into_files`, `malformed_cases_are_refused`,
+    `the_case_directory_is_read_strictly` and `cases_are_found_by_rule`.
+- `RULE_PATHS` in `xtask/src/ratchet/scope.rs` and the owner-less lines of `.github/CODEOWNERS`,
+  which the tests of `xtask/src/pr.rs` hold equal.
+- `RULE_MODULES`, `rules_without_cases` and `new_rules_without_cases` in
+  `xtask/src/ratchet/source.rs`.
+- `corpus_fingerprint` in `xtask/src/ratchet/observations.rs`.
+- `the_rule_paths_are_in_the_dialect` in `xtask/src/ratchet/dialect.rs` now covers the two
+  modules.
+
+## Consequences
+
+- A change to how the budget counts `#[expect]`, to the snapshot drafts, to `rules-doc` or to
+  `planned-task` no longer needs the maintainer when the ratchet proves it.
+- `is_snapshot_draft` in `workspace.rs` decides a file's kind, which ADR-0022 counts as core.
+  A head that widens it takes files away from their own rules, and the base's firing tidy
+  fixtures, planted in the head tree, then miss their reports; one that narrows it misses
+  `snapshot-draft`'s fixture.
+- Known limits:
+  - The cases only fire. A change that makes a workspace rule fire on a correct tree is not a
+    loosening, and `workspace_is_tidy` finds one that fires on `main`'s tree.
+  - The `planned-task` case shows only that the rule fires when no task names a planned
+    mechanism. It cannot pin which files count as tasks, since the planned ids change with the
+    registry. The unit test `planned_mechanisms_need_tasks` and mutation testing cover that.
+  - The cases are not disguised the way the tidy corpus disguises its fixtures' headers, so a
+    head written to recognise a case could pass it. That needs code whose only purpose is to
+    defeat the check (ADR-0022, point 4; ADR-20261202-1638).
+  - Once `PLANNED` is empty, `planned-task` fires nowhere. The PR that removes its last row
+    must delete the case too, or `every_workspace_case_fires_its_rule` fails, and the ratchet
+    reports that the head no longer fires the base's case. Retiring a rule already needs the
+    admin bypass (ADR-0022).
+
+## Alternatives considered
+
+- **A case as a directory of real files.** rustfmt and the edit hook would format and check
+  its Rust files, insta would find a `.snap.new`, a `Cargo.toml` in a case would be a build
+  file, which makes every PR that adds one an edit (`class::BUILD_FILES`), and git cannot hold
+  a nested `.git`. One text file per case avoids all of that, as `.fixture` files do for tidy.
+- **Compare every rule's reports on a case,** as the tidy corpus does for a firing fixture.
+  `planned-task` fires on almost every small tree, from the registry's `PLANNED` rows, so
+  removing a planned row would fail unrelated cases.
+- **Plant the cases in a copy of the head tree,** as end to end does. Workspace rules add up
+  the whole tree, so the head's own `#[expect]` count and crates would change what a case
+  reports.
+- **Make `assertions.rs` a rule path as well.** Its threshold is a policy number (ADR-0004),
+  like the budget's, and one case cannot pin every change to the count.
+
+## Evidence
+
+- Issue #54, filed by `nami-agent[bot]` during task issue-50 (the ratchet).
+- The tests named under Enforcement, on this ADR's PR.

@@ -1,8 +1,10 @@
 //! Rules about the workspace as a whole: the `#[expect]` budget, assertion density, snapshots.
 //!
 //! The counting that the budget adds up lives here too, with its own token walk, not with the
-//! token rules: workspace rules have no fixtures, so the ratchet could not prove that a change
-//! to them only tightens, and their code stays with the code owner (ADR-0022).
+//! token rules. This file is a rule path (ADR-20261204-0428): each of its rules has cases the
+//! ratchet runs, workspace cases in `xtask/fixtures/workspace/` for the budget and the density,
+//! and tidy fixtures for snapshot drafts. The density's threshold and counting stay in the core
+//! (`assertions.rs`).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
