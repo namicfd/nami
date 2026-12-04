@@ -76,8 +76,9 @@ mutation check until the cargo-gamma switch (#443) decides the per-PR question.
   rule-path change that yields no mutant, unproven with mutants on, passes as additive with
   them off, and that cargo-mutants did not run.
 - `.github/workflows/mutants.yml` is deleted. `mutation_jobs_install_software_vulkan` in
-  `xtask/tests/workflows.rs` finds every job that runs cargo-mutants in any workflow, and
-  expects exactly `post-merge.yml`'s `mutants-full`, so a new one is seen.
+  `xtask/tests/workflows.rs` finds every job of any workflow that runs `cargo mutants`
+  directly, and expects exactly `post-merge.yml`'s `mutants-full`, so a new one is seen; a
+  program that runs cargo-mutants itself, such as `cargo xtask ratchet`, is not read.
 
 ## Consequences
 
