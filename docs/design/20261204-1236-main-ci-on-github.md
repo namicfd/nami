@@ -2,7 +2,8 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
-- Amends: ADR-20261203-0937 (point 1, the `runs-on` of the seven jobs)
+- Amends: ADR-20261203-0937 (point 1, the `runs-on` of the seven jobs; and where its Summary
+  and points 4 and 10 say that pushes to `main` run the checks at home)
 - Summary: The seven jobs behind `NAMI_CHECKS_RUNNER` ask for `ubuntu-latest` on a `push`
   event, whatever the variable holds, so that `main`'s pushes save on GitHub's runners the
   caches that runs there restore. Pull requests from `namicfd/nami` and merge groups still run
@@ -66,6 +67,15 @@ first, from a change whose own merge group still runs where it does today.
 - **`main` holds warm Linux caches again,** saved by its last push, whether or not the variable
   is set. A check on GitHub's runners, a merge group sent there or a run after the variable is
   deleted, restores them.
+- **The first pushes after this lands may start cold and time out.** The setup action saves
+  the tools straight after installing them, so the first push on GitHub's runners saves those
+  even if its job then runs out of time; the build cache is saved only when the job succeeds.
+  In #393's cold merge group, installing the tools took 8 minutes and left the build too
+  little of the 15 (Evidence). With the tools cached, a later push has about 14 minutes for a
+  cold build and the tests. If that is still too little, the nightly `ratchet (canonical
+  diffs)`, with 45 minutes, saves the shared build cache, from which each job's own cache then
+  starts (the setup action's restore keys), and the next push saves its own. Point 3 waits for
+  `main`'s Linux build cache to exist, so a cold `main` never reaches the merge queue.
 - **`main`'s code no longer runs at home through `ci.yml`.** It still does through the nightly
   shards (ADR-20261202-2031). The gatekeeper's rule for `push` on `main` stays; `ci.yml` simply
   no longer asks for the runner on a push.
@@ -94,4 +104,6 @@ action used before #390, without the tool set. There was no Linux build cache.
 #393's merge group the same day, `ci` run 47322881444, on GitHub's runners: the setup action
 took from 8 minutes 8 seconds (`lints (UI tests)`) to 9 minutes 19 seconds (`gate (checks)`),
 and `gate (checks)`, `gate (tests)` and `gate (release-checked tests)` were cancelled at their
-15 minutes.
+15 minutes. In `gate (tests)` the tools cache missed, and installing the five tools took from
+11:30:00 to 11:38:02 UTC; the build cache missed too, and the build was cancelled at 11:44:40,
+before the tests started.

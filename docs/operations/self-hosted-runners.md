@@ -31,7 +31,7 @@ Two repository variables, each read as a job's `runs-on`, send two sets of jobs 
 | `NAMI_CHECKS_RUNNER` | `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)` (`checks`, `tests`, `release-checked`, `lints`) | `ci.yml` |
 | `NAMI_CHECKS_RUNNER` | `base gate`, `ratchet (head)` and `ratchet` (`base-gate`, `ratchet-head`, `ratchet`) | `guardrails.yml` |
 
-The jobs behind `NAMI_CHECKS_RUNNER` run at home for pull requests from `namicfd/nami` and merge groups. A push to `main` and a pull request from a fork always ask for `ubuntu-latest`; a push does so that it saves the caches the merge groups restore (ADR-20261204-1236). Their `runs-on` is
+The jobs behind `NAMI_CHECKS_RUNNER` run at home for pull requests from `namicfd/nami` and merge groups. A push to `main` and a pull request from a fork always ask for `ubuntu-latest`; a push does so that it saves the caches that every run on GitHub's runners restores (ADR-20261204-1236). Their `runs-on` is
 
 ```text
 ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}

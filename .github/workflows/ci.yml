@@ -31,7 +31,7 @@ jobs:
   # the repository variable `NAMI_CHECKS_RUNNER` holds its labels, `["self-hosted","nami-home"]`,
   # and on `ubuntu-latest` when it is unset. A push to `main` and a pull request from a fork
   # always ask for `ubuntu-latest`: only runs on `main` save the setup action's caches, a run at
-  # home saves none, and the merge groups restore them on GitHub's runners. On `merge_group`
+  # home saves none, and every run on GitHub's runners restores them. On `merge_group`
   # events `github.event.pull_request` is null, so the variable decides. The aggregator `gate`
   # stays on GitHub's runners (ADR-20261203-0937, ADR-20261204-1236,
   # docs/operations/self-hosted-runners.md).

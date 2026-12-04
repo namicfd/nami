@@ -12,8 +12,8 @@ use std::path::Path;
 /// The `runs-on:` line of the jobs that run the required checks of a pull request from this
 /// repository and of the merge queue: home while `NAMI_CHECKS_RUNNER` names the runner, and
 /// GitHub's `ubuntu-latest` for a push to `main`, a fork's pull request or when the variable is
-/// unset. A push runs on GitHub so that it saves the caches that the merge groups restore
-/// there (ADR-20261204-1236).
+/// unset. A push runs on GitHub so that it saves the caches that every run there restores
+/// (ADR-20261204-1236).
 const CHECKS_RUNS_ON: &str = "${{ ((github.event_name == 'push' \
                               || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') \
                               || fromJSON(vars.NAMI_CHECKS_RUNNER || '\"ubuntu-latest\"') }}";
