@@ -292,7 +292,7 @@ The authoritative list is `.github/CODEOWNERS`.
     2. Iterate with the local review until it has no blocking findings: run `/review-pr <n>` in
        a fresh session, never the one that wrote the PR, fix, push, and re-review.
     3. Check the text claims of the whole PR: run `/review-pr claims` (in your own session),
-       fix what it confirms wrong, and push.
+       fix each wrong claim that it reports and you confirm, and push.
     4. Then mark the PR ready, `gh pr ready <n>`. Only then does the CI review run, by itself
        after `ci` passes (`.github/workflows/review.yml`, #59), posting as
        `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
@@ -305,14 +305,13 @@ The authoritative list is `.github/CODEOWNERS`.
     - Fix each finding, or reply on the thread with why it is wrong. **Push a round's fixes as
       one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
       `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
-      confirms, then push once. That is one `ci` run and one CI review. Never turn a ready PR
-      back into a draft to push fixes: marking it ready again runs `ci` and `mutants` again on
-      a head they already tested. Each push to a ready PR dismisses the approval and is
-      reviewed again. That run reads the replies by `nami-agent[bot]` and the code owners
-      (nobody else's), and resolves the threads that the new head fixes or that a reply shows
-      to be wrong. A reply alone
-      starts no run: push, or re-run the latest `review` run. Never resolve the reviewer's
-      threads yourself; it opens them again.
+      reports and you confirm, then push once. That is one `ci` run and one CI review. Never
+      turn a ready PR back into a draft to push fixes: marking it ready again runs `ci` and
+      `mutants` again on a head they already tested. Each push to a ready PR dismisses the
+      approval and is reviewed again. That run reads the replies by `nami-agent[bot]` and the
+      code owners (nobody else's), and resolves the threads that the new head fixes or that a
+      reply shows to be wrong. A reply alone starts no run: push, or re-run the latest
+      `review` run. Never resolve the reviewer's threads yourself; it opens them again.
     - A review that says **No verdict** (over its budget, or an answer it could not read)
       approves nothing. Re-run its latest run once. If that gives no verdict either, run
       `/review-pr <n>` in a fresh session, never the one that wrote the PR, and request the

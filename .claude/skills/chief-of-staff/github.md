@@ -74,8 +74,8 @@ decision.
   `gh pr ready`. GitHub sometimes drops the ready event: toggle again. Expect the review
   about 15 minutes after `ci`.
 - **A `review` run skipped at `review (select)` replays the skip when re-run,** because a
-  re-run replays the same event. Toggle the draft instead, only for this, then check that `ci`
-  started:
+  re-run replays the same event. Toggle the draft instead, then check that `ci` started.
+  These two cases, and parking, are the only toggles left (ADR-20261204-0724, point 1):
 
   ```sh
   GH_TOKEN=$(xtask/agent-token.sh) gh pr ready --undo <n>

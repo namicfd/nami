@@ -44,14 +44,17 @@ The maintainer accepted both changes below on 2026-12-04, relayed by the supervi
    author commits all of a round's fixes and pushes them once, while the PR stays ready. That
    push starts one `ci` run and, after it, one review of the delta. The author never turns a
    ready PR back into a draft to push fixes. The draft is for the PR's first iterations, with
-   the local `/review-pr`, before it is first marked ready. Two uses of the draft state stay:
-   a parked PR goes back to draft (ADR-20261201-2148, point 4), and a ready event that started
-   no `ci` run may be undone and repeated once to start it.
+   the local `/review-pr`, before it is first marked ready. These uses of the draft state
+   stay: a parked PR goes back to draft (ADR-20261201-2148, point 4); and when a ready event
+   started no `ci` run, or `review (select)` skipped the head (a re-run of that `review` run
+   replays the skip), the PR may be turned back into a draft and marked ready again, to start
+   `ci` and the review that follows it.
 2. **A check of the text claims before each paid review.** Before the author first marks a PR
    ready, and before each push of a round of fixes to a ready PR, the author runs
    `/review-pr claims` (`.claude/skills/review-pr/SKILL.md`) on the round: on the whole PR the
-   first time, and on the change since the head of the reviewer app's last verdict, the delta
-   that the CI review will read, after that. One `tigerstyle-reviewer` subagent lists each
+   first time, and on the change since the head of the reviewer app's last verdict after that,
+   which holds the delta that the CI review will read (after a merge of `main`, also `main`'s
+   own changes, which the check skips). One `tigerstyle-reviewer` subagent lists each
    claim that the changed text makes (ADRs and other documents, doc comments, comments,
    messages, the PR description) and checks it against the tree. The author verifies each claim
    it reports and fixes those that are wrong. It is a focused pass, not a second full review:
@@ -88,6 +91,9 @@ The maintainer accepted both changes below on 2026-12-04, relayed by the supervi
     whether rule 1 holds.
   - **The claims check can miss.** It is one subagent with no second reader. The CI review
     still reads the text, and its findings are fixed as before.
+  - **The checker is the full reviewer, narrowed by a brief.** `tigerstyle-reviewer`'s own
+    definition asks for a whole review; only the author's focus keeps it to claims. If the
+    check turns out slow or wide, a dedicated agent definition is the fix.
 
 ## Alternatives considered
 

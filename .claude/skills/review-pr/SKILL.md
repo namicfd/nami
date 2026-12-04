@@ -11,7 +11,7 @@ This review is the AI half of ADR-0008, run locally. It never approves, merges o
 
 - **This review comes first, the CI review last.** Run this skill on the draft PR until it finds nothing blocking; it runs on the subscription, not on API money. Then the author checks the text claims ("Claims check" below), marks the PR ready, and `.github/workflows/review.yml` runs the same reviewers in CI when the PR is marked ready, and again on each later push while it stays ready, and posts as `nami-reviewer[bot]`, whose approval of the head is what lets a PR merge (#59). Its lead follows `ci.md` in this directory, which is this skill's steps 3, 4 and 6 for CI. Use this skill also when the CI review gives no verdict twice, or when the maintainer asks for a second opinion. Its review, by `nami-agent[bot]`, approves nothing, so a PR that the CI review gives no verdict on then also needs the code owner's approval.
 
-- **Fresh session.** Run it in a session that did not write the change. A reviewer that shares the author's context tends to agree with it.
+- **Fresh session.** Run it in a session that did not write the change (the `claims` mode is the exception: its checker is a fresh subagent). A reviewer that shares the author's context tends to agree with it.
 - **Blocking findings** become inline review threads. The `main` ruleset requires every conversation to be resolved before merge, so they block the merge queue until they are fixed.
 
 ## 1. Act as the bot
@@ -134,7 +134,7 @@ Most of the CI review's blocking threads are about whether text is accurate, not
 
 1. **The range** is `git diff <base>..HEAD`, where `<base>` is:
    - before the first `gh pr ready`: the merge base with `main`, `git merge-base origin/main HEAD` (the default when no `<base>` is given);
-   - before a push of fixes to a ready PR: the head of `nami-reviewer[bot]`'s last verdict, where the CI review's delta starts (ADR-20261202-0631).
+   - before a push of fixes to a ready PR: the head of `nami-reviewer[bot]`'s last verdict, where the CI review's delta starts (ADR-20261202-0631). Find it with `GH_TOKEN=$(xtask/agent-token.sh) gh api repos/namicfd/nami/pulls/<n>/reviews --jq '[.[] | select(.user.type == "Bot" and .user.login == "nami-reviewer[bot]" and ((.body | startswith("**Approved**")) or (.body | startswith("**Not approved**"))))] | last | .commit_id'`. When the round merged `main`, this range also holds `main`'s own changes, which the CI review leaves out: check only the lines that the PR changes.
 2. **The text.** List the changed files whose changed lines make claims: ADRs and other documents, doc comments, comments, error and log messages, test goals. Add the PR description, as a file, when the round changes it.
 3. **One checker.** Start one `tigerstyle-reviewer`, in the foreground. Give it the worktree path, `<base>`, the files from step 2 and the description's file, and this focus in your own words: list each claim that the changed text makes about the code, its behaviour, files, commands, other documents and ADRs, numbers, dates and decisions; check each one against the tree and its history; report only the claims that do not hold, each with its file and line, the claim, and what the tree says instead; review nothing else (no style, design or scope). Do not pass on your own opinion of the change.
 4. **Fix.** Open each reported claim at its line and confirm it yourself. Fix the text, or the code where the text says what was meant, for each claim that is wrong, and commit. One run per round: run it again only when the fixes make new claims.

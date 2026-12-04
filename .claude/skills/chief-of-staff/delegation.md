@@ -155,11 +155,11 @@ technical ADR if one is needed. What done looks like.>
    session that did not write it: report to the supervisor, who starts a Paseo review agent,
    or start one yourself if the brief says how. Fix, push, re-review until nothing blocks.
    Then check the text claims of the whole PR with `/review-pr claims` in your own session,
-   fix what it confirms, and push.
+   fix what it reports and you confirm, and push.
 4. `gh pr ready <n>`, so that one paid CI review runs. Check that `ci` starts; if not,
    `gh pr ready --undo <n>`, wait about 90 s, and `gh pr ready <n>` again. To fix a ready PR:
    commit the whole round, run `/review-pr claims <head of the bot's last verdict>` and fix
-   what it confirms, then push once while the PR stays ready; never turn it back into a draft
+   what it reports and you confirm, then push once while the PR stays ready; never turn it back into a draft
    for fixes (ADR-20261204-0724). Each of these `gh` commands takes the
    `GH_TOKEN=$(xtask/agent-token.sh)` prefix (Rules).
 5. Wait for `nami-reviewer[bot]` in the FOREGROUND with a blocking command, and never end your
