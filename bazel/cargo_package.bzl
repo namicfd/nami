@@ -185,17 +185,18 @@ def check_integration_tests(names):
             sorted(names),
         ))
 
-def check_workspace_members(patterns):
-    """Fails if a workspace member has no BUILD.bazel. Call it from the root BUILD.bazel.
+def check_workspace_members(exclude):
+    """Fails if a Cargo.toml below the root lies in no Bazel package. Call it from the root.
 
-    A glob stops at package boundaries: a member's Cargo.toml that the root package's glob sees
-    lies in no Bazel package of its own.
+    A glob stops at package boundaries, so a Cargo.toml that the root package's glob sees has no
+    BUILD.bazel in its directory or above it below the root. That holds for every workspace
+    member, whatever `members` pattern adds it: it is found, not listed.
 
     Args:
-        patterns: Cargo.toml's `members`, each as `<pattern>/Cargo.toml`.
+        exclude: what a checkout holds that is not checked in, such as cargo's `target/`.
     """
-    orphans = native.glob(patterns, allow_empty = True)
+    orphans = native.glob(["**/Cargo.toml"], exclude = ["Cargo.toml"] + exclude, allow_empty = True)
     if orphans:
-        fail("workspace members without a BUILD.bazel: {}; add one with cargo_package".format(
+        fail("Cargo.toml files in no Bazel package: {}; add a BUILD.bazel with cargo_package".format(
             orphans,
         ))

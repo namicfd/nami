@@ -19,9 +19,6 @@ exports_files([
     "rustfmt.toml",
 ])
 
-# Cargo.toml's `members`: each has a BUILD.bazel that calls cargo_package.
-check_workspace_members(["crates/*/Cargo.toml", "xtask/Cargo.toml", "apps/*/Cargo.toml"])
-
 # What a checkout holds besides the sources and the documents, and never a test input: git's
 # directory, worktrees, the machine-local Bazel settings and the outputs of cargo and mutants.
 NOT_CHECKED_IN = [
@@ -32,6 +29,10 @@ NOT_CHECKED_IN = [
     "tools-local/**",
     "mutants.out*/**",
 ]
+
+# Every workspace member, and every other Cargo.toml, lies in a package of its own whose
+# BUILD.bazel builds it.
+check_workspace_members(NOT_CHECKED_IN)
 
 # Every package's files. A glob stops at package boundaries, so each package below the root
 # adds its own `all_files`, which holds its subpackages' in turn (bazel/cargo_package.bzl). Found,
