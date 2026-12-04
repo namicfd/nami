@@ -1,6 +1,6 @@
 // path: xtask/src/example.rs
-//! Callbacks before other parameters: an `impl Fn`, a `&dyn Fn`, a function pointer and a
-//! generic parameter bounded in a `where` clause.
+//! Callbacks before other parameters: an `impl Fn`, a `&dyn Fn`, a function pointer, a
+//! generic parameter bounded in a `where` clause, and a trait's own generic parameter.
 
 fn apply(transform: impl Fn(u32) -> u32, value: u32) -> u32 {
     transform(value)
@@ -21,4 +21,8 @@ where
     Transform: FnOnce(u32) -> u32,
 {
     transform(value)
+}
+
+trait Solver<Flux: Fn(f64) -> f64> {
+    fn step(&self, flux: Flux, dt: f64) -> f64;
 }

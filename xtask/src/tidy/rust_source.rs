@@ -12,7 +12,9 @@
 //! tokens, or each `macro_rules!` arm's body, as items, expressions or statements. Known limit:
 //! a body that parses as none of these, such as an arm that expands to struct fields
 //! (`pub $name: u32,`) or to match arms, is not read and not reported, since reporting it would
-//! fire on ordinary macros.
+//! fire on ordinary macros. Known limit: a name that a call passes to a macro for its body to
+//! declare (`make_fn!(tmp)` with `fn $name() {}`) is read as a use, not as a declaration, by
+//! `abbreviation` and `qualifier-last`.
 
 use std::path::Path;
 use std::{cmp, mem};
@@ -1984,8 +1986,8 @@ struct NameFinder {
     lists: Vec<ParameterList>,
     /// The kind of `impl` block whose items the walk is visiting.
     impl_block: ImplBlock,
-    /// The generic parameters of that `impl` block that a callback trait bounds, which its
-    /// methods' parameters may name.
+    /// The generic parameters of the enclosing `impl` block or trait that a callback trait
+    /// bounds, which its methods' parameters may name.
     impl_callback_generics: Vec<Ident>,
     /// The lines of the macro calls with an arm too large to read: its walk passes
     /// [`MACRO_TOKENS_MAX`] steps.
@@ -2191,7 +2193,11 @@ impl<'ast> Visit<'ast> for NameFinder {
 
     fn visit_item_trait(&mut self, node: &'ast syn::ItemTrait) {
         self.declare(&node.ident, NameKind::Other, Chooser::Code);
+        // A trait's methods may name its generic parameters, as an `impl` block's methods do.
+        let outer_generics =
+            mem::replace(&mut self.impl_callback_generics, callback_generics(&node.generics));
         visit::visit_item_trait(self, node);
+        self.impl_callback_generics = outer_generics;
     }
 
     fn visit_item_type(&mut self, node: &'ast syn::ItemType) {
@@ -3612,6 +3618,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(twice), one, "a generic bounded inline and in the `where` clause");
         let outer = "impl<T> S<T> { fn a(&self, value: u32) where T: Fn() {} }";
         assert_eq!(fires(outer), none, "a `where` clause on the block's generic");
+        let solver = "trait Solver<F: Fn(f64) -> f64> { fn step(&self, flux: F, dt: f64); }";
+        assert_eq!(fires(solver), one, "a callback generic declared on the trait");
         let block = "impl<F: Fn(u32)> Cache<F> { fn get(&self, f: F, key: u32) {} }";
         assert_eq!(fires(block), one, "a callback generic declared on the `impl` block");
         let block_where = "impl<F> Cache<F> where F: FnMut() { fn get(&self, f: F, key: u32) {} }";
@@ -3654,6 +3662,36 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         let mut listed: Vec<&str> = list.split('`').skip(1).step_by(2).collect();
         listed.sort_unstable();
         assert_eq!(listed, words, "Naming and tidy forbid the same words");
+    }
+
+    // Goal: `clippy.toml` allows exactly the single-letter equation symbols that Naming lists as
+    // short names, at a threshold that reports every other name of one or two characters, so
+    // adding `dt` or `id` to the allowed list, or a symbol to Naming, is seen here.
+    #[test]
+    fn short_names_are_naming_s_symbols() {
+        let root = crate::workspace_root();
+        let configuration =
+            fs::read_to_string(root.join("clippy.toml")).expect("clippy.toml is readable");
+        let value = |key: &str| -> String {
+            let line = configuration.lines().find(|line| line.starts_with(key)).expect("the key");
+            let (_key, value) = line.split_once('=').expect("a key = value line");
+            value.trim().to_owned()
+        };
+        assert_eq!(value("min-ident-chars-threshold"), "2", "names of up to two characters");
+        let allowed = value("allowed-idents-below-min-chars");
+        let mut configured: Vec<&str> = allowed.split('"').skip(1).step_by(2).collect();
+        configured.sort_unstable();
+        let guide = fs::read_to_string(root.join("docs/TIGER_STYLE.md")).expect("the guide");
+        let (_before, after) = guide.split_once("referenced equations**").expect("the symbols");
+        let (list, _rest) = after.split_once(')').expect("the list ends");
+        let mut symbols: Vec<&str> = list
+            .split('`')
+            .skip(1)
+            .step_by(2)
+            .filter(|symbol| symbol.chars().count() == 1)
+            .collect();
+        symbols.sort_unstable();
+        assert_eq!(configured, symbols, "clippy.toml allows exactly Naming's one-letter symbols");
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.

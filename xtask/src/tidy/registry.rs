@@ -88,8 +88,10 @@ pub const RULES: &[Rule] = &[
                  where `$name` reads as `name`, a `$name` that the same arm's matcher declares \
                  `:vis` goes, and `$( .. )*` reads as what it repeats, once; tokens that parse \
                  as none of these are not read. A `macro_rules!` arm whose reading takes more \
-                 than 100,000 steps, about one per token, is reported as too large to read. An \
-                 acronym in capitals before an \
+                 than 100,000 steps, about one per token, is reported as too large to read. A \
+                 name that a call passes to a macro for its body to declare (`make_fn!(tmp)` \
+                 with `fn $name() {}`) is read as a use, not as a declaration. An acronym in \
+                 capitals before an \
                  abbreviation stays one segment (`IOCtx`), which `upper_case_acronyms` reports \
                  in type names.",
         reference: "TIGER_STYLE.md, Naming",
@@ -222,11 +224,11 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
         detail: "A callback is a parameter whose type is a function pointer, an `impl` or `dyn` \
-                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function or of its \
-                 `impl` block that one of those bounds inline or in a `where` clause, behind \
-                 references, parentheses, `Box`, `Arc`, `Rc` and `Option`. Reads free \
-                 functions, inherent methods and a trait's own methods, in every crate and in \
-                 tests, `lints/ui/` included, but not the methods of an \
+                 `Fn`, `FnMut` or `FnOnce`, or a generic parameter of the function, of its \
+                 `impl` block or of its trait that one of those bounds inline or in a `where` \
+                 clause, behind references, parentheses, `Box`, `Arc`, `Rc` and `Option`. \
+                 Reads free functions, inherent methods and a trait's own methods, in every \
+                 crate and in tests, `lints/ui/` included, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
                  callback that a later parameter that is not a callback follows; several \
                  callbacks at the end are fine. Does not see a callback inside another type \
@@ -537,7 +539,8 @@ pub const RULES: &[Rule] = &[
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
                  abbreviated names win. Does not read types, which a qualifier does not start, \
                  nor `apps/`, which is outside the nami crates. Reads the names declared in a \
-                 macro call as `abbreviation` does.",
+                 macro call as `abbreviation` does, and so does not read a name that a call \
+                 passes to a macro for its body to declare.",
         reference: "TIGER_STYLE.md, Naming",
     },
     Rule {
