@@ -620,7 +620,8 @@ fn a_loosened_tidy_rule_fails() {
 // shows; the summary lists the edit and both verdict lines name the class. The reviewer app's
 // approval of the head settles it, and stands in for a hunk without a mutant of its own; so
 // does a code owner's approval. A hunk without a mutant is still unproven without them,
-// though another hunk of the same workspace has one.
+// though another hunk of the same workspace has one. With mutation testing off, the app's
+// approval still settles the edit, and its note counts no hunk, since none was checked.
 #[test]
 fn an_edit_needs_the_reviewer_app_s_approval() {
     let case = Case::new("edit");
@@ -662,9 +663,9 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
     // With mutation testing off, as in CI (ADR-20261204-2002), no hunk is checked, and the note
     // counts none.
-    let mut off = case.tools(&HONEST, &APPROVED);
-    off.mutants = false;
-    let unchecked = check(&case.base(), &case.head(), &off).unwrap();
+    let mut no_mutants = case.tools(&HONEST, &APPROVED);
+    no_mutants.mutants = false;
+    let unchecked = check(&case.base(), &case.head(), &no_mutants).unwrap();
     assert_eq!(unchecked.line(), "ratchet: pass (edit)", "{}", unchecked.summary());
     let edit_note = unchecked.notes.iter().find(|note| note.starts_with("An edit")).unwrap();
     assert!(edit_note.contains("no hunk was checked"), "{edit_note}");

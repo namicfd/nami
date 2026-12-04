@@ -58,9 +58,10 @@ every rule-path PR would have stayed at no verdict.
   `mutation_testing_off_is_no_missing_evidence` in `xtask/tests/ratchet.rs` shows that a
   rule-path change that yields no mutant, unproven with mutants on, passes as additive with
   them off, and that cargo-mutants did not run.
-- `.github/workflows/mutants.yml` still leaves the rule paths out (ADR-20261203-2351), so no
-  mutation testing of them runs on a pull request. Its advisory `mutants (diff, advisory)`
-  job still mutates a pull request's other changed Rust of the root workspace, as before.
+- `.github/workflows/mutants.yml` still leaves out the base's rule paths (ADR-20261203-2351),
+  so no mutation testing of them runs on a pull request. Its advisory
+  `mutants (diff, advisory)` job still mutates a pull request's changed Rust of the root
+  workspace that is not a base rule path, as before.
 
 ## Consequences
 
@@ -83,8 +84,8 @@ every rule-path PR would have stayed at no verdict.
 - The code for mutation runs, their reuse (`--prior`) and carried evidence (`--carried`) stays,
   for local runs and for #443, though CI no longer passes the last two. The merge group's step
   that downloads the carried evidence still runs and decides nothing: `cargo xtask queue failed`
-  re-queues a group on the egress line it prints (ADR-20261202-0658), and a test pins that line.
-  Issue #448 removes both, unless #443 brings carried evidence back.
+  re-queues the pull request on the egress line it prints (ADR-20261202-0658), and a test pins
+  that line. Issue #448 removes both, unless #443 brings carried evidence back.
 
 ## Alternatives considered
 

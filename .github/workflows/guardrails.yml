@@ -295,18 +295,19 @@ jobs:
         with:
           name: ratchet-observations
           path: ${{ runner.temp }}/observations
-      # A merge group carries the mutation evidence over from the pull request's own
-      # observation: the newest completed `pull_request` run of this workflow for the PR's head
-      # commit, on the PR's branch, from this repository, whose `ratchet (head)` job succeeded.
-      # (The run as a whole may have failed: an edit's judge gives no verdict until it is
-      # approved, and `ratchet-review.yml` judges it again in another workflow.) Its artifact
-      # must download, and the commit it observed must be a full commit whose second parent is
-      # the PR head and whose first parent is an ancestor of the group's base, as
-      # `ratchet-review.yml` checks. With mutation testing on, the judge would then compare the
-      # rule-path diffs and the head tree's fingerprint, and anything missing here would leave
-      # no carried evidence: no verdict. It is off (ADR-20261204-2002): the judge, run with
-      # `--no-mutants`, is not given the carried evidence, so this step decides nothing. It stays
-      # only because `cargo xtask queue failed` re-queues the PR on the egress line it prints
+      # A merge group downloads the pull request's own observation, which the judge does not
+      # read while mutation testing is off (below): the newest completed `pull_request` run of
+      # this workflow for the PR's head commit, on the PR's branch, from this repository, whose
+      # `ratchet (head)` job succeeded. (The run as a whole may have failed: an edit's judge
+      # gives no verdict until it is approved, and `ratchet-review.yml` judges it again in
+      # another workflow.) Its artifact must download, and the commit it observed must be a full
+      # commit whose second parent is the PR head and whose first parent is an ancestor of the
+      # group's base, as `ratchet-review.yml` checks. With mutation testing on, the judge would
+      # then compare the rule-path diffs and the head tree's fingerprint, and anything missing
+      # here would leave no carried evidence: no verdict. Mutation testing is off
+      # (ADR-20261204-2002): the judge, run with `--no-mutants`, is not given the carried
+      # evidence, so this step decides nothing in the verdict. It stays only because
+      # `cargo xtask queue failed` re-queues the PR on the egress line it prints
       # (ADR-20261202-0658).
       - name: The pull request's mutation evidence (merge group)
         if: github.event_name == 'merge_group'
