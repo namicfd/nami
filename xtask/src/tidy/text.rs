@@ -804,9 +804,9 @@ fn check_key_jobs(path: &Path, lines: &[&str]) -> Vec<Violation> {
     let jobs = top.iter().find(|entry| entry.key == "jobs").map_or(&[][..], |entry| entry.body);
     let unsafe_events = unsafe_key_events(lines, &top);
     // A reusable workflow declares the secrets it takes under `on: workflow_call: secrets:`.
-    let on = top.iter().filter(|entry| ON_KEYS.contains(&entry.key));
+    let triggers = top.iter().filter(|entry| ON_KEYS.contains(&entry.key));
     let mut checked: Vec<usize> =
-        on.flat_map(|entry| entry.body.iter().map(|&(index, _, _)| index)).collect();
+        triggers.flat_map(|entry| entry.body.iter().map(|&(index, _, _)| index)).collect();
     let mut reports = Vec::new();
     for job in yaml_entries(jobs) {
         checked.extend(job.body.iter().map(|&(index, _, _)| index));
@@ -861,7 +861,10 @@ fn yaml_content<'text>(lines: &[&'text str]) -> Vec<(usize, usize, &'text str)> 
         }
     }
     let mut pairs = content.array_windows::<2>();
-    assert!(pairs.all(|[(a, _, _), (b, _, _)]| a < b), "content lines are in order, once each");
+    assert!(
+        pairs.all(|[(earlier, _, _), (later, _, _)]| earlier < later),
+        "content lines are in order, once each"
+    );
     assert!(content.iter().all(|&(_, _, text)| !text.is_empty()), "content lines have text");
     content
 }
@@ -876,10 +879,10 @@ fn yaml_code(text: &str) -> &str {
     let mut escaped = false;
     let mut previous = ' ';
     let mut end = text.len();
-    for (at, character) in text.char_indices() {
-        let before = text.get(..at).unwrap_or_default().trim_end();
+    for (position, character) in text.char_indices() {
+        let before = text.get(..position).unwrap_or_default().trim_end();
         let opens = before.is_empty() || before.ends_with([':', '-', '[', '{', ',']);
-        let doubled = text.get(at + 1..).is_some_and(|rest| rest.starts_with('\''));
+        let doubled = text.get(position + 1..).is_some_and(|rest| rest.starts_with('\''));
         match quote {
             Some(_) if escaped => escaped = false,
             Some('"') if character == '\\' => escaped = true,
@@ -887,7 +890,7 @@ fn yaml_code(text: &str) -> &str {
             Some(open) if character == open => quote = None,
             None if matches!(character, '\'' | '"') && opens => quote = Some(character),
             None if character == '#' && previous.is_whitespace() => {
-                end = at;
+                end = position;
                 break;
             }
             Some(_) | None => {}
@@ -920,11 +923,11 @@ fn yaml_entries<'block, 'text>(
         return Vec::new();
     };
     let mut entries = Vec::new();
-    for (at, &(line, depth, text)) in block.iter().enumerate() {
+    for (position, &(line, depth, text)) in block.iter().enumerate() {
         if depth != column || text.starts_with('-') {
             continue;
         }
-        let below = block.get(at + 1..).unwrap_or_default();
+        let below = block.get(position + 1..).unwrap_or_default();
         let end = below
             .iter()
             .position(|&(_, deeper, next)| {
@@ -937,7 +940,7 @@ fn yaml_entries<'block, 'text>(
         entries.push(YamlEntry { line, key, value, body });
     }
     let mut pairs = entries.array_windows::<2>();
-    assert!(pairs.all(|[a, b]| a.line < b.line), "entries are in line order");
+    assert!(pairs.all(|[earlier, later]| earlier.line < later.line), "entries are in line order");
     assert!(entries.iter().all(|entry| entry.body.len() < block.len()), "a body is below its key");
     entries
 }
@@ -1019,11 +1022,11 @@ fn secret_uses(code: &str) -> Vec<Option<&str>> {
 /// and a `push` whose only branch is `main`. A trigger that tidy cannot read is `?`. The
 /// workflow's `lines` hold the `on:` key, and `top` is its top-level keys.
 fn unsafe_key_events<'text>(lines: &[&'text str], top: &[YamlEntry<'_, 'text>]) -> Vec<&'text str> {
-    let on = lines
+    let on_key = lines
         .iter()
         .enumerate()
         .find_map(|(index, line)| on_value(line).map(|value| (index, value)));
-    let Some((index, value)) = on else {
+    let Some((index, value)) = on_key else {
         return Vec::new();
     };
     let triggers = if value.is_empty() {
@@ -1367,19 +1370,19 @@ fn key_job_secrets(
                 "`{name}` is a second secret beside `{other}`, and a job holds one app's key; \
                  split the job (ADR-0023, one app per role)"
             ),
-            (Some(at), Some((_, other))) if other != at => format!(
+            (Some(first_at), Some((_, other))) if other != first_at => format!(
                 "a second step names `{name}`; name it in the `env:` of one step only, which \
                  writes the key's file (ADR-0023, rule 3)"
             ),
-            (Some(at), _) => {
-                first = first.or(Some((name, at)));
+            (Some(first_at), _) => {
+                first = first.or(Some((name, first_at)));
                 continue;
             }
         };
         reports.push((index, message));
     }
     assert!(reports.len() <= 2 * uses.len(), "at most two reports per use");
-    assert!(first.is_none_or(|(_, at)| at < steps.len()), "the first use is in a step");
+    assert!(first.is_none_or(|(_, first_at)| first_at < steps.len()), "the first use is in a step");
     reports
 }
 
@@ -1439,9 +1442,9 @@ fn names_yaml_key(code: &str, key: &str) -> bool {
     let lower = code.to_ascii_lowercase();
     let spellings = [key.to_owned(), format!("\"{key}\""), format!("'{key}'")];
     let found = spellings.iter().any(|spelling| {
-        lower.match_indices(spelling.as_str()).any(|(at, _)| {
-            let before = lower.get(..at).and_then(|text| text.chars().next_back());
-            let after = lower.get(at + spelling.len()..).unwrap_or_default();
+        lower.match_indices(spelling.as_str()).any(|(position, _)| {
+            let before = lower.get(..position).and_then(|text| text.chars().next_back());
+            let after = lower.get(position + spelling.len()..).unwrap_or_default();
             before.is_none_or(|character| " {,".contains(character)) && after.starts_with(':')
         })
     });
@@ -1713,10 +1716,10 @@ fn word_programs(word: &str, expecting: &mut bool, programs: &mut Vec<String>) {
 /// The text inside the first `$(..)` or backtick substitution that `text` opens, from its start,
 /// or `None` if it opens none.
 fn substituted(text: &str) -> Option<&str> {
-    let dollar = text.find("$(").map(|at| at + 2);
-    let tick = text.find('`').map(|at| at + 1);
+    let dollar = text.find("$(").map(|position| position + 2);
+    let tick = text.find('`').map(|position| position + 1);
     let start = dollar.into_iter().chain(tick).min();
-    let inner = start.map(|at| text.get(at..).unwrap_or_default());
+    let inner = start.map(|position| text.get(position..).unwrap_or_default());
     assert!(inner.is_none_or(|rest| text.ends_with(rest)), "the inside is the end of the text");
     assert!(inner.is_none_or(|rest| rest.len() < text.len()), "the opener is left out");
     inner
@@ -1737,8 +1740,8 @@ fn shell_assignment(word: &str) -> Option<&str> {
 /// the first option or argument, joined by spaces.
 fn xtask_commands(words: &[&str]) -> Vec<String> {
     let mut commands = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        let after = words.get(at + 1..).unwrap_or_default();
+    for (position, word) in words.iter().enumerate() {
+        let after = words.get(position + 1..).unwrap_or_default();
         let is_cargo = word.trim_start_matches(['$', '(']) == "cargo";
         if let Some((&"xtask", arguments)) = after.split_first().filter(|_| is_cargo) {
             let command = arguments.iter().take_while(|argument| {
@@ -2192,7 +2195,7 @@ mod tests {
     #[test]
     fn key_job_runs_only_on_main_events() {
         let none = Vec::<u32>::new();
-        let with_on = |on: &str| ci_key_workflow().replace("on: workflow_run", on);
+        let with_on = |trigger: &str| ci_key_workflow().replace("on: workflow_run", trigger);
         assert_eq!(key_job_lines(&with_on("on: pull_request")), [3]);
         let reports = key_job_reports(&with_on("on: pull_request"));
         assert!(reports[0].1.contains("runs on `pull_request`"), "{reports:?}");
@@ -2364,7 +2367,7 @@ mod tests {
         let unreadable = |line: &str| {
             let reports = key_job_reports(&job(line));
             let unread = reports.into_iter().filter(|(_, message)| message.contains("cannot tell"));
-            unread.map(|(at, _)| at).collect::<Vec<u32>>()
+            unread.map(|(found_line, _)| found_line).collect::<Vec<u32>>()
         };
         assert_eq!(unreadable("secrets: inherit"), [4]);
         assert_eq!(unreadable("- secrets: inherit"), [4]);
@@ -2385,7 +2388,8 @@ mod tests {
     #[test]
     fn ci_key_goes_to_an_allowed_command_only() {
         let none = Vec::<u32>::new();
-        let with = |from: &str, to: &str| key_job_lines(&ci_key_workflow().replace(from, to));
+        let with =
+            |from: &str, target: &str| key_job_lines(&ci_key_workflow().replace(from, target));
         assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: reviewer"), [10]);
         assert_eq!(with("NAMI_AGENT_APP: ci", "NAMI_AGENT_APP: 'ci'"), none);
         assert_eq!(with(",\"contents\":\"write\"", ""), [10]);
