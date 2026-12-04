@@ -644,7 +644,7 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// request's number to the title and co-author trailers. So a closing word in a commit message,
 /// which this does not read, closes nothing.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
-    let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
+    let numbers = pull_request::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
     if numbers.is_empty() {
         return "The title and description mention no issue.\n".to_owned();
