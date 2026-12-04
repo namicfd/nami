@@ -28,7 +28,7 @@ const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
 const RENAME_KEY: &str = "package";
 
 /// U+FEFF, the byte order mark. Cargo skips one at the start of a file. In tidy, a line that
-/// starts with one never acts as a header and its key is not checked, so the line is reported.
+/// starts with one never acts as a header, so the manifest rules report it.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// Lint levels that fail the gate. A warning counts, because `just` and CI deny warnings
@@ -188,8 +188,7 @@ fn byte_order_mark(relative: &Path) -> String {
     assert!(!relative.as_os_str().is_empty(), "the message names the file");
     format!(
         "a line of `{}` starts with a byte order mark (U+FEFF); tidy does not read such a line \
-         as a header and does not check its key, so it could hide a dependency or an override; \
-         remove the mark (ADR-0001)",
+         as a header, so it could hide a dependency or an override; remove the mark (ADR-0001)",
         relative.display()
     )
 }
@@ -745,6 +744,10 @@ mod tests {
         assert_eq!(config(&format!("note = {in_string}paths = [\"../libm\"]\n")), [2, 4]);
         assert_eq!(config("[alias]\nx = 1\n\u{feff}[patch.crates-io]\n"), [3]);
         assert_eq!(config("\u{feff}\n"), [1], "a mark alone on its line");
+        // In `[workspace.dependencies]` the key of a marked line is still read, so a rename
+        // there is reported by both rules.
+        let table = "[workspace.dependencies]\n\u{feff}libm = { package = \"serde\" }\n";
+        assert_eq!(workspace(table), [(2, overrides), (2, runtime)]);
         assert_eq!(workspace("[workspace]\nnote = \"a\u{feff}b\"\n"), [], "not at a line's start");
         let message = super::byte_order_mark(Path::new(".cargo/config.toml"));
         assert!(message.starts_with("a line of `.cargo/config.toml` starts with a byte order"));
