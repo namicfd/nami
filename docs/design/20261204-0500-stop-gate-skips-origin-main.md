@@ -64,11 +64,11 @@ request (ADR-20261129-1613).
   HEAD` makes its own committed state a base, and the gate then skips it. That is a deliberate
   act whose only purpose is to defeat the gate, like the same command on local `main` before
   this ADR; the stop gate gives fast feedback to honest agents, and CI still checks every pull
-  request and every merge-queue entry.
+  request and every merge-queue entry (`.github/workflows/ci.yml`).
 - Known gap, older than this ADR: the merge base with local `main` can be a commit that CI never
   saw, made on local `main` before the agent switched branch. #376 proposes to count it only
   when `origin/main` also contains it. CI still checks every pull request and every merge-queue
-  entry.
+  entry (`.github/workflows/ci.yml`).
 
 ## Alternatives considered
 
