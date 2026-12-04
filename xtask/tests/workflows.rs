@@ -529,10 +529,11 @@ fn mutants_run_only_from_workflow_jobs() {
     }
 }
 
-// Goal: the check accepts a job that installs the driver before its tests, and rejects the same
-// job with an `if:` at the job's level, on the install step, or on the test step after its
-// `run:`, or with `continue-on-error:` on any step or on the job: each would let the tests be
-// skipped or fail while the job passes.
+// Goal: the check accepts a job that installs the driver before its tests, with or without the
+// cargo path's `if:` (ADR-20261204-1907), and rejects the same job with another `if:` at the
+// job's level, the cargo path's `if:` on a step, an `if:` on the install step or on the test
+// step after its `run:`, or with `continue-on-error:` on any step or on the job: each would
+// let the tests be skipped or fail while the job passes.
 #[test]
 fn a_skipped_or_failing_test_step_is_rejected() {
     let job = |head: &str, install: &str, test: &str| {
@@ -542,8 +543,14 @@ fn a_skipped_or_failing_test_step_is_rejected() {
         check_test_job(&found.remove(0))
     };
     assert_eq!(job("", "", ""), Ok(()), "a job that installs first and skips nothing passes");
+    let cargo_path = format!("    {CARGO_PATH_IF}\n");
+    assert_eq!(job(&cargo_path, "", ""), Ok(()), "a job on the cargo path passes");
+    let fork_only = cargo_path.replace("vars.NAMI_BAZEL_RUNNER == '' || ", "");
+    let step_cargo_path = format!("        {CARGO_PATH_IF}\n");
     let skipped = [
         ("    if: false\n", "", "", "skips nothing"),
+        (fork_only.as_str(), "", "", "skips nothing"),
+        ("", step_cargo_path.as_str(), "", "skips nothing"),
         ("", "        if: false\n", "", "skips nothing"),
         ("", "", "        if: false\n", "skips nothing"),
         ("", "", "        continue-on-error: true\n", "continue-on-error"),
@@ -842,11 +849,29 @@ fn at_job_level(job: &Job, key: &str) -> bool {
         .any(|(line, &indent)| own(line, indent) && line.starts_with(key))
 }
 
+/// The one `if:` that a test job may have at the job's level: the cargo path's, which runs it
+/// unless `NAMI_BAZEL_RUNNER` switches the run to the Bazel path (ADR-20261204-1907). It is
+/// `if: ` and then `ci_gate_recipes`'s `CARGO_PATH_IF`, which test checks that `gate` then
+/// requires the Bazel path to pass instead.
+const CARGO_PATH_IF: &str = "if: ${{ vars.NAMI_BAZEL_RUNNER == '' \
+                             || github.event_name != 'pull_request' \
+                             || github.event.pull_request.head.repo.fork == true }}";
+
 /// Whether `job`, a test job, passes [`check_vulkan`] and also has no `continue-on-error:` at
-/// the job's level, which would let its tests fail while the job passes.
+/// the job's level, which would let its tests fail while the job passes. A job-level
+/// [`CARGO_PATH_IF`] line is left out before the check; any other `if:` still fails it.
 fn check_test_job(job: &Job) -> Result<(), String> {
-    check_vulkan(job, &test_lines(job))?;
-    if at_job_level(job, "continue-on-error:") {
+    let switch = |line: &String, indent: usize| indent == 4 && line == CARGO_PATH_IF;
+    let (lines, indents): (Vec<String>, Vec<usize>) = job
+        .lines
+        .iter()
+        .zip(&job.indents)
+        .filter(|(line, indent)| !switch(line, **indent))
+        .map(|(line, indent)| (line.clone(), *indent))
+        .unzip();
+    let unswitched = Job { key: job.key.clone(), lines, indents };
+    check_vulkan(&unswitched, &test_lines(&unswitched))?;
+    if at_job_level(&unswitched, "continue-on-error:") {
         return Err(format!("job `{}` has no job-level `continue-on-error:`", job.key));
     }
     Ok(())

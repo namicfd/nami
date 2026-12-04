@@ -156,27 +156,72 @@ fn jobs(workflow: &str) -> (String, Vec<Job>) {
 /// its `needs:` line, its `<NAME>: ${{ needs.<job>.result }}` lines (one placeholder for each
 /// run of them), and its loop's list of parts. Any other change to `gate` fails the test, so
 /// that an edit cannot make `gate` pass while a part fails: it runs whatever its parts
-/// concluded (`if: always()`), and its script fails unless each part's result is `success`.
+/// concluded (`if: always()`), and its script fails unless one path ran, each part of it
+/// concluded `success` and each part of the other path `skipped` (ADR-20261204-1907). The part
+/// labelled `gate (bazel)` is the Bazel path, the others the cargo path ([`check_paths`]).
 const GATE_SHAPE: &str = r#"    name: gate
     needs: [<jobs>]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every part of the gate passed
+      - name: One path of the gate ran, and every part of it passed
         env:
           <NAME>: ${{ needs.<job>.result }}
         run: |
-          failed=0
+          cargo=()
+          bazel=()
           for part in <parts>; do
             echo "${part%=*}: ${part##*=}"
-            if [[ "${part##*=}" != success ]]; then
-              echo "error: the job ${part%=*} did not pass; read its log" >&2
-              failed=1
+            if [[ "${part%=*}" == "gate (bazel)" ]]; then
+              bazel+=("${part##*=}")
+            else
+              cargo+=("${part##*=}")
             fi
           done
-          exit "$failed"
+          every() {
+            local wanted="$1"
+            shift
+            for result in "$@"; do
+              [[ "${result}" == "${wanted}" ]] || return 1
+            done
+          }
+          if every success "${cargo[@]}" && every skipped "${bazel[@]}"; then
+            echo "The cargo path ran and passed."
+          elif every skipped "${cargo[@]}" && every success "${bazel[@]}"; then
+            echo "The Bazel path ran and passed."
+          else
+            echo "error: not exactly one path of the gate ran and passed; read the log of" \
+              "each part above that is not \`success\` or \`skipped\`" >&2
+            exit 1
+          fi
 "#;
+
+/// The label of `gate`'s part that is the Bazel path; every other part is the cargo path.
+const BAZEL_LABEL: &str = "gate (bazel)";
+
+/// The job-level `if:` of each job of the cargo path: it runs unless `NAMI_BAZEL_RUNNER`
+/// switches a pull request from this repository to the Bazel path. A merge group, a push and
+/// a fork's pull request always take the cargo path.
+const CARGO_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
+                             || github.event_name != 'pull_request' \
+                             || github.event.pull_request.head.repo.fork == true }}";
+
+/// The job-level `if:` of the job of the Bazel path: the negation of [`CARGO_PATH_IF`].
+const BAZEL_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER != '' \
+                             && github.event_name == 'pull_request' \
+                             && github.event.pull_request.head.repo.fork != true }}";
+
+/// Which path of the gate a job that `gate` needs belongs to, by its job-level `if:`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Path {
+    /// No `if:`: the job runs on every run.
+    Always,
+    /// [`CARGO_PATH_IF`].
+    Cargo,
+    /// [`BAZEL_PATH_IF`].
+    Bazel,
+}
 
 /// `gate`'s job as [`read_gate`] reads it.
 struct Gate {
@@ -245,12 +290,13 @@ fn read_gate(gate: &Job) -> Gate {
     gate_read
 }
 
-/// The variables of `gate`'s list of parts `"<label>=${<NAME>}" ...`, in order. A label is
-/// letters, digits, spaces, dashes and parentheses; anything else in the list fails.
-fn loop_variables(parts: &str) -> Vec<String> {
+/// The labels and variables of `gate`'s list of parts `"<label>=${<NAME>}" ...`, in order, as
+/// pairs. A label is letters, digits, spaces, dashes and parentheses; anything else in the
+/// list fails.
+fn loop_parts(parts: &str) -> Vec<(String, String)> {
     let quoted = parts.strip_prefix('"').and_then(|text| text.strip_suffix('"'));
     let inner = quoted.unwrap_or_else(|| panic!("`\"<label>=${{<NAME>}}\" ...`: {parts}"));
-    let mut names: Vec<String> = Vec::new();
+    let mut found: Vec<(String, String)> = Vec::new();
     for part in inner.split("\" \"") {
         let split = part
             .split_once("=${")
@@ -260,9 +306,9 @@ fn loop_variables(parts: &str) -> Vec<String> {
         let label_byte = |b: u8| b.is_ascii_alphanumeric() || b" -()".contains(&b);
         assert!(label.bytes().all(label_byte), "a plain label: {part}");
         assert!(is_variable_name(name), "an uppercase variable name: {part}");
-        names.push(name.to_owned());
+        found.push((label.to_owned(), name.to_owned()));
     }
-    names
+    found
 }
 
 /// A line of a job that `gate` needs, outside a script, or of the workflow's preamble, as
@@ -368,6 +414,25 @@ fn check_preamble(preamble: &str) {
     }
 }
 
+/// The path of the gate that job `key`'s `if:` line `line`, read as `entry`, puts it on. The
+/// line is a job-level key whose value is exactly [`CARGO_PATH_IF`] or [`BAZEL_PATH_IF`];
+/// anything else fails, as an `if:` could skip the job's recipes while `gate` passes.
+fn job_path(key: &str, entry: &Entry, line: &str) -> Path {
+    assert_eq!(entry.key, "if", "job `{key}`: an `if:` line: {line}");
+    assert_eq!(
+        entry.column, JOB_KEY_COLUMN,
+        "job `{key}`, which `gate` needs, has an `if:` only at the job level: {line}"
+    );
+    match entry.value {
+        CARGO_PATH_IF => Path::Cargo,
+        BAZEL_PATH_IF => Path::Bazel,
+        _ => panic!(
+            "job `{key}`, which `gate` needs, runs whatever happens, or has exactly the `if:` \
+             CARGO_PATH_IF or BAZEL_PATH_IF of xtask/tests/ci_gate_recipes.rs: {line}"
+        ),
+    }
+}
+
 /// A step of a job that `gate` needs, as [`check_needed_job`] reads it.
 struct Step {
     /// The keys of its lines outside a script, in order.
@@ -376,16 +441,17 @@ struct Step {
     runs_just: bool,
 }
 
-/// Checks that job `job`, which `gate` needs, runs its recipes whatever happens: no line of it
-/// names `continue-on-error`, each line outside a script is a [`plain_entry`], its first line
-/// is four spaces deep, so that the job-level keys are the entries at that column, each
-/// job-level key is one of [`JOB_KEYS`] and appears once, the job has no `if:`, and a step that
-/// runs `just` has exactly the keys `name:` and `run:`, so no `if:`, `shell:` or `env:` can skip
-/// or replace its recipes. A script is the lines below a key whose value starts with `|` or `>`,
-/// indented deeper than that key. A step starts at a line `      - `, six spaces deep, and holds
-/// the lines below it that are indented deeper; a `run: just` or `if:` line outside a step
-/// fails.
-fn check_needed_job(job: &Job) {
+/// Checks that job `job`, which `gate` needs, runs its recipes whenever its path of the gate
+/// runs, and returns that path: no line of it names `continue-on-error`, each line outside a
+/// script is a [`plain_entry`], its first line is four spaces deep, so that the job-level keys
+/// are the entries at that column, each job-level key is one of [`JOB_KEYS`] or `if` and appears
+/// once, its `if:`, if any, is exactly [`CARGO_PATH_IF`] or [`BAZEL_PATH_IF`] ([`job_path`]), and
+/// a step that runs `just` has exactly the keys `name:` and `run:`, so no `if:`, `shell:` or
+/// `env:` can skip or replace its recipes. A script is the lines below a key whose value starts
+/// with `|` or `>`, indented deeper than that key. A step starts at a line `      - `, six spaces
+/// deep, and holds the lines below it that are indented deeper; a `run: just` line outside a
+/// step, or an `if:` line deeper than the job level outside one, fails.
+fn check_needed_job(job: &Job) -> Path {
     let key = &job.key;
     let place = format!("job `{key}`");
     let first_line = job.body.lines().next();
@@ -395,6 +461,7 @@ fn check_needed_job(job: &Job) {
     let mut steps: Vec<Step> = Vec::new();
     let mut job_keys: Vec<&str> = Vec::new();
     let mut in_step = false;
+    let mut path = Path::Always;
     // The column of the key whose script the lines below it, indented deeper, belong to.
     let mut script: Option<usize> = None;
     for line in job.body.lines() {
@@ -420,10 +487,11 @@ fn check_needed_job(job: &Job) {
             step.runs_just |= runs_just;
             continue;
         }
-        assert!(
-            entry.key != "if",
-            "job `{key}`, which `gate` needs, runs whatever happens: {line}"
-        );
+        if entry.key == "if" {
+            assert!(path == Path::Always, "job `{key}` has at most one `if:`: {line}");
+            path = job_path(key, &entry, line);
+            continue;
+        }
         assert!(!runs_just, "job `{key}` runs `just` only in a step: {line}");
         if entry.column == JOB_KEY_COLUMN {
             assert!(
@@ -444,6 +512,7 @@ fn check_needed_job(job: &Job) {
             "job `{key}`: a step that runs `just` has only `name:` and `run:`, each once"
         );
     }
+    path
 }
 
 /// The jobs that `gate` needs, from its one line `needs: [<jobs>]`.
@@ -460,17 +529,18 @@ fn gate_needs(gate: &Job) -> Vec<String> {
 
 /// Checks that `gate` has the shape [`GATE_SHAPE`], reads the result of each job in `needs`
 /// once, into a variable `<NAME>: ${{ needs.<job>.result }}`, and names each such variable
-/// once in its loop's list of parts, and nothing else there. A part left out of the loop would
-/// let `gate` pass while that part fails.
-fn check_gate(gate: &Job, needs: &[String]) {
+/// once in its loop's list of parts, and nothing else there, and returns each part's label and
+/// job. A part left out of the loop would let `gate` pass while that part fails.
+fn check_gate(gate: &Job, needs: &[String]) -> Vec<(String, String)> {
     let gate_read = read_gate(gate);
     assert_eq!(
         gate_read.shape, GATE_SHAPE,
         "`gate` in .github/workflows/ci.yml has the shape GATE_SHAPE of \
          xtask/tests/ci_gate_recipes.rs: it runs whatever its parts concluded and fails \
-         unless each part's result is `success`; change both together"
+         unless one path ran and each of its parts' result is `success`; change both together"
     );
-    let variables = loop_variables(&gate_read.parts);
+    let parts = loop_parts(&gate_read.parts);
+    let variables: Vec<String> = parts.iter().map(|(_, name)| name.clone()).collect();
     for (name, job) in &gate_read.results {
         let uses = variables.iter().filter(|variable| *variable == name).count();
         assert_eq!(uses, 1, "the loop of `gate` names `${{{name}}}`, the result of `{job}`, once");
@@ -483,22 +553,60 @@ fn check_gate(gate: &Job, needs: &[String]) {
     let mut listed = variables;
     listed.sort();
     assert_eq!(listed, names, "the loop of `gate` names only results");
-    let mut jobs: Vec<String> = gate_read.results.into_iter().map(|(_, job)| job).collect();
+    let mut jobs: Vec<String> = gate_read.results.iter().map(|(_, job)| job.clone()).collect();
     jobs.sort();
     let mut expected = needs.to_vec();
     expected.sort();
     assert_eq!(jobs, expected, "`gate` reads the result of each job it needs, once");
+    let job_of = |name: &str| {
+        let found = gate_read.results.iter().find(|(variable, _)| variable == name);
+        found.map(|(_, job)| job.clone()).expect("each listed variable is a result")
+    };
+    parts.into_iter().map(|(label, name)| (label, job_of(&name))).collect()
+}
+
+/// The line of the Bazel path's job that runs it, as the last line of its step's script.
+const BAZEL_COMMAND: &str = "bazel/check-full.sh --config=ci";
+
+/// Checks the two paths of the gate (ADR-20261204-1907), from `gate`'s parts as label and job
+/// ([`check_gate`]) and each job's path ([`check_needed_job`]): exactly one part is labelled
+/// [`BAZEL_LABEL`], its job is on the Bazel path, runs [`BAZEL_COMMAND`] and no `just`, and
+/// every other part's job is on the cargo path. As [`CARGO_PATH_IF`] and [`BAZEL_PATH_IF`] are
+/// each other's negation, exactly one path runs, and [`GATE_SHAPE`] fails unless it passed. A
+/// gate with no Bazel part fails too: with all the cargo jobs skipped, it would pass.
+fn check_paths(parts: &[(String, String)], all: &[Job], paths: &[(String, Path)]) {
+    let path_of = |job: &str| {
+        let found = paths.iter().find(|(key, _)| key == job);
+        found.map_or_else(|| panic!("`gate` needs job `{job}`"), |(_, path)| *path)
+    };
+    let bazel: Vec<&String> =
+        parts.iter().filter(|(label, _)| label == BAZEL_LABEL).map(|(_, job)| job).collect();
+    let [bazel_job] = bazel.as_slice() else {
+        panic!("`gate` has one part `{BAZEL_LABEL}`, the Bazel path: {bazel:?}")
+    };
+    assert_eq!(path_of(bazel_job), Path::Bazel, "job `{bazel_job}` has `if:` BAZEL_PATH_IF");
+    let body = &all.iter().find(|job| &job.key == *bazel_job).expect("a needed job").body;
+    assert!(run_recipes(body).is_empty(), "job `{bazel_job}`, the Bazel path, runs no `just`");
+    assert!(
+        body.lines().any(|line| line.trim() == BAZEL_COMMAND),
+        "job `{bazel_job}`, the Bazel path, runs `{BAZEL_COMMAND}` on a line of its own"
+    );
+    let cargo = parts.iter().filter(|(label, _)| label != BAZEL_LABEL);
+    assert!(cargo.clone().count() > 0, "`gate` has parts on the cargo path");
+    for (label, job) in cargo {
+        assert_eq!(path_of(job), Path::Cargo, "`{label}`, job `{job}`, has `if:` CARGO_PATH_IF");
+    }
 }
 
 /// The recipes that the jobs `gate` needs run on their `run: just ...` lines, sorted, after
-/// checking the preamble ([`check_preamble`]), `gate` ([`check_gate`]) and each job it needs
-/// ([`check_needed_job`]). Any other job that runs a recipe fails: `gate` would pass without
-/// it. A workflow with any `\r`, U+0085, U+2028 or U+2029 fails first. A lone `\r` breaks a line in
-/// YAML, and the other three do in YAML 1.1, but none of them does in [`str::lines`], so a parser
-/// could find a key that this reader does not see. A `\r\n` would be safe, but it is rejected too,
-/// for simplicity: the repository's workflows are committed with `\n`. So a checkout that turns
-/// them into `\r\n` fails this test, a known limit: the workflows are committed with `\n`, and
-/// agent sessions run only on Linux (ADR-0032, point 6).
+/// checking the preamble ([`check_preamble`]), `gate` ([`check_gate`]), each job it needs
+/// ([`check_needed_job`]) and its two paths ([`check_paths`]). Any other job that runs a recipe
+/// fails: `gate` would pass without it. A workflow with any `\r`, U+0085, U+2028 or U+2029 fails
+/// first. A lone `\r` breaks a line in YAML, and the other three do in YAML 1.1, but none of them
+/// does in [`str::lines`], so a parser could find a key that this reader does not see. A `\r\n`
+/// would be safe, but it is rejected too, for simplicity: the repository's workflows are committed
+/// with `\n`. So a checkout that turns them into `\r\n` fails this test, a known limit: the
+/// workflows are committed with `\n`, and agent sessions run only on Linux (ADR-0032, point 6).
 fn workflow_recipes(workflow: &str) -> Vec<String> {
     let breaks = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
     assert!(
@@ -516,8 +624,9 @@ fn workflow_recipes(workflow: &str) -> Vec<String> {
         needs.iter().all(|key| all.iter().any(|job| &job.key == key)),
         "`gate` needs only jobs of the workflow: {needs:?}"
     );
-    check_gate(gate, &needs);
+    let parts = check_gate(gate, &needs);
     let mut recipes: Vec<String> = Vec::new();
+    let mut paths: Vec<(String, Path)> = Vec::new();
     for job in &all {
         let run = run_recipes(&job.body);
         let needed = needs.contains(&job.key);
@@ -527,23 +636,26 @@ fn workflow_recipes(workflow: &str) -> Vec<String> {
             job.key
         );
         if needed {
-            check_needed_job(job);
+            paths.push((job.key.clone(), check_needed_job(job)));
         }
         recipes.extend(run);
     }
+    check_paths(&parts, &all, &paths);
     recipes.sort();
     recipes
 }
 
-// Goal: the jobs that `ci.yml`'s `gate` needs run every recipe of `just check-full`, each
-// once, and nothing else, and `gate` fails when any of them fails. Method: expand `check-full`
+// Goal: the jobs of `ci.yml`'s cargo path run every recipe of `just check-full`, each once,
+// and nothing else, the Bazel path's job runs `bazel/check-full.sh`, exactly one path runs,
+// and `gate` fails when any job of it fails (ADR-20261204-1907). Method: expand `check-full`
 // through the recipes that only group others, read the recipes on the `run: just` lines of
 // `gate`'s needed jobs, and compare the two sorted lists. A recipe that `check-full` gains, or
 // a job loses, makes them differ; so does a recipe run twice. A recipe run by a job that
 // `gate` does not need, a needed job that `gate`'s loop leaves out, a `gate` of any other
-// shape than GATE_SHAPE, an `if:` or `continue-on-error:` that could skip a needed job's
-// recipes or hide their failure, and a top-level or needed job's key or `env:` variable that
-// the test does not list fail the reader.
+// shape than GATE_SHAPE, an `if:` other than the two paths' or a `continue-on-error:` that
+// could skip a needed job's recipes or hide their failure, a Bazel path that runs `just` or
+// not `bazel/check-full.sh`, and a top-level or needed job's key or `env:` variable that the
+// test does not list fail the reader.
 #[test]
 fn ci_gate_runs_every_check_full_recipe_once() {
     let expected = leaf_recipes(&recipes(&read("justfile")), "check-full");
@@ -566,14 +678,22 @@ fn panic_message<T>(run: impl FnOnce() -> T + UnwindSafe) -> String {
     message.expect("the panic carries a text message")
 }
 
-/// A workflow whose job `gate`, in the shape [`GATE_SHAPE`], needs job `a`, with `a`'s lines
-/// `job_a` and `extra` after it.
+/// A workflow whose job `gate`, in the shape [`GATE_SHAPE`], needs job `a`, the cargo path,
+/// and job `z`, the Bazel path: `a`'s lines are `job_a` and then its `if:` [`CARGO_PATH_IF`],
+/// with `extra` after them.
 fn workflow_with(job_a: &str, extra: &str) -> String {
     let gate = GATE_SHAPE
-        .replace("[<jobs>]", "[a]")
-        .replace("<NAME>: ${{ needs.<job>.result }}", "A: ${{ needs.a.result }}")
-        .replace("<parts>", "\"part a=${A}\"");
-    format!("name: ci\njobs:\n  a:\n{job_a}{extra}  gate:\n{gate}")
+        .replace("[<jobs>]", "[a, z]")
+        .replace(
+            "<NAME>: ${{ needs.<job>.result }}",
+            "A: ${{ needs.a.result }}\n          Z: ${{ needs.z.result }}",
+        )
+        .replace("<parts>", "\"part a=${A}\" \"gate (bazel)=${Z}\"");
+    format!(
+        "name: ci\njobs:\n  a:\n{job_a}    if: {CARGO_PATH_IF}\n{extra}  z:\n    \
+         if: {BAZEL_PATH_IF}\n    steps:\n      - name: bazel\n        run: |\n          \
+         env -i \\\n            {BAZEL_COMMAND}\n  gate:\n{gate}"
+    )
 }
 
 /// The message of the panic that [`workflow_recipes`] raises on `workflow`.
@@ -607,7 +727,8 @@ fn unexpected_shapes_fail() {
     assert!(outside.contains("job `b` runs recipes, but `gate` does not need it"), "{outside}");
     let unread = workflow_panic(workflow_with(STEP, "").replace("${A}", "${B}"));
     assert!(unread.contains("the loop of `gate` names `${A}`"), "{unread}");
-    let two_needs = workflow_with(STEP, "").replace("[a]", "[a, b]") + "  b:\n    steps: []\n";
+    let two_needs =
+        workflow_with(STEP, "").replace("[a, z]", "[a, z, b]") + "  b:\n    steps: []\n";
     let unneeded = workflow_panic(two_needs);
     assert!(unneeded.contains("reads the result of each job it needs"), "{unneeded}");
     let header = workflow_panic("name: ci\njobs:\n   a:\n".to_owned());
@@ -616,12 +737,12 @@ fn unexpected_shapes_fail() {
     assert!(preamble.contains("recipes run only in jobs"), "{preamble}");
     let no_gate = workflow_panic(format!("name: ci\njobs:\n  a:\n{STEP}"));
     assert!(no_gate.contains("a job `gate`"), "{no_gate}");
-    let unknown = workflow_panic(workflow_with(STEP, "").replace("[a]", "[a, b]"));
+    let unknown = workflow_panic(workflow_with(STEP, "").replace("[a, z]", "[a, z, b]"));
     assert!(unknown.contains("`gate` needs only jobs of the workflow"), "{unknown}");
-    let bare = workflow_panic(workflow_with(STEP, "").replace("needs: [a]", "needs: a"));
+    let bare = workflow_panic(workflow_with(STEP, "").replace("needs: [a, z]", "needs: a, z"));
     assert!(bare.contains("`needs: [<jobs>]`"), "{bare}");
-    let needs_twice = "    needs: [a]\n    needs: [a]\n";
-    let twice = workflow_panic(workflow_with(STEP, "").replace("    needs: [a]\n", needs_twice));
+    let needs_twice = "    needs: [a, z]\n    needs: [a, z]\n";
+    let twice = workflow_panic(workflow_with(STEP, "").replace("    needs: [a, z]\n", needs_twice));
     assert!(twice.contains("`gate` has one `needs:` line"), "{twice}");
     let good_job = "    steps:\n      - name: just a\n    # just c\n        run: just a b\n      \
                     - name: check\n        if: always()\n        run: true\n";
@@ -635,12 +756,41 @@ fn unexpected_shapes_fail() {
     assert_eq!(leaf_recipes(&good, "check-full"), ["b", "c"], "a well-formed justfile");
 }
 
+// Goal: an edit that lets one path of the gate run unchecked, or both or neither run, fails
+// the reader (ADR-20261204-1907). Method: give the cargo job an `if:` that drops a clause of
+// CARGO_PATH_IF, or none, or BAZEL_PATH_IF; give the Bazel job CARGO_PATH_IF; relabel the
+// Bazel part; make the Bazel job run `true` in place of `bazel/check-full.sh`, or `just`; or
+// put an `if:` deeper than the job level. Each fails for the reason it names.
+#[test]
+fn edits_to_the_two_paths_fail() {
+    let fails = |workflow: String, reason: &str| {
+        let message = workflow_panic(workflow);
+        assert!(message.contains(reason), "expected `{reason}`: {message}");
+    };
+    let good = || workflow_with(STEP, "");
+    let cargo_if = format!("    if: {CARGO_PATH_IF}\n");
+    let bazel_if = format!("    if: {BAZEL_PATH_IF}\n");
+    let no_fork_clause =
+        CARGO_PATH_IF.replace(" || github.event.pull_request.head.repo.fork == true", "");
+    fails(good().replace(CARGO_PATH_IF, &no_fork_clause), "runs whatever happens");
+    fails(good().replace(&cargo_if, ""), "has `if:` CARGO_PATH_IF");
+    fails(good().replace(&cargo_if, &bazel_if), "has `if:` CARGO_PATH_IF");
+    fails(good().replace(&bazel_if, &cargo_if), "has `if:` BAZEL_PATH_IF");
+    fails(good().replace("\"gate (bazel)=", "\"gate (other)="), "one part `gate (bazel)`");
+    let command = format!("            {BAZEL_COMMAND}\n");
+    fails(good().replace(&command, "            true\n"), "runs `bazel/");
+    let bazel_script = format!("        run: |\n          env -i \\\n{command}");
+    fails(good().replace(&bazel_script, "        run: just a\n"), "runs no `just`");
+    let deep_if = format!("{STEP}    permissions:\n      if: {CARGO_PATH_IF}\n");
+    fails(workflow_with(&deep_if, ""), "only at the job level");
+}
+
 // Goal: an edit that lets `gate` pass while a part fails fails the reader. Method: drop
-// `gate`'s `if: always()`, change its `!= success` test or its `exit "$failed"`, add a
+// `gate`'s `if: always()`, change its test of either path or its `exit 1`, add a
 // `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
 // unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
-// that list unterminated; give a needed job an `if:` or a `continue-on-error:`, give its step
-// that runs `just` an `if:`, a `shell:`, an `env:`, a second `run:` or a
+// that list unterminated; give a needed job an `if: false` or a `continue-on-error:`, give its
+// step that runs `just` an `if:`, a `shell:`, an `env:`, a second `run:` or a
 // `continue-on-error:`, run `just` outside a step, give two results one variable, or add a
 // second job of the same key. Each fails for the reason it names.
 #[test]
@@ -652,15 +802,18 @@ fn edits_that_disable_gate_fail() {
     let good = || workflow_with(STEP, "");
     let shape = "has the shape GATE_SHAPE";
     fails(good().replace("    if: always()\n", ""), shape);
-    fails(good().replace("!= success", "== failure"), shape);
-    fails(good().replace("exit \"$failed\"", "exit 0"), shape);
+    fails(good().replace("every success \"${cargo", "every failure \"${cargo"), shape);
+    fails(good().replace("every skipped \"${bazel", "true || every \"${bazel"), shape);
+    fails(good().replace("every success \"${bazel", "every failure \"${bazel"), shape);
+    fails(good().replace("elif every skipped \"${cargo", "elif true || every \"${cargo"), shape);
+    fails(good().replace("            exit 1\n", "            exit 0\n"), shape);
     let quiet = "    if: always()\n    continue-on-error: true\n";
     fails(good().replace("    if: always()\n", quiet), shape);
     fails(
-        good().replace("${A}\"; do", "${A}\"; do exit 0; done; for x in \"y\"; do"),
+        good().replace("${Z}\"; do", "${Z}\"; do exit 0; done; for x in \"y\"; do"),
         "a part `\"<label>=${<NAME>}\"`: ",
     );
-    fails(good().replace("${A}\"; do", "${A}\" \\"), "ends ` \\` or `; do`");
+    fails(good().replace("${Z}\"; do", "${Z}\" \\"), "ends ` \\` or `; do`");
     let part = "\"part a=${A}\"";
     fails(good().replace(part, "part=${A}"), "`\"<label>=${<NAME>}\" ...`");
     fails(good().replace(part, "\"part `a`=${A}\""), "a plain label");
@@ -686,7 +839,7 @@ fn edits_that_disable_gate_fail() {
     let flow_quiet = format!("{STEP}      - {{ name: x, continue-on-error: true, run: true }}\n");
     fails(workflow_with(&flow_quiet, ""), "no `continue-on-error:`");
     let one_variable = good()
-        .replace("[a]", "[a, b]")
+        .replace("[a, z]", "[a, z, b]")
         .replace("needs.a.result }}\n", "needs.a.result }}\n          A: ${{ needs.b.result }}\n")
         .replace(part, "\"part a=${A}\" \"part b=${B}\"")
         + "  b:\n    steps: []\n";
@@ -800,7 +953,9 @@ fn unlisted_keys_fail() {
     let deep = "     env:\n       JUST_DRY_RUN: true\n     steps:\n      - name: just a\n        \
                 run: just a\n";
     job_fails(deep, "keys are four spaces deep");
-    job_fails("", "has keys under its header");
+    let empty =
+        workflow_panic(workflow_with("", "").replace(&format!("    if: {CARGO_PATH_IF}\n"), ""));
+    assert!(empty.contains("has keys under its header"), "a job with no lines: {empty}");
     let every_key = format!(
         "    name: a\n    runs-on: x\n    timeout-minutes: 5\n    permissions:\n      \
          contents: read\n{STEP}"

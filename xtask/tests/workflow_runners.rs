@@ -1,9 +1,10 @@
 //! Which jobs may run on the maintainer's self-hosted `nami-home` runner (ADR-20261202-2031,
-//! ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829). Each job of `.github/workflows/`
-//! names its runner on one `runs-on:` line. The jobs that a repository variable may send home
-//! are listed here with their exact line, the event and fork guard included; every other job
-//! asks for one of GitHub's hosted runners by its label. A job that moves to the home runner, or
-//! leaves it, changes this test and an ADR together.
+//! ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829, ADR-20261204-1907). Each job of
+//! `.github/workflows/` names its runner on one `runs-on:` line. The jobs that a repository
+//! variable may send home are listed here with their exact line, the event and fork guard
+//! included, except for the Bazel job, whose event and fork guard is its `if:`
+//! ([`BAZEL_RUNS_ON`]); every other job asks for one of GitHub's hosted runners by its label. A
+//! job that moves to the home runner, or leaves it, changes this test and an ADR together.
 
 use std::fs;
 use std::panic::catch_unwind;
@@ -21,6 +22,16 @@ const CHECKS_RUNS_ON: &str = "${{ ((github.event_name != 'pull_request' \
 /// The `runs-on:` line of the nightly mutants shards: home while `NAMI_NIGHTLY_RUNNER` names
 /// the runner, GitHub's `ubuntu-latest` otherwise.
 const NIGHTLY_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '\"ubuntu-latest\"') }}";
+
+/// The `runs-on:` line of the Bazel job: the runner that its own variable `NAMI_BAZEL_RUNNER`
+/// names (ADR-20261204-1907). The job runs only while the variable is set, and never for a
+/// fork's pull request or a push: its `if:` says so, and `ci_gate_recipes` checks that `if:`
+/// to the letter (`BAZEL_PATH_IF`), so the fork guard is there, not here. The fallback to
+/// `ubuntu-latest` only keeps the expression valid while the variable is unset.
+const BAZEL_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '\"ubuntu-latest\"') }}";
+
+/// The jobs whose `runs-on:` is [`BAZEL_RUNS_ON`]: `gate (bazel)`.
+const BAZEL_JOBS: [(&str, &str); 1] = [("ci.yml", "bazel")];
 
 /// The jobs, as workflow file and job key, whose `runs-on:` is [`CHECKS_RUNS_ON`]: `gate
 /// (checks)`, `gate (tests)`, `gate (release-checked tests)`, `lints (UI tests)`, `base gate`,
@@ -106,16 +117,21 @@ fn all_jobs() -> Vec<Job> {
 }
 
 /// The `runs-on:` that `job` must have: [`CHECKS_RUNS_ON`] for [`CHECKS_JOBS`],
-/// [`NIGHTLY_RUNS_ON`] for [`NIGHTLY_JOBS`], and `None` for a job on GitHub's runners.
+/// [`NIGHTLY_RUNS_ON`] for [`NIGHTLY_JOBS`], [`BAZEL_RUNS_ON`] for [`BAZEL_JOBS`], and `None`
+/// for a job on GitHub's runners.
 fn expected_runs_on(job: &Job) -> Option<&'static str> {
     let place = (job.workflow.as_str(), job.key.as_str());
     let checks = CHECKS_JOBS.contains(&place);
     let nightly = NIGHTLY_JOBS.contains(&place);
-    assert!(!(checks && nightly), "{place:?} is listed once");
+    let bazel = BAZEL_JOBS.contains(&place);
+    let lists = [checks, nightly, bazel].iter().filter(|listed| **listed).count();
+    assert!(lists <= 1, "{place:?} is listed once");
     if checks {
         Some(CHECKS_RUNS_ON)
     } else if nightly {
         Some(NIGHTLY_RUNS_ON)
+    } else if bazel {
+        Some(BAZEL_RUNS_ON)
     } else {
         None
     }
@@ -148,7 +164,7 @@ fn only_the_listed_jobs_may_run_at_home() {
             ),
         }
     }
-    for (workflow, key) in CHECKS_JOBS.iter().chain(NIGHTLY_JOBS.iter()) {
+    for (workflow, key) in CHECKS_JOBS.iter().chain(NIGHTLY_JOBS.iter()).chain(BAZEL_JOBS.iter()) {
         let found = all.iter().any(|job| job.workflow == *workflow && job.key == *key);
         assert!(found, "{workflow} has the listed job `{key}`");
     }
