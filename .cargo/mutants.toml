@@ -14,8 +14,8 @@ exclude_re = [
     "pulls\\.rs.*<impl Api for GhProcess>::call\\b",
 ]
 # A mutant is caught at its first failing test, so nextest stops the run there and kills the
-# tests still running, instead of waiting for them as its default fail-fast does (#405). Only
-# test runs get this: builds and their failures are unchanged. Every run here uses nextest; the
-# lints workspace has no config of its own, so its `cargo test` runs never get the flag.
+# tests still running, instead of waiting for them as its default fail-fast does. Only test runs
+# get this: builds and their failures are unchanged. Every run here uses nextest; the lints
+# workspace has no config of its own, so its `cargo test` runs never get the flag.
 test_tool = "nextest"
 additional_cargo_test_args = ["--max-fail=1:immediate"]
