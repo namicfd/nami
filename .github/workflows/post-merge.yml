@@ -70,7 +70,7 @@ jobs:
         run: cargo test --locked -p xtask --test ratchet -- --ignored canonical
 
   # Full mutation testing, nightly only, against an outcome store (ADR-20261204-1305, which
-  # amends ADR-20261202-1025). The whole set needs about 20 to 30 runner-hours (about 5,700
+  # amends ADR-20261202-1025). The whole set needs about 24 to 35 runner-hours (about 5,700
   # mutants at 15 to 22 seconds each), far more than one night should hold, so each night tests
   # only some of the mutants and the store remembers the rest:
   # - `mutants-full-shards` keys every mutant of the listing on what decides its outcome as far
