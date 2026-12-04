@@ -3,9 +3,9 @@
 //!
 //! xtask has no TOML parser (ADR-0001), so manifests are read line by line. That is enough for
 //! the way manifests are written here. Where a line is ambiguous the rule reports it, so that an
-//! unusual spelling cannot hide a dependency. A line that starts with `[` is a header unless it
-//! continues a value of an earlier line, such as a multi-line string, which cargo reads as part
-//! of that value.
+//! unusual spelling cannot hide a dependency. A small lexer reads values only as far as it takes
+//! to know whether a line starts inside a value of an earlier line, such as a multi-line string:
+//! cargo reads such a line as part of that value, so a `[` at its start is not a header.
 
 use std::path::Path;
 use std::{fs, io};
@@ -70,10 +70,19 @@ fn continuation_lines(text: &str) -> Vec<bool> {
     let mut continues = Vec::new();
     for line in text.lines() {
         continues.push(open.brackets > 0 || open.string.is_some());
+        let before = open;
         lex_line(line, &mut open);
+        let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{').count();
+        assert!(
+            usize::try_from(open.brackets.saturating_sub(before.brackets))
+                .is_ok_and(|more| more <= opening),
+            "a line opens at most one array or inline table per bracket: {line}"
+        );
+        assert!(
+            open.string == before.string || line.contains("\"\"\"") || line.contains("'''"),
+            "a multi-line string opens or closes only at a delimiter: {line}"
+        );
     }
-    assert_eq!(continues.len(), text.lines().count(), "one flag per line");
-    assert!(continues.first().is_none_or(|first| !first), "the first line starts outside values");
     continues
 }
 
@@ -81,8 +90,10 @@ fn continuation_lines(text: &str) -> Vec<bool> {
 /// comment end with their line; a multi-line string, an array and an inline table do not.
 fn lex_line(line: &str, open: &mut Open) {
     let bytes = line.as_bytes();
+    // The quotes in a row from `index`, up to six: more than five is never valid TOML.
     let run_at = |index: usize, quote: u8| -> usize {
-        bytes.get(index..).map_or(0, |rest| rest.iter().take_while(|&&byte| byte == quote).count())
+        let rest = bytes.get(index..).unwrap_or_default();
+        rest.iter().take(6).take_while(|&&byte| byte == quote).count()
     };
     // An open single-line string, and how many bytes the lexer has already read past `index`.
     let mut single: Option<u8> = None;
@@ -119,8 +130,11 @@ fn lex_line(line: &str, open: &mut Open) {
             // A key, a bare value, whitespace, `=`, `,` or `.` opens nothing.
         }
     }
-    assert!(single.is_none() || open.string.is_none(), "one string is open at a time");
-    assert!(open.string.is_none_or(|quote| quote == b'"' || quote == b'\''), "a quote opens it");
+    assert_eq!(skip, 0, "the quotes of a delimiter are on its line: {line}");
+    assert!(
+        !escaped || single.or(open.string) == Some(b'"'),
+        "an escape is read only inside a basic string: {line}"
+    );
 }
 
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
@@ -384,7 +398,10 @@ pub(crate) fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
     let mut in_table = false;
     let lines = manifest.lines().map(str::trim).zip(continuation_lines(manifest));
     for (line, continues) in lines {
-        if !continues && line.starts_with('[') {
+        if continues {
+            // A line inside a value, such as a multi-line string, is neither a header nor a
+            // setting.
+        } else if line.starts_with('[') {
             in_table = header_segments(line) == table;
         } else if in_table
             && !line.starts_with('#')
@@ -868,6 +885,17 @@ mod tests {
         // Inside a dependency table such a line is still reported, as a line that is not
         // `name = ...`.
         assert_eq!(lines("[dependencies]\nlibm = { features = [\n[\"x\"]\n] }\n"), [3, 4]);
+        // A header-like line that cargo reads as string content is not reported any more: cargo
+        // applies no table there. A setting in a string is no lint either.
+        let in_string = |inner: &str| format!("note = \"\"\"\n{inner}\n\"\"\"\n");
+        assert_eq!(workspace(&in_string("[patch.crates-io]")), []);
+        assert_eq!(config(&in_string("[source.v]")), NONE);
+        assert_eq!(lines(&format!("[dependencies.libm]\n{}", in_string("[dependencies.x]"))), NONE);
+        let clippy = format!("[workspace.lints.clippy]\n{}", in_string("pedantic = \"deny\""));
+        assert_eq!(
+            enforced_lints(&clippy, &["workspace", "lints", "clippy"]),
+            Vec::<String>::new()
+        );
         // A real header after the value has ended is still a header.
         assert_eq!(workspace(&format!("note = \"\"\"\n\"\"\"\n[workspace]\n{patch_key}")), []);
         assert_eq!(config("note = [\n]\n[patch.crates-io]\n"), [3]);
