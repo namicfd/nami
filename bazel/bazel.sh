@@ -4,13 +4,14 @@
 # Plain bazelisk works too; this wrapper adds what an agents' machine needs, in the gitignored
 # .bazelrc.local, which .bazelrc imports:
 #
-# - Every cache on one disk, shared by every checkout, and never where tidy or the ratchet
-#   would walk it: in `bazel-cache/` beside the checkout when it is a worktree under
-#   `.claude/worktrees/`, so that all worktrees share them (that is inside the main checkout,
-#   but tidy skips the root's `.claude/` and the ratchet the root's `.claude/worktrees/`);
-#   otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE to put
-#   them elsewhere. A cache inside this checkout, or inside the main checkout but outside its
-#   `.claude/worktrees/`, is refused. (On the agents' machine $HOME and /tmp are RAM disks.)
+# - Every cache on one disk, and never where tidy or the ratchet would walk it: for a worktree
+#   under `.claude/worktrees/`, in `bazel-cache/` beside it, which all those worktrees share
+#   (that is inside the main checkout, but tidy skips the root's `.claude/` and the ratchet the
+#   root's `.claude/worktrees/`); otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`.
+#   Set NAMI_BAZEL_CACHE, an absolute path without `.` or `..` parts, to put them elsewhere.
+#   A cache inside this checkout or the main checkout is refused, except exactly the main
+#   checkout's `.claude/worktrees/bazel-cache`. (On the agents' machine $HOME and /tmp are RAM
+#   disks.)
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
@@ -19,7 +20,7 @@
 # for `bazel run //:ratchet`, which builds the head tree with the same Bazel.
 set -euo pipefail
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 parent="$(dirname "$root")"
 if [[ -n "${NAMI_BAZEL_CACHE:-}" ]]; then
   cache="$NAMI_BAZEL_CACHE"
@@ -35,15 +36,27 @@ main="$root"
 if [[ -n "$common" ]]; then
   main="$(dirname "$common")"
 fi
+# Compared as text, so the path must be absolute and plain: a relative one is resolved against
+# whatever directory Bazel runs in, and `..` could leave the one allowed directory.
 refused=""
-case "$cache/" in
-  "$root"/*) refused="inside this checkout" ;;
-  "$main"/.claude/worktrees/*) ;;
-  "$main"/*) refused="inside the main checkout $main, outside its .claude/worktrees/" ;;
+case "/$cache/" in
+  //*) ;;
+  *) refused="not an absolute path" ;;
 esac
+case "/$cache/" in
+  */./* | */../*) refused="a path with a . or .. part" ;;
+esac
+shared="$main/.claude/worktrees/bazel-cache"
+if [[ -z "$refused" && "$cache/" != "$shared/"* ]]; then
+  case "$cache/" in
+    "$root"/*) refused="inside this checkout" ;;
+    "$main"/*) refused="inside the main checkout $main" ;;
+  esac
+fi
 if [[ -n "$refused" ]]; then
-  echo "bazel.sh: the cache $cache is $refused, where tidy and the ratchet would walk it;" >&2
-  echo "set NAMI_BAZEL_CACHE to a directory outside it" >&2
+  echo "bazel.sh: the cache $cache is $refused." >&2
+  echo "The only cache allowed inside a checkout is $shared." >&2
+  echo "Set NAMI_BAZEL_CACHE to an absolute path outside the checkouts, or unset it." >&2
   exit 1
 fi
 mkdir -p "$cache/bazelisk" "$cache/out" "$cache/disk" "$cache/repo"

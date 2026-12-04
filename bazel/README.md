@@ -14,7 +14,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
   shared by all worktrees under `.claude/worktrees/` (beside them, which both skip), else in
-  `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE` moves them); at most
+  `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
+  checkouts, moves them); at most
   `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
   sha256, or a git dependency by its locked commit.
