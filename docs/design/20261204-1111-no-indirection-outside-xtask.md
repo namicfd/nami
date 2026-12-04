@@ -32,34 +32,39 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
 ## Decision
 
 1. **No `dyn` trait object and no function pointer type** (`fn(..) -> ..`) appears in a Rust file
-   of the repository, whatever crate or workspace it belongs to, except as points 2 to 4 say. A
-   call through a generic parameter (`impl Fn`, `F: Fn`) or an enum resolves statically and stays
-   allowed.
+   of the repository, whatever crate or workspace it belongs to, except as points 2 to 4 say.
+   That includes the tokens of a macro invocation or a `macro_rules!` body. A call through a
+   generic parameter (`impl Fn`, `F: Fn`) or an enum resolves statically and stays allowed.
 2. **`xtask/` is out of scope.** It is build tooling, not numerics code.
 3. **Test code:** `#[cfg(test)]` modules, as in `kernels` before, and the dylint UI cases in
    `lints/ui/`. Each UI case is a test program whose job is to hold the calls that a lint judges,
    such as a cycle through a function pointer (`lints/ui/recursion_hidden.rs`), so the ban cannot
    apply to them. Integration tests below a `tests/` directory are covered.
 4. **Exceptions are per function, in one table:** `INDIRECTION_EXCEPTIONS` in
-   `xtask/src/tidy/rust_source.rs`, a row per file and function name with its reason. A function
-   is listed only when an API of another crate hands over or asks for the indirection, so no
-   generic or enum can replace it. Each row is listed below; a new row needs a policy ADR that
-   amends this one.
+   `xtask/src/tidy/rust_source.rs`. A row names a file, a function name, how many functions of
+   that name in the file hold an indirection (more than one only for the `#[cfg]` variants of
+   one function), and its reason. An item declared inside an excused function, such as a
+   `static` table, is not excused. A function is listed only when an API of another crate hands
+   over or asks for the indirection, so no generic or enum can replace it. Each row is listed
+   below; a new row needs a policy ADR that amends this one.
 
-   | File | Function | Reason |
-   |---|---|---|
-   | `apps/taskui/src/headless.rs` | `text_system` (both `#[cfg]` variants) | gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, and `gpui_platform::current_platform(..).text_system()` returns one |
+   | File | Function | Count | Reason |
+   |---|---|---|---|
+   | `apps/taskui/src/headless.rs` | `text_system` | 2 (one per `#[cfg]` variant) | gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, and `gpui_platform::current_platform(..).text_system()` returns one |
 
-5. **A row that excuses nothing is reported,** so a fix that removes the indirection also removes
-   the row.
+5. **A row whose count does not match the file is reported:** a new function of the same name
+   with an indirection is not excused unseen, and a fix that removes an indirection also
+   corrects or removes the row.
 
 ## Enforcement
 
 - Points 1 to 5: tidy's rule `kernel-indirection` (`xtask/src/tidy/rust_source.rs`), with its
-  fixtures and unit tests. It runs on every `.rs` file that tidy walks, so a new crate is covered
-  as soon as it exists, wherever it lives: below `crates/`, `apps/`, `lints/` or a new directory.
-  Only a path below `xtask/` or `lints/ui/` leaves the rule. The rule keeps its id, which
-  predates the widening, so that no check that names it changes.
+  fixtures and unit tests. It reads the syntax tree and, where `syn` leaves raw tokens, the
+  tokens of each macro: there a `dyn`, and an `fn` directly followed by `(`. It runs on every
+  `.rs` file that tidy walks, so a new crate is covered as soon as it exists below `crates/`,
+  `apps/`, `lints/` or a new directory. Only a path below `xtask/` or `lints/ui/` leaves the
+  rule. The rule keeps the id `kernel-indirection`, because the required `ratchet` check names
+  rules by id (ADR-0022).
 - Point 4, that a new row comes with an ADR: review. The table is in `xtask/`, so a change to it
   waits for a code owner or the reviewer app (ADR-0022).
 - A unit test checks that every row's file exists, so a row cannot outlive its file unseen.
@@ -81,6 +86,11 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   through an associated type or `dyn Trait`), and listed in the lint's module doc.
 - A UI case may use any indirection. That is the point of a UI case; a lint's own code in
   `lints/src/` is covered.
+- **Known limits of the walk,** shared by every tidy rule: tidy skips directories named
+  `target`, `.git` or `docs` at any depth, and nested checkouts, so a crate below such a
+  directory is not checked. The walk follows symbolic links, so a link below `xtask/` or
+  `lints/ui/` to a file that no other path reaches would leave that file unchecked; no such
+  link exists.
 
 ## Alternatives considered
 
@@ -104,3 +114,6 @@ Measured on 2026-12-04 by running the widened rule, without exceptions, on `main
 - `lints/ui`: 12 hits in 3 UI cases (`float_reduction.rs` 1, `recursion_hidden.rs` 1,
   `unbounded_for.rs` 10), all deliberate test input.
 - `xtask` (out of scope): 57 hits in 15 files.
+
+These counts are from the syntax tree alone. With the macro tokens read too, the whole tree
+outside `xtask/` and `lints/ui/` still has no hit but the excused `text_system`.
