@@ -20,8 +20,11 @@ build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
 # Cargo.toml's `[profile.dev.package."*"] opt-level = 2`: the dependencies, every crate from an
 # external repository, are optimised in development and test builds; the xtask tests and the
 # ratchet spend most of their time in `syn`. The flag follows Bazel's own -Copt-level, so it
-# wins; --config=release-checked puts opt-level 3 back, as cargo's release profiles do.
+# wins; --config=release puts opt-level 3 back, as cargo's release profiles do.
 build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=2
+# The dev profile keeps debug assertions, and with them overflow checks, at every opt-level;
+# rustc turns them off above opt-level 0 unless told, so the dependencies need the flag.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
 
 # Workspace clippy and rustfmt configuration.
 build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
@@ -47,14 +50,20 @@ build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
 build:dylint --output_groups=+dylint_checks
 
-# --config=release-checked: Cargo.toml's profile, release with debug assertions and overflow
-# checks, as `just test-checked`.
-build:release-checked --compilation_mode=opt
-build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
+# --config=release: Cargo.toml's release profile: opt-level 3 everywhere, overflow checks on and
+# debug assertions off. The per-crate flags follow the default build's, so they win over it.
+build:release --compilation_mode=opt
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=off
+build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
+build:release --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
+
+# --config=release-checked: Cargo.toml's profile, release with debug assertions, as
+# `just test-checked`.
+build:release-checked --config=release
+build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
-build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
 build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on
-build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
 
 # --config=ci: what CI adds. MODULE.bazel.lock must be current, so that no fetch resolves anew.
 common:ci --lockfile_mode=error
