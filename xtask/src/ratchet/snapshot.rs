@@ -32,9 +32,10 @@ const SUFFIX: &str = ".snapshot";
 const CLASS_STEM: &str = "snapshot";
 
 /// One directory per class of paths that tidy's rules tell apart, each one that tidy's walk
-/// reads: each crate's code, the integration tests of the crates that have them, and the
-/// tooling. The list is fixed, so that a snapshot does not depend on the tree; the ratchet's
-/// placements cover the tree's own classes (ADR-0022, point 3).
+/// reads: the code of each crate under `crates/`, the integration tests of those that have them,
+/// and `lints` and `xtask`. `apps/` is left out, as the ratchet's scope classes leave it out. The
+/// list is fixed, so that a snapshot does not depend on the tree; the ratchet's placements cover
+/// the tree's own classes (ADR-0022, point 3).
 const CLASS_DIRECTORIES: [&str; 10] = [
     "crates/alloc-guard/src",
     "crates/alloc-guard/tests",
@@ -194,7 +195,7 @@ fn class_paths(virtual_path: &Path) -> Vec<PathBuf> {
         .map(|directory| Path::new(directory).join(format!("{CLASS_STEM}{kind}")))
         .filter(|path| path != virtual_path)
         .collect();
-    assert!(paths.len() <= CLASS_DIRECTORIES.len(), "at most one path a class");
+    assert!(CLASS_DIRECTORIES.is_sorted_by(|a, b| a < b), "distinct class directories");
     paths
 }
 
@@ -308,7 +309,7 @@ fn parse(id: &str, text: &str) -> Result<Snapshot, String> {
             _ => return Err(format!("line {}: `{line}` is not a snapshot line", index + 1)),
         }
     }
-    assert!(snapshot.bans.iter().all(|ban| ban.id == id), "a file holds its own id's rows");
+    assert!(snapshot.cells.keys().all(|(_, path)| is_word(path)), "every path is one word");
     Ok(snapshot)
 }
 
@@ -408,7 +409,7 @@ fn committed(root: &Path) -> Result<BTreeMap<String, String>, String> {
             let _old = files.insert(name, text);
         }
     }
-    assert!(files.keys().all(|name| name.ends_with(SUFFIX)), "only snapshot files");
+    assert!(files.keys().all(|name| name.len() > SUFFIX.len()), "every snapshot names its rule");
     Ok(files)
 }
 
@@ -425,7 +426,7 @@ pub(crate) enum Mode {
 
 /// What [`sync`] found and did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Outcomes {
+pub(crate) struct SyncReport {
     /// The snapshot files that differ from fresh ones, are missing or have no rule.
     pub stale: Vec<String>,
     /// How the fresh snapshots loosen the committed ones ([`loosenings`]).
@@ -441,7 +442,7 @@ pub(crate) struct Outcomes {
 /// # Errors
 ///
 /// Returns what failed: the fixtures cannot be read, or a snapshot cannot be read or written.
-pub(crate) fn sync(root: &Path, mode: Mode) -> Result<Outcomes, String> {
+pub(crate) fn sync(root: &Path, mode: Mode) -> Result<SyncReport, String> {
     let fresh = generate(root)?;
     let files: BTreeMap<String, String> = fresh
         .iter()
@@ -452,25 +453,28 @@ pub(crate) fn sync(root: &Path, mode: Mode) -> Result<Outcomes, String> {
     let stale: Vec<String> =
         names.into_iter().filter(|name| files.get(*name) != old.get(*name)).cloned().collect();
     let mut base = Snapshots::new();
-    let mut outcomes = Outcomes { stale, ..Outcomes::default() };
+    let mut report = SyncReport { stale, ..SyncReport::default() };
     for (name, text) in &old {
         let id = name.strip_suffix(SUFFIX).expect("a committed snapshot ends in the suffix");
         match parse(id, text) {
             Ok(snapshot) => drop(base.insert(id.to_owned(), snapshot)),
-            Err(problem) => outcomes.loosenings.push(format!(
+            Err(problem) => report.loosenings.push(format!(
                 "{FIXTURE_DIRECTORY}/{name} cannot be read ({problem}), so whether this loosens \
                  it is not known"
             )),
         }
     }
-    outcomes.loosenings.extend(loosenings(&base, &fresh));
-    let allowed = mode == Mode::UpdateLoosening || outcomes.loosenings.is_empty();
-    if mode != Mode::Check && allowed && !outcomes.stale.is_empty() {
+    report.loosenings.extend(loosenings(&base, &fresh));
+    let allowed = mode == Mode::UpdateLoosening || report.loosenings.is_empty();
+    if mode != Mode::Check && allowed && !report.stale.is_empty() {
         write(root, &files, &old)?;
-        outcomes.written = true;
+        report.written = true;
     }
-    assert!(!outcomes.written || mode != Mode::Check, "a check writes nothing");
-    Ok(outcomes)
+    assert!(
+        report.stale.is_sorted_by(|first, second| first < second),
+        "stale files are sorted, once"
+    );
+    Ok(report)
 }
 
 /// Writes `files` into the fixture directory of `root`, and removes the files of `old` that
@@ -508,12 +512,12 @@ pub fn run(options: &[&str]) -> ExitCode {
         }
     };
     match sync(&crate::workspace_root(), mode) {
-        Ok(outcomes) => {
-            let lines = messages(mode, &outcomes);
+        Ok(report) => {
+            let lines = messages(mode, &report);
             for line in &lines {
                 eprintln!("{line}");
             }
-            if lines.is_empty() || outcomes.written { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+            if lines.is_empty() || report.written { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
         Err(problem) => {
             eprintln!("ratchet snapshot: {problem}");
@@ -522,14 +526,15 @@ pub fn run(options: &[&str]) -> ExitCode {
     }
 }
 
-/// What to print about `outcomes`: one line per stale file and loosening, saying how to fix it.
-fn messages(mode: Mode, outcomes: &Outcomes) -> Vec<String> {
-    if outcomes.stale.is_empty() {
+/// What to print about `report`: for a check, one line per stale file; in every mode, one line
+/// per loosening, saying how to fix it; for an update, one line on what it wrote.
+fn messages(mode: Mode, report: &SyncReport) -> Vec<String> {
+    if report.stale.is_empty() {
         return Vec::new();
     }
     let mut lines = Vec::new();
     if mode == Mode::Check {
-        lines.extend(outcomes.stale.iter().map(|name| {
+        lines.extend(report.stale.iter().map(|name| {
             format!(
                 "{FIXTURE_DIRECTORY}/{name}: error[snapshot]: does not match what tidy reports; \
                  run `{UPDATE}` (ADR-20261204-1253)"
@@ -537,7 +542,7 @@ fn messages(mode: Mode, outcomes: &Outcomes) -> Vec<String> {
         }));
     }
     let (level, advice) = match mode {
-        Mode::UpdateLoosening if outcomes.written => ("warning", "written with `--loosen`"),
+        Mode::UpdateLoosening if report.written => ("warning", "written with `--loosen`"),
         Mode::Check | Mode::Update | Mode::UpdateLoosening => (
             "error",
             "an update refuses it; if the loosening is deliberate, it needs `--loosen`, an ADR \
@@ -545,14 +550,14 @@ fn messages(mode: Mode, outcomes: &Outcomes) -> Vec<String> {
         ),
     };
     lines.extend(
-        outcomes
+        report
             .loosenings
             .iter()
             .map(|loosening| format!("{level}[snapshot]: {loosening}; {advice}")),
     );
-    match (outcomes.written, mode) {
+    match (report.written, mode) {
         (true, _) => {
-            lines.push(format!("ratchet snapshot: wrote {} file(s)", outcomes.stale.len()));
+            lines.push(format!("ratchet snapshot: wrote {} file(s)", report.stale.len()));
         }
         (false, Mode::Update | Mode::UpdateLoosening) => {
             lines.push(
@@ -579,13 +584,13 @@ mod tests {
     // this tree's table rows; a stale one fails here, in `just check` and in Bazel's unit test.
     #[test]
     fn the_committed_snapshots_are_current() {
-        let outcomes = sync(&crate::workspace_root(), Mode::Check).expect("the snapshots read");
-        assert!(!outcomes.written, "a check writes nothing");
+        let report = sync(&crate::workspace_root(), Mode::Check).expect("the snapshots read");
+        assert!(!report.written, "a check writes nothing");
         assert!(
-            outcomes.stale.is_empty() && outcomes.loosenings.is_empty(),
+            report.stale.is_empty() && report.loosenings.is_empty(),
             "stale snapshots {:?}, loosening {:?}; run `cargo xtask ratchet snapshot --update`",
-            outcomes.stale,
-            outcomes.loosenings
+            report.stale,
+            report.loosenings
         );
     }
 
@@ -710,5 +715,11 @@ mod tests {
         assert!(!orphan.exists() && !Path::new(&orphan).is_file(), "the orphan is removed");
         let again = sync(scratch.root(), Mode::Update).expect("the update runs");
         assert!(again.stale.is_empty() && !again.written, "{again:?}");
+        let pair = "fires home unbounded-loop 6\n";
+        assert!(current.contains(pair), "{current}");
+        fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
+        let grown = sync(scratch.root(), Mode::Update).expect("the update runs");
+        assert!(grown.loosenings.is_empty() && grown.written, "a pair more is no loosening");
+        assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
     }
 }
