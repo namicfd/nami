@@ -114,7 +114,7 @@ mod tests {
             "lints/ui/main.rs",
             "lints/ui/main.stderr",
             "xtask/fixtures/tidy/usize.fires.fixture",
-            "xtask/fixtures/workspace/rules-doc/committed.fixture",
+            "xtask/fixtures/workspace/rules-doc/committed.fires.fixture",
             "xtask/src/tidy/registry.rs",
             "xtask/src/tidy/rules_doc.rs",
             "xtask/src/tidy/rust_source.rs",

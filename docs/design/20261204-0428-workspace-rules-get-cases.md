@@ -6,8 +6,8 @@
   Consequences)
 - Summary: A tidy workspace rule may have workspace cases, small trees in
   `xtask/fixtures/workspace/<rule-id>/`, and the ratchet requires the head's
-  `cargo xtask tidy --root` to report the case's rule exactly where the base's tidy does on a
-  firing case, and not at all on a passing one. With
+  `cargo xtask tidy --root` to report the case's rule at least wherever the base's tidy does
+  on a firing case, and not at all on a passing one. With
   cases for their rules, `xtask/src/tidy/workspace.rs` and `xtask/src/tidy/rules_doc.rs`
   become rule paths, and so do the cases.
 
@@ -57,8 +57,9 @@ rule.
    for a new rule.
 4. **New rule paths.** `/xtask/fixtures/workspace/`, `/xtask/src/tidy/rules_doc.rs` and
    `/xtask/src/tidy/workspace.rs` join `RULE_PATHS`, and so lose their owner in
-   `.github/CODEOWNERS`. The two modules join `RULE_MODULES`: their `check_*` call sites must
-   stay, and every rule id they name needs a case. Their rules have cases: `expect-budget`,
+   `.github/CODEOWNERS`. The two modules join `RULE_MODULES`, so that every rule id they name
+   needs a case. Neither calls a `check_*` function outside its tests: the calls to their
+   rules are in `check_tree` in `tidy.rs`, which stays core, and that is what keeps them. Their rules have cases: `expect-budget`,
    `assertion-density`, `rules-doc` and `planned-task` have workspace cases, and
    `snapshot-draft` already had tidy fixtures. ADR-0022's list of workspace rules in the trusted
    core shrinks to `tidy/assertions.rs` (assertion density's threshold, cut-off and count),
@@ -114,10 +115,18 @@ rule.
     on a correct tree is not a loosening, and `workspace_is_tidy` finds one that fires on
     `main`'s tree.
   - A passing case also fails a change that only tightens, such as a budget that counts a new
-    form of `#[expect]`. Such a PR edits the case to match, which makes it an edit.
+    form of `#[expect]` that the case holds as a decoy. The judge runs the base's cases, so
+    editing the head's copy does not help, and a finding fails even with an approval. Such a
+    change takes two PRs: first one that takes the form out of the case (an edit, with the
+    reviewer app's approval), then the change itself; or the admin bypass of ADR-0022.
   - The `planned-task` case shows only that the rule fires when no task names a planned
     mechanism. It cannot pin which files count as tasks, since the planned ids change with the
-    registry. The unit test `planned_mechanisms_need_tasks` and mutation testing cover that.
+    registry. Every report of `planned-task` is at `docs/exec-plans/active`, line 0, so the
+    case is one pair: a head that checks only some planned ids still passes it. Such a
+    change rests on mutation testing against `planned_mechanisms_need_tasks`, a test in the
+    PR's own file, and on the reviewer app's approval of the edit.
+  - A case cannot hold a symbolic link, so no case shows that `rules-doc` reports a
+    dangling link at `docs/RULES.md`. That rests on the unit test and the review too.
   - The cases are not disguised the way the tidy corpus disguises its fixtures' headers, so a
     head written to recognise a case could pass it. That needs code whose only purpose is to
     defeat the check (ADR-0022, point 4; ADR-20261202-1638).

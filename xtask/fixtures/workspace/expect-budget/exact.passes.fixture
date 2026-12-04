@@ -26,6 +26,7 @@ macro_rules! hidden {
 
 /// Not counted: a method, a string, comments, another attribute, no lint, a macro call.
 /// #[expect(dead_code)]
+#[expect]
 fn decoys(value: Option<u32>) -> u32 {
     // #[expect(dead_code)]
     let text = "#[expect(dead_code)]";

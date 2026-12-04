@@ -497,6 +497,16 @@ mod tests {
             assert!(ids.contains(&id), "{id} has a firing workspace case");
         }
         assert!(all.iter().any(|case| !case.fires), "a passing case");
+        let registered: Vec<&str> =
+            crate::tidy::registry::rule_ids_of(crate::tidy::registry::RuleKind::Workspace)
+                .collect();
+        for case in &all {
+            assert!(
+                registered.contains(&case.id.as_str()),
+                "{}: no such workspace rule",
+                case.file
+            );
+        }
         let work = Scratch::new("workspace-cases-hold");
         let mut messages = Vec::new();
         for case in &all {
