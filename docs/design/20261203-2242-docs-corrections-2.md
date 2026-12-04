@@ -47,7 +47,9 @@ found:
 2. **ADR-20261129-1613, point 7.** Read its first sentence, "A rule change needs a policy ADR,
    not a `Proposed` one", as: "A change that reverses or narrows an earlier decision needs a
    policy ADR, not a `Proposed` one (ADR-0020, 'When an ADR is needed'). A check for a rule
-   that an ADR or `TIGER_STYLE.md` already states needs no ADR." The rest of point 7 stands.
+   that an ADR or `TIGER_STYLE.md` already states needs no ADR." Read its second sentence, "An
+   agent that changes a rule writes a policy ADR", as "An agent whose change needs an ADR
+   writes a policy ADR". The rest of point 7 stands.
 3. **ADR-20261129-1613 does not amend ADR-0008.** ADR-20261129-0742 amends it: a technical ADR
    lives outside the code-owned `docs/design/` and merges on the approval that merges any
    change. Point 1's "a technical ADR is decided by the approval that merges it
