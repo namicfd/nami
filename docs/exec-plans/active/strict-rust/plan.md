@@ -434,7 +434,8 @@ Two tidy rules for `TIGER_STYLE.md`, Naming:
 
 - `qualifier-last`: a name that a nami crate declares (a binding, parameter, field, function or
   constant) does not start with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`,
-  `first_`, `last_`. The message gives the rewritten name (`wave_speed_max`). Test functions are
+  `first_`, `last_`, and the full spellings `maximum_`, `minimum_` and `number_of_`. The
+  message gives the rewritten name (`wave_speed_max`). Test functions are
   exempt, because their names are sentences. On 2026-12-02 it fired once, on
   `count_allocation` in `crates/alloc-guard/src/lib.rs`, now `record_allocation`.
 - `abbreviation`: a segment of a name that the code declares, split at `_` and at case changes,
