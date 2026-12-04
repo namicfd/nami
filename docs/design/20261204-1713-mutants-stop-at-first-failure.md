@@ -14,7 +14,7 @@ cargo-mutants counts a mutant as caught as soon as its test run fails. nextest's
 fail-fast starts no new test after the first failure, but waits for the tests already running.
 Under a mutant, some of those tests are slow or hang. The #405 spike
 (`docs/research/mutants-c-spike.md`) found that `--max-fail=1:immediate` sped up cargo-mutants'
-run of 29 `tidy/lints.rs` mutants 1.35x, with the same outcomes.
+run of 29 `ratchet/dialect/lints.rs` mutants 1.35x, with the same outcomes.
 
 The flag also moves one outcome. `mutants (diff)` and `mutants (full)` give each mutant's test
 run 120 s (`--minimum-test-timeout 120 --timeout-multiplier 0`). nextest kills a test at 120 s
@@ -53,8 +53,9 @@ command.
 - A hang that follows a failing test is no longer reported. The mutant is caught by the failing
   test either way. Only the extra report of the hang is lost, and that report came from a race
   between two limits, not from a rule.
-- Every call site still passes `--test-tool nextest` itself. Setting `test_tool` in the config
-  keeps a plain local `cargo mutants` from passing the flag to `cargo test`, which rejects it.
+- Every call site on the root workspace still passes `--test-tool nextest` itself. Setting
+  `test_tool` in the config keeps a plain local `cargo mutants` from passing the flag to
+  `cargo test`, which rejects it.
 
 ## Alternatives considered
 
