@@ -30,14 +30,20 @@ pub const REGISTRY: &str = "xtask/src/tidy/registry.rs";
 const LINT_LIBRARY: &str = "lints/src/lib.rs";
 
 /// The rule-path modules whose `check_*` call sites must stay (the registry has none).
-pub const RULE_MODULES: [&str; 7] = [
+///
+/// Their rule ids need cases. `workspace.rs` and `rules_doc.rs` call no `check_*` outside their
+/// tests: their rules are called from `check_tree` in `tidy.rs`, which is core
+/// (ADR-20261204-0428).
+pub const RULE_MODULES: [&str; 9] = [
     "xtask/src/tidy/docs.rs",
     "xtask/src/tidy/lints.rs",
     "xtask/src/tidy/manifest.rs",
+    "xtask/src/tidy/rules_doc.rs",
     "xtask/src/tidy/rust_source.rs",
     "xtask/src/tidy/style_guide.rs",
     "xtask/src/tidy/text.rs",
     "xtask/src/tidy/tokens.rs",
+    "xtask/src/tidy/workspace.rs",
 ];
 
 /// The scope of a ban that applies everywhere; any other scope is narrower.
@@ -440,7 +446,8 @@ pub fn read_optional(root: &Path, relative: &str) -> Result<Option<String>, Stri
     fs::read_to_string(&path).map(Some).map_err(|error| format!("cannot read {relative}: {error}"))
 }
 
-/// The base's rules whose code sits in a rule path and that have no firing fixture in the base.
+/// The base's rules whose code sits in a rule path and that have no firing case in the base:
+/// neither a firing fixture nor a workspace case (ADR-20261204-0428).
 ///
 /// A rule's code sits in a rule path when its id is a string literal there, read from the module's
 /// tokens outside its tests. Each needs a case before the ratchet can vouch for a change to it
@@ -458,11 +465,11 @@ pub fn rules_without_cases(base: &Path, tree: &Path) -> Result<Vec<String>, Stri
             continue;
         };
         let literals = dialect::rules::literals(module, &text)?;
-        for rule_id in registry.ids() {
+        for rule_id in registry.ids().into_iter().filter(|rule_id| literals.contains(rule_id)) {
             let fixture = base
                 .join(super::corpus::FIXTURE_DIRECTORY)
                 .join(format!("{rule_id}.fires.fixture"));
-            if literals.contains(&rule_id) && !fixture.is_file() {
+            if !fixture.is_file() && !super::workspace_cases::has_case(base, &rule_id)? {
                 uncovered.push(format!("{rule_id} ({module})"));
             }
         }
@@ -470,7 +477,8 @@ pub fn rules_without_cases(base: &Path, tree: &Path) -> Result<Vec<String>, Stri
     Ok(uncovered)
 }
 
-/// The head's new rules that have no firing fixture in the head.
+/// The head's new rules that have no firing case in the head: neither a firing fixture nor a
+/// workspace case.
 ///
 /// A new rule is registered in the head and not in the base, and its code sits in a rule path of
 /// the head. A new rule's case comes with the head, which the canonical new rule shows; without
@@ -495,7 +503,8 @@ pub fn new_rules_without_cases(base: &Path, head: &Path) -> Result<Vec<String>, 
         let literals = dialect::rules::literals(module, &text)?;
         for rule_id in added.iter().filter(|rule_id| literals.contains(*rule_id)) {
             let fixture = format!("{}/{rule_id}.fires.fixture", super::corpus::FIXTURE_DIRECTORY);
-            if read_optional(head, &fixture)?.is_none() {
+            let has_case = super::workspace_cases::has_case(head, rule_id)?;
+            if read_optional(head, &fixture)?.is_none() && !has_case {
                 uncovered.push(format!("{rule_id} ({module})"));
             }
         }
@@ -763,8 +772,8 @@ mod tests {
     }
 
     // Goal: a new rule's case must come with the head. The canonical new rule with its fixtures
-    // has none missing; without its firing fixture it is named; and a head with no registry, or a
-    // rule of the base, is not this check's.
+    // has none missing; without its firing fixture it is named unless a firing workspace case
+    // stands in; and a head with no registry, or a rule of the base, is not this check's.
     #[test]
     fn a_new_rule_needs_its_case_in_the_head() {
         let diff = TEXT_RULE;
@@ -779,6 +788,14 @@ mod tests {
         fs::remove_file(head.join(fires)).unwrap();
         let missing = super::new_rules_without_cases(&base, &head).unwrap();
         assert_eq!(missing, ["trailing-space (xtask/src/tidy/text.rs)"]);
+        // A firing workspace case stands in for the fixture; a passing one does not.
+        let cases = "xtask/fixtures/workspace/trailing-space";
+        scratch.write(&format!("head/{cases}/a.passes.fixture"), "==> x <==\n");
+        let passing = super::new_rules_without_cases(&base, &head).unwrap();
+        assert_eq!(passing, ["trailing-space (xtask/src/tidy/text.rs)"], "a passing case alone");
+        scratch.write(&format!("head/{cases}/a.fires.fixture"), "==> x <==\n");
+        let firing = super::new_rules_without_cases(&base, &head).unwrap();
+        assert_eq!(firing, Vec::<String>::new(), "a firing workspace case");
         let unchanged = super::new_rules_without_cases(&base, &base).unwrap();
         assert_eq!(unchanged, Vec::<String>::new(), "no new rule");
         fs::remove_file(head.join(super::REGISTRY)).unwrap();

@@ -484,7 +484,12 @@ fn failures_of(open: &[issue::github::Issue], trust: &Trust, pull: u32) -> Vec<(
             (entry == pull).then_some((its_run, issue.number))
         })
         .collect();
-    assert!(failures.len() <= open.len(), "each open issue records at most one run");
+    assert!(
+        failures.iter().all(|(its_run, number)| open.iter().any(|issue| {
+            issue.number == *number && issue.title == failure::title(pull, *its_run)
+        })),
+        "each failure is an open issue whose title is the one `queue failed` gives its run"
+    );
     failures
 }
 
@@ -503,7 +508,15 @@ fn same_merge_group(
         details.identifier
     );
     for (its_run, number) in failures {
-        let recorded = forge.run(*its_run)?;
+        let recorded = forge.run(*its_run).map_err(|error| {
+            format!(
+                "cannot read run {its_run}, which #{number} records, so whether run {} tested \
+                 the same merge group is unknown: {error}. While #{number} is open, no failed \
+                 queue run of its PR is filed: if run {its_run} is gone for good, closing \
+                 #{number} unblocks filing",
+                details.identifier
+            )
+        })?;
         if recorded.identifier != *its_run {
             return Err(format!(
                 "GitHub answered with run {} when asked for run {its_run}, which #{number} records",
@@ -1308,6 +1321,27 @@ mod tests {
             workflow_client.posted.borrow().is_empty() && filing_client.posted.borrow().is_empty(),
             "no comment on the `ci` run's issue"
         );
+    }
+
+    // Goal: when the run that an open issue records can no longer be read, as after GitHub
+    // expired or deleted it, nothing is filed and the job fails with a message that says which
+    // issue blocks filing and that closing it unblocks it.
+    #[test]
+    fn an_unreadable_recorded_run_says_what_unblocks_filing() {
+        let gone = Fake {
+            run: run_json(901, 43, GUARDRAILS, SHA),
+            runs: BTreeMap::from([(900, "{}".to_owned())]),
+            issues: issues() + &ci_issue_line(9, 900),
+            ..dropped()
+        };
+        let error = run(&gone, &["failed", "--run", "901"]).expect_err("run 900 is unreadable");
+        let unknown = "cannot read run 900, which #9 records, so whether run 901 tested the same \
+                       merge group is unknown: ";
+        assert!(error.starts_with(unknown), "{error}");
+        let unblock = "While #9 is open, no failed queue run of its PR is filed: if run 900 is \
+                       gone for good, closing #9 unblocks filing";
+        assert!(error.ends_with(unblock), "{error}");
+        assert!(gone.filed.borrow().is_empty() && gone.posted.borrow().is_empty());
     }
 
     // Goal: a re-run of a run finds that run's own issue by its title and files nothing, also

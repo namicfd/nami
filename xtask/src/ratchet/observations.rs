@@ -5,7 +5,7 @@
 //! the base's code. The head's code can lie in what it prints; the threat model covers that.
 //! What the judge cannot read is no verdict, never a pass.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fmt, fs};
 
@@ -231,15 +231,15 @@ fn run_from(value: &Value) -> Result<Run, String> {
     })
 }
 
-/// A fingerprint of the base corpus: the path and content of every tidy fixture and lint UI
-/// file of the base, in order. The judge compares it with the one the observer planted.
+/// A fingerprint of the base corpus: the path and content of every tidy fixture, lint UI file
+/// and workspace case of the base, in order. The judge compares it with the one the observer
+/// planted.
 ///
 /// # Errors
 ///
 /// Returns what failed if the corpus cannot be read.
 pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
-    let mut hash = FNV_OFFSET;
-    let mut files: u32 = 0;
+    let mut corpus: Vec<(String, Vec<u8>)> = Vec::new();
     for directory in [super::corpus::FIXTURE_DIRECTORY, super::lint::UI_DIRECTORY] {
         let mut names: Vec<String> = Vec::new();
         for listed in fs::read_dir(base.join(directory))
@@ -254,12 +254,20 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
             let relative = format!("{directory}/{name}");
             let bytes = fs::read(base.join(&relative))
                 .map_err(|error| format!("cannot read {relative}: {error}"))?;
-            hash = dylint::fnv1a(hash, relative.as_bytes());
-            hash = dylint::fnv1a(hash, &[0]);
-            hash = dylint::fnv1a(hash, &bytes);
-            files += 1;
+            corpus.push((relative, bytes));
         }
     }
+    let cases = super::workspace_cases::files(base);
+    corpus.extend(cases.map_err(|reason| format!("the base's {reason}"))?);
+    let mut hash = FNV_OFFSET;
+    for (relative, bytes) in &corpus {
+        hash = dylint::fnv1a(hash, relative.as_bytes());
+        hash = dylint::fnv1a(hash, &[0]);
+        hash = dylint::fnv1a(hash, bytes);
+    }
+    let files = u32::try_from(corpus.len()).map_err(|_| "the corpus has too many files")?;
+    let paths: BTreeSet<&str> = corpus.iter().map(|(relative, _)| relative.as_str()).collect();
+    assert_eq!(paths.len(), corpus.len(), "each file of the corpus is hashed once");
     Ok((format!("{hash:016x}"), files))
 }
 

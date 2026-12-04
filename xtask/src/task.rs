@@ -538,7 +538,7 @@ fn claim_issue(
             "fix it on #{pull}'s own branch, add `Fixes #{number}` to #{pull}'s description, \
              re-queue #{pull}, and keep the claim: #{pull}'s merge closes the issue, and then \
              `cargo xtask task release {task_id}` deletes the claim's branch (ADR-0021, point 6){}",
-            unnamed_note(&unnamed_siblings(&found, pull, &siblings), pull)
+            same_group_note(number, &unnamed_siblings(&found, pull, &siblings), pull)
         ),
         None => format!(
             "work on the branch `{}{task_id}`, and write `Fixes #{number}` in the PR description",
@@ -664,10 +664,13 @@ struct Sibling {
     pull: u32,
     /// True while someone holds its claim.
     is_claimed: bool,
+    /// The issues its body names as its PR's failures in other merge groups, read only from a
+    /// body that agents trust.
+    named: BTreeSet<u32>,
 }
 
 /// The open issues in `open` that are queue failures and that agents trust, each with whether
-/// `claims` hold it.
+/// `claims` hold it and the issues it names.
 fn queue_failures(open: &[Issue], trust: &trust::Trust, claims: &[Claim]) -> Vec<Sibling> {
     let held: BTreeSet<&str> = claims.iter().map(|claim| claim.task.as_str()).collect();
     let siblings: Vec<Sibling> = open
@@ -676,33 +679,54 @@ fn queue_failures(open: &[Issue], trust: &trust::Trust, claims: &[Claim]) -> Vec
         .filter_map(|found| {
             let pull = queue_failure_pull(found)?;
             let is_claimed = held.contains(issue::id_of(found.number).as_str());
-            Some(Sibling { number: found.number, pull, is_claimed })
+            let named = queue::shape::other_failures_named(&found.body);
+            Some(Sibling { number: found.number, pull, is_claimed, named })
         })
         .collect();
-    assert!(siblings.len() <= open.len(), "each open issue is one sibling at most");
+    assert!(
+        siblings.iter().all(|sibling| open.iter().any(|found| {
+            let entry = queue::failure::entry_of_title(&found.title);
+            found.number == sibling.number
+                && entry.is_some_and(|(pull, run)| {
+                    pull == sibling.pull && queue::failure::title(pull, run) == found.title
+                })
+        })),
+        "each sibling is an open issue whose title is the one `queue failed` gives its PR"
+    );
     siblings
 }
 
 /// The other queue-failure issues of PR `pull` in `siblings` that `found` does not name as
 /// failures of another merge group. `queue failed` names every open one it sees (ADR-0021,
 /// point 6), and files nothing when one is about the same merge group, so an issue it does
-/// not name was filed beside this one, for the same merge group, when both queue workflows
-/// failed and neither run saw the other's issue.
+/// not name is either of the same merge group, filed beside this one when both queue
+/// workflows failed and neither run saw the other's issue, or of a later merge group, and
+/// then it names this one ([`same_group_note`]).
+///
+/// What `found` names is read from its entry in `siblings`, whose body agents trust: a
+/// `found` that is not there, such as one whose body was edited, names nothing.
 fn unnamed_siblings<'s>(found: &Issue, pull: u32, siblings: &'s [Sibling]) -> Vec<&'s Sibling> {
-    let named = queue::shape::other_failures_named(&found.body);
+    assert_eq!(queue_failure_pull(found), Some(pull), "issue #{} records #{pull}", found.number);
+    let mine = siblings.iter().find(|other| other.number == found.number);
+    let named = mine.map(|sibling| &sibling.named);
     let unnamed: Vec<&Sibling> = siblings
         .iter()
         .filter(|other| other.pull == pull && other.number != found.number)
-        .filter(|other| !named.contains(&other.number))
+        .filter(|other| named.is_none_or(|numbers| !numbers.contains(&other.number)))
         .collect();
-    assert!(unnamed.iter().all(|other| other.number != found.number), "never itself");
+    assert!(
+        mine.is_none() || unnamed.len() < siblings.len(),
+        "issue #{} is never its own sibling",
+        found.number
+    );
     unnamed
 }
 
 /// Why `found`, a queue-failure issue of a PR whose description is `fix`'s, waits for another
 /// queue-failure issue in `siblings` that it does not name, or `None`: that issue is claimed,
-/// or `fix` closes it. Both record one merge group ([`unnamed_siblings`]), so one session at a
-/// time works them, and its push may fix both: two sessions would push to one branch.
+/// or `fix` closes it. It records the same merge group or a later one ([`unnamed_siblings`]):
+/// one session at a time works them, and its push may fix both, so two sessions would push to
+/// one branch.
 fn sibling_hold(
     found: &Issue,
     fix: &Issue,
@@ -729,20 +753,28 @@ fn sibling_hold(
     ))
 }
 
-/// What the claim of a queue-failure issue of PR `pull` adds about the issues `unnamed`,
-/// which record the same merge group's failure: nothing if there are none.
-fn unnamed_note(unnamed: &[&Sibling], pull: u32) -> String {
-    if unnamed.is_empty() {
+/// What the claim of queue-failure issue #`number` of PR `pull` adds about the issues
+/// `unnamed`, which it does not name ([`unnamed_siblings`]): the ones that do not name #`number`
+/// either, and so record the same merge group's failure, or nothing if there are none. One
+/// that names #`number` records a later merge group, which this claim's fix need not fix.
+fn same_group_note(number: u32, unnamed: &[&Sibling], pull: u32) -> String {
+    let same: Vec<u32> = unnamed
+        .iter()
+        .filter(|other| !other.named.contains(&number))
+        .map(|other| other.number)
+        .collect();
+    assert!(!same.contains(&number), "issue #{number} is not its own sibling");
+    let distinct: BTreeSet<&u32> = same.iter().collect();
+    assert_eq!(distinct.len(), same.len(), "the note names each issue once: {same:?}");
+    if same.is_empty() {
         return String::new();
     }
-    let numbers: Vec<String> = unnamed.iter().map(|other| format!("#{}", other.number)).collect();
-    let fixes: Vec<String> =
-        unnamed.iter().map(|other| format!("`Fixes #{}`", other.number)).collect();
-    assert_eq!(numbers.len(), fixes.len(), "one `Fixes` line per issue");
+    let numbers: Vec<String> = same.iter().map(|other| format!("#{other}")).collect();
+    let fixes: Vec<String> = same.iter().map(|other| format!("`Fixes #{other}`")).collect();
     format!(
-        ". Open issue {} records a failure of #{pull} too, which this issue does not name, so \
-         most likely of the same merge group: if your push fixes it too, also add {} to \
-         #{pull}'s description",
+        ". Open issue {} records a failure of #{pull} too, which this issue does not name and \
+         which does not name this issue, so most likely of the same merge group: if your push \
+         fixes it too, also add {} to #{pull}'s description",
         numbers.join(", "),
         fixes.join(", ")
     )

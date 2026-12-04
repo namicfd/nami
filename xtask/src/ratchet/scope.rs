@@ -2,9 +2,11 @@
 //!
 //! A rule path holds code or data that decides *what a rule reports on given input*: the tidy
 //! rule tables and the modules that implement source rules, the dylint lints, their fixtures and
-//! UI cases, and the generated `docs/RULES.md`. Everything that decides *which files are
-//! checked, how results become exit codes, or how CI and hooks run* is the trusted core, and so
-//! is the code of the workspace rules, which the corpus does not cover.
+//! UI cases, the generated `docs/RULES.md`, and the workspace rules of `workspace.rs` and
+//! `rules_doc.rs` with their workspace cases (ADR-20261204-0428). Everything that decides *which
+//! files are checked, how results become exit codes, or how CI and hooks run* is the trusted
+//! core, and so is the code of the workspace rules that have no cases: assertion density's
+//! threshold and counting (`assertions.rs`), the ADR rules and the plan rules.
 //!
 //! `.github/CODEOWNERS` leaves exactly these paths without an owner (ADR-0022), and a test of
 //! `pull_request.rs` holds the file equal to [`flipped_codeowners`] of its owned lines.
@@ -13,19 +15,22 @@ use crate::pull_request;
 use crate::pull_request::Pattern;
 
 /// The rule paths, in CODEOWNERS form: `/file` or `/directory/`.
-pub const RULE_PATHS: [&str; 12] = [
+pub const RULE_PATHS: [&str; 15] = [
     "/docs/RULES.md",
     "/lints/src/",
     "/lints/ui/",
     "/xtask/fixtures/tidy/",
+    "/xtask/fixtures/workspace/",
     "/xtask/src/tidy/docs.rs",
     "/xtask/src/tidy/lints.rs",
     "/xtask/src/tidy/manifest.rs",
     "/xtask/src/tidy/registry.rs",
+    "/xtask/src/tidy/rules_doc.rs",
     "/xtask/src/tidy/rust_source.rs",
     "/xtask/src/tidy/style_guide.rs",
     "/xtask/src/tidy/text.rs",
     "/xtask/src/tidy/tokens.rs",
+    "/xtask/src/tidy/workspace.rs",
 ];
 
 /// Directories whose changes make the ratchet run its checks, even when no rule path changed:
@@ -97,8 +102,9 @@ pub fn is_lint_tooling(path: &str) -> bool {
 mod tests {
     use super::{RULE_PATHS, is_lint_tooling, is_rule_path, is_tooling, rule_patterns};
 
-    // Goal: the rule paths are what decides what a rule reports; the walk, the command line,
-    // the fixture harness, the workspace rules and the lint library's manifests are not.
+    // Goal: the rule paths are what decides what a rule reports, the workspace rules with cases
+    // among them; the walk, the command line, the fixture harness, the workspace rules without
+    // cases, the ratchet and the lint library's manifests are not.
     #[test]
     fn rule_paths_are_the_rule_definitions() {
         let rules = [
@@ -108,9 +114,12 @@ mod tests {
             "lints/ui/main.rs",
             "lints/ui/main.stderr",
             "xtask/fixtures/tidy/usize.fires.fixture",
+            "xtask/fixtures/workspace/rules-doc/committed.fires.fixture",
             "xtask/src/tidy/registry.rs",
+            "xtask/src/tidy/rules_doc.rs",
             "xtask/src/tidy/rust_source.rs",
             "xtask/src/tidy/tokens.rs",
+            "xtask/src/tidy/workspace.rs",
         ];
         for path in rules {
             assert!(is_rule_path(path), "{path} is a rule path");
@@ -119,9 +128,10 @@ mod tests {
             "xtask/src/tidy.rs",
             "xtask/src/tidy/cli.rs",
             "xtask/src/tidy/fixtures.rs",
-            "xtask/src/tidy/workspace.rs",
-            "xtask/src/tidy/rules_doc.rs",
+            "xtask/src/tidy/assertions.rs",
+            "xtask/src/task/plan.rs",
             "xtask/src/ratchet.rs",
+            "xtask/src/ratchet/workspace_cases.rs",
             "xtask/src/dylint.rs",
             "xtask/expect-budget.txt",
             "lints/Cargo.toml",

@@ -1,0 +1,30 @@
+// path: xtask/tests/example.rs
+//! Paths of the tree that built the test, compiled in.
+
+use std::path::Path;
+
+fn root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn binary() -> Option<&'static str> {
+    option_env!("CARGO_BIN_EXE_xtask")
+}
+
+fn manifest() -> &'static str {
+    concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")
+}
+
+fn generated() -> &'static Path {
+    Path::new(env!("OUT_DIR"))
+}
+
+fn scratch() -> &'static str {
+    env!("CARGO_TARGET_TMPDIR")
+}
+
+fn template() -> &'static str {
+    include_str!("/home/agent/nami/xtask/fixtures/template.md")
+}
+
+include!("paths.inc");
