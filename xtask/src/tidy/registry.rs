@@ -291,8 +291,9 @@ pub const RULES: &[Rule] = &[
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
                  when that is a string literal, raw strings included. The walk skips the \
-                 root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`, tidy's \
-                 fixtures (`xtask/fixtures/`), and every nested checkout, a directory that \
+                 root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/`, \
+                 `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested \
+                 checkout, a directory that \
                  holds a `.git` file or directory; any other directory is read, such as a \
                  `docs/` or `target/` module directory. Allowed: variables that hold no path, \
                  such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")` or `option_env!` of it as \
