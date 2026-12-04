@@ -30,6 +30,7 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
 | `just test-checked` | `bazel test //... --config=release-checked` |
+| `cargo test --release` | `bazel test //... --config=release` |
 | `just dylint` | `bazel build --config=dylint -- //... -//apps/...` |
 | `just deny` | `bazel test //:deny_workspace //:deny_apps` |
 | `just check-full` | `bazel/check-full.sh` |
@@ -54,7 +55,14 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
+| `bazel/advisory_db.MODULE.bazel` | The advisory database's pin, which `MODULE.bazel` includes |
+| `bazel/bump-advisory-db.sh` | Moves that pin to the head of rustsec/advisory-db |
 | `bazel/bazel.sh`, `bazel/check-full.sh`, `bazel/measure.sh` | Wrapper, full gate, timings |
+
+Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
+ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's
+`build-file-form` holds it to the `load` and one `cargo_package` call with `name`,
+`workspace_deps`, `data` or `test_data`, so that it cannot switch a test off.
 
 ## Targets
 
@@ -99,7 +107,8 @@ load("//bazel:cargo_package.bzl", "cargo_package")
 cargo_package(name = "<package name>")
 ```
 
-and its manifest to `WORKSPACE_MANIFESTS` in `MODULE.bazel`. The next build updates
+and nothing else (tidy's `build-file-form`), and its manifest to `WORKSPACE_MANIFESTS` in
+`MODULE.bazel`. The next build updates
 `MODULE.bazel.lock`; commit it.
 
 **Add a dependency.** Add it to `Cargo.toml` and run `cargo update -p <crate>` as usual: crate_universe
@@ -152,12 +161,28 @@ minutes cold, less with the crates in the repository cache) and reruns both.
 
 Two differences from `just deny`, neither of which changes a verdict today:
 
-- **The database is pinned.** `cargo xtask deny` downloads the latest database every run
-  (ADR-20261202-1842), so a new advisory fails the next run. Here a new advisory fails only once
-  the pin moves. See "Open questions".
+- **The database is pinned** (`bazel/advisory_db.MODULE.bazel`), the same locally and in CI
+  (ADR-20261204-1031). `cargo xtask deny` downloads the latest database every run
+  (ADR-20261202-1842). Here a new advisory fails once the pin moves: a daily bump PR runs
+  `bazel/bump-advisory-db.sh`, so the advisory fails that PR and no other. (The scheduled
+  workflow is a follow-up; run the script by hand meanwhile.)
 - **No yanked check.** The test has no crates.io index, so cargo deny cannot tell whether a crate
   was yanked; `deny.toml` leaves that at its default, a warning. cargo deny logs three errors
   about the missing cargo and index; `deny_test.sh` expects exactly those and fails on any other.
+
+## Same results as cargo
+
+Each config builds the numerical crates with cargo's flags for the matching profile
+(ADR-20261204-1031, Evidence, has the table): `target-cpu=x86-64-v3` on every target crate,
+dependencies at opt-level 2 with debug assertions in the default build as cargo's `dev` has
+them, and opt-level 3 with overflow checks (and debug assertions in release-checked) in the
+release configs. crate_universe unifies features across the workspace, as
+`cargo build --workspace` does; for the numerical crates that adds only libm's `default`, which
+changes no code.
+
+`crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. It
+passes under cargo and Bazel in all three profiles; if it fails under one build only, a flag or
+feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 
@@ -212,7 +237,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
 | cargo-deny | `MODULE.bazel` (`cargo_deny`) | the release URL and its `.sha256`, the version `.github/actions/setup` installs |
-| Advisory database | `MODULE.bazel` (`ADVISORY_DB_COMMIT`, `advisory_db`) | a commit of rustsec/advisory-db's `main`, and `sha256sum` of `archive/<commit>.tar.gz`, downloaded twice to check it is stable |
+| Advisory database | `bazel/advisory_db.MODULE.bazel` | `bazel/bump-advisory-db.sh`: the head of rustsec/advisory-db's `main`, and the sha256 of its archive, downloaded twice to check it is stable |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
@@ -224,7 +249,7 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 - **Mutation testing** (cargo-mutants), and with it the ratchet's mutation evidence.
 - **The ratchet's** dylint observations and mutants runs: `bazel run //:ratchet` supplies the
   xtask binaries only.
-- **A fresh advisory database** and the yanked check (see cargo deny).
+- **The yanked check** (see cargo deny).
 - **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the
   Claude Code hooks, which run `cargo xtask` and `just check`.
 - **CI**: the workflows still run `just`; switching them is a separate change.
