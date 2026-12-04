@@ -117,10 +117,14 @@ Each such push costs the whole mutation run again, 10 to 40 minutes of the check
 
 ## Evidence
 
-- Measured locally on 2026-12-04 on #375's rule-path diff (62fd48f): `ratchet observe` of the
-  head without `--prior` took MEASURED_FRESH s; the same head with a new file in `docs/` and
-  `--prior` set to the first observation took MEASURED_REUSED s, and its judge gave the same
-  verdict with the reuse note.
+- Measured locally on 2026-12-04 on #375's rule-path diff (62fd48f, 64 mutants of
+  `xtask/src/tidy/manifest.rs`), on a 32-thread host with a load average of 60 to 100 from other
+  sessions: `ratchet observe` of the head without `--prior` took 1,994 s, all 64 mutants caught.
+  The same head with a new file in `docs/` and `--prior` set to the first observation took
+  85 s (building the head's xtask, the corpus and end to end), and ran no cargo-mutants. Both
+  observations judged the same: 64 mutants, none missed, and the same verdict and unproven
+  items. On a quiet host the mutation run is the 640 s of Context, so a push that keeps the
+  key saves about that much there.
 - Merge group runs of 2026-12-04 (47322884748, 47327823255): `ratchet (head)` with `--no-mutants`
   took 12 to 13 minutes on GitHub's runners with a cold cache, none of it mutation testing.
 - Research notes on #403 (session b99515b8, 2026-12-04): keys per whole crate reused 0% of
