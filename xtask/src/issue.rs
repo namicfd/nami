@@ -587,7 +587,8 @@ pub(crate) struct OpenIssues<'a> {
     pub(crate) issues: &'a [Issue],
     /// The authors whose issues the search reads.
     pub(crate) trust: &'a Trust,
-    /// Where the edits of the issues are read: never the filer, which only creates.
+    /// Where the edits of the issues are read. `queue failed` passes its reading client, so that
+    /// its filer only creates (ADR-0023); `issue file` has one client, which reads and files.
     pub(crate) reader: &'a dyn GitHub,
 }
 

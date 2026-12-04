@@ -440,8 +440,8 @@ fn issues_that_the_title_or_description_mentions_are_described() {
 // Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone
 // but its author or a code owner changed last, or that changed while it was read, is not
 // described, in fixed words that name nobody, while a code owner's rename is believed; one whose
-// edits cannot be read is not confirmed; and the bot's decision record that someone else edited no
-// longer answers the bot's removal of `needs-decision`, while the unedited record does.
+// edits cannot be read is not confirmed; and a decision record of the bot that someone else
+// edited does not answer the bot's removal of `needs-decision`, while the unedited record does.
 #[test]
 fn follow_up_issues_that_others_changed_are_not_described() {
     let mut fake = recorded_follow_ups_fake();
