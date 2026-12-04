@@ -43,8 +43,8 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
    of an out-of-line `#[cfg(test)] mod tests;`: a test module is exempt only when it is inline.
 4. **Exceptions are per function, in one table:** `INDIRECTION_EXCEPTIONS` in
    `xtask/src/tidy/rust_source.rs`. A row names a file, a function name, how many functions of
-   that name in the file hold an indirection (more than one only for the `#[cfg]` variants of
-   one function), and its reason. A row excuses the whole signature and body of its functions,
+   that name in the file hold an excused indirection (more than one only for the `#[cfg]`
+   variants of one function), and its reason. A row excuses the whole signature and body of its functions,
    not only the part that the other crate's API requires. Not excused: an item declared inside
    an excused function, such as a `static` table, and the tokens of a macro invocation inside
    it, which may declare items (`thread_local!`). A function is listed only when an API of
@@ -65,10 +65,11 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   fixtures and unit tests. It reads the syntax tree and, where `syn` leaves raw tokens, the
   tokens of each macro: there a `dyn`, and an `fn` directly followed by `(`. It runs on every
   `.rs` file that tidy walks, so a new crate is covered as soon as it exists below `crates/`,
-  `apps/`, `lints/` or a new directory. Only what points 2 to 4 name leaves the rule: a path
-  below `xtask/` or `lints/ui/`, an inline `#[cfg(test)]` module, and the functions of a row of
-  `INDIRECTION_EXCEPTIONS`. The rule keeps the id `kernel-indirection`, because the required `ratchet` check names
-  rules by id (ADR-0022).
+  `apps/`, `lints/` or a new directory. Besides the known limits under Consequences, only what
+  points 2 to 4 name leaves the rule: a path below `xtask/` or `lints/ui/`, an inline
+  `#[cfg(test)]` module, and the functions of a row of `INDIRECTION_EXCEPTIONS`. The rule keeps
+  the id `kernel-indirection`, because the required `ratchet` check names rules by id
+  (ADR-0022).
 - Point 4, that a new row comes with an ADR: review. The table is in `xtask/`, so a change to it
   waits for a code owner or the reviewer app (ADR-0022).
 - A unit test checks that every row's file exists, so a row cannot outlive its file unseen.
@@ -98,7 +99,8 @@ compile time (ADR-0037), reject runtime plug-ins through `dyn` (ADR-0035) and ke
   `xtask/` or `lints/ui/` to a file that no other path reaches would leave that file unchecked;
   no such link exists.
 - **Known limits of the rule itself:**
-  - It reads source text, while `nami_recursion` reads MIR. A `dyn` or a function pointer that
+  - It reads source text, while `nami_recursion` sees the code after macro expansion (the
+    type-checked HIR, and MIR for drops). A `dyn` or a function pointer that
     a derive, an attribute macro or another crate's macro emits into a nami crate is in no file
     the rule reads, so the gap stays open for such generated code.
   - In macro tokens it sees an `fn` only when `(` follows directly. An `fn` whose parameter

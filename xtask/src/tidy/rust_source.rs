@@ -45,9 +45,11 @@ struct IndirectionException {
     path: &'static str,
     /// The function's name.
     function: &'static str,
-    /// How many functions of that name in the file hold an indirection: more than one only for
-    /// the variants of one function under different `#[cfg]`s. Any other count is reported, so a
-    /// new function of the same name is not excused unseen.
+    /// How many functions of that name in the file hold an indirection that the row excuses, in
+    /// their own signature or body: more than one only for the variants of one function under
+    /// different `#[cfg]`s. Any other count is reported, so a new function of the same name is
+    /// not excused unseen, unless the same change also removes the indirection from an excused
+    /// one (ADR-20261204-1111, known limits).
     functions_with_indirection: u32,
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
