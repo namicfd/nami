@@ -15,13 +15,14 @@ fn main() -> ExitCode {
     match arguments.as_slice() {
         ["tidy"] => run_tidy(),
         ["tidy", "--file", file] => tidy::cli::tidy_file(file),
+        ["tidy", "--part", part] => tidy::cli::tidy_part(part),
         ["tidy", "--root", root] => tidy::cli::tidy(root, None),
         ["tidy", "--root", root, "--policy", policy] => tidy::cli::tidy(root, Some(policy)),
         ["rules"] => tidy::cli::rules(&xtask::workspace_root()),
         ["rules", "--write"] => tidy::cli::refuse_rules_write(),
         ["adr", rest @ ..] => adr::run(rest),
         ["ratchet", options @ ..] => ratchet::cli::run(options),
-        ["deny"] => deny::run(&xtask::workspace_root(), deny::cargo_program()),
+        ["deny"] => deny::run(&xtask::workspace_root(), &deny::cargo_program()),
         ["doctor"] => doctor::run(),
         ["fmt", options @ ..] => fmt::run(options),
         ["dylint"] => dylint::run(&xtask::workspace_root()),
@@ -33,7 +34,10 @@ fn main() -> ExitCode {
         ["queue", rest @ ..] => queue::run(rest),
         ["review", rest @ ..] => review::run(rest),
         _ => {
-            eprintln!("usage: cargo xtask tidy [--file <path> | --root <dir> [--policy <dir>]]");
+            eprintln!(
+                "usage: cargo xtask tidy [--file <path> | --part <sources|documents|references>"
+            );
+            eprintln!("       | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
             eprintln!("       | ratchet <options> | fmt [--check]");
             eprintln!("       | deny | doctor | dylint | protected [--base <ref>]");

@@ -5,7 +5,7 @@
 #![cfg(unix)]
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 use std::{env, fs, process};
 
 /// The source file, relative to the root, that gets the planted violation.
@@ -46,13 +46,18 @@ impl Workspace {
 
     /// Runs the built `xtask tidy` from `relative` inside the workspace. Returns its stderr.
     fn tidy_from(&self, relative: &str) -> String {
+        let output = self.run_from(relative, &["tidy"]);
+        String::from_utf8(output.stderr).expect("tidy reports in UTF-8")
+    }
+
+    /// Runs the built `xtask` with `arguments` from `relative` inside the workspace.
+    fn run_from(&self, relative: &str, arguments: &[&str]) -> Output {
+        assert!(!arguments.is_empty(), "xtask needs a command");
         let binary = env::var_os("CARGO_BIN_EXE_xtask")
             .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
         let directory = self.0.join(relative);
-        assert!(directory.is_dir(), "tidy starts in a directory of the workspace");
-        let output =
-            Command::new(binary).arg("tidy").current_dir(directory).output().expect("xtask starts");
-        String::from_utf8(output.stderr).expect("tidy reports in UTF-8")
+        assert!(directory.is_dir(), "xtask starts in a directory of the workspace");
+        Command::new(binary).args(arguments).current_dir(directory).output().expect("xtask starts")
     }
 }
 
@@ -119,4 +124,24 @@ fn tidy_checks_the_workspace_around_the_current_directory() {
         control_stderr.lines().any(|line| line.starts_with("docs/RULES.md:0: error[rules-doc]")),
         "tidy must report the control's committed docs/RULES.md: {control_stderr}"
     );
+}
+
+// Goal: `xtask tidy --part` reports the violations of its part and fails on them, and refuses a
+// name that is not a part. Method: the planted workspace's debt marker is in a source file, so
+// `--part sources` must report it and exit non-zero; `--part bogus` must exit non-zero and name
+// the parts. A `tidy --part` that checked nothing, or exited 0, would pass a broken tree.
+#[test]
+fn tidy_part_reports_and_fails_on_its_violations() {
+    let marker = concat!("TO", "DO");
+    let planted = Workspace::new("part", &format!("//! Solver.\n// {marker}: planted\n"));
+
+    let sources = planted.run_from("crates/solver", &["tidy", "--part", "sources"]);
+    let report = String::from_utf8(sources.stderr).expect("tidy reports in UTF-8");
+    assert!(reports_planted_marker(&report), "--part sources reports the marker: {report}");
+    assert!(!sources.status.success(), "--part sources fails on the marker: {report}");
+
+    let bogus = planted.run_from("crates/solver", &["tidy", "--part", "bogus"]);
+    let refusal = String::from_utf8(bogus.stderr).expect("tidy reports in UTF-8");
+    assert!(!bogus.status.success(), "an unknown part fails: {refusal}");
+    assert!(refusal.contains("sources, documents or references"), "names the parts: {refusal}");
 }

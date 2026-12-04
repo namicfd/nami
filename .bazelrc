@@ -1,0 +1,74 @@
+# Bazel settings shared by every checkout. bazel/README.md maps each config to its `just` recipe.
+# Machine-local settings (caches, job limits, linker) go in the gitignored .bazelrc.local, which
+# bazel/bazel.sh writes, or in ~/.bazelrc.
+
+common --enable_bzlmod
+# Locally, a change to MODULE.bazel updates MODULE.bazel.lock; --config=ci refuses a stale one.
+common --lockfile_mode=update
+
+build --incompatible_strict_action_env
+# Bazel's convenience links go in .bazel/ (.bazel/bin, .bazel/testlogs, ...), never as bazel-*
+# at the root: tidy and the ratchet skip .bazel/ at the root like target/, .bazelignore keeps
+# Bazel's own globs out of it, and .gitignore keeps it out of git.
+build --symlink_prefix=.bazel/
+test --test_output=errors
+# xtask's test binaries run only through xtask_test.sh, in a copy of their declared data
+# (bazel/xtask.bzl); `bazel test` builds them, so the aspects lint them, but does not run them.
+test --test_tag_filters=-xtask_test_binary
+test --test_summary=terse
+
+# .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
+build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
+
+# Cargo.toml's `[profile.dev.package."*"] opt-level = 2`: the dependencies, every crate from an
+# external repository, are optimised in development and test builds; the xtask tests and the
+# ratchet spend most of their time in `syn`. The flag follows Bazel's own -Copt-level, so it
+# wins; --config=release puts opt-level 3 back, as cargo's release profiles do.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=2
+# The dev profile keeps debug assertions, and with them overflow checks, at every opt-level;
+# rustc turns them off above opt-level 0 unless told, so the dependencies need the flag.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
+
+# Workspace clippy and rustfmt configuration.
+build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+
+# --config=clippy: the clippy aspect on every target, warnings denied, as `just clippy`.
+build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
+build:clippy --output_groups=+clippy_checks
+build:clippy --@rules_rust//rust/settings:clippy_flag=-Dwarnings
+
+# --config=rustfmt: rustfmt --check on every target, as `just fmt-check` for the workspace.
+build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:rustfmt --output_groups=+rustfmt_checks
+
+# --config=check: `bazel test //... --config=check` is `just check`: formatting, clippy, tidy
+# (//:tidy_*) and every test and doctest. It also runs cargo deny (//:deny_*).
+build:check --config=clippy
+build:check --config=rustfmt
+
+# --config=dylint: the dylint library on every target, as `just dylint`. The driver links
+# against the nightly compiler, so the whole build switches to the nightly.
+build:dylint --@rules_rust//rust/toolchain/channel=nightly
+build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
+build:dylint --output_groups=+dylint_checks
+
+# --config=release: Cargo.toml's release profile: opt-level 3 everywhere, overflow checks on and
+# debug assertions off. The per-crate flags follow the default build's, so they win over it.
+build:release --compilation_mode=opt
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
+build:release --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=off
+build:release --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
+build:release --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
+
+# --config=release-checked: Cargo.toml's profile, release with debug assertions, as
+# `just test-checked`.
+build:release-checked --config=release
+build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Cdebug-assertions=on
+build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
+build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on
+
+# --config=ci: what CI adds. MODULE.bazel.lock must be current, so that no fetch resolves anew.
+common:ci --lockfile_mode=error
+
+try-import %workspace%/.bazelrc.local

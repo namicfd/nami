@@ -12,9 +12,21 @@
 
 use super::scope::{EarlierReview, review_from_json};
 use crate::issue::github::{
-    Comment, GitHub, GitHubCli, Issue, LabelEvent, optional_string, string_at,
+    Comment, Edits, GitHub, GitHubCli, Issue, LabelEvent, optional_string, string_at,
 };
 use crate::json::{self, Value};
+
+/// What the review weighs a described issue's workability by, as `cargo xtask task ready` does
+/// ([`Forge::issue_history`]). None of it reaches the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueHistory {
+    /// Its label events, oldest first.
+    pub events: Vec<LabelEvent>,
+    /// Its comments, by anyone, oldest first.
+    pub comments: Vec<Comment>,
+    /// Who last changed its text and its comments' texts, read after the comments.
+    pub edits: Edits,
+}
 
 /// What the review commands read about a pull request. Its title and body are the author's
 /// text: the review reads them as data.
@@ -171,13 +183,16 @@ pub trait Forge {
     /// When GitHub cannot be asked, or answers in another shape.
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String>;
 
-    /// Issue `number`'s label events, oldest first, and its comments: what `cargo xtask task
-    /// ready` judges a pending decision by. The review never writes them out.
+    /// The label events of issue `read`, as [`Forge::issue`] read it, oldest first, its
+    /// comments, and who last changed its text and its comments' texts, read in that order: the
+    /// edits vouch for `read` and those comments as they were read, and a text that changed
+    /// since is nobody's ([`GitHub::edits`]). What `cargo xtask task ready` judges a pending
+    /// decision and an edited issue by (ADR-20261203-2138); the review never writes them out.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked, or answers in another shape.
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String>;
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String>;
 
     /// Every review on pull request `number`, oldest first, as REST lists them: what
     /// [`super::scope`] finds the reviewer app's verdicts in.
@@ -316,8 +331,11 @@ impl Forge for GitHubCli {
         GitHub::issue(self, number)
     }
 
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
-        Ok((GitHub::label_events(self, number)?, GitHub::comments(self, number)?))
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String> {
+        let events = GitHub::label_events(self, read.number)?;
+        let comments = GitHub::comments(self, read.number)?;
+        let edits = GitHub::edits(self, read, &comments)?;
+        Ok(IssueHistory { events, comments, edits })
     }
 
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {

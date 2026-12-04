@@ -1,0 +1,7 @@
+"""Helpers of the Bazel proof of concept."""
+
+load("//bazel:cargo_package.bzl", "all_files")
+
+exports_files(["checkout_test.sh", "ratchet.sh", "xtask_test.sh"])
+
+all_files()

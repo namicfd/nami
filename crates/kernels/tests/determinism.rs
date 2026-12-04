@@ -1,0 +1,134 @@
+//! Determinism probe (ADR-0005): the kernels' results on fixed inputs, bit for bit.
+//!
+//! Every build of the kernels must give exactly these bits: cargo and Bazel, in the dev, release
+//! and release-checked profiles. A failure means that two builds disagree on a result, so a
+//! compiler flag, a crate feature or a dependency differs between them; find that difference
+//! instead of updating a golden. The goldens were taken from `cargo test` in the dev profile.
+//! A deliberate change to a kernel's results updates them, and its PR is `changes-results`.
+//!
+//! Run the tests with `--nocapture` to print every result as hex bits.
+
+use std::mem::swap;
+
+use kernels::math::sqrt;
+use kernels::reduce::{sum_compensated, sum_fixed};
+use kernels::update::update_pencil;
+
+/// One pencil of the probe: 125 chunks of `sum_fixed`'s 8 lanes and a remainder of 3.
+type Pencil = [f64; 1003];
+
+/// Golden bits of `sum_fixed` over [`inputs`].
+const SUM_FIXED: u64 = 0x40E7_8207_A453_DED6;
+/// Golden bits of `sum_compensated` over [`inputs`].
+const SUM_COMPENSATED: u64 = 0x40E7_8207_A453_DED7;
+/// Golden checksum of `sqrt` of each input's magnitude.
+const SQRT: u64 = 0x4C6B_E7BF_C272_5635;
+/// Golden checksum of the polynomial evaluated with `mul_add`.
+const FUSED: u64 = 0x31D3_9C76_398C_D921;
+/// Golden checksum of the same polynomial evaluated with a separate multiply and add.
+const UNFUSED: u64 = 0x6CB0_E716_0F09_66A8;
+/// Golden checksum of the state after [`STEPS`] steps of periodic upwind advection.
+const ADVECTED: u64 = 0xE966_AEE3_C2DA_5EEB;
+/// Golden bits of the advected state's compensated total.
+const ADVECTED_TOTAL: u64 = 0x40E7_8207_A453_DED7;
+
+/// Time steps of the advection probe.
+const STEPS: u32 = 100;
+/// The Courant number of the advection probe: inexact in binary, so every step rounds.
+const COURANT: f64 = 0.3;
+
+/// The fixed inputs: alternating signs and magnitudes from 0.17 to about 480, none exact.
+fn inputs() -> Pencil {
+    let mut values = [0.0_f64; 1003];
+    let mut index = 0.0_f64;
+    let mut sign = 1.0_f64;
+    for value in &mut values {
+        *value = sign * (index + 0.5) / 3.0 + (index * index) / 7.0e3;
+        index += 1.0;
+        sign = -sign;
+    }
+    assert_eq!(index.to_bits(), 1003.0_f64.to_bits(), "every value was written");
+    assert!(values.iter().all(|value| value.is_finite()), "the inputs must be finite");
+    values
+}
+
+/// FNV-1a over the bits of `values`: equal checksums mean equal bits, up to a collision.
+fn checksum(values: &[f64]) -> u64 {
+    assert!(!values.is_empty(), "a checksum needs values");
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    for value in values {
+        hash = (hash ^ value.to_bits()).wrapping_mul(0x0100_0000_01B3);
+    }
+    assert_ne!(hash, 0, "a zero checksum is indistinguishable from a missing golden");
+    hash
+}
+
+/// Prints `name`'s bits as hex and asserts them against the golden.
+fn check(name: &str, bits: u64, golden: u64) {
+    assert!(!name.is_empty(), "every result has a name");
+    println!("{name} = {bits:#018x}");
+    assert_eq!(bits, golden, "{name}: {bits:#018x}, golden {golden:#018x}: the build changed it");
+}
+
+/// Advects `state` with periodic upwind fluxes at unit velocity for [`STEPS`] steps.
+fn advect(mut state: Pencil) -> Pencil {
+    let mut flux = [0.0_f64; 1004];
+    let mut state_next = [f64::NAN; 1003];
+    for _ in 0..STEPS {
+        let (inflow, faces) = flux.split_first_mut().expect("the flux has faces");
+        *inflow = *state.last().expect("the pencil has cells");
+        for (face, &cell) in faces.iter_mut().zip(&state) {
+            *face = cell;
+        }
+        update_pencil(&state, &flux, COURANT, &mut state_next);
+        swap(&mut state, &mut state_next);
+    }
+    assert!(state.iter().all(|value| value.is_finite()), "the advected state must be finite");
+    state
+}
+
+// Goal: both reductions give the same bits in every build.
+#[test]
+fn reductions_match_goldens() {
+    let values = inputs();
+    check("sum_fixed", sum_fixed(&values).to_bits(), SUM_FIXED);
+    check("sum_compensated", sum_compensated(&values).to_bits(), SUM_COMPENSATED);
+}
+
+// Goal: libm's square root, behind kernels::math, gives the same bits in every build.
+#[test]
+fn sqrt_matches_golden() {
+    let mut roots = inputs();
+    for root in &mut roots {
+        *root = sqrt(root.abs());
+    }
+    check("sqrt", checksum(&roots), SQRT);
+}
+
+// Goal: an explicit mul_add is fused in every build, and a separate multiply and add never
+// is: the two evaluations differ, and each gives the same bits in every build.
+#[test]
+fn mul_add_is_fused_only_where_written() {
+    let mut fused = inputs();
+    let mut unfused = inputs();
+    for value in &mut fused {
+        let scaled = *value / 300.0;
+        *value = scaled.mul_add(scaled.mul_add(scaled.mul_add(0.1, -0.7), 1.3), -0.9);
+    }
+    for value in &mut unfused {
+        let scaled = *value / 300.0;
+        *value = ((scaled * 0.1 - 0.7) * scaled + 1.3) * scaled - 0.9;
+    }
+    assert_ne!(checksum(&fused), checksum(&unfused), "rounding must tell fused from unfused");
+    check("fused", checksum(&fused), FUSED);
+    check("unfused", checksum(&unfused), UNFUSED);
+}
+
+// Goal: a hundred conservative updates give the same state, and the same total, in every
+// build.
+#[test]
+fn advection_matches_golden() {
+    let state = advect(inputs());
+    check("advected", checksum(&state), ADVECTED);
+    check("advected_total", sum_compensated(&state).to_bits(), ADVECTED_TOTAL);
+}

@@ -17,6 +17,12 @@
 //! Without a subcommand, both run in one process, for local use and the tests. See [`cli`] for
 //! the options.
 //!
+//! **No mutation testing in CI.** CI observes and judges with `--no-mutants`
+//! (ADR-20261204-2002): the verdict then rests on every other check, a note says that mutation
+//! testing is off, and the nightly `mutants (full)` run tests `xtask`'s rule code after merge
+//! (the lint library's gets none in CI). What
+//! this module says about mutants holds for a run without the flag.
+//!
 //! **Two classes.** Each rule-path diff is additive or an edit ([`class`]). An additive diff
 //! adds rules and leaves every existing item as it is; it merges on the ratchet's proof alone,
 //! with no review by the reviewer app needed, though none of the app's requests for changes or
@@ -1187,7 +1193,7 @@ fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict
     };
     mutants::judge(&inputs, verdict);
     review_gate(base, tools, verdict);
-    conclude(verdict);
+    conclude(verdict, tools);
 }
 
 /// The step [`Step::Classify`]: whether the rule-path diff is additive or an edit. A diff that
@@ -1235,18 +1241,28 @@ fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict
 
 /// What the class leaves unproven, once every step has run. For an edit, the reviewer app's
 /// approval stands in for the hunks without a mutant: a test edited with the code it tests pins
-/// the edit, so mutants prove little there. Records nothing that can fail.
-fn conclude(verdict: &mut Verdict) {
+/// the edit, so mutants prove little there. With mutation testing off (`tools.mutants` false), no
+/// hunk is checked for a mutant, so the note counts none. Records nothing that can fail.
+fn conclude(verdict: &mut Verdict, tools: &Tools<'_>) {
+    let mutants = tools.mutants;
     let uncovered = mem::take(&mut verdict.uncovered);
+    assert!(mutants || uncovered.is_empty(), "without mutation testing no hunk is checked");
     let Some(class) = verdict.class.clone() else {
         return;
     };
     if class.is_edit() && verdict.progress.app_approved {
-        verdict.notes.push(format!(
-            "An edit to existing rule code: the reviewer app approved the head commit, which \
-             stands in for the {} hunk(s) without a mutant of their own.",
-            uncovered.len()
-        ));
+        let note = if mutants {
+            format!(
+                "An edit to existing rule code: the reviewer app approved the head commit, which \
+                 stands in for the {} hunk(s) without a mutant of their own.",
+                uncovered.len()
+            )
+        } else {
+            "An edit to existing rule code: the reviewer app approved the head commit; mutation \
+             testing is off, so no hunk was checked for a mutant."
+                .to_owned()
+        };
+        verdict.notes.push(note);
     } else {
         if let Some(what) = unapproved_edit(&class) {
             verdict.unprovable(Reason::UnapprovedEdit, what);

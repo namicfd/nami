@@ -220,6 +220,25 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "build-file-form",
+        kind: RuleKind::Source,
+        summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
+                  it, with no argument that can switch a test off.",
+        detail: "Reads every file named `BUILD.bazel` or `BUILD` that the source walk reads, \
+                 except the protected ones: the root `BUILD.bazel`, everything below \
+                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`, \
+                 which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
+                 comments and a docstring dropped, and must be exactly \
+                 `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
+                 `cargo_package(...)` with `name` as a string and `workspace_deps`, `data` \
+                 and `test_data` as lists of strings: no \
+                 `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
+                 expression. A string with a backslash is reported, since tidy does not \
+                 decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
+                 which are protected instead.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "callbacks-last",
         kind: RuleKind::Source,
         summary: "A parameter that is a callback comes after every parameter that is not.",
@@ -291,6 +310,26 @@ pub const RULES: &[Rule] = &[
         reference: "ADR-0001",
     },
     Rule {
+        id: "cargo-target-table",
+        kind: RuleKind::Source,
+        summary: "No package manifest but the lints' and those below `bazel/` has a Cargo \
+                  target table (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]` or `[[example]]`) \
+                  or a `[package]` key `build` or `auto*`, which `cargo_package` does not read.",
+        detail: "Reads every `Cargo.toml` that the source walk reads below the root, except \
+                 `lints/Cargo.toml`, whose `[lib]` sets dylint's `cdylib` crate type and which \
+                 `.github/CODEOWNERS` protects instead, and those below `bazel/`; the path \
+                 decides, so this covers every manifest that `cargo_package` builds. Reports a \
+                 header whose first key is one of the five tables, a key of the root table \
+                 that starts with one (`lib.path = ...`, `test = [...]`), a `[package]` key \
+                 `build`, `autolib`, `autobins`, `autotests`, `autobenches` or \
+                 `autoexamples`, in that table, as `package.build` or in `package = { ... }`, \
+                 and a line that starts with a byte order mark, which cargo skips at the start \
+                 of a file. The macro builds the targets that Cargo finds by its default layout \
+                 and refuses a `build.rs`, so a table or key would make Bazel build other code \
+                 than cargo. Not seen: a key spelled with an escape, which tidy does not decode.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "comment-history",
         kind: RuleKind::Source,
         summary: "No Rust comment names an issue or pull request number (`#<n>`) or a review \
@@ -327,8 +366,9 @@ pub const RULES: &[Rule] = &[
                  found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
                  `include!` whatever its argument, and otherwise looks at the first argument \
                  when that is a string literal, raw strings included. The walk skips the \
-                 root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`, tidy's \
-                 fixtures (`xtask/fixtures/`), and every nested checkout, a directory that \
+                 root's `.git/`, `target/`, `docs/`, `.claude/` and `.bazel/`, \
+                 `lints/target/`, tidy's fixtures (`xtask/fixtures/`), and every nested \
+                 checkout, a directory that \
                  holds a `.git` file or directory; any other directory is read, such as a \
                  `docs/` or `target/` module directory. Allowed: variables that hold no path, \
                  such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")` or `option_env!` of it as \
@@ -370,7 +410,13 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
                   rule, a lint that is switched on, or a planned mechanism that exists.",
-        detail: "",
+        detail: "Reads the tags in backticks from the first `## ` heading on, outside fenced code \
+                 blocks, and reports every fence line that readers may take differently, and every \
+                 line that starts an HTML block, as `doc-tool-name` does, because such a line \
+                 decides which tags are read. A foreign \
+                 gate (`--policy`) skips the `[tidy:<name>]` and `[planned:<name>]` tags, whose \
+                 names this binary's registry decides, and checks the others against the tree's \
+                 own lint tables and `lints/` declarations.",
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
@@ -379,23 +425,57 @@ pub const RULES: &[Rule] = &[
         summary: "The rules of `docs/TIGER_STYLE.md` do not name a checking tool in their prose: \
                   the tag names the mechanism, and what it sees and misses is in the registry and \
                   in this document.",
-        detail: "Read from the first `## ` heading on, outside fenced code blocks, line by \
-                 line and ignoring case. It reports the words `tidy`, `clippy`, `dylint`, \
-                 `rustfmt`, `rustc`, `lints`, `nextest`, `miri`, `cargo-deny` and \
-                 `cargo-mutants`, and the phrases `cargo deny`, `cargo mutants` and `the lint`, \
-                 as whole words in the prose outside code spans. A dash ends a word, so \
-                 `clippy-clean` is reported. A code span counts when it runs that tool: the \
-                 name alone or followed by arguments, after any `VAR=value` words, and after a \
-                 runner (`just`, `cargo` or `cargo xtask`) and the options that precede the tool \
-                 (`+nightly`, `--locked`), such as `cargo xtask tidy` or `just dylint`; so a tag, \
-                 `clippy.toml` and `clippy::float_cmp` are not reported. `just` alone is left \
-                 out because it is an everyday English word. A rule line with an odd number of \
-                 backticks is reported too, because a code span that runs across lines would \
-                 swap code and prose. Known false positives, which have to be reworded: tidy as \
-                 an English adjective, and lints as a verb. Not seen: a phrase broken across two \
-                 lines, and prose that describes a check without naming its tool, such as a \
-                 list of the syntax a rule reports. A foreign gate (`--policy`) runs this rule \
-                 too, because it reads only the style guide's text.",
+        detail: "Read from the first `## ` heading on, outside fenced code blocks, line by line \
+                 and ignoring case. A code block closes as in CommonMark, at a bare fence of its \
+                 opening fence's character (backtick or tilde) that is at least as long. From the \
+                 top of the guide, the legend included, every fence-like line (three or more \
+                 backticks or tildes) is reported unless it is a plain three-backtick fence, alone \
+                 on its line after fewer than four columns of spaces or tabs, that opens a block, \
+                 with an info string or none, or a bare one that closes it: a tilde or longer \
+                 fence, a fence-like line inside a block, a line that starts like a fence but is \
+                 inline code, a fence indented four or more columns, a fence after a list or \
+                 block-quote marker on its line, such as `- ` or `> ` before three backticks, a \
+                 fence after a whitespace character other than a space or a tab, a line inside a \
+                 block that holds more than spaces and tabs and is indented less than its opening \
+                 fence, which in a list item ends the block, and a fence whose block never closes. \
+                 So is every line outside a code block that starts an HTML block (`<` and then a \
+                 letter, `/`, `!` or `?`, after any list or block-quote markers), other than an \
+                 HTML comment that closes on its line (the line holds `-->`), because CommonMark \
+                 reads the lines after it as raw HTML, fences included. On a guide with none of \
+                 these, CommonMark, at the top level or in a list item, and a reader that toggles \
+                 at every line that starts with three backticks agree on which lines are fenced \
+                 code, so no rule line is read as code without a report. Indented code, which has \
+                 no fence, is read as rule lines and checked as prose. It reports the words \
+                 `tidy`, `clippy`, `dylint`, `rustfmt`, `rustc`, `lints`, `nextest`, `miri`, \
+                 `cargo-deny` and `cargo-mutants`, and the phrases `cargo deny`, `cargo mutants` \
+                 and `the lint`, as whole words in the prose outside code spans. A dash ends a \
+                 word, so `clippy-clean` is reported. A code span counts when one of its commands \
+                 runs that tool. Commands end at `;`, `&`, pipes and parentheses outside quotes, \
+                 and quotes around a word are dropped. A command runs the tool when the tool's \
+                 name comes first, alone or followed by arguments, after any `VAR=value` words, \
+                 the wrappers `command`, `env`, `exec`, `nice`, `sudo`, `time`, `timeout \
+                 <duration>` and `rustup run <toolchain>` with their options, and a runner \
+                 (`just`, `cargo` or `cargo xtask`) with the options that precede the tool \
+                 (`+nightly`, `--locked`, `--color always`), such as `cargo xtask tidy` or `cd x \
+                 && env -u A just dylint`; so a tag, `clippy.toml` and `clippy::float_cmp` are not \
+                 reported. A word after an option is read both as its value and as the command. \
+                 `rustup`'s options may come before `run`, as in `rustup -v run stable`. When a \
+                 quote never closes, words end at whitespace and at those characters wherever they \
+                 are, and quotes around a word are still dropped, so `'tidy` is reported. `just` \
+                 alone is left out because it is an everyday English word. A rule line with an odd \
+                 number of backticks is reported too, because a code span that runs across lines \
+                 would swap code and prose. Known false positives, which have to be reworded: tidy \
+                 as an English adjective, lints as a verb, and a span such as `cargo --locked \
+                 build tidy`, where `build` could be the value of `--locked`, and a fence indented \
+                 four or more columns inside a list item, which CommonMark reads as a fence, and a \
+                 line that starts with `<` and a letter but no HTML block, such as a paragraph \
+                 line that starts with `<span>` or an incomplete tag, which CommonMark reads as \
+                 text. Not seen: a phrase broken across two lines; other wrappers, such as \
+                 `xargs`; a quote inside a word, as in `cargo cl\"ip\"py`; a command substitution \
+                 inside double quotes; a command passed as one quoted argument, as in `env -S \
+                 \"cargo clippy\"`; and prose that describes a check without naming its tool, such \
+                 as a list of the syntax a rule reports. A foreign gate (`--policy`) runs this \
+                 rule too, because it reads only the style guide's text.",
         reference: "TIGER_STYLE.md, How rules are enforced",
     },
     Rule {
@@ -909,7 +989,11 @@ pub const BUILT: &[Built] = &[
 ///
 /// A tree from another revision, whose registry differs, fails them by construction, so they
 /// are skipped when tidy judges such a tree (`cargo xtask tidy --root <dir> --policy <dir>`).
-pub const REGISTRY_BOUND_RULES: [&str; 2] = ["doc-tag", "planned-task"];
+/// A new rule that reads this registry, such as one that checks names against [`RULES`] or
+/// [`PLANNED`], must be listed here, or the foreign gate fails every pull request that changes
+/// the registry. `doc-tag` is not listed: it reads the registry only for `[tidy:<name>]` and
+/// `[planned:<name>]` tags, and a foreign gate skips those tags but checks the others.
+pub const REGISTRY_BOUND_RULES: [&str; 1] = ["planned-task"];
 
 /// True if `relative` is one of the `allowed` files or lies inside one of the directories.
 #[must_use]

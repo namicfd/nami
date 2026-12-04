@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Runs one xtask test binary in a real copy of its declared data, one process per test.
+#
+# xtask's tests find the workspace root from the current directory and walk the tree; some of
+# its checks reject symlinks. Bazel's runfiles are symlinks, so this copies them into
+# $TEST_TMPDIR/checkout, dereferenced, and runs the tests there. Only declared data is copied:
+# the test sees exactly its inputs, which is what makes its cached result trustworthy.
+#
+# The tests are written for nextest, which runs each test in a process of its own: some name
+# scratch directories by process id, some change process-wide state. So this lists the tests
+# (the arguments filter them, as libtest's do) and runs each one alone, like nextest.
+#
+# Usage: xtask_test.sh <test binary> <xtask binary> [libtest filters and --skip...]
+set -euo pipefail
+
+runfiles="$PWD"
+test_relative="$1"
+xtask_relative="$2"
+test_binary="$runfiles/$test_relative"
+xtask_binary="$runfiles/$xtask_relative"
+shift 2
+
+checkout="$TEST_TMPDIR/checkout"
+mkdir -p "$checkout"
+# Copy the data, not the two binaries.
+(cd "$runfiles" && find -L . -type f ! -path "./$test_relative" ! -path "./$xtask_relative" \
+  -print0 | cpio --null --quiet -pdmL "$checkout")
+
+# git must not find a repository above the copy: the output base may sit inside a checkout.
+export GIT_CEILING_DIRECTORIES="$TEST_TMPDIR"
+# A private scratch directory, short enough for unix socket paths (sccache's): not the shared
+# /tmp, where pid-named scratch directories of earlier runs linger.
+scratch="$(mktemp -d /tmp/nami-bazel.XXXXXX)"
+trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
+export TMPDIR="$scratch"
+export CARGO_BIN_EXE_xtask="$xtask_binary"
+export HOME="${HOME:-$TEST_TMPDIR/home}"
+mkdir -p "$HOME"
+cd "$checkout"
+
+"$test_binary" --list --format terse "$@" | sed -n 's/: test$//p' > "$TEST_TMPDIR/tests.txt"
+count="$(wc -l < "$TEST_TMPDIR/tests.txt")"
+# A filter that matches nothing, such as a renamed test, would pass with "0 passed": refuse it,
+# and with --exact, refuse fewer tests than the names given. A binary run without arguments may
+# hold no test (xtask's binary has none yet).
+exact=false
+names=0
+skip_next=false
+for arg in "$@"; do
+  if [[ "$skip_next" == true ]]; then
+    skip_next=false
+    continue
+  fi
+  case "$arg" in
+    --skip) skip_next=true ;;
+    --exact) exact=true ;;
+    -*) ;;
+    *) names=$((names + 1)) ;;
+  esac
+done
+if [[ "$#" -gt 0 && "$count" -eq 0 ]]; then
+  echo "xtask_test.sh: the arguments $* select no test of $test_relative" >&2
+  exit 1
+fi
+if [[ "$exact" == true && "$names" -gt 0 && "$count" -ne "$names" ]]; then
+  echo "xtask_test.sh: $names exact names given, $count tests found; is one renamed?" >&2
+  exit 1
+fi
+outputs="$TEST_TMPDIR/outputs"
+mkdir -p "$outputs"
+
+run_one() {
+  local name="$1"
+  local out="$outputs/${name//::/__}"
+  if "$test_binary" --exact "$name" > "$out.log" 2>&1; then
+    : > "$out.ok"
+  fi
+}
+export -f run_one
+export test_binary outputs
+xargs -P "${NAMI_TEST_PROCESSES:-4}" -I{} bash -c 'run_one "$1"' _ {} < "$TEST_TMPDIR/tests.txt"
+
+failed=0
+while read -r name; do
+  if [[ ! -e "$outputs/${name//::/__}.ok" ]]; then
+    echo "---- $name ----"
+    cat "$outputs/${name//::/__}.log"
+    failed=$((failed + 1))
+  fi
+done < "$TEST_TMPDIR/tests.txt"
+passed=$((count - failed))
+echo "test result: $([[ $failed -eq 0 ]] && echo ok || echo FAILED). $passed passed; $failed failed"
+[[ $failed -eq 0 ]]
