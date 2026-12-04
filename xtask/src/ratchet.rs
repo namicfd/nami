@@ -1484,6 +1484,15 @@ mod tests {
         assert_eq!(fixed.seed("c", "t"), 3);
     }
 
+    // Goal: `Compared` shows its two trees; its tools hold trait objects, so they are elided.
+    #[test]
+    fn compared_debug_shows_the_trees() {
+        let tools = super::plain_tools();
+        let compared =
+            super::Compared { base: Path::new("base"), head: Path::new("head"), tools: &tools };
+        assert_eq!(format!("{compared:?}"), r#"Compared { base: "base", head: "head", .. }"#);
+    }
+
     // Goal: observations of another commit or another PR head are no verdict; observations
     // that record neither, or the same ones, are judged.
     #[test]
