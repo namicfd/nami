@@ -147,9 +147,10 @@ struct Visitor<'a> {
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
     /// The innermost function around the current item: its name, and its number in the order
-    /// the walk entered functions, which tells apart functions of the same name. An item or raw
-    /// tokens (a macro's, an attribute's arguments) inside a function belong to no function, so
-    /// no row of [`INDIRECTION_EXCEPTIONS`] excuses them.
+    /// the walk entered functions, which tells apart functions of the same name. An item other
+    /// than a function item, and raw tokens (a macro's, an attribute's arguments), inside a
+    /// function belong to no function, so no row of [`INDIRECTION_EXCEPTIONS`] excuses them; a
+    /// nested function item is a function of its own.
     function: Option<(Ident, u32)>,
     /// The number of functions the walk has entered so far.
     functions_entered: u32,
@@ -366,7 +367,8 @@ impl Visitor<'_> {
         self.const_holds_tolerance = outer.holds_tolerance;
     }
 
-    /// Applies the rules that can be decided on tokens to one token sequence of a macro body.
+    /// Applies the bans and the tolerance rule to one token sequence of a macro body;
+    /// [`Self::check_token_indirections`] applies `kernel-indirection` to the whole body.
     fn check_macro_tokens(&mut self, sequence: &[TokenTree]) {
         let found = tokens::findings(sequence);
         for segment in found.path_starts {
