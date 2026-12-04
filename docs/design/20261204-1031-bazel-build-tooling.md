@@ -95,8 +95,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    2. **CI on nami-home with a shared cache.** The gate's jobs on the self-hosted runner
       (ADR-20261203-0937) run `bazel/check-full.sh --config=ci`, with the disk and repository
       caches in one directory on the host that every job shares. `--config=ci` refuses a stale
-      `MODULE.bazel.lock`. The daily bump (point 6) starts here. The `just` jobs stay as a
-      shadow until phase 2 has a week of agreeing runs, then are removed.
+      `MODULE.bazel.lock`. The weekly bump and its check (points 6 and 7) start here. The
+      `just` jobs stay as a shadow until phase 2 has a week of agreeing runs, then are removed.
    3. **GitHub-hosted runners.** The jobs that run on GitHub's runners (macOS, the
       merge-queue checks) move to Bazel with a remote cache or a cache action, once its cost and
       trust are measured; a cache that a fork's PR can write to is never read by the gate.
