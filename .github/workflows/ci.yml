@@ -68,7 +68,8 @@ jobs:
       # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
       # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
       # the downloaded packages are cached, keyed on the runner's image and the names the step
-      # may install (`.github/actions/mesa-cache`), and the job's last step saves them on a miss.
+      # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
+      # after a miss: pull requests and the merge queue restore `main`'s and save none.
       # The install has its own limit of 10 minutes, and the job's 25 hold those 10 and 15 for
       # the rest, so that a slow mirror leaves the tests their time, within the merge queue's 30
       # (ADR-20261203-0937, point 8). The home runner restores and saves no cache (point 7).
@@ -89,13 +90,14 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and the save step after the tests saves the download, unless a cache
-            # already holds the key.
+            # mirror, and on `main` the save step after the tests saves the download, unless a
+            # cache already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
               # A failed install from the cache can leave dpkg interrupted, and apt refuses to
-              # install until dpkg has finished configuring what it unpacked.
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does the gate.
               sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
@@ -151,10 +153,12 @@ jobs:
             echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
             exit 1
           fi
-      # After the tests, whatever they concluded: the packages the install downloaded, for the
-      # next job on this runner image.
+      # After the tests, whatever they concluded, and on `main` only: the packages the install
+      # downloaded, for the next job on this runner image.
       - name: Save Mesa's packages for the next job on this image
-        if: always() && runner.environment == 'github-hosted' && steps.mesa.outputs.save == 'true'
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/mesa-debs
@@ -187,13 +191,14 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and the save step after the tests saves the download, unless a cache
-            # already holds the key.
+            # mirror, and on `main` the save step after the tests saves the download, unless a
+            # cache already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
               # A failed install from the cache can leave dpkg interrupted, and apt refuses to
-              # install until dpkg has finished configuring what it unpacked.
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does the gate.
               sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
@@ -207,10 +212,12 @@ jobs:
           fi
       - name: just test-checked
         run: just test-checked
-      # After the tests, whatever they concluded: the packages the install downloaded, for the
-      # next job on this runner image.
+      # After the tests, whatever they concluded, and on `main` only: the packages the install
+      # downloaded, for the next job on this runner image.
       - name: Save Mesa's packages for the next job on this image
-        if: always() && runner.environment == 'github-hosted' && steps.mesa.outputs.save == 'true'
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/mesa-debs

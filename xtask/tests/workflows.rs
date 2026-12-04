@@ -232,10 +232,10 @@ const MESA: &str = concat!(
     "            || missing+=(mesa-vulkan-drivers)\n",
     "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
     " || missing+=(libvulkan1)\n",
-    "          sudo dpkg --configure -a\n",
-    "          sudo apt-get install -y -q --no-install-recommends --download-only",
+    "              sudo dpkg --configure -a\n",
+    "              sudo apt-get install -y -q --no-install-recommends --download-only",
     " \"${missing[@]}\"\n",
-    "          sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
+    "              sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
 );
 
 /// The line that installs the downloaded packages from the cache's directory, after the
@@ -271,6 +271,8 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
         at("sudo dpkg --configure -a"),
         at(r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#),
+        // The install from the cache ends in `; }; then`, so a job's one line that is exactly
+        // `INSTALL` is the install after the download.
         at(INSTALL),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
