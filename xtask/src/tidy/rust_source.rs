@@ -12,10 +12,10 @@ use std::path::Path;
 use std::{cmp, mem};
 
 use proc_macro2::{Ident, Span, TokenTree, token_stream};
-use syn::parse::Parser;
+use syn::parse::{Parse, ParseStream, Parser};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::token::Comma;
+use syn::token::{Comma, If};
 use syn::visit::{self, Visit};
 use syn::{Attribute, Block, Expr, Signature, Type, UseTree, Visibility};
 
@@ -2013,18 +2013,96 @@ impl<'ast> Visit<'ast> for NameFinder {
         visit::visit_item_macro(self, node);
     }
 
-    // A macro call's tokens are read as items (`thread_local!`), comma-separated expressions
-    // (`assert!`) or statements. Failing those, and always for `macro_rules!`, each group after
-    // a `=>` is read so, with `$name` read as `name` and `$( .. )*` as what it repeats.
+    // A `matches!` call's pattern declares its bindings. Other macro calls' tokens are read as
+    // items (`thread_local!`), comma-separated expressions (`assert!`) or statements. Failing
+    // those, and always for `macro_rules!`, each group after a `=>` is read so, with `$name` read
+    // as `name`, a `$name` that the matchers declare a visibility (`$vis:vis`) left out, and
+    // `$( .. )*` read as what it repeats.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let is_definition = node.path.is_ident("macro_rules");
-        if is_definition || !self.visit_tokens(node.tokens.clone()) {
-            for body in arrow_bodies(&node.tokens) {
-                let _: bool = self.visit_tokens(without_metavariables(body));
+        let is_pattern_match =
+            node.path.segments.last().is_some_and(|last| last.ident == "matches");
+        if is_pattern_match && let Ok(matched) = node.parse_body_with(MatchesArguments::parse) {
+            self.visit_expr(&matched.scrutinee);
+            self.declare_bindings(&matched.pattern, Chooser::Code);
+            if let Some(guard) = &matched.guard {
+                self.visit_expr(guard);
             }
+        } else if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            let visibilities = visibility_fragments(&node.tokens);
+            for body in arrow_bodies(&node.tokens) {
+                let _: bool = self.visit_tokens(without_metavariables(body, &visibilities));
+            }
+        } else {
+            // The tokens parsed, and `visit_tokens` read them.
         }
         visit::visit_macro(self, node);
     }
+}
+
+/// The arguments of `matches!(scrutinee, pattern if guard)`.
+struct MatchesArguments {
+    /// The value matched.
+    scrutinee: Expr,
+    /// The pattern, whose names are bindings.
+    pattern: syn::Pat,
+    /// The guard after `if`, if any.
+    guard: Option<Expr>,
+}
+
+impl Parse for MatchesArguments {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let scrutinee = input.parse()?;
+        let _: Comma = input.parse()?;
+        let pattern = syn::Pat::parse_multi_with_leading_vert(input)?;
+        let guard = if input.peek(If) {
+            let _: If = input.parse()?;
+            Some(input.parse()?)
+        } else {
+            None
+        };
+        let _: Option<Comma> = input.parse()?;
+        Ok(Self { scrutinee, pattern, guard })
+    }
+}
+
+/// The names of the metavariables that the matchers in `tokens` declare as visibilities,
+/// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
+/// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`].
+fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut stack = vec![tokens.clone().into_iter()];
+    let mut window: Vec<TokenTree> = Vec::new();
+    for _ in 0..MACRO_TOKENS_MAX {
+        let Some(rest) = stack.last_mut() else {
+            break;
+        };
+        let Some(token) = rest.next() else {
+            let _: Option<token_stream::IntoIter> = stack.pop();
+            window.clear();
+            continue;
+        };
+        if let TokenTree::Group(group) = &token {
+            stack.push(group.stream().into_iter());
+            window.clear();
+            continue;
+        }
+        window.push(token);
+        if let [
+            ..,
+            TokenTree::Punct(dollar),
+            TokenTree::Ident(name),
+            TokenTree::Punct(colon),
+            TokenTree::Ident(kind),
+        ] = window.as_slice()
+            && dollar.as_char() == '$'
+            && colon.as_char() == ':'
+            && kind == "vis"
+        {
+            found.push(name.to_string());
+        }
+    }
+    found
 }
 
 /// The comma-separated expressions of a macro call such as `assert!(a, "b")`.
@@ -2080,10 +2158,13 @@ impl TokenFrame {
     }
 }
 
-/// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, and `$( .. ) sep op`
-/// becomes what it repeats, once. Walks the nested groups with a stack, so it is bounded by
-/// [`MACRO_TOKENS_MAX`]; beyond that it gives no tokens.
-fn without_metavariables(tokens: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
+/// `tokens` of a `macro_rules!` body as plain Rust: `$name` becomes `name`, a `$name` among
+/// `visibilities` goes, and `$( .. ) sep op` becomes what it repeats, once. Walks the nested groups
+/// with a stack, so it is bounded by [`MACRO_TOKENS_MAX`]; beyond that it gives no tokens.
+fn without_metavariables(
+    tokens: proc_macro2::TokenStream,
+    visibilities: &[String],
+) -> proc_macro2::TokenStream {
     let mut stack = vec![TokenFrame::new(tokens, None)];
     for _ in 0..MACRO_TOKENS_MAX {
         let Some(frame) = stack.last_mut() else {
@@ -2111,6 +2192,7 @@ fn without_metavariables(tokens: proc_macro2::TokenStream) -> proc_macro2::Token
             }
             Some(TokenTree::Punct(punct)) if punct.as_char() == '$' => match frame.rest.next() {
                 Some(TokenTree::Group(group)) => stack.push(TokenFrame::new(group.stream(), None)),
+                Some(TokenTree::Ident(name)) if visibilities.iter().any(|vis| name == vis) => {}
                 Some(named) => frame.written.push(named),
                 None => frame.written.push(TokenTree::Punct(punct)),
             },
@@ -2904,6 +2986,19 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(arms).len(), 1, "a call's arms; an arrow before no group reads nothing");
         let mixed = "fn a() { n!(x, { let tmp = 1; } => { let buf = 2; }); }";
         assert_eq!(tooling(mixed).len(), 1, "what precedes an arrow is not read");
+        let crate_file = |text: &str| naming_at("crates/solver/src/example.rs", text);
+        let pattern = "fn a() { matches!(b, Some(max_len) | Ok(tmp)); }";
+        assert_eq!(crate_file(pattern).len(), 2, "the bindings of a `matches!` pattern");
+        let guarded = "fn a() { core::matches!(b, Some(max_len) if max_len > c(|val| val),); }";
+        assert_eq!(crate_file(guarded).len(), 2, "with a guard, its closure, and a comma");
+        assert_eq!(crate_file("fn a() { matches!(b); }"), none, "a `matches!` without a pattern");
+        let visibility = "macro_rules! m { ($vis:vis $name:ident) => \
+                          { $vis struct $name { max_len: usize } }; }";
+        assert_eq!(crate_file(visibility).len(), 1, "a body whose `$vis` declares no name");
+        let nested = "macro_rules! m { ($($v:vis),*) => { $( $v fn buf() {} )* }; }";
+        assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
+        let other_kind = "macro_rules! m { ($v:ident) => { $v struct S; }; }";
+        assert_eq!(tooling(other_kind), none, "only a `vis` fragment is left out");
     }
 
     // Goal: a parameter that is not a callback may not follow one; a callback is a function

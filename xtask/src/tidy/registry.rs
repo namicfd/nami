@@ -83,7 +83,9 @@ pub const RULES: &[Rule] = &[
                  starts with an upper-case letter is taken for a constant or variant, not a \
                  binding. Reads a macro call's tokens as items, comma-separated expressions or \
                  statements, else each group after a `=>`, as in a `macro_rules!` rule's body, \
-                 where `$name` reads as `name` and `$( .. )*` as what it repeats, once; \
+                 where `$name` reads as `name`, a `$name` that a matcher declares `:vis` \
+                 goes, and `$( .. )*` reads as what it repeats, once; a `matches!` pattern's \
+                 bindings are read; \
                  tokens that parse as none of these are not read. An \
                  acronym in capitals before an abbreviation stays one segment (`IOCtx`), which \
                  `upper_case_acronyms` reports in type names.",
