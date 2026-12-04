@@ -969,3 +969,20 @@ fn app_debug_shows_the_reviewer() {
     let app = App { forge: &fake, poster: &fake, reviewer: REVIEWER };
     assert_eq!(format!("{app:?}"), r#"App { reviewer: "nami-reviewer[bot]", .. }"#);
 }
+
+// Goal: the reading client never sees the reviewer app's token, and the writing client acts
+// as it (ADR-0023, rule 2): swapping them, or giving both the token, fails here.
+#[test]
+fn only_the_writer_takes_the_review_token() {
+    let environment = |gh: &super::Gh| -> Vec<(String, Option<String>)> {
+        let tokens = |name: &str| (name == "NAMI_REVIEW_TOKEN").then(|| "write".to_owned());
+        let command = gh.command(&["x"], &tokens).expect("the token is set");
+        let text = |value: &std::ffi::OsStr| value.to_str().expect("UTF-8").to_owned();
+        command.get_envs().map(|(name, value)| (text(name), value.map(text))).collect()
+    };
+    let removed = ("NAMI_REVIEW_TOKEN".to_owned(), None);
+    let (reads, writes) = super::clients(Path::new("."));
+    assert_eq!(environment(&reads), [removed.clone()], "GH_TOKEN, the read token, is inherited");
+    let review = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
+    assert_eq!(environment(&writes), [review, removed]);
+}
