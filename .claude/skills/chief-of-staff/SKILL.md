@@ -147,11 +147,11 @@ of work is yours to choose.
     expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
     adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
     still blocks (the ADR's point 8): never push back on that finding.
-  - While a per-PR check runs for hours, don't schedule work that would set it off, such as
-    many small PRs to the paths it watches. Park such PRs until the check is made cheap; that
-    is a change of its own, and switching an advisory check off is the maintainer's call
-    (AGENTS.md, "Be pragmatic"). This is the one exception to "Fill to the agent limit" and
-    "Maximise parallelism" below.
+  - While a per-PR check runs for hours, order work so that the agents' slots go first to
+    lines that don't set it off, and start the PRs that would (such as many small PRs to the
+    paths it watches) after them. This only orders work: it never lowers the agent limit, and
+    when nothing else is startable, start them ("Fill to the agent limit" below,
+    ADR-20261203-1940, point 5).
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.
