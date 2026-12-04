@@ -744,8 +744,8 @@ mod tests {
         assert_eq!(config(&format!("note = {in_string}paths = [\"../libm\"]\n")), [2, 4]);
         assert_eq!(config("[alias]\nx = 1\n\u{feff}[patch.crates-io]\n"), [3]);
         assert_eq!(config("\u{feff}\n"), [1], "a mark alone on its line");
-        // In `[workspace.dependencies]` the key of a marked line is still read, so a rename
-        // there is reported by both rules.
+        // In `[workspace.dependencies]` the key of a marked line is still read: the mark is
+        // reported by `dependency-override`, and the rename by `runtime-dependency`.
         let table = "[workspace.dependencies]\n\u{feff}libm = { package = \"serde\" }\n";
         assert_eq!(workspace(table), [(2, overrides), (2, runtime)]);
         assert_eq!(workspace("[workspace]\nnote = \"a\u{feff}b\"\n"), [], "not at a line's start");
