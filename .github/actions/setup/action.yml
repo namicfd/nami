@@ -21,11 +21,11 @@ inputs:
       saves it.
     default: 'true'
 
-# Caches are saved only by runs on `main` (pushes and the schedule), and pull requests and the
-# merge queue only restore them. A cache saved in a pull request's scope serves only that
-# pull request, and with one per job and pull request they filled the repository's 10 GB, so
-# GitHub evicted `main`'s caches, the only ones every run can restore, within minutes. Saved only
-# from `main`, each cache exists once per key.
+# Caches are saved only by runs on `main` (pushes, the schedule and dispatches on `main`), and
+# pull requests and the merge queue only restore them. A cache saved in a pull request's scope
+# serves only that pull request; one per job and pull request would fill the repository's 10 GB,
+# and GitHub then evicts the least recently used entries, `main`'s, the only ones every run can
+# restore, first. Saved only from `main`, each cache exists once per key.
 runs:
   using: composite
   steps:
@@ -47,7 +47,10 @@ runs:
         SAVE_BUILD: ${{ inputs.save-build }}
       run: |
         known=(just cargo-nextest cargo-deny cargo-mutants cargo-dylint)
-        for tool in $TOOLS; do
+        # Split on any whitespace, newlines too, and selected from these words below. `read`
+        # fails at the end of its input without a NUL, which it never finds.
+        read -r -d '' -a words <<< "$TOOLS" || true
+        for tool in ${words[@]+"${words[@]}"}; do
           if [[ " ${known[*]} " != *" ${tool} "* ]]; then
             echo "::error::The setup action's input tools names '${tool}'; the pinned tools" \
               "are: ${known[*]}."
@@ -56,7 +59,7 @@ runs:
         done
         chosen=()
         for tool in "${known[@]}"; do
-          if [[ " ${TOOLS} " == *" ${tool} "* ]]; then
+          if [[ " ${words[*]-} " == *" ${tool} "* ]]; then
             chosen+=("$tool")
           fi
         done
@@ -92,8 +95,8 @@ runs:
           ~/.cargo/bin/dylint-link
         key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-mutants27.1.0-dylint6.4.0-${{ steps.tools.outputs.set }}
 
-    # Each `cargo install --locked name@version` line pins a tool: `cargo xtask doctor` reads the
-    # pins from these lines.
+    # Each `name@version` argument of these `cargo install --locked` lines pins a tool:
+    # `cargo xtask doctor` reads the pins from them.
     - name: Install pinned tools
       if: steps.tools-cache.outputs.cache-hit != 'true'
       shell: bash

@@ -396,8 +396,10 @@ const ON_MAIN: &str = "github.ref == 'refs/heads/main'";
 /// without `||` or a negation, one of which is [`ON_MAIN`]. Returns how many steps save a
 /// cache, or what is wrong with the first that is not checked so.
 ///
-/// Known limit: only GitHub's own cache action is recognised. A step that saves a cache through
-/// another action, or through the cache service from a script, is not counted.
+/// Known limits: only GitHub's own cache action is recognised. A step that saves a cache through
+/// another action, or through the cache service from a script, is not counted. And [`ON_MAIN`]
+/// also holds in a job started by `workflow_run`, `pull_request_target` or `issue_comment`,
+/// whose ref is the default branch; no such job uses a cache.
 fn check_cache_saves(text: &str) -> Result<usize, String> {
     let mut saves = 0;
     for step in steps(text) {
@@ -447,16 +449,25 @@ fn workflows_and_actions() -> Vec<String> {
 }
 
 // Goal: only runs on `main` save caches; pull requests and the merge queue restore `main`'s and
-// save none. A cache saved in a pull request's scope serves only that pull request, and
-// such caches filled the repository's 10 GB, so GitHub evicted `main`'s, the only ones every run
-// can restore, within minutes. Every step of a workflow or a composite action that saves a cache
-// is checked, and the setup action has two: its tools and its build output.
+// save none. A cache saved in a pull request's scope serves only that pull request; one per job
+// and pull request would fill the repository's 10 GB, and GitHub then evicts the least recently
+// used entries, `main`'s, the only ones every run can restore, first. Every step of a workflow or a
+// composite action that saves a cache is checked, and the setup action has two: its tools and its
+// build output.
 #[test]
 fn only_main_saves_caches() {
     let mut saves = 0;
     for file in workflows_and_actions() {
-        let found =
-            check_cache_saves(&read(&file)).unwrap_or_else(|error| panic!("{file}: {error}"));
+        let text = read(&file);
+        let found = check_cache_saves(&text).unwrap_or_else(|error| panic!("{file}: {error}"));
+        // Whatever the shape: a step the reader of steps missed, in a list it cannot read or
+        // behind a quoted `uses:`, still names the action on a line of its own.
+        let named = text.lines().filter(|line| {
+            let code = line.trim_start();
+            !code.starts_with('#')
+                && (code.contains("actions/cache@") || code.contains("actions/cache/save@"))
+        });
+        assert_eq!(named.count(), found, "{file}: every step that saves a cache is read");
         if file == ".github/actions/setup/action.yml" {
             assert_eq!(found, 2, "the setup action saves the tools and the build output");
         }
@@ -524,4 +535,36 @@ fn the_tools_are_saved_straight_after_their_install() {
     let key = "key: ${{ steps.tools-cache.outputs.cache-primary-key }}";
     assert!(save.lines.iter().any(|line| line == key), "saves under the key it restored");
     assert_eq!(save.block("path"), restore.block("path"), "saves the paths it restores");
+}
+
+// Goal: the setup action's two build-cache steps, the one that saves on `main` and the one that
+// only restores elsewhere, read the same cache: the same paths, key and restore keys. A cache's
+// version is a hash of its paths, so a path in one list and not the other would make every
+// pull request miss `main`'s build cache.
+#[test]
+fn both_build_cache_steps_read_the_same_cache() {
+    let action = steps(&read(".github/actions/setup/action.yml"));
+    let uses = |prefix: &str| {
+        let mut found = action
+            .iter()
+            .filter(|step| step.value("uses").is_some_and(|it| it.starts_with(prefix)));
+        let step = found.next().unwrap_or_else(|| panic!("a step uses `{prefix}`"));
+        assert!(found.next().is_none(), "one step uses `{prefix}`");
+        step
+    };
+    let saving = uses("actions/cache@");
+    let mut others =
+        action.iter().filter(|step| step.value("id").as_deref() != Some("tools-cache"));
+    let restore = others
+        .rfind(|step| step.value("uses").is_some_and(|it| it.starts_with("actions/cache/restore@")))
+        .expect("a step restores the build output");
+    assert_eq!(saving.block("path"), restore.block("path"), "the same paths");
+    assert_eq!(
+        saving.block("restore-keys"),
+        restore.block("restore-keys"),
+        "the same restore keys"
+    );
+    let key = |step: &Step| step.lines.iter().find(|line| line.starts_with("key: ")).cloned();
+    assert_eq!(key(saving), key(restore), "the same key");
+    assert!(key(saving).is_some(), "the build cache has a key");
 }
