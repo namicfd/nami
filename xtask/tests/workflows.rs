@@ -221,22 +221,25 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     }
 }
 
-/// Five lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
-/// its `run: |` block: the driver's check, its install, the loader's check, the download of
-/// what is missing and the install of what was downloaded or restored from the cache. The
-/// font's check is not among them, nor are the step's `missing=()`, `if`, `echo` and cache lines.
+/// Six lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
+/// its `run: |` block: the driver's check, its install, the loader's check, the finishing of
+/// an install from the cache that dpkg left interrupted, the download of what is missing and
+/// the install of what was downloaded. The font's check is not among them, nor are the step's
+/// `missing=()`, `if` and `echo` lines, or the install from the cache, which ends in `; }; then`.
 const MESA: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
     "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
     " || missing+=(libvulkan1)\n",
+    "          sudo dpkg --configure -a\n",
     "          sudo apt-get install -y -q --no-install-recommends --download-only",
     " \"${missing[@]}\"\n",
     "          sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
 );
 
-/// The line that installs the packages from the cache's directory, once with what the cache
-/// restored and once more after the download.
+/// The line that installs the downloaded packages from the cache's directory, after the
+/// download. The install of what the cache restored is a different line, inside the condition
+/// that falls back to the download, and is not pinned.
 const INSTALL: &str = r#"sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb"#;
 
 /// A later step that may be skipped: it comes after the tests.
@@ -250,11 +253,10 @@ fn test_jobs(workflow: &str) -> Vec<Job> {
         .collect()
 }
 
-/// Whether `job` downloads Mesa's driver and the loader when they are missing, and then
-/// installs the downloaded packages ([`INSTALL`], its last such line) before it runs the
-/// workspace's tests,
-/// and has no `continue-on-error:` on any step and no `if:` at the job's level, on a step
-/// before the tests, or on the test step itself. The error says what is wrong.
+/// Whether `job` finishes an interrupted dpkg, downloads Mesa's driver and the loader when they
+/// are missing, and then installs the downloaded packages ([`INSTALL`]) before it runs the
+/// workspace's tests, and has no `continue-on-error:` on any step and no `if:` at the job's level,
+/// on a step before the tests, or on the test step itself. The error says what is wrong.
 fn check_vulkan(job: &Job) -> Result<(), String> {
     let key = &job.key;
     let at = |line: &str| job.lines.iter().position(|candidate| candidate == line);
@@ -266,16 +268,19 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     }
     let found = (
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
+        at("sudo dpkg --configure -a"),
         at(r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#),
-        job.lines.iter().rposition(|line| line == INSTALL),
+        at(INSTALL),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
-    let (Some(loader), Some(download), Some(install), Some(tests)) = found else {
-        return Err(format!("job `{key}` downloads the loader and the packages, installs, tests"));
+    let (Some(loader), Some(configure), Some(download), Some(install), Some(tests)) = found else {
+        return Err(format!("job `{key}` finishes dpkg, downloads the packages, installs, tests"));
     };
-    if !(driver < download && loader < download && download < install && install < tests) {
+    let ordered = driver < configure && loader < configure && configure < download;
+    if !(ordered && download < install && install < tests) {
         return Err(format!(
-            "job `{key}` checks for the driver and the loader, downloads, installs, tests"
+            "job `{key}` checks for the driver and the loader, finishes dpkg, downloads, installs, \
+             tests"
         ));
     }
     let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));

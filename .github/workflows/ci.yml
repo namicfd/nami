@@ -94,6 +94,9 @@ jobs:
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked.
+              sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
               sudo apt-get update -q
@@ -189,6 +192,9 @@ jobs:
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked.
+              sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
               sudo apt-get update -q
