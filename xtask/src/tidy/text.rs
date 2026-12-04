@@ -811,7 +811,6 @@ fn check_key_jobs(path: &Path, lines: &[&str]) -> Vec<Violation> {
             Violation::new(path, to_line_number(index), "workflow-key-job", message)
         })
         .collect();
-    assert!(violations.iter().all(|violation| violation.line > 0), "every report names a line");
     violations
 }
 
@@ -1209,7 +1208,9 @@ fn pr_head_read(code: &str) -> Option<String> {
     for (open, close) in [("['", "']"), ("[\"", "\"]")] {
         lower = lower.replace(open, ".").replace(close, "");
     }
-    assert!(lower.len() <= code.len(), "reading an index as a dot shortens the code");
+    if reads_whole_github(&lower) {
+        return Some("github".to_owned());
+    }
     let heads = [
         "github.event.pull_request.head",
         "github.head_ref",
@@ -1256,6 +1257,28 @@ fn pr_head_read(code: &str) -> Option<String> {
         after.starts_with(|character: char| character.is_ascii_digit() || "$*".contains(character))
     });
     pull.then(|| "pull/<number>/head".to_owned())
+}
+
+/// True if an expression `${{ .. }}` in the lower-case `code` reads the whole `github` context,
+/// which holds the event: the word `github` not followed by `.` or `[`, as in `toJSON(github)`.
+/// Outside an expression, `github` is prose or a host name such as `github.com`.
+fn reads_whole_github(code: &str) -> bool {
+    let mut found = false;
+    for expression in code.split("${{").skip(1) {
+        let inside = expression.split_once("}}").map_or(expression, |(inside, _)| inside);
+        found = found
+            || inside.match_indices("github").any(|(start, word)| {
+                let before = inside.get(..start).and_then(|text| text.chars().next_back());
+                let after = inside.get(start + word.len()..).unwrap_or_default().trim_start();
+                let in_word =
+                    |character: char| character.is_ascii_alphanumeric() || "_.".contains(character);
+                !before.is_some_and(in_word)
+                    && !after.starts_with(|next: char| in_word(next) || next == '[')
+            });
+    }
+    assert!(!found || code.contains("${{"), "the context is read in an expression");
+    assert!(!found || code.contains("github"), "the context is named");
+    found
 }
 
 /// The reports on where a key job names its secrets, `uses`, each with its line: each must be
@@ -1471,7 +1494,10 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         let quoted: Vec<&str> = line.split('\'').collect();
         let removes = quoted.get(1).is_some_and(|command| {
             let parts: Vec<&str> = command.split_whitespace().collect();
-            parts.len() == 3 && parts.starts_with(&["rm", "-f"]) && !command.contains(['`', ';'])
+            parts.len() == 3
+                && parts.starts_with(&["rm", "-f"])
+                && !command.contains(['`', ';', '|', '&'])
+                && !command.contains("$(")
         });
         let signals = quoted.get(2).is_some_and(|rest| {
             rest.split_whitespace()
@@ -1479,7 +1505,14 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         });
         let found = match words.first() {
             _ if line.contains(['>', '<']) => Some("a redirect"),
-            Some(&"trap") if !(quoted.len() == 3 && removes && signals) => Some("a `trap`"),
+            Some(&"trap")
+                if !(quoted.len() == 3
+                    && quoted.first().is_some_and(|head| head.trim() == "trap")
+                    && removes
+                    && signals) =>
+            {
+                Some("a `trap`")
+            }
             Some(&"export") if token.is_none_or(|name| words != ["export", name]) => {
                 Some("an `export`")
             }
@@ -1490,7 +1523,6 @@ fn token_line_problems(script: &[&str]) -> Vec<String> {
         }
     }
     assert!(problems.len() <= lines.len(), "at most one problem per line");
-    assert!(lines.len() <= script.len(), "the lines are the script's");
     problems
 }
 
@@ -2454,6 +2486,8 @@ mod tests {
         assert_eq!(with("--run 1\n          trap 'rm -f a; curl x' EXIT"), [10]);
         assert_eq!(with("--run 1\n          trap 'rm -f a' exit"), [10]);
         assert_eq!(with("--run 1\n          export BASH_ENV"), [10]);
+        assert_eq!(with("--run 1\n          trap 'rm -f $(curl x)' EXIT"), [10]);
+        assert_eq!(with("--run 1\n          trap -p 'rm -f a' EXIT"), [10]);
         let reports = key_job_reports(&ci_key_workflow().replace(run, "--run 1 > a"));
         assert!(reports[0].1.contains("a redirect in `cargo xtask"), "{reports:?}");
         let tokenless = ci_key_workflow().replace("NAMI_FILING_TOKEN=$(", "$(");
@@ -2472,8 +2506,11 @@ mod tests {
         assert!(key_job_lines(hidden).contains(&5), "the secret after `''` is seen");
         let many = "${{ secrets.NAMI_X }} ".repeat(40);
         let crowded = format!("on: workflow_run\njobs:\n  a:\n    steps:\n      - run: {many}\n");
-        assert!(key_job_lines(&crowded).len() > 40, "every use is reported");
+        assert_eq!(key_job_lines(&crowded).len(), 42, "each use, and the job's two keys");
         assert!(super::names_yaml_key("Repository: a", "repository"));
+        let quoted_key =
+            ci_key_workflow().replace("NAMI_AGENT_PERMISSIONS:", "\"NAMI_AGENT_PERMISSIONS\":");
+        assert_eq!(key_job_lines(&quoted_key), Vec::<u32>::new(), "a quoted key sets it");
         let prose = "on: pull_request\njobs:\n  a:\n    name: Rotate Secrets, then deploy\n";
         assert_eq!(key_job_lines(prose), Vec::<u32>::new());
     }
@@ -2493,5 +2530,9 @@ mod tests {
         assert_eq!(read("jq . \"$GITHUB_EVENT_PATH\"").as_deref(), Some("github_event_path"));
         assert_eq!(read("${{ github.event_name }}"), None);
         assert_eq!(read("${{ github.event.pull_request.number }}"), None);
+        assert_eq!(read("${{ toJSON(github) }}").as_deref(), Some("github"));
+        assert_eq!(read("x: ${{ format('{0}', github ) }}").as_deref(), Some("github"));
+        assert_eq!(read("${{ github.token }} on github.com and ${{ x.github }}"), None);
+        assert_eq!(read("${{ github['token'] }} ${{ my_github }}"), None);
     }
 }
