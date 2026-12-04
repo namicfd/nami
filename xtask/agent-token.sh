@@ -29,6 +29,9 @@
 #   - commits are authored and committed by nami-agent[bot];
 #   - git fetches and pushes over HTTPS with a fresh token each time, also for `git@github.com:`
 #     remotes, through the credential helper;
+#   - git never prompts for a password, so a missing key fails at once;
+#   - git never replays a recorded rerere resolution, which the shared `.git/rr-cache` would
+#     otherwise turn on;
 #   - gh uses GH_TOKEN, which expires after an hour. Run `env` again for longer sessions.
 #
 # Configuration, from the environment:
@@ -212,6 +215,7 @@ env_exports() {
 export GH_TOKEN='$gh_token'
 export GIT_AUTHOR_NAME='$bot_name' GIT_COMMITTER_NAME='$bot_name'
 export GIT_AUTHOR_EMAIL='$bot_email' GIT_COMMITTER_EMAIL='$bot_email'
+export GIT_TERMINAL_PROMPT=0
 export GIT_CONFIG_COUNT=4
 export GIT_CONFIG_KEY_0='credential.helper' GIT_CONFIG_VALUE_0=''
 export GIT_CONFIG_KEY_1='credential.helper' GIT_CONFIG_VALUE_1='!"$self" git-credential'
