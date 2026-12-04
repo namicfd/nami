@@ -1,0 +1,65 @@
+# path: .github/workflows/example.yml
+# The `queue-failure` job of `queue.yml`: it holds the CI app's key, in an environment, only on
+# `workflow_run`, from a clean checkout of main, and gives the token to one allowed command.
+name: example
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  # A job without a key may run on a PR and use the workflow's own token.
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: ./.github/actions/setup
+      - run: gh pr comment --body "no secrets: none here"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  queue-failure:
+    name: file queue failure
+    if: >-
+      github.event_name == 'workflow_run' &&
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' ||
+       github.event.workflow_run.path == '.github/workflows/guardrails.yml') &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    environment: nami-ci
+    permissions:
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Build xtask
+        run: cargo build --quiet --locked --package xtask
+      - name: Write the CI app's key
+        env:
+          NAMI_CI_PRIVATE_KEY: ${{ secrets.NAMI_CI_PRIVATE_KEY }}
+        run: |
+          (umask 077 && printf '%s\n' "${NAMI_CI_PRIVATE_KEY}" > "${RUNNER_TEMP}/nami-ci.pem")
+      - name: cargo xtask queue failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAMI_AGENT_APP: ci
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write","contents":"write"}'
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          key="${RUNNER_TEMP}/nami-ci.pem"
+          NAMI_FILING_TOKEN=$(NAMI_CI_KEY="${key}" xtask/agent-token.sh)
+          rm -f "${key}"
+          export NAMI_FILING_TOKEN
+          cargo xtask queue failed --run "${RUN_ID}"
+      - name: Delete the CI app's key
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/nami-ci.pem"
