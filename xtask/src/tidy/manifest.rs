@@ -27,6 +27,10 @@ const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
 /// The key that makes a dependency resolve to a crate other than the one its name says.
 const RENAME_KEY: &str = "package";
 
+/// U+FEFF, the byte order mark. Cargo skips one at the start of a file. In tidy, a line that
+/// starts with one never acts as a header, so the manifest rules report it.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Lint levels that fail the gate. A warning counts, because `just` and CI deny warnings
 /// (ADR-0006).
 const ENFORCED_LEVELS: [&str; 3] = ["warn", "deny", "forbid"];
@@ -55,7 +59,8 @@ pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
 }
 
 /// Checks the normal and build dependencies of one crate manifest: each is `libm` or a
-/// workspace crate, and none is renamed.
+/// workspace crate, and none is renamed. A line that starts with a byte order mark is reported,
+/// and does not change the section, so it cannot hide a dependency.
 pub(crate) fn check_manifest(
     relative: &Path,
     text: &str,
@@ -70,7 +75,9 @@ pub(crate) fn check_manifest(
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
-        if line.starts_with('[') {
+        if line.starts_with(BYTE_ORDER_MARK) {
+            report(byte_order_mark(relative));
+        } else if line.starts_with('[') {
             section = section_of(line, &RUNTIME_TABLES);
             if let Section::Entry(name) = &section
                 && !is_allowed(name)
@@ -134,7 +141,9 @@ pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Viola
 /// path dependency has no source to check. So the rule bans both, and does not rely on it.
 ///
 /// Tidy does not decode TOML escapes, so `"patch"` would read as another key. A top-level
-/// key with a backslash is reported too, because it could spell an override.
+/// key with a backslash is reported too, because it could spell an override. So is a line that
+/// starts with a byte order mark: it could be a header or a key, and it does not end the root
+/// table.
 fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut in_root_table = true;
@@ -150,6 +159,7 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
             None
         };
         let problem = match key {
+            _ if line.starts_with(BYTE_ORDER_MARK) => Some(byte_order_mark(relative)),
             Some(name) if OVERRIDE_KEYS.contains(&name.as_str()) => Some(overridden(&name)),
             Some(name) if name.contains('\\') => Some(escaped(&name)),
             Some(_) | None => None,
@@ -170,6 +180,17 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
         "every reported line is a line of the manifest"
     );
     violations
+}
+
+/// The message for a line of the manifest or cargo configuration file `relative` that starts
+/// with a byte order mark.
+fn byte_order_mark(relative: &Path) -> String {
+    assert!(!relative.as_os_str().is_empty(), "the message names the file");
+    format!(
+        "a line of `{}` starts with a byte order mark (U+FEFF); tidy does not read such a line \
+         as a header, so it could hide a dependency or an override; remove the mark (ADR-0001)",
+        relative.display()
+    )
 }
 
 /// The message for the top-level key `key` of the workspace manifest, which holds an escape.
@@ -199,15 +220,15 @@ fn overridden(key: &str) -> String {
 /// read. None of them shows in `Cargo.toml`, so [`check_overrides`] cannot see them.
 ///
 /// As there, a top-level key with a backslash is reported too: tidy does not decode TOML
-/// escapes, so it could spell any of them. A byte order mark at the start of the file, which
-/// cargo accepts, is skipped.
+/// escapes, so it could spell any of them. So is a line that starts with a byte order mark,
+/// which does not end the root table either.
 pub(crate) fn check_cargo_config(relative: &Path, text: &str) -> Vec<Violation> {
     let rule = "cargo-config-override";
     let mut violations = Vec::new();
     let mut in_root_table = true;
     for (line_index, untrimmed) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("a config has < 2^32 lines");
-        let line = untrimmed.trim_start_matches('\u{feff}').trim();
+        let line = untrimmed.trim();
         let key = if line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
@@ -217,6 +238,7 @@ pub(crate) fn check_cargo_config(relative: &Path, text: &str) -> Vec<Violation> 
             None
         };
         let problem = match key {
+            _ if line.starts_with(BYTE_ORDER_MARK) => Some(byte_order_mark(relative)),
             Some(name) if ["patch", "source", "paths", "include"].contains(&name.as_str()) => {
                 Some(config_overridden(relative, &name))
             }
@@ -679,6 +701,57 @@ mod tests {
         assert_eq!(enforced_lints(manifest, &["workspace", "lints", "rust"]), ["unsafe_code"]);
         assert_eq!(enforced_lints(manifest, &["workspace", "lints"]), Vec::<String>::new());
         assert_eq!(enforced_lints(manifest, &["lints"]), Vec::<String>::new());
+    }
+
+    // Goal: a line that starts with a byte order mark is reported by every manifest and cargo
+    // configuration rule, on line 1 as anywhere else. It never acts as a header, so it ends
+    // neither the root table nor a dependency entry, and a later override or rename is still
+    // reported, also when cargo reads the marked line as content of a string.
+    #[test]
+    fn byte_order_mark_lines_are_reported() {
+        let (overrides, runtime) = ("dependency-override", "runtime-dependency");
+        let workspace = |text: &str| -> Vec<(u32, &'static str)> {
+            let violations = check_workspace_manifest(Path::new("Cargo.toml"), text);
+            violations.iter().map(|violation| (violation.line, violation.rule)).collect()
+        };
+        let config = |text: &str| -> Vec<u32> {
+            let violations = super::check_cargo_config(Path::new(".cargo/config.toml"), text);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let patch_key = "patch.crates-io.libm = { path = \"x\" }\n";
+        assert_eq!(workspace("\u{feff}[patch.crates-io]\n"), [(1, overrides)]);
+        assert_eq!(workspace(&format!("\u{feff}{patch_key}")), [(1, overrides)]);
+        assert_eq!(
+            workspace(&format!("\u{feff}[workspace]\n{patch_key}")),
+            [(1, overrides), (2, overrides)]
+        );
+        let in_string = "\"\"\"\n\u{feff}[workspace]\n\"\"\"\n";
+        assert_eq!(
+            workspace(&format!("note = {in_string}{patch_key}")),
+            [(2, overrides), (4, overrides)]
+        );
+        let entry = "[workspace.dependencies.libm]\nnote = ";
+        assert_eq!(
+            workspace(&format!("{entry}{in_string}package = \"x\"\n")),
+            [(3, overrides), (5, runtime)]
+        );
+        assert_eq!(lines("\u{feff}[dependencies]\nserde = \"1\"\n"), [1]);
+        assert_eq!(
+            lines(&format!("[dependencies.libm]\nnote = {in_string}package = \"x\"\n")),
+            [3, 5]
+        );
+        assert_eq!(config("\u{feff}[alias]\npaths = [\"../libm\"]\n"), [1, 2]);
+        assert_eq!(config(&format!("note = {in_string}paths = [\"../libm\"]\n")), [2, 4]);
+        assert_eq!(config("[alias]\nx = 1\n\u{feff}[patch.crates-io]\n"), [3]);
+        assert_eq!(config("\u{feff}\n"), [1], "a mark alone on its line");
+        // In `[workspace.dependencies]` the key of a marked line is still read: the mark is
+        // reported by `dependency-override`, and the rename by `runtime-dependency`.
+        let table = "[workspace.dependencies]\n\u{feff}libm = { package = \"serde\" }\n";
+        assert_eq!(workspace(table), [(2, overrides), (2, runtime)]);
+        assert_eq!(workspace("[workspace]\nnote = \"a\u{feff}b\"\n"), [], "not at a line's start");
+        let message = super::byte_order_mark(Path::new(".cargo/config.toml"));
+        assert!(message.starts_with("a line of `.cargo/config.toml` starts with a byte order"));
+        assert!(message.ends_with("remove the mark (ADR-0001)"), "the fix and the reason");
     }
 
     // Goal: the workspace crates are the directory names under `crates/`, in sorted order.
