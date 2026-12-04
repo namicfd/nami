@@ -2016,8 +2016,8 @@ impl<'ast> Visit<'ast> for NameFinder {
     // A `matches!` call's pattern declares its bindings. Other macro calls' tokens are read as
     // items (`thread_local!`), comma-separated expressions (`assert!`) or statements. Failing
     // those, and always for `macro_rules!`, each group after a `=>` is read so, with `$name` read
-    // as `name`, a `$name` that the matchers declare a visibility (`$vis:vis`) left out, and
-    // `$( .. )*` read as what it repeats.
+    // as `name`, a `$name` that its own arm's matcher declares a visibility (`$vis:vis`) left
+    // out, and `$( .. )*` read as what it repeats.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
         let is_definition = node.path.is_ident("macro_rules");
         let is_pattern_match =
@@ -2029,9 +2029,9 @@ impl<'ast> Visit<'ast> for NameFinder {
                 self.visit_expr(guard);
             }
         } else if is_definition || !self.visit_tokens(node.tokens.clone()) {
-            let visibilities = visibility_fragments(&node.tokens);
-            for body in arrow_bodies(&node.tokens) {
-                let _: bool = self.visit_tokens(without_metavariables(body, &visibilities));
+            for arm in arrow_arms(&node.tokens) {
+                let visibilities = visibility_fragments(&arm.matcher);
+                let _: bool = self.visit_tokens(without_metavariables(arm.body, &visibilities));
             }
         } else {
             // The tokens parsed, and `visit_tokens` read them.
@@ -2066,7 +2066,7 @@ impl Parse for MatchesArguments {
     }
 }
 
-/// The names of the metavariables that the matchers in `tokens` declare as visibilities,
+/// The names of the metavariables that the matcher `tokens` declares as visibilities,
 /// `$vis:vis`: in a body, `$vis` stands for a visibility, which declares no name. Walks the
 /// nested groups with a stack, bounded by [`MACRO_TOKENS_MAX`].
 fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Vec<String> {
@@ -2206,22 +2206,34 @@ fn without_metavariables(
     proc_macro2::TokenStream::new()
 }
 
-/// The groups that follow a `=>` in `tokens`: the bodies of a `macro_rules!` definition's
-/// rules, or the arms of a call such as `select!(a => { .. })`.
-fn arrow_bodies(tokens: &proc_macro2::TokenStream) -> Vec<proc_macro2::TokenStream> {
-    let mut bodies = Vec::new();
+/// An arm of a `macro_rules!` definition, or of a call such as `select!(a => { .. })`.
+struct ArrowArm {
+    /// The tokens before the `=>`, since the previous arm's body: the rule's matcher.
+    matcher: proc_macro2::TokenStream,
+    /// The group that follows the `=>`.
+    body: proc_macro2::TokenStream,
+}
+
+/// The arms in `tokens`: each group that follows a `=>`, paired with the tokens that precede
+/// the arrow since the previous such group, so a body is read with its own matcher only.
+fn arrow_arms(tokens: &proc_macro2::TokenStream) -> Vec<ArrowArm> {
+    let mut arms = Vec::new();
+    let mut preceding: Vec<TokenTree> = Vec::new();
     let mut after_arrow = false;
     let mut previous_equals = false;
     for token in tokens.clone() {
-        if after_arrow && let TokenTree::Group(group) = &token {
-            bodies.push(group.stream());
-        }
         let is_arrow_end =
             previous_equals && matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '>');
-        after_arrow = is_arrow_end;
         previous_equals = matches!(&token, TokenTree::Punct(punct) if punct.as_char() == '=');
+        if after_arrow && let TokenTree::Group(group) = &token {
+            let matcher = mem::take(&mut preceding).into_iter().collect();
+            arms.push(ArrowArm { matcher, body: group.stream() });
+        } else {
+            preceding.push(token);
+        }
+        after_arrow = is_arrow_end;
     }
-    bodies
+    arms
 }
 
 /// The line on which `span` starts, counted from 1.
@@ -2999,6 +3011,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(tooling(nested).len(), 1, "a `$v:vis` declared inside a repetition");
         let other_kind = "macro_rules! m { ($v:ident) => { $v struct S; }; }";
         assert_eq!(tooling(other_kind), none, "only a `vis` fragment is left out");
+        let per_arm = "macro_rules! m { ($vis:vis) => {}; \
+                       ($vis:ident) => { struct $vis { max_len: usize } }; }";
+        assert_eq!(crate_file(per_arm).len(), 1, "a `$vis:vis` in another arm leaves `$vis`");
     }
 
     // Goal: a parameter that is not a callback may not follow one; a callback is a function
