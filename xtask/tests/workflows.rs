@@ -181,8 +181,8 @@ fn mutation_jobs_install_software_vulkan() {
 // next step. Cargo with `--workspace` counts in any directory, as `just`'s recipes do, which run at
 // the root. A `working-directory:` line inside a `run: |` block is the script's text, not the
 // step's key. A job key after the steps ends them, also where the steps are written at the
-// indentation of `steps:`, and a job key with a trailing comment starts a job. A step's name
-// runs nothing, and nor does another cargo command.
+// indentation of `steps:`, a job key with a trailing comment starts a job, and a `steps:` with one
+// lists the steps. A step's name runs nothing, and nor does another cargo command.
 #[test]
 fn test_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -210,7 +210,7 @@ fn test_jobs_are_found_in_every_shape() {
         "          cargo test --locked\n",
         "  after:\n    steps:\n      - run: cargo test --workspace --locked\n",
         "        working-directory: ${{ github.workspace }}/lints\n",
-        "  commented: # a comment\n    steps:\n      - run: cargo test --locked\n",
+        "  commented: # a comment\n    steps: # the steps\n      - run: cargo test --locked\n",
         "  flat:\n    steps:\n    - run: echo\n    timeout-minutes: 5\n",
         "    env:\n      X: cargo test\n",
         "  lints:\n    steps:\n      - name: t\n        working-directory: lints # its own\n",
@@ -247,9 +247,9 @@ fn test_jobs_are_found_in_every_shape() {
 // matches: a recipe of the justfile that runs them (`just check`, and `check-full` after another
 // recipe), in a quoted `run:` value or before a `;`, cargo's tests with a `+<toolchain>` in a
 // subshell or against a redirection, cargo and `just` called by their paths or after a backslash,
-// and `--all` for `--workspace` in `lints/`. A recipe that runs
-// no tests, `--all-targets` in `lints/`, and `just` as another command's argument are not
-// counted.
+// cargo after a word that names cargo's path, and `--all` for `--workspace` in `lints/`. A recipe
+// that runs no tests, `--all-targets` in `lints/`, and a recipe's name in another command
+// than `just`'s are not counted.
 #[test]
 fn test_commands_are_found_in_every_spelling() {
     let workflow = concat!(
@@ -263,6 +263,7 @@ fn test_commands_are_found_in_every_spelling() {
         "  escaped:\n    steps:\n      - run: \\just check\n",
         "  paths:\n    steps:\n      - run: ~/.cargo/bin/cargo test --locked\n",
         "  recipe-path:\n    steps:\n      - run: /usr/bin/just check\n",
+        "  variable:\n    steps:\n      - run: CARGO=~/.cargo/bin/cargo cargo test\n",
         "  all:\n    steps:\n      - run: cargo test --all\n        working-directory: lints\n",
         "  recipe:\n    steps:\n      - run: just clippy tidy\n",
         "  targets:\n    steps:\n      - run: cargo test --all-targets\n",
@@ -280,6 +281,7 @@ fn test_commands_are_found_in_every_spelling() {
         "escaped",
         "paths",
         "recipe-path",
+        "variable",
         "all",
     ];
     assert_eq!(keys, expected, "every spelling, and nothing else");
@@ -625,7 +627,8 @@ fn mutant_check(job: &Job) -> Result<(), String> {
 /// opens no item: a key of the job's, indented less or, for a list at the indentation of
 /// `steps:`, as much.
 fn steps_of(job: &Job) -> Vec<Range<usize>> {
-    let Some(list) = job.lines.iter().position(|line| line == "steps:") else {
+    let Some(list) = job.lines.iter().position(|line| uncommented(line).trim_end() == "steps:")
+    else {
         return Vec::new();
     };
     let lines = job.lines.iter().zip(&job.indents).enumerate().skip(list + 1);
@@ -852,24 +855,25 @@ fn runs_the_tests(line: &str, recipes: &[String]) -> Option<Runner> {
         words.filter(|word| !word.is_empty()).map(str::to_owned).collect()
     };
     let commands: Vec<Vec<String>> = command.split(['&', '|', ';']).map(split).collect();
-    let after = |words: &[String], program: &str| -> Vec<String> {
-        let start = words.iter().position(|word| calls(word, program));
-        start.map_or_else(Vec::new, |at| words.get(at + 1..).unwrap_or_default().to_vec())
+    // The words after each word that calls `program`: one list for each such word.
+    let after = |words: &[String], program: &str| -> Vec<Vec<String>> {
+        let calling = words.iter().enumerate().filter(|(_, word)| calls(word, program));
+        calling.map(|(at, _)| words.get(at + 1..).unwrap_or_default().to_vec()).collect()
     };
     let just = commands.iter().any(|words| {
         let recipe = |word: &String| word.starts_with("test") || recipes.contains(word);
-        after(words, "just").iter().any(recipe)
+        after(words, "just").iter().flatten().any(recipe)
     });
     if just {
         return Some(Runner::Just);
     }
-    let cargo = commands.iter().any(|words| {
-        let called = after(words, "cargo");
+    let tests = |called: &Vec<String>| {
         let mut rest = called.iter().skip_while(|word| word.starts_with('+'));
         let first = rest.next().map(String::as_str);
         first == Some("test")
             || (first == Some("nextest") && rest.next().map(String::as_str) == Some("run"))
-    });
+    };
+    let cargo = commands.iter().any(|words| after(words, "cargo").iter().any(tests));
     if !cargo {
         return None;
     }
