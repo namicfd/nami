@@ -1277,6 +1277,11 @@ mod tests {
             (format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"] + [\"b\"])\n"), 2),
             (format!("{LOAD}cargo_package(name = \"x\\u0041\")\n"), 2),
             (format!("{LOAD}cargo_package(name = \"x)\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\n\")\n"), 2),
+            (
+                format!("\"\"\"Doc.\n\nMore.\"\"\"\n{LOAD}cargo_package(name = \"x\", data = 1)\n"),
+                5,
+            ),
             (format!("{LOAD}cargo_package(name = \"x\"\n"), 2),
             ("cargo_package(name = \"x\")\n".to_owned(), 1),
             (String::new(), 1),
