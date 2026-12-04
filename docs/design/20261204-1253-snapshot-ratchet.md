@@ -25,10 +25,10 @@ check keeps, and to name every point that loosens or could loosen a safeguard.
 
 Measured on 6e92148 with #407's head (Evidence has the numbers): a run plants 346 cases, 66 at
 their own paths and **280 at random paths**. It also runs `tidy --root` 250 times, once per
-firing planting, at 0.67 s each, while `tidy --file` takes about 5 ms. So almost all of the corpus's cost is the 346
-copies of the tree and the 250 whole-tree runs, not the number of placements. Planting many cases
-in one copy keeps every placement and drops most of the cost. That is why this ADR thins no
-placement: the spot check is all of them.
+firing planting, at 0.67 s each, while `tidy --file` takes about 5 ms. So almost all of the
+corpus's cost is the 346 copies of the tree and the 250 whole-tree runs, not the number of
+placements. Planting many cases in one copy keeps every placement and drops most of the cost.
+That is why this ADR thins no placement: the spot check is all of them.
 
 ## Decision
 
@@ -204,10 +204,10 @@ placement: the spot check is all of them.
 
 - **Placements**, counted on 6e92148 with #407's head, which had 66 fixtures, for seeds 0 to 9
   with `corpus::plan`: 346 plantings a run, 66 at a virtual path, 279 or 280 random: 110 or 111
-  in the case's scope (an existing file and a new file, where the base reports the same) and 169 in the
-  scope classes; 249 or 250 firing plantings, which end to end runs whole-tree; random
-  placements per case from 0 to 12. The firing plantings share no more than 14 at one path, and 8
-  of them read the tree.
+  in the case's scope (an existing file and a new file, where the base reports the same) and
+  169 in the scope classes; 249 or 250 firing plantings, which end to end runs whole-tree;
+  random placements per case from 0 to 12. The firing plantings share no more than 14 at one
+  path, and 8 of them read the tree.
 - **Times**, on the maintainer's machine: `tidy --root` 0.67 s, `tidy --file` 5 ms (20 runs in
   0.10 s), `cargo xtask ratchet snapshot` 0.08 s (debug build). From #406: a local ratchet run on
   a rule-path edit 662 s, mutants 640 s, the tidy corpus 21 s wall and 155 s summed; CI's
