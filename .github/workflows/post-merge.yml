@@ -109,7 +109,7 @@ jobs:
       NIGHTS: 7
       # A shard of 250 mutants needs about 60 to 85 minutes at 15 to 20 seconds a mutant, and
       # fits the shard step's 185 even at 43 seconds, the slowest seen on a slice of slow
-      # tests (a `mutants.yml` shard), with the baseline's minute or two. A missed
+      # tests (a shard of a pull request's diff), with the baseline's minute or two. A missed
       # mutant runs the whole suite (about a minute), so a shard with many misses takes longer,
       # and says so if it runs out of time.
       PER_SHARD: 250

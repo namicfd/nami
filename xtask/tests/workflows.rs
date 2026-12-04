@@ -131,8 +131,8 @@ fn ci_installs_software_vulkan() {
 // (`ci_installs_software_vulkan`): a shard whose mutants include taskui's runs its renders,
 // in the baseline and for each mutant. The jobs are found by their command, in any shape
 // (`mutation_jobs_are_found_in_every_shape`), and none of them may skip the install or the
-// mutants (`a_skipped_mutation_step_is_rejected`). Only `mutants (diff, advisory)` may fail
-// while it passes, through its job-level `continue-on-error:` (ADR-0009). Each job's own
+// mutants (`a_skipped_mutation_step_is_rejected`), and none may fail while it passes, through
+// a job-level `continue-on-error:`. Each job's own
 // conditions are read, not those of the jobs it `needs:`: `mutants (full) shards` runs only on
 // the schedule and by hand, and skips `mutants-full` with it, as it should.
 #[test]
@@ -150,22 +150,17 @@ fn mutation_jobs_install_software_vulkan() {
         }
     }
     files.sort();
-    assert!(files.contains(&"mutants.yml".to_owned()), "the workflows: {files:?}");
+    assert!(files.contains(&"post-merge.yml".to_owned()), "the workflows: {files:?}");
     let mut found: Vec<String> = Vec::new();
     for file in &files {
         for job in mutation_jobs(&read(&format!(".github/workflows/{file}"))) {
             assert_eq!(check_vulkan(&job, runs_mutants), Ok(()), "{file}: job `{}`", job.key);
-            let advisory = file == "mutants.yml" && job.key == "mutants-diff";
             let failing = at_job_level(&job, "continue-on-error:");
-            assert!(advisory || !failing, "{file}: job `{}` fails when it fails", job.key);
+            assert!(!failing, "{file}: job `{}` fails when it fails", job.key);
             found.push(format!("{file}: {}", job.key));
         }
     }
-    assert_eq!(
-        found,
-        ["mutants.yml: mutants-diff", "post-merge.yml: mutants-full"],
-        "the jobs that test mutants"
-    );
+    assert_eq!(found, ["post-merge.yml: mutants-full"], "the jobs that test mutants");
 }
 
 // Goal: the key of the cache that holds Mesa's packages ends in the names of the packages the
@@ -176,11 +171,9 @@ fn mutation_jobs_install_software_vulkan() {
 #[test]
 fn mesa_cache_key_names_every_package() {
     let mut installing = test_jobs(&read(".github/workflows/ci.yml"));
-    for file in ["mutants.yml", "post-merge.yml"] {
-        installing.extend(mutation_jobs(&read(&format!(".github/workflows/{file}"))));
-    }
+    installing.extend(mutation_jobs(&read(".github/workflows/post-merge.yml")));
     let names: Vec<&str> = installing.iter().map(|job| job.key.as_str()).collect();
-    let all = ["tests", "release-checked", "mutants-diff", "mutants-full"];
+    let all = ["tests", "release-checked", "mutants-full"];
     assert_eq!(names, all, "the jobs that install Mesa's driver");
     for job in &installing {
         assert_eq!(mesa_cache_key(job), Ok(()), "job `{}`", job.key);
@@ -416,7 +409,7 @@ fn a_skipped_or_failing_test_step_is_rejected() {
 }
 
 // Goal: the check accepts a job that installs the driver before it tests mutants, also with
-// `continue-on-error:` at the job's level, which `mutants (diff, advisory)` has (ADR-0009). It
+// `continue-on-error:` at the job's level, which the caller judges ([`check_vulkan`]). It
 // rejects the same job with an `if:` at the job's level, on the install step or on the mutants
 // step, with `continue-on-error:` on a step, or with the install after the mutants step: each
 // would let the mutants run without the driver, be skipped, or fail while the job passes.
@@ -561,8 +554,9 @@ fn check_test_job(job: &Job) -> Result<(), String> {
 /// a step before that line, on that line's step, or on any later step with a line that `runs`
 /// matches. The error says what is wrong.
 ///
-/// A `continue-on-error:` at the job's level is left to the caller: `mutants (diff, advisory)`
-/// has one, as ADR-0009 keeps it advisory, and a test job may not ([`check_test_job`]).
+/// A `continue-on-error:` at the job's level is left to the caller: no job that tests mutants
+/// may have one (`mutation_jobs_install_software_vulkan`), and no test job
+/// ([`check_test_job`]).
 fn check_vulkan(job: &Job, runs: fn(&str) -> bool) -> Result<(), String> {
     let key = &job.key;
     let at = |line: &str| job.lines.iter().position(|candidate| candidate == line);

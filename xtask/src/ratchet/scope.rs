@@ -93,12 +93,7 @@ pub fn is_rule_path(path: &str) -> bool {
 /// They are the rule paths, as this build's [`RULE_PATHS`] name them, among the paths that
 /// differ between the merge base of the base and head refs and the head, kept if the ratchet
 /// mutates them ([`super::mutants::is_mutated`]). `options` are `[--base <ref>] [--head <ref>]`,
-/// by default `origin/main` and `HEAD`. `cargo xtask ratchet rule-paths` prints them, so that
-/// `mutants.yml` leaves out the mutants that the ratchet tests (ADR-20261203-2351); with the
-/// ratchet's mutation testing off in CI, only the nightly tests those of `xtask`
-/// (ADR-20261204-2002).
-/// The ratchet runs the base's xtask, so `mutants.yml` runs the base's too, with `--head`
-/// naming the pull request's commit.
+/// by default `origin/main` and `HEAD`. `cargo xtask ratchet rule-paths` prints them.
 ///
 /// # Errors
 ///

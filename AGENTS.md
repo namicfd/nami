@@ -323,8 +323,8 @@ The authoritative list is `.github/CODEOWNERS`.
       one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
       `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
       reports and you confirm, then push once. That is one `ci` run and one CI review. Never
-      turn a ready PR back into a draft to push fixes: marking it ready again runs `ci` and
-      `mutants` again on a head they already tested. Each push to a ready PR dismisses the
+      turn a ready PR back into a draft to push fixes: marking it ready again runs `ci`
+      again on a head it already tested. Each push to a ready PR dismisses the
       approval, and the newest head is reviewed once its `ci` passes; a head that a later push
       replaces before then is not reviewed. That run reads the replies by `nami-agent[bot]` and the
       code owners (nobody else's), and resolves the threads that the new head fixes or that a
