@@ -1,18 +1,20 @@
 # Mutants C spike: mutant schemata and coverage-based test selection
 
 The spike that #405 asks for, decided by the maintainer on 2026-12-04: build further only if it
-shows at least a 5x saving. Measured on 2026-12-04 at `6e92148`. The throwaway prototype is on
+shows at least a 5x saving. Measured on 2026-12-04 at `6e92148`; file positions and mutant
+names refer to that commit, and some have moved on `main` since. The throwaway prototype is on
 the branch `research/mutants-c-spike` (never merged), with a README that gives the commands for
 the baselines and the spike's runs.
 
 ## Result in short
 
-- **Build further: both ideas clear 5x.** Over the three samples (426 mutants), cargo-mutants
+- **Build further: schemata clear 5x with room to spare, selection on these samples too.**
+  Over the three samples (426 mutants), cargo-mutants
   spent 11,941 s. Schemata alone took 983 s end to end (**12.1x**). Schemata plus
   coverage-based selection took 1,391 s (**8.6x**). Both totals include the whole preparation,
   and the mutants the schema can't hold at the time cargo-mutants spent on them. The lowest
-  single result is 6.7x (selection on `lints.rs`), and the highest 13.0x (schemata on
-  `kernels`).
+  single result is 6.7x (selection on `lints.rs`), close enough to 5x that this machine's
+  noise could move it either way. The highest is 13.0x (schemata on `kernels`).
 - **The outcomes match, with one exception.** The 391 mutants in a schema were tested against
   the whole suite and against the selected tests. With the whole suite, all 391 matched
   cargo-mutants exactly. With selection, 390 matched. The exception is a mutant that
@@ -66,9 +68,10 @@ The tables give one job's time: the sum of the per-mutant durations in cargo-mut
 `outcomes.json` (its baseline build and test included), against the prototype's wall time,
 one mutant at a time. The prototype's time includes its whole preparation: listing the
 mutants, copying the tree, rewriting, the build rounds and reading the test lists. The
-machine is shared: 32 cores at a load of 30 to 150 (sampled with `uptime`), with the
-baselines and the spike runs overlapping. Single numbers can be off by 2x, so the ratios
-matter more than the seconds.
+machine is shared: 32 cores at a load of 30 to 150 (sampled with `uptime`). The spike runs
+in the table started after their baselines had finished, from a few minutes to about 80
+minutes later, so the two sides did not run under the same load. Single timings can be off
+by 2x, and so can the ratios: a ratio near 5x is not established by these runs.
 
 ## Numbers
 
@@ -94,9 +97,10 @@ matter more than the seconds.
 Notes on the table:
 
 - The end-to-end rows charge every left-out mutant at cargo-mutants' price, so they run the old
-  way. Most of them are unviable, and the schema build already showed that. If that verdict
-  is trusted, only the 4 viable ones remain: `json.rs` + `hook.rs` then reach 24.2x (schemata)
-  and 14.9x (with selection), and `lints.rs` 19.4x and 8.6x.
+  way. Most of them were unviable in the baseline, but that can't be known without running
+  them: the generator skipped 10 by syntax (a `const` context or a `let` chain) without
+  building them, and of the ones the build dropped, 4 were viable (finding 4). So every left-out mutant runs under
+  cargo-mutants before it counts as unviable.
 - With nextest's default fail-fast, which waits for running tests, the same runs took longer.
   The 208 mutants of the first xtask build took 516 s (whole suite) and 128 s (selected),
   against 75 s and 37 s with the immediate stop. The 55 of the first `lints.rs` build took
@@ -107,12 +111,15 @@ Notes on the table:
 - **The whole of xtask, projected:** 4,993 mutants at about 31 s each is about 43 h of one
   job at this load. With schemata, the builds are a few minutes, and 0.4 to 0.9 s per mutant
   makes 35 to 75 min. The 37 mutants that cannot go in (impl Trait, struct fields) take about
-  20 min the old way. That comes to roughly 1 to 1.7 h, or 25x to 40x. If the unviable
-  mutants (about 8%, about 400) are checked again with cargo-mutants instead of trusting the
-  schema build, add about 1.6 h: an unviable mutant stops at the build, and cost 14.6 s on
-  average in the baselines (11.2 s in `lints.rs`, 15.8 s in xtask's other sample). That gives
-  about 13x to 16x. These projections are not measured: a schema
-  of the whole crate may need more build rounds, and takes longer to compile.
+  20 min the old way. The other left-out mutants (about 8% in the xtask samples, so about 400,
+  dropped by the build or skipped by the generator) also run under cargo-mutants (note
+  above): about 1.6 h, since an unviable mutant stops at the build and cost 14.6 s on average
+  in the baselines (11.2 s in `lints.rs`, 15.8 s in xtask's other sample). That comes to
+  roughly 2.6 to 3.3 h, or about 13x to 16x. Leaving impl Trait mutants out before the build,
+  blaming errors exactly and handling the syntactic skips would make most of
+  that rerun unnecessary, which would approach 1 to 1.7 h, or 25x to 40x. These projections
+  are not measured: a schema of the whole crate may need more build rounds, and takes longer
+  to compile.
 
 ## Findings
 
@@ -156,16 +163,22 @@ Notes on the table:
 - **No new runtime dependency.** The switch is generated into the scratch copy only and
   uses `std` alone. No crate's manifest changes. The generator uses syn, quote and proc-macro2,
   which are already in `Cargo.lock`. A production version in xtask would need syn's
-  `visit-mut` feature (xtask already turns on proc-macro2's `span-locations`). That is a
-  manifest change, which the code owner approves, but no new crate.
+  `visit-mut` feature (xtask already turns on proc-macro2's `span-locations`). xtask depends
+  directly on syn and proc-macro2 only, so it would also either add `quote` as a direct
+  dependency (it is already in the lockfile, through syn) or build tokens without it. Either
+  way that is a manifest change, which the code owner approves.
 - **Dev tools:** cargo-mutants (the mutant list and diffs) and cargo-nextest (reuse-build,
   `--max-fail`), both already pinned. Also rustfmt, used only to give build errors line
   numbers.
 - **`no_std`.** The switch needs `std`, so `kernels`' scratch copy declares `extern crate std`
   in the generated module. `kernels` is `no_std` only outside tests, and only the copy changes.
-- **No recursion.** The rewrite walks the syntax tree with syn's `VisitMut`, which recurses
-  inside syn. `nami_recursion` stops at another crate's functions, so it accepts this, as it
-  accepts tidy's existing `Visit` impls.
+- **No recursion: the prototype does not fit this rule.** The rewrite walks the syntax tree
+  with syn's `VisitMut`, which recurses: the visitor's methods call into syn, and syn calls
+  them back. The rule covers xtask too (ADR-20261202-0649). `nami_recursion` stops at another
+  crate's functions, so it does not see this cycle, but that is a gap in the lint (the planned
+  `recursion-cross-crate` check, ADR-0018), not an exemption. A production version needs a
+  walk without recursion (an explicit stack over the syntax tree), or the maintainer's policy
+  decision in a `docs/design/` ADR.
 - **Determinism.** The schema adds one file read per process. A selected run relies on the
   tests being deterministic, as ADR-0009 already requires.
 
@@ -188,13 +201,17 @@ Notes on the table:
 
 ## Recommendation
 
-Build further. Both ideas clear the 5x bar on every sample, even when every mutant the schema
-can't hold runs the old way.
+Build further. Schemata alone clear the 5x bar on every sample with room to spare (11.6x to
+13.0x), even when every mutant the schema can't hold runs the old way. Selection clears it on
+these samples too, but its lowest result (6.7x on `lints.rs`) is close enough to 5x that the
+noise of this machine could move it either way.
 
-1. **First, schemata alone.** It needs no new evidence decision, because it runs the same
-   tests as today. It needs: the source on disk to match cargo-mutants' text, nextest's
-   immediate stop, exact blame for build errors, and a fallback to cargo-mutants for the
-   mutants the schema can't hold.
+1. **First, schemata alone.** It runs the same tests as today, so it raises no new question
+   of what counts as evidence. It needs: the source on disk to match cargo-mutants' text,
+   nextest's immediate stop, exact blame for build errors, a fallback to cargo-mutants for the
+   mutants the schema can't hold, and a walk without recursion (see the rules above). It
+   changes protected paths (`xtask/`, `.github/workflows/`), so the code owner reviews it, and
+   a change to the mutation evidence rules needs a policy ADR.
 2. **Then selection, if the maintainer accepts it as evidence.** On xtask it adds 2 to 3x per
    mutant, for a fixed trace cost. It cannot see catches made only by mutated text (#414), which
    argues for fixing #414 first, whatever is decided.
@@ -202,5 +219,7 @@ can't hold runs the old way.
    installing it. It may already do step 1, but its operators differ from cargo-mutants', so
    comparing it with the baseline needs its own method.
 
-Independent of all this: passing `--cargo-test-arg=--max-fail=1:immediate` to today's
-cargo-mutants saved 1.35x on the measured shard, with identical outcomes.
+Independent of all this, a proposal for its own pull request: pass
+`--cargo-test-arg=--max-fail=1:immediate` to today's cargo-mutants. On the one measured shard
+(29 `lints.rs` mutants) it saved 1.35x, with identical outcomes. The flag goes in
+`.github/workflows/`, a protected path, so the code owner approves it.
