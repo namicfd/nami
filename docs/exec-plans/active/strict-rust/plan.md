@@ -827,7 +827,10 @@ Workspace rules, which read the whole file list. Their code goes in
 firing workspace case, a small tree in which it fires, in
 `xtask/fixtures/workspace/<id>/<case>.fires.fixture`, also a rule path: the ratchet refuses a
 new rule in a rule path without a case (`new_rules_without_cases`). A case is written into a
-scratch directory with no `.git`, so these rules read the files of tidy's walk, not git's list.
+scratch directory with no `.git`, so these rules read the filesystem, not git's list. They walk
+every file below the root, `docs/` and `.claude/` included, which tidy's walk for the source
+rules skips, and skip only `.git`, `target`, nested checkouts and `xtask/fixtures`, whose files
+hold deliberate violations.
 
 A case holds only paths and text, with `\n` line ends and a final newline. So:
 
@@ -844,7 +847,7 @@ still waits for the owner (ADR-20261204-0428, point 5).
 
 Rules ported from TigerBeetle's `tidy.zig`, which read file modes, sizes and contents:
 
-- `file-kind`: every file that tidy walks has an extension on an allow-list, or a name on a list
+- `file-kind`: every file below the root has an extension on an allow-list, or a name on a list
   (`justfile`, `LICENSE`, `CODEOWNERS`; never `.git-blame-ignore-revs`, ADR-20261202-0710);
 - `executable`: only files on a list have the executable bit;
 - `text-bytes`: no tab, no carriage return and no trailing whitespace in a text file, and a
