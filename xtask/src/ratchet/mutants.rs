@@ -154,6 +154,15 @@ fn line_count(text: &str) -> u64 {
     u64::try_from(text.lines().filter(|line| !line.trim().is_empty()).count()).expect("counts fit")
 }
 
+/// True if the ratchet mutates `path` when it is a changed rule path: a Rust source below the
+/// source directory of one of its workspaces, as [`sources`] selects them, but for the check
+/// that the head holds a regular file there, which needs the head's tree. `mutants.yml` leaves
+/// out these (ADR-20261203-2351); a symbolic link among them makes the ratchet refuse the head.
+pub(crate) fn is_mutated(path: &str) -> bool {
+    assert!(!path.starts_with('/'), "paths are relative to the root");
+    is_rust_source(path) && WORKSPACES.iter().any(|workspace| path.starts_with(workspace.sources))
+}
+
 /// The changed rule-path Rust sources of the head that belong to `workspace`: regular files,
 /// never a symbolic link, which the ratchet refuses ([`super::Reason::Refused`]) and never
 /// follows, so that the null mutant's copy, which holds no links, has every file it changes.
