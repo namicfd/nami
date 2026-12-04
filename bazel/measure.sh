@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
-# Times one run of the check, by cargo or by Bazel, in one scenario. Prints one result line.
+# Times one run of `just check` or its Bazel equivalent in one scenario; prints one line. It is
+# how bazel/README.md's timings were taken, and how to take them again.
 #
-# Usage: bazel/measure.sh <cargo|bazel> <none|touch|edit-tidy|edit-kernels> <label>
-# The edit scenarios insert a unique comment line before the file's first `use`, run, and
-# then restore the file and run again, unmeasured, so that the next run starts warm.
+# Usage: bazel/measure.sh <cargo|bazel> <none|touch|edit-tidy|edit-kernels|edit-docs> <label>
+#
+# cargo is `just check`: fmt-check, tidy, clippy, the tests and the doctests. bazel is
+# `bazel test //... --config=check`: the same, plus cargo deny's two tests (cached unless a
+# manifest changes). An edit scenario changes a file uniquely (a Rust file: comment lines
+# before its first `use`; a document: a line at its end), runs, restores the file and runs
+# again, unmeasured, so that the next run starts warm.
 set -euo pipefail
 
 tool="$1"
@@ -16,15 +21,11 @@ mkdir -p "$logs"
 log="$logs/$tool-$scenario-$label-$(date +%s).log"
 
 run_cargo() {
-  export CARGO_BUILD_JOBS=8
-  cargo clippy --workspace --exclude taskui --all-targets --locked --quiet -- -D warnings &&
-    cargo nextest run --workspace --exclude taskui --locked --no-tests=pass \
-      --test-threads=8 --status-level=none --final-status-level=none &&
-    cargo test --workspace --exclude taskui --doc --locked --quiet
+  CARGO_BUILD_JOBS=8 NEXTEST_TEST_THREADS=8 just check
 }
 
 run_bazel() {
-  bazel/bazel.sh test //... --config=clippy --test_summary=short
+  bazel/bazel.sh test //... --config=check --test_summary=short
 }
 
 run() {
@@ -33,7 +34,11 @@ run() {
 
 edit() {
   local file="$1"
-  cp "$file" "$logs/restore.rs"
+  cp "$file" "$logs/restore"
+  if [[ "$file" == *.md ]]; then
+    printf '\nMeasured at %s (%s).\n' "$(date +%s.%N)" "$label" >> "$file"
+    return
+  fi
   # A number of comment lines that differs between runs: rustc's output depends on the spans,
   # not on a comment's text, so equal line counts would compile to identical, cached outputs.
   local lines=$(( 10#$(date +%N) % 40 + 1 ))
@@ -48,6 +53,7 @@ case "$scenario" in
   touch) touch xtask/src/tidy/text.rs ;;
   edit-tidy) file=xtask/src/tidy/text.rs ;;
   edit-kernels) file=crates/kernels/src/update.rs ;;
+  edit-docs) file=docs/ARCHITECTURE.md ;;
   *) echo "unknown scenario $scenario" >&2; exit 2 ;;
 esac
 if [[ -n "$file" ]]; then edit "$file"; fi
@@ -59,7 +65,7 @@ run >"$log" 2>&1 || status=$?
 end="$(date +%s.%N)"
 
 if [[ -n "$file" ]]; then
-  cp "$logs/restore.rs" "$file"
+  cp "$logs/restore" "$file"
   run >/dev/null 2>&1 || true
 fi
 
