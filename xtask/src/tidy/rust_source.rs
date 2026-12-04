@@ -1816,7 +1816,7 @@ impl NameFinder {
         let mut collector = BindingCollector { names: Vec::new() };
         collector.visit_pat(pattern);
         for ident in &collector.names {
-            let is_binding = !ident.to_string().starts_with(|first: char| first.is_uppercase());
+            let is_binding = !ident.unraw().to_string().starts_with(char::is_uppercase);
             if is_binding {
                 self.declare(ident, NameKind::Binding, chooser);
             }
@@ -1850,6 +1850,17 @@ impl NameFinder {
         }
     }
 
+    /// Visits a function's body, where no `impl` block's items are being declared: an item
+    /// nested in the body neither takes the block's names from its trait nor sees the block's
+    /// generic parameters.
+    fn visit_body(&mut self, block: &Block) {
+        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
+        let outer_generics = mem::take(&mut self.impl_callback_generics);
+        self.visit_block(block);
+        self.impl_block = outer;
+        self.impl_callback_generics = outer_generics;
+    }
+
     /// The chooser of the names of the current `impl` block's items.
     fn impl_item_chooser(&self) -> Chooser {
         if self.impl_block == ImplBlock::Inherent { Chooser::Code } else { Chooser::Trait }
@@ -1867,9 +1878,7 @@ impl<'ast> Visit<'ast> for NameFinder {
         let name_chooser = if is_test { Chooser::Test } else { Chooser::Code };
         self.declare_function(&node.sig, name_chooser, Chooser::Code);
         visit::visit_signature(self, &node.sig);
-        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
-        self.visit_block(&node.block);
-        self.impl_block = outer;
+        self.visit_body(&node.block);
     }
 
     fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
@@ -1877,9 +1886,7 @@ impl<'ast> Visit<'ast> for NameFinder {
             (self.impl_item_chooser(), self.impl_parameter_chooser());
         self.declare_function(&node.sig, name_chooser, parameter_chooser);
         visit::visit_signature(self, &node.sig);
-        let outer = mem::replace(&mut self.impl_block, ImplBlock::Inherent);
-        self.visit_block(&node.block);
-        self.impl_block = outer;
+        self.visit_body(&node.block);
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
@@ -3052,6 +3059,8 @@ mod tests {
         assert_eq!(fires("fn a() { match b { MAX_X => {} } }"), none, "a constant matched");
         assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
         assert_eq!(fires("fn a() { let r#max_x = 1; }").len(), 1, "a raw identifier");
+        let raw_constant = "const STEPS_MAX: u32 = 1;\nfn a() { match b { r#MAX_X => {} } }";
+        assert_eq!(fires(raw_constant), none, "a raw constant matched is no binding");
         let in_test = "#[test]\nfn a() { let max_x = 1; }";
         assert_eq!(fires(in_test).len(), 1, "a binding in a test is still checked");
         let dictated = "impl T for S { fn max_x(&self, n_y: u32) {} }";
@@ -3225,6 +3234,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(block_where), one, "bounded in the block's `where` clause");
         let after = "impl<F: Fn()> Cache<F> {}\nfn get<F: Clone>(f: F, key: u32) {}";
         assert_eq!(fires(after), none, "the block's generics end with the block");
+        let nested = "impl<F: Fn()> Cache<F> { fn run(&self) { fn helper<F>(f: F, n: u32) {} } }";
+        assert_eq!(fires(nested), none, "nor reach an item nested in a method's body");
+        let method_where = "impl<T> S<T> { fn a(&self, f: T, value: u32) where T: Fn() {} }";
+        assert_eq!(fires(method_where), one, "the method's `where` clause on the block's generic");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), none, "test input");
         let messages = naming_messages("fn walk(visit: fn(), (a, b): (u32, u32), depth: u32) {}");
         assert_eq!(messages.len(), 1, "one report per function: {messages:?}");
