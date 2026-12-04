@@ -476,9 +476,9 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips the root's git data, build output (`target/`, `lints/target/`) and
-/// documents, tidy's fixtures, and nested checkouts (git worktrees such as
-/// `.claude/worktrees/*`).
+/// sorted order. Skips the root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`,
+/// tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a directory that holds a
+/// `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
