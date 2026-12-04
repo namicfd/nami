@@ -3,8 +3,8 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0022 (point 3, the tidy corpus and end to end; point 5, the judge's steps),
-  ADR-20261201-1517 (the principle of its title, that generated files are not committed: the
-  snapshots are, one per rule id; its numbered points stay)
+  ADR-20261201-1517 (its title, "Generated documents are not committed": the snapshots are
+  generated and committed, one per rule id; its numbered points stay)
 - Summary: Every tidy rule has a committed snapshot, `xtask/fixtures/tidy/<id>.snapshot`: its
   table rows and what tidy reports on its fixtures at fixed paths. `just check` and Bazel check
   it from cache, and `cargo xtask ratchet snapshot --update` writes it but refuses a loosening.
@@ -48,8 +48,8 @@ That is why this ADR thins no placement: the spot check is all of them.
      anything there. So the file also records which of these classes a rule applies in, which
      a narrowed scope changes;
    - `fires tree` or `passes tree` for a fixture whose check reads the tree (an ADR, the style
-     guide, a crate's manifest: 13 of the 70). The snapshot leaves these to the ratchet, which
-     judges them on a real tree.
+     guide, a crate's manifest: 13 of the 70 on 7d02249). The snapshot leaves these to the
+     ratchet, which judges them on a real tree.
 
    The checks run against a root that does not exist, so a snapshot depends only on the fixtures
    and the tidy that made it, never on the tree around them.
@@ -58,12 +58,13 @@ That is why this ADR thins no placement: the spot check is all of them.
    generated and committed, and `just check` fails when one is stale. That ADR's problem was
    that every ADR or rule PR changed the same file, so each merge made the other open PRs
    conflict or fail in the queue. The snapshots do not reopen it: the file is one per id, so an
-   ADR PR changes none, and two rule PRs share a snapshot file only when both change what some
-   rule reports on one id's cases. That includes a rule that fires on another rule's case,
-   which changes that rule's snapshot (point 7). So two rule PRs collide only when their rules
-   meet on one case, not whenever both are open, and the second PR's conflict is then in the
-   few lines of that one file, which `--update` regenerates. A lint's UI cases already work this way, with their `.stderr`
-   files, and the ratchet already requires the base's run to reproduce them. The ADR index and
+   ADR PR changes none, and two rule PRs share a snapshot file only when both change one id's
+   table rows or what some rule reports on one id's cases. That includes a rule that fires on
+   another rule's case, which changes that rule's snapshot (point 7). So two rule PRs collide
+   only when they change the same rule's rows or their rules meet on one case, not whenever
+   both are open, and the second PR's conflict is then in the few lines of that one file, which
+   `--update` regenerates. A lint's UI cases already work this way, with their `.stderr` files,
+   and the ratchet already requires the base's run to reproduce them. The ADR index and
    `docs/RULES.md` stay uncommitted (its points 1 to 4).
 
 2. **The check.** A unit test regenerates every snapshot with the tree's own tidy and compares it
@@ -81,7 +82,7 @@ That is why this ADR thins no placement: the spot check is all of them.
    - a passing case that reports anything other than before at its path (a pair more, which is
      today's corpus finding, or a pair less, which loosens another rule);
    - a case left to the ratchet that is gone, a firing one of them that the head records at its
-     own path but that reports nothing there, or a snapshot file that is gone.
+     own path but where it does not report its own rule, or a snapshot file that is gone.
 
    What only adds is no loosening: new ids, rows, paths and pairs on a firing case. `--loosen`
    only lets the files say what the code does: a deliberate loosening still needs an ADR and the
