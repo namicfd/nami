@@ -4,12 +4,13 @@
 - Deciders: maintainer
 - Extends: ADR-0001 (the dependency policy), with a category for pinned, sha256-checked
   build-time tooling
-- Amends: ADR-20261202-1842 (the advisory-database download): the cargo deny checks run
-  against one pinned database, locally and in CI, and a weekly bump moves the pin
-- Summary: Bazel builds and tests the workspace from `Cargo.toml` and `Cargo.lock`, with every
-  download pinned by sha256; its shared files are protected, a package's `BUILD.bazel` is one
-  `cargo_package` call, cargo deny checks one pinned advisory database that a weekly bump PR
-  moves and that merges on a required check, and CI moves to Bazel in three phases.
+- Amends: ADR-0001 (Enforcement, "`[licenses]` and `[advisories]` enabled"): the advisories
+  check is dropped
+- Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
+  `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256; its shared files are
+  protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
+  licenses and sources, offline, and drops the advisories check for Dependabot's alerts, and CI
+  moves to Bazel in three phases.
 
 ## Context
 
@@ -23,12 +24,14 @@ points below through a proxy session on 2026-12-04.
 
 Bazel brings tooling that ADR-0001 does not list: Bazel itself (through bazelisk), its modules
 (rules_rust, rules_shell, bazel_skylib, platforms, rules_cc), the Rust toolchains it downloads,
-the cargo-deny release binary and the RustSec advisory database. None of them is linked into a
+and the cargo-deny release binary. None of them is linked into a
 nami crate. ADR-0001 asks for a new ADR for anything added to its lists; this is that ADR.
 
 Bazel's cache needs every input of a test to be fixed. cargo deny's advisory check, run as
 ADR-20261202-1842 decides, downloads the latest database on every run, so its result depends
-on the day and cannot be cached. A Bazel build file can also switch a test off (a `manual` tag,
+on the day and cannot be cached. Pinning the database instead needs a bump to keep it fresh:
+a scheduled workflow, a weekly PR to a protected path, and a required check to merge it without
+the code owner. A Bazel build file can also switch a test off (a `manual` tag,
 a filter, a target left out), which no check of the cargo build would notice.
 
 Finally, the numerical results must not depend on the build tool (ADR-0005). crate_universe
@@ -59,44 +62,40 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    approval; and it cannot switch a test off, because `run_tests`, `test_env`, `test_tags` and
    any other target are refused. A package that needs more gets it in the protected macro, or a
    protected BUILD file (today xtask's and the lints').
-5. **One advisory database, pinned, the same locally and in CI.** `//:deny_workspace` and
-   `//:deny_apps` check against the database at `ADVISORY_DB_COMMIT` in
-   `bazel/advisory_db.MODULE.bazel`, downloaded by sha256. This replaces, for the Bazel checks,
-   ADR-20261202-1842's download on every run and its three tries: the archive is fetched once
-   into the repository cache, and a wrong hash fails closed.
-6. **A weekly bump keeps the pin fresh.** A scheduled workflow runs
-   `bazel/bump-advisory-db.sh` once a week. When the head of rustsec/advisory-db's `main` moved, it opens a PR as
-   `nami-agent[bot]` that changes only `bazel/advisory_db.MODULE.bazel`; that PR's CI runs the
-   deny tests against the new database. A new advisory against a locked crate therefore shows up
-   as a failing bump PR, which an agent fixes by updating or replacing the crate, in the same PR
-   or one before it. Until the bump PR merges, every other PR checks against the old pin and is
-   not blocked by an advisory it did not cause. Once CI runs the Bazel checks (phase 2),
-   `cargo xtask deny` is no longer the freshness check, and ADR-20261202-1842 then governs only
-   the bump's download. Weekly is enough because the only runtime dependency is `libm`
-   (ADR-0001); a pin that never moved would hide new advisories, a week's delay does not. The
-   cadence is the workflow's schedule and may be changed by a PR to it, without a new ADR.
-7. **A bump-only PR merges on a required check, without the code owner.** Although
-   `bazel/advisory_db.MODULE.bazel` is protected, a PR that only moves the pin forward needs no
-   code owner's approval. A required check, `advisory-bump`, proves it, and passes only if all of
-   these hold:
-   - the PR changes `bazel/advisory_db.MODULE.bazel` and no other file;
-   - the new `ADVISORY_DB_COMMIT` descends from the old one on rustsec/advisory-db's `main`
-     (a forward move; never back, never to another branch);
-   - the new `sha256` is the hash of that commit's archive;
-   - `//:deny_workspace` and `//:deny_apps` pass against the new database.
+5. **The advisories check is dropped; cargo deny keeps bans, licenses and sources.** This
+   narrows a check. `cargo xtask deny`, `just deny`'s loop over the apps, `//:deny_workspace`
+   and `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no
+   advisory database and downloads nothing; both `deny.toml` files lose their `[advisories]`
+   table. This supersedes ADR-20261202-1842, whose download and three tries exist only to give
+   that check a fresh database, and ADR-0001's "`[advisories]` enabled". cargo-deny's yanked
+   check is part of the advisories check and goes with it.
 
-   A PR that fails any of these, or changes anything else, is an ordinary PR to a protected path
-   and waits for the code owner. The AI review's approval of the head still satisfies the
-   ruleset's last-push rule, as for additive rule PRs (ADR-0022).
-8. **CI moves to Bazel in three phases.** Each phase is its own PR and keeps the earlier one's
+   Why the narrowing is acceptable: the workspace's only runtime dependency is `libm`
+   (ADR-0001), a math library that reads no input but numbers. Every other locked crate is
+   build-time tooling (xtask, the lints, Bazel's tools), run on the project's own files, or a
+   dependency of `apps/taskui`, a local viewer that runs on the maintainer's machine and is
+   shipped to nobody. An advisory against one of them cannot reach a numerical result or a user.
+   Meanwhile a check against a fresh database cannot be cached, and fails PRs for advisories they
+   did not cause, and a pinned one needs a weekly bump (Context).
+
+   Vulnerability awareness moves to GitHub's Dependabot security alerts on `Cargo.lock`. They
+   are informational and gate nothing: no check reads them, and Dependabot's security-update
+   PRs stay off. An agent or the maintainer who sees an alert that matters files an issue
+   (`cargo xtask issue file --kind bug`). **The maintainer's action:** turn on the dependency
+   graph and Dependabot alerts in the repository's security settings.
+6. **CI moves to Bazel in three phases.** Each phase is its own PR and keeps the earlier one's
    checks until the next phase has run green for a week.
-   1. **Local tooling.** Agents and the hooks may run Bazel (`bazel/check-full.sh` is
-      `just check-full`); CI still runs `just`. Cargo remains complete on its own.
+   1. **Local tooling.** Agents may run Bazel (`bazel/check-full.sh` is `just check-full`),
+      and the Claude Code stop hook runs `bazel/check.sh` (`just check` and `just dylint`)
+      where the checkout has `MODULE.bazel` and bazelisk is installed, so a tree whose checks
+      Bazel has cached passes in seconds. Its skip rules and its limit of three blocks are
+      unchanged; where Bazel is missing it runs `just check dylint` and says so when it blocks.
+      CI still runs `just`, and the ratchet stays on cargo. Cargo remains complete on its own.
    2. **CI on nami-home with a shared cache.** The gate's jobs on the self-hosted runner
       (ADR-20261203-0937) run `bazel/check-full.sh --config=ci`, with the disk and repository
       caches in one directory on the host that every job shares. `--config=ci` refuses a stale
-      `MODULE.bazel.lock`. The weekly bump and its check (points 6 and 7) start here. The
-      `just` jobs stay as a shadow until phase 2 has a week of agreeing runs, then are removed.
+      `MODULE.bazel.lock`. The `just` jobs stay as a shadow until phase 2 has a week of
+      agreeing runs, then are removed.
    3. **GitHub-hosted runners.** The jobs that run on GitHub's runners (macOS, the
       merge-queue checks) move to Bazel with a remote cache or a cache action, once its cost and
       trust are measured; a cache that a fork's PR can write to is never read by the gate.
@@ -117,12 +116,14 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   `build-file-form.*.fixture`). It reads `BUILD.bazel` and `BUILD` everywhere except
   `CUSTOM_BUILD_FILES`, and `real_codeowners_protects_the_custom_build_files` checks that each
   of those is protected.
-- Point 5: `bazel/deny/deny_test.sh` copies the pinned database into cargo deny's home and runs
-  it `--offline`.
-- Point 6: `bazel/bump-advisory-db.sh` downloads the new archive twice and refuses a hash that
-  differs. Point 7: the `advisory-bump` check, required on `main`'s ruleset. The scheduled
-  workflow and the check are not built yet; they come with phase 2 (Consequences).
-- Point 8: the phases are PRs that touch `.github/`, which the code owner approves.
+- Point 5: `xtask/src/deny.rs` asserts that its arguments are `--offline` and leave out
+  `advisories`, and its test pins them; `deny_excludes_exactly_the_apps` in
+  `xtask/tests/workflows.rs` pins the `justfile`'s recipe; `bazel/deny/deny_test.sh` runs with
+  an empty cargo home, so a check that needed a database would fail. The Dependabot alerts are
+  a setting, which no check reads.
+- Point 6: the phases are PRs that touch `.github/`, which the code owner approves; phase 1's
+  hook is `GateRun` in `xtask/src/hook.rs`, with its test
+  `the_gate_runs_with_bazel_only_where_it_can` and `xtask/tests/checkout.rs`.
 
 ## Consequences
 
@@ -142,16 +143,14 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - **Host tools are built differently.** Bazel builds proc-macros and build scripts in its exec
   configuration (opt-level 3, no debug assertions); cargo's dev profile builds them at
   opt-level 2 with debug assertions. They produce tokens and configuration, not numbers.
-- **No yanked check** in the Bazel deny tests: they have no crates.io index. The pinned
-  database still reports advisories, and `cargo xtask deny` keeps the yanked check until
-  phase 2 removes it; then a yanked crate goes unreported (`deny.toml` makes it a warning today).
-- **The bump costs the code owner nothing** when it only moves the pin forward (point 7). A
-  new advisory still fails the bump PR, which then needs a crate update and goes through the
-  usual review.
-- **A new advisory can take up to a week to show**, plus the time to fix the bump PR. Point 6
-  says how to shorten it.
-- **To build:** the weekly bump workflow and its bot PR, the `advisory-bump` check and its
-  entry in the ruleset (all with phase 2), and phases 2 and 3.
+- **A narrower check.** No check reports a crate with a known vulnerability, or a yanked
+  crate. A Dependabot alert reports the first, to whoever reads it, and blocks nothing. A future runtime
+  dependency beyond `libm` needs an ADR anyway (ADR-0001), which should then decide whether an
+  advisories check comes back.
+- **cargo deny needs no network** and gives the same verdict every day, so Bazel caches it and
+  a transient download failure no longer fails the gate.
+- **To build:** phases 2 and 3. **The maintainer's action:** turn on the Dependabot alerts
+  (point 5).
 
 ## Alternatives considered
 
@@ -162,6 +161,9 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   overnight would fail every PR open that morning, each for a crate it did not touch.
 - **Pin the database locally but fetch the latest in CI.** Rejected by the maintainer: local and
   CI would disagree, and an agent could not reproduce a CI failure.
+- **Pin the database and move the pin with a weekly bump PR** that merges on a required check
+  (this ADR's first draft). Rejected by the maintainer: a scheduled workflow, a bot PR and a
+  required check to build and keep, for advisories that cannot reach a result.
 - **Protect every `BUILD.bazel`.** Every new crate would wait for the code owner, for a file the
   macro already decides.
 - **A crate universe per package**, to resolve features as `cargo build -p` does. It would

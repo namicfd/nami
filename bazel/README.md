@@ -25,7 +25,8 @@ Each `just` recipe has a Bazel equivalent; the configs are in `.bazelrc`.
 | `just` | Bazel |
 |---|---|
 | `just check` | `bazel test //... --config=check` (it also runs cargo deny) |
-| `just fmt-check` | `bazel build //... --config=rustfmt` |
+| `just check dylint` (the stop hook) | `bazel/check.sh` |
+| `just fmt-check` | `bazel test //:fmt_check` and `bazel build //... --config=rustfmt` |
 | `just clippy` | `bazel build //... --config=clippy` |
 | `just tidy` | `bazel test //:tidy_sources //:tidy_documents //:tidy_references` |
 | `just test` | `bazel test //...` |
@@ -51,13 +52,11 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `<package>/BUILD.bazel` | One `cargo_package` per workspace package |
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
 | `bazel/xtask.bzl`, `bazel/xtask_test.sh` | xtask's tests, each run over its declared files |
-| `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts and cargo deny as tests |
+| `bazel/checks.bzl`, `bazel/checkout_test.sh` | Tidy's three parts, `xtask fmt --check` and cargo deny as tests |
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
-| `bazel/advisory_db.MODULE.bazel` | The advisory database's pin, which `MODULE.bazel` includes |
-| `bazel/bump-advisory-db.sh` | Moves that pin to the head of rustsec/advisory-db |
-| `bazel/bazel.sh`, `bazel/check-full.sh`, `bazel/measure.sh` | Wrapper, full gate, timings |
+| `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh` | Wrapper, the stop hook's gate, full gate, timings |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
 ADR-20261204-1031): it decides what runs. A package's `BUILD.bazel` is not, and tidy's
@@ -151,7 +150,9 @@ skip at the root like `target/`.
 
 `//:deny_workspace` checks the workspace against `deny.toml` with all features;
 `//:deny_apps` checks taskui against `apps/deny.toml`, as `just deny` does. Both run the
-cargo-deny release binary offline, against the RustSec advisory database at a pinned commit.
+cargo-deny release binary offline: bans, licenses and sources, which need no advisory database.
+The advisories check is dropped (ADR-20261204-1031, point 5); GitHub's Dependabot alerts on
+`Cargo.lock` report vulnerabilities instead, and gate nothing.
 
 Their graph comes from `@crate_sources` (`bazel/deny/crate_sources.bzl`): it downloads every
 crates.io package of `Cargo.lock` by the lockfile's checksum, fetches each git dependency at its
@@ -159,17 +160,8 @@ locked commit (depth 1, with the host's `git`), and runs `cargo metadata` over a
 manifests. A source edit reruns neither test; a manifest or lockfile edit refetches (about two
 minutes cold, less with the crates in the repository cache) and reruns both.
 
-Two differences from `just deny`, neither of which changes a verdict today:
-
-- **The database is pinned** (`bazel/advisory_db.MODULE.bazel`), the same locally and in CI
-  (ADR-20261204-1031). `cargo xtask deny` downloads the latest database every run
-  (ADR-20261202-1842). Here a new advisory fails once the pin moves: a weekly bump PR runs
-  `bazel/bump-advisory-db.sh`, so the advisory fails that PR and no other. (The scheduled
-  workflow, and the required check that merges a bump-only PR without the code owner, come
-  with CI's phase 2; run the script by hand meanwhile.)
-- **No yanked check.** The test has no crates.io index, so cargo deny cannot tell whether a crate
-  was yanked; `deny.toml` leaves that at its default, a warning. cargo deny logs three errors
-  about the missing cargo and index; `deny_test.sh` expects exactly those and fails on any other.
+The test has no crates.io index and no cargo, so cargo deny logs two errors about them;
+`deny_test.sh` expects exactly those and fails on any other. The verdicts are `just deny`'s.
 
 ## Same results as cargo
 
@@ -195,9 +187,56 @@ without Bazel files, or whose Bazel build fails, falls back to the ratchet's own
 
 On a probe head (one rule-path file changed), `cargo xtask ratchet --no-mutants --no-review`
 and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
-cargo, 49 s and 40 s with Bazel (load about 29). The ratchet's time is its tidy runs on planted
-trees, which Bazel does not change; caching those would mean splitting the observer into Bazel
-actions, a change to the ratchet itself.
+cargo, 49 s and 40 s with Bazel (load about 29). Caching the ratchet would mean splitting the
+observer into Bazel actions, a change to the ratchet itself; a cached test of the whole ratchet
+was sketched and dropped (below), and its redesign is a separate piece of work.
+
+**Where a run's time goes.** `xtask/src/ratchet.rs` and `ratchet/corpus.rs` instrumented, run
+locally on 62fd48f (a rule-path edit of `xtask/src/tidy/manifest.rs`) and on a one-line edit of
+`lints/src/recursion.rs`, 8 jobs, load 11 to 30. The per-planting rows are summed over the
+corpus's parallel workers, so they exceed the wall time:
+
+| Part | Rule-path edit | Lint edit |
+|---|---|---|
+| the head's xtask build | 5.5 s cold, 0.2 s warm | 5.5 s |
+| tidy corpus, wall | 20.9 s | 20.6 s |
+| of which tree copies, one per planting | 324 × 13 ms = 4.1 s | the same |
+| of which `tidy --file` | 324 × 1 ms = 0.4 s | the same |
+| of which `tidy --root` (firing fixtures) | 231 × 673 ms = 155 s | 231 × 664 ms = 153 s |
+| lint corpus (dylint on the UI cases) | none | 43.1 s |
+| judge (tidy corpus, lint corpus, proof) | 0.6 s | 25.3 s, 24.7 of it the lint corpus |
+| mutants (cargo-mutants, 64 mutants) | 640 s, about 10 s each | not run |
+| end to end | 662 s | 100 s |
+
+Locally, mutation testing is nearly all of a rule-path run, and `tidy --root` nearly all of
+the rest; copying trees costs little. In CI (guardrails runs of 2026-12-03 and 12-04) the
+merge-queue job `ratchet (head)` took 586 to 726 s, of which 479 to 532 s were
+`.github/actions/setup` installing the tools and 79 to 200 s the observation; the `ratchet`
+job took 87 to 132 s, 68 to 107 s of it judging. A PR run observed in 83 s and judged in 18 s.
+
+**What the last 50 merges to `main` needed** (2026-12-02 to 12-04, by `scope.rs`'s classes):
+16 touched no `xtask/` or `lints/` path, so the ratchet stops after its scope step; 25 touched
+xtask's core only (the tidy corpus and end to end, no class, mutants or review gate); 9 touched
+a rule path. The lint corpus ran for 5 of them (3 rule, 2 core).
+
+**The dropped design.** The ratchet as one cached Bazel test: a skeleton of the base and head
+trees (every file name, the contents only of the tooling, the root `Cargo.toml` and the
+protected paths), the merge base exported from git by a repository rule keyed on content, and
+the base's xtask built by Bazel. It would rerun on 44 of the 50 merges above with the skeleton
+as input, and on all 50 with whole trees, because the planting seed comes from the head's
+fingerprint; and it would need a cache per trust level. Nothing of it was built.
+
+## The stop hook
+
+The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh` in place of
+`just check dylint` when the checkout has `MODULE.bazel` and `bazel/check.sh` and bazelisk is
+on `PATH` or in `tools-local/`. Its skip rules (the merge base's tree, the last tree that
+passed) and its three blocks are unchanged. Otherwise it runs `just check dylint`, and its
+block message says why Bazel did not run.
+
+Timings at a load of 12 to 15: a tree the hook has not recorded but whose checks Bazel has
+cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against 13.8 to
+14.1 s for a warm `just check dylint`; a tree that passed last time 0.18 s, skipped as before.
 
 ## xtask's tests
 
@@ -213,7 +252,8 @@ scratch repositories.
 Not hermetic (`*_rustup`, tag `rustup`): they run rustup's cargo, clippy, rustfmt or nextest,
 which no Bazel input pins except through `rust-toolchain.toml`: `unit_test_rustup`,
 `clippy_fixtures_rustup`, `style_guide_examples_rustup` and `task_passes_rustup`, which runs
-cargo-nextest and is never cached (tag `external`).
+cargo-nextest and is never cached (tag `external`). `//:fmt_check` (rustup's rustfmt, through
+`xtask fmt --check`) has the tag too.
 
 ## dylint
 
@@ -238,21 +278,17 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 | Crates | `Cargo.lock`, then `MODULE.bazel.lock` | `cargo update`; the next build updates the lock |
 | dylint driver | `MODULE.bazel` (`crate.spec`), `bazel/dylint/out_dir/extra_symbols.rs` | the versions, then regenerate the file: build once with the annotation's `gen_build_script = "off"` removed and copy `OUT_DIR/extra_symbols.rs` |
 | cargo-deny | `MODULE.bazel` (`cargo_deny`) | the release URL and its `.sha256`, the version `.github/actions/setup` installs |
-| Advisory database | `bazel/advisory_db.MODULE.bazel` | `bazel/bump-advisory-db.sh`: the head of rustsec/advisory-db's `main`, and the sha256 of its archive, downloaded twice to check it is stable |
 | git dependencies | `Cargo.lock` (commit) | through cargo, as above |
 
 ## What stays on cargo
 
 - `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
-- **Formatting of `lints/`** and its UI cases: `--config=rustfmt` checks the workspace's targets
-  only (`just fmt-check` checks both).
 - **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
 - **Mutation testing** (cargo-mutants), and with it the ratchet's mutation evidence.
 - **The ratchet's** dylint observations and mutants runs: `bazel run //:ratchet` supplies the
   xtask binaries only.
-- **The yanked check** (see cargo deny).
 - **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the
-  Claude Code hooks, which run `cargo xtask` and `just check`.
+  Claude Code hooks other than the stop gate, which run `cargo xtask`.
 - **CI**: the workflows still run `just`; switching them is a separate change.
 
 ## Known limits
