@@ -53,7 +53,7 @@ The maintainer decided both points in a code-owner comment on pull request #336 
 
 ## Evidence
 
-- Pull request #336: `min_ident_chars` reported these three fields among 325 short names; the
-  other 322 were renamed.
+- Pull request #336: `min_ident_chars` reported these three fields among about 345 short
+  names; the others were renamed.
 - `xtask/src/ratchet/dialect/registry.rs` (`COMPARED`) and `xtask/src/ratchet/source.rs` read
   the rows' `id` field by name.
