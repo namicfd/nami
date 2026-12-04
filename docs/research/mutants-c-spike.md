@@ -99,8 +99,8 @@ Notes on the table:
 - The end-to-end rows charge every left-out mutant at cargo-mutants' price, so they run the old
   way. Most of them were unviable in the baseline, but that can't be known without running
   them: the generator skipped 10 by syntax (a `const` context or a `let` chain) without
-  building them, and of the ones the build dropped, 4 were viable (finding 4). So every left-out mutant runs under
-  cargo-mutants before it counts as unviable.
+  building them, and of the ones the build dropped, 4 were viable (finding 4). So every
+  left-out mutant runs under cargo-mutants before it counts as unviable.
 - With nextest's default fail-fast, which waits for running tests, the same runs took longer.
   The 208 mutants of the first xtask build took 516 s (whole suite) and 128 s (selected),
   against 75 s and 37 s with the immediate stop. The 55 of the first `lints.rs` build took
