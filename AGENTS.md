@@ -46,7 +46,9 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
 - **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
-  last tree that passed. A failure sends you back to work, up to three times in a row. After that
+  last tree that passed. Where the checkout has a Bazel build and the pinned bazelisk, the
+  hook runs their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from
+  any earlier run, count (ADR-20261204-1031). A failure sends you back to work, up to three times in a row. After that
   the hook lets you stop and tells the human that the work is not done.
 
 ## Repository map
@@ -241,6 +243,11 @@ The protected paths are:
   #77 (rule tags out of the style guide) lands, a new rule whose tag goes in
   `docs/TIGER_STYLE.md`, which is core, waits for the owner. A rule may also merge untagged:
   `cargo xtask rules` lists it.
+- **The Bazel build:** `MODULE.bazel`, `MODULE.bazel.lock`, the root `BUILD.bazel`, `.bazelrc`,
+  `.bazelversion`, `.bazeliskrc`, `.bazelignore`, `REPO.bazel`, the `WORKSPACE` files and
+  `bazel/` (ADR-20261204-1031). A package's
+  own `BUILD.bazel` is not protected: tidy's `build-file-form` holds it to one `cargo_package`
+  call, so it cannot switch a test off.
 - **Agent instructions:** `AGENTS.md` and `CLAUDE.md`.
 - **Policy:** `docs/design/` (the policy ADRs), `docs/TIGER_STYLE.md` and `docs/operations/`.
   The technical ADRs in `docs/decisions/` are not protected.

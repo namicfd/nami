@@ -1,0 +1,6 @@
+.bazel
+.claude/worktrees
+target
+lints/target
+apps/taskui/target
+tools-local

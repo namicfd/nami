@@ -213,21 +213,45 @@ fn print_index(root: &Path) -> Result<String, String> {
     Ok(text)
 }
 
-/// The workspace rules about ADRs, none of which compares the tree with this binary:
-/// `adr-id`, `adr-index-doc`, `adr-in-force`, `adr-kind`, `adr-reference` and `adr-summary`.
+/// The workspace rules about the ADRs themselves, which read only the ADR directories.
+///
+/// They are `adr-id`, `adr-index-doc`, `adr-in-force`, `adr-kind` and `adr-summary`; none
+/// compares the tree with this binary. `adr-reference`, which reads every file, is
+/// [`check_references`].
 ///
 /// # Errors
 ///
 /// When a directory or file cannot be read.
 pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
     let entries = index::entries(root)?;
-    let ids: BTreeSet<AdrId> = entries.iter().map(|entry| entry.id).collect();
     let mut violations = rules::check_file_names(root)?;
-    violations.extend(rules::check_references(root, &ids)?);
     violations.extend(index::check_summaries(&entries));
     violations.extend(rules::check_kinds(&entries));
     violations.extend(rules::check_in_force(&entries));
     violations.extend(index::check(root)?);
+    assert!(
+        violations.iter().all(|violation| violation.rule != "adr-reference"),
+        "references are judged by check_references"
+    );
+    Ok(violations)
+}
+
+/// The rule `adr-reference`: every `ADR-` followed by a digit, in every text file that tidy
+/// walks, in `docs/` and in the agent configuration, names an ADR of the tree at `root`.
+///
+/// # Errors
+///
+/// When a directory or file cannot be read.
+pub fn check_references(root: &Path) -> io::Result<Vec<Violation>> {
+    let entries = index::entries(root)?;
+    let ids: BTreeSet<AdrId> = entries.iter().map(|entry| entry.id).collect();
+    // Two ADRs may share an ID: `adr-id` in [`check`] reports it.
+    assert!(ids.len() <= entries.len(), "an ID per ADR at most");
+    let violations = rules::check_references(root, &ids)?;
+    assert!(
+        violations.iter().all(|violation| violation.rule == "adr-reference"),
+        "only the reference rule runs here"
+    );
     Ok(violations)
 }
 

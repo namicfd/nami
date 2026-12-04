@@ -1,0 +1,9 @@
+# path: crates/demo/BUILD.bazel
+"""A package that switches its unit tests off: `bazel test //...` skips a `manual` target."""
+
+load("//bazel:cargo_package.bzl", "cargo_package")
+
+cargo_package(
+    name = "demo",
+    test_tags = ["manual"],
+)

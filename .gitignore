@@ -4,3 +4,8 @@
 /mutants.out/
 /mutants.out.old/
 /.claude/worktrees/
+
+# Bazel: convenience links, machine-local settings, and bazelisk.
+/.bazel/
+/.bazelrc.local
+/tools-local/

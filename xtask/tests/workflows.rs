@@ -1223,7 +1223,8 @@ fn deny_excludes_exactly_the_apps() {
         [
             "    for manifest in apps/*/Cargo.toml; do \\",
             "      cargo deny --locked --offline --manifest-path \"$manifest\" --config \
-             apps/deny.toml check; \\",
+             apps/deny.toml check \\",
+            "        bans licenses sources; \\",
             "    done",
         ],
         "`just deny` checks every app with apps/deny.toml"

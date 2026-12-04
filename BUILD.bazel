@@ -1,0 +1,165 @@
+"""Root package: shared configuration for the Bazel proof of concept."""
+
+load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//bazel:cargo_package.bzl", "check_workspace_members")
+load("//bazel:checks.bzl", "deny_test", "fmt_test", "tidy_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files([
+    ".claude/settings.json",
+    "Cargo.lock",
+    "Cargo.toml",
+    "apps/deny.toml",
+    "clippy.toml",
+    "deny.toml",
+    "justfile",
+    "rust-toolchain.toml",
+    "rustfmt.toml",
+])
+
+# What a checkout holds besides the sources and the documents, and never a test input: git's
+# directory, worktrees, the machine-local Bazel settings and the outputs of cargo and mutants.
+NOT_CHECKED_IN = [
+    ".git",
+    ".claude/worktrees/**",
+    ".bazelrc.local",
+    "target/**",
+    "tools-local/**",
+    "mutants.out*/**",
+]
+
+# A Cargo.toml in no Bazel package fails here, and one below a package's own fails in that
+# package's all_files, so a workspace member needs a BUILD.bazel of its own.
+check_workspace_members(NOT_CHECKED_IN)
+
+# Every package's files. A glob stops at package boundaries, so each package below the root
+# adds its own `all_files`, which holds its subpackages' in turn (bazel/cargo_package.bzl). Found,
+# not listed: a new package is in without an edit here.
+PACKAGES = ["//{}:all_files".format(package) for package in subpackages(include = ["**"])]
+
+# The whole checkout as test data, for tests that walk the tree (tidy on the workspace).
+filegroup(
+    name = "checkout",
+    srcs = glob(["**"], exclude = NOT_CHECKED_IN) + PACKAGES,
+)
+
+# What tidy walks: the checkout but the documents (docs/) and the agent configuration (.claude/).
+filegroup(
+    name = "walked",
+    srcs = glob(["**"], exclude = NOT_CHECKED_IN + ["docs/**", ".claude/**"]) + PACKAGES,
+)
+
+# What tidy's documents part reads: the documents with rules and what they are checked against,
+# the workspace manifest and the lint library's sources (the registry's mechanisms).
+filegroup(
+    name = "ruled_documents",
+    srcs = glob([
+        "docs/TIGER_STYLE.md",
+        "docs/decisions/**",
+        "docs/design/**",
+        "docs/exec-plans/**",
+    ]) + glob(
+        # Generated, never committed: tidy's `rules-doc` reports a copy in the tree.
+        ["docs/RULES.md"],
+        allow_empty = True,
+    ) + [
+        "Cargo.toml",
+        "//lints:sources",
+        "//xtask:Cargo.toml",
+    ],
+)
+
+# `cargo xtask tidy`, as three tests that each read only their part's files, so that an edit
+# reruns only the parts that read it. Together they are plain `cargo xtask tidy`.
+tidy_test(name = "tidy_sources", data = [":walked"], part = "sources")
+
+tidy_test(name = "tidy_documents", data = [":ruled_documents"], part = "documents")
+
+tidy_test(name = "tidy_references", data = [":checkout"], part = "references")
+
+# `just fmt-check`: the whole tree with the pinned nightly's rustfmt, `lints/` included, which
+# --config=rustfmt does not reach. It runs rustup's toolchain (not hermetic, tag `rustup`).
+fmt_test(name = "fmt_check", data = [":walked"])
+
+# Narrow data sets for the xtask tests, from a trace of what each test reads (bazel/README.md).
+# The tooling's own files: what the xtask unit tests read, everything but the crates' code.
+filegroup(
+    name = "tooling",
+    srcs = glob(
+        [
+            ".cargo/**",
+            ".claude/agents/**",
+            ".claude/settings.json",
+            ".claude/skills/**",
+            ".config/**",
+            ".github/**",
+            "docs/**",
+            "apps/deny.toml",
+            "clippy.toml",
+            "deny.toml",
+            "justfile",
+            "rust-toolchain.toml",
+            "rustfmt.toml",
+        ],
+    ) + [
+        # Tests list the crate directories; their manifests stand for them.
+        "//apps/taskui:Cargo.toml",
+        "//crates/alloc-guard:Cargo.toml",
+        "//crates/base:Cargo.toml",
+        "//crates/kernels:Cargo.toml",
+        "//crates/reference:Cargo.toml",
+        "//crates/solver:Cargo.toml",
+        "//lints:all_files",
+        "//xtask:fixtures",
+    ],
+)
+
+filegroup(name = "workflows", srcs = glob([".github/workflows/**", ".github/actions/**"]))
+
+filegroup(name = "style_guide", srcs = ["docs/TIGER_STYLE.md"])
+
+filegroup(
+    name = "toolchains",
+    srcs = [
+        ".cargo/config.toml",
+        "clippy.toml",
+        "//lints:rust-toolchain.toml",
+        "rust-toolchain.toml",
+        "rustfmt.toml",
+    ],
+)
+
+# `cargo xtask deny` (just deny): the workspace against deny.toml, and taskui, under apps/, against
+# apps/deny.toml: bans, licenses and sources, with no advisory database (ADR-20261204-1031).
+deny_test(
+    name = "deny_workspace",
+    config = "deny.toml",
+    manifest = "Cargo.toml",
+    metadata = "@crate_sources//:workspace.json",
+)
+
+deny_test(
+    name = "deny_apps",
+    config = "apps/deny.toml",
+    manifest = "apps/taskui/Cargo.toml",
+    metadata = "@crate_sources//:taskui.json",
+)
+
+# `cargo xtask ratchet` with both xtask binaries from Bazel's cache: `bazel run //:ratchet --
+# --base . --head <tree> ...` (bazel/ratchet.sh).
+sh_binary(
+    name = "ratchet",
+    srcs = ["//bazel:ratchet.sh"],
+    args = ["$(rootpath //xtask:xtask)"],
+    data = ["//xtask:xtask"],
+)
+
+# `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with
+# `[lints] workspace = true`, so one extraction serves them all.
+extract_cargo_lints(
+    name = "workspace_lints",
+    manifest = "//xtask:Cargo.toml",
+    workspace = "//:Cargo.toml",
+)
