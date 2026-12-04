@@ -1461,8 +1461,10 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
 
 /// The abbreviations that `TIGER_STYLE.md`, Naming, forbids, each with what to write instead;
 /// an empty replacement marks a vague word, for which the message asks what the value holds.
-/// `clippy.toml`'s `disallowed-names` lists the same words, which clippy reports as whole
-/// binding names; `abbreviation` reports them as segments of any name the code declares.
+/// `clippy.toml`'s `disallowed-names` lists the same words but `ptr`, which clippy reports as
+/// whole binding names; `abbreviation` reports them as segments of any name the code declares.
+/// `ptr` is left out of clippy's list because clippy reports it also where a trait chose it, as
+/// `GlobalAlloc` does.
 const ABBREVIATIONS: [(&str, &str); 15] = [
     ("buf", "buffer"),
     ("cfg", "configuration"),
