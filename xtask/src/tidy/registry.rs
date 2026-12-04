@@ -181,6 +181,24 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "cargo-config-override",
+        kind: RuleKind::Source,
+        summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \
+                  top-level `paths` or `include` key: no dependency is swapped for other source \
+                  code under its own name.",
+        detail: "Reads every file named `config.toml` or `config` in a directory named `.cargo` \
+                 that the source walk reads, at any depth, since cargo reads them from the \
+                 directory it runs in and every parent; the walk skips `target/`, `docs/`, \
+                 `xtask/fixtures/`, the root `.claude/` and nested checkouts. Reports `patch`, \
+                 `source`, `paths` and `include` as the first segment of a header or of a \
+                 root-table key, dotted or inline, and any top-level key with an escape, which \
+                 tidy does not decode. The files are read line by line, like the manifests, \
+                 after a byte order mark. Not read: `--config` arguments, `CARGO_*` environment \
+                 variables and the cargo configuration outside the checkout. `cargo deny` \
+                 rejects a git override but not a path override.",
+        reference: "ADR-0001",
+    },
+    Rule {
         id: "cargo-locked",
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
