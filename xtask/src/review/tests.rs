@@ -961,3 +961,11 @@ fn definitions_are_read_from_front_matter() {
     assert_eq!(definition(text), Some(("Reviews.".to_owned(), "You review.\n".to_owned())));
     assert_eq!(definition("You review.\n"), None);
 }
+
+// Goal: `App` shows its login; its clients hold trait objects, so they are elided.
+#[test]
+fn app_debug_shows_the_reviewer() {
+    let fake = fake(pull("someone", Account::App, "task/x"), Vec::new());
+    let app = App { forge: &fake, poster: &fake, reviewer: REVIEWER };
+    assert_eq!(format!("{app:?}"), r#"App { reviewer: "nami-reviewer[bot]", .. }"#);
+}
