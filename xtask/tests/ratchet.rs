@@ -57,9 +57,10 @@ exit "$code"
 
 /// A stand-in for cargo.
 /// - Like cargo behind rustup with no default toolchain, as on a runner whose image sets none, it
-///   fails unless `RUSTUP_TOOLCHAIN` names the toolchain or a `rust-toolchain.toml` in the
-///   directory it runs in or above does. A `RUSTUP_TOOLCHAIN` that is not the channel of that file
-///   fails too, so a command that names a toolchain names the one its tree pins.
+///   fails unless `RUSTUP_TOOLCHAIN` names the toolchain or the nearest `rust-toolchain.toml`, in
+///   the directory it runs in or above, has a `channel` line. A `RUSTUP_TOOLCHAIN` that is not the
+///   channel of that file fails too, so a command that names a toolchain names the one its tree
+///   pins.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
 ///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
@@ -94,7 +95,8 @@ while [ -z "$pinned" ] && [ "$directory" != / ]; do
     [ -e "$directory/rust-toolchain.toml" ] && pinned="$directory/rust-toolchain.toml"
     directory=$(dirname "$directory")
 done
-if [ -z "$RUSTUP_TOOLCHAIN" ] && [ -z "$pinned" ]; then
+if [ -z "$RUSTUP_TOOLCHAIN" ] && ! { [ -n "$pinned" ] && grep -q '^channel = "' "$pinned"; }
+then
     echo "error: rustup could not choose a version of cargo to run, because one wasn't" \
         "specified explicitly, and no default is configured." >&2
     exit 1
