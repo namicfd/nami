@@ -1461,10 +1461,9 @@ impl<'ast> Visit<'ast> for SingleSegmentPaths {
 
 /// The abbreviations that `TIGER_STYLE.md`, Naming, forbids, each with what to write instead;
 /// an empty replacement marks a vague word, for which the message asks what the value holds.
-/// `clippy.toml`'s `disallowed-names` lists the same words but `ptr`, which clippy reports as
-/// whole binding names; `abbreviation` reports them as segments of any name the code declares.
-/// `ptr` is left out of clippy's list because clippy reports it also where a trait chose it, as
-/// `GlobalAlloc` does.
+/// `abbreviation` alone reports them, as segments of any name the code declares: clippy's
+/// `disallowed_names` would also report a whole name that a trait chose, such as `buf` in
+/// `io::Write::write`, which an implementation may keep (ADR-20261204-1501, point 3).
 const ABBREVIATIONS: [(&str, &str); 15] = [
     ("buf", "buffer"),
     ("cfg", "configuration"),
@@ -3125,8 +3124,9 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: every name the code declares is split into segments at `_`, at a change from lower
     // to upper case and between letters and digits, and a segment that is a forbidden
-    // abbreviation is reported, in every crate; names the code only uses, names a trait
-    // dictates and compiler test input are not.
+    // abbreviation or its plural is reported, in every crate and in `lints/ui/`, the dylint
+    // lints' compiler test input, like any other directory; names the code only uses and names
+    // a trait dictates are not.
     #[test]
     fn abbreviation_rule_fires() {
         let tooling = |text: &str| naming_at("xtask/src/example.rs", text);
@@ -3299,27 +3299,22 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert!(named[0].contains("before `depth`"), "{named:?}");
     }
 
-    // Goal: tidy's abbreviations are the words that `clippy.toml`'s `disallowed-names` adds to
-    // clippy's defaults, and `ptr`, so the two checks of the same rule cannot drift apart. `ptr`
-    // is tidy's alone: clippy would report it where a trait chose it, as `GlobalAlloc` does.
+    // Goal: the abbreviations are tidy's alone. `clippy.toml` configures no `disallowed-names`,
+    // whose lint would report a name that a trait chose and an implementation may keep
+    // (ADR-20261204-1501, point 3), and tidy's list holds every word Naming forbids, sorted.
     #[test]
-    fn abbreviations_match_clippy_configuration() {
+    fn abbreviations_are_tidy_s_alone() {
         let configuration = fs::read_to_string(crate::workspace_root().join("clippy.toml"))
             .expect("clippy.toml is readable");
-        let (_before, opened) =
-            configuration.split_once("disallowed-names = [").expect("a disallowed-names list");
-        let (list, _after) = opened.split_once(']').expect("the list is closed");
-        let mut configured: Vec<&str> =
-            list.split(',').map(|entry| entry.trim().trim_matches('"')).collect();
-        configured.retain(|entry| !entry.is_empty() && *entry != "..");
-        configured.sort_unstable();
+        let configured = configuration.lines().any(|line| line.starts_with("disallowed-names"));
+        assert!(!configured, "clippy.toml leaves the abbreviations to tidy");
         let words: Vec<&str> = super::ABBREVIATIONS.iter().map(|(short, _long)| *short).collect();
         assert!(words.is_sorted(), "tidy's list is sorted");
-        let mut expected = configured.clone();
-        expected.push("ptr");
-        expected.sort_unstable();
-        assert_eq!(expected, words, "tidy forbids clippy.toml's abbreviations and `ptr`");
-        assert!(!configured.contains(&"ptr"), "clippy.toml leaves `ptr` to tidy");
+        let naming = fs::read_to_string(crate::workspace_root().join("docs/TIGER_STYLE.md"))
+            .expect("the style guide is readable");
+        let missing: Vec<&&str> =
+            words.iter().filter(|word| !naming.contains(&format!("`{word}`"))).collect();
+        assert!(missing.is_empty(), "Naming lists every word tidy forbids: {missing:?}");
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.

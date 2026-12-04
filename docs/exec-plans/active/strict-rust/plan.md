@@ -417,9 +417,10 @@ Two parts: the identifier lints, then the tidy rules that reuse their list of ab
 `clippy.toml`: `min-ident-chars-threshold = 2`, with `allowed-idents-below-min-chars` set to
 exactly the single-letter equation symbols that `TIGER_STYLE.md`, Naming, lists (`u`, `p`, `e`,
 `c`, `q`, `f`); ADR-0033, point 3, allows no other short name, so the coordinates `x`, `y`,
-`z`, `t` are renamed where they occur. Extend `disallowed-names` with the
-abbreviations the style guide forbids: `tmp`, `temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`,
-`dst`, `cnt`, `res`, `ret`, `data`, `info`. Switch on `min_ident_chars`; fix its firings, about
+`z`, `t` are renamed where they occur. The abbreviations the style guide forbids (`tmp`,
+`temp`, `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info`)
+are tidy's `abbreviation` rule's alone, not `disallowed-names`, since that lint cannot spare a
+name a trait chose (ADR-20261204-1501, point 3). Switch on `min_ident_chars`; fix its firings, about
 280 on 2026-12-02, 9 of them in `crates/kernels/src/reduce.rs`, and the 6 uses of `info` that
 `disallowed_names` reports. Closure parameters are names too: `|x|` over cells
 becomes `|cell|`.
