@@ -42,18 +42,23 @@ const INDIRECTION_TEST_PROGRAMS: &str = "lints/ui";
 struct IndirectionException {
     /// The file, relative to the workspace root.
     path: &'static str,
-    /// The function's name. Every function of that name in the file is covered, such as the
-    /// variants of one function under different `#[cfg]`s.
+    /// The function's name.
     function: &'static str,
+    /// How many functions of that name in the file hold an indirection: more than one only for
+    /// the variants of one function under different `#[cfg]`s. Any other count is reported, so a
+    /// new function of the same name is not excused unseen.
+    functions: u32,
     /// Why the indirection cannot be replaced by a generic or an enum.
     reason: &'static str,
 }
 
 /// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
-/// ADR-20261204-1111; a row that covers nothing is reported, so the table only shrinks by itself.
+/// ADR-20261204-1111. A row whose count no longer matches is reported, so a fix that removes an
+/// indirection also corrects or removes its row.
 const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
     path: "apps/taskui/src/headless.rs",
     function: "text_system",
+    functions: 2,
     reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
              and `gpui_platform::current_platform(..).text_system()` returns one",
 }];
@@ -105,13 +110,14 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
         const_depth: 0,
         const_holds_tolerance: false,
         function: None,
+        functions_entered: 0,
         excepted_functions: Vec::new(),
         violations: Vec::new(),
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
-    visitor.violations.extend(unused_indirection_exceptions(&visitor));
+    visitor.violations.extend(miscounted_indirection_exceptions(&visitor));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     assert!(visitor.function.is_none(), "every function that was entered was left");
@@ -136,11 +142,14 @@ struct Visitor<'a> {
     const_depth: u32,
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
-    /// The innermost function around the current item, by name.
-    function: Option<Ident>,
-    /// The functions of [`INDIRECTION_EXCEPTIONS`] in which the walk met an indirection that
-    /// their row excused.
-    excepted_functions: Vec<&'static str>,
+    /// The innermost function around the current item: its name, and its number in the order
+    /// the walk entered functions, which tells apart functions of the same name.
+    function: Option<(Ident, u32)>,
+    /// The number of functions the walk has entered so far.
+    functions_entered: u32,
+    /// The functions in which a row of [`INDIRECTION_EXCEPTIONS`] excused an indirection, each
+    /// once: the row's function name and the function's number.
+    excepted_functions: Vec<(&'static str, u32)>,
     /// The violations found so far, in the order the walk finds them.
     violations: Vec<Violation>,
 }
@@ -366,6 +375,9 @@ impl Visitor<'_> {
                 self.check_tolerance(&float);
             }
         }
+        for (span, what) in token_indirections(sequence) {
+            self.report_kernel_indirection(span, what);
+        }
     }
 
     /// Reports `unsafe` at `span`, unless the file lies in [`UNSAFE_ALLOWED_CRATE`].
@@ -387,8 +399,10 @@ impl Visitor<'_> {
         if is_exempt {
             return;
         }
-        if let Some(function) = self.indirection_exception() {
-            self.excepted_functions.push(function);
+        if let Some(excused) = self.indirection_exception() {
+            if !self.excepted_functions.contains(&excused) {
+                self.excepted_functions.push(excused);
+            }
             return;
         }
         let message = format!(
@@ -399,44 +413,74 @@ impl Visitor<'_> {
         self.report(span, "kernel-indirection", message);
     }
 
-    /// The function name of the row of [`INDIRECTION_EXCEPTIONS`] that covers the function
-    /// around the current item in this file, if one does.
-    fn indirection_exception(&self) -> Option<&'static str> {
-        let function = self.function.as_ref()?;
+    /// The row of [`INDIRECTION_EXCEPTIONS`] that covers the function around the current item in
+    /// this file, if one does, as the row's function name and the function's number.
+    fn indirection_exception(&self) -> Option<(&'static str, u32)> {
+        let (function, number) = self.function.as_ref()?;
         let row = INDIRECTION_EXCEPTIONS
             .iter()
             .find(|row| self.path == Path::new(row.path) && *function == row.function)?;
         assert!(!row.reason.is_empty(), "every exception says why: {}", row.function);
-        Some(row.function)
+        Some((row.function, *number))
     }
 
     /// Runs `visit` with `name` as the innermost function, and restores the outer one after.
     fn in_function(&mut self, name: &Ident, visit: impl FnOnce(&mut Self)) {
-        let outer = self.function.replace(name.clone());
+        self.functions_entered += 1;
+        let entered = (name.clone(), self.functions_entered);
+        let outer = self.function.replace(entered.clone());
         visit(self);
         let left = mem::replace(&mut self.function, outer);
-        assert!(left.as_ref() == Some(name), "the walk leaves the function it entered last");
+        assert!(left == Some(entered), "the walk leaves the function it entered last");
     }
 }
 
-/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file that excused nothing,
-/// so the table never holds a row that a fix made unnecessary.
-fn unused_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
-    let unused = INDIRECTION_EXCEPTIONS.iter().filter(|row| {
-        visitor.path == Path::new(row.path) && !visitor.excepted_functions.contains(&row.function)
-    });
-    let violations: Vec<Violation> = unused
-        .map(|row| {
+/// The `dyn` trait objects and function pointer types in one token sequence of a macro, which
+/// `syn` does not parse: each `dyn`, and each `fn` directly followed by its parameters in
+/// parentheses. A function item's `fn` is followed by its name, so it is not one.
+fn token_indirections(sequence: &[TokenTree]) -> Vec<(Span, &'static str)> {
+    let following = sequence.iter().skip(1).map(Some).chain([None]);
+    sequence
+        .iter()
+        .zip(following)
+        .filter_map(|(tree, after)| {
+            let TokenTree::Ident(ident) = tree else {
+                return None;
+            };
+            let opens_parameters = matches!(after, Some(TokenTree::Group(group))
+                if group.delimiter() == proc_macro2::Delimiter::Parenthesis);
+            if ident == "dyn" {
+                Some((ident.span(), "`dyn` trait object"))
+            } else if ident == "fn" && opens_parameters {
+                Some((ident.span(), "function pointer"))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file whose count of
+/// excused functions differs from what the walk found: a new function of the row's name with an
+/// indirection, or a fix that removed one, which also corrects or removes the row.
+fn miscounted_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
+    let rows = INDIRECTION_EXCEPTIONS.iter().filter(|row| visitor.path == Path::new(row.path));
+    let mut violations = Vec::new();
+    for row in rows {
+        assert!(row.functions > 0, "a row excuses at least one function: {}", row.function);
+        let excused = visitor.excepted_functions.iter().filter(|(name, _)| *name == row.function);
+        let found = u32::try_from(excused.count()).expect("fewer than 2^32 functions in a file");
+        if found != row.functions {
             let message = format!(
                 "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
-                 excuses no `dyn` trait object and no function pointer here; remove its row \
-                 (ADR-20261204-1111)",
-                row.function
+                 is for {} function(s) with a `dyn` trait object or a function pointer, but this \
+                 file has {found}; remove the indirection from a new function, and correct the \
+                 row's count or remove the row after a fix (ADR-20261204-1111)",
+                row.function, row.functions
             );
-            Violation::new(visitor.path, 1, "kernel-indirection", message)
-        })
-        .collect();
-    assert!(violations.len() <= INDIRECTION_EXCEPTIONS.len(), "at most one report per row");
+            violations.push(Violation::new(visitor.path, 1, "kernel-indirection", message));
+        }
+    }
     violations
 }
 
@@ -1828,40 +1872,85 @@ mod tests {
         assert!(message.message.contains("outside xtask"), "{}", message.message);
     }
 
-    // Goal: a row of the exception table excuses the functions of its name in its file, and
-    // nothing else; a row that excuses nothing in its file is reported.
+    // Goal: `dyn` and function pointer types inside macro tokens, which `syn` does not parse,
+    // are reported as well; a function item's `fn` and a string are not.
+    #[test]
+    fn kernel_indirection_reads_macro_tokens() {
+        let reported = [
+            "fn a() { let v = vec![Box::new(f) as Box<dyn Fn(f64) -> f64>]; }",
+            "thread_local! { static H: Cell<Option<fn()>> = Cell::new(None); }",
+            "macro_rules! m { () => { fn(f64) -> f64 } }",
+            "fn a() { assert!(call(f as unsafe extern \"C\" fn(u32)), \"message\"); }",
+        ];
+        for text in reported {
+            assert_eq!(rules(text, Scope::Crate), ["kernel-indirection"], "{text}");
+        }
+        let silent = [
+            "macro_rules! m { ($name:ident) => { fn $name(x: f64) -> f64 { x } } }",
+            "macro_rules! m { () => { fn f(x: f64) -> f64 { x } } }",
+            "fn a() { assert!(ready, \"dyn fn(x)\"); }",
+            "fn a() { let v = vec![Box::new(f) as Box<impl Fn(f64)>]; }",
+            "#[cfg(test)]\nmod t { fn a() { let v = vec![x as Box<dyn T>]; } }",
+        ];
+        for text in silent {
+            assert_eq!(rules(text, Scope::Crate), NONE, "{text}");
+        }
+        assert_eq!(rules_at("xtask/src/a.rs", "fn a() { vec![x as Box<dyn T>]; }"), NONE);
+    }
+
+    // Goal: a row of the exception table excuses exactly as many functions of its name in its
+    // file as it says, and nothing else; any other count is reported once, on the first line.
     #[test]
     fn indirection_exceptions_are_narrow() {
         let row = &super::INDIRECTION_EXCEPTIONS[0];
         let (path, name) = (row.path, row.function);
+        assert_eq!(row.functions, 2, "the cases below are written for a row of two functions");
+        let pair =
+            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}");
         let excused = [
-            format!("fn {name}() -> Box<dyn T> {{ make() }}"),
-            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}"),
-            format!("impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}"),
-            format!("trait T {{ fn {name}(&self) -> Box<dyn U>; }}"),
+            pair.clone(),
+            format!(
+                "impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}\n\
+                     trait T {{ fn {name}(&self) -> Box<dyn U>; }}"
+            ),
+            format!("fn {name}() {{ vec![x as Box<dyn T>]; }}\nfn {name}(f: &dyn T) {{}}"),
+            format!("{pair}\nfn {name}() {{}}"),
         ];
         for text in &excused {
             assert_eq!(rules_at(path, text), NONE, "{text}");
         }
         let reported = [
-            format!("fn {name}() -> Box<dyn T> {{ make() }}\nfn other(f: fn()) {{}}"),
-            format!("fn {name}() -> Box<dyn T> {{ make() }}\nstruct S {{ f: fn() }}"),
-            format!("fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}"),
-            format!("fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}"),
-            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}"),
+            format!("{pair}\nfn other(f: fn()) {{}}"),
+            format!("{pair}\nstruct S {{ f: fn() }}"),
+            format!(
+                "fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}\n\
+                 fn {name}(f: fn()) {{}}"
+            ),
+            format!(
+                "fn {name}(f: fn()) {{ static TABLE: [fn(); 0] = []; }}\nfn {name}(f: fn()) {{}}"
+            ),
+            format!("fn {name}(f: fn()) {{ struct S {{ f: fn() }} }}\nfn {name}(f: fn()) {{}}"),
         ];
         for text in &reported {
             assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
         }
-        let elsewhere = format!("fn {name}() -> Box<dyn T> {{ make() }}");
-        assert_eq!(rules_at("apps/taskui/src/other.rs", &elsewhere), ["kernel-indirection"]);
-        let unused =
-            check(Path::new(path), &format!("fn {name}() {{}}"), Scope::of(Path::new(path)));
-        let [violation] = unused.violations.as_slice() else {
-            panic!("one report for the unused row, not {}", unused.violations.len());
-        };
-        assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1));
-        assert!(violation.message.contains("remove its row"), "{}", violation.message);
+        assert_eq!(rules_at("apps/taskui/src/other.rs", &pair).len(), 2, "{pair}");
+        let miscounted = [
+            format!("fn {name}() {{}}"),
+            format!("fn {name}(f: fn()) {{}}"),
+            format!("{pair}\nimpl S {{ fn {name}(&self) -> Box<dyn T> {{ make() }} }}"),
+        ];
+        for text in &miscounted {
+            let report = check(Path::new(path), text, Scope::of(Path::new(path)));
+            let [violation] = report.violations.as_slice() else {
+                panic!(
+                    "one report for the miscounted row, not {}: {text}",
+                    report.violations.len()
+                );
+            };
+            assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1), "{text}");
+            assert!(violation.message.contains("correct the row's count"), "{}", violation.message);
+        }
     }
 
     // Goal: every row of the exception table names a file that exists and says why, so a row
