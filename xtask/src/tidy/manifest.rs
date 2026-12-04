@@ -3,7 +3,9 @@
 //!
 //! xtask has no TOML parser (ADR-0001), so manifests are read line by line. That is enough for
 //! the way manifests are written here. Where a line is ambiguous the rule reports it, so that an
-//! unusual spelling cannot hide a dependency.
+//! unusual spelling cannot hide a dependency. A small lexer reads values only as far as it takes
+//! to know whether a line starts inside a value of an earlier line, such as a multi-line string:
+//! cargo reads such a line as part of that value, so a `[` at its start is not a header.
 
 use std::path::Path;
 use std::{fs, io};
@@ -47,6 +49,96 @@ enum Section {
     Other,
 }
 
+/// The values that a line of a manifest leaves open for the next line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Open {
+    /// How many arrays and inline tables are open.
+    brackets: u32,
+    /// The quote of the open multi-line string, `"` or `'`, if one is open.
+    string: Option<u8>,
+}
+
+/// For each line of `text`, whether it starts inside a value that an earlier line opened: a
+/// multi-line string, an array or an inline table. Cargo reads such a line as part of that
+/// value, so a `[` at its start does not begin a header, though tidy would read one there.
+///
+/// The lexer knows strings, escapes, comments and brackets, which is all it needs to find where
+/// a value ends in valid TOML. Cargo rejects a manifest that is not valid TOML, so such a
+/// manifest cannot hide anything.
+fn continuation_lines(text: &str) -> Vec<bool> {
+    let mut open = Open { brackets: 0, string: None };
+    let mut continues = Vec::new();
+    for line in text.lines() {
+        continues.push(open.brackets > 0 || open.string.is_some());
+        let before = open;
+        lex_line(line, &mut open);
+        // The count can also fall, as a line closes brackets.
+        let opened = open.brackets.saturating_sub(before.brackets);
+        let opening = line.bytes().filter(|byte| *byte == b'[' || *byte == b'{');
+        let brackets = u32::try_from(opening.count()).expect("a manifest line has < 2^32 bytes");
+        assert!(opened <= brackets, "a line opens one value at most per bracket: {line}");
+        if open.string != before.string {
+            assert!(
+                line.contains("\"\"\"") || line.contains("'''"),
+                "a multi-line string opens or closes only at a delimiter: {line}"
+            );
+        }
+    }
+    assert_eq!(continues.len(), text.lines().count(), "the callers zip the flags with the lines");
+    continues
+}
+
+/// Reads one line of a manifest and updates what it leaves `open`. A single-line string and a
+/// comment end with their line; a multi-line string, an array and an inline table do not.
+fn lex_line(line: &str, open: &mut Open) {
+    let bytes = line.as_bytes();
+    // The quotes in a row from `index`. Counting stops at six: an opening delimiter needs three
+    // quotes, and a closing run takes at most five, two of content and three of delimiter.
+    let run_at = |index: usize, quote: u8| -> usize {
+        let rest = bytes.get(index..).unwrap_or_default();
+        rest.iter().take(6).take_while(|&&byte| byte == quote).count()
+    };
+    // An open single-line string, and how many bytes the lexer has already read past `index`.
+    let mut single: Option<u8> = None;
+    let mut skip = 0_usize;
+    let mut escaped = false;
+    for (index, &byte) in bytes.iter().enumerate() {
+        let quote = single.or(open.string);
+        if skip > 0 {
+            skip -= 1;
+        } else if escaped {
+            escaped = false;
+        } else if quote == Some(b'"') && byte == b'\\' {
+            escaped = true;
+        } else if single.is_some() && quote == Some(byte) {
+            single = None;
+        } else if open.string == Some(byte) && run_at(index, byte) >= 3 {
+            // A closing delimiter may follow one or two quotes of the content.
+            open.string = None;
+            skip = run_at(index, byte).min(5) - 1;
+        } else if quote.is_some() {
+            // Any other byte of a string is its content.
+        } else if byte == b'#' {
+            break;
+        } else if (byte == b'"' || byte == b'\'') && run_at(index, byte) >= 3 {
+            open.string = Some(byte);
+            skip = 2;
+        } else if byte == b'"' || byte == b'\'' {
+            single = Some(byte);
+        } else if byte == b'[' || byte == b'{' {
+            open.brackets += 1;
+        } else if byte == b']' || byte == b'}' {
+            open.brackets = open.brackets.saturating_sub(1);
+        } else {
+            // A key, a bare value, whitespace, `=`, `,` or `.` opens nothing.
+        }
+    }
+    assert_eq!(skip, 0, "the quotes of a delimiter are on its line: {line}");
+    if escaped {
+        assert_eq!(single.or(open.string), Some(b'"'), "an escape is only in a basic string");
+    }
+}
+
 /// The names of the crates under `crates/`, sorted. A workspace crate is named after its
 /// directory (ADR-0015).
 pub(crate) fn workspace_crates(root: &Path) -> io::Result<Vec<String>> {
@@ -69,7 +161,8 @@ pub(crate) fn check_manifest(
     let is_allowed = |name: &str| name == "libm" || workspace_crates.iter().any(|ok| ok == name);
     let mut violations = Vec::new();
     let mut section = Section::Other;
-    for (line_index, untrimmed) in text.lines().enumerate() {
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut report = |message: String| {
@@ -77,7 +170,7 @@ pub(crate) fn check_manifest(
         };
         if line.starts_with(BYTE_ORDER_MARK) {
             report(byte_order_mark(relative));
-        } else if line.starts_with('[') {
+        } else if !continues && line.starts_with('[') {
             section = section_of(line, &RUNTIME_TABLES);
             if let Section::Entry(name) = &section
                 && !is_allowed(name)
@@ -106,13 +199,14 @@ pub(crate) fn check_manifest(
 pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = check_overrides(relative, text);
     let mut section = Section::Other;
-    for (line_index, untrimmed) in text.lines().enumerate() {
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, RULE, message));
         };
-        if line.starts_with('[') {
+        if !continues && line.starts_with('[') {
             let segments = header_segments(line);
             let is_workspace = segments.first().is_some_and(|first| first == "workspace");
             section =
@@ -147,10 +241,11 @@ pub(crate) fn check_workspace_manifest(relative: &Path, text: &str) -> Vec<Viola
 fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut in_root_table = true;
-    for (line_index, untrimmed) in text.lines().enumerate() {
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
         let line = untrimmed.trim();
-        let key = if line.starts_with('[') {
+        let key = if !continues && line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
         } else if in_root_table && !line.starts_with('#') {
@@ -226,10 +321,11 @@ pub(crate) fn check_cargo_config(relative: &Path, text: &str) -> Vec<Violation> 
     let rule = "cargo-config-override";
     let mut violations = Vec::new();
     let mut in_root_table = true;
-    for (line_index, untrimmed) in text.lines().enumerate() {
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("a config has < 2^32 lines");
         let line = untrimmed.trim();
-        let key = if line.starts_with('[') {
+        let key = if !continues && line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
         } else if in_root_table && !line.starts_with('#') {
@@ -302,8 +398,12 @@ fn config_overridden(relative: &Path, key: &str) -> String {
 pub(crate) fn enforced_lints(manifest: &str, table: &[&str]) -> Vec<String> {
     let mut lints = Vec::new();
     let mut in_table = false;
-    for line in manifest.lines().map(str::trim) {
-        if line.starts_with('[') {
+    let lines = manifest.lines().map(str::trim).zip(continuation_lines(manifest));
+    for (line, continues) in lines {
+        if continues {
+            // A line inside a value, such as a multi-line string, is neither a header nor a
+            // setting.
+        } else if line.starts_with('[') {
             in_table = header_segments(line) == table;
         } else if in_table
             && !line.starts_with('#')
@@ -752,6 +852,84 @@ mod tests {
         let message = super::byte_order_mark(Path::new(".cargo/config.toml"));
         assert!(message.starts_with("a line of `.cargo/config.toml` starts with a byte order"));
         assert!(message.ends_with("remove the mark (ADR-0001)"), "the fix and the reason");
+    }
+
+    // Goal: a line that starts with `[` inside a multi-line string, array or inline table is
+    // not a header, so it ends neither the root table nor a dependency entry, and a later
+    // override or rename is still reported, in every manifest and cargo configuration rule.
+    #[test]
+    fn lines_inside_values_are_not_headers() {
+        let workspace = |text: &str| -> Vec<(u32, &'static str)> {
+            let violations = check_workspace_manifest(Path::new("Cargo.toml"), text);
+            violations.iter().map(|violation| (violation.line, violation.rule)).collect()
+        };
+        let config = |text: &str| -> Vec<u32> {
+            let violations = super::check_cargo_config(Path::new(".cargo/config.toml"), text);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let patch_key = "patch.crates-io.libm = { path = \"x\" }\n";
+        let (overrides, runtime) = ("dependency-override", "runtime-dependency");
+        for value in
+            ["\"\"\"\n[workspace]\n\"\"\"", "'''\n[workspace]\n'''", "[\n[\"workspace\"]\n]"]
+        {
+            assert_eq!(workspace(&format!("note = {value}\n{patch_key}")), [(4, overrides)]);
+            let entry = format!("[workspace.dependencies.libm]\nnote = {value}\npackage = \"x\"\n");
+            assert_eq!(workspace(&entry), [(5, runtime)], "{entry}");
+            assert_eq!(
+                lines(&format!("[dependencies.libm]\nnote = {value}\npackage = \"x\"\n")),
+                [5]
+            );
+            assert_eq!(config(&format!("note = {value}\npaths = [\"../libm\"]\n")), [4]);
+            let manifest =
+                format!("[workspace.lints.clippy]\nnote = {value}\npedantic = \"deny\"\n");
+            assert_eq!(enforced_lints(&manifest, &["workspace", "lints", "clippy"]), ["pedantic"]);
+        }
+        // Inside a dependency table such a line is still reported, as a line that is not
+        // `name = ...`.
+        assert_eq!(lines("[dependencies]\nlibm = { features = [\n[\"x\"]\n] }\n"), [3, 4]);
+        // A header-like line that cargo reads as string content applies no table, so it is not a
+        // header and is not reported. A setting in a string is no lint either.
+        let in_string = |inner: &str| format!("note = \"\"\"\n{inner}\n\"\"\"\n");
+        assert_eq!(workspace(&in_string("[patch.crates-io]")), []);
+        assert_eq!(config(&in_string("[source.v]")), NONE);
+        assert_eq!(lines(&format!("[dependencies.libm]\n{}", in_string("[dependencies.x]"))), NONE);
+        let clippy = format!("[workspace.lints.clippy]\n{}", in_string("pedantic = \"deny\""));
+        assert_eq!(
+            enforced_lints(&clippy, &["workspace", "lints", "clippy"]),
+            Vec::<String>::new()
+        );
+        // A real header after the value has ended is still a header.
+        assert_eq!(workspace(&format!("note = \"\"\"\n\"\"\"\n[workspace]\n{patch_key}")), []);
+        assert_eq!(config("note = [\n]\n[patch.crates-io]\n"), [3]);
+    }
+
+    // Goal: the lexer finds where a value ends in every spelling of valid TOML: escapes, extra
+    // quotes before a closing delimiter, comments, and brackets or quotes inside strings and
+    // comments.
+    #[test]
+    fn continuation_lines_follow_strings_and_brackets() {
+        let flags = |text: &str| -> Vec<usize> {
+            let continues = super::continuation_lines(text);
+            (1..=continues.len()).filter(|&line| continues[line - 1]).collect()
+        };
+        assert_eq!(flags("a = 1\n[b]\nc = [1, [2]]\nd = { e = 1 }\n"), Vec::<usize>::new());
+        assert_eq!(flags("a = \"\"\"\nx\n\"\"\"\nb = 1\n"), [2, 3]);
+        assert_eq!(flags("a = '''\nx\n'''\nb = 1\n"), [2, 3]);
+        assert_eq!(flags("a = \"\"\"x\"\"\"\nb = 1\n"), Vec::<usize>::new(), "on one line");
+        assert_eq!(flags("a = \"\"\"\"\"\"\nb = 1\n"), Vec::<usize>::new(), "empty");
+        assert_eq!(flags("a = \"\"\"\nx\"\"\"\"\"\nb = 1\n"), [2], "two quotes of content");
+        assert_eq!(flags("a = \"\"\"\nx\"\"\"\"\nb = 1\n"), [2], "one quote of content");
+        assert_eq!(flags("a = \"\"\"\"\n\"\"\"\nb = 1\n"), [2], "a quote after the opening");
+        assert_eq!(flags("a = \"\"\"\n\\\"\"\"\nx\"\"\"\nb\n"), [2, 3], "an escaped quote");
+        assert_eq!(flags("a = \"\"\"\nx\\\n\"\"\"\nb\n"), [2, 3], "a line-ending backslash");
+        assert_eq!(flags("a = '''\nx\\'''\nb = 1\n"), [2], "no escapes in a literal string");
+        assert_eq!(flags("a = \"\"\nb = ''\nc = 1\n"), Vec::<usize>::new(), "empty strings");
+        assert_eq!(flags("a = [\"\\\"\", \"\"\"\nb\n\"\"\"]\n"), [2, 3], "an escape, a string");
+        assert_eq!(flags("a = \"[\" # [\nb = '{'\n[\"]\"]\n"), Vec::<usize>::new());
+        assert_eq!(flags("a = 1 # \"\"\"\n[b]\n"), Vec::<usize>::new(), "in a comment");
+        assert_eq!(flags("a = \"#\" # [\nb = [\n\"]\", # ]\n]\nc\n"), [3, 4]);
+        assert_eq!(flags("a = { b = [\n1,\n] }\nc\n"), [2, 3], "an inline table");
+        assert_eq!(flags("a = [\"\"\"\n]\n\"\"\"]\nb\n"), [2, 3], "a string in an array");
     }
 
     // Goal: the workspace crates are the directory names under `crates/`, in sorted order.
