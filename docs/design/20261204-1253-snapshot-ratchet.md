@@ -63,9 +63,10 @@ That is why this ADR thins no placement: the spot check is all of them.
    includes a rule that fires on another rule's case, which changes that rule's snapshot
    (point 7). So two rule PRs collide only when they change the same rule or its cases, or
    their rules meet on one case, not whenever both are open, and the second PR's conflict is
-   then in the few lines of that one file, which `--update` regenerates. A lint's UI cases already work this way, with their `.stderr` files,
-   and the ratchet already requires the base's run to reproduce them. The ADR index and
-   `docs/RULES.md` stay uncommitted (its points 1 to 4).
+   then in the few lines of that one file, which `--update` regenerates. A lint's UI cases
+   already work this way, with their `.stderr` files, and the ratchet already requires the
+   base's run to reproduce them. The ADR index and `docs/RULES.md` stay uncommitted (its points
+   1 to 4).
 
 2. **The check.** A unit test regenerates every snapshot with the tree's own tidy and compares it
    with the committed files byte for byte (`the_committed_snapshots_are_current`). `just check`
