@@ -69,8 +69,10 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
   dictates (`abbreviation_rule_fires`); `min_ident_chars` spares a parameter that keeps its
   trait's name (`trait_parameter_names_stay_silent` in `xtask/tests/clippy_fixtures.rs`); and
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
-- Point 4: the limits are recorded in the rules' rows in `xtask/src/tidy/registry.rs` and in
-  `rust_source.rs`'s module doc; issues #442 and #446 track their fixes.
+- Point 4: the type-alias limit is recorded in the `callbacks-last` row of
+  `xtask/src/tidy/registry.rs`, and the macro-argument limit in the `abbreviation` and
+  `qualifier-last` rows and in `rust_source.rs`'s module doc; issues #442 and #446 track their
+  fixes.
 
 ## Consequences
 

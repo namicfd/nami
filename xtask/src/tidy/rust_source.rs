@@ -3670,7 +3670,7 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
 
     // Goal: `clippy.toml` allows exactly the equation symbols of up to two characters that
     // Naming lists as short names, at the threshold that reports other names that short (but
-    // generic parameters and a trait parameter that keeps its trait's name), so adding `dt` or
+    // those `min_ident_chars` spares, such as generic parameters), so adding `dt` or
     // `id` to the allowed list alone, or a short symbol to Naming alone, is seen here.
     #[test]
     fn short_names_are_naming_s_symbols() {
