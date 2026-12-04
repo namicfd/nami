@@ -575,15 +575,17 @@ pub const RULES: &[Rule] = &[
                  `workflow_call` declares its secrets) is reported. A job that names a secret \
                  is reported when: it has no `environment:` key; the workflow has a trigger \
                  other than `workflow_run`, `schedule` and a `push:` whose `branches:` is only \
-                 `main` (with `paths:` or `paths-ignore:` at most), and the job's `if:` lacks a \
-                 top-level `&&` term `github.event_name == 'workflow_run'` or \
-                 `.. == 'schedule'`, or has a top-level or-operator (a `workflow_dispatch` or \
-                 `workflow_call` trigger is one the job may not run on); no line of the job \
-                 sets `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
-                 `NAMI_AGENT_PERMISSIONS=`; a line reads, in any case and with `['name']` read \
-                 as `.name`, `github.event.pull_request.head`, `github.head_ref`, \
-                 `$GITHUB_HEAD_REF`, the whole `github` context in an expression (as in \
-                 `toJSON(github)`), the whole `github.event` or \
+                 `main` (with `paths:` or `paths-ignore:` at most; so `workflow_dispatch` and \
+                 `workflow_call` are such triggers), and the job's `if:` lacks a top-level \
+                 `&&` term `github.event_name == 'workflow_run'` or `.. == 'schedule'`, or \
+                 has a top-level or-operator; no line of the job sets \
+                 `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
+                 `NAMI_AGENT_PERMISSIONS=`; a line reads, in any case and with an index read \
+                 as a field (white space inside brackets dropped, `''` read as a quote, \
+                 `['name']` as `.name`), `github.event.pull_request.head`, `github.head_ref`, \
+                 `$GITHUB_HEAD_REF`, the whole `github` context in a `${{ }}` expression \
+                 outside a quoted literal (as in `toJSON(github)` or a computed index), the \
+                 whole `github.event` or \
                  `$GITHUB_EVENT_PATH`, the whole `github.event.workflow_run` or any of its \
                  fields but `conclusion`, `event`, `id`, `name`, `path`, `run_attempt`, \
                  `run_number`, `status` and `workflow_id`, a `pull/<number>` ref, or \
@@ -599,11 +601,12 @@ pub const RULES: &[Rule] = &[
                  with those permissions is on the allow-list (`queue failed` with issues and \
                  contents write, ADR-20261202-0658); runs no program but \
                  `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
-                 `curl` or `wget` after a separator or `/`; has no redirect; has a line that \
-                 starts with `trap` only as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, \
-                 backtick or separator in the command; and has a line that starts with \
-                 `export` only to export the variable that the mint is assigned to. A program \
-                 is the first word of a shell command: at the \
+                 `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
+                 as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \
+                 the action; and exports only the variable that the mint is assigned to. A \
+                 `trap` or `export` is checked at every command start: the line is cut at \
+                 `;`, a pipe, `&`, `(`, `)`, `$(` and backticks outside quotes, and leading \
+                 assignments are skipped. A program is the first word of a shell command: at the \
                  start of a line that no `\\` joins to the one above, after a separator (glued \
                  to a word or not) or after assignments, and inside `$(..)` and backticks; \
                  separators inside quotes count too. Not seen: whether the environment is \
@@ -612,14 +615,9 @@ pub const RULES: &[Rule] = &[
                  and a last step deletes the key's file (rule 3); a setup action that caches \
                  by default without a `cache:` input; a local action or script that restores \
                  a cache or checks out a PR; and the reviewer app's commands, which no \
-                 allow-list narrows. Known limits, routes that take a deliberately contrived \
-                 workflow (ADR-20261202-1638): a `trap` or `export` in the token's step that \
-                 does not start its line, such as one after `;`, `&&`, `(` or `$(`, is not \
-                 checked for its command or its variable; and an index into a context written \
-                 other than `['name']` or `[\"name\"]` with nothing inside the brackets but the \
-                 quoted name, such as `[''name'']` inside a single-quoted YAML value or \
-                 `['name' ]`, is not read as `.name`, so a head read written that way is not \
-                 seen.",
+                 allow-list narrows; a whole-`github` read in an `if:` written without \
+                 `${{ }}`, which yields only a boolean; and `github .event`, with white space \
+                 before the dot.",
         reference: "ADR-0023",
     },
 ];
