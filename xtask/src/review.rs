@@ -639,9 +639,10 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// close. With them it can check that each issue a pull request fixes is one that agents may
 /// act on: trusted and workable, never a merge-queue failure or an issue that waits for a
 /// decision (ADR-20261203-1940, point 7). The squash commit carries the title and description
-/// onto `main`, and nothing else, because the repository's squash-merge title and message are
-/// set to them (`docs/operations/github-setup.md`); a closing word in a commit message is not
-/// read.
+/// onto `main`, not the branch's commit messages, because the repository's squash-merge title
+/// and message are set to them (`docs/operations/github-setup.md`); GitHub adds only the pull
+/// request's number to the title and co-author trailers. So a closing word in a commit message,
+/// which this does not read, closes nothing.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
     let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");

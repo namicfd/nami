@@ -129,7 +129,8 @@ Four things limit throughput today:
   whose fix leaves the task's `owner_paths`. Whether issues are small and related stays a
   judgement.
 - **The squash message:** the gate holds because the squash commit that lands on `main`
-  carries the PR's title and description and nothing else, so GitHub closes exactly the issues
+  carries the PR's title and description, not the branch's commit messages (GitHub adds only
+  the PR's number to the title and co-author trailers), so GitHub closes exactly the issues
   they name. That is a repository setting (squash-merge commit title: the PR title; message:
   the PR description), which `docs/operations/github-setup.md` lists; the maintainer applied
   it on 2026-12-04. If it is changed, a closing word in a commit message on the branch can
