@@ -2,11 +2,13 @@
 
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//bazel:cargo_package.bzl", "check_workspace_members")
 load("//bazel:checks.bzl", "deny_test", "tidy_test")
 
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    ".claude/settings.json",
     "Cargo.lock",
     "Cargo.toml",
     "apps/deny.toml",
@@ -16,6 +18,9 @@ exports_files([
     "rust-toolchain.toml",
     "rustfmt.toml",
 ])
+
+# Cargo.toml's `members`: each has a BUILD.bazel that calls cargo_package.
+check_workspace_members(["crates/*/Cargo.toml", "xtask/Cargo.toml", "apps/*/Cargo.toml"])
 
 # What a checkout holds besides the sources and the documents, and never a test input: git's
 # directory, worktrees, the machine-local Bazel settings and the outputs of cargo and mutants.

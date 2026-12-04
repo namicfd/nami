@@ -1,8 +1,9 @@
 """xtask tests: one compiled test binary, run by xtask_test.sh in a copy of its declared data."""
 
+load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load(":crate.bzl", "LINTS")
+load(":cargo_package.bzl", "LINTS")
 
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
@@ -11,20 +12,23 @@ ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 RUSTUP_ENV = ["PATH", "HOME", "RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
 
 def xtask_test_binary(name, srcs = None, crate = None):
-    """Compiles an xtask test binary: an integration test (`srcs`) or the unit tests (`crate`).
+    """Compiles an xtask test binary: an integration test (`srcs`) or unit tests (`crate`).
 
     Args:
         name: the binary's name.
         srcs: an integration test's source files; or
-        crate: the library whose unit tests it holds.
+        crate: the library or binary whose unit tests it holds.
     """
+    dev_deps = all_crate_deps(normal_dev = True)
     rust_test(
         name = name,
         srcs = srcs,
         crate = crate,
-        edition = "2024",
-        # Integration tests see the package's dependencies, as under cargo.
-        deps = [] if crate else ["//xtask:xtask_lib", "@crates//:proc-macro2", "@crates//:syn"],
+        edition = crate_edition(),
+        # Integration tests see the package's library and dependencies, as under cargo.
+        deps = dev_deps if crate else (
+            ["//xtask:xtask_lib"] + all_crate_deps(normal = True) + dev_deps
+        ),
         lint_config = LINTS,
         # Run only through the sh_test; .bazelrc filters the tag out of `bazel test`.
         tags = ["xtask_bin"],

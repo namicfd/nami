@@ -1,0 +1,169 @@
+"""`cargo_package`: a workspace package's Bazel targets, derived from what cargo derives them from.
+
+Cargo finds a package's targets by its layout and takes its dependencies from Cargo.toml. So
+does this macro, so that the two builds cannot drift apart:
+
+- targets, by cargo's discovery: `src/lib.rs` is the library, `src/main.rs` the binary named
+  after the package, and each `tests/<name>.rs` an integration test. A layout that cargo reads
+  and this macro does not model (`src/bin/`, `benches/`, `examples/`, `build.rs`) fails the
+  build, so a new kind of target cannot go unbuilt by Bazel;
+- crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
+  Cargo.toml; only path dependencies on other workspace packages are listed by hand, and one
+  that is missing fails the compile;
+- the edition, through `crate_edition`, from Cargo.toml.
+
+Explicit target tables in Cargo.toml (`[lib]`, `[[bin]]`, `[[test]]`, `autotests = false`) are
+not read: no package has one, and a package that adds one needs this macro extended.
+
+Target names: the target named after the package directory is what `bazel run` or a dependent
+wants: the binary when there is one, else the library. With a binary, the library is
+`<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`.
+"""
+
+load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library", "rust_test")
+
+# `[workspace.lints]` of Cargo.toml, as rustc and clippy flags (//:workspace_lints).
+LINTS = "//:workspace_lints"
+
+# Layouts that cargo turns into targets and cargo_package does not model.
+UNMODELLED = ["src/bin/**", "benches/**", "examples/**", "build.rs"]
+
+def cargo_package(
+        name,
+        workspace_deps = [],
+        run_tests = True,
+        data = [],
+        test_data = [],
+        test_env = {},
+        test_tags = []):
+    """The targets of the workspace package in this directory, as cargo builds and tests them.
+
+    Args:
+        name: the package's name in Cargo.toml.
+        workspace_deps: path dependencies on other workspace packages, as Bazel labels.
+        run_tests: False when the BUILD file runs the unit and integration tests itself
+            (xtask's wrappers); it then calls check_integration_tests. Doctests run here.
+        data: runtime data of the library, the binary and their tests.
+        test_data: runtime data of the unit tests only.
+        test_env: environment of the unit tests.
+        test_tags: tags of the unit tests.
+    """
+    unmodelled = native.glob(UNMODELLED, allow_empty = True)
+    if unmodelled:
+        fail(("{}: cargo builds targets from {}, which cargo_package does not model; extend " +
+              "it (bazel/cargo_package.bzl)").format(name, unmodelled))
+    has_lib = bool(native.glob(["src/lib.rs"], allow_empty = True))
+    has_bin = bool(native.glob(["src/main.rs"], allow_empty = True))
+    if not has_lib and not has_bin:
+        fail("{}: neither src/lib.rs nor src/main.rs: cargo finds no target".format(name))
+    crate_name = name.replace("-", "_")
+    edition = crate_edition()
+    deps = all_crate_deps(normal = True) + workspace_deps
+    dev_deps = all_crate_deps(normal_dev = True)
+    proc_macro_deps = all_crate_deps(proc_macro = True)
+    lib = (name + "_lib") if has_bin else name
+    if has_lib:
+        rust_library(
+            name = lib,
+            crate_name = crate_name,
+            srcs = native.glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
+            crate_root = "src/lib.rs",
+            edition = edition,
+            deps = deps,
+            proc_macro_deps = proc_macro_deps,
+            data = data,
+            lint_config = LINTS,
+            visibility = ["//visibility:public"],
+        )
+        if run_tests:
+            rust_test(
+                name = name + "_unit_test",
+                crate = ":" + lib,
+                deps = dev_deps,
+                data = test_data,
+                env = test_env,
+                lint_config = LINTS,
+                tags = test_tags,
+            )
+        rust_doc_test(name = name + "_doc_test", crate = ":" + lib, deps = dev_deps)
+    if has_bin:
+        rust_binary(
+            name = name,
+            srcs = ["src/main.rs"],
+            crate_name = crate_name,
+            edition = edition,
+            deps = deps + ([":" + lib] if has_lib else []),
+            proc_macro_deps = proc_macro_deps,
+            data = data,
+            lint_config = LINTS,
+            visibility = ["//visibility:public"],
+        )
+    if has_bin and run_tests:
+        rust_test(
+            name = name + "_bin_unit_test",
+            crate = ":" + name,
+            deps = dev_deps,
+            data = test_data,
+            env = test_env,
+            lint_config = LINTS,
+            tags = test_tags,
+        )
+    if run_tests:
+        for test in integration_test_names():
+            rust_test(
+                name = test + "_test",
+                srcs = ["tests/{}.rs".format(test)],
+                crate_name = test,
+                edition = edition,
+                deps = deps + dev_deps + ([":" + lib] if has_lib else []),
+                proc_macro_deps = proc_macro_deps,
+                data = data,
+                lint_config = LINTS,
+            )
+    native.exports_files(["Cargo.toml"], visibility = ["//visibility:public"])
+    native.filegroup(
+        name = "all_files",
+        srcs = native.glob(["**"]),
+        visibility = ["//visibility:public"],
+    )
+
+def integration_test_names():
+    """The names of this package's integration tests: the stems of tests/*.rs.
+
+    Returns:
+        a list of names.
+    """
+    return [path.removeprefix("tests/").removesuffix(".rs") for path in native.glob(
+        ["tests/*.rs"],
+        allow_empty = True,
+    )]
+
+def check_integration_tests(names):
+    """Fails unless `names` are exactly the package's integration tests, as cargo finds them.
+
+    Args:
+        names: the tests the BUILD file runs.
+    """
+    found = sorted(integration_test_names())
+    if sorted(names) != found:
+        fail("tests/ holds {}, the BUILD file runs {}: run each test cargo runs".format(
+            found,
+            sorted(names),
+        ))
+
+def check_workspace_members(patterns):
+    """Fails if a workspace member has no BUILD.bazel. Call it from the root BUILD.bazel.
+
+    A glob stops at package boundaries: a member's Cargo.toml that the root package's glob sees
+    lies in no Bazel package of its own.
+
+    Args:
+        patterns: Cargo.toml's `members`, each as `<pattern>/Cargo.toml`.
+    """
+    orphans = native.glob(patterns, allow_empty = True)
+    if orphans:
+        fail("workspace members without a BUILD.bazel: {}; add one with cargo_package".format(
+            orphans,
+        ))

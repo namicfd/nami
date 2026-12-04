@@ -1,41 +1,8 @@
-"""Bazel targets for taskui; Cargo.toml stays the source of truth."""
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
 
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
-load("//bazel:crate.bzl", "LINTS")
+load("//bazel:cargo_package.bzl", "cargo_package")
 
-exports_files(["Cargo.toml"])
-
-filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
-
-DEPS = [
-    "@crates//:anyhow",
-    "@crates//:gpui",
-    "@crates//:gpui_platform",
-    "@crates//:gpui_wgpu",
-    "@crates//:image",
-    "//xtask:xtask_lib",
-]
-
-rust_library(
-    name = "taskui_lib",
-    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
-    crate_name = "taskui",
-    crate_root = "src/lib.rs",
-    edition = "2024",
-    lint_config = LINTS,
-    deps = DEPS,
-)
-
-rust_binary(
+cargo_package(
     name = "taskui",
-    srcs = ["src/main.rs"],
-    edition = "2024",
-    lint_config = LINTS,
-    deps = [":taskui_lib"] + DEPS,
-)
-
-rust_test(
-    name = "taskui_unit_test",
-    crate = ":taskui_lib",
-    lint_config = LINTS,
+    workspace_deps = ["//xtask:xtask_lib"],
 )

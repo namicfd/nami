@@ -1,9 +1,5 @@
-"""Bazel targets for this crate; Cargo.toml stays the source of truth."""
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
 
-load("//bazel:crate.bzl", "nami_crate")
+load("//bazel:cargo_package.bzl", "cargo_package")
 
-nami_crate(name = "base")
-
-exports_files(["Cargo.toml"])
-
-filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+cargo_package(name = "base")

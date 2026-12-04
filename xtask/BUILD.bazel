@@ -1,47 +1,22 @@
-"""Bazel targets for xtask; Cargo.toml stays the source of truth.
+"""Bazel targets of xtask: cargo_package, and its tests through xtask_test.sh.
 
 Each test declares the checkout files it reads (traced with strace, bazel/README.md), so that
 Bazel reruns it only when one of them changes. Tests that run rustup's cargo, clippy, rustfmt or
 nextest are split into `*_rustup` targets: they inherit PATH and are not hermetic.
 """
 
-load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc_test", "rust_library")
-load("//bazel:crate.bzl", "LINTS")
+load("//bazel:cargo_package.bzl", "cargo_package", "check_integration_tests")
 load("//bazel:xtask.bzl", "skip", "xtask_test", "xtask_test_binary")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["Cargo.toml"])
-
-filegroup(name = "all_files", srcs = glob(["**"]))
+# The library, the binary and the doctests. The tests run below, through xtask_test.sh.
+cargo_package(
+    name = "xtask",
+    run_tests = False,
+)
 
 filegroup(name = "fixtures", srcs = glob(["fixtures/**"]))
-
-rust_library(
-    name = "xtask_lib",
-    srcs = glob(["src/**/*.rs"], exclude = ["src/main.rs"]),
-    crate_name = "xtask",
-    crate_root = "src/lib.rs",
-    edition = "2024",
-    lint_config = LINTS,
-    deps = [
-        "@crates//:proc-macro2",
-        "@crates//:syn",
-    ],
-)
-
-rust_binary(
-    name = "xtask",
-    srcs = ["src/main.rs"],
-    edition = "2024",
-    lint_config = LINTS,
-    deps = [":xtask_lib"],
-)
-
-rust_doc_test(
-    name = "xtask_doc_test",
-    crate = ":xtask_lib",
-)
 
 # Unit tests: one binary, three runs.
 xtask_test_binary(
@@ -90,7 +65,7 @@ xtask_test(
 
 # Integration tests: one binary per file in tests/, with the data it reads.
 INTEGRATION = {
-    "agent_token": ["agent-token.sh"],
+    "agent_token": ["agent-token.sh", "//:.claude/settings.json"],
     "checkout": [],
     "ci_gate_recipes": ["//:workflows", "//:justfile"],
     "clippy_fixtures": [],
@@ -110,6 +85,8 @@ INTEGRATION = {
     "workspace_root": [],
 }
 
+check_integration_tests(INTEGRATION.keys())
+
 [
     xtask_test_binary(
         name = test + "_bin",
@@ -127,6 +104,17 @@ INTEGRATION = {
     for test, data in INTEGRATION.items()
     if test not in ["clippy_fixtures", "style_guide_examples", "task_passes"]
 ]
+
+# The binary's own unit tests (src/main.rs), as cargo runs them; it has none yet.
+xtask_test_binary(
+    name = "bin_unit_test_bin",
+    crate = ":xtask",
+)
+
+xtask_test(
+    name = "bin_unit_test",
+    binary = "bin_unit_test_bin",
+)
 
 # Every test runs cargo clippy on the fixtures.
 xtask_test(

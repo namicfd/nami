@@ -1,17 +1,5 @@
-"""Bazel targets for this crate; Cargo.toml stays the source of truth."""
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
 
-load("@rules_rust//rust:defs.bzl", "rust_test")
-load("//bazel:crate.bzl", "LINTS", "nami_crate")
+load("//bazel:cargo_package.bzl", "cargo_package")
 
-nami_crate(name = "alloc-guard")
-
-rust_test(
-    name = "counting_test",
-    srcs = ["tests/counting.rs"],
-    edition = "2024",
-    lint_config = LINTS,
-    deps = [":alloc-guard"],
-)
-exports_files(["Cargo.toml"])
-
-filegroup(name = "all_files", srcs = glob(["**"]), visibility = ["//visibility:public"])
+cargo_package(name = "alloc-guard")
