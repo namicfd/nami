@@ -25,14 +25,6 @@ fires crates/solver/src/snapshot.rs unsafe 8
 fires crates/solver/src/snapshot.rs unsafe 11
 fires crates/solver/src/snapshot.rs unsafe 13
 fires crates/solver/src/snapshot.rs unsafe 15
-fires crates/solver/tests/snapshot.rs unsafe 8
-fires crates/solver/tests/snapshot.rs unsafe 11
-fires crates/solver/tests/snapshot.rs unsafe 13
-fires crates/solver/tests/snapshot.rs unsafe 15
-fires docs/snapshot.rs unsafe 8
-fires docs/snapshot.rs unsafe 11
-fires docs/snapshot.rs unsafe 13
-fires docs/snapshot.rs unsafe 15
 fires lints/src/snapshot.rs unsafe 8
 fires lints/src/snapshot.rs unsafe 11
 fires lints/src/snapshot.rs unsafe 13

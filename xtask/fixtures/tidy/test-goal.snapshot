@@ -9,8 +9,6 @@ fires crates/kernels/tests/snapshot.rs test-goal 4
 fires crates/reference/src/snapshot.rs test-goal 4
 fires crates/solver/src/example.rs test-goal 4
 fires crates/solver/src/snapshot.rs test-goal 4
-fires crates/solver/tests/snapshot.rs test-goal 4
-fires docs/snapshot.rs test-goal 4
 fires lints/src/snapshot.rs test-goal 4
 fires xtask/src/snapshot.rs test-goal 4
 fires xtask/tests/snapshot.rs test-goal 4

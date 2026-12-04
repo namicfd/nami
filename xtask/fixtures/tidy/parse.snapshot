@@ -9,8 +9,6 @@ fires crates/kernels/tests/snapshot.rs parse 4
 fires crates/reference/src/snapshot.rs parse 4
 fires crates/solver/src/example.rs parse 4
 fires crates/solver/src/snapshot.rs parse 4
-fires crates/solver/tests/snapshot.rs parse 4
-fires docs/snapshot.rs parse 4
 fires lints/src/snapshot.rs parse 4
 fires xtask/src/snapshot.rs parse 4
 fires xtask/tests/snapshot.rs parse 4

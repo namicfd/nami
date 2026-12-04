@@ -9,5 +9,4 @@ fires crates/kernels/tests/snapshot.rs unasserted-function 4
 fires crates/reference/src/snapshot.rs unasserted-function 4
 fires crates/solver/src/example.rs unasserted-function 4
 fires crates/solver/src/snapshot.rs unasserted-function 4
-fires crates/solver/tests/snapshot.rs unasserted-function 4
 passes crates/solver/src/example.rs -

@@ -17,10 +17,6 @@ fires crates/solver/src/example.rs async-closure 5
 fires crates/solver/src/example.rs async-closure 6
 fires crates/solver/src/snapshot.rs async-closure 5
 fires crates/solver/src/snapshot.rs async-closure 6
-fires crates/solver/tests/snapshot.rs async-closure 5
-fires crates/solver/tests/snapshot.rs async-closure 6
-fires docs/snapshot.rs async-closure 5
-fires docs/snapshot.rs async-closure 6
 fires lints/src/snapshot.rs async-closure 5
 fires lints/src/snapshot.rs async-closure 6
 fires xtask/src/snapshot.rs async-closure 5

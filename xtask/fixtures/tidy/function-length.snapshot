@@ -15,9 +15,6 @@ fires crates/reference/src/snapshot.rs function-length 3
 fires crates/reference/src/snapshot.rs unasserted-function 3
 fires crates/solver/src/snapshot.rs function-length 3
 fires crates/solver/src/snapshot.rs unasserted-function 3
-fires crates/solver/tests/snapshot.rs function-length 3
-fires crates/solver/tests/snapshot.rs unasserted-function 3
-fires docs/snapshot.rs function-length 3
 fires lints/src/snapshot.rs function-length 3
 fires xtask/src/example.rs function-length 3
 fires xtask/src/snapshot.rs function-length 3

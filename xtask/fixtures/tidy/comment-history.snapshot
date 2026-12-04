@@ -17,10 +17,6 @@ fires crates/solver/src/example.rs comment-history 4
 fires crates/solver/src/example.rs comment-history 5
 fires crates/solver/src/snapshot.rs comment-history 4
 fires crates/solver/src/snapshot.rs comment-history 5
-fires crates/solver/tests/snapshot.rs comment-history 4
-fires crates/solver/tests/snapshot.rs comment-history 5
-fires docs/snapshot.rs comment-history 4
-fires docs/snapshot.rs comment-history 5
 fires lints/src/snapshot.rs comment-history 4
 fires lints/src/snapshot.rs comment-history 5
 fires xtask/src/snapshot.rs comment-history 4

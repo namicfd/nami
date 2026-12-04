@@ -17,6 +17,4 @@ fires crates/solver/src/example.rs default 4
 fires crates/solver/src/example.rs default 13
 fires crates/solver/src/snapshot.rs default 4
 fires crates/solver/src/snapshot.rs default 13
-fires crates/solver/tests/snapshot.rs default 4
-fires crates/solver/tests/snapshot.rs default 13
 passes crates/solver/src/example.rs -

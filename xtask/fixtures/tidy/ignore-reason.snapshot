@@ -9,8 +9,6 @@ fires crates/kernels/tests/snapshot.rs ignore-reason 6
 fires crates/reference/src/snapshot.rs ignore-reason 6
 fires crates/solver/src/example.rs ignore-reason 6
 fires crates/solver/src/snapshot.rs ignore-reason 6
-fires crates/solver/tests/snapshot.rs ignore-reason 6
-fires docs/snapshot.rs ignore-reason 6
 fires lints/src/snapshot.rs ignore-reason 6
 fires xtask/src/snapshot.rs ignore-reason 6
 fires xtask/tests/snapshot.rs ignore-reason 6

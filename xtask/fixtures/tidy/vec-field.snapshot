@@ -25,7 +25,4 @@ fires crates/solver/src/example.rs vec-field 13
 fires crates/solver/src/snapshot.rs vec-field 5
 fires crates/solver/src/snapshot.rs vec-field 9
 fires crates/solver/src/snapshot.rs vec-field 13
-fires crates/solver/tests/snapshot.rs vec-field 5
-fires crates/solver/tests/snapshot.rs vec-field 9
-fires crates/solver/tests/snapshot.rs vec-field 13
 passes crates/solver/src/example.rs -

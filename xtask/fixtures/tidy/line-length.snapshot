@@ -8,8 +8,6 @@ fires crates/kernels/src/snapshot.rs line-length 3
 fires crates/kernels/tests/snapshot.rs line-length 3
 fires crates/reference/src/snapshot.rs line-length 3
 fires crates/solver/src/snapshot.rs line-length 3
-fires crates/solver/tests/snapshot.rs line-length 3
-fires docs/snapshot.rs line-length 3
 fires lints/src/snapshot.rs line-length 3
 fires xtask/src/example.rs line-length 3
 fires xtask/src/snapshot.rs line-length 3

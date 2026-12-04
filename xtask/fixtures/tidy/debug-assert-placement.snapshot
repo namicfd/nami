@@ -19,12 +19,6 @@ fires crates/solver/src/example.rs debug-assert-placement 7
 fires crates/solver/src/snapshot.rs debug-assert-placement 5
 fires crates/solver/src/snapshot.rs debug-assert-placement 6
 fires crates/solver/src/snapshot.rs debug-assert-placement 7
-fires crates/solver/tests/snapshot.rs debug-assert-placement 5
-fires crates/solver/tests/snapshot.rs debug-assert-placement 6
-fires crates/solver/tests/snapshot.rs debug-assert-placement 7
-fires docs/snapshot.rs debug-assert-placement 5
-fires docs/snapshot.rs debug-assert-placement 6
-fires docs/snapshot.rs debug-assert-placement 7
 fires lints/src/snapshot.rs debug-assert-placement 5
 fires lints/src/snapshot.rs debug-assert-placement 6
 fires lints/src/snapshot.rs debug-assert-placement 7

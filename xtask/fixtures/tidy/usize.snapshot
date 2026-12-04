@@ -41,9 +41,4 @@ fires crates/solver/src/snapshot.rs usize 9
 fires crates/solver/src/snapshot.rs usize 14
 fires crates/solver/src/snapshot.rs usize 17
 fires crates/solver/src/snapshot.rs usize 19
-fires crates/solver/tests/snapshot.rs usize 5
-fires crates/solver/tests/snapshot.rs usize 9
-fires crates/solver/tests/snapshot.rs usize 14
-fires crates/solver/tests/snapshot.rs usize 17
-fires crates/solver/tests/snapshot.rs usize 19
 passes crates/solver/src/example.rs -

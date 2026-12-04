@@ -16,7 +16,6 @@
 //! snapshots yet: that is the ADR's third stage.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,7 +23,7 @@ use std::process::ExitCode;
 use super::corpus::{self, FIXTURE_DIRECTORY, Fixture};
 use super::plant;
 use super::source::{self, Ban, Registry};
-use crate::tidy::registry::{MACRO_BANS, PATH_BANS, RULES};
+use crate::tidy::registry::{self, MACRO_BANS, PATH_BANS, RULES};
 
 /// The name ending of a snapshot file, whose stem is the rule id.
 const SUFFIX: &str = ".snapshot";
@@ -32,11 +31,11 @@ const SUFFIX: &str = ".snapshot";
 /// The stem of the file that a firing case is checked at in each of [`CLASS_DIRECTORIES`].
 const CLASS_STEM: &str = "snapshot";
 
-/// One directory per class of paths that tidy's rules tell apart: each crate's code and
-/// integration tests, the tooling and the documents. The list is fixed, so that a snapshot does
-/// not depend on the tree; the ratchet's placements cover the tree's own classes (ADR-0022,
-/// point 3).
-const CLASS_DIRECTORIES: [&str; 12] = [
+/// One directory per class of paths that tidy's rules tell apart, each one that tidy's walk
+/// reads: each crate's code, the integration tests of the crates that have them, and the
+/// tooling. The list is fixed, so that a snapshot does not depend on the tree; the ratchet's
+/// placements cover the tree's own classes (ADR-0022, point 3).
+const CLASS_DIRECTORIES: [&str; 10] = [
     "crates/alloc-guard/src",
     "crates/alloc-guard/tests",
     "crates/base/src",
@@ -44,8 +43,6 @@ const CLASS_DIRECTORIES: [&str; 12] = [
     "crates/kernels/tests",
     "crates/reference/src",
     "crates/solver/src",
-    "crates/solver/tests",
-    "docs",
     "lints/src",
     "xtask/src",
     "xtask/tests",
@@ -133,7 +130,11 @@ pub(crate) fn generate(root: &Path) -> Result<Snapshots, String> {
     for fixture in &fixtures {
         record(&nowhere, fixture, snapshots.entry(fixture.id.clone()).or_default());
     }
-    assert!(fixtures.iter().all(|fixture| snapshots.contains_key(&fixture.id)), "every case");
+    let ids: BTreeSet<String> = registry::rule_ids()
+        .map(str::to_owned)
+        .chain(fixtures.iter().map(|fixture| fixture.id.clone()))
+        .collect();
+    assert!(snapshots.keys().eq(ids.iter()), "one snapshot a rule and a case");
     assert!(snapshots.keys().all(|id| is_word(id)), "rule ids are single words");
     Ok(snapshots)
 }
@@ -225,7 +226,8 @@ fn render(id: &str, snapshot: &Snapshot) -> String {
     );
     let mut line = |words: &[&str]| {
         assert!(words.iter().all(|word| is_word(word)), "every field is one word: {words:?}");
-        let _infallible = writeln!(text, "{}", words.join(" "));
+        text.push_str(&words.join(" "));
+        text.push('\n');
     };
     if let Some(kind) = &snapshot.kind {
         line(&["rule", kind]);
@@ -511,7 +513,7 @@ fn messages(mode: Mode, outcomes: &Outcomes) -> Vec<String> {
         return Vec::new();
     }
     let mut lines = Vec::new();
-    if !outcomes.written {
+    if mode == Mode::Check {
         lines.extend(outcomes.stale.iter().map(|name| {
             format!(
                 "{FIXTURE_DIRECTORY}/{name}: error[snapshot]: does not match what tidy reports; \
@@ -533,8 +535,16 @@ fn messages(mode: Mode, outcomes: &Outcomes) -> Vec<String> {
             .iter()
             .map(|loosening| format!("{level}[snapshot]: {loosening}; {advice}")),
     );
-    if outcomes.written {
-        lines.push(format!("ratchet snapshot: wrote {} file(s)", outcomes.stale.len()));
+    match (outcomes.written, mode) {
+        (true, _) => {
+            lines.push(format!("ratchet snapshot: wrote {} file(s)", outcomes.stale.len()));
+        }
+        (false, Mode::Update | Mode::UpdateLoosening) => {
+            lines.push(
+                "ratchet snapshot: the update loosens the snapshots; it wrote nothing".into(),
+            );
+        }
+        (false, Mode::Check) => {}
     }
     assert!(!lines.is_empty(), "a stale snapshot is always reported");
     lines
@@ -547,6 +557,7 @@ mod tests {
 
     use super::{Mode, Outcome, SUFFIX, Snapshots, generate, loosenings, parse, render, sync};
     use crate::ratchet::corpus::FIXTURE_DIRECTORY;
+    use crate::tidy;
     use crate::tidy::scratch::Scratch;
 
     // Goal: the committed snapshots are what this tree's tidy reports on its fixtures, with
@@ -578,10 +589,16 @@ mod tests {
     }
 
     // Goal: a case is checked at its own path and, if it fires, at the class paths where it
-    // reports anything; a case whose check reads the tree is left to the ratchet.
+    // reports anything, each a path that tidy's walk reads; a case whose check reads the tree is
+    // left to the ratchet.
     #[test]
     fn cases_are_checked_at_fixed_paths() {
-        let snapshots = generate(&crate::workspace_root()).expect("the fixtures read");
+        let root = crate::workspace_root();
+        for directory in super::CLASS_DIRECTORIES {
+            let path = Path::new(directory).join("snapshot.rs");
+            assert!(tidy::is_walked(&root, &path), "tidy's walk reads {directory}");
+        }
+        let snapshots = generate(&root).expect("the fixtures read");
         let libm = &snapshots["direct-libm"];
         let home = (Outcome::Fires, "crates/kernels/src/example.rs".to_owned());
         assert!(libm.cells.contains_key(&home), "{libm:?}");
@@ -638,7 +655,8 @@ mod tests {
         assert!(changed.len() == 1 && changed[0].contains("now x:2"), "{changed:?}");
         let gone = loosened(|head| drop(head.remove("adr-number")));
         assert!(gone.iter().any(|message| message.contains("fires case of `adr-number` is gone")));
-        assert!(gone.iter().any(|message| message.contains("`adr-number`")), "its row: {gone:?}");
+        let row = "`adr-number` is registered in the base and not in the head";
+        assert!(gone.iter().any(|message| message.contains(row)), "its row: {gone:?}");
         let widened = loosened(|head| {
             let ban = &mut head.get_mut("direct-libm").expect("the ban").bans[0];
             ban.allowed.push("crates/solver".to_owned());

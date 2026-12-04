@@ -97,8 +97,8 @@ fn fixture_directory_matches_the_registry() {
         .collect();
     let missing: Vec<&String> = expected.difference(&found).collect();
     let unexpected: Vec<&String> = found.difference(&expected).collect();
-    assert!(missing.is_empty(), "source rules without a fixture: {missing:?}");
-    assert!(unexpected.is_empty(), "fixture files that belong to no source rule: {unexpected:?}");
+    assert!(missing.is_empty(), "fixtures or snapshots that a rule lacks: {missing:?}");
+    assert!(unexpected.is_empty(), "files that belong to no rule: {unexpected:?}");
 }
 
 // Goal: the virtual path is read from each of the three comment styles, and a first line that
