@@ -8,14 +8,16 @@ use std::sync::atomic::AtomicU32;
 use std::{env, fs, process, slice};
 
 use super::findings::{self, Finding, Findings};
-use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts, Reply};
+use super::forge::{
+    ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, PullFacts, Reply,
+};
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
     App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
     describe_owner_comments, describe_threads, execute, select, unsettled,
 };
-use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
+use crate::issue::github::{Comment, Editor, Edits, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
 use crate::json;
 use crate::task::plan::Task;
@@ -43,6 +45,11 @@ struct Fake {
     issues: Vec<Issue>,
     comments: Vec<PullComment>,
     events: Vec<(u32, LabelEvent)>,
+    /// The issues' comments, by issue.
+    issue_comments: Vec<(u32, Comment)>,
+    /// Who edited the issues that anyone edited, or why that cannot be read; nobody edited the
+    /// others or their comments.
+    edits: Vec<(u32, Result<Edits, String>)>,
     reviews: Vec<EarlierReview>,
     writes: RefCell<Vec<String>>,
 }
@@ -77,9 +84,24 @@ impl Forge for Fake {
         found.cloned().ok_or_else(|| "Not Found (HTTP 404)".to_owned())
     }
 
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String> {
+        let number = read.number;
         let events = self.events.iter().filter(|(of, _)| *of == number);
-        Ok((events.map(|(_, event)| event.clone()).collect(), Vec::new()))
+        let comments: Vec<Comment> = self
+            .issue_comments
+            .iter()
+            .filter(|(of, _)| *of == number)
+            .map(|(_, comment)| comment.clone())
+            .collect();
+        let listed = comments.iter().map(|comment| (comment.id, None)).collect();
+        let unedited = Ok(Edits { title: None, body: None, comments: listed });
+        let found = self.edits.iter().find(|(of, _)| *of == number);
+        let edits = found.map_or(unedited, |(_, edits)| edits.clone())?;
+        Ok(IssueHistory {
+            events: events.map(|(_, event)| event.clone()).collect(),
+            comments,
+            edits,
+        })
     }
 
     fn comments(&self, _number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
@@ -133,6 +155,7 @@ fn pull(author: &str, account: Account, head_ref: &str) -> PullFacts {
         base_sha: "f".repeat(40),
         title: "A change".to_owned(),
         body: "Why".to_owned(),
+        labels: Vec::new(),
     }
 }
 
@@ -152,6 +175,8 @@ fn fake(pull: PullFacts, threads: Vec<OpenThread>) -> Fake {
         issues: Vec::new(),
         comments: Vec::new(),
         events: Vec::new(),
+        issue_comments: Vec::new(),
+        edits: Vec::new(),
         reviews: Vec::new(),
         writes: RefCell::new(Vec::new()),
     }
@@ -198,7 +223,7 @@ fn owners() -> Trust {
 
 /// A diff of `files` that needs no numerics review.
 fn diff(files: &[Commentable]) -> Diff<'_> {
-    Diff { files, needs_numerics: false, head: HEAD, since: None }
+    Diff { files, needs_numerics: false, head: HEAD, since: None, held: false }
 }
 
 // Goal: a thread whose finding was withheld, because someone else edited it, is never resolved,
@@ -412,6 +437,86 @@ fn issues_that_the_title_or_description_mentions_are_described() {
     assert_eq!(none, "The title and description mention no issue.\n");
 }
 
+// Goal: as in `task ready` (ADR-20261203-2138), a follow-up issue whose title or body anyone
+// but its author or a code owner changed last, or that changed while it was read, is not
+// described, in fixed words that name nobody, while a code owner's rename is believed; one whose
+// edits cannot be read is not confirmed; and a decision record of the bot that someone else
+// edited does not answer the bot's removal of `needs-decision`, while the unedited record does.
+#[test]
+fn follow_up_issues_that_others_changed_are_not_described() {
+    let mut fake = recorded_follow_ups_fake();
+    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    fake.edits = vec![
+        (23, Ok(Edits { title: None, body: None, comments: vec![(23, by("outsider"))] })),
+        (24, Ok(Edits { title: by("outsider"), body: None, comments: Vec::new() })),
+        (25, Err("cannot read who edited #25".to_owned())),
+        (26, Ok(Edits { title: None, body: Some(Editor::Changed), comments: Vec::new() })),
+        (27, Ok(Edits { title: by("owner"), body: None, comments: Vec::new() })),
+    ];
+    let listed = "## Follow-up issues\n\n#22 #23 #24 #25 #26 #27\n";
+    let text = describe_follow_ups(&fake, &owners(), listed);
+    assert!(text.contains("- #22: open and workable (trusted,"), "the record counts: {text}");
+    let owners_title = "- #27: open and workable (trusted, one kind label, no pending decision), \
+                        opened by `nami-agent[bot]`, title \"Owner's title\"\n";
+    assert!(text.contains(owners_title), "a code owner's rename is believed: {text}");
+    assert!(text.contains("- #23: not described: #23 "), "the rewritten record: {text}");
+    for number in [24, 26] {
+        let edited = format!(
+            "- #{number}: not described: its title or body was last changed by someone who is \
+             neither its author nor a code owner, or changed while it was read; `cargo xtask \
+             task ready` does not list it\n"
+        );
+        assert!(text.contains(&edited), "{text}");
+    }
+    assert!(text.contains("- #25: not found, or GitHub could not be asked"), "{text}");
+    for hidden in ["Record rewritten", "Renamed", "Unknown edits", "Changed", "outsider"] {
+        assert!(!text.contains(hidden), "{hidden}: {text}");
+    }
+}
+
+/// The follow-up fake with only six open issues by the bot, numbered from 22, one kind label
+/// each. On the first two the bot added and removed `needs-decision`, and its record of a code
+/// owner's decision, unedited, answers the removal.
+fn recorded_follow_ups_fake() -> Fake {
+    let at = |time: &str| Timestamp::parse(time).unwrap();
+    let mut fake = follow_up_fake();
+    let issue = |number: u32, title: &str| Issue {
+        number,
+        title: title.to_owned(),
+        author: "nami-agent[bot]".to_owned(),
+        is_open: true,
+        is_pull_request: false,
+        labels: vec!["bug".to_owned()],
+        body: String::new(),
+    };
+    let titles =
+        ["Recorded", "Record rewritten", "Renamed", "Unknown edits", "Changed", "Owner's title"];
+    fake.issues = (22..).zip(titles).map(|(number, title)| issue(number, title)).collect();
+    for number in [22, 23] {
+        let event = |added: bool, time: &str| LabelEvent {
+            label: "needs-decision".to_owned(),
+            actor: "nami-agent[bot]".to_owned(),
+            added,
+            created_at: at(time),
+        };
+        fake.events.push((number, event(true, "2026-11-26T08:00:00Z")));
+        fake.events.push((number, event(false, "2026-11-26T08:10:00Z")));
+        let record = Comment {
+            id: u64::from(number),
+            author: "nami-agent[bot]".to_owned(),
+            body: "<!-- nami:decision -->\nDecision: Go.\nDecided by: @owner, 2026-11-26\n\
+                   Source: lead session\n"
+                .to_owned(),
+            created_at: at("2026-11-26T08:10:00Z"),
+            updated_at: at("2026-11-26T08:10:00Z"),
+        };
+        fake.issue_comments.push((number, record));
+    }
+    assert_eq!(fake.issues.len(), 6, "one issue per title");
+    assert_eq!(fake.issue_comments.len(), 2, "one record on each of the first two");
+    fake
+}
+
 // Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
 #[test]
 fn follow_up_issues_are_capped() {
@@ -602,7 +707,8 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
 #[test]
 fn numerical_changes_need_numerics_verifier() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let numerical =
+        Diff { files: &files, needs_numerics: true, head: HEAD, since: None, held: false };
     let skipped = decide(&findings(vec![], &[]), &[], &numerical, "1");
     assert_eq!(skipped.event, "COMMENT");
     assert!(skipped.body.starts_with("**No verdict**"), "{}", skipped.body);
@@ -832,6 +938,111 @@ fn post_resolves_then_reviews_the_head() {
     let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
     assert!(post(&over, budget).starts_with("COMMENT on #1"));
     assert!(over.writes.borrow()[0].contains("ran over its budget"));
+}
+
+/// A pull request by the agents' app with the labels `labels`.
+fn labelled(labels: &[&str]) -> PullFacts {
+    let mut facts = pull("nami-agent[bot]", Account::App, "fix");
+    facts.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+    facts
+}
+
+// Goal: a trusted author's PR labelled `changes-results`, in any case, is selected as held: the
+// model reviews it (`kind=ai`), and the reason says that nothing is approved. Another label
+// changes nothing, and the label does not make an untrusted author's PR reviewed
+// (ADR-20261203-1937).
+#[test]
+fn select_holds_a_pull_request_that_changes_results() {
+    let selected = |facts: PullFacts| select(&fake(facts, vec![]), &owners(), 1, HEAD).unwrap();
+    assert_eq!(selected(labelled(&["docs", "changes-results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["Changes-Results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["docs", "changes-results-later"])), Selection::Ai);
+    let mut stranger = pull("someone", Account::User, "fix");
+    stranger.labels = vec!["changes-results".to_owned()];
+    assert!(matches!(selected(stranger), Selection::None(_)));
+    let output = Selection::Held.output();
+    assert!(output.starts_with("kind=ai\nreason="), "{output}");
+    // The messages name the label that is matched, so renaming it cannot leave them stale.
+    let label = format!("`{}`", super::HOLD_LABEL);
+    assert!(output.contains(&label) && output.contains("approves nothing"), "{output}");
+}
+
+// Goal: a held review never approves. Clean, it is a "Not approved" verdict on the head that
+// says nothing blocked and that the label waits for a human, and it still resolves the fixed
+// threads; with a blocking finding, it posts the thread as usual and says the same
+// (ADR-20261203-1937).
+#[test]
+fn a_held_review_posts_its_findings_and_never_approves() {
+    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
+    let held = Diff { held: true, ..diff(&files) };
+    let open = [thread("T1")];
+    let clean = decide(&findings(vec![], &["T1"]), &open, &held, "1");
+    assert_eq!((clean.event, clean.resolve.clone()), ("COMMENT", vec!["T1".to_owned()]));
+    let verdict = format!("**Not approved** `{HEAD}`: the CI review found nothing blocking.");
+    assert!(clean.body.starts_with(&verdict), "{}", clean.body);
+    let label = format!("labelled `{}`", super::HOLD_LABEL);
+    assert!(clean.body.contains(&label), "{}", clean.body);
+    let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &held, "1");
+    assert_eq!((found.event, found.comments.len()), ("COMMENT", 1));
+    assert!(found.body.contains("labelled `changes-results`"), "{}", found.body);
+    let review = earlier(REVIEWER, HEAD, &clean.body);
+    assert_eq!(super::scope::reviewed_heads(&[review], REVIEWER), [HEAD], "a verdict");
+    let unheld = decide(&findings(vec![], &[]), &[], &diff(&files), "1");
+    assert!(!unheld.body.contains("changes-results"), "{}", unheld.body);
+}
+
+// Goal: `post` decides from its own read of the labels, after `select`'s: a label added while
+// the model ran holds the approval back, and one removed meanwhile no longer does
+// (ADR-20261203-1937).
+#[test]
+fn post_reads_the_labels_again_as_it_posts() {
+    let mut added = fake(labelled(&[]), vec![]);
+    added.later = vec![labelled(&["changes-results"])];
+    let printed = post(&added, &answer(""));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    assert!(added.reads.get() >= 2, "select and post each read the pull request");
+    let mut removed = fake(labelled(&["changes-results"]), vec![]);
+    removed.later = vec![labelled(&[])];
+    assert!(post(&removed, &answer("")).starts_with("APPROVE on #1"));
+}
+
+// Goal: a blocking finding goes through `post` as an inline thread on its line of the diff,
+// in a `COMMENT`, held or not; the held one says that the label waits for a human.
+#[test]
+fn post_puts_a_blocking_finding_on_its_diff_line() {
+    let found = r#"{"subtype": "success", "is_error": false, "total_cost_usd": 0.3,
+        "structured_output": {"summary": "s", "reviewers_run": ["tigerstyle-reviewer"],
+        "blocking": [{"reviewer": "tigerstyle-reviewer", "path": "a.rs", "line": 2,
+        "body": "Assert it."}], "suggestions": [], "fixed_threads": [], "dropped": 0}}"#;
+    for labels in [&[][..], &["changes-results"]] {
+        let target = fake(labelled(labels), vec![]);
+        let printed = post(&target, found);
+        assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+        let writes = target.writes.borrow();
+        assert_eq!(writes.len(), 1, "one review, nothing resolved: {writes:?}");
+        let thread = r#""path": "a.rs", "line": 2, "side": "RIGHT""#;
+        assert!(writes[0].contains(thread), "{}", writes[0]);
+        assert!(writes[0].contains("**Not approved**"), "{}", writes[0]);
+        let says_held = writes[0].contains("labelled `changes-results`");
+        assert_eq!(says_held, !labels.is_empty(), "{}", writes[0]);
+    }
+}
+
+// Goal: `post` reads the labels itself: a clean answer for a PR labelled `changes-results`
+// resolves the fixed thread and posts a `COMMENT`, never an `APPROVE`; the same answer for the
+// same PR without the label approves (ADR-20261203-1937).
+#[test]
+fn post_holds_the_approval_of_a_labelled_pull_request() {
+    let held = fake(labelled(&["changes-results"]), vec![thread("T1")]);
+    let printed = post(&held, &answer(r#""T1""#));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = held.writes.borrow();
+    assert_eq!(writes[0], "resolve T1");
+    assert!(writes[1].contains(r#""event": "COMMENT""#), "{}", writes[1]);
+    assert!(writes[1].contains("labelled `changes-results`"), "{}", writes[1]);
+    assert!(!writes[1].contains("APPROVE"), "{}", writes[1]);
+    let unlabelled = fake(labelled(&[]), vec![thread("T1")]);
+    assert!(post(&unlabelled, &answer(r#""T1""#)).starts_with("APPROVE on #1"));
 }
 
 // Goal: options are checked: a short SHA, a bad number and a reviewer login that is not an
@@ -1139,7 +1350,8 @@ fn a_follow_up_answered_under_another_number_is_not_described() {
 #[test]
 fn a_missing_numerics_review_still_reopens_threads() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let numerical =
+        Diff { files: &files, needs_numerics: true, head: HEAD, since: None, held: false };
     let mut cleared = thread("T1");
     cleared.resolved_by_other = true;
     let decision = decide(&findings(vec![], &[]), &[cleared, thread("T2")], &numerical, "1");

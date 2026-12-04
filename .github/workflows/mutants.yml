@@ -154,6 +154,51 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/setup
+      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
+      # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
+      # the packages come from `main`'s cache when it holds them, and a pull request's run saves
+      # none, so this job has no save step.
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
+          fi
       - name: Diff against the base branch
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -162,13 +207,18 @@ jobs:
         id: mutants
         # Below the job's 20 minutes: a step that hits its limit fails, and the next step says
         # why, while a job that hits its own is cancelled with no failed step. That holds while
-        # setup takes under three minutes, as it does with the tools cache; a cache miss builds
-        # the tools and may still run into the job's limit. A `timeout` wrapper's interrupt did
-        # not stop cargo-mutants within a minute in a local test.
+        # the steps before it take under three minutes together: setup does with the tools
+        # cache, and the Mesa install, when the runner lacks the packages, adds its apt time to
+        # that; a cache miss builds the tools and may still run into the job's limit. A
+        # `timeout` wrapper's interrupt did not stop cargo-mutants within a minute in a local
+        # test.
         timeout-minutes: 17
         env:
           SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
           RULE_PATHS: ${{ needs.shards.outputs.rule_paths }}
+          # The checkout that cargo-mutants copies: tidy's tests over the workspace read it, not
+          # the copy with the mutant's marker in it (`xtask/src/tidy/unmutated.rs`).
+          NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
         run: |
           # The same exclusions as `shards` counted with, so that the shards split the same list.
           excludes=()

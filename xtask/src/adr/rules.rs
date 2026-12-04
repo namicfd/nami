@@ -111,6 +111,12 @@ pub fn check_kinds(entries: &[Entry]) -> Vec<Violation> {
 pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
     let mut violations = Vec::new();
     for entry in entries {
+        // `in_force_problem` takes the first status line for the header's one, so the lines
+        // must come in file order.
+        assert!(
+            entry.status_lines.is_sorted_by(|(first, _), (second, _)| first < second),
+            "an entry's status lines are in file order, each once"
+        );
         for (position, (number, line)) in entry.status_lines.iter().enumerate() {
             let Some(problem) = in_force_problem(entry, position, line) else {
                 continue;
@@ -123,8 +129,6 @@ pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
             violations.push(Violation::new(&entry.path(), *number, "adr-in-force", message));
         }
     }
-    let lines: usize = entries.iter().map(|entry| entry.status_lines.len()).sum();
-    assert!(violations.len() <= lines, "at most one violation per status line");
     violations
 }
 
@@ -132,6 +136,10 @@ pub fn check_in_force(entries: &[Entry]) -> Vec<Violation> {
 fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'static str> {
     const SUPERSEDED: &str = "- Status: Superseded by ADR-";
     const SUCCESSOR: &str = "superseded";
+    assert!(
+        entry.status_lines.get(position).is_some_and(|(_, at)| at == line),
+        "`line` is the entry's status line at `position`"
+    );
     let status = super::index::status_value(line).expect("each status line has a value");
     // A status whose first word, without punctuation, is `superseded` is a successor in any
     // wording, so that the message for a first status line asks to rewrite it, not drop it.
@@ -161,7 +169,6 @@ fn in_force_problem(entry: &Entry, position: usize, line: &str) -> Option<&'stat
     } else {
         return None;
     };
-    assert!(position < entry.status_lines.len(), "the position is one of the entry's lines");
     Some(problem)
 }
 

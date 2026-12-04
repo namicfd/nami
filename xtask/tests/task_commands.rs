@@ -9,7 +9,7 @@ use std::{env, fs, process};
 
 use xtask::issue;
 use xtask::issue::Draft;
-use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent, Timestamp};
+use xtask::issue::github::{Comment, Editor, Edits, GitHub, Issue, LabelEvent, Timestamp};
 use xtask::queue::failure;
 use xtask::queue::failure::{Failure, Vocabulary};
 use xtask::task::acceptance::Acceptance;
@@ -25,6 +25,8 @@ enum Partly {
     Heads,
     /// The listing of the open issues and pull requests.
     Listing,
+    /// The reading of who edited an issue.
+    Edits,
 }
 
 /// GitHub with fixed issues, label events, comments and merge-queue entries, or unreachable.
@@ -35,6 +37,10 @@ struct Fake {
     issues: Vec<Issue>,
     events: Vec<(u32, LabelEvent)>,
     comments: Vec<(u32, Comment)>,
+    /// Who edited the issues that anyone edited; nobody edited the others or their comments.
+    edits: Vec<(u32, Edits)>,
+    /// The issues whose edits cannot be read, while the others' can.
+    unreadable_edits: Vec<u32>,
     queued: Vec<u32>,
     /// The pull requests whose head branch is in a fork.
     forks: Vec<u32>,
@@ -73,6 +79,20 @@ impl GitHub for Fake {
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
 
+    fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+        let number = read.number;
+        let is_unreadable = self.unreadable_edits.contains(&number);
+        if self.is_down || self.partly_down == Some(Partly::Edits) || is_unreadable {
+            return Err(format!("cannot read who edited #{number}"));
+        }
+        if let Some((_, edits)) = self.edits.iter().find(|(of, _)| *of == number) {
+            return Ok(edits.clone());
+        }
+        let comments = self.comments.iter().filter(|(of, _)| *of == number);
+        let listed = comments.map(|(_, comment)| (comment.id, None)).collect();
+        Ok(Edits { title: None, body: None, comments: listed })
+    }
+
     fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
         Err("the task commands never file issues".to_owned())
     }
@@ -81,7 +101,13 @@ impl GitHub for Fake {
         self.posted.borrow_mut().push((number, body.to_owned()));
         let at = Timestamp::parse("2026-11-26T09:00:00Z")?;
         let author = "nami-agent[bot]".to_owned();
-        Ok(Comment { author, body: body.to_owned(), created_at: at.clone(), updated_at: at })
+        Ok(Comment {
+            id: 99,
+            author,
+            body: body.to_owned(),
+            created_at: at.clone(),
+            updated_at: at,
+        })
     }
 
     fn remove_label(&self, number: u32, label: &str) -> Result<(), String> {
@@ -381,6 +407,7 @@ fn claimable_issues() -> Fake {
 fn claimable_records() -> Vec<(u32, Comment)> {
     let at = |time: &str| Timestamp::parse(time).expect("a time");
     let record = |decider: &str, time: &str| Comment {
+        id: 1,
         author: "nami-agent[bot]".to_owned(),
         body: format!(
             "<!-- nami:decision -->\nDecision: Go.\nDecided by: @{decider}, 2026-11-26\n\
@@ -457,6 +484,57 @@ fn issues_are_claimed_like_tasks() {
 
     let check = check_pr(&clone, &["HEAD", "task/issue-3"]);
     assert_eq!(check, Ok(String::new()), "an issue has no owner paths to warn about");
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: `ready` and `claim` take an issue only while its author or a code owner changed its
+// title and body last (ADR-0021): one that the CI app or an outsider edited, that the bot edited
+// on an owner's issue, or whose editor GitHub does not name, is neither listed nor claimed, and
+// the claim says why. When who edited an issue cannot be read, `ready` fails and leaves it out,
+// and `claim` refuses it.
+#[test]
+fn issues_that_others_edited_are_not_taken() {
+    let (root, clone) = setup("edited-issues");
+    push_code_owners(&clone);
+    let bot = "nami-agent[bot]";
+    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited = |title, body| Edits { title, body, comments: Vec::new() };
+    let mut github = Fake {
+        issues: [(3, bot), (4, bot), (5, "owner"), (6, bot), (7, "owner"), (8, bot), (9, bot)]
+            .iter()
+            .map(|(number, author)| issue(*number, author, &["bug"]))
+            .collect(),
+        edits: vec![
+            (3, edited(None, by(bot))),
+            (4, edited(by("nami-ci[bot]"), None)),
+            (5, edited(by("owner"), by("owner"))),
+            (6, edited(None, by("outsider"))),
+            (7, edited(None, by(bot))),
+            (8, edited(by(bot), Some(Editor::Unknown))),
+        ],
+        ..Fake::default()
+    };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let listed = "a\tTask a\nissue-3\tIssue 3\nissue-5\tIssue 5\nissue-9\tIssue 9\n";
+    assert_eq!(task(&github, &["ready"]), Ok(listed.to_owned()), "unedited, or by the author");
+    for (id, reason) in [
+        ("issue-4", "#4's title was last changed by `nami-ci[bot]`, who is neither its author"),
+        ("issue-6", "#6's body was last changed by `outsider`"),
+        ("issue-7", "by `nami-agent[bot]`, who is neither its author `owner` nor a code owner"),
+        ("issue-8", "#8's body was last changed by an editor whom GitHub does not name"),
+    ] {
+        let error = task(&github, &["claim", id]).expect_err("edited by another");
+        let start = format!("cannot claim `{id}`: ");
+        assert!(error.starts_with(&start) && error.contains(reason), "{id}: {error}");
+        assert!(!error.contains(&format!("Issue {}", &id[6..])), "never the title: {error}");
+    }
+
+    github.partly_down = Some(Partly::Edits);
+    let partial = task(&github, &["ready"]).expect_err("unknown edits leave the list incomplete");
+    let start = "7 issue(s) left out because their state is unknown or cannot be checked";
+    assert!(partial.starts_with(start) && partial.ends_with("\na\tTask a\n"), "{partial}");
+    let unknown = task(&github, &["claim", "issue-3"]).expect_err("unknown edits refuse it");
+    assert_eq!(unknown, "cannot claim `issue-3`: cannot read who edited #3");
     fs::remove_dir_all(&root).expect("cleanup");
 }
 
@@ -985,6 +1063,58 @@ fn two_issues_of_one_merge_group_take_one_session() {
     assert!(
         in_flight.contains("#45 says `Fixes #3`, and it records a failure of #45"),
         "{in_flight}"
+    );
+    fs::remove_dir_all(&root).expect("cleanup");
+}
+
+// Goal: a queue-failure issue is believed as a sibling only while its author or a code owner
+// changed its text last and it is still as listed (ADR-20261203-2138); a code owner's rename
+// keeps its hold. When another's rename or edit, a change since the listing, or unreadable
+// edits leave which PR it holds unknown, so are the holds of every queue-failure issue: `ready`
+// leaves them out and fails, `claim` refuses them, and `status` says so, while the claimed
+// sibling's hold is never lifted; other issues are listed as before.
+#[test]
+fn queue_failures_that_others_changed_make_the_holds_unknown() {
+    let (root, clone, vocabulary) = ci_setup("queue-failures-edited");
+    let ci = ci_failure(&vocabulary, 3, 900, "namicfd/nami");
+    let guardrails = ci_failure(&vocabulary, 4, 901, "namicfd/nami");
+    let issues = vec![ci, guardrails, pull_45("Summary."), issue(5, "nami-agent[bot]", &["bug"])];
+    let mut github = Fake { issues, ..Fake::default() };
+    let task = |fake: &Fake, arguments: &[&str]| execute(&clone, "origin", fake, arguments);
+    let claimed = task(&github, &["claim", "issue-3"]).expect("work for one session");
+    assert!(claimed.contains("Open issue #4 records a failure of #45 too"), "{claimed}");
+    let left = "a\tTask a\nissue-5\tIssue 5\n";
+    assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "#4 waits while #3 is claimed");
+
+    let by = |login: &str| Some(Editor::Login(login.to_owned()));
+    let edited = |title, body| vec![(3, Edits { title, body, comments: Vec::new() })];
+    github.edits = edited(by("owner"), None);
+    assert_eq!(task(&github, &["ready"]), Ok(left.to_owned()), "an owner's rename holds");
+
+    let cases = [
+        (edited(by("outsider"), None), "#3's title was last changed by `outsider`"),
+        (edited(None, by("outsider")), "#3's body was last changed by `outsider`"),
+        (edited(None, Some(Editor::Changed)), "#3's body changed while agents read it"),
+        (Vec::new(), "cannot read who edited #3"),
+    ];
+    for (edits, why) in cases {
+        github.unreadable_edits = if edits.is_empty() { vec![3] } else { Vec::new() };
+        github.edits = edits;
+        let partial = task(&github, &["ready"]).expect_err("#4's holds are unknown");
+        let start = "1 issue(s) left out because their state is unknown or cannot be checked";
+        assert!(partial.starts_with(start) && partial.ends_with(&format!("\n{left}")), "{partial}");
+        let refused = task(&github, &["claim", "issue-4"]).expect_err("unknown holds");
+        let reason = format!(
+            "cannot claim `issue-4`: which PR queue-failure issue #3 holds is unknown: {why}"
+        );
+        assert!(refused.starts_with(&reason), "{refused}");
+        let status = task(&github, &["status"]).expect("status works");
+        let line = status.lines().find(|line| line.starts_with("issue-3 ")).unwrap_or("");
+        assert!(line.contains("; its fix's state is unknown: which PR queue-failure"), "{status}");
+    }
+    assert_eq!(
+        task(&github, &["release", "issue-3"]),
+        Ok(released("issue-3", LocalBranch::Deleted))
     );
     fs::remove_dir_all(&root).expect("cleanup");
 }

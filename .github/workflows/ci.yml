@@ -51,7 +51,7 @@ jobs:
   tests:
     name: gate (tests)
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
     # own head comes from the event.
     permissions:
@@ -69,7 +69,21 @@ jobs:
       # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
       # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
       # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
+      # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so on GitHub's runners
+      # the downloaded packages are cached, keyed on the runner's image and the names the step
+      # may install (`.github/actions/mesa-cache`), and on `main` the job's last step saves them
+      # after a miss: pull requests and the merge queue restore `main`'s and save none.
+      # The install has its own limit of 10 minutes, and the job's 25 hold those 10 and 15 for
+      # the rest, so that a slow mirror leaves the tests their time, within the merge queue's 30
+      # (ADR-20261203-0937, point 8). The home runner restores and saves no cache (point 7).
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -78,8 +92,30 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
           fi
       - name: just test
         run: just test
@@ -125,18 +161,35 @@ jobs:
             echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
             exit 1
           fi
+      # After the tests, whatever they concluded, and on `main` only: the packages the install
+      # downloaded, for the next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.key }}
 
   release-checked:
     name: gate (release-checked tests)
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: gate-checked
       # As in `gate (tests)`: taskui's tests render with Mesa's software Vulkan.
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -145,11 +198,43 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
           fi
       - name: just test-checked
         run: just test-checked
+      # After the tests, whatever they concluded, and on `main` only: the packages the install
+      # downloaded, for the next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.key }}
 
   # The required check. It runs after the other three jobs whatever they concluded, so that it
   # never counts as skipped, and passes only when all three passed: a failed, cancelled or

@@ -7,7 +7,8 @@
 //!   `$GITHUB_OUTPUT`. `ai` is an open, non-draft PR whose head is still `<sha>`, whose branch is
 //!   in this repository and whose author is `nami-agent[bot]` or a code owner: the model reviews
 //!   it. Anything else is `none`: nothing runs, and nothing is spent. The `nami-ci` bot opens no
-//!   pull requests (ADR-20261129-1827).
+//!   pull requests (ADR-20261129-1827). The `reason=` line of an `ai` PR labelled `changes-results`
+//!   says that the review will approve nothing ([`HOLD_LABEL`]).
 //! - `scope --pr <n> --head <sha> --base <sha> --out <dir>` decides what the review of `<sha>`,
 //!   whose merge base with `main` is `--base`, covers ([`scope`], ADR-20261202-0631): only the
 //!   change since the last head on which the reviewer app gave a verdict, when that head is an
@@ -28,14 +29,16 @@
 //!   untrusted data ([`findings`]), opens again the reviewer's threads that someone else resolved
 //!   (only the reviewer and the code owners resolve them, ADR-20261129-2029), resolves those that
 //!   the head fixes, and posts one review on `<sha>`: `APPROVE` when nothing blocks and no earlier
-//!   thread stays open, otherwise `COMMENT` with each blocking finding as an inline thread.
-//!   `--since` says that the review covered only the change since that head; the review's body says
-//!   which scope it had. It posts a `COMMENT` that says there is no verdict, and approves nothing,
-//!   when the review ran over its budget or stopped early, could not reach the model (an API error
-//!   or a failed sign-in), gave an answer that cannot be read in the schema's shape, did not run
-//!   `numerics-verifier` although files under `crates/` or `tools/` changed, has a blocking finding
-//!   that no line of the diff can hold, or names in `--since` a head on which the reviewer app gave
-//!   no verdict.
+//!   thread stays open, otherwise `COMMENT` with each blocking finding as an inline thread. A PR
+//!   labelled `changes-results` changes output bits and waits for a human (ADR-0008), so it gets
+//!   the same review, with every finding, but always as `COMMENT`, whose body says so; `post` reads
+//!   the labels again, as it posts. `--since` says that the review covered only the change since
+//!   that head; the review's body says which scope it had. It posts a `COMMENT` that says there is
+//!   no verdict, and approves nothing, when the review ran over its budget or stopped early, could
+//!   not reach the model (an API error or a failed sign-in), gave an answer that cannot be read in
+//!   the schema's shape, did not run `numerics-verifier` although files under `crates/` or `tools/`
+//!   changed, has a blocking finding that no line of the diff can hold, or names in `--since` a
+//!   head on which the reviewer app gave no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as
@@ -64,7 +67,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use findings::{Findings, Outcome};
-use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
+use forge::{ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
 use scope::Scope;
 
@@ -216,7 +219,7 @@ pub fn execute(root: &Path, app: &App<'_>, arguments: &[&str]) -> Result<String,
             // The post job judges the PR itself: it never takes another job's word for it.
             let trust = trust(root)?;
             let selection = select(forge, &trust, number, &head)?;
-            if selection != Selection::Ai {
+            if let Selection::None(_) = selection {
                 return Ok(format!(
                     "#{number} is not for the model's review: {}",
                     selection.output()
@@ -270,22 +273,35 @@ fn trust(root: &Path) -> Result<Trust, String> {
     Ok(Trust::from_codeowners(&text))
 }
 
+/// The label that marks a pull request that changes output bits. Such a pull request waits for
+/// a human's approval, whatever paths it touches (ADR-0008), so the app never approves it.
+pub const HOLD_LABEL: &str = "changes-results";
+
 /// What a pull request gets from the review workflow.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Selection {
     /// The model reviews it: an open, ready pull request into `main`, from a branch of this
     /// repository, by the bot or a code owner, whose `ci` passed on its current head.
     Ai,
+    /// The model reviews it as [`Selection::Ai`], and the app posts the findings, but never
+    /// approves: it is labelled [`HOLD_LABEL`], and waits for a human.
+    Held,
     /// Nothing runs, for this reason.
     None(String),
 }
 
 impl Selection {
-    /// The lines for `$GITHUB_OUTPUT`.
+    /// The lines for `$GITHUB_OUTPUT`. A held pull request is `kind=ai` too: the workflow runs
+    /// the same review, and `post` holds the approval back.
     #[must_use]
     pub fn output(&self) -> String {
         let (kind, reason) = match self {
             Self::Ai => ("ai", "a trusted author's pull request"),
+            Self::Held => (
+                "ai",
+                "a trusted author's pull request, labelled `changes-results`: the review posts \
+                 its findings and approves nothing, since the label waits for a human",
+            ),
             Self::None(reason) => ("none", reason.as_str()),
         };
         assert!(!reason.contains('\n'), "one line per output");
@@ -324,9 +340,15 @@ pub fn select(
     }
     let by_agents = pull.author == BOT_LOGIN && pull.author_is_app;
     if by_agents || (!pull.author_is_app && trust.is_owner(&pull.author)) {
-        return Ok(Selection::Ai);
+        return Ok(if is_held(&pull) { Selection::Held } else { Selection::Ai });
     }
     skip("only pull requests by nami-agent[bot] or a code owner are reviewed")
+}
+
+/// True when `pull` is labelled [`HOLD_LABEL`]. GitHub's label names are unique regardless of
+/// case, so any spelling counts.
+fn is_held(pull: &PullFacts) -> bool {
+    pull.labels.iter().any(|label| label.eq_ignore_ascii_case(HOLD_LABEL))
 }
 
 /// The commits that `review scope` compares.
@@ -720,34 +742,53 @@ fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     // owner that fixes the issue, ADR-0021's queue-failure hold, and every issue while the
     // repository has no `needs-decision` label. The history and the comments it reads never
     // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
-    let (events, comments) = match forge.issue_history(number) {
+    let IssueHistory { events, comments, edits } = match forge.issue_history(&issue) {
         Ok(history) => history,
         Err(error) => {
             eprintln!("review: cannot read the history of issue #{number}: {error}");
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    if let Some(reason) = issue::trust::unworkable(&issue, &events, &comments, trust) {
+    // Like `ready`, only an issue whose title and body its author or a code owner changed
+    // last, as they were read, and only comments that are still their author's
+    // (ADR-20261203-2138). The reason names the editor, whom a stranger may be, so it goes to
+    // the log, and the model reads fixed words.
+    if let Some(reason) = issue::trust::edited(&issue, &edits, trust) {
+        eprintln!("review: issue #{number} is not described: {reason}");
+        return format!(
+            "- #{number}: not described: its title or body was last changed by someone who is \
+             neither its author nor a code owner, or changed while it was read; `cargo xtask \
+             task ready` does not list it\n"
+        );
+    }
+    let texts = issue::trust::authored_texts(&comments, &edits, trust);
+    if let Some(reason) = issue::trust::unworkable(&issue, &events, &texts, trust) {
         return format!(
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
     let state = "open and workable (trusted, one kind label, no pending decision)";
+    let line = format!(
+        "- #{number}: {state}, opened by `{}`, title {}\n",
+        issue.author,
+        json::quote(&short_title(&issue.title))
+    );
+    assert_eq!(line.lines().count(), 1, "one line per issue");
+    line
+}
+
+/// `title` as the model reads it: one line, cut to at most [`TITLE_MAX`] characters.
+fn short_title(title: &str) -> String {
     let one_line =
-        issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
-    let title: String = if issue.title.chars().count() > TITLE_MAX {
+        title.chars().map(|character| if character.is_control() { ' ' } else { character });
+    let short: String = if title.chars().count() > TITLE_MAX {
         one_line.take(TITLE_MAX - 1).chain(['…']).collect()
     } else {
         one_line.collect()
     };
-    assert!(title.chars().count() <= TITLE_MAX, "a title is cut to at most TITLE_MAX");
-    let line = format!(
-        "- #{number}: {state}, opened by `{}`, title {}\n",
-        issue.author,
-        json::quote(&title)
-    );
-    assert_eq!(line.lines().count(), 1, "one line per issue");
-    line
+    assert!(short.chars().count() <= TITLE_MAX, "a title is cut to at most TITLE_MAX");
+    assert!(!short.contains('\n'), "a title is one line");
+    short
 }
 
 /// The `--agents` JSON for the two reviewers: each one's description and prompt from `main`'s
@@ -795,25 +836,18 @@ fn post(
             "#{number} is closed or its head moved on from {head}; posted nothing\n"
         ));
     }
+    // The labels as `post` reads them, after `select` and the model's run, so a label added
+    // meanwhile still holds the approval back.
+    let held = is_held(&pull);
     let owner_edited = owner_edits(forge.open_threads(number, reviewer)?, trust);
     let threads = unsettled(owner_edited, trust, &pull.author);
-    let files = forge.files(number)?;
-    let commentable: Vec<Commentable> = files
-        .iter()
-        .map(|file| Commentable {
-            path: file.path.clone(),
-            lines: file.patch.as_deref().map_or_else(Vec::new, placement::head_lines),
-        })
-        .collect();
-    let needs_numerics =
-        files.iter().any(|file| NUMERICAL_PATHS.iter().any(|prefix| file.path.starts_with(prefix)));
+    let (commentable, needs_numerics) = commentable(&forge.files(number)?);
     // A delta stands on the verdict on `since`: the post job checks that there is one, and
     // takes no other job's word for it (ADR-20261202-0631).
     let unfounded = match since {
-        Some(base) => {
-            let heads = scope::reviewed_heads(&forge.reviews(number)?, reviewer);
-            !heads.iter().any(|earlier| earlier == base)
-        }
+        Some(base) => !scope::reviewed_heads(&forge.reviews(number)?, reviewer)
+            .iter()
+            .any(|earlier| earlier == base),
         None => false,
     };
     let decision = match &answer.outcome {
@@ -823,13 +857,18 @@ fn post(
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
         }
         Outcome::Reviewed(found) => {
-            let diff = Diff { files: &commentable, needs_numerics, head, since };
+            let diff = Diff { files: &commentable, needs_numerics, head, since, held };
             decide(found, &threads, &diff, &answer.cost)
         }
         Outcome::NoVerdict(reason) => {
             Decision { reopen: reopened(&threads), ..no_verdict(reason, head, &answer.cost) }
         }
     };
+    // Every path above, verdict or not, leaves a held pull request unapproved: checked before
+    // anything is written.
+    if held {
+        assert_eq!(decision.event, "COMMENT", "a pull request labelled `{HOLD_LABEL}` is held");
+    }
     for id in &decision.reopen {
         poster.unresolve(id)?;
     }
@@ -850,6 +889,22 @@ fn post(
         Err(error) => format!("; the head could not be read again: {error}"),
     };
     Ok(format!("{} on #{number} at {head}: {url}{note}\n", decision.event))
+}
+
+/// The lines of `files` that a thread can go on, and whether one of them is under one of
+/// [`NUMERICAL_PATHS`], so that `numerics-verifier` must have run.
+fn commentable(files: &[ChangedFile]) -> (Vec<Commentable>, bool) {
+    let lines: Vec<Commentable> = files
+        .iter()
+        .map(|file| Commentable {
+            path: file.path.clone(),
+            lines: file.patch.as_deref().map_or_else(Vec::new, placement::head_lines),
+        })
+        .collect();
+    let needs_numerics =
+        files.iter().any(|file| NUMERICAL_PATHS.iter().any(|prefix| file.path.starts_with(prefix)));
+    assert_eq!(lines.len(), files.len(), "one entry per changed file");
+    (lines, needs_numerics)
 }
 
 /// The reviewer's `threads` without those that a code owner resolved, which are settled: only
@@ -915,7 +970,15 @@ pub struct Diff<'f> {
     pub head: &'f str,
     /// For a delta, the head with a verdict that it builds on; `None` for a full review.
     pub since: Option<&'f str>,
+    /// True when the pull request is labelled [`HOLD_LABEL`]: the review is posted as a
+    /// `COMMENT` that says so, and never as an approval.
+    pub held: bool,
 }
+
+/// What a held review's verdict adds (see [`HOLD_LABEL`]).
+const HELD_NOTE: &str = " The pull request is labelled `changes-results`: it changes output \
+                         bits, so it waits for a human's approval, and the reviewer app never \
+                         approves it (ADR-0008).";
 
 /// One review to post, and the threads to open again and to resolve before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -935,8 +998,9 @@ pub struct Decision {
 
 /// The review that `found` gives for the head of `diff`, with the reviewer's open `threads`.
 ///
-/// `APPROVE` only when nothing blocks, every open thread is fixed, and `numerics-verifier` ran
-/// if the diff needs it. `cost` is the review job's.
+/// `APPROVE` only when nothing blocks, every open thread is fixed, `numerics-verifier` ran if
+/// the diff needs it, and the pull request is not held ([`Diff::held`]). `cost` is the review
+/// job's.
 #[must_use]
 pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &str) -> Decision {
     let head = diff.head;
@@ -973,10 +1037,14 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
         };
         comments.push((placed.path, placed.line, format!("{place}{label}{}", finding.body)));
     }
-    let approve = comments.is_empty() && still_open == 0;
-    // `scope::reviewed_heads` finds the verdicts by these starts: change them together.
-    let verdict = if approve {
+    let clean = comments.is_empty() && still_open == 0;
+    let approve = clean && !diff.held;
+    // `scope::reviewed_heads` finds the verdicts by these starts: change them together. A held
+    // review is a verdict too, "not approved", so the next head's review can be a delta.
+    let mut verdict = if approve {
         format!("{} `{head}`: the CI review found nothing blocking.", scope::APPROVED)
+    } else if clean {
+        format!("{} `{head}`: the CI review found nothing blocking.", scope::NOT_APPROVED)
     } else {
         format!(
             "{} `{head}`: {} new blocking finding(s), as threads, and {still_open} earlier \
@@ -985,6 +1053,9 @@ pub fn decide(found: &Findings, threads: &[OpenThread], diff: &Diff<'_>, cost: &
             comments.len()
         )
     };
+    if diff.held {
+        verdict.push_str(HELD_NOTE);
+    }
     let body = review_body(&verdict, found, (ignored, diff.since), cost);
     assert!(!approve || comments.is_empty(), "an approval opens no thread");
     let event = if approve { "APPROVE" } else { "COMMENT" };

@@ -33,6 +33,8 @@ pub(crate) mod scratch;
 mod style_guide;
 mod text;
 mod tokens;
+#[cfg(test)]
+pub(crate) mod unmutated;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -203,7 +205,7 @@ pub fn fixture_virtual_path(first_line: &str) -> Option<PathBuf> {
 pub enum Scope {
     /// A nami crate under `crates/`, other than the two special cases below.
     Crate,
-    /// `crates/kernels`: additionally no `dyn` and no function pointers (ADR-0003).
+    /// `crates/kernels`, the numerical kernels.
     Kernels,
     /// The index module: the only place where `usize` may appear in signatures (ADR-0002).
     IndexModule,
@@ -326,12 +328,14 @@ pub fn check(root: &Path) -> io::Result<Vec<Violation>> {
 /// Two things differ from [`check`]:
 ///
 /// - the `#[expect]` budget is read from `policy_root`, not from the tree;
-/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped. They compare the tree's documents
-///   with this binary's own registry, and a tree whose registry differs fails them by construction,
-///   which would make every guardrail change look like a loosening.
+/// - the rules in [`registry::REGISTRY_BOUND_RULES`] are skipped, and `doc-tag` skips the
+///   `[tidy:<name>]` and `[planned:<name>]` tags. They compare the tree's documents with this
+///   binary's own registry, and a tree whose registry differs fails them by construction, which
+///   would make every guardrail change look like a loosening.
 ///
 /// Every other rule runs as usual. On the style guide that is `doc-tool-name`, which reads only
-/// the guide's text, so a pull request cannot drop the rule and add tool prose in one change.
+/// the guide's text, so a pull request cannot drop the rule and add tool prose in one change,
+/// and `doc-tag` on every other tag, whose lints the tree's own manifest and `lints/` declare.
 ///
 /// # Errors
 ///
@@ -347,6 +351,11 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
     assert!(root.is_dir(), "tidy root must be a directory");
     let is_foreign = policy_root.is_some();
     let is_registry_bound = |rule: &str| registry::REGISTRY_BOUND_RULES.contains(&rule);
+    let tag_scope = if is_foreign {
+        style_guide::TagScope::WithoutRegistry
+    } else {
+        style_guide::TagScope::All
+    };
     let mut violations = Vec::new();
     let mut tally = workspace::Tally::new();
     let mut paths = files_below(root, Path::new(""))?;
@@ -358,8 +367,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
         } else {
             String::new()
         };
-        let report = check_file(root, relative, &text)?;
-        // The style guide's `doc-tag` is bound to the registry; `doc-tool-name` still runs.
+        let report = check_file(root, relative, &text, tag_scope)?;
+        // A source rule that is bound to the registry is skipped here, as `doc-tag` skips its
+        // registry's tags through `tag_scope`.
         let judged = report.violations.into_iter();
         violations
             .extend(judged.filter(|violation| !is_foreign || !is_registry_bound(violation.rule)));
@@ -395,12 +405,18 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 ///
 /// Returns an error if that context cannot be read.
 pub fn check_single_file(root: &Path, relative: &Path, text: &str) -> io::Result<Vec<Violation>> {
-    Ok(check_file(root, relative, text)?.violations)
+    Ok(check_file(root, relative, text, style_guide::TagScope::All)?.violations)
 }
 
 /// Runs the source rules of the file's kind on one file, and counts what the workspace rules
-/// add up; [`check_single_file`] says which rules apply.
-fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport> {
+/// add up; [`check_single_file`] says which rules apply, and `tag_scope` which tags of the style
+/// guide `doc-tag` checks.
+fn check_file(
+    root: &Path,
+    relative: &Path,
+    text: &str,
+    tag_scope: style_guide::TagScope,
+) -> io::Result<FileReport> {
     assert!(relative.is_relative(), "the path must be relative to the workspace root");
     let mut report =
         FileReport { violations: Vec::new(), stats: AssertionStats::zero(), expect_count: 0 };
@@ -426,7 +442,7 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         }
         FileKind::StyleGuide => {
             let mechanisms = style_guide::Mechanisms::load(root)?;
-            report.violations = style_guide::check(relative, text, &mechanisms);
+            report.violations = style_guide::check(relative, text, &mechanisms, tag_scope);
         }
         FileKind::SnapshotDraft => {
             report.violations.push(workspace::snapshot_draft_violation(relative));
@@ -544,10 +560,12 @@ mod tests {
         style_guide,
     };
 
-    // Goal: the repository itself is tidy. This is what makes tidy part of every test run.
+    // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
+    // mutation run it reads the unmutated checkout (`unmutated`), so that only a mutant of tidy's
+    // code, never the mutant's marker in the tree, can fail it.
     #[test]
     fn workspace_is_tidy() {
-        let violations = check(&crate::workspace_root()).expect("workspace is readable");
+        let violations = check(&super::unmutated::tidied_root()).expect("workspace is readable");
         let report: Vec<String> = violations.iter().map(ToString::to_string).collect();
         assert_eq!(report.join("\n"), "", "tidy found violations");
     }
@@ -708,9 +726,10 @@ mod tests {
         violations.iter().map(|violation| violation.rule).collect()
     }
 
-    // Goal: a foreign gate skips exactly the rules that are bound to the registry. A tree with a
-    // tag for a rule that this binary does not know and no tasks fails those two rules on its
-    // own, and passes when it is judged against a policy directory.
+    // Goal: a foreign gate skips exactly the checks that are bound to the registry. A tree with
+    // a tag for a rule that this binary does not know and no tasks fails `doc-tag` and the
+    // registry-bound rules on its own, and passes when it is judged against a policy directory.
+    // A tag for a lint that the tree does not switch on still fails it.
     #[test]
     fn foreign_gate_skips_the_registry_bound_rules() {
         let tree = clean_workspace("foreign-tree");
@@ -720,9 +739,14 @@ mod tests {
         tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy:rule-of-the-future]`\n");
         tree.write("docs/exec-plans/active/all/tasks.json", "{\"tasks\": []}\n");
         let own = check(tree.root()).unwrap();
-        assert_eq!(fired(&own), BTreeSet::from(registry::REGISTRY_BOUND_RULES));
+        let mut bound = BTreeSet::from(registry::REGISTRY_BOUND_RULES);
+        assert!(bound.insert("doc-tag"), "`doc-tag` is not listed: it skips only some tags");
+        assert_eq!(fired(&own), bound);
         let foreign = check_with_policy(tree.root(), policy.root()).unwrap();
         assert_eq!(foreign, Vec::new(), "a foreign gate does not judge another registry");
+        tree.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[clippy:no_such_lint]`\n");
+        let lint_tag = check_with_policy(tree.root(), policy.root()).unwrap();
+        assert_eq!(fired(&lint_tag), BTreeSet::from(["doc-tag"]), "the tree declares its lints");
     }
 
     // Goal: a foreign gate still runs every other rule, the guards against a committed rules

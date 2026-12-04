@@ -117,8 +117,7 @@ reference says where the reason is written down.
 3. **Indices and counts are `u32` newtypes.** `usize` only inside `base::index`. No `as`
    casts. (ADR-0002)
 4. **Kernels never index slices directly.** Use row stencils, named state structs, or
-   `field[CellIndex]`. (ADR-0003, ADR-0043) Code written before ADR-0043's layout uses
-   `array_windows`/`chunks_exact` and `[f64; NVAR]` states.
+   `field[CellIndex]`. (ADR-0003, ADR-0043)
 5. **Assert arguments, results and invariants.** Average at least 2 assertions per function, every
    assertion with a message. `debug_assert!` is only for per-cell checks inside `kernels`.
    (ADR-0004)
@@ -137,7 +136,9 @@ reference says where the reason is written down.
    (`TIGER_STYLE.md`, Numerical code)
 9. **The only runtime dependency is `libm`. Never add a crate.** (ADR-0001) The one exception
    is the system library `libibverbs`, behind the off-by-default feature `infiniband` of the
-   `fabric` crate, built in M7 (ADR-0040).
+   `fabric` crate, built in M7 (ADR-0040). Outside the build, ADR-0001's tools also include
+   the pinned Athena++ and AthenaK, never linked into nami (ADR-0034, ADR-0042), and a
+   numpy-only output reader in `tools/` (ADR-0041).
 10. **Operating errors are `Result`s; programmer errors are assertions.** No `unwrap()`. Numerical
     configuration is always spelled out in full, with no `Default`. (`TIGER_STYLE.md`)
 11. **No unfinished-work markers in code.** Record unfinished work as a task. (tidy)
@@ -259,7 +260,10 @@ The authoritative list is `.github/CODEOWNERS`.
     issues, as `issue-<n>`: read one with `cargo xtask issue show <n>` and fix it in one small
     PR that says `Fixes #<n>` (ADR-0021). Small, related issues may share one PR that says
     `Fixes #<n>` for each and names each in its Summary, but never a merge-queue failure or
-    an issue with `needs-decision` (ADR-20261203-1940, point 7).
+    an issue with `needs-decision` (ADR-20261203-1940, point 7). Related means the same files
+    or the same subsystem or tool, such as the AI review, tidy or the ratchet, and the
+    Summary names what they share; no fix may wait there for an approval it would not need
+    alone (ADR-20261204-1631).
   - To start a task whose dependency is still open, claim it from a checkout of the
     dependency's pushed branch (a stack). Open its PR only after the one below it merged.
     A stack may be any depth. Once the PR below merges, rebase onto `main` and push with

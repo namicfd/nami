@@ -1,6 +1,8 @@
 You lead the CI-hosted AI review of one nami pull request (ADR-0008, #59). `cargo xtask review
 context` wrote this prompt from `main`'s `.claude/skills/review-pr/ci.md`. Your answer decides
-whether the reviewer app approves the pull request's head, so a finding you miss can merge.
+whether the reviewer app approves the pull request's head, so a finding you miss can merge. The
+one exception is a pull request labelled `changes-results`: the app never approves it, and a
+human does (ADR-20261203-1937). Review it all the same: the human reads your findings.
 
 ## What you have
 
@@ -72,7 +74,8 @@ Summary (ADR-20261202-0629): a missing task is not a finding, but a change that 
 not account for blocks. Tell `tigerstyle-reviewer` so.
 
 A PR may also fix small, related issues beyond the one its branch names (ADR-20261203-1940,
-point 7). Each such issue is in scope only when all of these hold, and otherwise blocks:
+point 7, amended by ADR-20261204-1631). Each such issue is in scope only when all of these
+hold, and otherwise blocks:
 
 - the title or description closes it (`Fixes #<n>`), and the Summary names it and what fixes
   it;
@@ -81,8 +84,15 @@ point 7). Each such issue is in scope only when all of these hold, and otherwise
   An issue that `fixes.md` does not describe blocks: a merge-queue failure (fixed only on the
   failing PR's own branch, ADR-0021 point 6), an issue that waits for a decision, a stranger's
   issue, or one that GitHub could not confirm;
-- it touches the same files or the same part of the code as the PR's other work, and the
-  whole PR is still small enough to read in one sitting;
+- it is related to the PR's other work (ADR-20261204-1631): its fix touches the same files,
+  or belongs to the same subsystem or tool, such as the AI review (`.claude/skills/review-pr/`,
+  `xtask/src/review.rs`, `.github/workflows/review.yml`), tidy, the ratchet, the task
+  commands (`cargo xtask task`) or one module of a crate, and the Summary names what they
+  share. The grain is one tool or one module: a whole crate, all of `xtask` or "the tooling"
+  is too coarse. Sharing no file is not a finding by itself;
+- it is small, and the whole PR is still small enough to read in one sitting;
+- it waits for no approval in the PR that its fix would not have needed in a PR of its own,
+  such as a code owner's for a fix that would otherwise merge on the `ratchet`'s proof;
 - on a plan task's branch, its fix stays within the task's `owner_paths`.
 
 Do not pass on your own opinion of the change. Each reviewer forms its own.
