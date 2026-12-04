@@ -26,8 +26,8 @@ start of the run, came first. So the mutant timed out, and a timed-out mutant fa
 is caught. `mutants (diff)` is advisory (`continue-on-error`), and `mutants (full)` is the
 nightly rotation, so no required check changes. The ratchet gives each run 300 s. nextest kills a
 hanging test there before that limit whenever the test starts within 180 s of the run's start,
-which holds in practice: the xtask suite takes 42 to 53 s (ADR-20261203-1958). So the ratchet's
-verdict does not move.
+which holds in practice: the xtask suite took 42 to 53 s locally, and a runner is about 1.5 times
+slower, so about 63 to 80 s (ADR-20261203-1958). So the ratchet's verdict does not move.
 
 ## Decision
 
