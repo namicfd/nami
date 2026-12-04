@@ -37,7 +37,7 @@ const STEPS: u32 = 100;
 /// The Courant number of the advection probe: inexact in binary, so every step rounds.
 const COURANT: f64 = 0.3;
 
-/// The fixed inputs: alternating signs and magnitudes from 0.17 to about 300, none exact.
+/// The fixed inputs: alternating signs and magnitudes from 0.17 to about 480, none exact.
 fn inputs() -> Pencil {
     let mut values = [0.0_f64; 1003];
     let mut index = 0.0_f64;
