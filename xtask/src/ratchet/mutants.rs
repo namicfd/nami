@@ -6,6 +6,11 @@
 //! diff is built here from the two trees, one per cargo workspace: `xtask` in the root workspace
 //! and the lint library in `lints/`, which is its own.
 //!
+//! **Off in CI.** CI runs the ratchet with `--no-mutants`, on pull requests and in the merge
+//! queue (ADR-20261204-2002): mutation testing is then no part of the verdict, which says so
+//! in a note, and the nightly `mutants (full)` run tests the rule code after merge. A local run
+//! without the flag still runs and judges everything below.
+//!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
 //! It tests several mutants at once on a machine with the threads for it ([`jobs`]).
@@ -49,7 +54,7 @@ use std::{fs, thread};
 
 use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
-use super::{Check, Compared, Finding, Reason, Step, Tools, Verdict, reuse};
+use super::{Check, Compared, Finding, Step, Tools, Verdict, reuse};
 use crate::hook;
 use crate::json::{self, Value};
 
@@ -527,13 +532,13 @@ pub(crate) fn judge(inputs: &Inputs<'_>, verdict: &mut Verdict) {
 }
 
 /// The step [`Step::Mutants`]: each workspace's mutation run, into `verdict`, and where its
-/// mutants are, into `starts`.
+/// mutants are, into `starts`. With `--no-mutants`, as CI runs it, mutation testing is no part
+/// of the verdict, and a note says so: it is no missing evidence (ADR-20261204-2002).
 fn mutation_step(inputs: &Inputs<'_>, starts: &mut Starts, verdict: &mut Verdict) {
     verdict.enter(Step::Mutants);
     if !inputs.tools.mutants {
         verdict.skip(Step::Mutants, "mutation testing is skipped (`--no-mutants`)");
-        let what = "mutation testing was skipped (`--no-mutants`)".to_owned();
-        return verdict.unprovable(Reason::Evidence, what);
+        return verdict.notes.push(NO_MUTANTS.to_owned());
     }
     let Some(evidence) = inputs.evidence else {
         return verdict.skip(Step::Mutants, NO_EVIDENCE);
@@ -695,6 +700,11 @@ fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
         }
     }
 }
+
+/// The note of a verdict judged with `--no-mutants`.
+pub(crate) const NO_MUTANTS: &str = "Mutation testing is off (`--no-mutants`), and no part of \
+                                     this verdict: the nightly `mutants (full)` run tests the \
+                                     rule code after merge (ADR-20261204-2002).";
 
 /// Why the mutation steps skip without evidence.
 const NO_EVIDENCE: &str =

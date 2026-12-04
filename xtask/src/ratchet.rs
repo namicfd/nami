@@ -17,6 +17,11 @@
 //! Without a subcommand, both run in one process, for local use and the tests. See [`cli`] for
 //! the options.
 //!
+//! **No mutation testing in CI.** CI observes and judges with `--no-mutants`
+//! (ADR-20261204-2002): the verdict then rests on every other check, a note says that mutation
+//! testing is off, and the nightly `mutants (full)` run tests the rule code after merge. What
+//! this module says about mutants holds for a run without the flag.
+//!
 //! **Two classes.** Each rule-path diff is additive or an edit ([`class`]). An additive diff
 //! adds rules and leaves every existing item as it is; it merges on the ratchet's proof alone,
 //! with no review by the reviewer app needed, though none of the app's requests for changes or
