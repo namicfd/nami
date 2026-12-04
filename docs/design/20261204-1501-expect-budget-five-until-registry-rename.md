@@ -45,6 +45,13 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
    So the abbreviations that Naming forbids are checked by tidy's `abbreviation` rule alone,
    which spares a name that a trait dictates, and `clippy.toml` configures no
    `disallowed-names`.
+4. Known limits of the naming rules that strict-rust task `naming-rules` adds, accepted as such
+   by the code owner on pull request #336, each with its issue:
+   - `callbacks-last` does not see a callback behind a type alias, declared in the same file
+     or in another (#442; comment 4804768775, 2026-12-04);
+   - `abbreviation` and `qualifier-last` do not read a name that a macro call passes to a
+     `macro_rules!` body to declare, such as `tmp` in `make_fn!(tmp)` with `fn $name() {}`
+     (#446).
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
@@ -61,6 +68,8 @@ code-owner comment on the same pull request on 2026-12-04 (comment 4802989265, o
   dictates (`abbreviation_rule_fires`); `min_ident_chars` spares a parameter that keeps its
   trait's name (`trait_parameter_names_stay_silent` in `xtask/tests/clippy_fixtures.rs`); and
   `abbreviations_are_tidy_s_alone` holds `clippy.toml` free of `disallowed-names`.
+- Point 4: the limits are recorded in the rules' rows in `xtask/src/tidy/registry.rs` and in
+  `rust_source.rs`'s module doc; issues #442 and #446 track their fixes.
 
 ## Consequences
 
