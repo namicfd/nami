@@ -235,6 +235,10 @@ const MESA: &str = concat!(
     "          sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
 );
 
+/// The line that installs the packages from the cache's directory, once with what the cache
+/// restored and once more after the download.
+const INSTALL: &str = r#"sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb"#;
+
 /// A later step that may be skipped: it comes after the tests.
 const LATER: &str = "      - name: later\n        if: always()\n        run: echo\n";
 
@@ -246,8 +250,9 @@ fn test_jobs(workflow: &str) -> Vec<Job> {
         .collect()
 }
 
-/// Whether `job` downloads Mesa's driver and the loader when they are missing, and installs
-/// the downloaded packages before it runs the workspace's tests,
+/// Whether `job` downloads Mesa's driver and the loader when they are missing, and then
+/// installs the downloaded packages ([`INSTALL`], its last such line) before it runs the
+/// workspace's tests,
 /// and has no `continue-on-error:` on any step and no `if:` at the job's level, on a step
 /// before the tests, or on the test step itself. The error says what is wrong.
 fn check_vulkan(job: &Job) -> Result<(), String> {
@@ -262,7 +267,7 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     let found = (
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
         at(r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#),
-        at(r#"sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb"#),
+        job.lines.iter().rposition(|line| line == INSTALL),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
     let (Some(loader), Some(download), Some(install), Some(tests)) = found else {

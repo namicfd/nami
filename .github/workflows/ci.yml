@@ -88,16 +88,21 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and the save step after the tests saves the download, unless a cache
+            # already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
-            if ! compgen -G "${debs}/*.deb" > /dev/null; then
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              rm -rf "${debs}"
               sudo apt-get clean
               sudo apt-get update -q
               sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
               mkdir -p "${debs}"
               cp /var/cache/apt/archives/*.deb "${debs}/"
+              sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
               echo "save=true" >> "$GITHUB_OUTPUT"
             fi
-            sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
           fi
       - name: just test
         run: just test
@@ -178,16 +183,21 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and the save step after the tests saves the download, unless a cache
+            # already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
-            if ! compgen -G "${debs}/*.deb" > /dev/null; then
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              rm -rf "${debs}"
               sudo apt-get clean
               sudo apt-get update -q
               sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
               mkdir -p "${debs}"
               cp /var/cache/apt/archives/*.deb "${debs}/"
+              sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
               echo "save=true" >> "$GITHUB_OUTPUT"
             fi
-            sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
           fi
       - name: just test-checked
         run: just test-checked
