@@ -21,6 +21,12 @@ test --test_tag_filters=-xtask_bin
 # .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
 build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
 
+# Cargo.toml's `[profile.dev.package."*"] opt-level = 2`: the dependencies, every crate from an
+# external repository, are optimised in development and test builds; the xtask tests and the
+# ratchet spend most of their time in `syn`. The flag follows Bazel's own -Copt-level, so it
+# wins; --config=release-checked puts opt-level 3 back, as cargo's release profiles do.
+build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=2
+
 # Workspace clippy and rustfmt configuration.
 build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
@@ -42,6 +48,7 @@ build:dylint --output_groups=+dylint_checks
 
 # `--config=release-checked`: Cargo.toml's profile: release with debug assertions on.
 build:release-checked --compilation_mode=opt
+build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-checks=on
 build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on

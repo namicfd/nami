@@ -1,6 +1,7 @@
 """Root package: shared configuration for the Bazel proof of concept."""
 
 load("@rules_rust//cargo:defs.bzl", "extract_cargo_lints")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//bazel:checks.bzl", "deny_test", "tidy_test")
 
 package(default_visibility = ["//visibility:public"])
@@ -143,6 +144,15 @@ deny_test(
     config = "apps/deny.toml",
     manifest = "apps/taskui/Cargo.toml",
     metadata = "@crate_sources//:taskui.json",
+)
+
+# `cargo xtask ratchet` with both xtask binaries from Bazel's cache: `bazel run //:ratchet --
+# --base . --head <tree> ...` (bazel/ratchet.sh).
+sh_binary(
+    name = "ratchet",
+    srcs = ["//bazel:ratchet.sh"],
+    args = ["$(rootpath //xtask:xtask)"],
+    data = ["//xtask:xtask"],
 )
 
 # `[workspace.lints]` from Cargo.toml, as rustc and clippy flags. Every crate opts in with

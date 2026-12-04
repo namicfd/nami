@@ -34,5 +34,7 @@ if [[ ! -x "$bazelisk" ]]; then
   exit 1
 fi
 export BAZELISK_HOME="$cache/bazelisk"
+# What `bazel run //:ratchet` runs to build another tree (bazel/ratchet.sh).
+export BAZEL="$bazelisk"
 cd "$root"
 exec "$bazelisk" "$@"

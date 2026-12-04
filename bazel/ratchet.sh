@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# `bazel run //:ratchet -- <ratchet arguments>`: `cargo xtask ratchet` with both xtask binaries
+# from Bazel's cache.
+#
+# The arguments are the ratchet's, unchanged (cargo xtask ratchet --help), and resolve against
+# the directory bazel was run from. Two things differ from `cargo xtask ratchet`, and neither
+# changes what the ratchet decides:
+#
+# - The ratchet that runs is this checkout's xtask, built by Bazel, so `--base` must be this
+#   checkout, as for cargo.
+# - Unless the arguments name `--head-xtask`, the head's xtask is built by Bazel in the head
+#   tree and passed as `--head-xtask`, which the ratchet runs as it would run its own cargo
+#   build of it. A head without Bazel files, or whose Bazel build fails, gets no
+#   `--head-xtask`: the ratchet builds it with cargo, and a head that cargo cannot build
+#   either is the ratchet's finding, as before.
+#
+# Everything else, the planting, tidy and dylint runs and the mutation testing, is the
+# ratchet's own, with cargo where it uses cargo.
+#
+# Usage (from bazel run): ratchet.sh <xtask> <ratchet arguments...>
+set -euo pipefail
+
+xtask="$PWD/$1"
+shift
+cd "${BUILD_WORKING_DIRECTORY:?run this with bazel run}"
+
+head=""
+has_head_xtask=false
+previous=""
+for argument in "$@"; do
+  [[ "$previous" == "--head" ]] && head="$argument"
+  [[ "$argument" == "--head-xtask" ]] && has_head_xtask=true
+  previous="$argument"
+done
+
+extra=()
+if ! $has_head_xtask && [[ -n "$head" && -f "$head/MODULE.bazel" ]]; then
+  # The head's own Bazel configuration builds the head's xtask, and nothing is written to the
+  # head tree, which the ratchet reads: no convenience links, MODULE.bazel.lock only read. This
+  # checkout's machine-local settings (caches) apply, so the two trees share their caches.
+  bazel="${BAZEL:-bazel}"
+  startup=()
+  [[ -f "$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local" ]] &&
+    startup=(--bazelrc="$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local")
+  flags=(--symlink_prefix=/ --lockfile_mode=error --noshow_progress)
+  echo "ratchet.sh: building the head's xtask with Bazel in $head" >&2
+  if (cd "$head" && "$bazel" "${startup[@]}" build "${flags[@]}" //xtask:xtask >&2); then
+    execution_root="$(cd "$head" && "$bazel" "${startup[@]}" info "${flags[@]}" execution_root)"
+    built="$(cd "$head" && "$bazel" "${startup[@]}" cquery "${flags[@]}" --output=files \
+      //xtask:xtask 2> /dev/null)"
+    extra=(--head-xtask "$execution_root/$built")
+  else
+    echo "ratchet.sh: the head's Bazel build failed; the ratchet builds it with cargo" >&2
+  fi
+fi
+
+exec "$xtask" ratchet "$@" "${extra[@]}"
