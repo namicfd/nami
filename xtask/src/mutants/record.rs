@@ -1,8 +1,9 @@
 //! The record of a night: tonight's outcomes go into the store, and the report covers every
 //! mutant of the listing.
 //!
-//! The new store holds one entry per mutant of tonight's listing: tonight's outcome if it was
-//! tested, else its stored one, renamed to tonight's name, since its lines may have moved.
+//! The new store holds one entry per mutant of tonight's listing that has an outcome:
+//! tonight's if it was tested, else its stored one, renamed to tonight's name, since its lines
+//! may have moved. A new mutant that waits for a later night has none yet.
 //! Entries for keys that are no longer listed are dropped. When two shards test the same
 //! mutant, which happens only to the field deletions that cargo-mutants' `--re` does not filter
 //! ([`super::plan`]), the worse outcome counts.
@@ -291,7 +292,7 @@ mod tests {
     fn plan(count: u64, shards: &[u64]) -> Vec<Planned> {
         (0..count)
             .map(|i| Planned {
-                key: Key(i),
+                key: Key::numbered(i),
                 shard: shards.contains(&i).then_some(0),
                 name: format!("m{i}"),
             })
@@ -302,7 +303,7 @@ mod tests {
     fn entry(key: u64, outcome: Outcome, night: u32) -> (Key, Entry) {
         let stored =
             Entry { outcome, night, commit: EARLIER.to_owned(), name: format!("old{key}") };
-        (Key(key), stored)
+        (Key::numbered(key), stored)
     }
 
     /// Tonight is `night`, testing [`COMMIT`], and outcomes stay fresh for 7 nights.
@@ -329,9 +330,9 @@ mod tests {
         let lists = [shard(&[("m1", Outcome::Caught), ("m2", Outcome::Unviable)])];
         let night = record(&plan(3, &[1, 2]), &old, &lists, tonight(104));
         let expected: Store = [
-            (Key(0), Entry { name: "m0".to_owned(), ..entry(0, Outcome::Caught, 100).1 }),
+            (Key::numbered(0), Entry { name: "m0".to_owned(), ..entry(0, Outcome::Caught, 100).1 }),
             (
-                Key(1),
+                Key::numbered(1),
                 Entry {
                     outcome: Outcome::Caught,
                     night: 104,
@@ -340,7 +341,7 @@ mod tests {
                 },
             ),
             (
-                Key(2),
+                Key::numbered(2),
                 Entry {
                     outcome: Outcome::Unviable,
                     night: 104,
@@ -415,7 +416,10 @@ mod tests {
     fn the_worse_outcome_counts_and_a_stored_miss_fails() {
         let lists = [shard(&[("m0", Outcome::Caught)]), shard(&[("m0", Outcome::Missed)])];
         let twice = record(&plan(1, &[0]), &Store::new(), &lists, tonight(5));
-        assert_eq!(twice.store.get(&Key(0)).map(|stored| stored.outcome), Some(Outcome::Missed));
+        assert_eq!(
+            twice.store.get(&Key::numbered(0)).map(|stored| stored.outcome),
+            Some(Outcome::Missed)
+        );
         let old: Store = [entry(0, Outcome::Missed, 3)].into_iter().collect();
         let stored = record(&plan(1, &[]), &old, &[], tonight(5));
         assert!(!stored.passes, "a stored miss fails");
@@ -425,22 +429,23 @@ mod tests {
     // Goal: the plan's lines read back, and malformed or repeated lines are errors.
     #[test]
     fn a_plan_reads_its_lines() {
-        let text = "0000000000000001\t0\tm1: replace\n0000000000000002\t-\tm2\n";
+        let (one, two) = (Key::numbered(1), Key::numbered(2));
+        let text = format!("{one}\t0\tm1: replace\n{two}\t-\tm2\n");
         let expected = vec![
-            Planned { key: Key(1), shard: Some(0), name: "m1: replace".to_owned() },
-            Planned { key: Key(2), shard: None, name: "m2".to_owned() },
+            Planned { key: one, shard: Some(0), name: "m1: replace".to_owned() },
+            Planned { key: two, shard: None, name: "m2".to_owned() },
         ];
-        assert_eq!(parse_plan(text), Ok(expected));
+        assert_eq!(parse_plan(&text), Ok(expected));
         for wrong in [
-            "0000000000000001\t0",
-            "0000000000000001\t0\tm\ttab",
-            "1\t0\tm",
-            "0000000000000001\tx\tm",
-            "0000000000000001\t0\t",
-            "0000000000000001\t0\tm\n0000000000000002\t0\tm",
-            "0000000000000001\t0\tm\n0000000000000001\t0\tn",
+            format!("{one}\t0"),
+            format!("{one}\t0\tm\ttab"),
+            "1\t0\tm".to_owned(),
+            format!("{one}\tx\tm"),
+            format!("{one}\t0\t"),
+            format!("{one}\t0\tm\n{two}\t0\tm"),
+            format!("{one}\t0\tm\n{one}\t0\tn"),
         ] {
-            assert!(parse_plan(wrong).is_err(), "refused: {wrong:?}");
+            assert!(parse_plan(&wrong).is_err(), "refused: {wrong:?}");
         }
     }
 }

@@ -241,6 +241,7 @@ mod tests {
     use std::fs;
 
     use super::{night, old_store, one, options, plan_summary, positive, record_command};
+    use crate::mutants::key::Key;
     use crate::mutants::plan::Plan;
     use crate::mutants::store::{self, HEADER};
     use crate::tidy::scratch::Scratch;
@@ -257,7 +258,8 @@ mod tests {
         scratch.write("bad.tsv", "not a store\n");
         let (bad, bad_note) = old_store(&scratch.root().join("bad.tsv"));
         assert!(bad.is_empty() && bad_note.contains("cannot be read"), "{bad_note}");
-        scratch.write("good.tsv", &format!("{HEADER}\n0000000000000001\tcaught\t3\t{COMMIT}\tm\n"));
+        let one = Key::numbered(1);
+        scratch.write("good.tsv", &format!("{HEADER}\n{one}\tcaught\t3\t{COMMIT}\tm\n"));
         let (good, good_note) = old_store(&scratch.root().join("good.tsv"));
         assert_eq!((good.len(), good_note.as_str()), (1, "The store holds 1 outcomes."));
     }
@@ -279,11 +281,9 @@ mod tests {
     #[test]
     fn record_writes_the_store_and_the_report() {
         let scratch = Scratch::new("mutants-record");
-        scratch.write("plan/plan.tsv", "0000000000000001\t0\tm1\n0000000000000002\t-\tm2\n");
-        scratch.write(
-            "plan/store.tsv",
-            &format!("{HEADER}\n0000000000000002\tcaught\t9\t{COMMIT}\tm2\n"),
-        );
+        let (one, two) = (Key::numbered(1), Key::numbered(2));
+        scratch.write("plan/plan.tsv", &format!("{one}\t0\tm1\n{two}\t-\tm2\n"));
+        scratch.write("plan/store.tsv", &format!("{HEADER}\n{two}\tcaught\t9\t{COMMIT}\tm2\n"));
         let outcome = r#"{"scenario": {"Mutant": {"name": "m1"}}, "summary": "CaughtMutant"}"#;
         scratch.write("outcomes.json", &format!(r#"{{"outcomes": [{outcome}]}}"#));
         let root = scratch.root().display().to_string();

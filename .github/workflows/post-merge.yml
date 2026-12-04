@@ -70,7 +70,7 @@ jobs:
         run: cargo test --locked -p xtask --test ratchet -- --ignored canonical
 
   # Full mutation testing, nightly only, against an outcome store (ADR-20261204-1305, which
-  # amends ADR-20261202-1025). The whole set needs about 20 to 30 runner-hours (about 5,300
+  # amends ADR-20261202-1025). The whole set needs about 20 to 30 runner-hours (about 5,700
   # mutants at 15 to 22 seconds each), far more than one night should hold, so each night tests
   # only some of the mutants and the store remembers the rest:
   # - `mutants-full-shards` keys every mutant of the listing on what decides its outcome as far
@@ -158,8 +158,9 @@ jobs:
   # The shards run on the maintainer's self-hosted `nami-home` runner while the repository
   # variable `NAMI_NIGHTLY_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
   # GitHub's runners when it is unset (ADR-20261202-2031,
-  # docs/operations/self-hosted-runners.md). They restore no cache: the plan they download is
-  # this run's own artifact, the names of their mutants, and the store stays on GitHub's runners.
+  # docs/operations/self-hosted-runners.md). They restore no outcome store, and on the home
+  # runner no cache at all: the plan they download is this run's own artifact, the names of
+  # their mutants, and the store stays on GitHub's runners.
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
@@ -179,8 +180,8 @@ jobs:
           name: mutants-plan
           path: plan
       # The plan's arguments: a `--file` for each file of the shard and a `--re` that matches
-      # exactly the name of each of its mutants. Without a `--re`, cargo-mutants would test the
-      # whole workspace, so a shard without one stops. cargo-mutants 27.1 does not filter the
+      # exactly the name of each of its mutants. Without a `--re`, cargo-mutants would test
+      # every mutant of those files, so a shard without one stops. cargo-mutants 27.1 does not filter the
       # mutants that delete a field from a struct expression by `--re`, so a shard also tests
       # those in its files; the record keeps their outcomes too.
       # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test

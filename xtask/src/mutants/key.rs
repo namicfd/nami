@@ -1,6 +1,6 @@
 //! The key of a mutant's outcome: what decides it, as far as the mutated function shows.
 //!
-//! A key hashes, with FNV-1a over fields that a zero byte separates:
+//! A key is the SHA-256 digest of these fields, each after its length:
 //!
 //! - the environment ([`environment`]): the recipe's version [`RECIPE`], the settings that the
 //!   workflow runs cargo-mutants with (its version and arguments), and the fingerprint of each of
@@ -13,6 +13,9 @@
 //! - how many mutants with the same fields come before it in the listing, so that equal fields give
 //!   distinct keys. A listing in which two keys still collide is refused ([`mutants`]).
 //!
+//! A stored outcome stands in for a test, so the key is a digest that resists a collision made
+//! on purpose, as the ratchet's outcome key is ([`crate::ratchet::digest`], ADR-20261204-1241).
+//!
 //! The tests that run against a mutant are not in the key: cargo-mutants runs the package's
 //! whole suite against each mutant, and that suite and the files it reads change in most
 //! merges, so a key on them would leave nothing to reuse. Nor is the rest of the package's code,
@@ -24,9 +27,9 @@ use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::{fmt, fs};
 
-use crate::dylint::{FNV_OFFSET, fnv1a};
 use crate::json::Value;
-use crate::ratchet::reuse;
+use crate::ratchet::digest::sha256;
+use crate::ratchet::reuse::{self, field};
 
 /// The version of the recipe; a change to what goes into a key changes it, and so every key.
 pub(crate) const RECIPE: &str = "nami mutants key 1";
@@ -54,29 +57,51 @@ pub(crate) const ENVIRONMENT_INPUTS: [&str; 6] = [
 /// `Cargo.toml`.
 const DEPTH_MAX: u32 = 32;
 
+/// A SHA-256 digest.
+pub type Digest = [u8; 32];
+
 /// The key of one mutant's outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Key(pub u64);
+pub struct Key(pub Digest);
+
+impl Key {
+    /// A key whose last eight bytes are `number`, for tests that need distinct keys.
+    #[cfg(test)]
+    pub(crate) fn numbered(number: u64) -> Self {
+        let mut digest = [0; 32];
+        let (_, last) = digest.split_at_mut(24);
+        last.copy_from_slice(&number.to_be_bytes());
+        Self(digest)
+    }
+}
 
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:016x}", self.0)
+        for byte in self.0 {
+            write!(f, "{byte:02x}")?;
+        }
+        Ok(())
     }
 }
 
 impl FromStr for Key {
     type Err = String;
 
-    /// Reads the sixteen lowercase hexadecimal digits that [`Key`]'s `Display` writes.
+    /// Reads the 64 lowercase hexadecimal digits that [`Key`]'s `Display` writes.
     fn from_str(text: &str) -> Result<Self, String> {
         let digits =
-            text.len() == 16 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+            text.len() == 64 && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
         if !digits {
-            return Err(format!("`{text}` is not a key of 16 lowercase hexadecimal digits"));
+            return Err(format!("`{text}` is not a key of 64 lowercase hexadecimal digits"));
         }
-        let value = u64::from_str_radix(text, 16).map_err(|error| format!("`{text}`: {error}"))?;
-        assert_eq!(format!("{value:016x}"), text, "a key reads back as it was written");
-        Ok(Self(value))
+        let mut digest = [0; 32];
+        for (byte, bytes) in digest.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
+            let pair = str::from_utf8(bytes).map_err(|error| format!("`{text}`: {error}"))?;
+            *byte = u8::from_str_radix(pair, 16).map_err(|error| format!("`{text}`: {error}"))?;
+        }
+        let key = Self(digest);
+        assert_eq!(key.to_string(), text, "a key reads back as it was written");
+        Ok(key)
     }
 }
 
@@ -91,14 +116,7 @@ pub struct Mutant {
     pub key: Key,
 }
 
-/// Hashes `bytes` and then a zero byte, which separates one field from the next.
-fn field(hash: u64, bytes: &[u8]) -> u64 {
-    let hashed = fnv1a(fnv1a(hash, bytes), &[0]);
-    assert_ne!(hashed, hash, "a field changes the hash, at least through its separator");
-    hashed
-}
-
-/// The hash of the environment: [`RECIPE`], `settings` and the [`ENVIRONMENT_INPUTS`].
+/// The digest of the environment: [`RECIPE`], `settings` and the [`ENVIRONMENT_INPUTS`].
 ///
 /// Each input below `root` counts by its fingerprint as the ratchet takes it
 /// ([`reuse::input_fingerprint`]): a directory's tree, a file's bytes, or a marker for an input
@@ -107,15 +125,17 @@ fn field(hash: u64, bytes: &[u8]) -> u64 {
 /// # Errors
 ///
 /// Returns an error if one of the inputs exists but cannot be read.
-pub fn environment(root: &Path, settings: &str) -> Result<u64, String> {
+pub fn environment(root: &Path, settings: &str) -> Result<Digest, String> {
     assert!(!settings.trim().is_empty(), "the settings name at least cargo-mutants' version");
-    let mut hash = field(field(FNV_OFFSET, RECIPE.as_bytes()), settings.as_bytes());
+    let mut message = Vec::new();
+    field(&mut message, RECIPE.as_bytes());
+    field(&mut message, settings.as_bytes());
     for input in ENVIRONMENT_INPUTS {
-        hash = field(hash, input.as_bytes());
-        hash = field(hash, reuse::input_fingerprint(root, input)?.as_bytes());
+        field(&mut message, input.as_bytes());
+        field(&mut message, reuse::input_fingerprint(root, input)?.as_bytes());
     }
-    assert_ne!(hash, FNV_OFFSET, "the environment's hash covers its fields");
-    Ok(hash)
+    assert!(message.len() > RECIPE.len() + settings.len(), "the message covers the inputs");
+    Ok(sha256(&message))
 }
 
 /// The string `key` of the JSON object `value`.
@@ -219,8 +239,12 @@ impl Files<'_> {
     }
 }
 
-/// The key's hash of one entry of the listing, before its occurrence is counted.
-fn base_hash(files: &mut Files<'_>, entry: &Value, environment: u64) -> Result<u64, String> {
+/// The fields of the key of one entry of the listing, before its occurrence is counted.
+fn base_message(
+    files: &mut Files<'_>,
+    entry: &Value,
+    environment: &Digest,
+) -> Result<Vec<u8>, String> {
     let file = text(entry, "file")?;
     let below_root =
         Path::new(file).components().all(|component| matches!(component, Component::Normal(_)));
@@ -233,19 +257,21 @@ fn base_hash(files: &mut Files<'_>, entry: &Value, environment: u64) -> Result<u
     if start_line < first || end_line > last {
         return Err(format!("the mutation's lines are outside its function's {first} to {last}"));
     }
-    let mut hash = field(FNV_OFFSET, &environment.to_le_bytes());
-    hash = field(hash, text(entry, "package")?.as_bytes());
-    hash = field(hash, files.manifest(file)?.as_bytes());
-    hash = field(hash, file.as_bytes());
-    hash = field(hash, text(function, "function_name")?.as_bytes());
-    hash = field(hash, text(function, "return_type")?.as_bytes());
-    hash = field(hash, lines(files.read(Path::new(file))?, first, last)?.as_bytes());
-    hash = field(hash, text(entry, "genre")?.as_bytes());
-    hash = field(hash, text(entry, "replacement")?.as_bytes());
+    let mut message = Vec::new();
+    field(&mut message, environment);
+    field(&mut message, text(entry, "package")?.as_bytes());
+    field(&mut message, files.manifest(file)?.as_bytes());
+    field(&mut message, file.as_bytes());
+    field(&mut message, text(function, "function_name")?.as_bytes());
+    field(&mut message, text(function, "return_type")?.as_bytes());
+    field(&mut message, lines(files.read(Path::new(file))?, first, last)?.as_bytes());
+    field(&mut message, text(entry, "genre")?.as_bytes());
+    field(&mut message, text(entry, "replacement")?.as_bytes());
     for position in [start_line - first, start_column, end_line - first, end_column] {
-        hash = field(hash, &position.to_le_bytes());
+        field(&mut message, &position.to_be_bytes());
     }
-    Ok(hash)
+    assert!(message.len() > environment.len(), "the message covers the mutant");
+    Ok(message)
 }
 
 /// The mutants of `listing`, the JSON array that `cargo mutants --list --json` prints for the
@@ -256,19 +282,20 @@ fn base_hash(files: &mut Files<'_>, entry: &Value, environment: u64) -> Result<u
 /// Returns an error if the listing is not an array of mutants as cargo-mutants 27 writes them,
 /// a mutated file or its package's manifest cannot be read, or two mutants share a name or,
 /// by a hash collision, a key: the plan and the record tell mutants apart by both.
-pub fn mutants(root: &Path, listing: &Value, environment: u64) -> Result<Vec<Mutant>, String> {
+pub fn mutants(root: &Path, listing: &Value, environment: Digest) -> Result<Vec<Mutant>, String> {
     let entries = listing.as_array().ok_or("the listing is not a JSON array")?;
     let mut files = Files { root, texts: BTreeMap::new() };
-    let mut seen: BTreeMap<u64, u32> = BTreeMap::new();
+    let mut seen: BTreeMap<Digest, u32> = BTreeMap::new();
     let mut names = BTreeSet::new();
     let mut keys = BTreeSet::new();
     let mut found = Vec::with_capacity(entries.len());
     for entry in entries {
         let name = text(entry, "name")?;
-        let base = base_hash(&mut files, entry, environment)
+        let mut message = base_message(&mut files, entry, &environment)
             .map_err(|error| format!("{name}: {error}"))?;
-        let occurrence = seen.entry(base).or_insert(0);
-        let key = Key(field(base, &occurrence.to_le_bytes()));
+        let occurrence = seen.entry(sha256(&message)).or_insert(0);
+        field(&mut message, &occurrence.to_be_bytes());
+        let key = Key(sha256(&message));
         *occurrence += 1;
         if name.contains(['\t', '\n', '\r']) {
             return Err(format!("the mutant name `{name}` holds a tab or a line break"));
@@ -341,11 +368,15 @@ mod tests {
 
     // Goal: keys round-trip through their text, and malformed text is refused.
     #[test]
-    fn a_key_prints_and_reads_as_sixteen_hexadecimal_digits() {
-        let key = Key(0x00AB_CDEF_0123_4567);
-        assert_eq!(key.to_string(), "00abcdef01234567");
-        assert_eq!("00abcdef01234567".parse::<Key>(), Ok(key));
-        for wrong in ["abc", "00ABCDEF01234567", "00abcdef0123456g", "00abcdef012345678", ""] {
+    fn a_key_prints_and_reads_as_sixty_four_hexadecimal_digits() {
+        let key = Key::numbered(0x00AB_CDEF_0123_4567);
+        let text = format!("{}00abcdef01234567", "0".repeat(48));
+        assert_eq!(key.to_string(), text);
+        assert_eq!(text.parse::<Key>(), Ok(key));
+        let upper = text.to_uppercase().replace('0', "F");
+        let other = text.replace('7', "g");
+        let long = format!("{text}0");
+        for wrong in ["abc", &text[1..], &upper, &other, &long, ""] {
             assert!(wrong.parse::<Key>().is_err(), "`{wrong}` is not a key");
         }
     }

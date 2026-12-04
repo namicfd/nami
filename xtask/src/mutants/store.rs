@@ -200,14 +200,16 @@ mod tests {
         {
             let stored =
                 Entry { outcome, night: 20_000, commit: COMMIT.to_owned(), name: name.to_owned() };
-            assert!(store.insert(Key(key), stored).is_none(), "fresh keys");
+            assert!(store.insert(Key::numbered(key), stored).is_none(), "fresh keys");
         }
         let text = render(&store);
         assert_eq!(
             text,
             format!(
-                "{HEADER}\n0000000000000002\tmissed\t20000\t{COMMIT}\tb.rs:1:1: x\n\
-                 0000000000000001\tcaught\t20000\t{COMMIT}\tc.rs:1:1: y\n"
+                "{HEADER}\n{two}\tmissed\t20000\t{COMMIT}\tb.rs:1:1: x\n\
+                 {one}\tcaught\t20000\t{COMMIT}\tc.rs:1:1: y\n",
+                one = Key::numbered(1),
+                two = Key::numbered(2),
             )
         );
         assert_eq!(parse(&text), Ok(store));
@@ -217,7 +219,8 @@ mod tests {
     // Goal: every malformed line, a missing header and a repeated key are errors.
     #[test]
     fn a_store_that_is_not_one_is_refused() {
-        let line = format!("0000000000000001\tcaught\t1\t{COMMIT}\tname");
+        let one = Key::numbered(1).to_string();
+        let line = format!("{one}\tcaught\t1\t{COMMIT}\tname");
         for wrong in [
             String::new(),
             line.clone(),
@@ -227,7 +230,7 @@ mod tests {
             format!("{HEADER}\n{}", line.replace(COMMIT, "main")),
             format!("{HEADER}\n{}", line.replace("\tname", "\t")),
             format!("{HEADER}\n{}", line.replace("\tname", "")),
-            format!("{HEADER}\n{}", line.replace("0000000000000001", "1")),
+            format!("{HEADER}\n{}", line.replace(&one, "1")),
         ] {
             assert!(parse(&wrong).is_err(), "refused: {wrong:?}");
         }

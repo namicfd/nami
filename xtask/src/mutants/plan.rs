@@ -166,7 +166,7 @@ mod tests {
             .map(|i| Mutant {
                 name: format!("{}.rs:{i}:1: replace", if i < 3 { "a" } else { "b" }),
                 file: format!("{}.rs", if i < 3 { "a" } else { "b" }),
-                key: Key(i),
+                key: Key::numbered(i),
             })
             .collect()
     }
@@ -182,7 +182,7 @@ mod tests {
                     commit: commit.to_owned(),
                     name: String::from("n"),
                 };
-                (Key(key), entry)
+                (Key::numbered(key), entry)
             })
             .collect()
     }

@@ -3,7 +3,9 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-20261202-1025 (Full mutation testing rotates over seven nights: points 1, 2, 3
-  and 5, and the alternative "one long job a night, resuming where the last stopped")
+  and 5, and the alternative "one long job a night, resuming where the last stopped");
+  ADR-20261204-1241 (its consequence that the store of #404 extends `ratchet::reuse::Key`:
+  the store has a key of its own per mutant, point 1)
 - Summary: `mutants (full)` keys each mutant on its function's text, its mutation and the
   environment, and keeps the last outcome of each key in a store in `main`'s Actions cache.
   Each night tests the stored outcomes about to go stale, the mutants whose key the store
@@ -13,7 +15,7 @@
 
 ## Context
 
-`mutants (full)` tests the workspace's mutants, about 5,300 on 2026-12-04, nearly all in
+`mutants (full)` tests the workspace's mutants, about 5,700 with this change, nearly all in
 `xtask`. ADR-20261202-1025 split them into fixed slices and tested a seventh of them each
 night. That bounds the night, but a mutant in code that merged today waits up to seven nights,
 each night's report covers only its own seventh, and every night retests slices in which
@@ -22,18 +24,19 @@ days measured on 2026-12-04, 96%, 46% and 83% of the mutants were in functions w
 not changed (issue #403, research notes).
 
 cargo-mutants 27.1 has no store of its own. `--iterate` skips the names that a local
-`mutants.out` lists as caught, which is keyed on names (with line numbers) and needs the
+`mutants.out` lists as caught or unviable, which is keyed on names (with line numbers) and needs the
 previous output directory. A store needs a key that survives unrelated edits, a place to live
 between runs, and a rule for who may write it: an outcome in the store is evidence that the
 nightly report states without testing again, so a wrong outcome there hides a missed mutant.
 
 ## Decision
 
-1. **The key is what the mutated function shows.** A mutant's key hashes the recipe's version,
-   cargo-mutants' version and the arguments it runs with (`MUTANTS_ARGS`), the fingerprints of
-   the files that decide how every mutant is built and tested (`.cargo/`, `.config/`,
-   `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and `rust-toolchain.toml`, taken
-   as the ratchet's outcome key takes an input, ADR-20261204-1241), the mutated package's name
+1. **The key is what the mutated function shows.** A mutant's key is the SHA-256 digest of
+   the recipe's version, cargo-mutants' version and the arguments it runs with
+   (`MUTANTS_ARGS`), the fingerprints of the files that decide how every mutant is built and
+   tested (`.cargo/`, `.config/`, `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and
+   `rust-toolchain.toml`, taken as the ratchet's outcome key takes an input,
+   ADR-20261204-1241), the mutated package's name
    and `Cargo.toml`, the file's path, the function's name, return type and text (the lines it
    spans, attributes and doc comments included), and the mutation's genre, replacement and
    span relative to the function's first line (`xtask/src/mutants/key.rs`). The tests are not
@@ -41,7 +44,11 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    which is why the ratchet's own inputs of the root workspace are the whole tree): cargo-mutants
    runs the package's whole suite against every mutant, and that suite and those files change
    in most merges, so a key on them would reuse nothing. Neither is the rest of the package's
-   code.
+   code. The key is its own, not an extension of `ratchet::reuse::Key` as ADR-20261204-1241
+   foresaw: that key covers a workspace's inputs and a diff, and this one a single mutant. It
+   takes that key's digest, field encoding and input fingerprints, because a stored outcome
+   stands in for a test and so must resist a collision made on purpose (ADR-20261204-1241,
+   alternative "FNV-1a").
 2. **Every stored outcome is tested again within seven nights.** Each night tests, in this
    order: the stored outcomes that are seven nights old or older (or dated after tonight, which
    only a wrong store can hold), oldest first; every mutant whose key the store lacks, in the
@@ -56,7 +63,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    waits for the next night, and the record says so and fails while any mutant has no outcome
    or a stale one.
 3. **The night reports on every mutant and fails on any gap.** After the shards, a record job
-   writes the new store (one entry per listed mutant: tonight's outcome, or its stored one) and
+   writes the new store (one entry per listed mutant that has an outcome: tonight's, or its
+   stored one) and
    reports every mutant's last outcome. It fails when any listed mutant is missed or timed out,
    tonight or in the store; has no outcome yet; has an outcome more than seven nights old; was
    planned tonight and not tested; or when a shard's outcome names a mutant that the listing
@@ -94,14 +102,16 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   `main`'s restores (point 4). Not enforced in the repository.
 - **`cargo xtask mutants`** (`xtask/src/mutants.rs` and its modules, code-owned) computes the
   keys (point 1), the plan (point 2) and the record (point 3), with unit tests.
-- **The shard step** refuses a plan file without a `--re`, which would test the whole workspace.
+- **The shard step** refuses a plan file without a `--re`, which would test every mutant of
+  its files.
 
 ## Consequences
 
 - A mutant in code that merged today is tested the next night when the night has room, and
   each night's report covers every mutant. The night's cost stays about where the rotation put
-  it: about 760 stored outcomes are revalidated each night, plus the new mutants, at most 1,000
-  in four shards, about 90 minutes side by side at 22 seconds a mutant. A day that changes more
+  it: a seventh of the stored outcomes (about 820 of 5,700), or all the overdue ones if more,
+  are revalidated each night, plus the new mutants, at most 1,000 in four shards, about 80 to
+  90 minutes side by side at 22 seconds a mutant. A day that changes more
   functions than fit (the research measured a day with about 2,900 new mutants) spreads its new
   mutants over the next nights, after the overdue outcomes, and those nights fail until every
   mutant has an outcome.
@@ -112,7 +122,7 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 - A stored miss fails every night until it is caught, instead of once a week; while the
   workspace has misses, every night fails, as each night's shards failed before.
 - cargo-mutants 27.1 applies neither `--re` nor `--exclude-re` to the mutants that delete a
-  field from a struct expression (17 of them in the listing on 2026-12-04). The `--file`
+  field from a struct expression (20 of them in the listing with this change). The `--file`
   filters keep them to a shard's own files; a shard may test a few mutants twice, and the
   record keeps the worse outcome.
 - The cache may evict the store under pressure: the repository's caches share 10 GB. The store
@@ -143,7 +153,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   artifact through the API and check its workflow, event and branch itself, where the cache's
   scoping does that by construction; artifacts also count against the egress limit that has
   already ejected merge-queue runs.
-- **`--iterate`.** Rejected: it skips by name, line numbers included, only what was caught,
+- **`--iterate`.** Rejected: it skips by name, line numbers included, only what was caught
+  or unviable,
   and only from a local output directory.
 
 ## Evidence
@@ -151,7 +162,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 - `cargo mutants --list --json` on 2026-12-04 (`6e92148` plus this change) lists 5,285
   mutants in 1 second; `cargo xtask mutants plan` keys them and writes a cold plan of four
   shards of 250 in under a second. Listing each shard with its arguments gives exactly its
-  250 planned names, plus one field deletion in one shard.
+  250 planned names, plus one field deletion in one shard. With the SHA-256 key, the plan of
+  the 5,708 mutants of `536e1dc` plus this change takes about 2 seconds in a debug build.
 - A shard of 3 planned mutants ran, was recorded, and the next plan moved on to the next 3.
 - Run 47282792909 (dispatched 2026-12-04 on the home runner): shard 4/21 tested 242 mutants in
   90 minutes, 204 caught, 21 missed and 17 unviable, about 22 seconds a mutant.
