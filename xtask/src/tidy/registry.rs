@@ -357,7 +357,10 @@ pub const RULES: &[Rule] = &[
                  that precede the tool (`+nightly`, `--locked`, `--color always`), such as `cargo \
                  xtask tidy` or `cd x && env -u A just dylint`; so a tag, `clippy.toml` and \
                  `clippy::float_cmp` are not reported. A word after an option is read both as its \
-                 value and as the command. A quote that never closes is read as a plain character. \
+                 value and as the command. `rustup`'s options may come before `run`, as in `rustup \
+                 -v run stable`. When a quote never closes, words end at whitespace and at those \
+                 characters wherever they are, and quotes around a word are still dropped, so \
+                 `'tidy` is reported. \
                  `just` alone is left out because it is an everyday English word. A rule line with \
                  an odd number of backticks is reported too, because a code span that runs across \
                  lines would swap code and prose. Known false positives, which have to be \

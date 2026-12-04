@@ -440,8 +440,9 @@ const COMMAND_ENDS: [char; 5] = [';', '&', '|', '(', ')'];
 
 /// The commands of a code span, each as its words. A command ends at `;`, `&`, `|`, `(` and `)`
 /// and a word at whitespace, outside quotes, and the quotes around a word are dropped, so that
-/// `"cargo" clippy` runs `cargo`. A quote that never closes is no shell: then quotes are read
-/// as plain characters.
+/// `"cargo" clippy` runs `cargo`. A quote that never closes is no shell: then words end at
+/// whitespace and at those characters wherever they are, and the quotes around a word are still
+/// dropped, so `'tidy` runs `tidy`.
 fn commands(span: &str) -> Vec<Vec<&str>> {
     let quoted = split_commands(span, &QUOTES);
     let commands = quoted.unwrap_or_else(|| {
@@ -455,9 +456,8 @@ fn commands(span: &str) -> Vec<Vec<&str>> {
 const QUOTES: [char; 2] = ['"', '\''];
 
 /// The commands of `span` as [`commands`] reads them, with `quotes` the characters that quote.
-/// `None` if a quote never closes.
+/// The quotes around each word are dropped either way. `None` if a quote never closes.
 fn split_commands<'a>(span: &'a str, quotes: &[char]) -> Option<Vec<Vec<&'a str>>> {
-    let clean = |word: &'a str| if quotes.is_empty() { word } else { unquoted(word) };
     let mut commands = vec![Vec::new()];
     let mut start = None;
     let mut quote = None;
@@ -471,7 +471,7 @@ fn split_commands<'a>(span: &'a str, quotes: &[char]) -> Option<Vec<Vec<&'a str>
         let ends_command = COMMAND_ENDS.contains(&character);
         if ends_command || character.is_whitespace() {
             let word = start.take().and_then(|from| span.get(from..index));
-            commands.last_mut().expect("one command is open").extend(word.map(clean));
+            commands.last_mut().expect("one command is open").extend(word.map(unquoted));
             if ends_command {
                 commands.push(Vec::new());
             }
@@ -483,7 +483,7 @@ fn split_commands<'a>(span: &'a str, quotes: &[char]) -> Option<Vec<Vec<&'a str>
         }
     }
     let word = start.and_then(|from| span.get(from..));
-    commands.last_mut().expect("one command is open").extend(word.map(clean));
+    commands.last_mut().expect("one command is open").extend(word.map(unquoted));
     let unbroken = |text: &&str| !quotes.is_empty() || !text.contains(char::is_whitespace);
     assert!(commands.iter().flatten().all(unbroken), "only a quote holds whitespace in a word");
     quote.is_none().then_some(commands)
@@ -495,7 +495,8 @@ fn unquoted(word: &str) -> &str {
 }
 
 /// Commands that run the command after them, each with the number of words it takes after its
-/// options: `timeout <duration>` and `rustup run <toolchain>` take one.
+/// options: `timeout <duration>` and `rustup run <toolchain>` take one. A second word is a
+/// subcommand, read after the command's own options, as in `rustup -v run stable`.
 const WRAPPERS: [(&str, usize); 8] = [
     ("command", 0),
     ("env", 0),
@@ -560,16 +561,11 @@ fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
         };
         let assignments = tail.iter().take_while(|word| is_assignment(word)).count();
         let rest = tail.get(assignments..).unwrap_or_default();
-        let wrapper = WRAPPERS.iter().find_map(|(name, positional)| {
-            let name_words: Vec<&str> = name.split(' ').collect();
-            rest.strip_prefix(name_words.as_slice()).map(|after| (after, *positional))
-        });
-        let Some((after, positional)) = wrapper else {
+        let Some(inner_commands) = wrapped(rest) else {
             readings.push(rest);
             continue;
         };
-        for reading in after_options(after) {
-            let inner = reading.get(positional..).unwrap_or_default();
+        for inner in inner_commands {
             if let Some(flag) = seen.get_mut(inner.len()).filter(|flag| !**flag) {
                 *flag = true;
                 pending.push(inner);
@@ -578,6 +574,26 @@ fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
     }
     assert!(pending.is_empty(), "each tail is unwrapped once, so the words bound the passes");
     readings
+}
+
+/// Every reading of the command that the wrapper starting `words` runs ([`WRAPPERS`]): after the
+/// wrapper's options, its subcommand and that subcommand's options, if it has one, and the words
+/// it takes. `None` if no wrapper starts `words`.
+fn wrapped<'w, 'a>(words: &'w [&'a str]) -> Option<Vec<&'w [&'a str]>> {
+    let (first, after) = words.split_first()?;
+    let starts = |name: &&(&str, usize)| name.0.split(' ').next() == Some(*first);
+    let (name, positional) = WRAPPERS.iter().find(starts)?;
+    let mut readings = after_options(after);
+    if let Some((_, subcommand)) = name.split_once(' ') {
+        let tails =
+            readings.iter().filter_map(|reading| reading.strip_prefix([subcommand].as_slice()));
+        readings = tails.flat_map(after_options).collect();
+    }
+    let inner: Vec<&[&str]> =
+        readings.iter().map(|reading| reading.get(*positional..).unwrap_or_default()).collect();
+    assert!(inner.iter().all(|tail| words.ends_with(tail)), "a wrapped command is a tail");
+    assert!(inner.iter().all(|tail| tail.len() < words.len()), "the wrapper itself is dropped");
+    Some(inner)
 }
 
 /// Every reading of the command after the leading options in `words`: from the first word that
@@ -973,7 +989,11 @@ mod tests {
         assert!(!is_command_of("echo 'a; tidy'", "tidy"), "a separator inside quotes");
         assert!(!is_command_of("timeout tidy", "tidy"), "a duration named like the tool");
         assert!(!is_command_of("rustup component add clippy", "clippy"), "rustup without run");
-        assert!(!is_command_of("'tidy", "tidy"), "an unclosed quote is a plain character");
+        assert!(is_command_of("'tidy", "tidy"), "an unclosed quote is still dropped");
+        assert!(is_command_of("\"cargo clippy", "clippy"), "an unclosed quote before a runner");
+        assert!(is_command_of("rustup -v run stable cargo clippy", "clippy"), "rustup's options");
+        assert!(is_command_of("rustup run --install x cargo clippy", "clippy"), "run's options");
+        assert!(!is_command_of("rustup -v component add clippy", "clippy"), "no run after options");
     }
 
     // Goal: code blocks end as in CommonMark, so a longer or tilde fence that holds a shorter
