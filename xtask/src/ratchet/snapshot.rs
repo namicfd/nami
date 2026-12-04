@@ -329,9 +329,9 @@ fn registry_of(snapshots: &Snapshots) -> Registry {
 /// Every way in which `head` loosens `base`, one message each: a table row as the ratchet's
 /// rule-set check judges it ([`source::loosened_rows`]); a pair that a firing case no longer
 /// reports at a path; a passing case that reports anything else at a path; a case that the
-/// snapshot left to the ratchet and that is gone, or, if it fires, now reports nothing at its own
-/// path. An id missing from `head` loosens everything
-/// that `base` records for it. What `head` adds loosens nothing.
+/// snapshot left to the ratchet and that is gone, or, if it fires, no longer reports its own rule
+/// at its own path. An id missing from `head` loosens everything that `base` records for it.
+/// What `head` adds loosens nothing.
 #[must_use]
 pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
     let rows = source::loosened_rows(&registry_of(base), &registry_of(head));
@@ -355,9 +355,12 @@ fn cell_loosenings(id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String>
         }
         match (outcome, at_home) {
             (_, None) => found.push(format!("the {} case of `{id}` is gone", outcome.word())),
-            (Outcome::Fires, Some(pairs)) if pairs.is_empty() => found.push(format!(
-                "the firing case of `{id}` was left to the ratchet and now reports nothing"
-            )),
+            (Outcome::Fires, Some(pairs)) if !pairs.iter().any(|(rule, _)| rule == id) => {
+                found.push(format!(
+                    "the firing case of `{id}` was left to the ratchet and now does not report \
+                     `{id}` at its own path"
+                ));
+            }
             (Outcome::Fires | Outcome::Passes, Some(_)) => {}
         }
     }
@@ -688,16 +691,6 @@ mod tests {
         assert!(changed.len() == 1 && changed[0].contains("now x:2"), "{changed:?}");
         let gone = loosened(|head| drop(head.remove("adr-number")));
         assert!(gone.iter().any(|message| message.contains("fires case of `adr-number` is gone")));
-        let silent = loosened(|head| {
-            let snapshot = head.get_mut("adr-number").expect("the rule");
-            assert!(snapshot.tree.remove(&Outcome::Fires), "its firing case reads the tree");
-            let home = (Outcome::Fires, super::HOME.to_owned());
-            let _silent = snapshot.cells.insert(home, Pairs::new());
-        });
-        assert!(
-            silent.len() == 1 && silent[0].contains("`adr-number` was left to the ratchet"),
-            "{silent:?}"
-        );
         let row = "`adr-number` is registered in the base and not in the head";
         assert!(gone.iter().any(|message| message.contains(row)), "its row: {gone:?}");
         let widened = loosened(|head| {
@@ -705,6 +698,30 @@ mod tests {
             ban.allowed.push("crates/solver".to_owned());
         });
         assert!(widened.len() == 1 && widened[0].contains("as well"), "{widened:?}");
+    }
+
+    // Goal: a firing case left to the ratchet may become a case at its own path that reports its
+    // rule; one that reports nothing there, or only another rule, is a loosening.
+    #[test]
+    fn a_tree_case_keeps_its_rule() {
+        let at_home = |reported: &[(&str, u32)]| {
+            let pairs: Pairs =
+                reported.iter().map(|&(rule, line)| (rule.to_owned(), line)).collect();
+            loosened(move |head| {
+                let snapshot = head.get_mut("adr-number").expect("the rule");
+                assert!(snapshot.tree.remove(&Outcome::Fires), "its firing case reads the tree");
+                let home = (Outcome::Fires, super::HOME.to_owned());
+                let _cell = snapshot.cells.insert(home, pairs);
+            })
+        };
+        let kept = at_home(&[("adr-number", 3)]);
+        assert!(kept.is_empty(), "its own rule at its own path: {kept:?}");
+        for silent in [at_home(&[]), at_home(&[("unbounded-loop", 3)])] {
+            assert!(
+                silent.len() == 1 && silent[0].contains("does not report `adr-number`"),
+                "{silent:?}"
+            );
+        }
     }
 
     // Goal: an update writes fresh snapshots and removes those of ids that are gone, but refuses a
