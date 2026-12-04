@@ -1483,15 +1483,19 @@ const ABBREVIATIONS: [(&str, &str); 15] = [
 ];
 
 /// The qualifiers that go last in a name, not first (`TIGER_STYLE.md`, Naming), each with the
-/// suffix that the rewritten name ends in.
-const QUALIFIERS: [(&str, &str); 8] = [
+/// suffix that the rewritten name ends in. `maximum`, `minimum` and `number_of` are the full
+/// spellings of `max`, `min` and `num`.
+const QUALIFIERS: [(&str, &str); 11] = [
     ("count", "count"),
     ("first", "first"),
     ("last", "last"),
     ("max", "max"),
+    ("maximum", "max"),
     ("min", "min"),
+    ("minimum", "min"),
     ("n", "count"),
     ("num", "count"),
+    ("number_of", "count"),
     ("total", "total"),
 ];
 
@@ -1713,8 +1717,8 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
     })
 }
 
-/// The generic type parameters of `signature` that a callback trait bounds, inline or in its
-/// `where` clause.
+/// The generic type parameters among `generics`, a function's or an `impl` block's, that a
+/// callback trait bounds, inline or in the `where` clause.
 fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     let mut found = Vec::new();
     for parameter in generics.type_params() {
@@ -2059,21 +2063,14 @@ impl<'ast> Visit<'ast> for NameFinder {
     // as `name`, a `$name` that its own arm's matcher declares a visibility (`$vis:vis`) left
     // out, and `$( .. )*` read as what it repeats.
     fn visit_macro(&mut self, node: &'ast syn::Macro) {
-        let is_definition = node.path.is_ident("macro_rules");
         let is_pattern_match =
             node.path.segments.last().is_some_and(|last| last.ident.unraw() == "matches");
-        if is_pattern_match && let Ok(matched) = node.parse_body_with(MatchesArguments::parse) {
-            self.visit_expr(&matched.scrutinee);
-            self.declare_bindings(&matched.pattern, Chooser::Code);
-            if let Some(guard) = &matched.guard {
-                self.visit_expr(guard);
-            }
-        } else if is_definition || !self.visit_tokens(node.tokens.clone()) {
-            for arm in arrow_arms(&node.tokens) {
-                self.visit_arm(arm, line_of(node.path.span()));
-            }
+        let matched =
+            is_pattern_match.then(|| node.parse_body_with(MatchesArguments::parse).ok()).flatten();
+        if let Some(arguments) = matched {
+            self.visit_matches(&arguments);
         } else {
-            // The tokens parsed, and `visit_tokens` read them.
+            self.visit_macro_tokens(node);
         }
         visit::visit_macro(self, node);
     }
@@ -2154,9 +2151,29 @@ fn visibility_fragments(tokens: &proc_macro2::TokenStream) -> Option<Vec<String>
 type MacroArguments = Punctuated<Expr, Comma>;
 
 impl NameFinder {
+    /// Reads the bindings of a `matches!` call's pattern, and its scrutinee and guard.
+    fn visit_matches(&mut self, arguments: &MatchesArguments) {
+        self.visit_expr(&arguments.scrutinee);
+        self.declare_bindings(&arguments.pattern, Chooser::Code);
+        if let Some(guard) = &arguments.guard {
+            self.visit_expr(guard);
+        }
+    }
+
+    /// Reads the names that the macro call `node` declares: its tokens as items, expressions or
+    /// statements, else, and always for `macro_rules!`, each arm after a `=>`.
+    fn visit_macro_tokens(&mut self, node: &syn::Macro) {
+        let is_definition = node.path.is_ident("macro_rules");
+        if is_definition || !self.visit_tokens(node.tokens.clone()) {
+            for arm in arrow_arms(&node.tokens) {
+                self.visit_macro_arm(arm, line_of(node.path.span()));
+            }
+        }
+    }
+
     /// Reads the names that `arm`'s body declares, as plain Rust ([`without_metavariables`]), or
     /// records the macro's `line` as too large to read.
-    fn visit_arm(&mut self, arm: ArrowArm, line: u32) {
+    fn visit_macro_arm(&mut self, arm: ArrowArm, line: u32) {
         let rewritten = visibility_fragments(&arm.matcher)
             .and_then(|visibilities| without_metavariables(arm.body, &visibilities));
         match rewritten {
@@ -3097,6 +3114,12 @@ mod tests {
         assert_eq!(fires("#[test]\nfn first_cell_is_interior() {}"), none, "a test's name");
         assert_eq!(fires("fn a() { let r#max_x = 1; }").len(), 1, "a raw identifier");
         assert_eq!(fires("fn a(_max_dt: f64) {}").len(), 1, "a leading underscore");
+        let written = "fn a(maximum_speed: f64, minimum_dt: f64, number_of_cells: u32) {}";
+        assert_eq!(fires(written).len(), 3, "qualifiers written out");
+        let spelled = naming_messages("fn a(number_of_cells: u32, maximum_speed: f64) {}");
+        assert!(spelled[0].contains("`cells_count`"), "{spelled:?}");
+        assert!(spelled[1].contains("`speed_max`"), "{spelled:?}");
+        assert_eq!(fires("fn a(maximal: f64, numbers: u32) {}"), none, "other words");
         let underscored = naming_messages("fn a(__n_cells: u32) {}");
         assert!(underscored[0].contains("`__cells_count`"), "kept in the rewrite: {underscored:?}");
         let raw_constant = "const STEPS_MAX: u32 = 1;\nfn a() { match b { r#MAX_X => {} } }";
@@ -3307,7 +3330,12 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
     fn abbreviations_are_tidy_s_alone() {
         let configuration = fs::read_to_string(crate::workspace_root().join("clippy.toml"))
             .expect("clippy.toml is readable");
-        let configured = configuration.lines().any(|line| line.starts_with("disallowed-names"));
+        let configured = configuration.lines().any(|line| {
+            let setting = line.split('#').next().unwrap_or_default();
+            let written = setting.split_once('=').map_or("", |(key, _value)| key);
+            let key = written.trim().trim_matches(['"', '\'']);
+            key == "disallowed-names" || key == "disallowed_names"
+        });
         assert!(!configured, "clippy.toml leaves the abbreviations to tidy");
         let words: Vec<&str> = super::ABBREVIATIONS.iter().map(|(short, _long)| *short).collect();
         assert!(words.is_sorted(), "tidy's list is sorted");

@@ -228,7 +228,8 @@ pub const RULES: &[Rule] = &[
                  functions, inherent methods and a trait's own methods, in every crate and in \
                  tests, `lints/ui/` included, but not the methods of an \
                  `impl Trait for Type` block, whose trait chose the order. Reports the first \
-                 callback that a parameter follows. Does not see a callback inside another type \
+                 callback that a later parameter that is not a callback follows; several \
+                 callbacks at the end are fine. Does not see a callback inside another type \
                  (`Vec<fn()>`), or behind a type alias or a trait other than the three.",
         reference: "TIGER_STYLE.md, Naming",
     },
@@ -520,11 +521,13 @@ pub const RULES: &[Rule] = &[
         kind: RuleKind::Source,
         summary: "In nami crates, no binding, parameter, field, function or constant name starts \
                   with a qualifier: `max_`, `min_`, `num_`, `n_`, `total_`, `count_`, \
-                  `first_`, `last_`.",
+                  `first_`, `last_`, or the full spellings `maximum_`, `minimum_`, \
+                  `number_of_`.",
         detail: "Compares in lower case and after leading underscores, so `MAX_STEPS` and \
                  `_max_dt` are reported too. The message gives the \
-                 name with the qualifier last (`wave_speed_max`; `num_` and `n_` become \
-                 `_count`). Exempt: a `#[test]` function's own name, which is a sentence. A \
+                 name with the qualifier last (`wave_speed_max`; `num_`, `n_` and \
+                 `number_of_` become `_count`, and `maximum_` and `minimum_` become `_max` \
+                 and `_min`). Exempt: a `#[test]` function's own name, which is a sentence. A \
                  trait's names are not exempt: ADR-20261202-2241 lets only its short and \
                  abbreviated names win. Does not read types, which a qualifier does not start, \
                  nor `apps/`, which is outside the nami crates. Reads the names declared in a \
