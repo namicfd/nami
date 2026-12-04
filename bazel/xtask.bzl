@@ -8,6 +8,9 @@ load(":cargo_package.bzl", "LINTS")
 # Every xtask test finds the root by these two manifests.
 ROOT_MARKERS = ["//:Cargo.toml", "//xtask:Cargo.toml"]
 
+# The tag of a test binary that runs only through xtask_test (.bazelrc filters it).
+XTASK_TEST_BINARY = "xtask_test_binary"
+
 # The environment a test needs to run rustup's cargo, clippy, rustfmt or nextest.
 RUSTUP_ENV = ["PATH", "HOME", "RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"]
 
@@ -30,8 +33,10 @@ def xtask_test_binary(name, srcs = None, crate = None):
             ["//xtask:xtask_lib"] + all_crate_deps(normal = True) + dev_deps
         ),
         lint_config = LINTS,
-        # Run only through an xtask_test: `manual` keeps it out of `bazel test //...`.
-        tags = ["manual"],
+        # Run only through an xtask_test: .bazelrc's `--test_tag_filters` keeps `bazel test`
+        # from running it on its own. Not `manual`: `//...` still builds it, so the clippy and
+        # dylint aspects check the test code as `just clippy` and `just dylint` do.
+        tags = [XTASK_TEST_BINARY],
     )
 
 def xtask_test(name, binary, data = [], args = [], rustup = False, cached = True, size = "medium"):

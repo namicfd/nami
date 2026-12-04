@@ -12,6 +12,9 @@ build --incompatible_strict_action_env
 # Bazel's own globs out of it, and .gitignore keeps it out of git.
 build --symlink_prefix=.bazel/
 test --test_output=errors
+# xtask's test binaries run only through xtask_test.sh, in a copy of their declared data
+# (bazel/xtask.bzl); `bazel test` builds them, so the aspects lint them, but does not run them.
+test --test_tag_filters=-xtask_test_binary
 test --test_summary=terse
 
 # .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
