@@ -1,0 +1,6 @@
+==> xtask/expect-budget.txt <==
+many
+==> docs/design/README.md <==
+# Policy decisions
+==> crates/demo/src/lib.rs <==
+//! No suppression at all: the budget file itself is what breaks the rule.

@@ -92,6 +92,7 @@ pub mod review;
 pub mod scope;
 pub mod source;
 pub mod tree;
+mod workspace_cases;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -149,6 +150,8 @@ pub enum Check {
     RuleSet,
     /// The base's tidy fixtures hold through the head's tidy.
     TidyCorpus,
+    /// The base's workspace cases hold through the head's `tidy --root`.
+    WorkspaceCorpus,
     /// The base's lint UI cases hold through the head's lint library.
     LintCorpus,
     /// The head's commands report the base's cases planted in the head tree.
@@ -167,6 +170,7 @@ impl Check {
         match self {
             Self::RuleSet => "rule-set",
             Self::TidyCorpus => "tidy-corpus",
+            Self::WorkspaceCorpus => "workspace-corpus",
             Self::LintCorpus => "lint-corpus",
             Self::EndToEnd => "end-to-end",
             Self::Mutants => "mutants",
@@ -195,7 +199,7 @@ pub enum Step {
     /// commits judged and the seed.
     Observations,
     /// The head's recorded tidy runs on the base's planted fixtures, which is also the tidy half
-    /// of end to end.
+    /// of end to end, and on the base's workspace cases.
     TidyCorpus,
     /// The lint corpus's cases and the base library's expectations.
     LintCorpus,
@@ -815,9 +819,9 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
-/// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
-/// the lint cases, the head's own lint cases, and the mutation and null-mutant runs of each
-/// workspace. The judge's step for a phase fails on its recorded failure.
+/// what was already observed: the fingerprints, the tidy corpus with end to end, the workspace
+/// cases, the lint library, the lint cases, the head's own lint cases, and the mutation and
+/// null-mutant runs of each workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -966,6 +970,7 @@ pub fn judge_with(
     let here = observed.ok().filter(|_| verdict.progress.observed);
     let compared = Compared { base, head, tools };
     corpus::judge(&compared, here, &mut verdict);
+    workspace_cases::judge(&compared, here, &mut verdict);
     let is_changed = !scoped || verdict.changed.iter().any(|path| scope::is_lint_tooling(path));
     let lint_tooling = if is_changed { LintTooling::Changed } else { LintTooling::Unchanged };
     lint::judge(&compared, here, lint_tooling, &mut verdict);
@@ -1082,7 +1087,8 @@ fn rule_set_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
                 for rule in uncovered {
                     let message = format!(
                         "rule {rule} has code in a rule path and no firing case in the base; \
-                         give it a fixture first, or move its code to the core (ADR-0022)"
+                         give it a fixture or a workspace case first, or move its code to the \
+                         core (ADR-0022, ADR-20261204-0428)"
                     );
                     verdict.record(Finding::new(source::REGISTRY, Check::RuleSet, message));
                 }
@@ -1095,7 +1101,8 @@ fn rule_set_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
             for rule in uncovered {
                 let message = format!(
                     "the new rule {rule} has code in a rule path and no firing case in the head; \
-                     add its fixture to `xtask/fixtures/tidy/` in this PR (ADR-0022)"
+                     add its fixture to `xtask/fixtures/tidy/`, or for a workspace rule its \
+                     case to `xtask/fixtures/workspace/<id>/`, in this PR (ADR-0022)"
                 );
                 verdict.record(Finding::new(source::REGISTRY, Check::RuleSet, message));
             }
@@ -1475,6 +1482,15 @@ mod tests {
         assert_ne!(tools(Some("p"), None).seed("c", "t"), tools(Some("q"), None).seed("c", "t"));
         let fixed = Tools { seed: Some(3), ..tools(Some("p"), None) };
         assert_eq!(fixed.seed("c", "t"), 3);
+    }
+
+    // Goal: `Compared` shows its two trees; its tools hold trait objects, so they are elided.
+    #[test]
+    fn compared_debug_shows_the_trees() {
+        let tools = super::plain_tools();
+        let compared =
+            super::Compared { base: Path::new("base"), head: Path::new("head"), tools: &tools };
+        assert_eq!(format!("{compared:?}"), r#"Compared { base: "base", head: "head", .. }"#);
     }
 
     // Goal: observations of another commit or another PR head are no verdict; observations
