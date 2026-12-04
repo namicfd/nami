@@ -23,8 +23,22 @@ To reproduce, on a checkout of `6e92148`, copy this directory to `target/spike/`
 cargo mutants -f xtask/src/json.rs -f xtask/src/hook.rs -j 2 --test-tool nextest \
   --cargo-arg=--locked --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle \
   -o target/spike/baseline-xtask
-python3 target/spike/drive.py prep xtask xtask -f xtask/src/json.rs -f xtask/src/hook.rs
-python3 target/spike/drive.py trace xtask
-python3 target/spike/drive.py run xtask selected-imm
-python3 target/spike/compare.py xtask baseline-xtask
+python3 target/spike/drive.py prep xtask2 xtask -f xtask/src/json.rs -f xtask/src/hook.rs
+python3 target/spike/drive.py trace xtask2
+python3 target/spike/drive.py run xtask2 selected-imm
+python3 target/spike/drive.py run xtask2 full-imm
+python3 target/spike/compare.py xtask2 baseline-xtask
 ```
+
+The other two samples work the same way, with `-j 1` for cargo-mutants:
+
+- `lints.rs`: the filter `-f xtask/src/ratchet/dialect/lints.rs`, state `lints2`, baseline
+  `baseline-lints`;
+- `kernels`: the filter `-p kernels` (`prep kernels kernels -p kernels`), baseline
+  `baseline-kernels`.
+
+The runs without immediate stop are `run <name> full` and `run <name> selected`. The
+report's figures with the wait-mode fail-fast come from the first builds (`xtask`, `lints`),
+made before `blame` read only error diagnostics. To recreate those builds, let `blame` read
+every `-->` location in the build output again. The cargo-mutants side run with immediate
+stop adds `--shard 0/3 --cargo-test-arg=--max-fail=1:immediate` to the `lints.rs` baseline.
