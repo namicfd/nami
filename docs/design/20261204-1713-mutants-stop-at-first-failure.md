@@ -6,8 +6,9 @@
   to its test runs, through `.cargo/mutants.toml`. A mutant's test run stops at its first failing
   test. In `mutants (diff)` and `mutants (full)`, a mutant that makes one test fail and another
   hang therefore counts as caught, not as timed out. This loosens the timeout outcome of those two
-  checks: the advisory `mutants (diff)` and the nightly `mutants (full)`. No required check
-  changes, and what counts as missed does not change.
+  checks: the advisory `mutants (diff)` and the nightly `mutants (full)`. It can also loosen the
+  required `ratchet`, in a rarer case: the hanging test starts 180 s or more into the run. What
+  counts as missed does not change.
 
 ## Context
 
@@ -24,10 +25,14 @@ another hang. nextest waited for the hanging test, and cargo-mutants' limit, cou
 start of the run, came first. So the mutant timed out, and a timed-out mutant fails the shard
 (`mutants.yml`, `post-merge.yml`). With the flag, the run stops at the failure and the mutant
 is caught. `mutants (diff)` is advisory (`continue-on-error`), and `mutants (full)` is the
-nightly rotation, so no required check changes. The ratchet gives each run 300 s. nextest kills a
-hanging test there before that limit whenever the test starts within 180 s of the run's start,
-which holds in practice: the xtask suite took 42 to 53 s locally, and a runner is about 1.5 times
-slower, so about 63 to 80 s (ADR-20261203-1958). So the ratchet's verdict does not move.
+nightly rotation. The required `ratchet` gives each run 300 s, and a timed-out mutant gets no
+verdict there. nextest kills a hanging test before that limit when the test starts within 180 s
+of the run's start, and then the mutant was caught already. The unmutated xtask suite took 41.7 s
+alone on 4 CPUs, and 52.8 s per suite with two on 6 (ADR-20261203-1958). That ADR puts a runner
+at about 1.5 times slower, but it compares the whole workspace on the runner with the xtask suite
+alone locally. Those times are for the unmutated suite. A mutant that slows many tests can start
+a hanging test after 180 s. Then the ratchet used to give no verdict, and with the flag it counts
+the mutant as caught.
 
 ## Decision
 
@@ -38,12 +43,15 @@ slower, so about 63 to 80 s (ADR-20261203-1958). So the ratchet's verdict does n
    test runs, so builds, and unviable mutants, are unchanged.
 2. **A failing test catches the mutant, even if another test would hang.** In `mutants (diff)`
    and `mutants (full)`, such a mutant counts as caught, not timed out, so its shard no longer
-   fails on it. A mutant whose only effect is a hang still times out.
+   fails on it. In the required `ratchet`, the same holds when the hanging test starts 180 s or
+   more into the run: the mutant counts as caught, where it gave no verdict. A mutant whose only
+   effect is a hang still times out. If `mutants (diff)` becomes a required check, the code owner
+   decides again whether this flag stays.
 3. **The lints workspace and the ratchet's null mutant are unchanged.** `lints/` is its own
    workspace, with no `.cargo/mutants.toml`, and runs `cargo test`. The null mutant runs without
    the flag. It must pass every test, and the flag acts only after a failure. Its docs in
-   `xtask/src/ratchet/mutants.rs` still say that it runs the tests "as cargo-mutants runs them",
-   which is inexact until issue #429 lands.
+   `xtask/src/ratchet/mutants.rs` say that it runs the tests "as cargo-mutants runs them", which
+   is inexact on that point (issue #429).
 
 ## Enforcement
 
