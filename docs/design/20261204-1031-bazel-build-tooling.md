@@ -114,10 +114,10 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 
 ## Enforcement
 
-- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs`,
-  `tests/<dir>/main.rs` and another `Cargo.toml` below its package's own; the root
-  `BUILD.bazel` fails when any `Cargo.toml`, such as a workspace member's, lies in no package
-  (`check_workspace_members`); and tidy's rule
+- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs` and
+  `tests/<dir>/main.rs`; the root `BUILD.bazel` fails when any `Cargo.toml`, such as a
+  workspace member's, lies in no package (`check_workspace_members`), and every package when
+  one lies below its own (`all_files`); and tidy's rule
   `cargo-target-table` refuses Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`,
   `[[bench]]`, `[[example]]`), which the macro does not read, in the manifest of every package
   that `cargo_package` builds. `crates/kernels/tests/determinism.rs` pins the result
@@ -168,6 +168,13 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   in the walked tree does not reach them. The ratchet also skips the root's `.claude/worktrees/`,
   which tidy skips with `.claude/`: the worktrees there are other checkouts, and `bazel/bazel.sh`
   puts their shared cache beside them. The ratchet still refuses anything git tracks in either.
+- **The judge never runs from where head code builds.** `bazel run //:ratchet` copies the base's
+  xtask out of the output base before it builds the head's, and builds the head with no disk
+  cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
+- **Bazelisk is pinned by sha256** (v1.31.0, linux-amd64), checked by `bazel/bazel.sh` before
+  every run and by the stop hook before it picks the Bazel gate, failing closed: an untracked
+  executable at `tools-local/bazelisk` or on `PATH` switches the gate to Bazel only when it is
+  the pinned binary.
 - **A narrower check.** No check reports a crate with a known vulnerability, or a yanked
   crate. A Dependabot alert reports the first, to whoever reads it, and blocks nothing. A future runtime
   dependency beyond `libm` needs an ADR anyway (ADR-0001), which should then decide whether an

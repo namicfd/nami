@@ -9,7 +9,9 @@ build step and test result by its declared inputs, so it reruns only what an edi
 
 - **bazelisk** on `PATH`, or `tools-local/bazelisk` (gitignored): v1.31.0,
   `bazelisk-linux-amd64`, sha256
-  `37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1`. It runs the Bazel of
+  `37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1`. `bazel/bazel.sh` and the
+  stop hook check that sha256 before use and refuse any other file; no other platform is
+  pinned yet. It runs the Bazel of
   `.bazelversion` and checks it against the sha256 in `.bazeliskrc`.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
@@ -88,16 +90,16 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`, `tests/<dir>/main.rs`, another `Cargo.toml` below the package's own);
+  `build.rs`, `tests/<dir>/main.rs`);
 - a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
-  `BUILD.bazel` globs for them, `check_workspace_members`); with the line above, a member needs
-  a `BUILD.bazel` of its own unless it lies below the lints or `bazel/`, whose build files are
-  protected;
+  `BUILD.bazel` globs for them, `check_workspace_members`) or below another package's own
+  (`all_files`, which every package calls), so every member has a `BUILD.bazel` of its own;
 - xtask's `BUILD.bazel` does not run every file of `xtask/tests/`.
 
 The macro does not read Cargo's target tables (`[lib]`, `[[bin]]`, `[[test]]`, `[[bench]]`,
-`[[example]]`), so tidy's rule `cargo-target-table` refuses them in the manifest of every
-package that `cargo_package` builds; a package that needs one needs the macro extended. A path
+`[[example]]`), so tidy's rule `cargo-target-table` refuses them in every manifest below the
+root except the lints' (whose `[lib]` sets `crate-type`, and which `.github/CODEOWNERS` protects
+instead) and those below `bazel/`; a package that needs one needs the macro extended. A path
 dependency on another workspace package is the one thing listed by hand (`workspace_deps`); one
 that is missing fails the compile.
 
@@ -236,8 +238,8 @@ fingerprint; and it would need a cache per trust level. Nothing of it was built.
 ## The stop hook
 
 The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh` in place of
-`just check dylint` when the checkout has `MODULE.bazel` and `bazel/check.sh` and bazelisk is
-on `PATH` or in `tools-local/`. Its skip rules (the merge base's tree, the last tree that
+`just check dylint` when the checkout has `MODULE.bazel` and `bazel/check.sh` and the pinned
+bazelisk (by sha256) is on `PATH` or in `tools-local/`. Its skip rules (the merge base's tree, the last tree that
 passed) and its three blocks are unchanged. Otherwise it runs `just check dylint`, and its
 block message says why Bazel did not run.
 
