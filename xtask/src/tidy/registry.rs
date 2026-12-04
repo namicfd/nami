@@ -193,7 +193,8 @@ pub const RULES: &[Rule] = &[
                  `source`, `paths` and `include` as the first segment of a header or of a \
                  root-table key, dotted or inline, and any top-level key with an escape, which \
                  tidy does not decode. The files are read line by line, like the manifests, \
-                 after a byte order mark. Not read: `--config` arguments, `CARGO_*` environment \
+                 and a line that starts with a byte order mark is reported. Not read: \
+                 `--config` arguments, `CARGO_*` environment \
                  variables and the cargo configuration outside the checkout. `cargo deny` \
                  rejects a git override but not a path override.",
         reference: "ADR-0001",
