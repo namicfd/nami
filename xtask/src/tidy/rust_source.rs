@@ -79,7 +79,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
-    visitor.violations.extend(tokens::compile_time_paths(path, text));
+    visitor.violations.extend(compile_time_paths(path, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     Report { violations: visitor.violations }
@@ -1458,6 +1458,59 @@ fn line_of_end(span: Span) -> u32 {
     u32::try_from(span.end().line).expect("source files have fewer than 2^32 lines")
 }
 
+/// Reports, at any depth of `text`'s tokens, each `env!` or `option_env!` whose first argument
+/// is a string naming `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` or a `CARGO_BIN_EXE_*`
+/// variable, and each `include!`, `include_str!` or `include_bytes!` whose first argument is a
+/// string starting with `/`. Each value is a path that the compiler bakes into the build. Text
+/// that does not tokenise yields nothing: the `parse` rule reports it.
+#[must_use]
+fn compile_time_paths(path: &Path, text: &str) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
+        return violations;
+    };
+    for sequence in tokens::sequences(stream) {
+        for window in sequence.windows(3) {
+            let [TokenTree::Ident(name), bang, TokenTree::Group(arguments)] = window else {
+                continue;
+            };
+            if !tokens::is_punct(bang, '!') {
+                continue;
+            }
+            let first = arguments.stream().into_iter().next();
+            let Some(TokenTree::Literal(literal)) = first else {
+                continue;
+            };
+            let syn::Lit::Str(argument) = syn::Lit::new(literal) else {
+                continue;
+            };
+            let (macro_name, value) = (name.to_string(), argument.value());
+            let is_path_variable = value == "CARGO_MANIFEST_DIR"
+                || value == "CARGO_MANIFEST_PATH"
+                || value.starts_with("CARGO_BIN_EXE_");
+            let message = match macro_name.as_str() {
+                "env" | "option_env" if is_path_variable => format!(
+                    "`{macro_name}!(\"{value}\")` compiles in a path of the tree that built this \
+                     file, and a caching `rustc-wrapper` hands that build to other worktrees; \
+                     read the variable at run time with `std::env::var_os`, or search up from \
+                     the current directory with `xtask::workspace_root_of` (TIGER_STYLE.md, \
+                     Tooling)"
+                ),
+                "include" | "include_str" | "include_bytes" if value.starts_with('/') => format!(
+                    "`{macro_name}!` of the absolute path `{value}` compiles in one machine's \
+                     tree; give a path relative to this file, or read the file at run time \
+                     from `xtask::workspace_root_of` (TIGER_STYLE.md, Tooling)"
+                ),
+                _ => continue,
+            };
+            let line = line_of(name.span());
+            assert!(line > 0, "a macro's name lies on a line of the file");
+            violations.push(Violation::new(path, line, "compile-time-path", message));
+        }
+    }
+    violations
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
@@ -2056,5 +2109,54 @@ mod tests {
         assert!(unsorted[0].contains("sorts before `B`; move it"), "{unsorted:?}");
         let shared = messages("fn register_lints(s: &mut S) { s.register_lints(&[A, B]); }");
         assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
+    }
+
+    /// The lines on which `compile-time-path` fires in `text`, sorted.
+    fn compile_time_path_lines(text: &str) -> Vec<u32> {
+        let path = Path::new("xtask/tests/example.rs");
+        let violations = super::compile_time_paths(path, text);
+        let mut lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+        assert!(violations.iter().all(|violation| violation.rule == "compile-time-path"));
+        assert!(violations.iter().all(|violation| violation.path == path));
+        lines.sort_unstable();
+        lines
+    }
+
+    // Goal: `env!` and `option_env!` of a path variable fire on the macro's line, at any depth
+    // and with any delimiter, and so does an include of an absolute path.
+    #[test]
+    fn compile_time_paths_fire() {
+        let text = "fn a() {\n\
+                    let _ = env!(\"CARGO_MANIFEST_DIR\");\n\
+                    let _ = option_env!(\"CARGO_MANIFEST_PATH\");\n\
+                    let _ = f(std::env![\"CARGO_BIN_EXE_xtask\"]);\n\
+                    let _ = concat!(env!{r\"CARGO_MANIFEST_DIR\"}, \"/x\");\n\
+                    let _ = include_str!(\"/abs/x.md\");\n\
+                    let _ = include_bytes!(\"/abs/x.bin\");\n\
+                    include!(\"/abs/x.rs\");\n\
+                    let _ = env!(\"CARGO_BIN_EXE_xtask\", \"a message\");\n\
+                    }\n";
+        assert_eq!(compile_time_path_lines(text), [2, 3, 4, 5, 6, 7, 8, 9]);
+    }
+
+    // Goal: a variable that holds no path, a relative include, a call without `!`, an argument
+    // that is no string, and text inside a string or comment do not fire.
+    #[test]
+    fn compile_time_paths_pass() {
+        let text = "fn a() {\n\
+                    let _ = env!(\"CARGO_PKG_NAME\");\n\
+                    let _ = env!(\"OUT_DIR\");\n\
+                    let _ = option_env!(\"CARGO_MANIFEST_DIRS\");\n\
+                    let _ = include_str!(\"../x.md\");\n\
+                    let _ = env(\"CARGO_MANIFEST_DIR\");\n\
+                    let _ = env!(CARGO_MANIFEST_DIR);\n\
+                    let _ = format!(\"/{}\", 1);\n\
+                    let _ = assert!(\"/abs\");\n\
+                    let _ = \"env!(\\\"CARGO_MANIFEST_DIR\\\")\";\n\
+                    // env!(\"CARGO_MANIFEST_DIR\")\n\
+                    let _ = env!(b\"CARGO_MANIFEST_DIR\");\n\
+                    }\n";
+        assert_eq!(compile_time_path_lines(text), Vec::<u32>::new());
+        assert_eq!(compile_time_path_lines("fn a( {"), Vec::<u32>::new(), "no tokens, no report");
     }
 }
