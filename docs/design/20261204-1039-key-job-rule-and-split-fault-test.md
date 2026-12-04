@@ -39,9 +39,10 @@ This ADR decides nothing new. Each point says which text is now wrong and what h
    every `.yml` and `.yaml` file directly in `.github/workflows/`. A job that names a secret
    other than `GITHUB_TOKEN` is reported when it names no `environment:` (rule 1); when no line
    of it sets `NAMI_AGENT_PERMISSIONS` (rule 2); when it names a secret other than in a step's
-   `env:`, in a second step or beside a second secret, or names the agents' key
-   (`NAMI_AGENT*`) (rule 3); when the workflow has a trigger other than `workflow_run`,
-   `schedule` and a `push` to `main` only and the job's `if:` does not limit it to a
+   `env:` or in a second step (rule 3); when it names a second secret beside the first, or the
+   agents' key (`NAMI_AGENT*`) ("One GitHub App per role"); when the workflow has a trigger
+   other than `workflow_run`, `schedule` and a `push` to `main` only and the job's `if:` does
+   not limit it to a
    `workflow_run` or `schedule` event, when it reads a PR's head (`github.head_ref`,
    `github.event.pull_request.head`, a `pull/<number>` ref, `gh pr checkout`, the whole
    `github` or `github.event` context, or a field of `github.event.workflow_run` outside a
@@ -60,12 +61,17 @@ This ADR decides nothing new. Each point says which text is now wrong and what h
    PR code (rule 4) and restores no cache (rule 5): a human reads the job" as "With
    `workflow-key-job` (point 1 of ADR-20261204-1039), this is the check that a job narrows its
    tokens to what it needs (rule 2), keeps the secret in one step (rule 3), runs no PR code
-   (rule 4) and restores no cache (rule 5): a human reads the job, and is the only check of
-   what the rule does not see (point 3)".
+   (rule 4) and restores no cache (rule 5): a human reads the job. It is also the only check
+   of what the rule does not see (point 3)".
 3. **ADR-0023, Enforcement, "No mechanism", the first item.** Read it as: "what
    `workflow-key-job` does not see: that the environment is the one named after the job's app
-   (rule 1); that the job's `if:` also checks the triggering workflow's path (rule 4); that the
-   key's step does nothing else and a last step deletes the key's file (rule 3); a setup action
+   (rule 1); that `NAMI_AGENT_PERMISSIONS` is exactly what the app's identity is needed for,
+   except in the CI app's token step, that the workflow token's `permissions:` block is as
+   narrow, that a tool keeps the two tokens apart, and that the job masks the app's token
+   before it uses it (rule 2); that the key's step writes the key to a file only the runner's
+   user can read and does nothing else, that the step that mints the token deletes the file
+   before any other program runs, and that a last step deletes it again (rule 3); that the
+   job's `if:` also checks the triggering workflow's path (rule 4); a setup action
    that caches by default when no `cache:` input is written (rule 5); a local action or script
    that restores a cache or checks out a PR (rules 4 and 5); what the reviewer app's job does
    with its token, since no allow-list narrows its commands, for example passing the token on
@@ -117,7 +123,7 @@ No new mechanism. Each point is enforced where the code already does it:
 ## Evidence
 
 - Issues #355 (filed from #356) and #395 (filed from #394), by `nami-agent[bot]`.
-- PR #356 (head 53fd6f8): the rule `workflow-key-job`, its detail in
+- PR #356 (head 5f4fbe1): the rule `workflow-key-job`, its detail and known limits in
   `xtask/src/tidy/registry.rs`, and `token_step_problem`'s allow-list in
   `xtask/src/tidy/text.rs`.
 - Issue #397: the text forms the rule misses, filed from #356's CI review.
