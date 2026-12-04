@@ -19,7 +19,8 @@
 //!
 //! **No mutation testing in CI.** CI observes and judges with `--no-mutants`
 //! (ADR-20261204-2002): the verdict then rests on every other check, a note says that mutation
-//! testing is off, and the nightly `mutants (full)` run tests the rule code after merge. What
+//! testing is off, and the nightly `mutants (full)` run tests `xtask`'s rule code after merge
+//! (the lint library's gets none in CI). What
 //! this module says about mutants holds for a run without the flag.
 //!
 //! **Two classes.** Each rule-path diff is additive or an edit ([`class`]). An additive diff

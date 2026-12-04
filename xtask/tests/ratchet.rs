@@ -2332,7 +2332,8 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let loose_args = ["--no-review", "--head-xtask", loose_path.as_str()];
     // A skipped review check is missing evidence, which no review by the owner stands in for: a
     // local run that skips it gives no verdict. Mutation testing that is off (`--no-mutants`, as
-    // in CI) is no part of the verdict (ADR-20261204-2002), so it is the one thing unproven.
+    // in CI) is no part of the verdict (ADR-20261204-2002), so the skipped review check is the one
+    // thing unproven.
     let (code, line) = run(&base, &honest_args);
     assert_eq!(code, Some(2), "{line}");
     assert!(line.starts_with("ratchet: no verdict (additive), 1 thing(s) unproven"), "{line}");

@@ -22,7 +22,7 @@
 //! `rule-paths` prints the rule paths, as this build names them, that differ between the merge
 //! base of the two refs and the head ref, one a line; by default the refs are `origin/main`
 //! and `HEAD`. `mutants.yml` leaves their mutants out (ADR-20261203-2351); since CI runs the
-//! ratchet with `--no-mutants`, only the nightly `mutants (full)` run tests them
+//! ratchet with `--no-mutants`, only the nightly `mutants (full)` run tests those of `xtask`
 //! (ADR-20261204-2002). It runs the base's xtask, as the ratchet does, so that both agree on
 //! what a rule path is.
 //!

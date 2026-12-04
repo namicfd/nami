@@ -8,7 +8,8 @@
 - Summary: CI runs the ratchet with `--no-mutants` on pull requests and in the merge queue, and
   a judge run with `--no-mutants` counts mutation testing as no part of the verdict, not as
   missing evidence. Every other check of the ratchet is unchanged. The nightly
-  `mutants (full)` run reports missed mutants after merge. Interim, until the cargo-gamma ADR
+  `mutants (full)` run reports missed mutants of `xtask` after merge; the lint library has
+  none in CI. Interim, until the cargo-gamma ADR
   (#443) decides the per-PR question.
 
 ## Context
@@ -38,8 +39,9 @@ every rule-path PR would have stayed at no verdict.
 3. **The additive route's proof** is that every case `main` writes down still holds and the
    rule tables only tighten; "mutation testing misses nothing" is no longer part of it.
 4. **Mutation evidence after merge.** The nightly `mutants (full)` run (ADR-20261202-1025,
-   ADR-20261202-2031), unchanged, tests the rule code with the rest of the workspace and reports
-   a missed mutant after merge.
+   ADR-20261202-2031), unchanged, tests `xtask`'s rule code with the rest of the root
+   workspace and reports a missed mutant after merge. It does not mutate the lint library
+   (`lints/`, a workspace of its own), so the dylint lints get no mutation testing in CI.
 5. **Interim.** The cargo-gamma ADR (#443) decides whether a capped per-PR run comes back on
    rule-path PRs. Until it does, this holds.
 
@@ -63,13 +65,15 @@ every rule-path PR would have stayed at no verdict.
 - A rule-path PR's ratchet takes minutes instead of up to two hours, and holds the home runner
   that long.
 - **Known gaps, until #443 decides:**
-  - a new rule whose tests do not pin its code merges, and the nightly reports its missed
-    mutants after merge, as a red `mutants (full)` shard for someone to fix;
+  - a new rule whose tests do not pin its code merges; for a tidy rule the nightly reports
+    its missed mutants after merge, as a red `mutants (full)` shard for someone to fix, and
+    for a dylint lint nothing does;
   - a changed hunk without a mutant of its own is no longer unproven, since nothing places
     mutants on a PR;
   - the null mutant runs nowhere in CI, so a test that pins the source text of the file it
-    tests (ADR-0022, point 3) is left to review; the nightly's mutants of that file then look
-    caught;
+    tests (ADR-0022, point 3) through an existing helper is left to review (the class still
+    refuses one that names `include_str!`, `file!`, `env!` or `fs`); the nightly's mutants of
+    that file then look caught;
   - the merge queue no longer compares the queued rule-path diff with an observed one, which
     guarded the window of a push just before `ratchet (pull request head)` reads the head. The
     rest of the ratchet judges the group's own trees, and an edit's review gate needs an
