@@ -605,8 +605,10 @@ pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation>
         let mut report = |message: String| {
             violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
         };
-        if continues || line.is_empty() || line.starts_with('#') {
-            // Inside a value an earlier line opened, or no key at all.
+        // A blank line or a comment needs no branch of its own: it starts no header, and the
+        // first segment of any key read from a comment keeps its `#`, so it names no table.
+        if continues {
+            // Inside a value an earlier line opened.
         } else if line.starts_with(BYTE_ORDER_MARK) {
             report(byte_order_mark(relative));
         } else if line.starts_with('[') {
@@ -1495,6 +1497,9 @@ mod tests {
         let elsewhere = "[package]\nmetadata.build = 1\n[features]\nbuild = []\n[dependencies]\n\
                          build = \"1\"\n";
         assert_eq!(reported(elsewhere), NONE, "a key of another table");
+        let comments = "# [lib]\n#lib.path = \"x\"\n\n# test = []\n[package]\n# build = \"b.rs\"\n\
+                        #build = \"b.rs\"\n# autotests = false\n";
+        assert_eq!(reported(comments), NONE, "a comment or a blank line names nothing");
         let message = &check_target_tables(path, "[package]\nbuild = \"b.rs\"\n")[0].message;
         assert!(message.contains("`build`"), "the message names the key: {message}");
     }
