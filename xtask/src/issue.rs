@@ -2,7 +2,8 @@
 //!
 //! - `file --kind <kind> [--needs-decision] [--new] <file.md>` opens an issue for something the
 //!   current task does not need fixed. It first looks for a possible duplicate among the trusted
-//!   open issues, and stops if it finds one, unless `--new` says none is the same.
+//!   open issues, and stops if it finds one, unless `--new` says none is the same. It lists a
+//!   possible duplicate's title only while its author or a code owner changed its text last.
 //! - `show <number>` prints a trusted issue and its trusted comments. Agents read issues only this
 //!   way: it refuses an issue by anyone but the bot and the code owners, or one whose title or body
 //!   was last changed by anyone but its author or a code owner.
@@ -14,7 +15,7 @@
 //! come from `.github/CODEOWNERS` on `<remote>/main`; the remote is `$NAMI_TASK_REMOTE`, or
 //! `origin`. A claimed issue is a task with the ID `issue-<number>` (`cargo xtask task`).
 
-use std::{env, fs};
+use std::{env, fmt, fs};
 
 use crate::queue::failure;
 
@@ -570,7 +571,7 @@ fn file(
     github: &dyn GitHub,
     trust: &Trust,
 ) -> Result<String, String> {
-    let open = OpenIssues { issues: &github.open_issues()?, trust };
+    let open = OpenIssues { issues: &github.open_issues()?, trust, reader: github };
     let number = file_number(draft, options, &open, github)?;
     Ok(format!(
         "filed #{number}: {}\nlist it as #{number} under `## Follow-up issues` in the PR \
@@ -579,13 +580,22 @@ fn file(
     ))
 }
 
-/// The open issues that the duplicate search reads, and the authors whose issues count.
-#[derive(Debug)]
+/// The open issues that the duplicate search reads, the authors whose issues count, and where
+/// it reads who last changed a possible duplicate's title.
 pub(crate) struct OpenIssues<'a> {
     /// Every open issue, trusted or not.
     pub(crate) issues: &'a [Issue],
     /// The authors whose issues the search reads.
     pub(crate) trust: &'a Trust,
+    /// Where the edits of the issues are read. `queue failed` passes its reading client, so that
+    /// its filer only creates (ADR-0023); `issue file` has one client, which reads and files.
+    pub(crate) reader: &'a dyn GitHub,
+}
+
+impl fmt::Debug for OpenIssues<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenIssues").field("issues", &self.issues).finish_non_exhaustive()
+    }
 }
 
 /// Files `draft` like [`file`] through `filer`, and returns the new issue's number. `open` are
@@ -601,7 +611,7 @@ pub(crate) fn file_number(
     let duplicates = possible_duplicates(&draft.title, open.issues, open.trust);
     if !duplicates.is_empty() && !options.new {
         let list: Vec<String> =
-            duplicates.iter().map(|issue| format!("  #{} {}", issue.number, issue.title)).collect();
+            duplicates.iter().map(|issue| duplicate_line(issue, open)).collect();
         return Err(format!(
             "these open issues may record the same finding:\n{}\nread them with `cargo xtask \
              issue show <number>`; if one is the same, do not file it again, and list that \
@@ -614,6 +624,24 @@ pub(crate) fn file_number(
         labels.push(NEEDS_DECISION);
     }
     filer.create(&draft.title, &draft.body, &labels)
+}
+
+/// How the duplicate search lists `issue`: its number and title, or only its number and why
+/// its title is not shown when its title or body was last changed by anyone but its author or
+/// a code owner, or who changed them cannot be read, or it changed after the listing read it
+/// (ADR-20261203-2138). The edits vouch for `issue` as listed.
+fn duplicate_line(issue: &Issue, open: &OpenIssues<'_>) -> String {
+    let number = issue.number;
+    let refused = match open.reader.edits(issue, &[]) {
+        Ok(edits) => trust::edited(issue, &edits, open.trust),
+        Err(error) => Some(error),
+    };
+    let line = match refused {
+        None => format!("  #{number} {}", issue.title),
+        Some(reason) => format!("  #{number} (its title is not shown: {reason})"),
+    };
+    assert!(line.starts_with(&format!("  #{number} ")), "each line names its issue");
+    line
 }
 
 /// The trusted open issues whose titles share at least half of the significant words of
@@ -934,6 +962,38 @@ mod tests {
         let empty = Fake::default();
         assert!(file(&draft, &plain, &empty, &trust()).is_ok(), "no open issues, no duplicates");
         assert_eq!(empty.filed.borrow()[0].2, ["guardrail-gap"], "no decision label unless asked");
+    }
+
+    // Goal: the duplicate stop lists a possible duplicate's title only while its author or a
+    // code owner changed its text last, as listed (ADR-20261203-2138); otherwise, or when its
+    // edits cannot be read, only its number and why, and it still stops the filing.
+    #[test]
+    fn duplicates_that_others_changed_are_listed_without_their_title() {
+        let draft = Draft::parse(DRAFT).unwrap();
+        let plain = options(&["--kind", "guardrail-gap", "f.md"]).unwrap();
+        let by = |login: &str| Some(Editor::Login(login.to_owned()));
+        let edited = |title, body| Some(Ok(Edits { title, body, comments: Vec::new() }));
+        let cases = [
+            (edited(by("owner"), by(BOT_LOGIN)), Ok(())),
+            (edited(by("outsider"), None), Err("#1's title was last changed by `outsider`")),
+            (edited(None, Some(Editor::Unknown)), Err("#1's body was last changed by an editor")),
+            (edited(Some(Editor::Changed), None), Err("#1's title changed while agents read it")),
+            (Some(Err("cannot read who edited #1".to_owned())), Err("cannot read who edited #1")),
+        ];
+        for (edits, expected) in cases {
+            let issues = vec![issue(1, BOT_LOGIN, "Loop misses cycle")];
+            let fake = Fake { issues, edits: edits.clone(), ..Fake::default() };
+            let error = file(&draft, &plain, &fake, &trust()).expect_err("a possible duplicate");
+            assert!(fake.filed.borrow().is_empty(), "nothing was filed");
+            match expected {
+                Ok(()) => assert!(error.contains("\n  #1 Loop misses cycle\n"), "{error}"),
+                Err(reason) => {
+                    let line = format!("\n  #1 (its title is not shown: {reason}");
+                    assert!(error.contains(&line), "{edits:?}: {error}");
+                    assert!(!error.contains("Loop misses"), "{error}");
+                }
+            }
+        }
     }
 
     // Goal: `show` prints a trusted issue with the trusted comments and counts the rest; it

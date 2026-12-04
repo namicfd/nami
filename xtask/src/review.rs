@@ -67,7 +67,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use findings::{Findings, Outcome};
-use forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFacts};
+use forge::{ChangedFile, Forge, IssueHistory, OpenThread, Poster, PullComment, PullFacts};
 use placement::Commentable;
 use scope::Scope;
 
@@ -742,34 +742,53 @@ fn issue_line(forge: &dyn Forge, trust: &Trust, number: u32) -> String {
     // owner that fixes the issue, ADR-0021's queue-failure hold, and every issue while the
     // repository has no `needs-decision` label. The history and the comments it reads never
     // reach the model, and its reasons, for a trusted author's issue, quote none of its text.
-    let (events, comments) = match forge.issue_history(number) {
+    let IssueHistory { events, comments, edits } = match forge.issue_history(&issue) {
         Ok(history) => history,
         Err(error) => {
             eprintln!("review: cannot read the history of issue #{number}: {error}");
             return format!("- #{number}: not found, or GitHub could not be asked\n");
         }
     };
-    if let Some(reason) = issue::trust::unworkable(&issue, &events, &comments, trust) {
+    // Like `ready`, only an issue whose title and body its author or a code owner changed
+    // last, as they were read, and only comments that are still their author's
+    // (ADR-20261203-2138). The reason names the editor, whom a stranger may be, so it goes to
+    // the log, and the model reads fixed words.
+    if let Some(reason) = issue::trust::edited(&issue, &edits, trust) {
+        eprintln!("review: issue #{number} is not described: {reason}");
+        return format!(
+            "- #{number}: not described: its title or body was last changed by someone who is \
+             neither its author nor a code owner, or changed while it was read; `cargo xtask \
+             task ready` does not list it\n"
+        );
+    }
+    let texts = issue::trust::authored_texts(&comments, &edits, trust);
+    if let Some(reason) = issue::trust::unworkable(&issue, &events, &texts, trust) {
         return format!(
             "- #{number}: not described: {reason}; `cargo xtask task ready` does not list it\n"
         );
     }
     let state = "open and workable (trusted, one kind label, no pending decision)";
+    let line = format!(
+        "- #{number}: {state}, opened by `{}`, title {}\n",
+        issue.author,
+        json::quote(&short_title(&issue.title))
+    );
+    assert_eq!(line.lines().count(), 1, "one line per issue");
+    line
+}
+
+/// `title` as the model reads it: one line, cut to at most [`TITLE_MAX`] characters.
+fn short_title(title: &str) -> String {
     let one_line =
-        issue.title.chars().map(|character| if character.is_control() { ' ' } else { character });
-    let title: String = if issue.title.chars().count() > TITLE_MAX {
+        title.chars().map(|character| if character.is_control() { ' ' } else { character });
+    let short: String = if title.chars().count() > TITLE_MAX {
         one_line.take(TITLE_MAX - 1).chain(['…']).collect()
     } else {
         one_line.collect()
     };
-    assert!(title.chars().count() <= TITLE_MAX, "a title is cut to at most TITLE_MAX");
-    let line = format!(
-        "- #{number}: {state}, opened by `{}`, title {}\n",
-        issue.author,
-        json::quote(&title)
-    );
-    assert_eq!(line.lines().count(), 1, "one line per issue");
-    line
+    assert!(short.chars().count() <= TITLE_MAX, "a title is cut to at most TITLE_MAX");
+    assert!(!short.contains('\n'), "a title is one line");
+    short
 }
 
 /// The `--agents` JSON for the two reviewers: each one's description and prompt from `main`'s
