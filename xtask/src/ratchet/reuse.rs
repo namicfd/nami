@@ -3,8 +3,8 @@
 //!
 //! A pull request is observed again on every push, as GitHub's test merge with `main`. Without
 //! `--prior`, an observation runs every mutant of its rule-path diff, about ten minutes for a tidy
-//! change, even when nothing that those runs depend on changed in the test merge: a fix to an
-//! ADR, or any push while `main` did not move in the workspace's inputs. So the observer may be
+//! change, even when nothing that those runs depend on changed in the test merge, such as a fix
+//! to the ADR of a lint change while `main` did not move below `lints/`. So the observer may be
 //! given the pull request's previous observation (`--prior`). A workspace whose [`Key`] equals
 //! the key that the previous mutation run recorded takes that run and its null-mutant run as
 //! they are, marked [`REUSED`], and cargo-mutants does not run for it ([`reusable`]). Every
@@ -12,29 +12,27 @@
 //! it.
 //!
 //! **The key** of a workspace is what decides what its two runs report:
-//! - its build and test inputs in the observed head, the test merge on a pull request
-//!   ([`inputs_of`]): its directory, the cargo manifests, lockfile, toolchain file and the cargo
-//!   and nextest configuration that apply to it, and the CI setup that pins cargo-mutants and
-//!   nextest;
+//! - the files its build and tests read in the observed head, the test merge on a pull request
+//!   ([`inputs_of`]). For `xtask` that is the whole tree: its tests read the workflows, the ADRs,
+//!   the lint library's cases and toolchain, the hooks' settings and CODEOWNERS, and tidy's own
+//!   test checks every file. The lint library's tests read only `lints/`, with cargo's
+//!   configuration in `.cargo/` and the CI setup that pins the tools;
 //! - the diff that cargo-mutants is given, as the path and the base text of each mutated file:
 //!   their head text is among the inputs.
 //!
-//! A change to any of them changes the key, and the mutants run again. Only a run that reached
-//! an outcome is reused: a mutation run that caught or missed (exit 0 or 2), with a null-mutant
-//! run that passed where there are mutants, and no failure recorded for the workspace. A
-//! timeout, which can come from a slow runner, runs again.
+//! A change to any of them changes the key, and the mutants run again. Both parts are SHA-256
+//! digests ([`super::digest`]), so that no key can be matched on purpose with other inputs. Only
+//! a run that reached an outcome is reused: a mutation run that caught or missed (exit 0 or 2),
+//! with a null-mutant run that passed where there are mutants, and no failure recorded for the
+//! workspace. A timeout, which can come from a slow runner, runs again.
 //!
 //! **The judge** computes the key of the trees that the evidence observed and compares it with
 //! the one that a reused run records ([`check`]). Another key, or none, is no verdict: the
 //! outcomes were tested on other inputs. A run that records no [`REUSED`] is judged as it is,
 //! so observations without keys are read too.
 //!
-//! **What the key leaves out:** files outside the inputs that a test reads from the checkout at
-//! run time, such as the workflows and ADRs that some xtask tests read, and the versions of
-//! tools that the CI setup does not pin. A change to one of them between two observations does
-//! not run the mutants again. The merge queue's carried evidence leaves out the same and more,
-//! every change to the trusted core ([`super::carry`]), so evidence reused under this key is
-//! never older, by what it leaves out, than the evidence that a merge already accepts.
+//! **What the key leaves out:** what is not in the tree, such as the runner and the versions
+//! of tools that the CI setup does not pin.
 //!
 //! **Extending the key:** a key per mutant, rather than per workspace, would add the mutated
 //! function's text and the mutation to [`Key`], and keep [`Key::text`] as the one form that is
@@ -43,11 +41,11 @@
 use std::path::Path;
 use std::{fs, io};
 
+use super::digest::sha256_hex;
+use super::mutants::LISTED;
 use super::observations::{Observations, Run};
 use super::source::read_optional;
 use super::{Step, tree};
-use crate::dylint;
-use crate::dylint::FNV_OFFSET;
 
 /// The name under which a run records the key of the inputs it was tested on.
 pub(crate) const KEY: &str = "key";
@@ -66,22 +64,9 @@ const MUTANTS: &str = "mutants";
 const NULL: &str = "null";
 
 /// The build and test inputs of each workspace whose rule paths are mutated: paths relative
-/// to the root, a directory ending in `/`.
-const INPUTS: [(&str, &[&str]); 2] = [
-    (
-        "xtask",
-        &[
-            ".cargo/",
-            ".config/",
-            ".github/actions/setup/",
-            "Cargo.lock",
-            "Cargo.toml",
-            "rust-toolchain.toml",
-            "xtask/",
-        ],
-    ),
-    ("lints", &[".cargo/", ".github/actions/setup/", "lints/"]),
-];
+/// to the root, a directory ending in `/`, and `/` for the whole tree.
+const INPUTS: [(&str, &[&str]); 2] =
+    [("xtask", &["/"]), ("lints", &[".cargo/", ".github/actions/setup/", "lints/"])];
 
 /// The build and test inputs of `workspace`, as [`INPUTS`] lists them.
 #[must_use]
@@ -97,9 +82,9 @@ pub(crate) fn inputs_of(workspace: &str) -> &'static [&'static str] {
 pub(crate) struct Key {
     /// The workspace, by name.
     workspace: String,
-    /// The fingerprint of the workspace's inputs in the head ([`inputs_of`]).
+    /// The SHA-256 digest of the workspace's inputs in the head ([`inputs_of`]).
     inputs: String,
-    /// The fingerprint of the diff's base side: each mutated file's path and base text.
+    /// The SHA-256 digest of the diff's base side: each mutated file's path and base text.
     diff: String,
 }
 
@@ -118,24 +103,26 @@ impl Key {
     ) -> Result<Self, String> {
         assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
         assert!(mutated.is_sorted(), "the mutated files are in order, so the key is one");
-        let mut inputs_hash = FNV_OFFSET;
+        let mut inputs = Vec::new();
         for input in inputs_of(workspace) {
-            inputs_hash = dylint::fnv1a(inputs_hash, input.as_bytes());
-            inputs_hash = dylint::fnv1a(inputs_hash, input_fingerprint(head, input)?.as_bytes());
+            field(&mut inputs, input.as_bytes());
+            field(&mut inputs, input_fingerprint(head, input)?.as_bytes());
         }
-        let mut diff_hash = FNV_OFFSET;
+        let mut diff = Vec::new();
         for path in mutated {
-            diff_hash = dylint::fnv1a(diff_hash, path.as_bytes());
-            diff_hash = match read_optional(base, path)? {
-                Some(text) => dylint::fnv1a(dylint::fnv1a(diff_hash, &[0]), text.as_bytes()),
-                None => dylint::fnv1a(diff_hash, &[1]),
-            };
-            diff_hash = dylint::fnv1a(diff_hash, &[0xFF]);
+            field(&mut diff, path.as_bytes());
+            match read_optional(base, path)? {
+                Some(text) => {
+                    diff.push(0);
+                    field(&mut diff, text.as_bytes());
+                }
+                None => diff.push(1),
+            }
         }
         Ok(Self {
             workspace: workspace.to_owned(),
-            inputs: format!("{inputs_hash:016x}"),
-            diff: format!("{diff_hash:016x}"),
+            inputs: sha256_hex(&inputs),
+            diff: sha256_hex(&diff),
         })
     }
 
@@ -149,13 +136,52 @@ impl Key {
     }
 }
 
-/// The fingerprint of one input below `head`: a directory's tree ([`tree::fingerprint`]), a
-/// file's bytes, or a marker for an input that is not there.
+/// Appends `bytes` to `message` after their length, so that no two lists of fields encode to
+/// the same message.
+fn field(message: &mut Vec<u8>, bytes: &[u8]) {
+    let length = u64::try_from(bytes.len()).expect("a field shorter than 2^64 bytes");
+    let before = message.len();
+    message.extend_from_slice(&length.to_be_bytes());
+    message.extend_from_slice(bytes);
+    assert_eq!(message.len(), before + 8 + bytes.len(), "the length and the bytes");
+}
+
+/// The SHA-256 digest of every entry of the tree below `root` ([`tree::entries`]), in order:
+/// each one's path, a kind byte (0 for a file, 1 for a link, 2 for a refused entry) and what it
+/// stands for (the content, the link's target, or the reason and the content), each field after
+/// its length.
+fn tree_digest(root: &Path) -> io::Result<String> {
+    assert!(root.is_dir(), "a tree is a directory: {}", root.display());
+    let mut message = Vec::new();
+    for (path, entry) in tree::entries(root)? {
+        field(&mut message, path.as_bytes());
+        match entry {
+            tree::Entry::File(bytes) => {
+                message.push(0);
+                field(&mut message, &bytes);
+            }
+            tree::Entry::Link(target) => {
+                message.push(1);
+                field(&mut message, target.as_os_str().as_encoded_bytes());
+            }
+            tree::Entry::Refused { why, content } => {
+                message.push(2);
+                field(&mut message, why.as_bytes());
+                field(&mut message, &content);
+            }
+        }
+    }
+    Ok(sha256_hex(&message))
+}
+
+/// The digest of one input below `head`: a directory's tree ([`tree_digest`]), a file's bytes,
+/// or a marker for an input that is not there. The input `/` is the whole tree.
 ///
 /// # Errors
 ///
 /// An input that cannot be read.
 pub(crate) fn input_fingerprint(head: &Path, input: &str) -> Result<String, String> {
+    assert!(!input.is_empty(), "an input names a path, or `/` for the whole tree");
     let path = head.join(input.trim_end_matches('/'));
     let unreadable = |error: io::Error| format!("cannot read the input {input}: {error}");
     let metadata = match fs::symlink_metadata(&path) {
@@ -166,11 +192,11 @@ pub(crate) fn input_fingerprint(head: &Path, input: &str) -> Result<String, Stri
         Err(error) => return Err(unreadable(error)),
     };
     if input.ends_with('/') && metadata.is_dir() {
-        return tree::fingerprint(&path).map(|(fingerprint, _)| fingerprint).map_err(unreadable);
+        return tree_digest(&path).map_err(unreadable);
     }
     if !input.ends_with('/') && metadata.is_file() {
         let bytes = fs::read(&path).map_err(unreadable)?;
-        return Ok(format!("{:016x}", dylint::fnv1a(FNV_OFFSET, &bytes)));
+        return Ok(sha256_hex(&bytes));
     }
     Err(format!(
         "the input {input} is not a regular {}",
@@ -194,7 +220,7 @@ pub(crate) fn reusable(prior: &Observations, workspace: &str, key: &Key) -> Opti
         return None;
     }
     let mutation = prior.runs_of(workspace, MUTANTS).find(keyed)?;
-    let listed = mutation.files.get("listed").cloned().flatten()?;
+    let listed = mutation.files.get(LISTED).cloned().flatten()?;
     let null = prior.runs_of(workspace, NULL).find(keyed);
     let reached = matches!(mutation.exit, Some(0 | 2))
         && match null {
@@ -261,7 +287,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::PathBuf;
 
-    use super::{INPUTS, KEY, Key, REUSED, check, inputs_of, reusable};
+    use super::{INPUTS, KEY, Key, LISTED, REUSED, check, inputs_of, reusable};
     use crate::ratchet::Step;
     use crate::ratchet::observations::{Observations, Run};
     use crate::tidy::scratch::Scratch;
@@ -271,7 +297,7 @@ mod tests {
     fn run(mode: &str, exit: i32, key: &Key, listed: &str) -> Run {
         let mut files = BTreeMap::from([(KEY.to_owned(), Some(key.text()))]);
         if mode == "mutants" {
-            let _listed = files.insert("listed".to_owned(), Some(listed.to_owned()));
+            let _listed = files.insert(LISTED.to_owned(), Some(listed.to_owned()));
         }
         Run {
             subject: key.workspace.clone(),
@@ -295,8 +321,8 @@ mod tests {
         (scratch.root().join("base"), scratch.root().join("head"))
     }
 
-    // Goal: a change to any entry of a workspace's inputs, a directory or a file, changes that
-    // workspace's key, and leaves the other workspace's key as it is unless the entry is its
+    // Goal: a change below any entry of a workspace's inputs, each a directory, changes that
+    // workspace's key, and leaves the other workspace's key as it is unless the path is its
     // input too.
     #[test]
     fn every_input_is_in_the_key() {
@@ -310,7 +336,9 @@ mod tests {
         let mut changes = 0_u32;
         for (workspace, input) in entries {
             let before = keys();
-            let probe = input.strip_suffix('/').map_or(input.to_owned(), |dir| format!("{dir}/p"));
+            assert!(input.ends_with('/'), "{input}: every input is a directory");
+            let named = format!("{input}p");
+            let probe = named.trim_start_matches('/');
             changes += 1;
             scratch.write(&format!("head/{probe}"), &format!("change {changes}\n"));
             let after = keys();
@@ -318,15 +346,18 @@ mod tests {
                 let index = usize::from(name == "lints");
                 before[index] != after[index]
             });
-            let expected = names.map(|name| name == workspace || inputs_of(name).contains(&input));
+            let covers = |name: &str| {
+                inputs_of(name).iter().any(|own| probe.starts_with(own.trim_start_matches('/')))
+            };
+            let expected = names.map(|name| name == workspace || covers(name));
             assert_eq!(changed, expected, "{input}: which keys change, xtask's and lints'");
         }
-        assert_eq!(changes, 10, "every entry of both workspaces was changed");
+        assert_eq!(changes, 4, "every entry of both workspaces was changed");
     }
 
-    // Goal: the key changes with the workspace's own inputs, the base side of the diff and the
-    // set of mutated files; a document, the base's other files and the other workspace's own
-    // inputs leave it as it is.
+    // Goal: xtask's key changes with every file of the head, the lints' only with their own
+    // inputs; both change with the base side of the diff and the set of mutated files, and
+    // neither with the base's other files. An input of the wrong kind cannot be keyed.
     #[test]
     fn the_key_follows_the_inputs_and_the_diff() {
         let scratch = Scratch::new("ratchet-reuse-key");
@@ -335,29 +366,27 @@ mod tests {
         let key = || Key::of(&base, &head, "xtask", &[&rule]).unwrap();
         let lints = || Key::of(&base, &head, "lints", &[]).unwrap();
         let (first, first_lints) = (key(), lints());
-        assert!(first.text().starts_with("outcome-key-1 xtask inputs "), "{}", first.text());
-        scratch.write("head/docs/notes.md", "other notes\n");
+        let text = first.text();
+        assert!(text.starts_with("outcome-key-1 xtask inputs "), "{text}");
+        assert_eq!(text.len(), "outcome-key-1 xtask inputs  diff ".len() + 2 * 64, "{text}");
         scratch.write("base/xtask/src/other.rs", "core\n");
-        assert_eq!(key(), first, "neither a document nor the base's other files count");
-        scratch.write("head/xtask/tests/new.rs", "a test\n");
-        let tested = key();
-        assert_ne!(tested, first, "a test is an input");
-        assert_eq!(lints(), first_lints, "xtask's tests are not the lints' inputs");
-        scratch.write("head/Cargo.lock", "other lock\n");
-        let locked = key();
-        assert_ne!(locked, tested, "the lockfile is an input");
+        assert_eq!(key(), first, "the base's other files do not count");
+        scratch.write("head/docs/notes.md", "other notes\n");
+        let documented = key();
+        assert_ne!(documented, first, "xtask's tests read the documents");
+        assert_eq!(lints(), first_lints, "the lints' tests do not");
         scratch.write("head/.cargo/config.toml", "[build]\n");
         let configured = key();
-        assert_ne!(configured, locked, "an input that appears");
-        assert_ne!(lints(), first_lints, "the cargo configuration is the lints' input too");
+        assert_ne!(configured, documented, "an input that appears");
+        assert_ne!(lints(), first_lints, "the cargo configuration is the lints' input");
         scratch.write("base/xtask/src/tidy/text.rs", "fn z() {}\n");
         assert_ne!(key(), configured, "the diff's base side");
         let none = Key::of(&base, &head, "xtask", &[]).unwrap();
         assert_ne!(none, key(), "which files are mutated");
-        scratch.write("head/Cargo.toml/inner", "a directory where a file is an input\n");
-        assert!(Key::of(&base, &head, "xtask", &[&rule]).unwrap_err().contains("Cargo.toml"));
+        scratch.write("head/.github/actions/setup", "a file where a directory is an input\n");
+        assert!(Key::of(&base, &head, "lints", &[]).unwrap_err().contains("setup"));
         assert!(INPUTS.iter().all(|(_, inputs)| inputs.is_sorted()), "keep the inputs sorted");
-        assert_eq!(inputs_of("lints").len(), 3);
+        assert_eq!(inputs_of("xtask"), ["/"], "xtask's tests read the whole tree");
     }
 
     // Goal: only a run pair that reached an outcome under the same key is reused, marked with

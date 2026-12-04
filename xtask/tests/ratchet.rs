@@ -1221,8 +1221,8 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
 }
 
 // Goal: an observation given the previous one takes its mutation and null-mutant runs when the
-// workspace's inputs and diff are the same, and runs no mutant (ADR-20261204-1241): a new
-// document leaves them, and the judge passes with a note. A new test in the workspace runs them
+// workspace's inputs and diff are the same, and runs no mutant (ADR-20261204-1241), and the
+// judge passes with a note. xtask's inputs are the whole tree, so a new document runs them
 // again. A reused run judged against trees whose key differs is no verdict, the null run too.
 #[test]
 fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
@@ -1239,7 +1239,6 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     assert_eq!(of(&first, "null", "key").as_deref(), Some(key.as_str()), "so does its null run");
     assert_eq!(of(&first, "mutants", "reused"), None, "a fresh run");
     let diff = case.place.path("work/mutants-xtask.diff");
-    write(&case.head(), "docs/later.md", "A document, which no test of xtask builds.\n");
     fs::remove_file(&diff).expect("the first run wrote its diff");
     tools.prior = Some(first.clone());
     let second = observed_cleanly(&case.base(), &case.head(), &tools);
@@ -1251,13 +1250,14 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     let reused = verdict.notes.iter().any(|note| note.contains("reuses the outcomes"));
     assert!(reused, "{}", verdict.summary());
     let mut mixed = second.clone();
-    let other = "outcome-key-1 xtask inputs 0000000000000000 diff 0000000000000000";
+    let zeros = "0".repeat(64);
+    let other = format!("outcome-key-1 xtask inputs {zeros} diff {zeros}");
     for run in mixed.runs.iter_mut().filter(|run| run.mode == "null") {
-        let _replaced = run.files.insert("key".to_owned(), Some(other.to_owned()));
+        let _replaced = run.files.insert("key".to_owned(), Some(other.clone()));
     }
     let null = judge(&case.base(), &case.head(), &mixed, &tools).expect_err("another null key");
     assert!(null.contains("the null run of xtask reuses") && null.contains("other inputs"));
-    write(&case.head(), "xtask/tests/later.rs", "// A new test is an input.\n");
+    write(&case.head(), "docs/later.md", "A document, which some xtask tests read.\n");
     let mut moved = second.clone();
     moved.head = tree::fingerprint(&case.head()).expect("readable").0;
     let error = judge(&case.base(), &case.head(), &moved, &tools).expect_err("other inputs");

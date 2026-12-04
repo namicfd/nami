@@ -5,10 +5,11 @@
 - Amends: ADR-0022 (point 3, the Mutants row: where a mutation run's outcomes may come from;
   point 5, the jobs: what `ratchet (pull request head)` gives `ratchet (head)`)
 - Summary: A pull request's new head reuses the mutation and null-mutant runs of its previous
-  observation for each workspace whose outcome key is the same: the workspace's build and test
-  inputs in the head, and the base text of each mutated file. The judge computes the key again
-  from the trees and gives no verdict when a reused run's key differs. A changed input runs the
-  mutants again.
+  observation for each workspace whose outcome key is the same: the files that the workspace's
+  build and tests read in the head (for `xtask` the whole tree, for `lints` its own directory
+  and the configuration that applies to it), and the base text of each mutated file. The judge
+  computes the key again from the trees and gives no verdict when a reused run's key differs.
+  A changed input runs the mutants again.
 
 ## Context
 
@@ -23,34 +24,28 @@ carried evidence, which no longer exists on `main`.
 The repeated runs happen before the queue. `ratchet (head)` observes every push of a rule-path
 pull request from scratch: GitHub's test merge of the pull request head into `main` as it is at
 that moment. It runs every mutant of the rule-path diff again, even when nothing that the runs
-depend on changed in that test merge since the previous observation:
-
-- for a lint change, any push while `main` brought no change below `lints/`, which few pull
-  requests touch;
-- for any change, a fix to the ADR, the description of a check in `docs/`, or anything else
-  outside the workspace, which review rounds often ask for, while `main` did not move in the
-  workspace's inputs;
-- the push that ADR-0022 asks for after a merge group's carried diff differs, for the
-  workspace whose diff and inputs did not change.
-
-Each such push costs the whole mutation run again, 10 to 40 minutes of the checks runner.
+depend on changed in that test merge since the previous observation. For a lint change that is
+any push outside `lints/` while `main` brought no change below `lints/`, such as a fix to the
+ADR or to the description of a check, which review rounds often ask for. Each such push costs
+the whole mutation run again, 10 to 40 minutes of the checks runner.
 
 ## Decision
 
 1. **The outcome key.** The key of a workspace's mutation run (`ratchet::reuse::Key`) is:
-   - the fingerprint of the workspace's build and test inputs in the observed head, which on a
-     pull request is GitHub's test merge, so `main`'s side counts too: for `xtask` the
-     directories `xtask/`, `.cargo/`, `.config/` and `.github/actions/setup/` and the files
-     `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`; for `lints` the directories `lints/`,
-     `.cargo/` and `.github/actions/setup/`. They hold the code and tests, the lockfile, the
-     toolchain, cargo's and nextest's configuration, and the pinned versions of cargo-mutants
-     and nextest;
+   - the digest of the files that the workspace's build and tests read in the observed head,
+     which on a pull request is GitHub's test merge, so `main`'s side counts too. For `xtask`
+     that is the whole tree: its tests read the workflows, the ADRs, the lint library's cases,
+     the hooks' settings and CODEOWNERS, and tidy's own test checks every file. For `lints` it
+     is the directories `lints/` (the code, tests, UI cases, lockfile and pinned nightly),
+     `.cargo/` (cargo's configuration) and `.github/actions/setup/` (the pinned versions of
+     cargo-mutants and nextest);
    - the path and base text of each mutated file, which with its head text (an input) decide
      the diff that cargo-mutants is given, and so which mutants it lists.
 
-   Every fresh mutation and null-mutant run whose key can be read records it; one that cannot
-   be read is said on stderr, and those runs are never reused. The key is one line that starts
-   with its version, `outcome-key-1`.
+   Both parts are SHA-256 digests over length-prefixed fields, so that no other inputs can be
+   made on purpose to give the same key. Every fresh mutation and null-mutant run whose key can
+   be read records it; one that cannot be read is said on stderr, and those runs are never
+   reused. The key is one line that starts with its version, `outcome-key-1`.
 2. **Reuse.** `ratchet observe --prior <file>` reads the pull request's previous observations.
    For a workspace whose key equals the key that a previous mutation run records, the observer
    takes that run and its null-mutant run as they are, marked with the observation they came
@@ -73,14 +68,18 @@ Each such push costs the whole mutation run again, 10 to 40 minutes of the check
 
 ## Enforcement
 
-- `ratchet::reuse` tests: `the_key_follows_the_inputs_and_the_diff` (a change to each entry of
-  each workspace's inputs, the base side of the diff and the set of mutated files change the key;
-  a document and the other workspace's own inputs do not), `only_outcomes_under_the_same_key_are_reused` (point 2's conditions) and
+- `ratchet::reuse` tests: `every_input_is_in_the_key` (a change below each input of each
+  workspace changes that workspace's key, and the other's only where the path is its input
+  too), `the_key_follows_the_inputs_and_the_diff` (a document changes xtask's key and not the
+  lints'; the base side of the diff and the set of mutated files change it; the base's other
+  files do not), `only_outcomes_under_the_same_key_are_reused` (point 2's conditions) and
   `the_judge_checks_a_reused_run_s_key` (point 3).
-- `a_new_head_reuses_the_outcomes_of_the_same_inputs` (`xtask/tests/ratchet.rs`): with the
-  previous observation, a head with a new document runs no cargo-mutants and passes with the
-  reuse note; the same reused run judged against a head with a new test is no verdict; observed
-  again, that head runs the mutants under another key.
+- `ratchet::digest::sha256_matches_the_standard_vectors`: the digest is FIPS 180-4's.
+- `a_new_head_reuses_the_outcomes_of_the_same_inputs` (`xtask/tests/ratchet.rs`): observed
+  again with the previous observation, the same head runs no cargo-mutants and passes with the
+  reuse note; a reused null run under another key is no verdict; the reused runs judged against
+  a head with a new document are no verdict; observed again, that head runs the mutants under
+  another key.
 - Point 4 is workflow text in `guardrails.yml`; nothing tests it. A step that finds nothing, or
   a wrong observation, costs a fresh run or no verdict, never a pass, because the judge checks
   every reused run's key.
@@ -90,23 +89,14 @@ Each such push costs the whole mutation run again, 10 to 40 minutes of the check
 - A push that leaves a workspace's key unchanged takes seconds for that workspace's mutants
   instead of minutes (Evidence). The key follows the test merge, so it changes whenever `main`
   moved in the workspace's inputs since the previous observation, whether or not the pull
-  request merged `main`. Lint pull requests gain the most: `main` rarely moves below `lints/`.
-  An xtask rule pull request gains only on pushes outside its inputs while `main` did not move
-  below `xtask/`; most days some pull request changes a file there, and then every mutant runs
-  again, as without this ADR.
-- **What the key leaves out, the known limit.** A test may read files of the checkout at run
-  time that are not among the inputs: some xtask tests read the workflows, the ADRs or
-  `docs/TIGER_STYLE.md`. A change to one of them between two observations does not run the
-  mutants again, so a mutant that only such a file's old content caught counts as caught. The
-  merge queue's carried evidence already leaves out the same and more, every change to the
-  trusted core (ADR-0022, point 5), so the reused evidence is never older, by what it leaves
-  out, than evidence that a merge accepts today. Adding `docs/` and `.github/` to the inputs
-  would close the gap and leave almost no push to reuse.
-- Tool versions outside the CI setup, such as a local cargo-mutants, are not in the key. In CI
-  the setup action pins them, and it is an input.
-- The key is built from two 64-bit FNV-1a hashes, of the inputs and of the diff's base side,
-  like the tree fingerprints, which stops honest mistakes,
-  not a chosen collision: the threat model of ADR-0022, point 4.
+  request merged `main`. Lint pull requests gain: `main` rarely moves below `lints/`, and their
+  review rounds often change only the ADR or other text. An xtask rule pull request gains only
+  when its test merge did not change at all, since every file is an input, so for xtask this
+  ADR changes almost nothing today; a key per mutant (#404) is what can make its reuse useful.
+- **What the key leaves out, the known limit:** what is not in the tree, such as the runner and
+  the versions of tools that the CI setup does not pin, like a local cargo-mutants. In CI the
+  setup action pins them, and it is an input. For `lints`, a file outside its inputs that a
+  test came to read would not be in the key; today the lint library's tests read only `lints/`.
 - A store of nightly outcomes keyed per mutant (#404) extends `ratchet::reuse::Key` with the
   mutated function's text and the mutation, under a new key version.
 
@@ -114,11 +104,16 @@ Each such push costs the whole mutation run again, 10 to 40 minutes of the check
 
 - **Reuse in the merge queue only, as #403 proposed.** The queue already reuses everything it
   can (Context); there was nothing to save there.
-- **Key on the whole head tree.** Sound against every file a test reads, but a push that
-  changes nothing at all is the only one that could reuse it, which a re-run already covers.
+- **For xtask, key on its build inputs only** (`xtask/`, the manifests, lockfile, toolchain and
+  configuration). That would reuse across a push that changes only documents, but xtask's tests
+  read files outside those (the workflows, the ADRs, every file for tidy's own test), so a
+  mutant caught only by a file's old content would still count as caught.
 - **Key on the mutated files only.** Reuses after almost every merge of `main`, but a test
   added or removed elsewhere in the crate would not run the mutants again: a mutant that a
   deleted test caught would still count as caught.
+- **FNV-1a, as the tree fingerprints use.** A key that lets evidence through must resist a
+  collision made on purpose, which a 64-bit FNV-1a does not; no crate may be added
+  (ADR-0001), so SHA-256 is written in `ratchet::digest` and pinned by the standard's vectors.
 - **Let the judge fetch the previous observation itself.** It would need the earlier trees as
   well as the record, as the carried evidence does. Recording the key in each run lets the judge
   check a reused run against the trees it already has.
@@ -131,8 +126,10 @@ Each such push costs the whole mutation run again, 10 to 40 minutes of the check
   The same head with a new file in `docs/` and `--prior` set to the first observation took
   85 s (building the head's xtask, the corpus and end to end), and ran no cargo-mutants. Both
   observations judged the same: 64 mutants, none missed, and the same verdict and unproven
-  items. On a quiet host the mutation run is the 640 s of Context, so a push that keeps the
-  key saves about that much there.
+  items. That run used an earlier, narrower key for xtask, under which a document was not an
+  input; under this ADR's key that push runs the mutants again. The figures stand for any push
+  that keeps a workspace's key: on a quiet host the mutation run is the 640 s of Context, so
+  such a push saves about that much.
 - Merge group runs of 2026-12-04 (47322884748, 47327823255): `ratchet (head)` with `--no-mutants`
   took 12 to 13 minutes on GitHub's runners with a cold cache, none of it mutation testing.
 - Research notes on #403 (session b99515b8, 2026-12-04): keys per whole crate reused 0% of

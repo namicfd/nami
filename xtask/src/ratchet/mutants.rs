@@ -141,7 +141,7 @@ fn run_flags(jobs: usize) -> [String; 6] {
 }
 
 /// The name under which an observation keeps how many mutants cargo-mutants listed.
-const LISTED: &str = "listed";
+pub(crate) const LISTED: &str = "listed";
 /// cargo-mutants' outcomes file, which an observation keeps under the same name.
 const OUTCOMES: &str = "outcomes.json";
 /// cargo-mutants' list of missed mutants, which an observation keeps under the same name.
@@ -557,7 +557,13 @@ fn mutation_step(inputs: &Inputs<'_>, starts: &mut Starts, verdict: &mut Verdict
 /// An input or a mutated file that cannot be read.
 fn observed_key(inputs: &Inputs<'_>, workspace: &Workspace) -> Result<reuse::Key, String> {
     let (base, head) = inputs.observed;
-    assert!(base.is_absolute() && head.is_absolute(), "the observed trees have absolute paths");
+    if !(base.is_absolute() && head.is_absolute()) {
+        return Err(format!(
+            "the observed trees {} and {} have no absolute paths",
+            base.display(),
+            head.display()
+        ));
+    }
     let mutated = sources(head, inputs.rule_paths, workspace);
     assert!(mutated.is_sorted(), "the rule paths are in order");
     reuse::Key::of(base, head, workspace.name, &mutated)
