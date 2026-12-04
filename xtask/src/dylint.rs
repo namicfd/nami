@@ -11,6 +11,19 @@
 //! gpui, which `taskui` depends on, until the lints move to a nightly that can
 //! (ADR-20261203-0900). Every other member is linted, under `apps/` or not. The root
 //! toolchain still builds, tests and lints the skipped members with clippy.
+//!
+//! The check of the workspace is incremental, as cargo's `dev` profile is by default, even
+//! where the user's cargo configuration turns incremental compilation off, as a host that
+//! caches builds with sccache does: sccache cannot cache incremental crates. The dylint driver
+//! compiles every workspace crate itself, past such a cache, so without incremental state each
+//! change re-lints its crate from scratch. [`INCREMENTAL`] goes after `--`, which cargo-dylint
+//! passes to the `cargo check` of the workspace only. The lint library, which cargo-dylint
+//! builds in a cargo command of its own, keeps the user's setting and stays cacheable.
+//!
+//! That the lints report the same diagnostics as a check from scratch rests on rustc's
+//! incremental design: rustc replays the diagnostics of the parts it reuses, and the library's
+//! fingerprint in `DYLINT_RUSTFLAGS` is a `--cfg`, an option that rustc tracks, so a changed
+//! library starts the incremental state afresh.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -36,8 +49,12 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01B3;
 /// (ADR-20261203-0900). Each needs a crate that the lints' nightly cannot build.
 pub const SKIPPED: [&str; 1] = ["taskui"];
 
+/// The option of `cargo check` that makes the check of the workspace incremental, whatever the
+/// user's cargo configuration says.
+pub const INCREMENTAL: [&str; 2] = ["--config", "build.incremental=true"];
+
 /// The arguments of `cargo`: every lint on every workspace member and target, except the
-/// members that [`SKIPPED`] names.
+/// members that [`SKIPPED`] names, checked incrementally ([`INCREMENTAL`]).
 #[must_use]
 pub fn arguments() -> Vec<String> {
     let mut arguments: Vec<String> =
@@ -47,6 +64,7 @@ pub fn arguments() -> Vec<String> {
         arguments.extend(["--exclude".to_owned(), member.to_owned()]);
     }
     arguments.extend(["--all-targets", "--locked"].map(str::to_owned));
+    arguments.extend(INCREMENTAL.map(str::to_owned));
     arguments
 }
 
@@ -137,13 +155,13 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
-    use super::{FNV_OFFSET, SKIPPED, arguments, fingerprint, fnv1a, rustflags};
+    use super::{FNV_OFFSET, INCREMENTAL, SKIPPED, arguments, fingerprint, fnv1a, rustflags};
 
     /// The members that cargo checks with `arguments`, out of `members`, which are (package
     /// name, directory) pairs: all of them under `--workspace`, less each `--exclude`d name.
     /// The directory plays no part, as in cargo, which excludes by package name. Any argument
-    /// for cargo other than these and `--all-targets` and `--locked` fails, so that no other
-    /// way to select packages can slip past this model.
+    /// for cargo other than these, `--all-targets`, `--locked` and the [`INCREMENTAL`]
+    /// configuration fails, so that no other way to select packages can slip past this model.
     fn linted<'member>(
         arguments: &[String],
         members: &[(&'member str, &str)],
@@ -156,20 +174,19 @@ mod tests {
             .collect();
         assert!(cargo.contains(&"--workspace"), "every member is selected: {cargo:?}");
         let mut excluded = Vec::new();
-        let mut names_package = false;
+        let mut option = None;
         for &word in &cargo {
-            if names_package {
-                excluded.push(word);
-                names_package = false;
-                continue;
-            }
-            match word {
-                "--exclude" => names_package = true,
-                "--workspace" | "--all-targets" | "--locked" => {}
-                other => panic!("an argument this model does not know: {other}"),
+            match option.take() {
+                Some("--exclude") => excluded.push(word),
+                Some(_) => assert_eq!(word, INCREMENTAL[1], "the only configuration it sets"),
+                None => match word {
+                    "--exclude" | "--config" => option = Some(word),
+                    "--workspace" | "--all-targets" | "--locked" => {}
+                    other => panic!("an argument this model does not know: {other}"),
+                },
             }
         }
-        assert!(!names_package, "--exclude names a package: {cargo:?}");
+        assert!(option.is_none(), "every option has its value: {cargo:?}");
         members.iter().map(|&(name, _)| name).filter(|name| !excluded.contains(name)).collect()
     }
 
@@ -258,8 +275,21 @@ mod tests {
         let command = arguments();
         assert_eq!(linted(&command, &members), ["kernels", "viewer"], "{command:?}");
         assert_eq!(SKIPPED, ["taskui"], "only taskui is skipped");
-        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked";
+        let expected = "dylint --all -- --workspace --exclude taskui --all-targets --locked \
+                        --config build.incremental=true";
         assert_eq!(command.join(" "), expected, "the command cargo runs");
+    }
+
+    // Goal: the check of the workspace is incremental whatever the user's cargo configuration
+    // says, and only the check: the option follows `--`, which cargo-dylint passes to `cargo
+    // check`, and not to the build of the lint library.
+    #[test]
+    fn the_check_is_incremental() {
+        assert_eq!(INCREMENTAL, ["--config", "build.incremental=true"], "overrides the user's");
+        let command = arguments();
+        let separator = command.iter().position(|word| word == "--").unwrap();
+        let option = command.windows(2).position(|pair| pair == INCREMENTAL).unwrap();
+        assert!(separator < option, "the option goes to `cargo check`: {command:?}");
     }
 
     // Goal: the caller's own flags are kept, and the marker names the fingerprint in 16 hex
