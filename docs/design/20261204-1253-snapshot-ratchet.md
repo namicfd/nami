@@ -3,8 +3,8 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0022 (point 3, the tidy corpus and end to end; point 5, the judge's steps),
-  ADR-20261201-1517 (generated files are not committed: the snapshots are, one per rule id;
-  point 1)
+  ADR-20261201-1517 (the principle of its title, that generated files are not committed: the
+  snapshots are, one per rule id; its numbered points stay)
 - Summary: Every tidy rule has a committed snapshot, `xtask/fixtures/tidy/<id>.snapshot`: its
   table rows and what tidy reports on its fixtures at fixed paths. `just check` and Bazel check
   it from cache, and `cargo xtask ratchet snapshot --update` writes it but refuses a loosening.
@@ -57,11 +57,14 @@ That is why this ADR thins no placement: the spot check is all of them.
    This amends ADR-20261201-1517, which stopped committing generated files: the snapshots are
    generated and committed, and `just check` fails when one is stale. That ADR's problem was
    that every ADR or rule PR changed the same file, so each merge made the other open PRs
-   conflict or fail in the queue. The snapshots do not reopen it: the file is one per id, so two
-   rule PRs share a snapshot file only when both change what one rule's cases report, and then
-   they change the same rule anyway. A lint's UI cases already work this way, with their
-   `.stderr` files, and the ratchet already requires the base's run to reproduce them. The ADR
-   index and `docs/RULES.md` stay uncommitted.
+   conflict or fail in the queue. The snapshots do not reopen it: the file is one per id, so an
+   ADR PR changes none, and two rule PRs share a snapshot file only when both change what some
+   rule reports on one id's cases. That includes a rule that fires on another rule's case,
+   which changes that rule's snapshot (point 7). So two rule PRs collide only when their rules
+   meet on one case, not whenever both are open, and the second PR's conflict is then in the
+   few lines of that one file, which `--update` regenerates. A lint's UI cases already work this way, with their `.stderr`
+   files, and the ratchet already requires the base's run to reproduce them. The ADR index and
+   `docs/RULES.md` stay uncommitted (its points 1 to 4).
 
 2. **The check.** A unit test regenerates every snapshot with the tree's own tidy and compares it
    with the committed files byte for byte (`the_committed_snapshots_are_current`). `just check`
