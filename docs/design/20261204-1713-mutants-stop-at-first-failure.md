@@ -45,8 +45,10 @@ the mutant as caught.
    and `mutants (full)`, such a mutant counts as caught, not timed out, so its shard no longer
    fails on it. In the required `ratchet`, the same holds when the hanging test starts 180 s or
    more into the run: the mutant counts as caught, where it gave no verdict. A mutant whose only
-   effect is a hang still times out. If `mutants (diff)` becomes a required check, the code owner
-   decides again whether this flag stays.
+   effect is a hang is unchanged: it times out in `mutants (diff)` and `mutants (full)`, and in
+   the ratchet nextest catches it when the hang starts within 180 s and it times out otherwise.
+   If `mutants (diff)` becomes a required check, the code owner decides again whether this flag
+   stays.
 3. **The lints workspace and the ratchet's null mutant are unchanged.** `lints/` is its own
    workspace, with no `.cargo/mutants.toml`, and runs `cargo test`. The null mutant runs without
    the flag. It must pass every test, and the flag acts only after a failure. Its docs in
