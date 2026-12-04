@@ -31,43 +31,43 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 
 ## Decision
 
-1. **The key is what the mutated function shows.** A mutant's key is the SHA-256 digest of
-   the recipe's version, the arguments that cargo-mutants runs with (`MUTANTS_ARGS`), the
-   fingerprints of the files that decide how every mutant is built and tested (`.cargo/`,
-   `.config/`, `.github/actions/setup/`, which pins cargo-mutants' version, `Cargo.lock`,
-   `Cargo.toml` and `rust-toolchain.toml`, taken as the ratchet's outcome key takes an input,
-   ADR-20261204-1241), the mutated package's name and `Cargo.toml`, the file's path, the function's name, return type and text (the lines it
-   spans, attributes and doc comments included), and the mutation's genre, replacement and
-   span relative to the function's first line (`xtask/src/mutants/key.rs`). The tests are not
-   in the key, nor are the files they read (workflows, ADRs, fixtures and the rest of the tree,
-   which is why the ratchet's own inputs of the root workspace are the whole tree): cargo-mutants
-   runs the package's whole suite against every mutant, and that suite and those files change
-   in most merges, so a key on them would reuse nothing. Neither is the rest of the package's
-   code. The key is its own, not an extension of `ratchet::reuse::Key` as ADR-20261204-1241
-   foresaw: that key covers a workspace's inputs and a diff, and this one a single mutant. It
-   takes that key's digest, field encoding and input fingerprints, because a stored outcome
-   stands in for a test and so must resist a collision made on purpose (ADR-20261204-1241,
-   alternative "FNV-1a").
-2. **Every stored outcome is tested again within seven nights.** Each night tests, in this
-   order: the stored outcomes that are seven nights old or older (or dated after tonight, which
-   only a wrong store can hold), oldest first; every mutant whose key the store lacks, in the
-   listing's order; then more of the oldest stored outcomes, until at least `ceil(stored / 7)`
-   of them are tested again (`xtask/src/mutants/plan.rs`). This revalidation bounds what the key
-   leaves out (a weakened or added test, a changed file that a test reads, a change in code
-   that the function calls or that calls it) to seven nights, the bound that the rotation gave every mutant. Overdue outcomes come
-   first, so a night that fell short (a dropped night, a shard out of time, a day of many new
-   mutants) is made up on the nights after instead of leaving a backlog that the fixed seventh
-   never clears. A night tests at most four shards of 250 mutants, as before. A workspace too
-   large for that no longer gets fuller shards (ADR-20261202-1025, point 2): what does not fit
-   waits for the next night, and the record says so and fails while any mutant has no outcome
-   or a stale one.
-3. **The night reports on every mutant and fails on any gap.** After the shards, a record job
-   writes the new store (one entry per listed mutant that has an outcome: tonight's, or its
-   stored one) and reports every mutant's last outcome. Tonight's outcomes are dated by the
-   night of the plan, so a record that runs again on a later day dates them as when they ran. It fails when any listed mutant is missed or timed out,
-   tonight or in the store; has no outcome yet; has an outcome more than seven nights old; was
-   planned tonight and not tested; or when a shard's outcome names a mutant that the listing
-   does not hold. Each shard still fails on its own misses, timeouts and time, as before.
+1. **The key is what the mutated function shows.** A mutant's key is the SHA-256 digest of the
+   recipe's version, the arguments that cargo-mutants runs with (`MUTANTS_ARGS`), the fingerprints
+   of the files that decide how every mutant is built and tested (`.cargo/`, `.config/`,
+   `.github/actions/setup/`, which pins cargo-mutants' version, `Cargo.lock`, `Cargo.toml` and
+   `rust-toolchain.toml`, taken as the ratchet's outcome key takes an input, ADR-20261204-1241), the
+   mutated package's name and `Cargo.toml`, the file's path, the function's name, return type and
+   text (the lines it spans, attributes and doc comments included), and the mutation's genre,
+   replacement and span relative to the function's first line (`xtask/src/mutants/key.rs`). The
+   tests are not in the key, nor are the files they read (workflows, ADRs, fixtures and the rest of
+   the tree, which is why the ratchet's own inputs of the root workspace are the whole tree):
+   cargo-mutants runs the package's whole suite against every mutant, and that suite and those files
+   change in most merges, so a key on them would reuse nothing. Neither is the rest of the package's
+   code. The key is its own, not an extension of `ratchet::reuse::Key` as ADR-20261204-1241 foresaw:
+   that key covers a workspace's inputs and a diff, and this one a single mutant. It takes that
+   key's digest, field encoding and input fingerprints, because a stored outcome stands in for a
+   test and so must resist a collision made on purpose (ADR-20261204-1241, alternative "FNV-1a").
+2. **Every stored outcome is tested again within seven nights.** Each night tests, in this order:
+   the stored outcomes that are seven nights old or older (or dated after tonight, which only a
+   wrong store can hold), oldest first; every mutant whose key the store lacks, in the listing's
+   order; then more of the oldest stored outcomes, until at least `ceil(stored / 7)` of them are
+   tested again (`xtask/src/mutants/plan.rs`). This revalidation bounds what the key leaves out (a
+   weakened or added test, a changed file that a test reads, a change in code that the function
+   calls or that calls it) to seven nights, the bound that the rotation gave every mutant. Overdue
+   outcomes come first, so a night that fell short (a dropped night, a shard out of time, a day of
+   many new mutants) is made up on the nights after instead of leaving a backlog that the fixed
+   seventh never clears. A night tests at most four shards of 250 mutants, as before. A workspace
+   too large for that no longer gets fuller shards (ADR-20261202-1025, point 2): what does not fit
+   waits for the next night, and the record says so and fails while any mutant has no outcome or a
+   stale one.
+3. **The night reports on every mutant and fails on any gap.** After the shards, a record job writes
+   the new store (one entry per listed mutant that has an outcome: tonight's, or its stored one) and
+   reports every mutant's last outcome. Tonight's outcomes are dated by the night of the plan, so a
+   record that runs again on a later day dates them as when they ran. It fails when any listed
+   mutant is missed or timed out, tonight or in the store; has no outcome yet; has an outcome more
+   than seven nights old; was planned tonight and not tested; or when a shard's outcome names a
+   mutant that the listing does not hold. Each shard still fails on its own misses, timeouts and
+   time, as before.
 4. **Only the nightly run on `main` writes the store.** The store is a text file in the
    Actions cache under keys that start with `mutants-store-1-`. The record job saves it only
    in a scheduled or dispatched run of `post-merge.yml` on `main`, and only from the outcomes
@@ -155,10 +155,10 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 
 - **Keep the rotation.** Rejected: a change waits up to seven nights, and each report covers a
   seventh.
-- **Key on the test code too, or on the ratchet's inputs of the root workspace.** Rejected for
-  now: the tests that run against a mutant are the package's whole suite, and the ratchet's
-  inputs of the root workspace are the whole tree, so the key would change in nearly every
-  merge, as a key on the whole crate did on every measured day. Coverage-based test selection (#405) would let a key name
+- **Key on the test code too, or on the ratchet's inputs of the root workspace.** Rejected for now:
+  the tests that run against a mutant are the package's whole suite, and the ratchet's inputs of the
+  root workspace are the whole tree, so the key would change in nearly every merge, as a key on the
+  whole crate did on every measured day. Coverage-based test selection (#405) would let a key name
   only the tests that cover the function; then this can change.
 - **Retest every stored miss every night.** Rejected: one home-runner shard of 242 mutants had
   21 misses on 2026-12-04, so the workspace likely has hundreds, at about a minute each.
