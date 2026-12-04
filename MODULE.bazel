@@ -135,20 +135,9 @@ http_archive(
           "cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz",
 )
 
-# The RustSec advisory database at a fixed commit of its main branch (2026-12-03).
-ADVISORY_DB_COMMIT = "7a3b44c6877a878e00632e8177af5636e07403ee"
-
-http_archive(
-    name = "advisory_db",
-    build_file_content = """
-exports_files(["README.md"])
-
-filegroup(name = "advisory_db", srcs = glob(["**"]), visibility = ["//visibility:public"])
-""",
-    sha256 = "00b62256dd65661f344c8e003d22a7ec21099ed0f52b2c354abf174a83830b55",
-    strip_prefix = "advisory-db-" + ADVISORY_DB_COMMIT,
-    url = "https://github.com/rustsec/advisory-db/archive/{}.tar.gz".format(ADVISORY_DB_COMMIT),
-)
+# The RustSec advisory database at a pinned commit, in a file of its own that the scheduled bump
+# rewrites (bazel/bump-advisory-db.sh, ADR-20261204-1031).
+include("//bazel:advisory_db.MODULE.bazel")
 
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:
 # the workspace with all features (deny.toml), and taskui with its defaults (apps/deny.toml).
