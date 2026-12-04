@@ -136,8 +136,8 @@ Each reviewer ends with a `FINDINGS … END` block.
    - **Ask for no extra machinery** (ADR-20261204-1959; AGENTS.md, "Be pragmatic"). Do not ask
      for a quiet skip, a shadow or side-by-side run, a trial period or an extra toggle to
      soften a failure, or for a new expensive check on every pull request: drop a suggestion
-     that only asks for one, and drop that request from a finding. Instead, a pull request that adds such machinery gets a finding that asks for
-     the simpler design: let it fail hard, with one plain switch or fallback back. The
+     that only asks for one, and drop that request from a finding. A pull request that adds
+     such machinery gets a finding that asks for the simpler design: let it fail hard, with one plain switch or fallback back. The
      blocking cases above are unchanged (the ADR's point 8): failing hard means a check
      fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
      or skips a test still blocks, and a finding that is a blocking case still blocks
