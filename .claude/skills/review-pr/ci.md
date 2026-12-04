@@ -133,14 +133,15 @@ Each reviewer ends with a `FINDINGS … END` block.
      a check, which needs a policy ADR and the maintainer; and a route that lets external
      input reach or steer an agent, a review or CI: issues and comments by authors that
      ADR-0021 does not trust, or a fork's pull request (ADR-20261129-0635, ADR-0023).
-   - **Ask for no extra machinery** (ADR-20261204-1959; AGENTS.md, "Be pragmatic"). Drop any
-     finding or suggestion that asks for a quiet skip, a shadow or side-by-side run, a trial
-     period or an extra toggle to soften a failure, or for an expensive check on every pull
-     request. Instead, a pull request that adds such machinery gets a finding that asks for
+   - **Ask for no extra machinery** (ADR-20261204-1959; AGENTS.md, "Be pragmatic"). Do not ask
+     for a quiet skip, a shadow or side-by-side run, a trial period or an extra toggle to
+     soften a failure, or for a new expensive check on every pull request: drop a suggestion
+     that only asks for one, and drop that request from a finding. Instead, a pull request that adds such machinery gets a finding that asks for
      the simpler design: let it fail hard, with one plain switch or fallback back. The
      blocking cases above are unchanged (the ADR's point 8): failing hard means a check
      fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
-     or skips a test still blocks.
+     or skips a test still blocks, and a finding that is a blocking case still blocks
+     whatever its fix.
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,

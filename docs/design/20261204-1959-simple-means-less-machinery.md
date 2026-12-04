@@ -20,7 +20,9 @@ request cost a review round and often the maintainer's time.
 On 2026-12-04 (about 01:15 UTC) the maintainer asked, through their proxy, to make a set of
 principles durable for every agent and the CI reviewer, "so reviewers stop asking for extra
 machinery". In their words: "the simple solution is to not build anything special and just
-let it fail hard and flip the toggle".
+let it fail hard and flip the toggle". On expensive per-PR checks they said, about the runs of
+PR #356: "let's please kill 356 and wait until per-PR mutation checks were turned off. this
+is crazy."
 
 ## Decision
 
@@ -28,7 +30,7 @@ These are the maintainer's decisions of 2026-12-04:
 
 1. **Pragmatic over thorough.** Prefer the simplest thing that works. Small, related issues
    may share one PR (ADR-20261203-1940 point 7, as amended by ADR-20261204-1631), and small,
-   related plan tasks are merged into one task in the plan (its point 6).
+   related plan tasks may be merged into one task in the plan, on its point 6's conditions.
 2. **Simple means less machinery, not quieter failure.** Do not build special-case logic to
    soften a failure: no quiet skips, shadow or side-by-side runs, trial periods or extra
    toggles. Let it fail hard, and keep one plain switch or fallback to go back.
@@ -46,11 +48,13 @@ These are the maintainer's decisions of 2026-12-04:
    weakened check and a route for outsiders' input still block.
 7. **Reviewers do not ask for such machinery.** A review does not block on, or suggest, a
    quiet skip, shadow run, trial period, extra toggle or side-by-side run to soften a
-   failure, and treats a PR that adds one as a finding.
+   failure, or a new expensive check on every PR, and treats a PR that adds one as a finding.
 8. **None of this relaxes a blocking case.** Points 1 to 7 do not relax the non-negotiables,
    the rules in AGENTS.md's "When a check fails" or ADR-20261202-1638's blocking cases
    (points 4 to 6). Failing hard means a check fires, never that one is silenced: a skip or
-   toggle that silences a check, weakens it or skips a test still blocks, as before.
+   toggle that silences a check, weakens it or skips a test still blocks, as before. A finding
+   that is a blocking case still blocks whatever its fix; point 7 only removes its request for
+   such machinery.
 
 ## Enforcement
 
@@ -71,8 +75,9 @@ Review only: whether a design is the simplest that works is a judgement.
   request today, and the `ratchet`'s mutation proof (ADR-0022) stay as they are until a
   change of their own; point 5 only stops the per-PR `mutants` run from becoming blocking on
   ADR-0009's terms.
-- Point 2 is about machinery that softens a failure. A plan on `main` that switches a check
-  on advisory first, such as ADR-0011's `owner_paths` check, stays until a change of its own.
+- ADR-0011 plans its `owner_paths` check as "advisory at first, then blocking". That plan
+  stays until a change of its own. A new check is switched on blocking, with one switch
+  back, not through an advisory trial period (point 2).
 
 ## Alternatives considered
 
@@ -83,5 +88,5 @@ Review only: whether a design is the simplest that works is a judgement.
 ## Evidence
 
 - The maintainer's request and words of 2026-12-04, relayed by their proxy, quoted in Context.
-- ADR-20261202-1638, points 1 to 6, which record point 6: evasion routes and the cases that
-  still block.
+- ADR-20261202-1638: its evasion rules (points 2 to 5) and its blocking cases (points 4 to
+  6), which point 6 restates.
