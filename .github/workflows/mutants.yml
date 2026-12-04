@@ -25,11 +25,12 @@
 #   than one job's budget. `shards` counts the mutants and splits them into slices of at most
 #   `PER_SHARD`, each tested by its own job, which may take 17 minutes.
 #
-# The changed rule-path Rust sources that the required `ratchet` check mutates (ADR-0022) are
-# left out, with `--exclude` (ADR-20261203-2351): the ratchet runs `cargo mutants --in-diff` on
-# them and fails on a missed mutant, so testing them here again would only hold runners.
+# The changed rule-path Rust sources that the ratchet mutates when it runs with mutants
+# (ADR-0022) are left out, with `--exclude` (ADR-20261203-2351). CI runs the ratchet without
+# mutation testing (ADR-20261204-2002), and no mutation testing of them runs on a PR: the
+# nightly `mutants (full)` run tests them after merge.
 # `shards` lists them with the base's `cargo xtask ratchet rule-paths`, because the ratchet runs
-# the base's xtask and so mutates what the base calls a rule path, and says in its summary which
+# the base's xtask and so names what the base calls a rule path, and says in its summary which
 # it left out. Every other changed Rust file of the root workspace is tested here. That
 # includes a file that the PR itself makes a rule path: the base's ratchet does not mutate it.
 name: mutants
@@ -80,7 +81,7 @@ jobs:
           # A PR is checked out as GitHub's test merge, whose first parent is the base branch:
           # the commit whose xtask the ratchet runs (guardrails.yml, `ratchet (head)`).
           git worktree add --detach "${RUNNER_TEMP}/base" "$(git rev-parse HEAD^1)"
-      - name: List the changed rule paths, whose mutants the ratchet tests
+      - name: List the changed rule paths, whose mutants the nightly tests
         # The base's xtask, as the ratchet runs it: a PR that adds a rule path gets no mutants
         # from the base's ratchet for it, so its mutants stay here. The same range as the diff.
         # A failure fails the job: an empty list would only test more mutants, but a list that
@@ -124,7 +125,7 @@ jobs:
             if [ -s rule-paths.txt ]; then
               echo
               echo "Passed to \`--exclude\`: these changed rule-path Rust sources, whose" \
-                "mutants the required \`ratchet\` check tests (ADR-0022, ADR-20261203-2351)." \
+                "mutants only the nightly \`mutants (full)\` run tests (ADR-20261204-2002)." \
                 "A deleted path or one below \`lints/\` has no mutants here anyway:"
               echo
               sed 's/^/- /' rule-paths.txt

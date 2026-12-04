@@ -81,8 +81,7 @@ jobs:
   # The ratchet (ADR-0022) in three jobs, so that the two that read GitHub never run the PR's
   # code.
   #
-  # `ratchet (pull request head)` gives the other two the pull request and its head commit, and
-  # `ratchet (head)` the pull request's previous observation, if it finds one. A
+  # `ratchet (pull request head)` gives the other two the pull request and its head commit. A
   # `pull_request` event names both. A merge group names only the number: its
   # `merge_group.head_ref` is `refs/heads/gh-readonly-queue/<base branch>/pr-<number>-<base
   # commit>`, where the commit is the group's parent, `merge_group.base_sha` (the target branch,
@@ -102,23 +101,22 @@ jobs:
   # head again and compares it with this one ("the head of #<n> is now …, not the commit
   # judged"). One pushed just before the read, while GitHub has not yet taken the PR out of the
   # queue, is not: the entry still names this group, `headRefOid` is already the new head, and
-  # the review check reads that same head. The carried-evidence check guards that window: it
-  # takes mutation evidence only from a completed run of the new head whose observed commit has
-  # it as its second parent, and only if that run's rule-path diff is the group's; anything else
-  # gives no verdict. The job checks nothing out and runs no PR code.
+  # the review check reads that same head. Every other check judges the group's own trees, so
+  # only the review gate counts a review of the new head there: an edit's gate needs an
+  # approval of that head, which seconds after its push does not exist yet. The carried-evidence
+  # check, which took a merge group's mutation evidence only from a run of the new head with the
+  # group's rule-path diff, guarded that window too until mutation testing left CI
+  # (ADR-20261204-2002). The job checks nothing out and runs no PR code.
   pull-head:
     name: ratchet (pull request head)
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    # Reading runs finds the previous observation.
     permissions:
       contents: read
       pull-requests: read
-      actions: read
     outputs:
       number: ${{ steps.head.outputs.number }}
       head: ${{ steps.head.outputs.head }}
-      prior: ${{ steps.prior.outputs.found }}
     steps:
       - name: The pull request and its head commit
         id: head
@@ -172,54 +170,6 @@ jobs:
           echo "The pull request is #${number}, at its head ${head}." >> "${GITHUB_STEP_SUMMARY}"
           echo "number=${number}" >> "${GITHUB_OUTPUT}"
           echo "head=${head}" >> "${GITHUB_OUTPUT}"
-      # The pull request's previous observation, whose mutation and null-mutant runs
-      # `ratchet (head)` takes for a workspace whose inputs and diff are the same
-      # (ADR-20261204-1241): the newest of the three latest completed `pull_request` runs of
-      # this workflow on the PR's branch, from this repository, whose `ratchet (head)` job
-      # succeeded and whose observations download. The judge computes each reused run's key
-      # again from the trees, so a wrong or stale one gives a fresh run or no verdict, never a
-      # pass. Not for a fork's pull request, nor in a merge group, which observes no mutants.
-      # Finding none only means that every mutant runs, so this step never fails the job.
-      - name: The pull request's previous observation
-        id: prior
-        if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
-        continue-on-error: true
-        # Half of the job's two minutes, so that a slow search or download ends this step,
-        # which may fail, and never the job.
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          BRANCH: ${{ github.event.pull_request.head.ref }}
-        run: |
-          prior="${RUNNER_TEMP}/prior"
-          runs="repos/${GH_REPO}/actions/workflows/guardrails.yml/runs"
-          candidates=$(gh api --method GET "${runs}" -f event=pull_request -f status=completed \
-              -f branch="${BRANCH}" -f per_page=10 \
-              --jq '.workflow_runs[] | [.id, .head_repository.full_name] | @tsv' \
-            | awk -F '\t' -v repo="${GH_REPO}" '$2 == repo { print $1 }' | head -n 3 || true)
-          for candidate in ${candidates}; do
-            observed=$(gh api "repos/${GH_REPO}/actions/runs/${candidate}/jobs?per_page=100" \
-              --jq '.jobs[] | select(.name == "ratchet (head)") | .conclusion' || true)
-            [ "${observed}" = success ] || continue
-            rm -rf "${prior}"
-            if gh run download "${candidate}" --name ratchet-observations --dir "${prior}" \
-              && [ -f "${prior}/observations.json" ]; then
-              echo "The previous observation is run ${candidate}'s." >> "${GITHUB_STEP_SUMMARY}"
-              echo "found=true" >> "${GITHUB_OUTPUT}"
-              exit 0
-            fi
-          done
-          rm -rf "${prior}"
-          echo "No previous observation of this pull request: every mutant runs." \
-            >> "${GITHUB_STEP_SUMMARY}"
-      - uses: actions/upload-artifact@v7
-        if: steps.prior.outputs.found == 'true'
-        continue-on-error: true
-        with:
-          name: ratchet-prior
-          path: ${{ runner.temp }}/prior/observations.json
-          retention-days: 1
 
   # `ratchet (head)` builds and runs the PR's tools on the base's cases, with the base's
   # `cargo xtask ratchet observe`, and uploads only what they printed, as JSON, with the
@@ -227,21 +177,20 @@ jobs:
   # and does not keep it. The placements are drawn from a seed of the head's content, so a
   # re-run draws the same ones.
   #
-  # In a merge group it observes without mutation testing and the null mutant: the judge reads
-  # their evidence from the pull request's own observation instead, if the rule-path diff is
-  # identical (ADR-0022, amending ADR-0009). So the three jobs fit in the queue's 30 minutes: 2
-  # for the pull request head, 15 here and 10 for the judge, against seconds for the first and
-  # about 2 minutes each for the others, measured on the canonical diffs, which leaves 3 for
-  # runners to pick the jobs up. This job waits for the pull request head, in a merge group too:
-  # the placements' seed is drawn from it (`Tools::seed`), and the judge, given the same head,
-  # checks the observed seed and `pr_head` against it, so an observation without it gives no
-  # verdict.
+  # It observes without mutation testing and the null mutant (`--no-mutants`), on a pull request
+  # and in a merge group alike: no mutation testing runs on a PR (ADR-20261204-2002), and the
+  # nightly `mutants (full)` run tests the rule code after merge. So the three jobs fit in the
+  # queue's 30 minutes: 2 for the pull request head, 15 here and 10 for the judge, against
+  # seconds for the first and about 2 minutes each for the others, measured on the canonical
+  # diffs, which leaves 3 for runners to pick the jobs up. This job waits for the pull request
+  # head, in a merge group too: the placements' seed is drawn from it (`Tools::seed`), and the
+  # judge, given the same head, checks the observed seed and `pr_head` against it, so an
+  # observation without it gives no verdict.
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    # Mutation testing of a large lint change is the slow part (ADR-0022, Consequences).
-    timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 120 }}
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -258,13 +207,6 @@ jobs:
           # A merge group names its base.
           base="${QUEUE_BASE:-$(git rev-parse HEAD^1)}"
           git worktree add --detach "${RUNNER_TEMP}/base" "${base}"
-      # The previous observation that `ratchet (pull request head)` found, if it found one.
-      - uses: actions/download-artifact@v8
-        if: needs.pull-head.outputs.prior == 'true'
-        continue-on-error: true
-        with:
-          name: ratchet-prior
-          path: ${{ runner.temp }}/prior
       - name: The base's ratchet observes the PR's tools
         working-directory: ${{ runner.temp }}/base
         env:
@@ -273,7 +215,6 @@ jobs:
           # The PR head, read by `ratchet (pull request head)`: never parsed from a merge
           # group's ref, which names the group's base commit, not the PR head.
           PR_HEAD: ${{ needs.pull-head.outputs.head }}
-          EVENT: ${{ github.event_name }}
         run: |
           mkdir -p "${RUNNER_TEMP}/observations"
           if ! grep --quiet '"observe"' xtask/src/ratchet/cli.rs 2> /dev/null; then
@@ -283,23 +224,10 @@ jobs:
           # The observations record the commit observed and the PR head, so that a judge run
           # after a review judges exactly this commit (ratchet-review.yml).
           pr_head="${PR_HEAD}"
-          # A base whose judge cannot read carried evidence observes mutants in the queue too.
-          no_mutants=()
-          if [ "${EVENT}" = merge_group ] && grep --quiet '"--carried"' xtask/src/ratchet/cli.rs
-          then
-            no_mutants=(--no-mutants)
-          fi
-          # A base whose ratchet reads the previous observation reuses its mutation runs where
-          # a workspace's outcome key is the same (ADR-20261204-1241).
-          prior=()
-          if [ -f "${RUNNER_TEMP}/prior/observations.json" ] \
-            && grep --quiet '"--prior"' xtask/src/ratchet/cli.rs; then
-            prior=(--prior "${RUNNER_TEMP}/prior/observations.json")
-          fi
           cargo xtask ratchet observe --base . --head "${GITHUB_WORKSPACE}" \
             --out "${RUNNER_TEMP}/observations/observations.json" --work "${RUNNER_TEMP}/work" \
             --pr-head "${pr_head}" --commit "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" \
-            "${no_mutants[@]}" "${prior[@]}"
+            --no-mutants
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -318,7 +246,9 @@ jobs:
   # skipped: a skipped job counts as passed for a required check. The summary
   # names the commits judged: in a merge group, the group's parent commit, which is the entry
   # ahead in the queue or the target branch, and the group's head. The pull request and its head
-  # come from `ratchet (pull request head)`; without them it gives no verdict.
+  # come from `ratchet (pull request head)`; without them it gives no verdict. It judges with
+  # `--no-mutants`, as `ratchet (head)` observes: mutation testing is no part of the verdict
+  # (ADR-20261204-2002).
   ratchet:
     name: ratchet
     needs: [pull-head, ratchet-head]
@@ -374,8 +304,12 @@ jobs:
       # approved, and `ratchet-review.yml` judges it again in another workflow.) Its artifact
       # must download, and the commit it observed must be a full commit whose second parent is
       # the PR head and whose first parent is an ancestor of the group's base, as
-      # `ratchet-review.yml` checks. The judge then compares the rule-path diffs and the head
-      # tree's fingerprint. Anything missing here leaves no carried evidence: no verdict.
+      # `ratchet-review.yml` checks. With mutation testing on, the judge would then compare the
+      # rule-path diffs and the head tree's fingerprint, and anything missing here would leave
+      # no carried evidence: no verdict. It is off (ADR-20261204-2002): the judge, run with
+      # `--no-mutants`, is not given the carried evidence, so this step decides nothing. It stays
+      # only because `cargo xtask queue failed` re-queues a group on the egress line it prints;
+      # #448 removes both, unless #443 brings carried evidence back.
       - name: The pull request's mutation evidence (merge group)
         if: github.event_name == 'merge_group'
         env:
@@ -477,17 +411,11 @@ jobs:
           number="${NUMBER}"
           pr_head="${PR_HEAD}"
           commits="$(git rev-parse HEAD)..$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
-          # Without the carried evidence, a merge group's judge finds no mutation run and gives
-          # no verdict.
-          carried=()
-          if [ -d "${RUNNER_TEMP}/carried/head" ]; then
-            carried=(--carried "${RUNNER_TEMP}/carried")
-          fi
           set +e
           cargo xtask ratchet judge --base . --head "${GITHUB_WORKSPACE}" \
             --observations "${RUNNER_TEMP}/observations/observations.json" \
             --pr "${number}" --pr-head "${pr_head}" --commits "${commits}" \
-            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" "${carried[@]}" \
+            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" --no-mutants \
             > "${RUNNER_TEMP}/ratchet.md"
           status=$?
           cat "${RUNNER_TEMP}/ratchet.md" >> "${GITHUB_STEP_SUMMARY}"
