@@ -1,7 +1,8 @@
-//! SHA-256 (FIPS 180-4), for the outcome key ([`super::reuse`]): a key that gates reusing a
-//! check's outcomes must resist a collision made on purpose, which the 64-bit FNV-1a of the tree
-//! fingerprints does not (ADR-20261204-1241). No crate may be added (ADR-0001), so it is written
-//! here and pinned by the standard's test vectors.
+//! SHA-256 (FIPS 180-4), for the outcome keys of the ratchet ([`super::reuse`]) and of the
+//! nightly mutants store ([`crate::mutants::key`]): a key that gates reusing a check's outcomes
+//! must resist a collision made on purpose, which the 64-bit FNV-1a of the tree fingerprints does
+//! not (ADR-20261204-1241). No crate may be added (ADR-0001), so it is written here and pinned by
+//! the standard's test vectors.
 
 /// The first 32 bits of the fractional parts of the cube roots of the first 64 primes.
 const ROUND_CONSTANTS: [u32; 64] = [
@@ -101,7 +102,7 @@ pub(crate) fn sha256_hex(message: &[u8]) -> String {
 
 /// The SHA-256 digest of `message`.
 #[must_use]
-fn sha256(message: &[u8]) -> [u8; 32] {
+pub(crate) fn sha256(message: &[u8]) -> [u8; 32] {
     let length = u64::try_from(message.len()).ok().and_then(|bytes| bytes.checked_mul(8));
     let bits = length.expect("a message shorter than 2^61 bytes");
     // The message, a 1 bit, zeros, and the length: a multiple of the block size.

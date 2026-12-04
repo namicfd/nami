@@ -160,7 +160,7 @@ impl Key {
 
 /// Appends `bytes` to `message` after their length, so that no two lists of fields encode to
 /// the same message.
-fn field(message: &mut Vec<u8>, bytes: &[u8]) {
+pub(crate) fn field(message: &mut Vec<u8>, bytes: &[u8]) {
     let length = u64::try_from(bytes.len()).expect("a field shorter than 2^64 bytes");
     let before = message.len();
     message.extend_from_slice(&length.to_be_bytes());

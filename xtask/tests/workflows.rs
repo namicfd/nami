@@ -187,6 +187,28 @@ fn test_jobs_are_found_in_every_shape() {
     assert_eq!(keys, ["plain", "dash", "block", "cargo"], "every shape, and nothing else");
 }
 
+// Goal: `cargo xtask mutants plan` and `cargo xtask mutants record`, which plan and record the
+// nightly run and test no mutant, are not counted as mutation runs, plain or in a
+// substitution; any other `cargo xtask` command with a word `mutants` is, and so is a
+// cargo-mutants run after them on the same line, in a later command or in the same one, and
+// `cargo-mutants` followed by a word `xtask` (ADR-20261204-1305, point 8).
+#[test]
+fn cargo_xtask_is_not_a_mutation_run() {
+    let workflow = concat!(
+        "name: x\njobs:\n",
+        "  xtask:\n    steps:\n      - run: cargo xtask mutants plan --out plan\n",
+        "  substituted:\n    steps:\n      - run: out=$(cargo xtask mutants record)\n",
+        "  after:\n    steps:\n      - run: cargo xtask mutants plan && cargo mutants\n",
+        "  same:\n    steps:\n      - run: x=$(cargo xtask mutants plan) cargo mutants\n",
+        "  binary:\n    steps:\n      - run: cargo-mutants xtask mutants\n",
+        "  other:\n    steps:\n      - run: cargo xtask mutants run\n",
+        "  later:\n    steps:\n      - run: cargo xtask ratchet mutants\n",
+    );
+    let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
+    let expected = ["after", "same", "binary", "other", "later"];
+    assert_eq!(keys, expected, "every job but those that only plan or record");
+}
+
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
 // a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain>
 // mutants`, `cargo-mutants mutants`, a run after a listing on the same line, a job whose key
@@ -583,21 +605,23 @@ fn runs_mutants(line: &str) -> bool {
 /// cargo-mutants when a word `cargo`, or `cargo-mutants` (which, called directly, takes the
 /// subcommand `mutants` too: cargo-mutants 27.1.0 alone answers `Usage: cargo <COMMAND>`),
 /// also after a path or a just recipe's `@`, comes before a word `mutants`, whatever options and
-/// values lie between, such as `+<toolchain>` or `-C <dir>`; and no word is `--list` (`--list=`
-/// too), which only lists the mutants and runs no test.
+/// values lie between, such as `+<toolchain>` or `-C <dir>`, unless that word `cargo` is
+/// followed right away by `xtask mutants plan` or `xtask mutants record`, which plan and record
+/// the nightly run and test no mutant (every word `cargo` of the command is tried); and no word
+/// is `--list` (`--list=` too), which only lists the mutants and runs no test.
 fn runs_mutants_once(command: &str) -> bool {
     let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
     let words: Vec<&str> = command
         .split(|letter: char| letter.is_whitespace() || separators.contains(&letter))
         .filter(|word| !word.is_empty())
         .collect();
-    let program = words.iter().position(|word| {
+    let invoked = words.iter().enumerate().any(|(start, word)| {
         let file = word.rsplit('/').next().unwrap_or(word);
         let name = file.trim_start_matches(|letter: char| !letter.is_alphanumeric());
-        name == "cargo" || name == "cargo-mutants"
+        let rest = words.get(start + 1..).unwrap_or_default();
+        let alias = name == "cargo" && matches!(rest, ["xtask", "mutants", "plan" | "record", ..]);
+        (name == "cargo" || name == "cargo-mutants") && !alias && rest.contains(&"mutants")
     });
-    let invoked = program
-        .is_some_and(|start| words.get(start + 1..).is_some_and(|rest| rest.contains(&"mutants")));
     let listing = words.iter().any(|word| *word == "--list" || word.starts_with("--list="));
     invoked && !listing
 }

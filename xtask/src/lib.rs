@@ -11,6 +11,7 @@ pub mod fmt;
 pub mod hook;
 pub mod issue;
 pub mod json;
+pub mod mutants;
 pub mod pr;
 pub mod queue;
 pub mod ratchet;
