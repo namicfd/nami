@@ -166,22 +166,23 @@ const PROSE_FENCE_PROBLEMS: [&str; 5] =
 /// A code fence: its character, a backtick or a tilde, and how many of them it has.
 type Fence = (char, usize);
 
-/// A numbered line of the guide, and what [`scan`] reports on a fence line.
+/// A numbered line of the guide, and what [`scan`] reports on it: a fence line, or a line that
+/// starts an HTML block.
 type FenceProblem = (u32, &'static str);
 
 /// The rule lines of `text`, as [`rule_lines`] gives them, and every fence line that readers
-/// may take differently, with what is wrong with it.
+/// may take differently and every line that starts an HTML block, with what is wrong with it.
 ///
 /// A code block closes as in `CommonMark`, at a bare fence of the opening fence's character
 /// that is at least as long. Only plain three-backtick fences, alone on their lines after
 /// fewer than four columns of spaces or tabs, with no fence-like line between them and no line
 /// inside indented less than the opening fence, and no HTML block before them, are read alike
-/// by every reader: by
-/// `CommonMark`, at the top level or in a list item, and by a reader that toggles at each line
-/// that starts with three backticks. So every other fence-like line, and every line that starts
-/// an HTML block ([`starts_an_html_block`]), is reported, from the top
+/// by every reader: by `CommonMark`, at the top level or in a list item, and by a reader that
+/// toggles at each line that starts with three backticks. So every other fence-like line, and
+/// every line that may start an HTML block ([`starts_an_html_block`]), is reported, from the top
 /// of the guide on, because a fence in the legend decides which rule lines are code. A guide
-/// with no report has no line that one reader takes as code and another as a rule.
+/// with no report has no line that one reader takes as fenced code and another as a rule.
+/// Indented code, which has no fence, is read as rule lines, so it is checked as prose.
 fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
     let mut found = Vec::new();
     let mut problems = Vec::new();
@@ -255,15 +256,18 @@ fn fence_line_problems(line: &str, run: Option<Fence>) -> Vec<&'static str> {
     problems
 }
 
-/// True if `line` starts an HTML block in `CommonMark`: after its indentation and list and
-/// block-quote markers, `<` and then a letter, `/`, `!` or `?`. An HTML comment that closes on
-/// its line ends its block there, so it starts none that reaches the next line.
+/// True if `line` may start an HTML block in `CommonMark`: after its indentation and list and
+/// block-quote markers, `<` and then a letter, `/`, `!` or `?`. This is wider than
+/// `CommonMark`'s start conditions, so some lines that it reads as text are reported too, such
+/// as a paragraph line that starts with `<span>`. An HTML comment that closes on its line (the
+/// line holds `-->`, as `<!-->` does) ends its block there, so it starts none that reaches the
+/// next line.
 fn starts_an_html_block(line: &str) -> bool {
     let rest = without_markers(line);
     let after = rest.strip_prefix('<').and_then(|tail| tail.chars().next());
     let opens =
         after.is_some_and(|next| next.is_ascii_alphabetic() || ['/', '!', '?'].contains(&next));
-    let closed_comment = rest.strip_prefix("<!--").is_some_and(|tail| tail.contains("-->"));
+    let closed_comment = rest.starts_with("<!--") && rest.contains("-->");
     assert!(!closed_comment || opens, "a comment starts like an HTML block");
     opens && !closed_comment
 }
@@ -342,7 +346,8 @@ pub(crate) fn review_count(text: &str) -> usize {
 
 /// The rules of the style guide: `doc-tag`, every tag in `scope` has a known form and names
 /// something that exists, and `doc-tool-name` ([`check_tool_names`]). Both report every fence
-/// line that readers may take differently ([`scan`]), in either scope.
+/// line that readers may take differently and every line that may start an HTML block
+/// ([`scan`]), in either scope.
 pub(crate) fn check(
     relative: &Path,
     text: &str,
@@ -364,7 +369,8 @@ pub(crate) fn check(
 /// The rule `doc-tool-name`: the prose of a rule names no checking tool, and no code span in it
 /// is a command of one. Other code spans, tags among them, are not prose. A line with an odd
 /// number of backticks is reported, because a code span across lines would swap code and prose,
-/// and so is every fence line that readers may take differently ([`scan`]).
+/// and so is every fence line that readers may take differently and every line that may start
+/// an HTML block ([`scan`]).
 pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_number, line) in rule_lines(text) {
@@ -398,9 +404,10 @@ pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     violations
 }
 
-/// The fence lines of `text` that readers may take differently ([`scan`]), reported under
-/// `rule`. Both rules of the style guide report them, because each reads only the lines that
-/// are not code, and such a fence decides which lines those are.
+/// The fence lines of `text` that readers may take differently and the lines that may start an
+/// HTML block ([`scan`]), reported under `rule`. Both rules of the style guide report them,
+/// because each reads only the lines that are not code, and such a line decides which lines
+/// those are.
 fn fence_violations(relative: &Path, text: &str, rule: &'static str) -> Vec<Violation> {
     assert!(["doc-tag", "doc-tool-name"].contains(&rule), "a rule of the style guide");
     let violations: Vec<Violation> = scan(text)
@@ -1110,7 +1117,7 @@ mod tests {
         for start in ["<div>", "- <pre>", "> <!-- a", "</p>", "<?x", "<!x"] {
             says(&format!("## R\n\n{start}\n"), 3, "HTML block");
         }
-        let not_html = "<!-- a -->\n## R\n\n- A < B, <1 and <\n<!-- b -->\n";
+        let not_html = "<!-- a -->\n## R\n\n- A < B, <1 and <\n<!-- b -->\n<!-->\n";
         assert_eq!(tool_names(not_html), Vec::<u32>::new(), "closed comments and no tags");
         let in_item = "## R\n\n- A.\n\n    ```\n    code\n    ```\n";
         says(in_item, 5, "as a fence in a list item");
