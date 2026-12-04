@@ -104,10 +104,12 @@ monitor." Both were relayed by his proxy through the supervisor session.
 3. **The ratchet's per-PR mutants run under a cap (option iii).**
    - **The run.** For each workspace with a changed rule-path source, `ratchet observe` runs
      `cargo gamma run --in-diff` over the rule-path diff. It uses `--mutators all`,
-     `--whole-test-binaries` (no selection) and `--nextest`. It passes `--no-config`, and
-     every setting comes from the base's ratchet code. That is a tightening: today
-     cargo-mutants reads the head's `.cargo/mutants.toml`, so the head's exclusions shape the
-     ratchet's run.
+     `--whole-test-binaries` (no selection) and `--nextest`. It passes `--no-config`, so gamma
+     reads no `gamma.toml`, and its flags come from the base's ratchet code. The head still
+     shapes the run in two ways. Its in-source directives apply (point 12), and a new one in a
+     rule path makes the change an edit. Its `.config/nextest.toml` sets the 120 s kill of
+     point 11, and `.config/` is code-owned. Today the head's `.cargo/mutants.toml` shapes the
+     run in the same way, and its exclusions move into those directives.
    - **The judge.** It reads gamma's listing (`cargo gamma list mutants --in-diff`), its JSON
      report and its exit code, and they must agree. It maps the verdicts:
      - `killed` is caught;
@@ -280,11 +282,13 @@ monitor." Both were relayed by his proxy through the supervisor session.
   uncaught is found only by the nightly, after the merge, as the advisory job's misses were
   never blocking.
 - **The mutant set changes.** gamma does not make 66 of cargo-mutants' mutants on the trial's
-  samples; 35 of them are caught today. That is lost evidence, mostly integer `+=` to `*=`,
-  `Ok(Default::default())` and leaked values. gamma adds about three times as many mutants
-  of its own, so most diffs get many more mutants, more survivors, and more ratchet findings
-  to fix. The trial's candidates: three in `lints.rs` (`?` to a panic, a deleted call), and a
-  probably equivalent one in `kernels`.
+  samples; 35 of them are caught today. That is lost evidence, spread over several kinds.
+  The largest are integer `+=` to `*=` (9) and `Default::default()` of types that gamma
+  cannot type-check (6), then `Ok(Default::default())` (5), the `Some(_)` values that
+  `fn_value.some` does not cover, and `>=` to `<` and `<` to `==` (4). gamma adds about
+  three times as many mutants of its own, so most diffs get many more mutants, more
+  survivors, and more ratchet findings to fix. The trial's candidates: three in `lints.rs`
+  (`?` to a panic, a deleted call), and a probably equivalent one in `kernels`.
 - **A run over the cap is settleable missing evidence**, a narrow loosening of ADR-0022 that
   this ADR approves. The code owner's approval settles it, and the nightly tests the mutants
   after the merge.
@@ -303,13 +307,14 @@ monitor." Both were relayed by his proxy through the supervisor session.
   which is no verdict, never a pass.
 - **The nightly, an estimate.** Scaling the samples' ratio (4.2 gamma mutants per
   cargo-mutants mutant in xtask) gives about 22,000 gamma mutants in xtask, and about 23,000
-  with all mutators. Per mutant, at four in flight on the trial's 32-thread host, the trial
-  spans 0.57 s (matched mutants, libtest) to 16.7 s (the whole `lints.rs` population under
-  nextest at a load of up to 187, stopped after 72 mutants). That puts a full run at about
-  3.5 h to 100 h, with about 8.6 h at `lints.rs`' libtest rate of 1.4 s. These are estimates,
-  not measurements. Survivors run every reachable test, and the trial did not split their cost
-  out. A full run fits one night only at the fast end, so the rotation stays and the first
-  nights measure. A seventh a night is about 3,100 mutants: 0.5 h to 15 h spread over the
+  with all mutators, the set that the nightly runs. Per mutant, at four in flight on the
+  trial's 32-thread host, the trial spans 0.57 s (matched mutants, libtest) to 16.7 s (the
+  whole `lints.rs` population under nextest at a load of up to 187, stopped after 72
+  mutants). For 23,000 mutants that puts a full run at about 3.6 h to 107 h, with about 8.9 h
+  at `lints.rs`' libtest rate of 1.4 s. These are estimates, not measurements. Survivors run
+  every reachable test, and the trial did not split their cost out. A full run fits one night
+  only at the fast end, so the rotation stays and the first nights measure. A seventh a night
+  is about 3,300 mutants: 0.5 h to 15 h spread over the
   night's shards. The slow end does not fit four shards of 185 minutes. Then the shards per
   night or the nights rise, by the rule of ADR-20261202-1025.
 - **Maturity.** gamma had 11 releases in three months, and its `MIGRATION.md` lists breaking
