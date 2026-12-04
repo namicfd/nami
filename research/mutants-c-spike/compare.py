@@ -13,6 +13,8 @@ def drive_times(st):
         if m := re.search(r"round \d+: build ([\d.]+)s", line):
             t["build"] += float(m.group(1))
             t["rounds"] += 1
+        if m := re.search(r"prep done in ([\d.]+)s", line):
+            t["prep"] = float(m.group(1))
         if m := re.search(r"trace done: \d+ tests in ([\d.]+)s", line):
             t["trace"] = float(m.group(1))
         if m := re.search(r"run ((?:selected|full)(?:-imm)?) done: \d+ mutants in ([\d.]+)s", line):
@@ -64,7 +66,7 @@ def main(name, baseline):
     rep["baseline_job_secs"] = round(base_job, 1)
     rep["spike_secs"] = {k: round(v, 1) for k, v in t.items()}
     for how in runs:
-        total = t["build"] + (t["trace"] if how.startswith("selected") else 0) + t[how]
+        total = t["prep"] + (t["trace"] if how.startswith("selected") else 0) + t[how]
         hybrid = total + rep["fallback_secs"]
         placed_base = sum(secs[m["name"]] for m in ms if status.get(m["id"]) == "placed")
         rep[f"{how}_total_secs"] = round(hybrid, 1)
