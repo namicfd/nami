@@ -79,7 +79,7 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
-    visitor.violations.extend(compile_time_paths(path, text));
+    visitor.violations.extend(compile_time_paths(&visitor, text));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
     Report { violations: visitor.violations }
@@ -1459,12 +1459,14 @@ fn line_of_end(span: Span) -> u32 {
 }
 
 /// Reports, at any depth of `text`'s tokens, each `env!` or `option_env!` whose first argument
-/// is a string naming `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` or a `CARGO_BIN_EXE_*`
-/// variable, and each `include!`, `include_str!` or `include_bytes!` whose first argument is a
-/// string starting with `/`. Each value is a path that the compiler bakes into the build. Text
-/// that does not tokenise yields nothing: the `parse` rule reports it.
+/// is a string naming `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, `CARGO_TARGET_TMPDIR` or a
+/// `CARGO_BIN_EXE_*` variable, and each `include!`, `include_str!` or `include_bytes!` whose
+/// first argument is a string starting with `/`, at the path of the file that `visitor` checks.
+/// Each value is a path that the compiler bakes into the build. Text that does not tokenise
+/// yields nothing: the `parse` rule reports it.
 #[must_use]
-fn compile_time_paths(path: &Path, text: &str) -> Vec<Violation> {
+fn compile_time_paths(visitor: &Visitor<'_>, text: &str) -> Vec<Violation> {
+    let path = visitor.path;
     let mut violations = Vec::new();
     let Ok(stream) = text.parse::<proc_macro2::TokenStream>() else {
         return violations;
@@ -1489,6 +1491,12 @@ fn compile_time_paths(path: &Path, text: &str) -> Vec<Violation> {
                 || value == "CARGO_MANIFEST_PATH"
                 || value.starts_with("CARGO_BIN_EXE_");
             let message = match macro_name.as_str() {
+                "env" | "option_env" if value == "CARGO_TARGET_TMPDIR" => format!(
+                    "`{macro_name}!(\"{value}\")` compiles in the target directory of the tree \
+                     that built this file, and a caching `rustc-wrapper` hands that build to \
+                     other worktrees; make a scratch directory under `std::env::temp_dir()` at \
+                     run time instead (TIGER_STYLE.md, Tooling)"
+                ),
                 "env" | "option_env" if is_path_variable => format!(
                     "`{macro_name}!(\"{value}\")` compiles in a path of the tree that built this \
                      file, and a caching `rustc-wrapper` hands that build to other worktrees; \
@@ -1498,8 +1506,8 @@ fn compile_time_paths(path: &Path, text: &str) -> Vec<Violation> {
                 ),
                 "include" | "include_str" | "include_bytes" if value.starts_with('/') => format!(
                     "`{macro_name}!` of the absolute path `{value}` compiles in one machine's \
-                     tree; give a path relative to this file, or read the file at run time \
-                     from `xtask::workspace_root_of` (TIGER_STYLE.md, Tooling)"
+                     tree; give a path relative to this file, such as \
+                     `{macro_name}!(\"../fixtures/x\")` (TIGER_STYLE.md, Tooling)"
                 ),
                 _ => continue,
             };
@@ -2111,15 +2119,24 @@ mod tests {
         assert!(shared[0].contains("names `A` and more lints"), "{shared:?}");
     }
 
+    /// The line and message of each report of `compile-time-path` on `text`, by line.
+    fn compile_time_path_reports(text: &str) -> Vec<(u32, String)> {
+        let path = Path::new("xtask/tests/example.rs");
+        let report = check(path, text, Scope::of(path));
+        let mut found = Vec::new();
+        for violation in report.violations {
+            if violation.rule == "compile-time-path" {
+                assert_eq!(violation.path, path, "reported at the checked file");
+                found.push((violation.line, violation.message));
+            }
+        }
+        found.sort();
+        found
+    }
+
     /// The lines on which `compile-time-path` fires in `text`, sorted.
     fn compile_time_path_lines(text: &str) -> Vec<u32> {
-        let path = Path::new("xtask/tests/example.rs");
-        let violations = super::compile_time_paths(path, text);
-        let mut lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
-        assert!(violations.iter().all(|violation| violation.rule == "compile-time-path"));
-        assert!(violations.iter().all(|violation| violation.path == path));
-        lines.sort_unstable();
-        lines
+        compile_time_path_reports(text).into_iter().map(|(line, _)| line).collect()
     }
 
     // Goal: `env!` and `option_env!` of a path variable fire on the macro's line, at any depth
@@ -2135,8 +2152,31 @@ mod tests {
                     let _ = include_bytes!(\"/abs/x.bin\");\n\
                     include!(\"/abs/x.rs\");\n\
                     let _ = env!(\"CARGO_BIN_EXE_xtask\", \"a message\");\n\
+                    let _ = option_env!(\"CARGO_TARGET_TMPDIR\");\n\
                     }\n";
-        assert_eq!(compile_time_path_lines(text), [2, 3, 4, 5, 6, 7, 8, 9]);
+        assert_eq!(compile_time_path_lines(text), [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    }
+
+    // Goal: each kind of report names what is wrong and its fix.
+    #[test]
+    fn compile_time_path_messages_name_the_fix() {
+        let text = "fn a() {\n\
+                    let _ = env!(\"CARGO_MANIFEST_DIR\");\n\
+                    let _ = include_str!(\"/abs/x.md\");\n\
+                    let _ = env!(\"CARGO_TARGET_TMPDIR\");\n\
+                    }\n";
+        let reports = compile_time_path_reports(text);
+        let messages: Vec<&str> = reports.iter().map(|(_, message)| message.as_str()).collect();
+        let [variable, include, scratch] = messages[..] else {
+            panic!("three reports expected, found {reports:?}");
+        };
+        assert!(variable.starts_with("`env!(\"CARGO_MANIFEST_DIR\")` compiles in"), "{variable}");
+        assert!(variable.contains("`std::env::var_os`"), "{variable}");
+        assert!(variable.contains("`xtask::workspace_root_of`"), "{variable}");
+        assert!(include.contains("absolute path `/abs/x.md`"), "{include}");
+        assert!(include.contains("`include_str!(\"../fixtures/x\")`"), "{include}");
+        assert!(scratch.contains("target directory"), "{scratch}");
+        assert!(scratch.contains("`std::env::temp_dir()`"), "{scratch}");
     }
 
     // Goal: a variable that holds no path, a relative include, a call without `!`, an argument

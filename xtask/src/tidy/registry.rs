@@ -262,20 +262,20 @@ pub const RULES: &[Rule] = &[
         id: "compile-time-path",
         kind: RuleKind::Source,
         summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
-                  `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH` or \
-                  `CARGO_BIN_EXE_*`, and no `include!`, `include_str!` or `include_bytes!` of an \
-                  absolute path.",
+                  `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
+                  `CARGO_TARGET_TMPDIR` or `CARGO_BIN_EXE_*`, and no `include!`, `include_str!` \
+                  or `include_bytes!` of an absolute path.",
         detail: "Reads the tokens of every Rust file tidy walks, test code included, at any \
                  depth of macro arguments, so `concat!(env!(\"CARGO_MANIFEST_DIR\"), ..)` is \
                  found. It looks at the first argument when that is a string literal, raw \
                  strings included. Allowed: variables that hold no path, such as \
                  `CARGO_PKG_NAME`, and `OUT_DIR`, whose files a build script writes for the \
-                 build that reads them. Not seen: a variable name or an absolute path that \
-                 another macro builds (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), \
-                 a Windows path, `CARGO_TARGET_TMPDIR`, which has no run-time counterpart, \
-                 doc-test code, and any macro whose name is not one of these five, such as one \
-                 that wraps `env!`. A user macro named `env` or `include_str` is read as the \
-                 built-in.",
+                 build that reads them; its use at run time is not seen either. Not seen: a \
+                 variable name or an absolute path that another macro builds \
+                 (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), a Windows path, an \
+                 absolute `#[path = \"..\"]` on a module, doc-test code, and any macro whose \
+                 name is not one of these five, such as one that wraps `env!`. A user macro \
+                 named `env` or `include_str` is read as the built-in.",
         reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
