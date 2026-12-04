@@ -1893,7 +1893,8 @@ fn has_callback_bound<'a>(bounds: impl IntoIterator<Item = &'a syn::TypeParamBou
     })
 }
 
-/// The generic type parameters among `generics`, a function's or an `impl` block's, that a
+/// The generic type parameters among `generics`, a function's, an `impl` block's or a trait's,
+/// that a
 /// callback trait bounds, inline or in the `where` clause.
 fn callback_generics(generics: &syn::Generics) -> Vec<Ident> {
     let mut found = Vec::new();
@@ -2096,7 +2097,7 @@ impl<'ast> Visit<'ast> for NameFinder {
         self.declare_function(&node.sig, Chooser::Code, Chooser::Code);
         visit::visit_signature(self, &node.sig);
         if let Some(block) = &node.default {
-            self.visit_block(block);
+            self.visit_body(block);
         }
     }
 
@@ -3628,6 +3629,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(fires(after), none, "the block's generics end with the block");
         let nested = "impl<F: Fn()> Cache<F> { fn run(&self) { fn helper<F>(f: F, n: u32) {} } }";
         assert_eq!(fires(nested), none, "nor reach an item nested in a method's body");
+        let in_default = "trait T<F: Fn()> { fn run(&self) { fn helper<F>(f: F, n: u32) {} } }";
+        assert_eq!(fires(in_default), none, "nor one nested in a trait's default method");
         let method_where = "impl<T> S<T> { fn a(&self, f: T, value: u32) where T: Fn() {} }";
         assert_eq!(fires(method_where), one, "the method's `where` clause on the block's generic");
         assert_eq!(naming_at("lints/ui/a.rs", "fn a(f: fn(), b: u32) {}"), one, "test input");
@@ -3664,9 +3667,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(listed, words, "Naming and tidy forbid the same words");
     }
 
-    // Goal: `clippy.toml` allows exactly the single-letter equation symbols that Naming lists as
-    // short names, at a threshold that reports every other name of one or two characters, so
-    // adding `dt` or `id` to the allowed list, or a symbol to Naming, is seen here.
+    // Goal: `clippy.toml` allows exactly the equation symbols of up to two characters that
+    // Naming lists as short names, at the threshold that reports other names that short (but
+    // generic parameters and a trait parameter that keeps its trait's name), so adding `dt` or
+    // `id` to the allowed list alone, or a short symbol to Naming alone, is seen here.
     #[test]
     fn short_names_are_naming_s_symbols() {
         let root = crate::workspace_root();
@@ -3688,10 +3692,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
             .split('`')
             .skip(1)
             .step_by(2)
-            .filter(|symbol| symbol.chars().count() == 1)
+            .filter(|symbol| symbol.chars().count() <= 2)
             .collect();
         symbols.sort_unstable();
-        assert_eq!(configured, symbols, "clippy.toml allows exactly Naming's one-letter symbols");
+        assert_eq!(configured, symbols, "clippy.toml allows exactly Naming's short symbols");
     }
 
     /// The line and message of each report of `compile-time-path` on `text`, by line.

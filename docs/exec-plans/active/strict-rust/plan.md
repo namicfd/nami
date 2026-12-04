@@ -425,9 +425,10 @@ firings, about 280 on 2026-12-02, 9 of them in `crates/kernels/src/reduce.rs`, a
 of `info` as a whole name, which `abbreviation` reports. Closure parameters are names too: `|x|` over cells
 becomes `|cell|`.
 
-At threshold 2, every name of one or two characters but the six symbols is reported, `dt` and
-`dx` included; a kernel that needs a bare `dt` adds it to both `clippy.toml` and Naming, and
-`dt_max` passes. The tidy rule `abbreviation` below handles the forbidden abbreviations, whole
+At threshold 2, a name of one or two characters is reported unless it is one of the six
+symbols, a generic parameter, or a trait implementation's parameter that keeps the trait's name;
+`dt` and `dx` are reported. A kernel that needs a bare `dt` adds it to both `clippy.toml` and
+Naming's list of symbols, which `short_names_are_naming_s_symbols` holds equal; `dt_max` passes. The tidy rule `abbreviation` below handles the forbidden abbreviations, whole
 or in longer names.
 
 #### Naming rules
