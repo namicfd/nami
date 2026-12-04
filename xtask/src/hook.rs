@@ -34,10 +34,10 @@
 //! whose process group is killed when the deadline passes:
 //!
 //! - At stop, the gate is the checkout's `bazel/check.sh`, which runs `just check dylint`'s checks
-//!   with Bazel, or `just check dylint` where the checkout has no Bazel build or no bazelisk is
-//!   installed; the hook says which, and why ([`GateRun`]). Either runs the checkout's own code,
-//!   wherever it came from. A gate that fails, cannot start or runs out of time is a failed gate,
-//!   never a pass.
+//!   with Bazel, or `just check dylint` where the checkout has no Bazel build or no bazelisk with
+//!   the pinned sha256; the hook says which, and why ([`GateRun`]). Either runs the checkout's own
+//!   code, wherever it came from. A gate that fails, cannot start or runs out of time is a failed
+//!   gate, never a pass.
 //! - After an edit in another worktree of this repository, the file is formatted by the rustfmt of
 //!   the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that new rules
 //!   on a branch apply to it. Such a worktree is one whose git toplevel is the checkout, whose git
@@ -802,11 +802,14 @@ fn run_gate(root: &Path, gate: &GateRun) -> Result<(), String> {
         GateRun::Just { .. } => (PathBuf::from("just"), &GATE_RECIPES),
     };
     let mut gate_command = Command::new(program);
+    // `bazel/check.sh` runs `$BAZEL` when it is set: an inherited one would skip the bazelisk
+    // pin that `bazel/bazel.sh` checks.
     let command = gate_command
         .args(arguments)
         .current_dir(root)
         .env_remove(TOOLCHAIN_VARIABLES[0])
-        .env_remove(TOOLCHAIN_VARIABLES[1]);
+        .env_remove(TOOLCHAIN_VARIABLES[1])
+        .env_remove("BAZEL");
     let mut budget = Budget::of_seconds(GATE_SECONDS_MAX);
     match run_bounded(command, None, &output_log(root, "gate"), &mut budget) {
         Outcome::Exited(0, _) => Ok(()),

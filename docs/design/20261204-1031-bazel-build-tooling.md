@@ -168,13 +168,14 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   in the walked tree does not reach them. The ratchet also skips the root's `.claude/worktrees/`,
   which tidy skips with `.claude/`: the worktrees there are other checkouts, and `bazel/bazel.sh`
   puts their shared cache beside them. The ratchet still refuses anything git tracks in either.
-- **The judge never runs from where head code builds.** `bazel run //:ratchet` copies the base's
-  xtask out of the output base before it builds the head's, and builds the head with no disk
-  cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
+- **The judge does not run from where the head's build writes.** `bazel run //:ratchet` copies
+  the base's xtask out of the output base before it builds the head's, and builds the head with
+  no disk cache: Bazel's sandbox on the agents' machine does not isolate a PR's build scripts.
+  Head code that sets out to write elsewhere as the same user is not stopped, as under cargo.
 - **Bazelisk is pinned by sha256** (v1.31.0, linux-amd64), checked by `bazel/bazel.sh` before
   every run and by the stop hook before it picks the Bazel gate, failing closed: an untracked
   executable at `tools-local/bazelisk` or on `PATH` switches the gate to Bazel only when it is
-  the pinned binary.
+  the pinned binary. The hook clears `BAZEL`, which `bazel/check.sh` would otherwise run.
 - **A narrower check.** No check reports a crate with a known vulnerability, or a yanked
   crate. A Dependabot alert reports the first, to whoever reads it, and blocks nothing. A future runtime
   dependency beyond `libm` needs an ADR anyway (ADR-0001), which should then decide whether an

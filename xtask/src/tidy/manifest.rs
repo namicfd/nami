@@ -570,7 +570,7 @@ const LINTS_MANIFEST: &str = "lints/Cargo.toml";
 
 /// True if `relative` is a `Cargo.toml` that [`check_target_tables`] reads: every one below the
 /// root except [`LINTS_MANIFEST`] and those below `bazel/`, whose build files are protected. The
-/// path alone decides, so this covers every manifest that a Bazel package builds: the Bazel
+/// path alone decides, so this covers every manifest that `cargo_package` builds: the Bazel
 /// build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
 pub(crate) fn is_package_manifest(relative: &Path) -> bool {
     let directory = relative.parent().unwrap_or_else(|| Path::new(""));
@@ -583,8 +583,8 @@ pub(crate) fn is_package_manifest(relative: &Path) -> bool {
 /// Reports Cargo's target tables in a package manifest: a `[lib]`, `[[bin]]`, `[[test]]`,
 /// `[[bench]]` or `[[example]]` header, or the same table as a key of the root table
 /// (`lib.path = ...`, `test = [...]`), and a line that starts with a byte order mark, which
-/// cargo skips and tidy cannot read past. Tidy does not decode escapes, so a key spelled with
-/// one is not seen; writing it so has no purpose but to hide it.
+/// cargo skips at the start of a file and tidy cannot read past. Tidy does not decode escapes, so a
+/// key spelled with one is not seen; writing it so has no purpose but to hide it.
 pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation> {
     assert!(is_package_manifest(relative), "only a package's manifest is checked");
     let mut violations = Vec::new();
@@ -1440,8 +1440,8 @@ mod tests {
         assert_eq!(target_tables(text_only), []);
     }
 
-    // Goal: a line that starts with a byte order mark, which cargo skips, is reported, so that
-    // a marked header or key cannot hide a target table.
+    // Goal: a line that starts with a byte order mark, which cargo skips at the start of a file,
+    // is reported, so that a marked header or key cannot hide a target table.
     #[test]
     fn a_byte_order_mark_is_reported() {
         let path = Path::new("crates/demo/Cargo.toml");
@@ -1454,7 +1454,7 @@ mod tests {
     }
 
     // Goal: the rule reads every manifest below the root except the root's, the lints' and
-    // those below `bazel/`, so every manifest that a Bazel package builds, xtask's included.
+    // those below `bazel/`, so every manifest that `cargo_package` builds, xtask's included.
     #[test]
     fn package_manifests_are_all_but_the_protected_ones() {
         let read =

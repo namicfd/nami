@@ -22,7 +22,9 @@ set -euo pipefail
 
 # The base judges the head, so the judge is copied out of Bazel's output base before the head
 # builds: the head's build runs the PR's code (build scripts, proc-macros, repository rules), and
-# Bazel's sandbox on the agents' machine does not isolate it from the output base.
+# Bazel's sandbox on the agents' machine does not isolate it from the output base. This keeps
+# the judge out of what the head's build writes; it does not stop head code that sets out to
+# write elsewhere as the same user, which cargo's build of the head could do as well.
 judge="$(mktemp -d)"
 trap 'rm -rf "$judge"' EXIT
 cp "$PWD/$1" "$judge/xtask"
@@ -44,8 +46,8 @@ extra=()
 if ! $has_head_xtask && [[ -n "$head" && -f "$head/MODULE.bazel" ]]; then
   # The head's own Bazel configuration builds the head's xtask, and nothing is written to the
   # head tree, which the ratchet reads: no convenience links, MODULE.bazel.lock only read. This
-  # checkout's machine-local settings apply, but the head's build gets no disk cache, so it
-  # cannot write action results that a later build of the base would read.
+  # checkout's machine-local settings apply, but the head's build gets no disk cache, so Bazel
+  # writes none of the head's action results where a later build of the base would read them.
   bazel="${BAZEL:-bazel}"
   startup=()
   [[ -f "$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local" ]] &&
