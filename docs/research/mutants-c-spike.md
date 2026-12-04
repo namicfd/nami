@@ -32,7 +32,8 @@ the baselines and the spike's runs.
   to 21x, with identical outcomes. Passed to today's cargo-mutants (`--cargo-test-arg`), it
   saved 1.35x.
 - **An existing tool may already do this:** cargo-gamma (below). I could not measure it here;
-  the later trial at the end of this report did.
+  the later trial at the end of this report did, and its recommendation (adopt cargo-gamma
+  rather than build our own) replaces this report's "build further".
 
 ## Method
 
@@ -199,7 +200,8 @@ Notes on the table:
   leaves the code under test unchanged. Its 146 mutation operators are its own, so its counts
   can't be compared with cargo-mutants'. Not measured: installing a new third-party tool was
   refused in this session, and installing it needs the maintainer's OK. The maintainer gave
-  it for the trial at the end of this report.
+  it for the trial at the end of this report, which found that the selector is the
+  environment variable `GAMMA_ACTIVE`, the hazard named for mutagen above.
 
 ## Recommendation
 
@@ -240,10 +242,13 @@ was committed for it except this section.
   exception is #414's mutant (`lints.rs:387:32`), which cargo-mutants counts as caught only
   because its marker comment makes the line too long. cargo-gamma calls it a survivor, as
   the spike's selection did.
-- **It is fast on these mutants, mostly faster than the spike.** Against cargo-mutants' time
-  on the same mutants: 30x to 58x on `json.rs` plus `hook.rs`, 6.5x to 23x on `lints.rs`
-  (1.9x in one run at a load of up to 189), and 8x to 9x on `kernels`. The spike had 11.6x to
-  13x. Its `--nextest` mode is the slow one: it runs one test process at a time per mutant.
+- **It clears 5x on these mutants at a moderate load with four mutants in flight, and beats
+  the spike on some** (one mutant at a time is bounded in the recommendation). Against
+  cargo-mutants' time on the same mutants: 30x to 58x on `json.rs` plus `hook.rs`, 6.5x to
+  23x on `lints.rs` (1.9x in one run at a load of up to 189), and 8x to 9x on `kernels`. The
+  spike had 11.6x to 13x. So gamma was faster than the spike on `json.rs` plus `hook.rs` in
+  every mode and on `lints.rs` under libtest, and slower on `kernels` and on `lints.rs` under
+  nextest. Its `--nextest` mode is the slow one: it runs one test process at a time per mutant.
   Under libtest (its default) the same verdicts came 1.9x to 3.6x sooner than under nextest
   at a similar load.
 - **It makes a different set of mutants.** 1,626 against 426 on the three samples (3.8x).
@@ -426,7 +431,11 @@ gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 17
 **Adopt cargo-gamma rather than build our own schemata, in two steps.** It gives the verdicts
 cargo-mutants gives on the mutants they share. Under libtest it is faster than the spike's
 prototype on both xtask samples, and it clears 5x on every sample once the load is
-moderate. It needs no code of ours, so the prototype's open work (exact blame for build
+moderate. Those times had four mutants in flight. Had gamma run one at a time, its mutant
+phase (its sweep, in the diagnostics) could take up to four times as long: at that bound,
+`json.rs` plus `hook.rs` stays at 10.7x to 19.3x and `lints.rs` under libtest at 8.4x,
+`kernels` drops to 6.3x to 7.2x, and `lints.rs` under nextest to 1.9x to 2.7x. The first step below measures that at CI's settings. It needs
+no code of ours, so the prototype's open work (exact blame for build
 errors, a fallback for what the schema can't hold, a walk without recursion) goes away.
 
 1. **First, run it beside cargo-mutants, changing nothing that counts.** A nightly job that
