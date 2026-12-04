@@ -5,13 +5,13 @@
 # .bazelrc.local, which .bazelrc imports:
 #
 # - Every cache on one disk, and never where tidy or the ratchet would walk it: for a worktree
-#   under `.claude/worktrees/`, in `bazel-cache/` beside it, which all those worktrees share
-#   (that is inside the main checkout, but tidy skips the root's `.claude/` and the ratchet the
-#   root's `.claude/worktrees/`); otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`.
-#   Set NAMI_BAZEL_CACHE, an absolute path without `.` or `..` parts, to put them elsewhere.
-#   A cache inside this checkout or the main checkout is refused, except exactly the main
-#   checkout's `.claude/worktrees/bazel-cache`. (On the agents' machine $HOME and /tmp are RAM
-#   disks.)
+#   anywhere below the main checkout's `.claude/worktrees/`, nested ones too, in that
+#   directory's `bazel-cache/`, which all of them share (that is inside the main checkout, but
+#   tidy skips the root's `.claude/` and the ratchet the root's `.claude/worktrees/`);
+#   otherwise in `${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel`. Set NAMI_BAZEL_CACHE, an
+#   absolute path without empty, `.` or `..` parts, to put them elsewhere. A cache inside this
+#   checkout or the main checkout is refused, except in or below the main checkout's
+#   `.claude/worktrees/bazel-cache`. (On the agents' machine $HOME and /tmp are RAM disks.)
 # - At most NAMI_BAZEL_JOBS cores (8 unless set): the machine is shared.
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
@@ -21,20 +21,20 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-parent="$(dirname "$root")"
-if [[ -n "${NAMI_BAZEL_CACHE:-}" ]]; then
-  cache="$NAMI_BAZEL_CACHE"
-elif [[ "$(basename "$parent")" == "worktrees" ]]; then
-  cache="$parent/bazel-cache"
-else
-  cache="${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel"
-fi
 # The main checkout: the one whose .git directory this checkout shares (itself, unless it is a
 # worktree), or this one when git cannot say.
 common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)"
 main="$root"
 if [[ -n "$common" ]]; then
   main="$(dirname "$common")"
+fi
+shared="$main/.claude/worktrees/bazel-cache"
+if [[ -n "${NAMI_BAZEL_CACHE:-}" ]]; then
+  cache="$NAMI_BAZEL_CACHE"
+elif [[ "$root/" == "$main/.claude/worktrees/"* ]]; then
+  cache="$shared"
+else
+  cache="${XDG_CACHE_HOME:-$HOME/.cache}/nami-bazel"
 fi
 # Compared as text, so the path must be absolute and plain: a relative one is resolved against
 # whatever directory Bazel runs in, and `..` could leave the one allowed directory.
@@ -43,10 +43,9 @@ case "/$cache/" in
   //*) ;;
   *) refused="not an absolute path" ;;
 esac
-case "/$cache/" in
-  */./* | */../*) refused="a path with a . or .. part" ;;
+case "$cache/" in
+  *//* | */./* | */../*) refused="a path with an empty, . or .. part" ;;
 esac
-shared="$main/.claude/worktrees/bazel-cache"
 if [[ -z "$refused" && "$cache/" != "$shared/"* ]]; then
   case "$cache/" in
     "$root"/*) refused="inside this checkout" ;;

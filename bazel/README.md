@@ -13,7 +13,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `.bazelversion` and checks it against the sha256 in `.bazeliskrc`.
 - **`bazel/bazel.sh`** runs bazelisk with the machine-local settings it writes to the
   gitignored `.bazelrc.local`: every cache on one disk, never where tidy or the ratchet walks:
-  shared by all worktrees under `.claude/worktrees/` (beside them, which both skip), else in
+  in the main checkout's `.claude/worktrees/bazel-cache`, which both skip, shared by every
+  worktree below `.claude/worktrees/` (nested ones too), else in
   `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them); at most
   `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
