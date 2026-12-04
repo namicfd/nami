@@ -234,7 +234,7 @@ the code of M0 runs in parallel beside it.
 ## Order
 
 ```
-rustdoc-gate, miri (strict-rust) ── m0-scaffold
+rustdoc-gate, miri, test-cheat-lints (strict-rust) ── m0-scaffold
 claim-session-id (beside clippy-fixtures) ── thresholds-file (also after m0-scaffold)
 m0-scaffold ─┬─ thresholds-file ── reference-suite ── m0-reference-advection
              ├─ m0-rows ─┬─ m0-reconstruct ─┐                                      │
@@ -252,7 +252,9 @@ glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism
 
 `m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`, not for the whole plan: the
 maintainer put that plan first (2026-11-28), and #115 narrowed the wait on 2026-11-29, as that
-plan records. By then every rule of that plan that checks code in `crates/`, and its guards
+plan records. It also waits for `test-cheat-lints`, whose dylint lints check `crates/` and,
+since that plan's re-plan for parallelism on 2026-12-03, run beside `rustdoc-gate` instead of
+before it. By then every rule of that plan that checks code in `crates/`, and its guards
 against weakened tests, have landed, so M0's code is written under them. Only three rules that
 check documents land beside M0, and no later task of that plan owns a path of M0's code.
 On 2026-12-02 the maintainer moved the tracking-view plan's `taskui-scaffold` into strict-rust's
