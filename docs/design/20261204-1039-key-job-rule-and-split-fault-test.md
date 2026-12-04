@@ -42,13 +42,12 @@ This ADR decides nothing new. Each point says which text is now wrong and what h
    `env:` or in a second step (rule 3); when it names a second secret beside the first, or the
    agents' key (`NAMI_AGENT*`) ("One GitHub App per role"); when the workflow has a trigger
    other than `workflow_run`, `schedule` and a `push` to `main` only and the job's `if:` does
-   not limit it to a
-   `workflow_run` or `schedule` event, when it reads a PR's head (`github.head_ref`,
-   `github.event.pull_request.head`, a `pull/<number>` ref, `gh pr checkout`, the whole
-   `github` or `github.event` context, or a field of `github.event.workflow_run` outside a
-   short list), or when an `actions/checkout` step has a `ref:` or `repository:` (rule 4); and
-   when a step uses the setup action or an action whose name contains `cache`, or has a
-   `cache:` key other than `cache: false` (rule 5). A job that names the CI app's key must
+   not limit it to a `workflow_run` or `schedule` event, when it reads a PR's head
+   (`github.head_ref`, `github.event.pull_request.head`, a `pull/<number>` ref,
+   `gh pr checkout`, the whole `github` or `github.event` context, or a field of
+   `github.event.workflow_run` outside a short list), or when an `actions/checkout` step has a
+   `ref:` or `repository:` (rule 4); and when a step uses the setup action or an action whose
+   name contains `cache`, or has a `cache:` key other than `cache: false` (rule 5). A job that names the CI app's key must
    mint its token with `xtask/agent-token.sh`, in a step that sets `NAMI_AGENT_APP: ci`, runs
    exactly one `cargo xtask` command that the rule allows with the step's
    `NAMI_AGENT_PERMISSIONS` (today `queue failed` with issues and contents write), and runs no
