@@ -2,7 +2,7 @@
 # They run on every push to main and nightly. A failure here means main regressed: the offending
 # merge is reverted, not fixed forward. (The automatic bisect-and-revert bot is still to be built.)
 # The macOS gate checks only the newest main (ADR-20261204-1032): a newer push replaces its
-# waiting job, so a macOS failure may first need bisecting over the merges it skipped.
+# waiting job, so the bisect of a macOS failure may span merges that no macOS job checked.
 name: post-merge
 
 on:

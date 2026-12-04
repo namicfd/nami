@@ -2,13 +2,13 @@
 
 - Date: 2026-12-04
 - Deciders: maintainer
-- Amends: ADR-0009 (Post-merge checks: the bot "bisects to the merge that caused it, reverts it
-  automatically", for the macOS job only), ADR-0042 (Consequences: a bug "can reach `main` for
+- Amends: ADR-0009 (Post-merge checks: they "run on `main` or nightly"; the macOS gate now runs
+  on the newest `main`, not on every push), ADR-0042 (Consequences: a bug "can reach `main` for
   one post-merge run", for the macOS job only)
 - Summary: On `main`, `post-merge.yml`'s `gate (macOS arm64)` runs in one concurrency group
   that never cancels a running job: at most one runs and one waits, and a newer run replaces
-  the waiting one. It checks the newest `main`, not every merge, so a macOS failure may first
-  need bisecting over the merges it skipped.
+  the waiting one. It checks the newest `main`, not every merge, so the range that a macOS
+  failure is bisected over may hold several merges after any push, not only across a night.
 
 ## Context
 
@@ -37,11 +37,11 @@ post-merge gate checks only the newest `main`.
    newer one waits instead. So the gate checks the newest `main` that was waiting when the
    running job finished, not every merge. A dispatch from any other branch gets a group of its
    own, `post-merge-macos-<run ID>`, so it never replaces `main`'s waiting job.
-2. **A macOS failure is bisected before it is reverted.** ADR-0009's rule still holds: the
-   merge that caused the failure is reverted, not fixed forward. But the failing commit may
-   contain several merges that no macOS job checked, so finding the one that caused it may
-   need a bisect over them (on a macOS runner, or locally on Apple Silicon) instead of reading
-   it off the failing run.
+2. **A macOS failure's range may hold several merges.** ADR-0009's rule still holds: the merge
+   that caused a failure is found by bisecting, and reverted, not fixed forward. Before, a
+   failing macOS job after a push named one merge, its own; now the failing commit may
+   contain several merges that no macOS job checked, so the bisect runs over them (on a macOS
+   runner, or locally on Apple Silicon), as it already does for a nightly check.
 3. **Only the macOS gate.** The other post-merge jobs, and the pull requests' `taskui (macos)`,
    keep running as before.
 
