@@ -136,12 +136,12 @@ fn tidy_part_reports_and_fails_on_its_violations() {
     let planted = Workspace::new("part", &format!("//! Solver.\n// {marker}: planted\n"));
 
     let sources = planted.run_from("crates/solver", &["tidy", "--part", "sources"]);
-    let stderr = String::from_utf8(sources.stderr).expect("tidy reports in UTF-8");
-    assert!(reports_planted_marker(&stderr), "--part sources reports the marker: {stderr}");
-    assert!(!sources.status.success(), "--part sources fails on the marker: {stderr}");
+    let report = String::from_utf8(sources.stderr).expect("tidy reports in UTF-8");
+    assert!(reports_planted_marker(&report), "--part sources reports the marker: {report}");
+    assert!(!sources.status.success(), "--part sources fails on the marker: {report}");
 
     let bogus = planted.run_from("crates/solver", &["tidy", "--part", "bogus"]);
-    let stderr = String::from_utf8(bogus.stderr).expect("tidy reports in UTF-8");
-    assert!(!bogus.status.success(), "an unknown part fails: {stderr}");
-    assert!(stderr.contains("sources, documents or references"), "names the parts: {stderr}");
+    let refusal = String::from_utf8(bogus.stderr).expect("tidy reports in UTF-8");
+    assert!(!bogus.status.success(), "an unknown part fails: {refusal}");
+    assert!(refusal.contains("sources, documents or references"), "names the parts: {refusal}");
 }
