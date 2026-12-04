@@ -353,9 +353,13 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "kernel-indirection",
         kind: RuleKind::Source,
-        summary: "No `dyn` trait objects and no function pointers in `crates/kernels`.",
-        detail: "",
-        reference: "ADR-0003",
+        summary: "No `dyn` trait objects and no function pointers outside `xtask`.",
+        detail: "Every Rust file that tidy walks is covered, except below `xtask/` (build \
+                 tooling) and `lints/ui/` (the lints' test programs), and `#[cfg(test)]` \
+                 modules. A function in the exception table `INDIRECTION_EXCEPTIONS` is \
+                 excused; a row that excuses nothing is reported. The id predates the \
+                 widening.",
+        reference: "ADR-20261204-1111",
     },
     Rule {
         id: "line-length",

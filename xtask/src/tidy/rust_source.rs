@@ -28,6 +28,36 @@ const FUNCTION_LINES_UNASSERTED_MAX: u32 = 10;
 /// The only crate that may contain `unsafe` code (ADR-0014).
 const UNSAFE_ALLOWED_CRATE: &str = "crates/alloc-guard";
 
+/// The build tooling, which `kernel-indirection` leaves out: it is not numerics code
+/// (ADR-20261204-1111). Every other Rust file that tidy walks is covered, so a new crate is too.
+const INDIRECTION_TOOLING: &str = "xtask";
+
+/// The dylint UI cases: test programs whose job is to hold the calls that the lints judge, such
+/// as a cycle through a function pointer. They are test code, like a `#[cfg(test)]` module
+/// (ADR-20261204-1111).
+const INDIRECTION_TEST_PROGRAMS: &str = "lints/ui";
+
+/// A function that may hold `dyn` trait objects and function pointers, because an API of
+/// another crate hands one over or asks for one (ADR-20261204-1111).
+struct IndirectionException {
+    /// The file, relative to the workspace root.
+    path: &'static str,
+    /// The function's name. Every function of that name in the file is covered, such as the
+    /// variants of one function under different `#[cfg]`s.
+    function: &'static str,
+    /// Why the indirection cannot be replaced by a generic or an enum.
+    reason: &'static str,
+}
+
+/// The exceptions to `kernel-indirection`. A new row needs a policy ADR that amends
+/// ADR-20261204-1111; a row that covers nothing is reported, so the table only shrinks by itself.
+const INDIRECTION_EXCEPTIONS: [IndirectionException; 1] = [IndirectionException {
+    path: "apps/taskui/src/headless.rs",
+    function: "text_system",
+    reason: "gpui's headless platform takes its text system as `Arc<dyn PlatformTextSystem>`, \
+             and `gpui_platform::current_platform(..).text_system()` returns one",
+}];
+
 /// Largest float literal that is taken for a tolerance, epsilon or floor. A literal in
 /// `(0, MAGIC_TOLERANCE_MAX]` must be a documented constant (`TIGER_STYLE.md`, Floating point).
 /// Physical values this small are rare in nami's units; a real one is named as a constant too.
@@ -74,13 +104,17 @@ pub(crate) fn check(path: &Path, text: &str, scope: Scope) -> Report {
         in_trait_impl: false,
         const_depth: 0,
         const_holds_tolerance: false,
+        function: None,
+        excepted_functions: Vec::new(),
         violations: Vec::new(),
     };
     visitor.visit_file(&file);
     visitor.violations.extend(async_closures(&visitor, &file));
     visitor.violations.extend(lint_library_order(&visitor, &file));
+    visitor.violations.extend(unused_indirection_exceptions(&visitor));
     assert_eq!(visitor.test_depth, 0, "every test module that was entered was left");
     assert_eq!(visitor.const_depth, 0, "every constant that was entered was left");
+    assert!(visitor.function.is_none(), "every function that was entered was left");
     Report { violations: visitor.violations }
 }
 
@@ -102,6 +136,11 @@ struct Visitor<'a> {
     const_depth: u32,
     /// True once the innermost `const` item around the current expression holds a tolerance.
     const_holds_tolerance: bool,
+    /// The innermost function around the current item, by name.
+    function: Option<Ident>,
+    /// The functions of [`INDIRECTION_EXCEPTIONS`] in which the walk met an indirection that
+    /// their row excused.
+    excepted_functions: Vec<&'static str>,
     /// The violations found so far, in the order the walk finds them.
     violations: Vec<Violation>,
 }
@@ -338,17 +377,67 @@ impl Visitor<'_> {
         }
     }
 
-    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span` in kernels
-    /// code outside tests.
+    /// Reports `what`, an indirect call such as a `dyn` trait object, at `span`, unless the file
+    /// is build tooling or a lint's test program, the code is in a `#[cfg(test)]` module, or a
+    /// row of [`INDIRECTION_EXCEPTIONS`] excuses the function around it.
     fn report_kernel_indirection(&mut self, span: Span, what: &str) {
-        if self.scope == Scope::Kernels && !self.in_tests() {
-            let message = format!(
-                "{what} in kernels; use generics so every call resolves statically \
-                 (ADR-0003, ADR-0006)"
-            );
-            self.report(span, "kernel-indirection", message);
+        let is_exempt = self.path.starts_with(INDIRECTION_TOOLING)
+            || self.path.starts_with(INDIRECTION_TEST_PROGRAMS)
+            || self.in_tests();
+        if is_exempt {
+            return;
         }
+        if let Some(function) = self.indirection_exception() {
+            self.excepted_functions.push(function);
+            return;
+        }
+        let message = format!(
+            "{what} outside xtask; use a generic or an enum, so that every call resolves \
+             statically. If an API of another crate requires it, the exception needs a policy \
+             ADR (ADR-0003, ADR-20261204-1111)"
+        );
+        self.report(span, "kernel-indirection", message);
     }
+
+    /// The function name of the row of [`INDIRECTION_EXCEPTIONS`] that covers the function
+    /// around the current item in this file, if one does.
+    fn indirection_exception(&self) -> Option<&'static str> {
+        let function = self.function.as_ref()?;
+        let row = INDIRECTION_EXCEPTIONS
+            .iter()
+            .find(|row| self.path == Path::new(row.path) && *function == row.function)?;
+        assert!(!row.reason.is_empty(), "every exception says why: {}", row.function);
+        Some(row.function)
+    }
+
+    /// Runs `visit` with `name` as the innermost function, and restores the outer one after.
+    fn in_function(&mut self, name: &Ident, visit: impl FnOnce(&mut Self)) {
+        let outer = self.function.replace(name.clone());
+        visit(self);
+        let left = mem::replace(&mut self.function, outer);
+        assert!(left.as_ref() == Some(name), "the walk leaves the function it entered last");
+    }
+}
+
+/// Reports every row of [`INDIRECTION_EXCEPTIONS`] for the visitor's file that excused nothing,
+/// so the table never holds a row that a fix made unnecessary.
+fn unused_indirection_exceptions(visitor: &Visitor<'_>) -> Vec<Violation> {
+    let unused = INDIRECTION_EXCEPTIONS.iter().filter(|row| {
+        visitor.path == Path::new(row.path) && !visitor.excepted_functions.contains(&row.function)
+    });
+    let violations: Vec<Violation> = unused
+        .map(|row| {
+            let message = format!(
+                "the exception for `{}` in INDIRECTION_EXCEPTIONS (xtask/src/tidy/rust_source.rs) \
+                 excuses no `dyn` trait object and no function pointer here; remove its row \
+                 (ADR-20261204-1111)",
+                row.function
+            );
+            Violation::new(visitor.path, 1, "kernel-indirection", message)
+        })
+        .collect();
+    assert!(violations.len() <= INDIRECTION_EXCEPTIONS.len(), "at most one report per row");
+    violations
 }
 
 impl<'ast> Visit<'ast> for Visitor<'_> {
@@ -368,7 +457,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         });
         let is_test = has_attribute(&node.attrs, "test");
         self.test_function_depth += u32::from(is_test);
-        visit::visit_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_item_fn(visitor, node));
         self.test_function_depth -= u32::from(is_test);
     }
 
@@ -384,7 +473,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
             signature: &node.sig,
             block: &node.block,
         });
-        visit::visit_impl_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_impl_item_fn(visitor, node));
     }
 
     fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
@@ -392,7 +481,7 @@ impl<'ast> Visit<'ast> for Visitor<'_> {
         if let Some(block) = &node.default {
             self.check_body(&Function { attributes: &node.attrs, signature: &node.sig, block });
         }
-        visit::visit_trait_item_fn(self, node);
+        self.in_function(&node.sig.ident, |visitor| visit::visit_trait_item_fn(visitor, node));
     }
 
     fn visit_expr_loop(&mut self, node: &'ast syn::ExprLoop) {
@@ -1698,14 +1787,77 @@ mod tests {
         assert_eq!(rules("struct S { v: Vec<f64> }", Scope::Tooling), NONE);
     }
 
-    // Goal: kernels reject `dyn` and function pointers, outside tests only.
+    // Goal: `dyn` and function pointers are rejected in every crate but `xtask`, whatever the
+    // file's scope, outside tests only (ADR-20261204-1111).
     #[test]
     fn kernel_indirection_rule_fires() {
         assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Kernels), ["kernel-indirection"]);
         assert_eq!(rules("fn a(f: fn(f64) -> f64) {}", Scope::Kernels), ["kernel-indirection"]);
-        assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Crate), NONE);
+        assert_eq!(rules("fn a(f: &dyn Fn()) {}", Scope::Crate), ["kernel-indirection"]);
+        let covered = [
+            "crates/kernels/src/lib.rs",
+            "crates/solver/src/lib.rs",
+            "crates/reference/tests/exact.rs",
+            "apps/taskui/src/main.rs",
+            "lints/src/lib.rs",
+            "lints/uix/main.rs",
+            "a-new-crate/src/lib.rs",
+        ];
+        for path in covered {
+            assert_eq!(rules_at(path, "struct S { f: fn() }"), ["kernel-indirection"], "{path}");
+        }
+        for path in ["xtask/src/tidy.rs", "xtask/tests/tidy.rs", "lints/ui/recursion.rs"] {
+            assert_eq!(rules_at(path, "fn a(f: &dyn Fn()) {}"), NONE, "{path}");
+        }
         let in_tests = "#[cfg(test)]\nmod tests { fn a(f: &dyn Fn()) {} }";
         assert_eq!(rules(in_tests, Scope::Kernels), NONE);
+        let message = &check(Path::new("a.rs"), "type F = fn();", Scope::Crate).violations[0];
+        assert!(message.message.contains("outside xtask"), "{}", message.message);
+    }
+
+    // Goal: a row of the exception table excuses the functions of its name in its file, and
+    // nothing else; a row that excuses nothing in its file is reported.
+    #[test]
+    fn indirection_exceptions_are_narrow() {
+        let row = &super::INDIRECTION_EXCEPTIONS[0];
+        let (path, name) = (row.path, row.function);
+        let excused = [
+            format!("fn {name}() -> Box<dyn T> {{ make() }}"),
+            format!("#[cfg(a)]\nfn {name}(f: fn()) {{}}\n#[cfg(b)]\nfn {name}(f: fn()) {{}}"),
+            format!("impl S {{ fn {name}(&self) {{ let f: &dyn Fn() = &|| {{}}; }} }}"),
+            format!("trait T {{ fn {name}(&self) -> Box<dyn U>; }}"),
+        ];
+        for text in &excused {
+            assert_eq!(rules_at(path, text), NONE, "{text}");
+        }
+        let reported = [
+            format!("fn {name}() -> Box<dyn T> {{ make() }}\nfn other(f: fn()) {{}}"),
+            format!("fn {name}() -> Box<dyn T> {{ make() }}\nstruct S {{ f: fn() }}"),
+            format!("fn {name}() {{ fn inner(f: fn()) {{}} let g: &dyn Fn() = &|| {{}}; }}"),
+        ];
+        for text in &reported {
+            assert_eq!(rules_at(path, text), ["kernel-indirection"], "{text}");
+        }
+        let elsewhere = format!("fn {name}() -> Box<dyn T> {{ make() }}");
+        assert_eq!(rules_at("apps/taskui/src/other.rs", &elsewhere), ["kernel-indirection"]);
+        let unused =
+            check(Path::new(path), &format!("fn {name}() {{}}"), Scope::of(Path::new(path)));
+        let [violation] = unused.violations.as_slice() else {
+            panic!("one report for the unused row, not {}", unused.violations.len());
+        };
+        assert_eq!((violation.rule, violation.line), ("kernel-indirection", 1));
+        assert!(violation.message.contains("remove its row"), "{}", violation.message);
+    }
+
+    // Goal: every row of the exception table names a file that exists and says why, so a row
+    // never outlives its file unseen.
+    #[test]
+    fn indirection_exceptions_name_real_files() {
+        for row in &super::INDIRECTION_EXCEPTIONS {
+            let file = crate::workspace_root().join(row.path);
+            assert!(file.is_file(), "the exception's file {} exists", row.path);
+            assert!(!row.reason.is_empty(), "the exception for {} says why", row.function);
+        }
     }
 
     // Goal: `unsafe` is rejected everywhere except in the allocation guard crate.

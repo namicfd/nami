@@ -191,7 +191,7 @@ pub fn fixture_virtual_path(first_line: &str) -> Option<PathBuf> {
 pub enum Scope {
     /// A nami crate under `crates/`, other than the two special cases below.
     Crate,
-    /// `crates/kernels`: additionally no `dyn` and no function pointers (ADR-0003).
+    /// `crates/kernels`, the numerical kernels.
     Kernels,
     /// The index module: the only place where `usize` may appear in signatures (ADR-0002).
     IndexModule,
