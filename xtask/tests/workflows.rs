@@ -295,9 +295,11 @@ fn the_test_recipes_are_read_from_the_justfile() {
     assert_eq!(recipes, ["check", "check-full", "test", "test-checked"], "the test recipes");
 }
 
-// Goal: a recipe whose line calls cargo after just's `@` or `-` prefix runs the tests, and an
-// alias of a test recipe is a test recipe, while a recipe and an alias that run no tests are
-// not. A job that runs such a recipe or alias, or any recipe whose name starts with `test`, is
+// Goal: a recipe whose line calls cargo after just's `@` or `-` prefix runs the tests, and so
+// does a recipe that depends on a test recipe in parentheses, with arguments or none, or after
+// such a group, and an alias of a test recipe. A recipe that names a test recipe only as an
+// argument of another dependency, a recipe and an alias that run no tests are not test recipes.
+// A job that runs such a recipe or alias, or any recipe whose name starts with `test`, is
 // selected.
 #[test]
 fn recipes_are_read_through_prefixes_and_aliases() {
@@ -308,11 +310,17 @@ fn recipes_are_read_through_prefixes_and_aliases() {
         "fmt:\n    @cargo fmt\n",
         "alias s := slow\n",
         "alias f := fmt\n",
+        "check: (fmt \"--check\") slow\n",
+        "bench: (loose \"--locked\")\n",
+        "quick: (loose)\n",
+        "lint: (fmt x slow)\n",
     );
     let recipes = test_recipes(justfile);
-    assert_eq!(recipes, ["loose", "s", "slow"], "the recipes that run the tests");
+    let expected = ["bench", "check", "loose", "quick", "s", "slow"];
+    assert_eq!(recipes, expected, "the recipes that run the tests");
     let tests = |command: &str| runs_the_tests(command, &recipes).is_some();
     assert!(tests("run: just s") && tests("run: just test-later"), "an alias, a `test` name");
+    assert!(tests("run: just bench"), "a recipe that depends on a test recipe with arguments");
     assert!(!tests("run: just f") && !tests("run: just fmt"), "nothing that runs no tests");
 }
 
@@ -889,11 +897,29 @@ fn calls(word: &str, program: &str) -> bool {
     file.trim_start_matches(|letter: char| !letter.is_alphanumeric()) == program
 }
 
+/// The names of the recipes that `text`, the part of a recipe's header after its `:`, depends
+/// on. A dependency is a word, or a group in parentheses whose first word is the recipe and whose
+/// other words are its arguments, as in `check: (test "--locked") tidy`, which depends on `test`
+/// and `tidy`.
+fn dependencies(text: &str) -> Vec<&str> {
+    let mut names: Vec<&str> = Vec::new();
+    let mut in_group = false;
+    for word in text.split_whitespace() {
+        let opens = word.starts_with('(');
+        if opens || !in_group {
+            let name = word.trim_start_matches('(');
+            names.push(name.split([')', '(']).next().expect("a split has a first part"));
+        }
+        in_group = (in_group || opens) && !word.ends_with(')');
+    }
+    names
+}
+
 /// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
 /// whose lines run them ([`runs_the_tests`], at the root), and those that depend on or run such
 /// a recipe, as `check` depends on `test`. A recipe's header is a line at the left margin,
-/// `<name> [arguments]: <dependencies>`, and its lines are the indented lines below it. An
-/// alias, `alias <name> := <recipe>`, depends on its recipe. A setting such as
+/// `<name> [arguments]: <dependencies>` ([`dependencies`]), and its lines are the indented lines
+/// below it. An alias, `alias <name> := <recipe>`, depends on its recipe. A setting such as
 /// `set shell := ...` reads as a recipe with no lines, which runs nothing.
 fn test_recipes(justfile: &str) -> Vec<String> {
     let mut recipes: Vec<(&str, Vec<&str>, Vec<&str>)> = Vec::new();
@@ -914,7 +940,7 @@ fn test_recipes(justfile: &str) -> Vec<String> {
         }
         let (head, needs) = header.split_once(':').expect("a recipe's header has a `:`");
         let name = head.split_whitespace().next().expect("a recipe has a name");
-        recipes.push((name, needs.split_whitespace().collect(), Vec::new()));
+        recipes.push((name, dependencies(needs), Vec::new()));
     }
     let mut found: Vec<String> = Vec::new();
     // Each round adds at least one recipe, or ends the search.
