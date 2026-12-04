@@ -27,8 +27,8 @@ const RUNTIME_TABLES: [&str; 2] = ["dependencies", "build-dependencies"];
 /// The key that makes a dependency resolve to a crate other than the one its name says.
 const RENAME_KEY: &str = "package";
 
-/// U+FEFF, the byte order mark. Cargo skips one at the start of a file, and tidy does not read
-/// a line that starts with one as a header or a key, so such a line is reported instead.
+/// U+FEFF, the byte order mark. Cargo skips one at the start of a file. In tidy, a line that
+/// starts with one never acts as a header and its key is not checked, so the line is reported.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// Lint levels that fail the gate. A warning counts, because `just` and CI deny warnings
@@ -187,9 +187,9 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
 fn byte_order_mark(relative: &Path) -> String {
     assert!(!relative.as_os_str().is_empty(), "the message names the file");
     format!(
-        "a line of `{}` starts with a byte order mark (U+FEFF), and tidy reads such a line as \
-         neither a header nor a key, so it could hide a dependency or an override; remove the \
-         mark (ADR-0001)",
+        "a line of `{}` starts with a byte order mark (U+FEFF); tidy does not read such a line \
+         as a header and does not check its key, so it could hide a dependency or an override; \
+         remove the mark (ADR-0001)",
         relative.display()
     )
 }
