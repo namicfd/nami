@@ -133,8 +133,8 @@ mod tests {
     fn tidy_file_tells_violations_from_failures() {
         use super::{EXIT_VIOLATIONS, tidy_file};
         let scratch = Scratch::new("cli-file");
-        scratch.write("rust-toolchain.toml", "[toolchain]\n");
-        scratch.write("xtask/README", "tooling\n");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("xtask/Cargo.toml", "[package]\n");
         scratch.write("notes.md", "notes\n");
         scratch.write("a.snap.new", "draft\n");
         let file = |name: &str| scratch.root().join(name).display().to_string();

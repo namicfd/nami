@@ -230,6 +230,9 @@ enum FileKind {
     CrateManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
+    /// `config.toml` or `config` in a directory named `.cargo`, at any depth: cargo reads them
+    /// from the directory it runs in and every parent.
+    CargoConfig,
     /// `YYYYMMDD-HHMM-<title>.md` or `NNNN-<title>.md` in one of [`ADR_DIRECTORIES`].
     Adr,
     /// `docs/TIGER_STYLE.md`.
@@ -259,6 +262,10 @@ impl FileKind {
             Self::CrateManifest
         } else if relative == Path::new("Cargo.toml") {
             Self::WorkspaceManifest
+        } else if directory.file_name().is_some_and(|parent| parent == ".cargo")
+            && (name == "config.toml" || name == "config")
+        {
+            Self::CargoConfig
         } else if is_adr_directory(directory) && is_adr_file_name(&name) {
             Self::Adr
         } else if relative == Path::new(STYLE_GUIDE) {
@@ -368,9 +375,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide, a workflow, a composite action or the
-/// root `justfile`. Any other file has no rules and yields nothing. `text` is the file's content,
-/// which need not be on disk yet.
+/// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
+/// a composite action or the root `justfile`. Any other file has no rules and yields nothing.
+/// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
@@ -398,6 +405,9 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
+        }
+        FileKind::CargoConfig => {
+            report.violations = manifest::check_cargo_config(relative, text);
         }
         FileKind::Adr => {
             report.violations = docs::check_adr(relative, text);
@@ -766,6 +776,8 @@ mod tests {
         let step = "runs:\n  steps:\n    - shell: bash\n      run: cargo install just\n";
         assert_eq!(rules(action, step), ["cargo-locked"], "a composite action's step");
         assert_eq!(rules(action, &step.replace("install", "install --locked")), Vec::<&str>::new());
+        assert_eq!(rules(".cargo/config.toml", "[patch.crates-io]\n"), ["cargo-config-override"]);
+        assert_eq!(rules(".cargo/config.toml", "[alias]\n"), Vec::<&str>::new());
         assert_eq!(rules("docs/RULES.md", "stale"), Vec::<&str>::new(), "a workspace rule");
         assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
     }
@@ -895,6 +907,12 @@ mod tests {
         assert_eq!(kind("Cargo.toml"), FileKind::WorkspaceManifest);
         assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other);
         assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::Other);
+        assert_eq!(kind(".cargo/config.toml"), FileKind::CargoConfig);
+        assert_eq!(kind(".cargo/config"), FileKind::CargoConfig, "the older name");
+        assert_eq!(kind("lints/.cargo/config.toml"), FileKind::CargoConfig, "cargo reads any");
+        assert_eq!(kind(".cargo/mutants.toml"), FileKind::Other);
+        assert_eq!(kind("config.toml"), FileKind::Other, "only in `.cargo`");
+        assert_eq!(kind("a.cargo/config.toml"), FileKind::Other, "whole components");
         assert_eq!(kind("docs/design/0001-dependency-policy.md"), FileKind::Adr);
         assert_eq!(kind("docs/design/README.md"), FileKind::Other);
         assert_eq!(kind("docs/decisions/0035-scope-and-roadmap.md"), FileKind::Adr);
@@ -926,6 +944,7 @@ mod tests {
         assert!(FileKind::Justfile.reads_text(), "the cargo rule reads the recipes");
         assert!(FileKind::CompositeAction.reads_text(), "the cargo rule reads the steps");
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
+        assert!(FileKind::CargoConfig.reads_text(), "the override rule reads the tables");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
     }
 }

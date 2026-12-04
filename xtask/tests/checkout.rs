@@ -1,8 +1,9 @@
 //! The stop gate, the session-start hook, `protected`, and the command-line dispatch of `adr`
 //! and `fmt`, run against real git checkouts.
 //!
-//! Each test builds a throwaway checkout that looks like nami to the hooks: it has a
-//! `rust-toolchain.toml` and an `xtask/` directory, and git ignores its `target/`.
+//! Each test builds a throwaway checkout that is a workspace root to the hooks and to `xtask`
+//! alike: it has a `Cargo.toml` that declares `[workspace]` and an `xtask/Cargo.toml`, and git
+//! ignores its `target/`.
 #![cfg(unix)]
 
 use std::io::{self, Write};
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::{env, fs, iter, process, slice};
 
-use xtask::hook::{Gate, base_tree, gate_decision, gate_state, tree_fingerprint};
+use xtask::hook::{Gate, base_trees, gate_decision, gate_state, tree_fingerprint};
 use xtask::issue::github::{Comment, GitHub, Issue, LabelEvent};
 use xtask::pull_request::{Description, body_problems, changed_protected};
 
@@ -136,7 +137,8 @@ impl Scratch {
         scratch.write("rust-toolchain.toml", "[toolchain]\n");
         let nightly = format!("[toolchain]\nchannel = \"{SCRATCH_NIGHTLY}\"\n");
         scratch.write("lints/rust-toolchain.toml", &nightly);
-        scratch.write("xtask/README", "tooling\n");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("xtask/Cargo.toml", "[package]\n");
         scratch.git(&["init", "--quiet", "--initial-branch=main"]);
         scratch.commit("base");
         fs::create_dir_all(scratch.directory.join("bin"))
@@ -193,6 +195,11 @@ impl Scratch {
 
     fn head_tree(&self) -> String {
         git_output(&self.root(), &["rev-parse", "HEAD^{tree}"])
+    }
+
+    /// Records `HEAD` as `origin/main`, as a fetch does once CI checked `HEAD` and it merged.
+    fn fetch_head_as_main(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
 
     /// Runs `xtask hook <event>` in the checkout, as `.claude/settings.json` does in the project
@@ -277,10 +284,10 @@ fn fingerprint_names_the_working_state() {
     assert_eq!(tree_fingerprint(&root), Some(stored.clone()), "a commit keeps the state");
     assert_eq!(stored, scratch.head_tree(), "and the state is now the tree of HEAD");
 
-    scratch.write("xtask/README", "changed\n");
+    scratch.write("xtask/Cargo.toml", "changed\n");
     let modified = tree_fingerprint(&root).expect("git names a modified state");
     assert_ne!(modified, stored, "a modified tracked file changes the state");
-    fs::remove_file(root.join("xtask/README")).unwrap();
+    fs::remove_file(root.join("xtask/Cargo.toml")).unwrap();
     let deleted = tree_fingerprint(&root).expect("git names a state with a deletion");
     assert_ne!(deleted, modified, "a deleted tracked file changes the state");
     assert_ne!(deleted, stored, "and it is not the committed state either");
@@ -298,19 +305,21 @@ fn committed_work_runs_the_gate_until_it_passes() {
     let scratch = Scratch::new("decision");
     let root = scratch.root();
     let decide = |passed: Option<&str>| {
-        gate_decision(tree_fingerprint(&root).as_deref(), base_tree(&root).as_deref(), passed)
+        gate_decision(tree_fingerprint(&root).as_deref(), &base_trees(&root), passed)
     };
-    assert_eq!(base_tree(&root), None, "`main` is not its own base");
+    assert_eq!(base_trees(&root), Vec::<String>::new(), "`main` is not its own base");
     assert_eq!(decide(None), Gate::Run, "so work on `main` is checked");
 
+    scratch.fetch_head_as_main();
     scratch.git(&["switch", "--quiet", "--create", "work"]);
-    assert_eq!(base_tree(&root), Some(scratch.head_tree()), "the base is where `work` started");
+    let start = scratch.head_tree();
+    assert_eq!(base_trees(&root), [start.clone(), start], "both bases are where `work` started");
     assert_eq!(decide(None), Gate::Skip, "nothing changed since `main`");
 
     scratch.write("src/new.rs", "fn new() {}\n");
     scratch.commit("work");
     assert_eq!(git_output(&root, &["status", "--porcelain"]), "", "the work is committed");
-    assert_ne!(base_tree(&root), Some(scratch.head_tree()), "the base stays behind");
+    assert!(!base_trees(&root).contains(&scratch.head_tree()), "the base stays behind");
     assert_eq!(decide(None), Gate::Run, "committed work is checked");
 
     let passed = tree_fingerprint(&root);
@@ -333,17 +342,70 @@ fn base_falls_back_to_origin_main() {
     scratch.git(&["clone", "--quiet", ".", clone.to_str().expect("the path is UTF-8")]);
     let branches = git_output(&clone, &["branch", "--format=%(refname:short)"]);
     assert_eq!(branches, "work", "the clone has no local `main`");
-    assert_eq!(base_tree(&clone), Some(main_tree.clone()), "the base comes from `origin/main`");
+    assert_eq!(base_trees(&clone), slice::from_ref(&main_tree), "the base is `origin/main`");
 
     git(&clone, &["switch", "--quiet", "main"]);
-    assert_eq!(base_tree(&clone), Some(main_tree.clone()), "on `main`: still `origin/main`");
+    assert_eq!(base_trees(&clone), slice::from_ref(&main_tree), "on `main` too");
     fs::write(clone.join("direct.rs"), "fn direct() {}\n").unwrap();
     git(&clone, &["add", "--all"]);
     git(&clone, &["commit", "--quiet", "--message", "directly on main"]);
-    assert_eq!(base_tree(&clone), Some(main_tree), "a commit on `main` does not move the base");
+    assert_eq!(base_trees(&clone), [main_tree], "a commit on `main` does not move the base");
     let fingerprint = tree_fingerprint(&clone);
-    let decision = gate_decision(fingerprint.as_deref(), base_tree(&clone).as_deref(), None);
+    let decision = gate_decision(fingerprint.as_deref(), &base_trees(&clone), None);
     assert_eq!(decision, Gate::Run, "so a commit on `main` is checked");
+}
+
+// Goal: a commit on local `main` that `origin/main` lacks is no base, since CI never saw it, so
+// a branch switched from it runs the gate; once `origin/main` contains it, it is a base. Without
+// `origin/main`, local `main` gives no base either. Method: commit on `main` in a checkout whose
+// `origin/main` stays at the first commit, then switch to a new branch.
+#[test]
+fn a_commit_only_on_local_main_is_no_base() {
+    let scratch = Scratch::new("local-main");
+    let root = scratch.root();
+    let decide = || gate_decision(tree_fingerprint(&root).as_deref(), &base_trees(&root), None);
+    scratch.git(&["switch", "--quiet", "--create", "unfetched"]);
+    assert_eq!(base_trees(&root), Vec::<String>::new(), "no `origin/main`, no base");
+    assert_eq!(decide(), Gate::Run, "so even the unchanged start is checked");
+
+    scratch.git(&["switch", "--quiet", "main"]);
+    scratch.fetch_head_as_main();
+    let checked = scratch.head_tree();
+    scratch.write("crates/base/src/x.rs", "fn x() {}\n");
+    scratch.commit("only on local main");
+    let unchecked = scratch.head_tree();
+    scratch.git(&["switch", "--quiet", "--create", "fix"]);
+    assert_eq!(tree_fingerprint(&root), Some(unchecked.clone()), "the state is the new commit");
+    assert_eq!(base_trees(&root), [checked], "only the merge base with `origin/main` counts");
+    assert_eq!(decide(), Gate::Run, "so the commit made on `main` is checked");
+
+    scratch.fetch_head_as_main();
+    assert_eq!(base_trees(&root), [unchecked.clone(), unchecked], "both bases, once fetched");
+    assert_eq!(decide(), Gate::Skip, "a commit that `origin/main` holds is known good");
+}
+
+// Goal: a worktree that changed nothing since `origin/main` may stop without the gate while
+// local `main` lags behind `origin/main`, and work on top of it still runs the gate. Method: a
+// clone whose `origin/main` moves on with a fetch while its local `main` stays behind, with
+// `work` started from `origin/main`.
+#[test]
+fn an_unchanged_worktree_is_skipped_while_main_lags() {
+    let scratch = Scratch::new("lagging");
+    let old_tree = scratch.head_tree();
+    let clone = scratch.directory.join("clone");
+    scratch.git(&["clone", "--quiet", ".", clone.to_str().expect("the path is UTF-8")]);
+    scratch.write("src/moved.rs", "fn moved() {}\n");
+    scratch.commit("main moves on");
+    let new_tree = scratch.head_tree();
+    git(&clone, &["fetch", "--quiet", "origin"]);
+    git(&clone, &["switch", "--quiet", "--create", "work", "origin/main"]);
+    let bases = base_trees(&clone);
+    assert_eq!(bases, [old_tree, new_tree.clone()], "both bases, local `main` first");
+    assert_eq!(tree_fingerprint(&clone), Some(new_tree), "nothing changed since `origin/main`");
+    let decide = || gate_decision(tree_fingerprint(&clone).as_deref(), &base_trees(&clone), None);
+    assert_eq!(decide(), Gate::Skip, "so the stop is not gated");
+    fs::write(clone.join("work.rs"), "fn work() {}\n").unwrap();
+    assert_eq!(decide(), Gate::Run, "new work is checked");
 }
 
 // Goal: the stop hook is a real gate, end to end. Method: pipe Stop payloads into the xtask
@@ -353,6 +415,7 @@ fn base_falls_back_to_origin_main() {
 #[test]
 fn stop_blocks_a_committed_violation_then_gives_up() {
     let scratch = Scratch::new("stop-blocks");
+    scratch.fetch_head_as_main();
     scratch.git(&["switch", "--quiet", "--create", "work"]);
     assert_eq!(
         scratch.stop(Some("s1"), StopHook::Inactive).code,
@@ -496,8 +559,6 @@ fn session_start_extends_path_and_reports_findings() {
 #[test]
 fn claim_under_claude_code_needs_a_session_id() {
     let scratch = Scratch::new("claim-session");
-    scratch.write("Cargo.toml", "[workspace]\n");
-    scratch.write("xtask/Cargo.toml", "[package]\n");
     let xtask = env::var_os("CARGO_BIN_EXE_xtask")
         .expect("cargo and nextest set CARGO_BIN_EXE_xtask when they run a test");
     let claim = |session: Option<&str>| {
@@ -548,8 +609,6 @@ fn a_claim_names_the_author_from_the_environment() {
 /// `origin`, and no `user.name` in its git configuration.
 fn claim_scratch(name: &str) -> Scratch {
     let scratch = Scratch::new(name);
-    scratch.write("Cargo.toml", "[workspace]\n");
-    scratch.write("xtask/Cargo.toml", "[package]\n");
     scratch.write("docs/exec-plans/active/p/plan.md", "# Plan\n### a\n");
     let tasks = r#"{"tasks": [{"id": "a", "title": "Task a", "depends_on": [],
   "owner_paths": ["src/a"], "acceptance": ["a::works"], "passes": false}]}"#;
@@ -768,14 +827,14 @@ fn the_worktree_verdict_wins_for_its_own_files() {
 }
 
 // Goal: a directory inside the project that merely looks like a checkout, untracked with its
-// own `rust-toolchain.toml` and `xtask/`, is not run as a worktree: git names the project as
+// own `Cargo.toml` and `xtask/Cargo.toml`, is not run as a worktree: git names the project as
 // its toplevel. Its files are checked by the project's rules, and none of its code runs.
 #[test]
 fn a_nami_looking_directory_inside_the_project_is_not_a_worktree() {
     let scratch = Scratch::new("inner");
     let project = fs::canonicalize(scratch.root()).expect("the checkout exists");
-    scratch.write("vendor/inner/rust-toolchain.toml", "[toolchain]\n");
-    scratch.write("vendor/inner/xtask/README", "tooling\n");
+    scratch.write("vendor/inner/Cargo.toml", "[workspace]\n");
+    scratch.write("vendor/inner/xtask/Cargo.toml", "[package]\n");
     scratch.write("vendor/inner/a.snap.new", "draft\n");
     let inner = project.join("vendor/inner");
     let edited = scratch.hook("post-edit", &edit_payload(&project, &inner.join("a.snap.new")), &[]);
@@ -1125,15 +1184,6 @@ fn pr_body_is_checked_against_the_checkout() {
     assert!(none.iter().all(|problem| !problem.contains("CODEOWNERS on")), "{none:?}");
 }
 
-/// A scratch checkout that `xtask` takes for a workspace root: it has a `Cargo.toml` that
-/// declares `[workspace]` and an `xtask/Cargo.toml`.
-fn scratch_workspace(name: &str) -> Scratch {
-    let scratch = Scratch::new(name);
-    scratch.write("Cargo.toml", "[workspace]\n");
-    scratch.write("xtask/Cargo.toml", "[package]\n");
-    scratch
-}
-
 /// Runs the built `xtask` with `arguments` in `root`, with `environment` added and nothing on
 /// stdin.
 fn run_xtask(root: &Path, arguments: &[&str], environment: &[(&str, &Path)]) -> Ran {
@@ -1170,7 +1220,7 @@ fn file_names(directory: &Path) -> Vec<String> {
 // the usage line, and that no ADR was written.
 #[test]
 fn adr_new_writes_the_kind_its_flag_names() {
-    let scratch = scratch_workspace("adr-dispatch");
+    let scratch = Scratch::new("adr-dispatch");
     let root = scratch.root();
     scratch.write("docs/design/README.md", "# Policy\n");
     scratch.write("docs/decisions/README.md", "# Technical\n");
@@ -1221,7 +1271,7 @@ fi
 // on the UI cases in `lints/`.
 #[test]
 fn fmt_exits_as_its_formatters_do() {
-    let scratch = scratch_workspace("fmt-dispatch");
+    let scratch = Scratch::new("fmt-dispatch");
     let root = scratch.root();
     scratch.write("lints/ui/main.rs", "fn main() {}\n");
     let formatters = scratch.directory.join("formatters");

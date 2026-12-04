@@ -33,8 +33,8 @@ pub fn workspace_root() -> PathBuf {
     let current = env::current_dir().expect("the current directory is readable");
     let root = workspace_root_of(&current).unwrap_or_else(|| {
         panic!(
-            "{} is not inside a nami checkout (no ancestor holds Cargo.toml and \
-             xtask/Cargo.toml); run cargo xtask from within the checkout",
+            "{} is not inside a nami checkout (none of its {ANCESTORS_MAX} nearest ancestors \
+             holds Cargo.toml and xtask/Cargo.toml); run cargo xtask from within the checkout",
             current.display()
         )
     });
@@ -43,11 +43,18 @@ pub fn workspace_root() -> PathBuf {
         panic!("cannot read the workspace manifest {}: {error}", manifest_file.display())
     });
     assert!(
-        manifest.lines().any(|line| line.trim() == "[workspace]"),
+        declares_workspace(&manifest),
         "{} must declare [workspace]: the root is the workspace, not a member crate",
         root.display()
     );
     root
+}
+
+/// True if the manifest text `manifest` has a line that is `[workspace]`. One leading byte order
+/// mark is skipped, as cargo skips it, so that it does not hide a first line `[workspace]`.
+fn declares_workspace(manifest: &str) -> bool {
+    let text = manifest.strip_prefix('\u{feff}').unwrap_or(manifest);
+    text.lines().any(|line| line.trim() == "[workspace]")
 }
 
 /// Upper bound on the directories climbed while looking for the workspace root.
@@ -56,10 +63,12 @@ const ANCESTORS_MAX: u32 = 64;
 /// The nearest ancestor of `path`, itself included, that is a workspace root: it holds
 /// `Cargo.toml` and `xtask/Cargo.toml`. A member crate's `Cargo.toml` alone does not count.
 ///
+/// `None` if none of its `ANCESTORS_MAX` nearest ancestors is one. This is the one definition
+/// of a nami checkout, for `cargo xtask` and for the hooks alike.
+///
 /// # Panics
 ///
-/// Panics if `path` is relative, or if no root lies within its `ANCESTORS_MAX` nearest
-/// ancestors while the path goes deeper than that.
+/// Panics if `path` is relative.
 #[must_use]
 pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
     assert!(path.is_absolute(), "the search for the workspace root starts at an absolute path");
@@ -71,7 +80,7 @@ pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
         }
         candidate = directory.parent();
     }
-    panic!("{} is more than {ANCESTORS_MAX} directories deep", path.display());
+    None
 }
 
 #[cfg(test)]
@@ -81,7 +90,9 @@ mod tests {
     use crate::tidy::scratch::Scratch;
 
     // Goal: the root search climbs from a member crate to the directory that holds both the
-    // workspace manifest and xtask/, and finds nothing outside a checkout.
+    // workspace manifest and xtask/, and finds nothing outside a checkout. The search looks at
+    // the start and its ANCESTORS_MAX - 1 nearest ancestors: a root ANCESTORS_MAX - 1 levels up
+    // is found, and one ANCESTORS_MAX levels up is not.
     #[test]
     fn workspace_root_is_found_from_any_directory_inside_it() {
         let scratch = Scratch::new("workspace-root-of");
@@ -94,5 +105,25 @@ mod tests {
         assert_eq!(super::workspace_root_of(&nested), Some(root.clone()), "from a member");
         assert_eq!(super::workspace_root_of(&root), Some(root.clone()), "from the root");
         assert_eq!(super::workspace_root_of(Path::new("/")), None, "outside");
+        assert_eq!(super::ANCESTORS_MAX, 64, "the search looks at most 64 directories up");
+        let bound = usize::try_from(super::ANCESTORS_MAX).expect("the bound fits in usize");
+        let levels = |count: usize| root.join(vec!["d"; count].join("/"));
+        assert_eq!(super::workspace_root_of(&levels(bound)), None, "past the bound");
+        let within = levels(bound - 1);
+        assert_eq!(super::workspace_root_of(&within), Some(root.clone()), "at the bound");
+    }
+
+    // Goal: a root manifest whose first line is `[workspace]` after a byte order mark declares
+    // the workspace, as cargo reads it. A mark anywhere else, or a second one, is not skipped,
+    // so `[workspace]` right after it does not count, as cargo rejects such a manifest.
+    #[test]
+    fn workspace_is_declared_after_a_byte_order_mark() {
+        use super::declares_workspace;
+        assert!(declares_workspace("[workspace]\nmembers = []\n"), "without a mark");
+        assert!(declares_workspace("\u{feff}[workspace]\nmembers = []\n"), "after one mark");
+        assert!(declares_workspace("# root\n[workspace]\n"), "on a later line");
+        assert!(!declares_workspace("\u{feff}\u{feff}[workspace]\n"), "after two marks");
+        assert!(!declares_workspace("[package]\n\u{feff}[workspace]\n"), "a mark inside");
+        assert!(!declares_workspace("\u{feff}[package]\nname = \"a\"\n"), "a member crate");
     }
 }
