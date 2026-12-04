@@ -39,8 +39,8 @@ gh api -X PATCH "repos/$REPO" -F allow_squash_merge=true -F allow_merge_commit=f
   -F allow_rebase_merge=false -F allow_auto_merge=true -F delete_branch_on_merge=true
 
 # The squash commit is the PR's title and description, so that a merge closes exactly the
-# issues that they name, which the CI review checks (ADR-20261203-1940, point 7). Not yet
-# applied: the maintainer runs this, then deletes this note.
+# issues that they name, which the CI review checks (ADR-20261203-1940, point 7). Applied on
+# 2026-12-04.
 gh api -X PATCH "repos/$REPO" -f squash_merge_commit_title=PR_TITLE \
   -f squash_merge_commit_message=PR_BODY
 
