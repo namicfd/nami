@@ -140,8 +140,10 @@ If the PR changes only rule paths (ADR-0022: the rule tables and source-rule mod
 the workspace rules of `workspace.rs` and `rules_doc.rs`, `lints/src/`, the fixtures, the
 workspace cases, the UI cases and `docs/RULES.md`, which is no longer committed), the
 required `ratchet` check runs `main`'s `cargo xtask ratchet` on your tree. It fails when a case
-that `main` writes down no longer holds through your tools, or when a mutant of your changed
-lines survives your tests. A finding
+that `main` writes down no longer holds through your tools. It runs no mutation testing
+(ADR-20261204-2002): for a change below `xtask/src/`, the nightly `mutants (full)` run reports
+a mutant of your changed lines that survives your tests, after merge; below `lints/src/`,
+nothing in CI does. A finding
 names the fixture or UI case and the line. Fix the rule, never the case: `main`'s cases count,
 whatever your branch did to its own copies. Only the reviewer app's review counts, not the agents'
 bot. What else the PR needs depends on its class, which the summary names (`pass (additive)`,
@@ -168,8 +170,11 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   test. In a test module, write functions, helper types and their plain `impl`s and imports
   only. In a lint, don't reach `dcx` or `sess`, not even as `float_reduction` reads `tcx.sess`:
   copying that makes the PR an edit. No test
-  may depend on the source text or line numbers of the file it tests: the ratchet runs the
-  tests on a copy with a blank line and a comment added, and gives no verdict if one fails.
+  may depend on the source text or line numbers of the file it tests: the ratchet, run with
+  mutants, runs the tests on a copy with a blank line and a comment added, and gives no verdict
+  if one fails. CI runs it without them (ADR-20261204-2002): the class still refuses a new
+  test that names `include_str!`, `file!`, `env!` or `fs`, but one that pins its file
+  through an existing helper is left to review.
   **Tags:** until #77 (rule tags out of the style guide) lands, a new rule whose tag goes
   in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
   untagged: `cargo xtask rules` lists it.
@@ -187,7 +192,8 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   loosen the rule.
 
 Run the check yourself first, inside a checkout of `main`:
-`cargo xtask ratchet --base . --head <your tree> --no-review`. Without a review, it reports the
+`cargo xtask ratchet --base . --head <your tree> --no-review --no-mutants`, as CI runs it
+without mutation testing. Without a review, it reports the
 skipped review check as unproven, missing evidence that nothing settles, so its verdict line says
 `no verdict` for a change to rule paths, whatever else changed. Read the findings, the class and
 the other unproven items.

@@ -83,8 +83,7 @@ overrule this.
    - What it does: makes `cargo xtask task claim` refuse a session without an ID.
    - Why you: it changes `xtask/src/`, which is code-owned.
    - Checked: mergeable, `gate`, `lints (UI tests)` and `ratchet` green, `nami-reviewer[bot]`
-     approved this head, no open threads. The red `mutants (diff, advisory)` is a timeout in a
-     job that is not required.
+     approved this head, no open threads.
 2. **Decide: how much of a follow-up issue should the CI reviewer see?** (carried over)
    - Context: [#218](https://github.com/namicfd/nami/pull/218) lets the reviewer check the
      follow-up issues a PR lists. Only issues by the bot or a code owner are shown.

@@ -25,7 +25,6 @@ default, so keep `per_page=100`, or the latest review can be on a page you didn'
 5. **No thread is open,** or only threads that ask for the maintainer's own decision, and the
    report gives them the text to settle each one.
 6. **Explain every red or grey check that does not block,** so it doesn't look like a blocker:
-   - `mutants (diff, advisory)` is not required;
    - runs that were replaced and cancelled by a newer run;
    - `base gate` is not required either, but red means the PR loosens a rule: the PR must
      name the rule under `Rule changes` with its policy ADR, and you tell the maintainer
