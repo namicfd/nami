@@ -18,9 +18,3 @@ The legend above the first section describes the forms with placeholders, such a
 ```rust
 // A `[tidy]` inside a code block is not a tag either.
 ```
-
-````markdown
-```rust
-// A shorter fence inside does not close it, so `[tidy]` stays code.
-```
-````

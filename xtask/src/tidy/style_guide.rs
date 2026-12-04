@@ -128,52 +128,80 @@ fn rule_lines(text: &str) -> Vec<(u32, &str)> {
     scan(text).0
 }
 
-/// The line number of a fence that opens a code block which never closes, if any. Such a block
-/// runs to the end of the guide and hides every rule after it.
-fn unclosed_fence(text: &str) -> Option<u32> {
-    scan(text).1
-}
+/// A fence of tildes, or of more than three backticks.
+const FENCE_OF_OTHER_FORM: &str = "this fence is not three backticks";
+/// A fence-like line inside a code block that is not its plain closing fence.
+const FENCE_INSIDE_A_BLOCK: &str = "this fence-like line is inside a code block and does not \
+                                    close it as a bare three-backtick fence";
+/// A line that starts with three backticks and holds another backtick: inline code.
+const FENCE_THAT_IS_NONE: &str = "this line starts like a fence but opens no code block";
+/// A fence whose code block runs to the end of the guide.
+const FENCE_NEVER_CLOSED: &str = "this fence opens a code block that is never closed, so the \
+                                  rest of the guide reads as code";
 
-/// The rule lines of `text`, as [`rule_lines`] gives them, and the line of a fence that is
-/// never closed. A code block closes as in `CommonMark`, at a bare fence of the opening fence's
-/// character that is at least as long, except that fences are read at any indentation.
-fn scan(text: &str) -> (Vec<(u32, &str)>, Option<u32>) {
+/// A code fence: its character, a backtick or a tilde, and how many of them it has.
+type Fence = (char, usize);
+
+/// A numbered line of the guide, and what [`scan`] reports on a fence line.
+type FenceProblem = (u32, &'static str);
+
+/// The rule lines of `text`, as [`rule_lines`] gives them, and every fence line that readers
+/// may take differently, with what is wrong with it.
+///
+/// A code block closes as in `CommonMark`, at a bare fence of the opening fence's character
+/// that is at least as long, but fences are read at any indentation. Only plain three-backtick
+/// fences, with no fence-like line between them, are read alike by every reader, a reader that
+/// toggles at each line that starts with three backticks included. So every other fence-like
+/// line is reported, and no line can be read as code without a report.
+fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
     let mut found = Vec::new();
+    let mut problems = Vec::new();
     let mut in_rules = false;
     let mut open_fence = None;
     let mut opened_at = 0;
     for (line_index, line) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("documents have < 2^32 lines");
         in_rules |= line.starts_with("## ");
+        let run = fence_and_rest(line).map(|(fence, _)| fence);
+        let is_plain = run == Some(PLAIN_FENCE);
         let in_code = if let Some(opening) = open_fence {
-            if closes_fence(line, opening) {
+            let closes = closes_fence(line, opening);
+            if closes {
                 open_fence = None;
+            }
+            if run.is_some() && !(closes && is_plain) {
+                problems.push((line_number, FENCE_INSIDE_A_BLOCK));
             }
             true
         } else {
             open_fence = opening_fence(line);
             opened_at = line_number;
+            match (run, open_fence) {
+                (Some(_), None) => problems.push((line_number, FENCE_THAT_IS_NONE)),
+                (Some(_), Some(_)) if !is_plain => {
+                    problems.push((line_number, FENCE_OF_OTHER_FORM));
+                }
+                _ => {}
+            }
             open_fence.is_some()
         };
         if in_rules && !in_code {
             found.push((line_number, line));
         }
     }
-    let first_heading = text.lines().position(|line| line.starts_with("## "));
-    let after_heading = |number: u32| {
-        first_heading.is_some_and(|index| usize::try_from(number).is_ok_and(|line| line > index))
-    };
+    if open_fence.is_some() {
+        problems.push((opened_at, FENCE_NEVER_CLOSED));
+    }
+    let is_code = |line: &u32| found.iter().all(|(number, _)| number != line);
     assert!(
-        found.iter().all(|(number, _)| after_heading(*number)),
-        "rule lines start at the first `## ` heading"
+        problems.iter().all(|(line, problem)| *problem == FENCE_THAT_IS_NONE || is_code(line)),
+        "a fence line, unless it opens no block, is never a rule line"
     );
-    let unclosed = open_fence.map(|_| opened_at);
-    assert!(unclosed.is_none_or(|line| line >= 1), "a fence is on a numbered line");
-    (found, unclosed)
+    (found, problems)
 }
 
-/// A code fence: its character, a backtick or a tilde, and how many of them it has.
-type Fence = (char, usize);
+/// The only fence that every reader takes alike: three backticks.
+const PLAIN_FENCE: Fence = ('`', 3);
 
 /// The fence that `line` opens, if any: at least three backticks or tildes after the
 /// indentation. The info string after a backtick fence has no backtick, or the line is inline
@@ -181,7 +209,7 @@ type Fence = (char, usize);
 fn opening_fence(line: &str) -> Option<Fence> {
     let (fence, info) = fence_and_rest(line)?;
     let is_fence = fence.0 == '~' || !info.contains('`');
-    assert!(!info.starts_with(fence.0), "the fence takes every fence character in a row");
+    assert!(line.trim_start().ends_with(info), "the info string ends the line");
     is_fence.then_some(fence)
 }
 
@@ -201,7 +229,8 @@ fn fence_and_rest(line: &str) -> Option<(Fence, &str)> {
     let character = trimmed.chars().next().filter(|character| ['`', '~'].contains(character))?;
     let rest = trimmed.trim_start_matches(character);
     let length = trimmed.len() - rest.len();
-    assert!(!rest.starts_with(character), "the run takes every fence character in a row");
+    let counted = trimmed.chars().take_while(|next| *next == character).count();
+    assert_eq!(length, counted, "a fence character is one byte");
     (length >= 3).then_some(((character, length), rest))
 }
 
@@ -232,7 +261,7 @@ pub(crate) fn check(
 /// The rule `doc-tool-name`: the prose of a rule names no checking tool, and no code span in it
 /// is a command of one. Other code spans, tags among them, are not prose. A line with an odd
 /// number of backticks is reported, because a code span across lines would swap code and prose,
-/// and so is a fence whose code block never closes, because it hides every rule after it.
+/// and so is every fence line that readers may take differently ([`scan`]).
 pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
     let mut violations = Vec::new();
     for (line_number, line) in rule_lines(text) {
@@ -261,14 +290,16 @@ pub(crate) fn check_tool_names(relative: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(relative, line_number, "doc-tool-name", message));
         }
     }
-    if let Some(line_number) = unclosed_fence(text) {
+    for (line_number, problem) in scan(text).1 {
         let message = format!(
-            "this fence opens a code block that is never closed, so the rest of the guide reads \
-             as code and no rule after it is checked. Close it with a bare fence of the same \
-             character that is at least as long {REFERENCE}"
+            "{problem}. Write each code block between two bare lines of three backticks, an \
+             info string such as `rust` after the first allowed, with no line inside that \
+             starts with three backticks or tildes, so that every reader agrees which lines \
+             are code and none of the rules is hidden from the check {REFERENCE}"
         );
         violations.push(Violation::new(relative, line_number, "doc-tool-name", message));
     }
+    violations.sort_by_key(|violation| violation.line);
     violations
 }
 
@@ -293,46 +324,119 @@ fn split_code_spans(line: &str) -> (String, Vec<&str>) {
 }
 
 /// True if the code span `span` runs the tool `name`, alone or with arguments, in any of its
-/// commands: the span splits into commands at `;`, `&` and `|`, inside quotes too. Leading
-/// `VAR=value` words, quoted or not, the wrappers `env` and `rustup run <toolchain>`, a runner
-/// (`just`, `cargo`, `cargo xtask`) and the options before the tool (`+nightly`, `--locked`,
-/// `--color always`) are skipped. `clippy.toml` and `clippy::float_cmp` do not run it.
+/// commands ([`commands`]). Leading `VAR=value` words, wrappers such as `env` and `rustup run
+/// <toolchain>` ([`WRAPPERS`]), a runner (`just`, `cargo`, `cargo xtask`) and the options before
+/// the tool (`+nightly`, `--locked`, `--color always`) are skipped. `clippy.toml` and
+/// `clippy::float_cmp` do not run it.
 fn is_command_of(span: &str, name: &str) -> bool {
     assert!(!name.is_empty(), "every span starts with the empty name");
-    let commands = span.split([';', '|', '&']);
-    let candidates: Vec<String> = commands.flat_map(command_candidates).collect();
-    assert!(!candidates.is_empty(), "every command is a candidate itself");
+    assert_eq!(name.trim(), name, "a tool's name has no outer spaces");
+    let candidates: Vec<String> =
+        commands(span).iter().flat_map(|words| command_candidates(words)).collect();
     candidates.iter().any(|text| {
         text.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
     })
 }
 
-/// The texts that `command` may run, each to be matched against a tool's name: the command
-/// without its environment and wrappers and, after a runner, every reading of the tool it runs.
-/// After `cargo`, each reading is also given with `cargo ` in front, for `cargo deny`.
-fn command_candidates(command: &str) -> Vec<String> {
-    let words = shell_words(command);
-    let unwrapped = without_wrappers(&words);
-    let mut candidates = vec![unwrapped.join(" ")];
-    let run = unwrapped.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word));
-    let Some((runner, rest)) = run else {
-        return candidates;
-    };
-    let is_cargo = *runner == "cargo";
-    let mut tools = after_options(rest);
-    let xtask_tails: Vec<&[&str]> = tools
-        .iter()
-        .filter_map(|tool| tool.split_first())
-        .filter_map(|(word, tail)| (is_cargo && *word == "xtask").then_some(tail))
-        .collect();
-    tools.extend(xtask_tails.into_iter().flat_map(after_options));
-    for tool in tools {
-        candidates.push(tool.join(" "));
-        if is_cargo {
-            candidates.push(format!("cargo {}", tool.join(" ")));
+/// The characters that end a command, outside quotes.
+const COMMAND_ENDS: [char; 5] = [';', '&', '|', '(', ')'];
+
+/// The commands of a code span, each as its words. A command ends at `;`, `&`, `|`, `(` and `)`
+/// and a word at whitespace, outside quotes, and the quotes around a word are dropped, so that
+/// `"cargo" clippy` runs `cargo`. A quote that never closes is no shell: then quotes are read
+/// as plain characters.
+fn commands(span: &str) -> Vec<Vec<&str>> {
+    let quoted = split_commands(span, &QUOTES);
+    let commands = quoted.unwrap_or_else(|| {
+        split_commands(span, &[]).expect("without quotes, every quote is closed")
+    });
+    assert!(!commands.is_empty(), "every span has a command, if an empty one");
+    commands
+}
+
+/// The characters that quote, in a shell.
+const QUOTES: [char; 2] = ['"', '\''];
+
+/// The commands of `span` as [`commands`] reads them, with `quotes` the characters that quote.
+/// `None` if a quote never closes.
+fn split_commands<'a>(span: &'a str, quotes: &[char]) -> Option<Vec<Vec<&'a str>>> {
+    let mut commands = vec![Vec::new()];
+    let mut start = None;
+    let mut quote = None;
+    for (index, character) in span.char_indices() {
+        if let Some(open) = quote {
+            if character == open {
+                quote = None;
+            }
+            continue;
+        }
+        let ends_command = COMMAND_ENDS.contains(&character);
+        if ends_command || character.is_whitespace() {
+            let word = start.take().and_then(|from| span.get(from..index));
+            commands.last_mut().expect("one command is open").extend(word.map(unquoted));
+            if ends_command {
+                commands.push(Vec::new());
+            }
+        } else {
+            start = start.or(Some(index));
+        }
+        if quotes.contains(&character) {
+            quote = Some(character);
         }
     }
-    let whole = unwrapped.join(" ");
+    let word = start.and_then(|from| span.get(from..));
+    commands.last_mut().expect("one command is open").extend(word.map(unquoted));
+    let unbroken = |text: &&str| !quotes.is_empty() || !text.contains(char::is_whitespace);
+    assert!(commands.iter().flatten().all(unbroken), "only a quote holds whitespace in a word");
+    quote.is_none().then_some(commands)
+}
+
+/// `word` without the quotes around it.
+fn unquoted(word: &str) -> &str {
+    word.trim_matches(QUOTES)
+}
+
+/// Commands that run the command after them, each with the number of words it takes after its
+/// options: `timeout <duration>` takes one and `rustup run <toolchain>` two.
+const WRAPPERS: [(&str, usize); 8] = [
+    ("command", 0),
+    ("env", 0),
+    ("exec", 0),
+    ("nice", 0),
+    ("rustup", 2),
+    ("sudo", 0),
+    ("time", 0),
+    ("timeout", 1),
+];
+
+/// The texts that the command `words` may run, each to be matched against a tool's name: every
+/// reading of the command without its environment and wrappers and, after a runner, every
+/// reading of the tool it runs. After `cargo`, each reading is also given with `cargo ` in
+/// front, for `cargo deny`.
+fn command_candidates(words: &[&str]) -> Vec<String> {
+    let mut candidates = Vec::new();
+    for command in unwrapped(words) {
+        candidates.push(command.join(" "));
+        let run = command.split_first().filter(|(word, _)| ["just", "cargo"].contains(*word));
+        let Some((runner, rest)) = run else {
+            continue;
+        };
+        let is_cargo = *runner == "cargo";
+        let mut tools = after_options(rest);
+        let xtask_tails: Vec<&[&str]> = tools
+            .iter()
+            .filter_map(|tool| tool.split_first())
+            .filter_map(|(word, tail)| (is_cargo && *word == "xtask").then_some(tail))
+            .collect();
+        tools.extend(xtask_tails.into_iter().flat_map(after_options));
+        for tool in tools {
+            candidates.push(tool.join(" "));
+            if is_cargo {
+                candidates.push(format!("cargo {}", tool.join(" ")));
+            }
+        }
+    }
+    let whole = words.join(" ");
     assert!(
         candidates.iter().all(|text| whole.ends_with(text.trim_start_matches("cargo "))),
         "each reading is a tail of the command"
@@ -340,56 +444,42 @@ fn command_candidates(command: &str) -> Vec<String> {
     candidates
 }
 
-/// The words of `command`, split at whitespace outside quotes: `A="x y" cargo` is two words.
-fn shell_words(command: &str) -> Vec<&str> {
-    let mut words = Vec::new();
-    let mut start = None;
-    let mut quote = None;
-    for (index, character) in command.char_indices() {
-        if let Some(open) = quote {
-            if character == open {
-                quote = None;
-            }
-        } else if character.is_whitespace() {
-            words.extend(start.take().and_then(|from| command.get(from..index)));
-        } else {
-            if start.is_none() {
-                start = Some(index);
-            }
-            if character == '"' || character == '\'' {
-                quote = Some(character);
-            }
-        }
-    }
-    words.extend(start.and_then(|from| command.get(from..)));
-    assert!(words.iter().all(|word| !word.is_empty()), "a word has a character");
-    if quote.is_some() {
-        // A quote that never closes is no shell: read the command as plain words.
-        return command.split_whitespace().collect();
-    }
-    words
-}
-
-/// `words` without the leading `VAR=value` words and the wrappers `env`, with its options, and
-/// `rustup run <toolchain>`, however they nest.
-fn without_wrappers<'w, 'a>(words: &'w [&'a str]) -> &'w [&'a str] {
+/// Every reading of `words` without its leading `VAR=value` words and wrappers ([`WRAPPERS`]),
+/// however they nest. A wrapper's options are read as [`after_options`] reads a runner's, so
+/// `env -u NAME cargo clippy` runs `cargo clippy`.
+fn unwrapped<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
     let is_assignment = |word: &&str| word.contains('=') && !word.starts_with('-');
-    let mut rest = words;
-    // Each pass but the last removes a wrapper's word, so the words bound the passes.
+    // Every reading is a tail of `words`, so its length names it.
+    let mut seen = vec![false; words.len() + 1];
+    if let Some(flag) = seen.last_mut() {
+        *flag = true;
+    }
+    let mut pending = vec![words];
+    let mut readings = Vec::new();
     for _ in 0..=words.len() {
-        let assignments = rest.iter().take_while(|word| is_assignment(word)).count();
-        rest = rest.get(assignments..).unwrap_or_default();
-        if let Some(tail) = rest.strip_prefix(&["env"]) {
-            let options = tail.iter().take_while(|word| word.starts_with('-')).count();
-            rest = tail.get(options..).unwrap_or_default();
-        } else if let Some(tail) = rest.strip_prefix(&["rustup", "run"]) {
-            rest = tail.get(1..).unwrap_or_default();
-        } else {
+        let Some(tail) = pending.pop() else {
             break;
+        };
+        let assignments = tail.iter().take_while(|word| is_assignment(word)).count();
+        let rest = tail.get(assignments..).unwrap_or_default();
+        let wrapper = rest.split_first().and_then(|(first, after)| {
+            let found = WRAPPERS.iter().find(|(name, _)| name == first);
+            found.map(|(_, positional)| (after, *positional))
+        });
+        let Some((after, positional)) = wrapper else {
+            readings.push(rest);
+            continue;
+        };
+        for reading in after_options(after) {
+            let inner = reading.get(positional..).unwrap_or_default();
+            if let Some(flag) = seen.get_mut(inner.len()).filter(|flag| !**flag) {
+                *flag = true;
+                pending.push(inner);
+            }
         }
     }
-    assert!(rest.first().is_none_or(|word| !is_assignment(word)), "no assignment is left");
-    rest
+    assert!(pending.is_empty(), "each tail is unwrapped once, so the words bound the passes");
+    readings
 }
 
 /// Every reading of the command after the leading options in `words`: from the first word that
@@ -408,7 +498,9 @@ fn after_options<'w, 'a>(words: &'w [&'a str]) -> Vec<&'w [&'a str]> {
             break;
         }
     }
-    assert!(readings.len() <= words.len(), "at most one reading per word");
+    let starts_with_a_command =
+        |reading: &&[&str]| reading.first().is_some_and(|first| !is_option(first));
+    assert!(readings.iter().all(starts_with_a_command), "a reading starts after the options");
     readings
 }
 
@@ -762,33 +854,64 @@ mod tests {
         assert!(!is_command_of("cargo", "clippy"), "a runner alone");
         assert!(!is_command_of("cargo --locked", "tidy"), "a runner with an option alone");
         assert!(!is_command_of("just", "dylint"), "just alone");
+        assert!(!is_command_of("env", "tidy"), "a wrapper alone");
+    }
+
+    // Goal: a wrapper's option values, other wrappers, subshells, quoted command words and
+    // quoted separators are read as a shell reads them.
+    #[test]
+    fn wrappers_and_quotes_are_read_as_a_shell_reads_them() {
+        assert!(is_command_of("env -u rustc_wrapper cargo clippy", "clippy"), "env -u name");
+        assert!(is_command_of("env -c dir tidy", "tidy"), "env -c dir");
+        assert!(is_command_of("timeout 10 cargo clippy", "clippy"), "timeout's duration");
+        assert!(is_command_of("timeout -s kill 10 cargo clippy", "clippy"), "and its options");
+        assert!(is_command_of("time nice -n 5 sudo cargo clippy", "clippy"), "nested");
+        assert!(is_command_of("exec command tidy", "tidy"), "exec and command");
+        assert!(is_command_of("(cargo clippy)", "clippy"), "a subshell");
+        assert!(is_command_of("x=$(cargo clippy)", "clippy"), "a command substitution");
+        assert!(is_command_of("\"cargo\" xtask tidy", "tidy"), "a quoted runner");
+        assert!(is_command_of("'just' dylint", "dylint"), "a quoted runner in single quotes");
+        assert!(is_command_of("x='a;b' cargo xtask tidy", "tidy"), "a quoted separator");
+        assert!(!is_command_of("echo 'a; tidy'", "tidy"), "a separator inside quotes");
+        assert!(!is_command_of("timeout tidy", "tidy"), "a duration named like the tool");
     }
 
     // Goal: code blocks end as in CommonMark, so a longer or tilde fence that holds a shorter
-    // fence line does not swap code and prose for the rest of the guide.
+    // fence line does not swap code and prose for the rest of the guide; and every fence line
+    // that readers may take differently is reported, so no rule line is read as code silently.
     #[test]
-    fn fences_close_as_in_commonmark() {
+    fn fences_close_as_in_commonmark_and_odd_fences_are_reported() {
         let guide = |fence: &str, inner: &str| {
             format!(
                 "## Rules\n\n{fence}md\n{inner}\ntidy\n{fence}\n- tidy. `[tidy:no-such-rule]`\n"
             )
         };
-        for (fence, inner) in [("````", "```"), ("~~~", "```"), ("```", "~~~"), ("```", "```rust")]
-        {
+        let cases = [
+            ("````", "```", vec![3, 4, 6, 7]),
+            ("~~~", "```", vec![3, 4, 6, 7]),
+            ("```", "~~~", vec![4, 7]),
+            ("```", "```rust", vec![4, 7]),
+        ];
+        for (fence, inner, expected) in cases {
             let text = guide(fence, inner);
-            assert_eq!(tool_names(&text), [7], "{fence} around {inner}");
+            assert_eq!(tool_names(&text), expected, "{fence} around {inner}");
             assert_eq!(tags(&text), [Tag { line: 7, content: "tidy:no-such-rule" }], "{fence}");
         }
+        let plain = "## R\n\n  ```rust excerpt=x\ntidy `[tidy]`\n  ```\n- clippy.\n";
+        assert_eq!(tool_names(plain), [6], "plain fences, indented, are not reported");
+        assert_eq!(tags(plain), [], "a tag in a code block is no tag");
         let longer_close = "## R\n\n```\ntidy\n`````\n- tidy.\n";
-        assert_eq!(tool_names(longer_close), [6], "a longer bare fence closes");
-        let inline = "## R\n\n```tidy``` here\n- clippy.\n";
-        assert_eq!(tool_names(inline), [3, 4], "a backtick info string with a backtick is code");
+        assert_eq!(tool_names(longer_close), [5, 6], "a longer fence closes, and is reported");
+        let inline = "## R\n\n```tidy``` here\n- clippy.\n```\ncode\n```\n";
+        assert_eq!(tool_names(inline), [3, 3, 4], "inline code that starts like a fence");
         let unclosed = "## R\n\n- tidy.\n```\ntidy\n";
         assert_eq!(tool_names(unclosed), [3, 4], "an unclosed block is reported where it opens");
-        let indented = "## R\n\n    ~~~\n- clippy. `[tidy:no-such-rule]`\n";
-        assert_eq!(tool_names(indented), [3], "an indented fence that hides the rest");
-        let message = &check_tool_names(Path::new("x.md"), indented)[0].message;
-        assert!(message.contains("never closed") && message.contains("at least as long"));
+        let indented = "## R\n\n    ~~~\n- clippy. `[tidy:no-such-rule]`\n    ~~~\n";
+        assert_eq!(tool_names(indented), [3, 5], "a closed indented tilde pair is reported");
+        let violations = check_tool_names(Path::new("x.md"), indented);
+        let message = &violations[0].message;
+        assert!(message.contains("not three backticks"), "says what is wrong: {message}");
+        assert!(message.contains("bare lines of three backticks"), "says the fix: {message}");
     }
 
     // Goal: a foreign gate checks every tag but those that name an entry of this binary's

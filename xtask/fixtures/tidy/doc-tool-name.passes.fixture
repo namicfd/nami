@@ -13,9 +13,3 @@ The legend above the first section may name the tools: tidy checks every tag.
 ```rust
 // Code blocks may name tidy and clippy.
 ```
-
-````markdown
-```rust
-// A shorter fence inside does not close it: tidy and clippy stay code.
-```
-````
