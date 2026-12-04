@@ -23,9 +23,10 @@ inputs:
 
 # Caches are saved only by runs on `main` (pushes, the schedule and dispatches on `main`), and
 # pull requests and the merge queue only restore them. A cache saved in a pull request's scope
-# serves only that pull request; one per job and pull request would fill the repository's 10 GB,
-# and GitHub then evicts the least recently used entries, `main`'s, the only ones every run can
-# restore, first. Saved only from `main`, each cache exists once per key.
+# serves only that pull request; one per job and pull request would fill the repository's 10 GB.
+# Over the limit, GitHub evicts the entries whose last use is oldest, and among many fresh pull
+# request entries those are `main`'s, the only ones every run can restore. Saved only from
+# `main`, each cache exists once per key.
 runs:
   using: composite
   steps:

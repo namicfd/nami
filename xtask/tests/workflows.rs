@@ -323,8 +323,9 @@ struct Step {
 }
 
 impl Step {
-    /// The value of the step's own `key:`, not one under `with:` or `env:`, with the lines of a
-    /// folded `>-` value joined by spaces.
+    /// The value of the step's own `key:`, not one under `with:` or `env:`, with every line it
+    /// continues on (each line deeper than the step's keys, up to the next that is not) joined
+    /// by spaces, whether the value is plain or a block that opens with `>` or `|`.
     fn value(&self, key: &str) -> Option<String> {
         let prefix = format!("{key}:");
         let level = self.indents.first().expect("a step has a line") + 2;
@@ -334,12 +335,11 @@ impl Step {
             line.strip_prefix("- ").unwrap_or(line).starts_with(prefix.as_str())
         })?;
         let first = line.strip_prefix("- ").unwrap_or(line).strip_prefix(prefix.as_str())?.trim();
-        if first != ">-" {
-            return Some(first.to_owned());
-        }
-        let folded = rows().skip(start + 1).take_while(|(_, (_, indent))| **indent > level);
-        let joined: Vec<&str> = folded.map(|(_, (text, _))| text.as_str()).collect();
-        assert!(!joined.is_empty(), "the folded `{key}:` of a step has lines");
+        let block = first.starts_with(['>', '|']);
+        let continued = rows().skip(start + 1).take_while(|(_, (_, indent))| **indent > level);
+        let mut joined: Vec<&str> = if block { Vec::new() } else { vec![first] };
+        joined.extend(continued.map(|(_, (text, _))| text.as_str()));
+        assert!(!joined.is_empty(), "the `{key}:` of a step has a value: {:?}", self.lines);
         Some(joined.join(" "))
     }
 
@@ -396,14 +396,19 @@ const ON_MAIN: &str = "github.ref == 'refs/heads/main'";
 /// without `||` or a negation, one of which is [`ON_MAIN`]. Returns how many steps save a
 /// cache, or what is wrong with the first that is not checked so.
 ///
-/// Known limits: only GitHub's own cache action is recognised. A step that saves a cache through
-/// another action, or through the cache service from a script, is not counted. And [`ON_MAIN`]
-/// also holds in a job started by `workflow_run`, `pull_request_target` or `issue_comment`,
-/// whose ref is the default branch; no such job uses a cache.
+/// Known limits, none of them taken by a workflow today:
+/// - only GitHub's own cache action is recognised, in any case; a step that saves a cache through
+///   another action, a local action outside `.github/actions/<name>/`, or the cache service from a
+///   script is not counted;
+/// - the text is read line by line, not as YAML, so a `uses:` value spelled with an escape, such as
+///   `"actions\/cache@v6"`, is not recognised;
+/// - GitHub compares strings case-insensitively, so [`ON_MAIN`] also holds on a branch named
+///   `Main`, and it holds in a job started by `workflow_run`, `pull_request_target` or
+///   `issue_comment`, whose ref is the default branch.
 fn check_cache_saves(text: &str) -> Result<usize, String> {
     let mut saves = 0;
     for step in steps(text) {
-        let Some(uses) = step.value("uses") else { continue };
+        let Some(uses) = step.value("uses").map(|value| value.to_lowercase()) else { continue };
         if !(uses.starts_with("actions/cache@") || uses.starts_with("actions/cache/save@")) {
             continue;
         }
@@ -450,8 +455,9 @@ fn workflows_and_actions() -> Vec<String> {
 
 // Goal: only runs on `main` save caches; pull requests and the merge queue restore `main`'s and
 // save none. A cache saved in a pull request's scope serves only that pull request; one per job
-// and pull request would fill the repository's 10 GB, and GitHub then evicts the least recently
-// used entries, `main`'s, the only ones every run can restore, first. Every step of a workflow or a
+// and pull request would fill the repository's 10 GB. Over the limit, GitHub evicts the entries
+// whose last use is oldest, and among many fresh pull request entries those are `main`'s, the
+// only ones every run can restore. Every step of a workflow or a
 // composite action that saves a cache is checked, and the setup action has two: its tools and its
 // build output.
 #[test]
@@ -463,7 +469,7 @@ fn only_main_saves_caches() {
         // Whatever the shape: a step the reader of steps missed, in a list it cannot read or
         // behind a quoted `uses:`, still names the action on a line of its own.
         let named = text.lines().filter(|line| {
-            let code = line.trim_start();
+            let code = line.trim_start().to_lowercase();
             !code.starts_with('#')
                 && (code.contains("actions/cache@") || code.contains("actions/cache/save@"))
         });
@@ -477,7 +483,8 @@ fn only_main_saves_caches() {
 }
 
 // Goal: `check_cache_saves` counts both actions that save, in a step's first line or a later
-// one, reads a folded `if: >-`, and rejects a save with no `if:`, with `||`, with a negation, or
+// one and in any case, reads an `if:` folded with `>-` or continued on deeper lines, and rejects
+// a save with no `if:`, with `||` (on its first line or a later one), with a negation, or
 // without the exact term on `main`. A step that only restores needs no `if:`.
 #[test]
 fn a_cache_saved_off_main_is_rejected() {
@@ -490,6 +497,11 @@ fn a_cache_saved_off_main_is_rejected() {
     let main = format!("      if: runner.environment == 'github-hosted' && {ON_MAIN}\n");
     assert_eq!(action(&main, "actions/cache/save@v6"), Ok(1), "a save on main passes");
     assert_eq!(action(&main, "actions/cache@v6"), Ok(1), "a cache on main passes");
+    assert_eq!(
+        action("", "Actions/Cache@v6"),
+        Err("`actions/cache@v6` saves only on main: no `if:`".into()),
+        "in any case"
+    );
     let folded = format!("      if: >-\n        a == 'b' &&\n        {ON_MAIN}\n");
     assert_eq!(action(&folded, "actions/cache/save@v6"), Ok(1), "a folded `if:` passes");
     let first = check_cache_saves("jobs:\n  a:\n    steps:\n      - uses: actions/cache@v6\n");
@@ -497,6 +509,7 @@ fn a_cache_saved_off_main_is_rejected() {
     let rejected = [
         String::new(),
         format!("      if: {ON_MAIN} || always()\n"),
+        format!("      if: {ON_MAIN}\n        || always()\n"),
         format!("      if: {ON_MAIN} && !cancelled()\n"),
         "      if: github.ref != 'refs/heads/main'\n".to_owned(),
         "      if: github.ref == 'refs/heads/mainline'\n".to_owned(),
