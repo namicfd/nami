@@ -2321,9 +2321,9 @@ struct Canonical {
 /// observation carried over; its base has moved on outside the rule paths.
 fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let place = Temporary::new(&format!("canonical-{}", diff.name));
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask is a member");
+    let checkout = xtask::workspace_root();
     let copy = |tree: &str| {
-        let scratch = Scratch::copy_of(checkout, &place.path(tree));
+        let scratch = Scratch::copy_of(&checkout, &place.path(tree));
         scratch.expect("the checkout can be copied").root().to_path_buf()
     };
     let (base, head) = (copy("base"), copy("head"));
