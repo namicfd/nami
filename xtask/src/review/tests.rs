@@ -12,8 +12,8 @@ use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFact
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
-    App, Diff, Selection, decide, definition, describe_follow_ups, describe_owner_comments,
-    describe_threads, execute, select, unsettled,
+    App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
+    describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
 use crate::issue::trust::Trust;
@@ -383,7 +383,36 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     }
 }
 
-// Goal: past `FOLLOW_UPS_MAX` numbers, the rest are only counted; `None` lists no issue.
+// Goal: every issue that the title or the description mentions is described as a follow-up
+// is, in any form and whatever comes before or after it: a closing word, punctuation, a fence
+// or nothing, so no closing form is missed. A queue failure, an issue that waits for a decision
+// and a stranger's issue are not described, so the lead cannot take them for workable issues;
+// a pull request that mentions none says so.
+#[test]
+fn issues_that_the_title_or_description_mentions_are_described() {
+    let fake = follow_up_fake();
+    let mut mentioning = pull("nami-agent[bot]", Account::App, "task/issue-11");
+    mentioning.title = "Fix the gap, Fixes".to_owned();
+    mentioning.body = "#11—the em dash. **closes #17**. See \
+                       https://github.com/o/n/issues/14 and o/n#13.\n\n````\n```\nFixes #21**\n\
+                       ```\n````\n"
+        .to_owned();
+    let text = describe_mentions(&fake, &owners(), &mentioning);
+    assert!(text.starts_with("The issues that the title or description mentions (5)"), "{text}");
+    assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
+    for number in [13, 14] {
+        assert!(text.contains(&format!("- #{number}: not described: ")), "{text}");
+    }
+    assert!(text.contains("- #17: not described: #17 waits for the maintainer's decision"));
+    assert!(text.contains("- #21: not described: #21 is closed"), "{text}");
+    assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
+    mentioning.title = "Fix the gap".to_owned();
+    mentioning.body = "No issue here.\n".to_owned();
+    let none = describe_mentions(&fake, &owners(), &mentioning);
+    assert_eq!(none, "The title and description mention no issue.\n");
+}
+
+// Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
 #[test]
 fn follow_up_issues_are_capped() {
     let fake = fake(pull("nami-agent[bot]", Account::App, "fix"), vec![]);
@@ -912,6 +941,8 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
+    assert!(read("fixes.md").starts_with("The title and description mention no issue."));
+    assert!(prompt.contains(&format!("`{out_text}/fixes.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));
     assert!(prompt.contains(&format!("`{out_text}/scope.md`")));
