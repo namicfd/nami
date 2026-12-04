@@ -48,7 +48,7 @@ jobs:
   tests:
     name: gate (tests)
     runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
     # own head comes from the event.
     permissions:
@@ -66,7 +66,25 @@ jobs:
       # taskui's tests render headlessly through gpui's wgpu renderer, which needs a Vulkan
       # driver, and draw text with a system font. A GitHub runner has no GPU: Mesa's software
       # driver, lavapipe, renders instead (ADR-20261201-2115, point 5).
+      # Ubuntu's mirror sometimes takes over ten minutes for `apt-get`, so the downloaded
+      # packages are cached, keyed on the runner's image and the names the step may install, and
+      # the job's last step saves them on a miss. The install has its own limit of 15
+      # minutes, and the job's 30 hold those 15 and 15 for the rest, so that a slow mirror
+      # leaves the tests their time. The home runner has the packages: it installs nothing
+      # and saves nothing.
+      - name: The runner's image, which keys the cache of Mesa's packages
+        id: image
+        run: |
+          echo "key=mesa-${ImageOS:-none}-${ImageVersion:-none}-${RUNNER_ARCH}" >> "$GITHUB_OUTPUT"
+      - name: Mesa's packages from the cache, if they are there
+        id: mesa-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.image.outputs.key }}-mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 15
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -75,8 +93,16 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! compgen -G "${debs}/*.deb" > /dev/null; then
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              mkdir -p "${debs}"
+              cp /var/cache/apt/archives/*.deb "${debs}/"
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            fi
+            sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
           fi
       - name: just test
         run: just test
@@ -122,18 +148,38 @@ jobs:
             echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
             exit 1
           fi
+      # After the tests, whatever they concluded: the packages the install downloaded, for the
+      # next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: always() && steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.cache-primary-key }}
 
   release-checked:
     name: gate (release-checked tests)
     runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
         with:
           cache: gate-checked
       # As in `gate (tests)`: taskui's tests render with Mesa's software Vulkan.
+      - name: The runner's image, which keys the cache of Mesa's packages
+        id: image
+        run: |
+          echo "key=mesa-${ImageOS:-none}-${ImageVersion:-none}-${RUNNER_ARCH}" >> "$GITHUB_OUTPUT"
+      - name: Mesa's packages from the cache, if they are there
+        id: mesa-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.image.outputs.key }}-mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
       - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 15
         run: |
           missing=()
           compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
@@ -142,11 +188,27 @@ jobs:
           [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
-            sudo apt-get update -qq
-            sudo apt-get install -y -qq --no-install-recommends "${missing[@]}"
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! compgen -G "${debs}/*.deb" > /dev/null; then
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              mkdir -p "${debs}"
+              cp /var/cache/apt/archives/*.deb "${debs}/"
+              echo "save=true" >> "$GITHUB_OUTPUT"
+            fi
+            sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
           fi
       - name: just test-checked
         run: just test-checked
+      # After the tests, whatever they concluded: the packages the install downloaded, for the
+      # next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: always() && steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.cache-primary-key }}
 
   # The required check. It runs after the other three jobs whatever they concluded, so that it
   # never counts as skipped, and passes only when all three passed: a failed, cancelled or

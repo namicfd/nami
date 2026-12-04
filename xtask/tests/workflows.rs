@@ -117,6 +117,49 @@ fn ci_installs_software_vulkan() {
     }
 }
 
+// Goal: the key of the cache that holds Mesa's packages ends in the names of the packages the
+// step may install, in the step's order, so that a package added to the step misses every
+// cache saved without it, instead of restoring a cache that lacks it.
+#[test]
+fn mesa_cache_key_names_every_package() {
+    for job in test_jobs(&read(".github/workflows/ci.yml")) {
+        assert_eq!(mesa_cache_key(&job), Ok(()), "job `{}`", job.key);
+    }
+    let job = |key: &str| {
+        let workflow = format!(
+            "name: x\njobs:\n  tests:\n    steps:\n      - uses: actions/cache/restore@v6\n\
+             \x20       with:\n          key: {key}\n      - run: |\n{MESA}      - run: just test\n"
+        );
+        mesa_cache_key(&test_jobs(&workflow).remove(0))
+    };
+    let prefix = "${{ steps.image.outputs.key }}";
+    assert_eq!(job(&format!("{prefix}-mesa-vulkan-drivers-libvulkan1")), Ok(()), "both names");
+    for key in [format!("{prefix}-mesa-vulkan-drivers"), format!("{prefix}-libvulkan1")] {
+        assert!(job(&key).is_err(), "a name is missing from {key}");
+    }
+    let reordered = format!("{prefix}-libvulkan1-mesa-vulkan-drivers");
+    assert!(job(&reordered).is_err(), "the step's order: {reordered}");
+}
+
+/// Whether `job`'s one `key:` line that starts with the runner image's key ends in `-` and the
+/// names of the packages its lines add to `missing`, in their order, joined by `-`.
+fn mesa_cache_key(job: &Job) -> Result<(), String> {
+    let names: Vec<&str> = job
+        .lines
+        .iter()
+        .filter_map(|line| line.split_once("missing+=(").and_then(|(_, rest)| rest.split_once(')')))
+        .map(|(name, _)| name)
+        .collect();
+    assert!(!names.is_empty(), "job `{}` adds packages to `missing`", job.key);
+    let prefix = "key: ${{ steps.image.outputs.key }}-";
+    let keys: Vec<&str> = job.lines.iter().filter_map(|line| line.strip_prefix(prefix)).collect();
+    let expected = names.join("-");
+    if keys != [expected.as_str()] {
+        return Err(format!("job `{}`: one cache key `{prefix}{expected}`: {keys:?}", job.key));
+    }
+    Ok(())
+}
+
 // Goal: a job that runs the workspace's tests is found in the shapes `runs_the_tests` matches:
 // a `run:` line, a `- run:` line that opens the step, a line of a `run: |` block, and cargo
 // with `--workspace`. A step's name runs nothing. Cargo's tests without `--workspace` are not
@@ -167,15 +210,18 @@ fn a_skipped_or_failing_test_step_is_rejected() {
     }
 }
 
-/// Four lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
-/// its `run: |` block: the driver's check, its install, the loader's check and `apt-get install`.
-/// The font's check is not among them, nor are the step's `missing=()`, `if` and `echo` lines.
+/// Five lines of the step that installs Mesa's driver, the loader and a font, as `ci.yml` writes
+/// its `run: |` block: the driver's check, its install, the loader's check, the download of
+/// what is missing and the install of what was downloaded or restored from the cache. The
+/// font's check is not among them, nor are the step's `missing=()`, `if`, `echo` and cache lines.
 const MESA: &str = concat!(
     "          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \\\n",
     "            || missing+=(mesa-vulkan-drivers)\n",
     "          /sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null",
     " || missing+=(libvulkan1)\n",
-    "          sudo apt-get install -y -qq --no-install-recommends \"${missing[@]}\"\n",
+    "          sudo apt-get install -y -q --no-install-recommends --download-only",
+    " \"${missing[@]}\"\n",
+    "          sudo apt-get install -y -q --no-install-recommends \"${debs}\"/*.deb\n",
 );
 
 /// A later step that may be skipped: it comes after the tests.
@@ -189,7 +235,8 @@ fn test_jobs(workflow: &str) -> Vec<Job> {
         .collect()
 }
 
-/// Whether `job` installs Mesa's driver and the loader before it runs the workspace's tests,
+/// Whether `job` downloads Mesa's driver and the loader when they are missing, and installs
+/// the downloaded packages before it runs the workspace's tests,
 /// and has no `continue-on-error:` on any step and no `if:` at the job's level, on a step
 /// before the tests, or on the test step itself. The error says what is wrong.
 fn check_vulkan(job: &Job) -> Result<(), String> {
@@ -203,14 +250,17 @@ fn check_vulkan(job: &Job) -> Result<(), String> {
     }
     let found = (
         at("/sbin/ldconfig -p | grep 'libvulkan\\.so\\.1 ' > /dev/null || missing+=(libvulkan1)"),
-        at(r#"sudo apt-get install -y -qq --no-install-recommends "${missing[@]}""#),
+        at(r#"sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}""#),
+        at(r#"sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb"#),
         job.lines.iter().position(|line| runs_the_tests(line)),
     );
-    let (Some(loader), Some(install), Some(tests)) = found else {
-        return Err(format!("job `{key}` installs the loader and the packages, and tests"));
+    let (Some(loader), Some(download), Some(install), Some(tests)) = found else {
+        return Err(format!("job `{key}` downloads the loader and the packages, installs, tests"));
     };
-    if !(driver < install && loader < install && install < tests) {
-        return Err(format!("job `{key}` checks for the driver and the loader, installs, tests"));
+    if !(driver < download && loader < download && download < install && install < tests) {
+        return Err(format!(
+            "job `{key}` checks for the driver and the loader, downloads, installs, tests"
+        ));
     }
     let next_step = job.lines.iter().skip(tests + 1).position(|line| line.starts_with("- "));
     let through = next_step.map_or(job.lines.len(), |offset| tests + 1 + offset);
