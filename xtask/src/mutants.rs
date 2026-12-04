@@ -13,7 +13,8 @@
 //! store ([`plan`]). A missing store is an empty one, and so is one it cannot read, which the
 //! summary says. In `--out` it writes `plan.tsv` (each listed mutant's key, its shard or `-`,
 //! and its name), `store.tsv` (the store it planned against), `shards` (how many),
-//! `shard-<k>.args` (the cargo-mutants arguments of shard `k`, from 0) and `summary.md`.
+//! `shard-<k>.args` (the cargo-mutants arguments of shard `k`, from 0), `shard-<k>.count` (how
+//! many mutants those arguments test, [`plan::tested`]) and `summary.md`.
 //! `--settings` names what else decides an outcome: the arguments cargo-mutants runs with.
 //! Its version is pinned by the setup action, one of the key's environment inputs.
 //!
@@ -163,6 +164,8 @@ fn plan_command(arguments: &[&str]) -> Result<(), String> {
     for (shard_index, shard) in chosen.shards.iter().enumerate() {
         let arguments_file = out.join(format!("shard-{shard_index}.args"));
         write(&arguments_file, &plan::arguments(&mutants, shard)?)?;
+        let count = plan::tested(&mutants, shard);
+        write(&out.join(format!("shard-{shard_index}.count")), &format!("{count}\n"))?;
         shard_of.extend(shard.iter().map(|&listing_index| (listing_index, shard_index)));
     }
     let mut lines = String::new();
@@ -242,8 +245,9 @@ pub fn run(arguments: &[&str]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::process::ExitCode;
 
-    use super::{night, old_store, one, options, plan_summary, positive, record_command};
+    use super::{night, old_store, one, options, plan_summary, positive, record_command, run};
     use crate::mutants::key::Key;
     use crate::mutants::plan::Plan;
     use crate::mutants::store::{self, HEADER};
@@ -251,6 +255,51 @@ mod tests {
 
     /// A commit name.
     const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+    // Goal: `run` plans a listing of this workspace into shard arguments, records a caught
+    // outcome of it as a passing night and a missed one as a failing night, and refuses an
+    // unknown command.
+    #[test]
+    fn run_plans_records_and_refuses_unknown_commands() {
+        let scratch = Scratch::new("mutants-run");
+        let name = "xtask/src/lib.rs:1:1: replace x with y";
+        let point = r#"{"line": 1, "column": 1}"#;
+        let span = format!(r#"{{"start": {point}, "end": {point}}}"#);
+        scratch.write(
+            "listing.json",
+            &format!(
+                r#"[{{"name": "{name}", "package": "xtask", "file": "xtask/src/lib.rs",
+                "genre": "FnValue", "replacement": "y", "span": {span},
+                "function": {{"function_name": "f", "return_type": "", "span": {span}}}}}]"#
+            ),
+        );
+        let path = |file: &str| scratch.root().join(file).display().to_string();
+        let (listing, none, out) = (path("listing.json"), path("none.tsv"), path("plan"));
+        let common = ["--night", "10", "--nights", "7"];
+        let sizes = ["--settings", "s", "--per-shard", "5", "--shards-max", "1"];
+        let places = ["--listing", &listing, "--store", &none, "--out", &out];
+        let plan: Vec<&str> = [&["plan"][..], &common, &sizes, &places].concat();
+        assert_eq!(run(&plan), ExitCode::SUCCESS, "the plan is written");
+        let arguments = fs::read_to_string(scratch.root().join("plan/shard-0.args"));
+        assert!(arguments.expect("shard 0").contains("--re=^xtask/src/lib"), "one shard");
+        let count = fs::read_to_string(scratch.root().join("plan/shard-0.count"));
+        assert_eq!(count.expect("shard 0's count"), "1\n", "it tests its one mutant");
+        for (summary, expected) in
+            [("CaughtMutant", ExitCode::SUCCESS), ("MissedMutant", ExitCode::FAILURE)]
+        {
+            let outcome = format!(
+                r#"{{"scenario": {{"Mutant": {{"name": "{name}"}}}}, "summary": "{summary}"}}"#
+            );
+            scratch.write("outcomes.json", &format!(r#"{{"outcomes": [{outcome}]}}"#));
+            let (stored, report, outcomes) =
+                (path("store.tsv"), path("record.md"), path("outcomes.json"));
+            let files =
+                ["--plan", &out, "--store", &stored, "--summary", &report, "--outcomes", &outcomes];
+            let record: Vec<&str> = [&["record", "--commit", COMMIT][..], &common, &files].concat();
+            assert_eq!(run(&record), expected, "a {summary} night");
+        }
+        assert_eq!(run(&["bogus"]), ExitCode::FAILURE, "an unknown command");
+    }
 
     // Goal: a missing or unreadable store is empty and the note says which; a valid one is read.
     #[test]

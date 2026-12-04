@@ -114,6 +114,9 @@ pub struct Mutant {
     pub file: String,
     /// The key of its outcome.
     pub key: Key,
+    /// Whether cargo-mutants 27.1 tests it whatever `--re` says: a deletion of a field from a
+    /// struct expression (genre `StructField`), which `--file` alone limits.
+    pub unfiltered: bool,
 }
 
 /// The digest of the environment: [`RECIPE`], `settings` and the [`ENVIRONMENT_INPUTS`].
@@ -130,13 +133,16 @@ pub fn environment(root: &Path, settings: &str) -> Result<Digest, String> {
     let mut message = Vec::new();
     field(&mut message, RECIPE.as_bytes());
     field(&mut message, settings.as_bytes());
+    let mut expected = 16 + RECIPE.len() + settings.len();
     for input in ENVIRONMENT_INPUTS {
+        let fingerprint = reuse::input_fingerprint(root, input)?;
         field(&mut message, input.as_bytes());
-        field(&mut message, reuse::input_fingerprint(root, input)?.as_bytes());
+        field(&mut message, fingerprint.as_bytes());
+        expected += 16 + input.len() + fingerprint.len();
     }
-    let fields = 2 + 2 * ENVIRONMENT_INPUTS.len();
-    assert!(
-        message.len() >= 8 * fields + RECIPE.len() + settings.len(),
+    assert_eq!(
+        message.len(),
+        expected,
         "the recipe, the settings and each input's path and fingerprint, each after its length"
     );
     Ok(sha256(&message))
@@ -310,7 +316,9 @@ pub fn mutants(root: &Path, listing: &Value, environment: Digest) -> Result<Vec<
         if !names.insert(name) || !keys.insert(key) {
             return Err(format!("the name `{name}` or its key {key} comes twice in the listing"));
         }
-        found.push(Mutant { name: name.to_owned(), file: text(entry, "file")?.to_owned(), key });
+        let file = text(entry, "file")?.to_owned();
+        let unfiltered = text(entry, "genre")? == "StructField";
+        found.push(Mutant { name: name.to_owned(), file, key, unfiltered });
     }
     assert_eq!(found.len(), entries.len(), "one mutant per entry of the listing");
     Ok(found)
@@ -463,6 +471,22 @@ mod tests {
             !ENVIRONMENT_INPUTS.iter().any(|input| input.starts_with("xtask")),
             "the package's own code is keyed function by function, not as an environment input"
         );
+    }
+
+    // Goal: a mutation on its function's first or last line fits; one before the function, or a
+    // function that starts on line 0, is refused.
+    #[test]
+    fn a_mutation_fits_its_function_up_to_its_first_and_last_lines() {
+        let scratch = workspace("bounds", SOURCE);
+        let environment = environment(scratch.root(), "settings").expect("readable");
+        let fits = |one: &str| {
+            let listing = json::parse(&format!("[{one}]")).expect("valid JSON");
+            mutants(scratch.root(), &listing, environment).is_ok()
+        };
+        assert!(fits(&entry("p/src/lib.rs:3:1: x", (3, 6), (3, 1), "-")), "the first line");
+        assert!(fits(&entry("p/src/lib.rs:6:1: x", (3, 6), (6, 1), "-")), "the last line");
+        assert!(!fits(&entry("p/src/lib.rs:2:1: x", (3, 6), (2, 1), "-")), "before the function");
+        assert!(!fits(&entry("p/src/lib.rs:5:7: x", (0, 6), (5, 7), "-")), "a function at line 0");
     }
 
     // Goal: two identical entries in one listing never share a key.

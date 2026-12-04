@@ -135,7 +135,7 @@ jobs:
           cargo mutants --list --json --colors never > listing.json
           if [ "$(jq length listing.json)" -eq 0 ]; then
             echo "::error::The JSON listing of cargo-mutants holds no mutant. The workspace" \
-              "has mutants, so the listing's format changed: fix cargo xtask mutants plan."
+              "has mutants, so the listing's format changed: fix the plan in xtask/src/mutants."
             exit 1
           fi
           # The night of the plan, in days since 1970: the record dates tonight's outcomes by
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: mutants-plan-shards
-          path: plan/shard-*.args
+          path: plan/shard-*
           retention-days: 14
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
@@ -234,17 +234,18 @@ jobs:
         env:
           LABEL: ${{ matrix.label }}
         run: |
-          expected=$(grep -c '^--re=' "plan/shard-${SHARD}.args") || [ "$?" -eq 1 ]
+          expected=$(cat "plan/shard-${SHARD}.count")
           read -r tested caught missed timeout unviable < <(
             jq -r '[.total_mutants, .caught, .missed, .timeout, .unviable] | @tsv' \
               mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
           # cargo-mutants' exit codes: 0 all caught, 2 missed, 3 timed out, 4 baseline failed.
           status=$(cat mutants.exit 2> /dev/null || true)
           # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
-          # tested at least its plan: more when its files hold field deletions that `--re` does
-          # not filter. An `outcomes.json` that is missing or counts fewer does not match it.
+          # tested exactly the count that the plan wrote for it: its planned mutants and the
+          # field deletions in its files, which `--re` does not filter. An `outcomes.json` that
+          # is missing or counts otherwise does not match it.
           mismatch=false
-          if [ "$status" = 0 ] && [ "$tested" -lt "$expected" ]; then
+          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
             mismatch=true
           fi
           case "$status" in
@@ -264,7 +265,7 @@ jobs:
           {
             echo "### mutants (full): shard ${LABEL}"
             echo
-            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected} planned: ${caught}" \
+            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected} expected: ${caught}" \
               "caught, ${missed} missed, ${timeout} timed out, ${unviable} unviable." \
               "Result: ${result}"
             for file in missed timeout; do
@@ -287,7 +288,7 @@ jobs:
           if [ "$mismatch" = true ]; then
             echo "::error::Shard ${LABEL} finished, but its outcomes.json does not match the" \
               "plan: ${tested} of ${expected} mutants tested. It is missing, unreadable or" \
-              "counts fewer than the shard's plan."
+              "counts other than the shard's count."
             exit 1
           fi
       - uses: actions/upload-artifact@v7

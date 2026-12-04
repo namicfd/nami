@@ -154,9 +154,30 @@ pub fn arguments(mutants: &[Mutant], shard: &[usize]) -> Result<String, String> 
     Ok(text)
 }
 
+/// How many mutants cargo-mutants tests with the arguments of `shard` ([`arguments`]).
+///
+/// They are its own, and every other mutant of its files that `--re` does not filter
+/// ([`Mutant::unfiltered`]). The shard's report compares this count with the `outcomes.json`
+/// of a shard that finished.
+#[must_use]
+pub fn tested(mutants: &[Mutant], shard: &[usize]) -> usize {
+    let own: BTreeSet<usize> = shard.iter().copied().collect();
+    assert_eq!(own.len(), shard.len(), "a shard names each mutant once");
+    let files: BTreeSet<&str> =
+        shard.iter().filter_map(|&i| mutants.get(i)).map(|mutant| mutant.file.as_str()).collect();
+    let extra = mutants
+        .iter()
+        .enumerate()
+        .filter(|(i, mutant)| {
+            mutant.unfiltered && !own.contains(i) && files.contains(mutant.file.as_str())
+        })
+        .count();
+    shard.len() + extra
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Limits, Plan, arguments, exact, select};
+    use super::{Limits, Plan, arguments, exact, select, tested};
     use crate::mutants::key::{Key, Mutant};
     use crate::mutants::store::{Entry, Outcome, Store};
 
@@ -167,6 +188,7 @@ mod tests {
                 name: format!("{}.rs:{i}:1: replace", if i < 3 { "a" } else { "b" }),
                 file: format!("{}.rs", if i < 3 { "a" } else { "b" }),
                 key: Key::numbered(i),
+                unfiltered: false,
             })
             .collect()
     }
@@ -310,5 +332,22 @@ mod tests {
             first.file = String::from("src/*.rs");
         }
         assert!(arguments(&globbed, &[0]).is_err(), "a glob in a path is refused");
+    }
+
+    // Goal: a shard's count is its own mutants and the unfiltered ones of its files that it does
+    // not plan; an unfiltered mutant in another file, or one it plans, is not counted twice.
+    #[test]
+    fn a_shard_counts_the_unfiltered_mutants_of_its_files() {
+        let mut mutants = listing(6);
+        for i in [1, 2, 4] {
+            if let Some(mutant) = mutants.get_mut(i) {
+                mutant.unfiltered = true;
+            }
+        }
+        // Shard [0, 1] covers a.rs: its own 0 and 1, and 2, unfiltered in a.rs.
+        assert_eq!(tested(&mutants, &[0, 1]), 3);
+        // Shard [3] covers b.rs: its own 3, and 4, unfiltered in b.rs.
+        assert_eq!(tested(&mutants, &[3]), 2);
+        assert_eq!(tested(&listing(6), &[0, 3]), 2, "nothing unfiltered, the shard alone");
     }
 }

@@ -67,7 +67,9 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    mutant is missed or timed out, tonight or in the store; has no outcome yet; has an outcome more
    than seven nights old; was planned tonight and not tested; or when a shard's outcome names a
    mutant that the listing does not hold. Each shard still fails on its own misses, timeouts and
-   time, as before.
+   time, as before, and on an `outcomes.json` that does not count exactly the mutants that its
+   arguments test: the plan writes that count for each shard, its own mutants and the field
+   deletions of its files that `--re` does not filter.
 4. **Only the nightly run on `main` writes the store.** The store is a text file in the
    Actions cache under keys that start with `mutants-store-1-`. The record job saves it only
    in a scheduled or dispatched run of `post-merge.yml` on `main`, and only from the outcomes
@@ -93,18 +95,18 @@ nightly report states without testing again, so a wrong outcome there hides a mi
    outcome again, about six nights.
 7. **A dispatch runs the same plan as the schedule.** The `night` input of ADR-20261202-1025,
    point 5, is gone: the store, not the date, decides what a night tests.
-8. **`cargo xtask mutants` is not a mutation run.** The workflow test that every job testing
-   mutants first installs Mesa's software Vulkan (`mutation_jobs_install_software_vulkan` in
-   `xtask/tests/workflows.rs`, #335) counts a line as a cargo-mutants run when `cargo` comes
-   before a word `mutants`, so it counted the plan and record jobs, which run
-   `cargo xtask mutants plan|record` and test no mutant. Its detector now skips a word
-   `cargo` followed right away by `xtask`, the alias that runs the repository's own xtask, and
-   tries every other `cargo` or `cargo-mutants` word of the command as before. This narrows
-   the check by exactly that alias: a cargo-mutants run after a `cargo xtask` on the same line
-   still counts, in a later command or in the same one (`x=$(cargo xtask a) cargo mutants`),
-   and test shapes pin these. Installing the driver
-   in the plan and record jobs instead would not do, since the test also forbids a job-level
-   `if:`, and the plan job runs only on the schedule and by hand.
+8. **`cargo xtask mutants plan|record` is not a mutation run.** The workflow test that every job
+   testing mutants first installs Mesa's software Vulkan (`mutation_jobs_install_software_vulkan` in
+   `xtask/tests/workflows.rs`, #335) counts a line as a cargo-mutants run when `cargo` comes before
+   a word `mutants`, so it counted the plan and record jobs, which run `cargo xtask mutants
+   plan|record` and test no mutant. Its detector now skips a word `cargo` followed right away by
+   `xtask mutants plan` or `xtask mutants record`, and tries every other `cargo` or `cargo-mutants`
+   word of the command as before. This narrows the check by exactly those two commands: any other
+   `cargo xtask` command with a word `mutants` still counts (`cargo xtask mutants run`), and so does
+   a cargo-mutants run after them on the same line, in a later command or in the same one
+   (`x=$(cargo xtask a) cargo mutants`); test shapes pin these. Installing the driver in the plan
+   and record jobs instead would not do, since the test also forbids a job-level `if:`, and the plan
+   job runs only on the schedule and by hand.
 
 ## Enforcement
 
@@ -118,8 +120,9 @@ nightly report states without testing again, so a wrong outcome there hides a mi
 - **`cargo xtask mutants`** (`xtask/src/mutants.rs` and its modules, code-owned) computes the
   keys (point 1), the plan (point 2) and the record (point 3), with unit tests.
 - **`cargo_xtask_is_not_a_mutation_run`** (`xtask/tests/workflows.rs`) pins point 8:
-  `cargo xtask mutants` is not counted, and a run after it on the same line is, in a later
-  command or in the same one.
+  `cargo xtask mutants plan|record` is not counted; any other `cargo xtask` command with a
+  word `mutants`, and a run after them on the same line, in a later command or in the same
+  one, are.
 - **The shard step** refuses a plan file without a `--re`, which would test every mutant of
   its files.
 
@@ -141,8 +144,8 @@ nightly report states without testing again, so a wrong outcome there hides a mi
   workspace has misses, every night fails, as each night's shards failed before.
 - cargo-mutants 27.1 applies neither `--re` nor `--exclude-re` to the mutants that delete a
   field from a struct expression (20 of them in the listing with this change). The `--file`
-  filters keep them to a shard's own files; a shard may test a few mutants twice, and the
-  record keeps the worse outcome.
+  filters keep them to a shard's own files, and the plan counts them in each shard's expected
+  total; a shard may test a few mutants twice, and the record keeps the worse outcome.
 - The cache may evict the store under pressure: the repository's caches share 10 GB. The store
   is about a megabyte and is read nightly. An eviction costs about six failing nights
   (point 6), not wrong outcomes.
