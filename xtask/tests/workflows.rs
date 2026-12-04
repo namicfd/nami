@@ -296,11 +296,12 @@ fn the_test_recipes_are_read_from_the_justfile() {
 }
 
 // Goal: a recipe whose line calls cargo after just's `@` or `-` prefix runs the tests, and so
-// does a recipe that depends on a test recipe in parentheses, with arguments or none, or after
-// such a group, and an alias of a test recipe. A recipe that names a test recipe only as an
-// argument of another dependency, a recipe and an alias that run no tests are not test recipes.
-// A job that runs such a recipe or alias, or any recipe whose name starts with `test`, is
-// selected.
+// does a recipe that depends on a test recipe in parentheses, with arguments or none, with or
+// without spaces inside the parentheses, or right after such a group, and an alias of a test
+// recipe. A recipe that names a test recipe only as an argument of another dependency, in a
+// nested group or inside a quoted, single-quoted or backquoted string with a `)` (an escaped `"`
+// included), a recipe and an alias that run no tests are not test recipes. A job that runs such
+// a recipe or alias, or any recipe whose name starts with `test`, is selected.
 #[test]
 fn recipes_are_read_through_prefixes_and_aliases() {
     let justfile = concat!(
@@ -314,9 +315,13 @@ fn recipes_are_read_through_prefixes_and_aliases() {
         "bench: (loose \"--locked\")\n",
         "quick: (loose)\n",
         "lint: (fmt x slow)\n",
+        "spaced: ( loose \"--locked\" )\n",
+        "tight: (fmt)loose\n",
+        "nest: (fmt (slow))\n",
+        "quoted: (fmt \"a) b \\\" ) slow\" 'e\\' 'c) slow' `d) slow`)\n",
     );
     let recipes = test_recipes(justfile);
-    let expected = ["bench", "check", "loose", "quick", "s", "slow"];
+    let expected = ["bench", "check", "loose", "quick", "s", "slow", "spaced", "tight"];
     assert_eq!(recipes, expected, "the recipes that run the tests");
     let tests = |command: &str| runs_the_tests(command, &recipes).is_some();
     assert!(tests("run: just s") && tests("run: just test-later"), "an alias, a `test` name");
@@ -900,19 +905,66 @@ fn calls(word: &str, program: &str) -> bool {
 /// The names of the recipes that `text`, the part of a recipe's header after its `:`, depends
 /// on. A dependency is a word, or a group in parentheses whose first word is the recipe and whose
 /// other words are its arguments, as in `check: (test "--locked") tidy`, which depends on `test`
-/// and `tidy`.
+/// and `tidy`. The words come from [`tokens`], so a group is read with or without spaces around
+/// its parentheses, and an argument may hold parentheses of its own or a quoted `)`.
 fn dependencies(text: &str) -> Vec<&str> {
     let mut names: Vec<&str> = Vec::new();
-    let mut in_group = false;
-    for word in text.split_whitespace() {
-        let opens = word.starts_with('(');
-        if opens || !in_group {
-            let name = word.trim_start_matches('(');
-            names.push(name.split([')', '(']).next().expect("a split has a first part"));
+    let mut depth: u32 = 0;
+    let mut head = false;
+    for token in tokens(text) {
+        match token {
+            "(" => {
+                head = depth == 0;
+                depth = depth.checked_add(1).expect("a header's groups nest less than 2^32 deep");
+            }
+            ")" => {
+                depth = depth.checked_sub(1).expect("a `)` closes a group that a `(` opened");
+            }
+            word => {
+                if depth == 0 || head {
+                    names.push(word);
+                }
+                head = false;
+            }
         }
-        in_group = (in_group || opens) && !word.ends_with(')');
     }
+    assert!(depth == 0, "every group of the header {text:?} is closed");
     names
+}
+
+/// The tokens of `text`, a justfile line's text: each `(` and `)`, and each run of other
+/// characters between whitespace and parentheses. A string in `"`, `'` or backquotes is part of
+/// its token with any whitespace and parentheses in it; in `"`, `\` escapes the next character.
+fn tokens(text: &str) -> Vec<&str> {
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for (index, letter) in text.char_indices() {
+        if let Some(open) = quote {
+            if escaped {
+                escaped = false;
+            } else {
+                escaped = letter == '\\' && open == '"';
+                quote = quote.filter(|_| letter != open);
+            }
+        } else if letter.is_whitespace() || letter == '(' || letter == ')' {
+            if let Some(from) = start.take() {
+                tokens.push(text.get(from..index).expect("a token ends at a character"));
+            }
+            if !letter.is_whitespace() {
+                tokens.push(text.get(index..=index).expect("a parenthesis is one byte"));
+            }
+        } else {
+            start = start.or(Some(index));
+            quote = matches!(letter, '"' | '\'' | '`').then_some(letter);
+        }
+    }
+    if let Some(from) = start {
+        tokens.push(text.get(from..).expect("a token starts at a character"));
+    }
+    assert!(quote.is_none(), "every string of {text:?} is closed");
+    tokens
 }
 
 /// The recipes of `justfile`, the text of a justfile, that run the workspace's tests: those
