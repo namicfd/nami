@@ -11,8 +11,22 @@
 //! that GitHub returns.
 
 use super::scope::{EarlierReview, review_from_json};
-use crate::issue::github::{Comment, Gh, GitHub, Issue, LabelEvent, optional_string, string_at};
+use crate::issue::github::{
+    Comment, Edits, Gh, GitHub, Issue, LabelEvent, optional_string, string_at,
+};
 use crate::json::{self, Value};
+
+/// What the review weighs a described issue's workability by, as `cargo xtask task ready` does
+/// ([`Forge::issue_history`]). None of it reaches the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueHistory {
+    /// Its label events, oldest first.
+    pub events: Vec<LabelEvent>,
+    /// Its comments, by anyone, oldest first.
+    pub comments: Vec<Comment>,
+    /// Who last changed its text and its comments' texts, read after the comments.
+    pub edits: Edits,
+}
 
 /// What the review commands read about a pull request. Its title and body are the author's
 /// text: the review reads them as data.
@@ -42,6 +56,8 @@ pub struct PullFacts {
     pub title: String,
     /// Its description: the model reads it as the author's text, with the issues that it lists.
     pub body: String,
+    /// The names of its labels: one named `changes-results` keeps the app from approving it.
+    pub labels: Vec<String>,
 }
 
 /// A file that the pull request changes, with GitHub's patch of it, if GitHub sent one: it
@@ -167,13 +183,16 @@ pub trait Forge {
     /// When GitHub cannot be asked, or answers in another shape.
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String>;
 
-    /// Issue `number`'s label events, oldest first, and its comments: what `cargo xtask task
-    /// ready` judges a pending decision by. The review never writes them out.
+    /// The label events of issue `read`, as [`Forge::issue`] read it, oldest first, its
+    /// comments, and who last changed its text and its comments' texts, read in that order: the
+    /// edits vouch for `read` and those comments as they were read, and a text that changed
+    /// since is nobody's ([`GitHub::edits`]). What `cargo xtask task ready` judges a pending
+    /// decision and an edited issue by (ADR-20261203-2138); the review never writes them out.
     ///
     /// # Errors
     ///
     /// When GitHub cannot be asked, or answers in another shape.
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String>;
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String>;
 
     /// Every review on pull request `number`, oldest first, as REST lists them: what
     /// [`super::scope`] finds the reviewer app's verdicts in.
@@ -312,8 +331,11 @@ impl Forge for Gh {
         GitHub::issue(self, number)
     }
 
-    fn issue_history(&self, number: u32) -> Result<(Vec<LabelEvent>, Vec<Comment>), String> {
-        Ok((GitHub::label_events(self, number)?, GitHub::comments(self, number)?))
+    fn issue_history(&self, read: &Issue) -> Result<IssueHistory, String> {
+        let events = GitHub::label_events(self, read.number)?;
+        let comments = GitHub::comments(self, read.number)?;
+        let edits = GitHub::edits(self, read, &comments)?;
+        Ok(IssueHistory { events, comments, edits })
     }
 
     fn comments(&self, number: u32, reviewer: &str) -> Result<Vec<PullComment>, String> {
@@ -393,6 +415,14 @@ pub fn pull_from_json(value: &Value) -> Result<PullFacts, String> {
         None => return Err("GitHub sent no `head.repo`".to_owned()),
     };
     let state = string_at(value, &["state"])?;
+    // A missing array or a label without a name is an error, never "no labels": the review
+    // must not approve a pull request whose labels it could not read.
+    let label_values = value.get("labels").and_then(Value::as_array);
+    let labels = label_values
+        .ok_or("GitHub sent no `labels` array")?
+        .iter()
+        .map(|label| string_at(label, &["name"]))
+        .collect::<Result<Vec<String>, String>>()?;
     let facts = PullFacts {
         author: string_at(value, &["user", "login"])?,
         author_is_app: string_at(value, &["user", "type"])? == "Bot",
@@ -406,6 +436,7 @@ pub fn pull_from_json(value: &Value) -> Result<PullFacts, String> {
         base_sha: string_at(value, &["base", "sha"])?,
         title: string_at(value, &["title"])?,
         body: optional_string(value, "body")?,
+        labels,
     };
     assert!(!facts.head_sha.is_empty(), "a pull request has a head commit");
     Ok(facts)
@@ -665,18 +696,29 @@ mod tests {
     };
     use crate::json::parse;
 
-    // Goal: a pull request is read with its author's kind, its draft state and both
-    // repositories; a deleted head repository is `None`; a missing field is an error.
+    // Goal: a pull request is read with its author's kind, its draft state, both repositories
+    // and its labels' names; a deleted head repository is `None`; a missing field, a missing
+    // `labels` array or a label without a name is an error, never "no labels".
     #[test]
     fn pulls_are_read() {
         let pull = r#"{"user": {"login": "nami-ci[bot]", "type": "Bot"}, "state": "open",
             "draft": false, "title": "t", "body": null,
+            "labels": [{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}],
             "head": {"sha": "abc", "ref": "bot/passes", "repo": {"full_name": "o/n"}},
             "base": {"ref": "main", "sha": "def", "repo": {"full_name": "o/n"}}}"#;
         let facts = pull_from_json(&parse(pull).unwrap()).unwrap();
         assert!(facts.author_is_app && facts.is_open && !facts.is_draft);
         assert_eq!((facts.head_ref.as_str(), facts.body.as_str()), ("bot/passes", ""));
         assert_eq!(facts.head_repository.as_deref(), Some("o/n"));
+        assert_eq!(facts.labels, ["changes-results", "docs"]);
+        let both = r#"{"name": "changes-results", "color": "d93f0b"}, {"name": "docs"}"#;
+        let unlabelled = pull.replace(both, "");
+        let none: [&str; 0] = [];
+        assert_eq!(pull_from_json(&parse(&unlabelled).unwrap()).unwrap().labels, none);
+        let no_labels = pull.replace(r#""labels": ["#, r#""tags": ["#);
+        assert!(pull_from_json(&parse(&no_labels).unwrap()).is_err());
+        let nameless = pull.replace(r#"{"name": "docs"}"#, r#"{"color": "fff"}"#);
+        assert!(pull_from_json(&parse(&nameless).unwrap()).is_err());
         let gone = pull.replace(r#""repo": {"full_name": "o/n"}},"#, r#""repo": null},"#);
         assert_eq!(pull_from_json(&parse(&gone).unwrap()).unwrap().head_repository, None);
         let no_draft = pull.replace(r#""draft": false,"#, "");

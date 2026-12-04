@@ -1,5 +1,5 @@
-// path: crates/kernels/src/example.rs
-//! Calls that the compiler cannot resolve statically.
+// path: crates/solver/src/example.rs
+//! Calls that the compiler cannot resolve statically, in a crate other than `kernels`.
 
 fn limit_dynamic(slope: f64, limiter: &dyn Fn(f64) -> f64) -> f64 {
     limiter(slope)

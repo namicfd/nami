@@ -30,6 +30,7 @@ UNIT_TREE = [
     "ratchet::dialect::tests::the_rule_paths_are_in_the_dialect",
     "ratchet::workspace_cases::tests::every_rule_in_a_rule_path_has_a_case_on_main",
     "tidy::cli::tests::tidy_exit_code_follows_the_result",
+    "tidy::rust_source::tests::indirection_exceptions_name_real_files",
     "tidy::tests::workspace_is_tidy",
 ]
 

@@ -218,7 +218,7 @@ fn status(root: &Path, remote: &str, github: &dyn GitHub) -> Result<String, Stri
     // What a queue-failure claim waits for depends on the PR's other queue-failure issues.
     let siblings = if current.iter().any(is_issue) {
         trust::load(root, &format!("{remote}/main")).and_then(|trust| {
-            github.open_issues().map(|open| queue_failures(&open, &trust, &current))
+            github.open_issues().and_then(|open| queue_failures(github, &open, &trust, &current))
         })
     } else {
         Ok(Vec::new())
@@ -300,7 +300,7 @@ fn ready_issues(
     trust::decision_label_exists(&github.repository_labels()?)?;
     let repository = issue::github::repository_of(root, remote);
     let held: BTreeSet<&str> = current.iter().map(|claim| claim.task.as_str()).collect();
-    let siblings = queue_failures(&open, &trust, current);
+    let siblings = queue_failures(github, &open, &trust, current);
     let mut lines = Vec::new();
     let mut left_out = Vec::new();
     for found in candidates {
@@ -316,8 +316,8 @@ fn ready_issues(
             left_out.push(found.number);
             continue;
         }
-        // The cheap checks first: label events cost one request per issue, and comments one
-        // more when the bot removed `needs-decision` last.
+        // The cheap checks first: label events and edits cost a request each per issue, and
+        // comments one more when the bot removed `needs-decision` last.
         let fixing = fixing_pull_hold(found, &open, &trust, repository.as_deref());
         if held.contains(id.as_str())
             || trust::unworkable(found, &[], &[], &trust).is_some()
@@ -325,7 +325,7 @@ fn ready_issues(
         {
             continue;
         }
-        let holds = Holds { repository: repository.as_deref(), siblings: &siblings };
+        let holds = Holds { repository: repository.as_deref(), siblings: siblings.as_deref() };
         match is_workable(github, found, &trust, &holds) {
             Ok(true) => lines.push(format!("{id}\t{}\n", found.title)),
             Ok(false) => {}
@@ -344,23 +344,39 @@ fn ready_issues(
 struct Holds<'a> {
     /// This repository's `owner/name`, if known.
     repository: Option<&'a str>,
-    /// The open queue-failure issues that agents trust.
-    siblings: &'a [Sibling],
+    /// The open queue-failure issues that agents trust, or why they are unknown.
+    siblings: Result<&'a [Sibling], &'a String>,
 }
 
-/// True if agents may work on `found` now: its label history allows it, and it is no
-/// queue-failure issue that waits (ADR-0021, point 6), given `holds`.
+/// True if agents may work on `found` now: only its author or a code owner changed its text
+/// last, its label history allows it, and it is no queue-failure issue that waits (ADR-0021,
+/// point 6), given `holds`. An issue that others changed is named on stderr, so that someone
+/// sees it and its author or a code owner can edit it back.
+///
+/// # Errors
+///
+/// When GitHub cannot be asked, or `found` is a queue-failure issue and its siblings are
+/// unknown.
 fn is_workable(
     github: &dyn GitHub,
     found: &Issue,
     trust: &trust::Trust,
     holds: &Holds<'_>,
 ) -> Result<bool, String> {
-    let (events, comments) = issue::history(github, found)?;
+    let (events, comments, edits) = issue::history(github, found, trust)?;
+    if let Some(reason) = trust::edited(found, &edits, trust) {
+        eprintln!("task: {} is left out of the list: {reason}", issue::id_of(found.number));
+        return Ok(false);
+    }
     if trust::unworkable(found, &events, &comments, trust).is_some() {
         return Ok(false);
     }
-    Ok(queue_failure_hold(github, found, holds.repository, holds.siblings)?.is_none())
+    let siblings = match holds.siblings {
+        Ok(siblings) => siblings,
+        Err(error) if queue_failure_pull(found).is_some() => return Err(error.clone()),
+        Err(_) => &[],
+    };
+    Ok(queue_failure_hold(github, found, holds.repository, siblings)?.is_none())
 }
 
 /// `claim <id>`: takes task or issue `id` by pushing its claim branch, on top of its claimed
@@ -503,8 +519,14 @@ fn claim_issue(
     let trust = trust::load(root, &format!("{remote}/main"))?;
     trust::decision_label_exists(&github.repository_labels()?)
         .map_err(|why| format!("cannot claim `{id}`: {why}"))?;
-    let (events, comments) = issue::history(github, &found)?;
-    if let Some(reason) = trust::unworkable(&found, &events, &comments, &trust) {
+    // Its author first: a pull request or an outsider's issue costs no more requests.
+    if let Some(reason) = trust::refused(&found, &trust) {
+        return Err(format!("cannot claim `{id}`: {reason}"));
+    }
+    let (events, comments, edits) = issue::history(github, &found, &trust)
+        .map_err(|error| format!("cannot claim `{id}`: {error}"))?;
+    let edited = trust::edited(&found, &edits, &trust);
+    if let Some(reason) = edited.or_else(|| trust::unworkable(&found, &events, &comments, &trust)) {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
     let repository = issue::github::repository_of(root, remote);
@@ -514,7 +536,13 @@ fn claim_issue(
              unknown: {error}"
         )
     })?;
-    let siblings = queue_failures(&open, &trust, &current);
+    // Only a queue-failure issue weighs its siblings: no other pays for their edits.
+    let siblings = if queue_failure_pull(&found).is_some() {
+        queue_failures(github, &open, &trust, &current)
+            .map_err(|error| format!("cannot claim `{id}`: {error}"))?
+    } else {
+        Vec::new()
+    };
     if let Some(reason) = queue_failure_hold(github, &found, repository.as_deref(), &siblings)? {
         return Err(format!("cannot claim `{id}`: {reason}"));
     }
@@ -662,18 +690,42 @@ struct Sibling {
 
 /// The open issues in `open` that are queue failures and that agents trust, each with whether
 /// `claims` hold it and the issues it names.
-fn queue_failures(open: &[Issue], trust: &trust::Trust, claims: &[Claim]) -> Vec<Sibling> {
+///
+/// The PR comes from the title and the names from the body, so an issue counts only while its
+/// author or a code owner changed its title and body last, and they are still as `open` lists
+/// them, as `github` says when asked after (ADR-20261203-2138). That costs one request per
+/// trusted queue-failure issue.
+///
+/// # Errors
+///
+/// When one of them was changed by others, or who edited it cannot be read: which PR it holds,
+/// and whether it is claimed for that PR, is then unknown, so the holds of every queue-failure
+/// issue are too. Leaving it out instead would lift its hold while a session may hold its
+/// claim, and let a second session push to the same PR.
+fn queue_failures(
+    github: &dyn GitHub,
+    open: &[Issue],
+    trust: &trust::Trust,
+    claims: &[Claim],
+) -> Result<Vec<Sibling>, String> {
     let held: BTreeSet<&str> = claims.iter().map(|claim| claim.task.as_str()).collect();
-    let siblings: Vec<Sibling> = open
-        .iter()
-        .filter(|found| found.is_open && trust::refused(found, trust).is_none())
-        .filter_map(|found| {
-            let pull = queue_failure_pull(found)?;
-            let is_claimed = held.contains(issue::id_of(found.number).as_str());
-            let named = queue::shape::other_failures_named(&found.body);
-            Some(Sibling { number: found.number, pull, is_claimed, named })
-        })
-        .collect();
+    let mut siblings = Vec::new();
+    for found in open.iter().filter(|found| found.is_open && trust::refused(found, trust).is_none())
+    {
+        let Some(pull) = queue_failure_pull(found) else {
+            continue;
+        };
+        let unknown = |why: String| {
+            format!("which PR queue-failure issue #{} holds is unknown: {why}", found.number)
+        };
+        let edits = github.edits(found, &[]).map_err(&unknown)?;
+        if let Some(reason) = trust::edited(found, &edits, trust) {
+            return Err(unknown(reason));
+        }
+        let is_claimed = held.contains(issue::id_of(found.number).as_str());
+        let named = queue::shape::other_failures_named(&found.body);
+        siblings.push(Sibling { number: found.number, pull, is_claimed, named });
+    }
     assert!(
         siblings.iter().all(|sibling| open.iter().any(|found| {
             let entry = queue::failure::entry_of_title(&found.title);
@@ -684,7 +736,7 @@ fn queue_failures(open: &[Issue], trust: &trust::Trust, claims: &[Claim]) -> Vec
         })),
         "each sibling is an open issue whose title is the one `queue failed` gives its PR"
     );
-    siblings
+    Ok(siblings)
 }
 
 /// The other queue-failure issues of PR `pull` in `siblings` that `found` does not name as

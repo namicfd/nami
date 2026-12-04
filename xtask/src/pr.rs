@@ -24,7 +24,7 @@ use crate::task::claims;
 const CODEOWNERS_FILE: &str = ".github/CODEOWNERS";
 
 /// The ref that a PR is compared with unless `--base` names another.
-const BASE_DEFAULT: &str = "origin/main";
+pub(crate) const BASE_DEFAULT: &str = "origin/main";
 
 /// The section of a PR description that lists the protected files the PR changes.
 const HEADING_PROTECTED: &str = "## Protected files";
@@ -295,6 +295,19 @@ fn is_none(line: &str) -> bool {
 pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     let lines = section(body, HEADING_FOLLOW_UPS).unwrap_or_default();
     issue_numbers(&lines.join("\n"))
+}
+
+/// Every issue number that `text` mentions, sorted and without duplicates.
+///
+/// A mention is `#<number>`, which `<owner>/<name>#<number>` includes, or an issue URL's
+/// `/issues/<number>`. It is any reference that a closing word could make close on merge, read
+/// without the closing word, so that no form of closing is missed: the reader of the list
+/// decides which mentions close.
+#[must_use]
+pub fn mentioned_numbers(text: &str) -> Vec<u32> {
+    let numbers = issue_numbers(&text.replace("/issues/", "#"));
+    assert!(numbers.is_sorted(), "sorted, so that the list is the same for the same text");
+    numbers
 }
 
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
@@ -568,7 +581,27 @@ pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, S
     let codeowners = fs::read_to_string(root.join(CODEOWNERS_FILE))
         .map_err(|error| format!("cannot read {CODEOWNERS_FILE}: {error}; restore the file"))?;
     let lines = parse_codeowners(&codeowners)?;
-    let range = format!("{base}...HEAD");
+    let changed = changed_paths(root, base, "HEAD")?;
+    let protected = protected_paths(&lines, &changed);
+    assert!(protected.len() <= changed.len(), "the protected paths are some of the changed ones");
+    Ok(protected)
+}
+
+/// The paths that `head` changed since its merge base with `base`, in git's order.
+///
+/// `base` and `head` are refs in the repository of the checkout at `root`. git sorts the
+/// paths. A file moved counts at its old and its new path.
+///
+/// # Errors
+///
+/// Returns what failed and how to fix it if git cannot compare the two commits.
+pub fn changed_paths(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    // A ref that starts with a dash would reach git as an option.
+    assert!(!base.is_empty(), "the base is a ref");
+    assert!(!base.starts_with('-'), "git must read the base as a ref, not as an option");
+    assert!(!head.is_empty(), "the head is a ref");
+    assert!(!head.starts_with('-'), "git must read the head as a ref, not as an option");
+    let range = format!("{base}...{head}");
     // Without rename detection a file moved out of a protected directory still shows its old
     // path. `-z` keeps unusual file names unquoted.
     let output = Command::new("git")
@@ -587,7 +620,8 @@ pub fn changed_protected(root: &Path, options: &[&str]) -> Result<Vec<String>, S
     let names = String::from_utf8_lossy(&output.stdout);
     let changed: Vec<String> =
         names.split('\0').filter(|name| !name.is_empty()).map(str::to_owned).collect();
-    Ok(protected_paths(&lines, &changed))
+    assert!(changed.iter().all(|path| !path.starts_with('/')), "git names paths from the root");
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -598,7 +632,7 @@ mod tests {
         Head, Line, Pattern, base_of, check_body, listed_issue_problem, parse_codeowners,
         protected_paths, section,
     };
-    use crate::issue::github::{Comment, GitHub, Issue, LabelEvent};
+    use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent};
     use crate::issue::trust::Trust;
     use crate::ratchet::scope;
     use crate::tidy::manifest::CUSTOM_BUILD_FILES;
@@ -662,6 +696,10 @@ mod tests {
         }
 
         fn label_events(&self, _number: u32) -> Result<Vec<LabelEvent>, String> {
+            Err("not used".to_owned())
+        }
+
+        fn edits(&self, _read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
             Err("not used".to_owned())
         }
 

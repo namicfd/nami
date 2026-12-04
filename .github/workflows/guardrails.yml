@@ -32,10 +32,10 @@ env:
 jobs:
   # `base gate`, `ratchet (head)` and the judge `ratchet` run on the maintainer's self-hosted
   # `nami-home` runner while the repository variable `NAMI_CHECKS_RUNNER` holds its labels,
-  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. A pull request from
-  # a fork always asks for `ubuntu-latest`; on `merge_group` events `github.event.pull_request`
-  # is null. `ratchet (pull request head)` stays on GitHub's runners (ADR-20261203-0937,
-  # docs/operations/self-hosted-runners.md).
+  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. Every event but a
+  # pull request, so a merge group, and a pull request from a fork always ask for
+  # `ubuntu-latest`. `ratchet (pull request head)` stays on GitHub's runners (ADR-20261203-0937,
+  # ADR-20261204-1236, ADR-20261204-0829, docs/operations/self-hosted-runners.md).
   #
   # CI runs a PR's own checks, so a PR that weakens tidy passes its own gate. This job runs the
   # base branch's tidy on the PR's tree. Red means: this PR passes only because it changed a
@@ -43,7 +43,7 @@ jobs:
   base-gate:
     name: base gate
     if: github.event_name != 'merge_group'
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -81,7 +81,8 @@ jobs:
   # The ratchet (ADR-0022) in three jobs, so that the two that read GitHub never run the PR's
   # code.
   #
-  # `ratchet (pull request head)` gives the other two the pull request and its head commit. A
+  # `ratchet (pull request head)` gives the other two the pull request and its head commit, and
+  # `ratchet (head)` the pull request's previous observation, if it finds one. A
   # `pull_request` event names both. A merge group names only the number: its
   # `merge_group.head_ref` is `refs/heads/gh-readonly-queue/<base branch>/pr-<number>-<base
   # commit>`, where the commit is the group's parent, `merge_group.base_sha` (the target branch,
@@ -109,12 +110,15 @@ jobs:
     name: ratchet (pull request head)
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    # Reading runs finds the previous observation.
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       number: ${{ steps.head.outputs.number }}
       head: ${{ steps.head.outputs.head }}
+      prior: ${{ steps.prior.outputs.found }}
     steps:
       - name: The pull request and its head commit
         id: head
@@ -168,6 +172,54 @@ jobs:
           echo "The pull request is #${number}, at its head ${head}." >> "${GITHUB_STEP_SUMMARY}"
           echo "number=${number}" >> "${GITHUB_OUTPUT}"
           echo "head=${head}" >> "${GITHUB_OUTPUT}"
+      # The pull request's previous observation, whose mutation and null-mutant runs
+      # `ratchet (head)` takes for a workspace whose inputs and diff are the same
+      # (ADR-20261204-1241): the newest of the three latest completed `pull_request` runs of
+      # this workflow on the PR's branch, from this repository, whose `ratchet (head)` job
+      # succeeded and whose observations download. The judge computes each reused run's key
+      # again from the trees, so a wrong or stale one gives a fresh run or no verdict, never a
+      # pass. Not for a fork's pull request, nor in a merge group, which observes no mutants.
+      # Finding none only means that every mutant runs, so this step never fails the job.
+      - name: The pull request's previous observation
+        id: prior
+        if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
+        continue-on-error: true
+        # Half of the job's two minutes, so that a slow search or download ends this step,
+        # which may fail, and never the job.
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          prior="${RUNNER_TEMP}/prior"
+          runs="repos/${GH_REPO}/actions/workflows/guardrails.yml/runs"
+          candidates=$(gh api --method GET "${runs}" -f event=pull_request -f status=completed \
+              -f branch="${BRANCH}" -f per_page=10 \
+              --jq '.workflow_runs[] | [.id, .head_repository.full_name] | @tsv' \
+            | awk -F '\t' -v repo="${GH_REPO}" '$2 == repo { print $1 }' | head -n 3 || true)
+          for candidate in ${candidates}; do
+            observed=$(gh api "repos/${GH_REPO}/actions/runs/${candidate}/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name == "ratchet (head)") | .conclusion' || true)
+            [ "${observed}" = success ] || continue
+            rm -rf "${prior}"
+            if gh run download "${candidate}" --name ratchet-observations --dir "${prior}" \
+              && [ -f "${prior}/observations.json" ]; then
+              echo "The previous observation is run ${candidate}'s." >> "${GITHUB_STEP_SUMMARY}"
+              echo "found=true" >> "${GITHUB_OUTPUT}"
+              exit 0
+            fi
+          done
+          rm -rf "${prior}"
+          echo "No previous observation of this pull request: every mutant runs." \
+            >> "${GITHUB_STEP_SUMMARY}"
+      - uses: actions/upload-artifact@v7
+        if: steps.prior.outputs.found == 'true'
+        continue-on-error: true
+        with:
+          name: ratchet-prior
+          path: ${{ runner.temp }}/prior/observations.json
+          retention-days: 1
 
   # `ratchet (head)` builds and runs the PR's tools on the base's cases, with the base's
   # `cargo xtask ratchet observe`, and uploads only what they printed, as JSON, with the
@@ -187,7 +239,7 @@ jobs:
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     # Mutation testing of a large lint change is the slow part (ADR-0022, Consequences).
     timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 120 }}
     permissions:
@@ -206,6 +258,13 @@ jobs:
           # A merge group names its base.
           base="${QUEUE_BASE:-$(git rev-parse HEAD^1)}"
           git worktree add --detach "${RUNNER_TEMP}/base" "${base}"
+      # The previous observation that `ratchet (pull request head)` found, if it found one.
+      - uses: actions/download-artifact@v8
+        if: needs.pull-head.outputs.prior == 'true'
+        continue-on-error: true
+        with:
+          name: ratchet-prior
+          path: ${{ runner.temp }}/prior
       - name: The base's ratchet observes the PR's tools
         working-directory: ${{ runner.temp }}/base
         env:
@@ -230,10 +289,17 @@ jobs:
           then
             no_mutants=(--no-mutants)
           fi
+          # A base whose ratchet reads the previous observation reuses its mutation runs where
+          # a workspace's outcome key is the same (ADR-20261204-1241).
+          prior=()
+          if [ -f "${RUNNER_TEMP}/prior/observations.json" ] \
+            && grep --quiet '"--prior"' xtask/src/ratchet/cli.rs; then
+            prior=(--prior "${RUNNER_TEMP}/prior/observations.json")
+          fi
           cargo xtask ratchet observe --base . --head "${GITHUB_WORKSPACE}" \
             --out "${RUNNER_TEMP}/observations/observations.json" --work "${RUNNER_TEMP}/work" \
             --pr-head "${pr_head}" --commit "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" \
-            "${no_mutants[@]}"
+            "${no_mutants[@]}" "${prior[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -257,7 +323,7 @@ jobs:
     name: ratchet
     needs: [pull-head, ratchet-head]
     if: always()
-    runs-on: ${{ (github.event.pull_request.head.repo.fork && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: ${{ github.event_name == 'merge_group' && 10 || 60 }}
     # Reading the reviews and their threads is the review check; reading runs finds a merge
     # group's carried evidence.

@@ -253,8 +253,8 @@ xtask's tests find the root from the current directory, walk the tree and reject
 they assume nextest's process per test. `xtask_test.sh` copies the test's declared data into a
 real tree and runs each test in a process of its own.
 
-Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 10 unit
-tests; the tooling files, never crate code), `unit_test_tree` (the 5 that walk the whole
+Hermetic, cached and rerun only when a declared input changes: `unit_test` (all but 11 unit
+tests; the tooling files, never crate code), `unit_test_tree` (the 6 that read the whole
 checkout), and the integration tests, which run `git`, `bash` and `openssl` from `/usr/bin` on
 scratch repositories.
 

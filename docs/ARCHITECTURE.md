@@ -642,9 +642,12 @@ regenerate it, as for PyClaw.
 - **Constrained transport** is left out of these two tests until M5's plan shows how they hold.
   Writing the corner formula as the 1D field plus terms that are exactly zero needs data uniform
   in y and z, and a Riemann solver whose electric field for equal left and right states is
-  bitwise the cell-centred one, which HLL's is not. Rotation also needs the corner sums written
-  in cyclic axis order. ADR-0007 asks for the rotation test to be bitwise, so M5's plan either
-  makes it hold for constrained transport or proposes an amendment.
+  bitwise the cell-centred one, which HLL's and HLLD's are not (a Roe- or LLF-type flux is).
+  For rotation, constrained transport adds to the conditions above only that the corner sums
+  are written in cyclic axis order (Ez: x then y, Ex: y then z, Ey: z then x). That does not
+  depend on the Riemann solver, so an HLL or HLLD scheme can meet it. ADR-0007 asks for the
+  rotation test to be bitwise, so M5's plan either makes it hold for constrained transport or
+  proposes an amendment.
 - **Full refinement:** a mesh refined everywhere to level L gives the bits of a uniform mesh at
   level L.
 - **Decomposition and restart** (§ 5.4, § 6.6).

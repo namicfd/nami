@@ -1,6 +1,8 @@
 # Slow and cross-platform checks that do not block merging (ADR-0009).
 # They run on every push to main and nightly. A failure here means main regressed: the offending
 # merge is reverted, not fixed forward. (The automatic bisect-and-revert bot is still to be built.)
+# The macOS gate checks only the newest main (ADR-20261204-1032): a newer push replaces its
+# waiting job, so the bisect of a macOS failure may span merges that no macOS job checked.
 name: post-merge
 
 on:
@@ -29,10 +31,18 @@ jobs:
   # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
   # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
   # blocks nothing, so it has room to spare.
+  # On `main`, one job runs and at most one waits, across pushes, the nightly run and dispatches:
+  # a newer run cancels the waiting job, never the running one (ADR-20261204-1032). One job per
+  # push would leave many, on busy days, without one of GitHub's scarce macOS arm64 runners. A
+  # dispatch from another branch gets a group of its own, its run's ID, so that it never
+  # replaces `main`'s waiting job.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
     timeout-minutes: 45
+    concurrency:
+      group: post-merge-macos-${{ github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
       # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
@@ -167,6 +177,50 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
+      # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
+      # the packages come from `main`'s cache when it holds them.
+      - name: Mesa's packages from the cache, on GitHub's runners
+        id: mesa-cache
+        uses: ./.github/actions/mesa-cache
+        with:
+          packages: mesa-vulkan-drivers-libvulkan1-fonts-dejavu-core
+      - name: Mesa's software Vulkan and a font, if the runner lacks them
+        id: mesa
+        timeout-minutes: 10
+        run: |
+          missing=()
+          compgen -G '/usr/share/vulkan/icd.d/lvp_icd*.json' > /dev/null \
+            || missing+=(mesa-vulkan-drivers)
+          /sbin/ldconfig -p | grep 'libvulkan\.so\.1 ' > /dev/null || missing+=(libvulkan1)
+          [[ -e /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]] || missing+=(fonts-dejavu-core)
+          if (( ${#missing[@]} > 0 )); then
+            echo "installing: ${missing[*]}"
+            # From the cache when it was restored. Else, or when that install fails, from the
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
+            debs="${RUNNER_TEMP}/mesa-debs"
+            if ! { compgen -G "${debs}/*.deb" > /dev/null \
+              && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
+              # A failed install from the cache can leave dpkg interrupted, and apt refuses to
+              # install until dpkg has finished configuring what it unpacked. On a miss there is
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
+              sudo dpkg --configure -a
+              rm -rf "${debs}"
+              sudo apt-get clean
+              sudo apt-get update -q
+              sudo apt-get install -y -q --no-install-recommends --download-only "${missing[@]}"
+              # The download is empty when finishing dpkg installed every missing package at
+              # the index's versions. `save` is set once the packages are copied, so that the
+              # job's save step, if it has one, keeps them also when the install is cut short.
+              if compgen -G '/var/cache/apt/archives/*.deb' > /dev/null; then
+                mkdir -p "${debs}"
+                cp /var/cache/apt/archives/*.deb "${debs}/"
+                echo "save=true" >> "$GITHUB_OUTPUT"
+                sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb
+              fi
+            fi
+          fi
       - name: List the shard's mutants
         run: >-
           cargo mutants --list --colors never --shard "$SHARD" --sharding slice
@@ -179,6 +233,10 @@ jobs:
       - name: cargo mutants
         id: mutants
         timeout-minutes: 185
+        env:
+          # The checkout that cargo-mutants copies: tidy's tests over the workspace read it, not
+          # the copy with the mutant's marker in it (`xtask/src/tidy/unmutated.rs`).
+          NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
         run: |
           status=0
           cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
@@ -259,3 +317,13 @@ jobs:
             mutants.out/*.txt
           retention-days: 14
           if-no-files-found: warn
+      # After the mutants, whatever they concluded, and on `main` only: the packages the
+      # install downloaded, for the next job on this runner image.
+      - name: Save Mesa's packages for the next job on this image
+        if: >-
+          always() && runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+          steps.mesa.outputs.save == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/mesa-debs
+          key: ${{ steps.mesa-cache.outputs.key }}
