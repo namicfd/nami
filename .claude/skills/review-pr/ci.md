@@ -15,8 +15,11 @@ whether the reviewer app approves the pull request's head, so a finding you miss
 - The issues that the description lists under `## Follow-up issues`, as GitHub has them:
   `{context}/issues.md`. Only issues opened by `nami-agent[bot]` or a code owner are described,
   with their number, state, author and title, never their text.
-- The issues that the title or description closes on merge (`Fixes #<n>` and the like),
-  described the same way: `{context}/fixes.md`.
+- Every issue that the title or description mentions (`#<n>` or an issue URL, with a closing
+  word or without), described the same way: `{context}/fixes.md`. Which of them the merge
+  closes is yours to read in the title and description: a closing word (`close`, `fix`,
+  `resolve` and their forms) before the reference, in any form GitHub accepts. When in doubt,
+  treat a mention as closing.
 - The code owners' comments anywhere else on the pull request: its conversation, its reviews'
   bodies, and the replies on your resolved threads: `{context}/owners.md`. Nobody else's
   comments are in it.
@@ -71,8 +74,10 @@ not account for blocks. Tell `tigerstyle-reviewer` so.
 A PR may also fix small, related issues beyond the one its branch names (ADR-20261203-1940,
 point 7). Each such issue is in scope only when all of these hold, and otherwise blocks:
 
-- the description closes it (`Fixes #<n>`), and its Summary names it and what fixes it;
+- the title or description closes it (`Fixes #<n>`), and the Summary names it and what fixes
+  it;
 - `fixes.md` describes it as open and workable, opened by `nami-agent[bot]` or a code owner.
+  So does every other issue that the title or description closes: read each mention there.
   An issue that `fixes.md` does not describe blocks: a merge-queue failure (fixed only on the
   failing PR's own branch, ADR-0021 point 6), an issue that waits for a decision, a stranger's
   issue, or one that GitHub could not confirm;

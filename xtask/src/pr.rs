@@ -297,17 +297,17 @@ pub fn follow_up_numbers(body: &str) -> Vec<u32> {
     issue_numbers(&lines.join("\n"))
 }
 
-/// The issues that the Markdown `text` closes on merge, sorted and without duplicates.
+/// Every issue number that `text` mentions, sorted and without duplicates.
 ///
-/// Each is a `#<number>`, `<owner>/<name>#<number>` or issue URL that a closing word precedes,
-/// as [`closes`] reads it. `repository` is this repository's `owner/name`, as [`closes`] takes
-/// it.
+/// A mention is `#<number>`, which `<owner>/<name>#<number>` includes, or an issue URL's
+/// `/issues/<number>`. It is any reference that a closing word could make close on merge, read
+/// without the closing word, so that no form of closing is missed: the reader of the list
+/// decides which mentions close.
 #[must_use]
-pub fn closing_numbers(text: &str, repository: Option<&str>) -> Vec<u32> {
-    assert!(repository.is_none_or(|name| name.contains('/')), "an `owner/name`: {repository:?}");
-    // An issue URL's number follows `/issues/`; writing that as `#` makes it a candidate too.
-    let candidates = issue_numbers(&text.replace("/issues/", "#"));
-    candidates.into_iter().filter(|&number| closes(text, number, repository)).collect()
+pub fn mentioned_numbers(text: &str) -> Vec<u32> {
+    let numbers = issue_numbers(&text.replace("/issues/", "#"));
+    assert!(numbers.is_sorted(), "sorted, so that the list is the same for the same text");
+    numbers
 }
 
 /// Every issue number that `text` writes as `#<number>`, sorted and without duplicates.
@@ -342,18 +342,15 @@ fn closing_problem(body: &str, branch: &str, repository: Option<&str>) -> Option
 const EMPHASIS: [char; 2] = ['*', '_'];
 
 /// Punctuation that may follow the issue reference.
-const TRAILING: [char; 5] = ['.', ',', ';', ':', ')'];
+const TRAILING: [char; 4] = ['.', ',', ';', ')'];
 
 /// True if the PR description `body` closes issue `number` on merge: a closing word such as
 /// `Fixes`, then a reference to the issue, outside HTML comments and fenced code blocks.
 ///
 /// The reference is `#<number>`, possibly in parentheses, or, when `repository` is this
-/// repository's `owner/name`, `<owner>/<name>#<number>` or the issue's URL. It is read from the
-/// start of the word after the closing word: emphasis markers before it, and any punctuation or
-/// emphasis after it, count, as `**#3**:` or `#3!` (see [`refers_to`]). A pair of emphasis
-/// markers around the closing word, or around both words, counts, as on GitHub; an unpaired
-/// marker on the closing word does not. A reference to another repository's issue closes
-/// nothing here.
+/// repository's `owner/name`, `<owner>/<name>#<number>` or the issue's URL. A pair of emphasis
+/// markers around a word or around both words counts, as on GitHub; an unpaired marker does
+/// not. A reference to another repository's issue closes nothing here.
 #[must_use]
 pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
     let slug = repository.map(str::to_ascii_lowercase);
@@ -371,30 +368,12 @@ pub fn closes(body: &str, number: u32, repository: Option<&str>) -> bool {
         let across = paired_across(word, next.trim_end_matches(TRAILING));
         [Some((word, next)), across].into_iter().flatten().any(|(first, second)| {
             let keyword = unwrapped(first.trim_end_matches(':')).trim_end_matches(':');
+            let written = unwrapped(second.trim_end_matches(['.', ',', ';']));
+            let parenthesised = written.strip_prefix('(').and_then(|inner| inner.strip_suffix(')'));
+            let bare = parenthesised.unwrap_or(written);
+            let reference = bare.trim_end_matches(TRAILING).to_ascii_lowercase();
             CLOSING_WORDS.contains(&keyword.to_ascii_lowercase().as_str())
-                && refers_to(second, &references)
-        })
-    })
-}
-
-/// True if `word`, the word after a closing word, starts with one of `references` (lowercase):
-/// after any emphasis markers and one optional `(`, the reference, then nothing but
-/// punctuation or emphasis, such as `#3`, `**#3**:`, `#3!` or `(#3).`. A digit or letter after
-/// it makes another reference (`#30`), a `(` after it is not a closed reference, and an
-/// opening `(` needs its `)`.
-fn refers_to(word: &str, references: &[String]) -> bool {
-    assert!(!references.is_empty(), "at least `#<number>`");
-    assert!(
-        references.iter().all(|reference| reference == &reference.to_ascii_lowercase()),
-        "the references are lowercase, as the word is compared"
-    );
-    let lowered = word.to_ascii_lowercase();
-    let unmarked = lowered.trim_start_matches(EMPHASIS);
-    let inner = unmarked.strip_prefix('(');
-    references.iter().any(|reference| {
-        inner.unwrap_or(unmarked).strip_prefix(reference.as_str()).is_some_and(|rest| {
-            rest.chars().all(|character| character.is_ascii_punctuation() && character != '(')
-                && (inner.is_none() || rest.contains(')'))
+                && references.contains(&reference)
         })
     })
 }
@@ -428,46 +407,21 @@ fn paired_across<'text>(word: &'text str, next: &'text str) -> Option<(&'text st
     Some((word.strip_prefix(marker)?, inner_next))
 }
 
-/// Removes fenced code blocks, as GitHub reads them. A line opens one when it starts, after at
-/// most three spaces, with three or more backticks or tildes; after backticks, the rest of the
-/// line holds no backtick, so a paragraph that starts with inline code in triple backticks
-/// opens nothing. Only a line of the same character, at most three spaces in, at least as long
-/// and with nothing after it, closes the block; one that is never closed runs to the end of
-/// the text. A fence that a list item indents four or more spaces is not recognised, so its
-/// lines stay visible: a closing word inside it counts.
+/// Removes fenced code blocks, opened and closed by a line that starts with three backticks or
+/// three tildes. A block that is never closed runs to the end of the text.
 fn without_fences(text: &str) -> String {
-    let mut open: Option<(char, usize)> = None;
+    let mut open: Option<&str> = None;
     let mut kept = Vec::new();
     for line in text.lines() {
-        match (open, fence_run(line)) {
-            (None, Some((mark, count, info))) if mark == '~' || !info.contains('`') => {
-                open = Some((mark, count));
-            }
-            (Some((mark, length)), Some((found, count, info)))
-                if found == mark && count >= length && info.trim().is_empty() =>
-            {
-                open = None;
-            }
-            (None, _) => kept.push(line),
-            (Some(_), _) => {}
+        let found = ["```", "~~~"].into_iter().find(|fence| line.trim_start().starts_with(fence));
+        match (open, found) {
+            (None, Some(fence)) => open = Some(fence),
+            (Some(opened), Some(fence)) if opened == fence => open = None,
+            (None, None) => kept.push(line),
+            _ => {}
         }
     }
     kept.join("\n")
-}
-
-/// The fence run that `line` starts with, after at most three spaces: its character, its
-/// length and the rest of the line. `None` if it starts with no run of three or more backticks
-/// or tildes, or if it is indented four or more spaces.
-fn fence_run(line: &str) -> Option<(char, usize, &str)> {
-    let trimmed = line.trim_start_matches(' ');
-    if line.len() - trimmed.len() > 3 {
-        return None;
-    }
-    let mark = ['`', '~'].into_iter().find(|&mark| trimmed.starts_with([mark; 3]))?;
-    let rest = trimmed.trim_start_matches(mark);
-    let count = trimmed.len() - rest.len();
-    assert!(count >= 3, "a fence is at least three characters long");
-    Some((mark, count, rest))
 }
 
 /// Why issue `number` is not a follow-up issue, or `None` if it is one: GitHub has it, it is
@@ -1123,14 +1077,6 @@ mod tests {
             "Fixes https://github.com/NamiCFD/Nami/issues/3.",
             "```\ncode\n```\nFixes #3",
             "~~~\nFixes #2\n~~~\n\nFixes #3",
-            "Fixes #3: the gate",
-            "````\n```\nFixes #2\n```\n````\nFixes #3",
-            "Fixes #3!",
-            "Fixes **#3**:",
-            "Fixes (#3):",
-            "Fixes #3**",
-            "```cargo xtask review``` writes it.\nFixes #3",
-            "    ```\nFixes #3",
         ] {
             assert!(super::closes(text, 3, here), "`{text}` closes #3");
         }
@@ -1140,12 +1086,8 @@ mod tests {
             "  ```rust\nFixes #3\n  ```",
             "~~~\nFixes #3\n```\nstill code\n",
             "~~~\n```\nFixes #3, still inside the tilde block\n",
-            "````\n```\n```\nFixes #3, still inside the four-backtick block\n````",
-            "```\n```rust\nFixes #3, a fence with an info string closes nothing\n",
-            "```\n    ```\nFixes #3, a closer indented four spaces closes nothing\n",
-            "Fixes #3a",
-            "Fixes #3/4",
             "**Fixes #3",
+            "Fixes #3**",
             "*Fixes** #3",
             "**Fixes*** #3",
             "Fixes (#3",

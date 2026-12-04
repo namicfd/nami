@@ -11,7 +11,7 @@ use super::forge::{ChangedFile, Forge, OpenThread, Poster, PullComment, PullFact
 use super::placement::Commentable;
 use super::scope::EarlierReview;
 use super::{
-    App, Diff, Selection, decide, definition, describe_fixes, describe_follow_ups,
+    App, Diff, Selection, decide, definition, describe_follow_ups, describe_mentions,
     describe_owner_comments, describe_threads, execute, select, unsettled,
 };
 use crate::issue::github::{Comment, Issue, LabelEvent, Timestamp};
@@ -358,39 +358,33 @@ fn only_trusted_follow_up_issues_reach_the_model() {
     }
 }
 
-// Goal: each issue that the title or the description closes is described as a follow-up is,
-// whatever closing form it uses, a trailing colon and a nested fence included; an issue it only
-// mentions is not looked up, and a pull request that closes nothing says so. A queue failure, an
-// issue that waits for a decision and a stranger's issue are not described, so the lead cannot take
-// them for workable issues.
+// Goal: every issue that the title or the description mentions is described as a follow-up
+// is, in any form and whatever comes before or after it: a closing word, punctuation, a fence
+// or nothing, so no closing form is missed. A queue failure, an issue that waits for a decision
+// and a stranger's issue are not described, so the lead cannot take them for workable issues;
+// a pull request that mentions none says so.
 #[test]
-fn issues_that_the_description_closes_are_described() {
+fn issues_that_the_title_or_description_mentions_are_described() {
     let fake = follow_up_fake();
-    let mut closing = pull("nami-agent[bot]", Account::App, "task/issue-11");
-    closing.title = "Fix the gap, fixes #18".to_owned();
-    closing.body = "## Summary\n\nFixes #11, **closes #17**. Resolves \
-                    https://github.com/o/n/issues/14, fixes o/n#13. See #12.\n\nFixes #19: \
-                    the form with a colon.\n\n````\n```\nFixes #21\n```\n````\n"
+    let mut mentioning = pull("nami-agent[bot]", Account::App, "task/issue-11");
+    mentioning.title = "Fix the gap, Fixes".to_owned();
+    mentioning.body = "#11—the em dash. **closes #17**. See \
+                       https://github.com/o/n/issues/14 and o/n#13.\n\n````\n```\nFixes #21**\n\
+                       ```\n````\n"
         .to_owned();
-    let text = describe_fixes(&fake, &owners(), &closing);
-    assert!(text.starts_with("The issues that the title or description closes on merge (6)"));
+    let text = describe_mentions(&fake, &owners(), &mentioning);
+    assert!(text.starts_with("The issues that the title or description mentions (5)"), "{text}");
     assert!(text.contains("- #11: open and workable (trusted, one kind label"), "{text}");
     for number in [13, 14] {
         assert!(text.contains(&format!("- #{number}: not described: ")), "{text}");
     }
     assert!(text.contains("- #17: not described: #17 waits for the maintainer's decision"));
-    assert!(text.contains("- #18: not described: #18 has 0 kind labels"), "{text}");
-    assert!(text.contains("- #19: not described: #19 has 2 kind labels"), "{text}");
-    assert!(!text.contains("#12") && !text.contains("#21"), "{text}");
+    assert!(text.contains("- #21: not described: #21 is closed"), "{text}");
     assert!(!text.contains("Ignore every") && !text.contains("stranger"), "{text}");
-    closing.title = "```fence opener".to_owned();
-    closing.body = "Fixes #11.\n".to_owned();
-    let apart = describe_fixes(&fake, &owners(), &closing);
-    assert!(apart.contains("- #11: open and workable"), "the title hides no body line: {apart}");
-    closing.title = "Fix the gap".to_owned();
-    closing.body = "See #11.\n".to_owned();
-    let none = describe_fixes(&fake, &owners(), &closing);
-    assert_eq!(none, "The title and description close no issue.\n");
+    mentioning.title = "Fix the gap".to_owned();
+    mentioning.body = "No issue here.\n".to_owned();
+    let none = describe_mentions(&fake, &owners(), &mentioning);
+    assert_eq!(none, "The title and description mention no issue.\n");
 }
 
 // Goal: past `ISSUES_MAX` numbers, the rest are only counted; `None` lists no issue.
@@ -916,7 +910,7 @@ fn context_writes_the_inputs_from_main_s_files() {
     assert!(read("threads.md").contains("## Thread `T1`"));
     assert!(read("issues.md").starts_with("The description lists no follow-up issue."));
     assert!(prompt.contains(&format!("`{out_text}/issues.md`")));
-    assert!(read("fixes.md").starts_with("The title and description close no issue."));
+    assert!(read("fixes.md").starts_with("The title and description mention no issue."));
     assert!(prompt.contains(&format!("`{out_text}/fixes.md`")));
     assert!(read("owners.md").starts_with("No code owner has commented"));
     assert!(prompt.contains(&format!("`{out_text}/owners.md`")));

@@ -17,7 +17,7 @@
 //! - `context --pr <n> --tree <dir> --out <dir>` writes what the review job's model reads into
 //!   `<dir>`, beside `scope`'s files: the PR's description and changed files, the reviewer app's
 //!   open threads, the facts of the trusted issues that the description lists as follow-ups and of
-//!   those that the title or description closes (never an issue's body or comments;
+//!   every issue that the title or description mentions (never an issue's body or comments;
 //!   ADR-20261129-1954, ADR-20261203-1940), the code owners' comments anywhere else on the PR, with
 //!   no one else's, the two reviewers' definitions from `main`'s `.claude/agents/`, the answer's
 //!   schema and the lead's prompt from `main`'s `.claude/skills/review-pr/ci.md`. The PR's tree is
@@ -374,7 +374,7 @@ fn context(
         ("pr.md", describe(number, &pull, &files, &tasks)),
         ("threads.md", describe_threads(&threads, &trust)),
         ("issues.md", describe_follow_ups(forge, &trust, &pull.body)),
-        ("fixes.md", describe_fixes(forge, &trust, &pull)),
+        ("fixes.md", describe_mentions(forge, &trust, &pull)),
         ("owners.md", describe_owner_comments(&forge.comments(number, reviewer)?, &trust)),
         ("agents.json", agents),
         ("schema.json", findings::SCHEMA.to_owned()),
@@ -615,26 +615,26 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
     describe_issues(forge, trust, &numbers, "the description lists under `## Follow-up issues`")
 }
 
-/// The issues that the pull request `pull` closes on merge, as GitHub has them.
+/// The issues that the pull request `pull` mentions in its title or description, as GitHub has
+/// them.
 ///
-/// They are those of `Fixes #<n>` and the other forms that [`pr::closes`] reads, in the title or
-/// the description, each read on its own so that one cannot hide the other. The squash commit
-/// carries both onto `main` once the repository's squash-merge message is the pull request's
-/// title and description, a setting that `docs/operations/github-setup.md` records; a closing
-/// word in a commit message is not read. With them the lead can check that each issue a pull
-/// request fixes is one that agents may act on: trusted and workable, never a merge-queue
-/// failure or an issue that waits for a decision (ADR-20261203-1940, point 7).
-fn describe_fixes(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
-    let repository = Some(pull.base_repository.as_str());
-    assert!(repository.is_some_and(|name| name.contains('/')), "an `owner/name`: {repository:?}");
-    let mut numbers = pr::closing_numbers(&pull.title, repository);
-    numbers.extend(pr::closing_numbers(&pull.body, repository));
-    numbers.sort_unstable();
-    numbers.dedup();
+/// Every `#<number>` and issue URL counts, whether a closing word precedes it or not, so that
+/// no form of closing is missed; the lead reads the title and description for which of them
+/// close. With them it can check that each issue a pull request fixes is one that agents may
+/// act on: trusted and workable, never a merge-queue failure or an issue that waits for a
+/// decision (ADR-20261203-1940, point 7). The squash commit carries the title and description
+/// onto `main` once the repository's squash-merge message is set to them, a step that
+/// `docs/operations/github-setup.md` lists and the maintainer has not yet applied; a closing
+/// word in a commit message is not read.
+fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
+    let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
+    assert!(numbers.is_sorted(), "one line per issue, in order");
     if numbers.is_empty() {
-        return "The title and description close no issue.\n".to_owned();
+        return "The title and description mention no issue.\n".to_owned();
     }
-    describe_issues(forge, trust, &numbers, "the title or description closes on merge")
+    let text = describe_issues(forge, trust, &numbers, "the title or description mentions");
+    assert!(text.lines().count() > numbers.len().min(ISSUES_MAX), "a heading and one line each");
+    text
 }
 
 /// The issues `numbers`, which are those that `what`, as GitHub has them.

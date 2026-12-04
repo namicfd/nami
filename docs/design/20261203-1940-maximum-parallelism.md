@@ -117,21 +117,23 @@ Four things limit throughput today:
   read the description only, not the title), and `cargo xtask pr-body` checks on
   `task/issue-<a>` only that the body says `Fixes #<a>`. The reviewer is the gate for the
   rest. `cargo xtask review context` writes `fixes.md`, which describes every issue that the
-  PR's title or description closes, each read on its own, as `issues.md` describes the
+  PR's title or description mentions, `#<n>` or an issue URL, with a closing word or without,
+  so that no form of closing is missed. It describes them as `issues.md` describes the
   follow-ups: number, state, author and title for an open, workable issue by the bot or a code
   owner, and "not described" for any other, a merge-queue failure and an issue that waits for
-  a decision included (`describe_fixes` in `xtask/src/review.rs`, tested by
-  `issues_that_the_description_closes_are_described`). The reviewer's prompt
-  (`.claude/skills/review-pr/ci.md`) blocks an extra issue that `fixes.md` does not describe,
+  a decision included (`describe_mentions` in `xtask/src/review.rs`, tested by
+  `issues_that_the_title_or_description_mentions_are_described`). The reviewer reads the
+  closing words itself, and its prompt (`.claude/skills/review-pr/ci.md`) blocks an extra
+  issue that the PR closes and that `fixes.md` does not describe,
   that the Summary does not name, that is unrelated or large, or, on a plan task's branch,
   whose fix leaves the task's `owner_paths`. Whether issues are small and related stays a
   judgement.
 - **The squash message:** the gate holds because the squash commit that lands on `main`
   carries the PR's title and description and nothing else, so GitHub closes exactly the issues
   they name. That is a repository setting (squash-merge commit title: the PR title; message:
-  the PR description), which the maintainer sets and records in
-  `docs/operations/github-setup.md`. Until it is set, a closing word in a commit message on
-  the branch can close an issue that `fixes.md` never saw; `fixes.md` reads no commit
+  the PR description), which `docs/operations/github-setup.md` lists as a step that the
+  maintainer applies; it is not applied yet. Until it is, a closing word in a commit message
+  on the branch can close an issue that `fixes.md` never saw; `fixes.md` reads no commit
   messages.
 
 ## Consequences
