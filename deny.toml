@@ -14,9 +14,6 @@ no-default-features = false
 [output]
 feature-depth = 1
 
-[advisories]
-ignore = []
-
 [licenses]
 # Licenses of allowed third-party crates.
 allow = ["MIT"]

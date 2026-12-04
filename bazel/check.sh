@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# The Bazel equivalent of `just check dylint`, the stop gate: bazel/check.sh [extra bazel flags...]
+#
+# 1. `bazel test //... --config=check`: formatting (//:fmt_check and the rustfmt aspect), clippy,
+#    tidy's three parts, cargo deny, and every test and doctest;
+# 2. `bazel build --config=dylint`: the dylint library on the workspace's targets, as
+#    `just dylint` (taskui left out: gpui does not build on the nightly).
+#
+# Every result is cached by its inputs, so a tree that already passed, by this script or by any
+# `bazel test` with the same config, passes again in seconds. The Claude Code stop hook runs this
+# script when the checkout has it and the pinned bazelisk (xtask/src/hook.rs), with BAZEL unset.
+# BAZEL names the bazel to run, bazel/bazel.sh unless set.
+set -euo pipefail
+
+bazel="${BAZEL:-$(dirname "${BASH_SOURCE[0]}")/bazel.sh}"
+"$bazel" test //... --config=check "$@"
+"$bazel" build --config=dylint "$@" -- //... -//apps/...

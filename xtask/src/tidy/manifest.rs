@@ -7,7 +7,10 @@
 //! to know whether a line starts inside a value of an earlier line, such as a multi-line string:
 //! cargo reads such a line as part of that value, so a `[` at its start is not a header.
 
+use std::iter::Peekable;
 use std::path::Path;
+use std::str::Chars;
+use std::vec::IntoIter;
 use std::{fs, io};
 
 use super::Violation;
@@ -283,7 +286,8 @@ fn byte_order_mark(relative: &Path) -> String {
     assert!(!relative.as_os_str().is_empty(), "the message names the file");
     format!(
         "a line of `{}` starts with a byte order mark (U+FEFF); tidy does not read such a line \
-         as a header, so it could hide a dependency or an override; remove the mark (ADR-0001)",
+         as a header, so it could hide a dependency, an override or a target table; remove the \
+         mark (ADR-0001)",
         relative.display()
     )
 }
@@ -552,13 +556,403 @@ fn inline_table_keys(value: &str) -> Vec<String> {
     keys.filter_map(|segments| segments.first().cloned()).collect()
 }
 
+/// The rule that keeps Cargo's target tables out of the packages that `cargo_package` builds.
+const TARGET_RULE: &str = "cargo-target-table";
+
+/// Cargo's target tables. `cargo_package` builds the targets that Cargo finds by its default
+/// layout and does not read these, so with one of them cargo and Bazel would build different
+/// targets, and the Bazel gate could test less than cargo.
+const TARGET_TABLES: [&str; 5] = ["lib", "bin", "test", "bench", "example"];
+
+/// The manifest that [`check_target_tables`] does not read: the lints', whose `[lib]` sets the
+/// `cdylib` crate type that dylint needs. `.github/CODEOWNERS` protects it instead.
+const LINTS_MANIFEST: &str = "lints/Cargo.toml";
+
+/// True if `relative` is a `Cargo.toml` that [`check_target_tables`] reads: every one below the
+/// root except [`LINTS_MANIFEST`] and those below `bazel/`, whose build files are protected. The
+/// path alone decides, so this covers every manifest that `cargo_package` builds: the Bazel
+/// build refuses a `Cargo.toml` with no `BUILD.bazel` of its own.
+pub(crate) fn is_package_manifest(relative: &Path) -> bool {
+    let directory = relative.parent().unwrap_or_else(|| Path::new(""));
+    relative.file_name().is_some_and(|name| name == "Cargo.toml")
+        && directory != Path::new("")
+        && relative != Path::new(LINTS_MANIFEST)
+        && !relative.starts_with("bazel")
+}
+
+/// The keys of `[package]` that change which targets or build script cargo builds:
+/// `cargo_package` reads none of them, and finds `build.rs` and the targets by the default
+/// layout only.
+const PACKAGE_KEYS: [&str; 6] =
+    ["build", "autolib", "autobins", "autotests", "autobenches", "autoexamples"];
+
+/// Reports Cargo's target tables in a package manifest: a `[lib]`, `[[bin]]`, `[[test]]`,
+/// `[[bench]]` or `[[example]]` header, or the same table as a key of the root table
+/// (`lib.path = ...`, `test = [...]`); a [`PACKAGE_KEYS`] key of `[package]`, also written
+/// `package.build = ...` or `package = { build = ... }`; and a line that starts with a byte
+/// order mark, which cargo skips at the start of a file and tidy cannot read past. Tidy does not
+/// decode escapes, so a key spelled with one is not seen; writing it so has no purpose but to
+/// hide it.
+pub(crate) fn check_target_tables(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(is_package_manifest(relative), "only a package's manifest is checked");
+    let mut violations = Vec::new();
+    // The header the lines are under; empty for the root table.
+    let mut table: Vec<String> = Vec::new();
+    let lines = text.lines().zip(continuation_lines(text));
+    for (line_index, (untrimmed, continues)) in lines.enumerate() {
+        let line = untrimmed.trim();
+        let line_number = u32::try_from(line_index + 1).expect("manifest has < 2^32 lines");
+        let mut report = |message: String| {
+            violations.push(Violation::new(relative, line_number, TARGET_RULE, message));
+        };
+        // A blank line or a comment needs no branch of its own: it starts no header, and the
+        // first segment of any key read from a comment keeps its `#`, so it names no table.
+        if continues {
+            // Inside a value an earlier line opened.
+        } else if line.starts_with(BYTE_ORDER_MARK) {
+            report(byte_order_mark(relative));
+        } else if line.starts_with('[') {
+            table = header_segments(line);
+            let first = table.first().map_or("", String::as_str);
+            if TARGET_TABLES.contains(&first) {
+                report(target_table(first));
+            }
+        } else {
+            let key = key_of(line).unwrap_or_default();
+            let first = key.first().map_or("", String::as_str);
+            if table.is_empty() && TARGET_TABLES.contains(&first) {
+                report(target_table(first));
+            }
+            let mut path = table.clone();
+            path.extend(key);
+            let value = line.split_once('=').map_or("", |(_key, value)| value);
+            for package_key in package_keys(&path, value) {
+                report(package_key_message(&package_key));
+            }
+        }
+    }
+    violations
+}
+
+/// The [`PACKAGE_KEYS`] that a line sets, from the full dotted path of its key (its table's
+/// header and the key) and its value: `["package", "build"]`, or `["package"]` with an inline
+/// table that holds one.
+fn package_keys(path: &[String], value: &str) -> Vec<String> {
+    let is_package = path.first().is_some_and(|first| first == "package");
+    let named: Vec<String> = match path {
+        [_package, key] => vec![key.clone()],
+        [_package] => inline_table_keys(value),
+        _ => Vec::new(),
+    };
+    let set = named.into_iter().filter(|key| PACKAGE_KEYS.contains(&key.as_str()));
+    if is_package { set.collect() } else { Vec::new() }
+}
+
+/// The message for the `[package]` key `key`, one of [`PACKAGE_KEYS`].
+fn package_key_message(key: &str) -> String {
+    format!(
+        "`[package]` key `{key}`: `cargo_package` reads neither it nor the build script or \
+         targets it changes, so Bazel would build other code than cargo. Use Cargo's default \
+         layout, or extend `bazel/cargo_package.bzl` first (ADR-20261204-1031)"
+    )
+}
+
+/// The message for the target table `table` in a package manifest.
+fn target_table(table: &str) -> String {
+    format!(
+        "Cargo target table `{table}`: `cargo_package` does not read target tables, so Bazel \
+         would build other targets than cargo. Use Cargo's default layout, or extend \
+         `bazel/cargo_package.bzl` first (ADR-20261204-1031)"
+    )
+}
+
+/// The rule that holds a package's `BUILD.bazel` to the one-macro form.
+const BUILD_RULE: &str = "build-file-form";
+
+/// The Bazel build files that may hold more than `cargo_package`. Each is protected by
+/// `.github/CODEOWNERS`, so the code owner reviews every target they add, skip or change. An
+/// entry that ends in `/` covers its directory, which must have no unowned path below it.
+pub(crate) const CUSTOM_BUILD_FILES: [&str; 4] =
+    ["BUILD.bazel", "bazel/", "lints/BUILD.bazel", "xtask/BUILD.bazel"];
+
+/// The arguments of `cargo_package` that a package's build file may pass. The others,
+/// `run_tests`, `test_env` and `test_tags`, can switch tests off.
+const BUILD_ARGUMENTS: [&str; 4] = ["name", "workspace_deps", "data", "test_data"];
+
+/// A token of a Bazel build file: a name, a string literal, or any other character.
+#[derive(Debug, PartialEq, Eq)]
+enum BuildToken {
+    /// An identifier, such as `load` or `name`.
+    Name(String),
+    /// The content of a string literal.
+    Text(String),
+    /// Any other character outside whitespace and comments: `(`, `=`, `+`, ...
+    Mark(char),
+}
+
+/// Where the form fails: the line, and what is there.
+type BuildProblem = (u32, String);
+
+/// The tokens of a build file, each with its line.
+type BuildTokens = Peekable<IntoIter<(u32, BuildToken)>>;
+
+/// True if `relative` is a Bazel build file (`BUILD.bazel` or `BUILD`) outside
+/// [`CUSTOM_BUILD_FILES`]: one that [`check_build_file`] holds to the one-macro form.
+pub(crate) fn is_package_build_file(relative: &Path) -> bool {
+    let is_build =
+        relative.file_name().is_some_and(|name| name == "BUILD.bazel" || name == "BUILD");
+    let path = relative.to_string_lossy();
+    let is_custom = CUSTOM_BUILD_FILES.iter().any(|custom| {
+        if custom.ends_with('/') { path.starts_with(custom) } else { path == *custom }
+    });
+    is_build && !is_custom
+}
+
+/// Checks that a package's build file is a `load` of `cargo_package` and one call of it, with
+/// only [`BUILD_ARGUMENTS`], as strings and lists of strings. Comments and a docstring are free.
+/// Reports the first place where the file departs from that form, once.
+pub(crate) fn check_build_file(relative: &Path, text: &str) -> Vec<Violation> {
+    assert!(is_package_build_file(relative), "only a package's build file has the form");
+    let problem = build_tokens(text).and_then(read_build_form).err();
+    let violations: Vec<Violation> = problem
+        .into_iter()
+        .map(|(line, found)| {
+            let message = format!(
+                "`{}`: a package's build file is only `load(\"//bazel:cargo_package.bzl\", \
+                 \"cargo_package\")` and one `cargo_package(...)` call, whose arguments are \
+                 `name` (a string) and `workspace_deps`, `data` or `test_data` (lists of \
+                 strings); found {found}. Then no unprotected build file can switch a test \
+                 off. A target that cargo does not derive belongs in \
+                 `bazel/cargo_package.bzl` or another protected build file \
+                 (ADR-20261204-1031)",
+                relative.display()
+            );
+            Violation::new(relative, line, BUILD_RULE, message)
+        })
+        .collect();
+    assert!(violations.len() <= 1, "the form is reported once, where it first departs");
+    violations
+}
+
+/// Splits a build file into tokens, without whitespace and comments. A string with a
+/// backslash, or one that does not end, is a problem: the form needs neither.
+fn build_tokens(text: &str) -> Result<(BuildTokens, u32), BuildProblem> {
+    let mut tokens = Vec::new();
+    let mut line = 1_u32;
+    let mut characters = text.chars().peekable();
+    // Each round reads at least one character, so the length bounds the rounds.
+    for _ in 0..=text.len() {
+        let Some(character) = characters.next() else { break };
+        match character {
+            '\n' => line += 1,
+            '#' => {
+                let _comment: String = take_while(&mut characters, |next| next != '\n');
+            }
+            '"' | '\'' => {
+                let start = line;
+                let literal = string_literal(character, &mut characters, &mut line);
+                let content = literal.ok_or_else(|| {
+                    (start, "a string with a backslash, or one that does not end".to_owned())
+                })?;
+                tokens.push((start, BuildToken::Text(content)));
+            }
+            _ if character.is_ascii_alphabetic() || character == '_' => {
+                let mut name = String::from(character);
+                name.push_str(&take_while(&mut characters, |next| {
+                    next.is_ascii_alphanumeric() || next == '_'
+                }));
+                tokens.push((line, BuildToken::Name(name)));
+            }
+            _ if character.is_whitespace() => {}
+            _ => tokens.push((line, BuildToken::Mark(character))),
+        }
+    }
+    assert!(characters.peek().is_none(), "every character was read");
+    assert!(tokens.is_sorted_by_key(|(found, _)| *found), "tokens come in line order");
+    let end = tokens.last().map_or(1, |(found, _)| *found);
+    Ok((tokens.into_iter().peekable(), end))
+}
+
+/// Takes the characters that `wanted` accepts, up to the first that it refuses.
+fn take_while<F: Fn(char) -> bool>(characters: &mut Peekable<Chars<'_>>, wanted: F) -> String {
+    let mut taken = String::new();
+    // A `Chars` has at most as many characters left as bytes.
+    let limit = characters.size_hint().1.unwrap_or_default();
+    for _ in 0..limit {
+        let Some(character) = characters.next_if(|next| wanted(*next)) else { break };
+        taken.push(character);
+    }
+    assert!(characters.peek().is_none_or(|next| !wanted(*next)), "taken up to a refusal");
+    taken
+}
+
+/// The rest of a string literal whose first `quote` was just read: its content, or `None` if it
+/// has a backslash or does not end. Counts the newlines of a triple-quoted string into `line`.
+fn string_literal(
+    quote: char,
+    characters: &mut Peekable<Chars<'_>>,
+    line: &mut u32,
+) -> Option<String> {
+    let mut opening = 1_u32;
+    for _ in 0..2 {
+        if characters.next_if_eq(&quote).is_none() {
+            break;
+        }
+        opening += 1;
+    }
+    if opening == 2 {
+        return Some(String::new());
+    }
+    assert!(opening == 1 || opening == 3, "a string opens with one quote or three");
+    let mut literal = String::new();
+    let mut closing = 0_u32;
+    for character in characters.by_ref() {
+        match character {
+            '\\' => return None,
+            '\n' if opening == 1 => return None,
+            '\n' => *line += 1,
+            _ => {}
+        }
+        closing = if character == quote { closing + 1 } else { 0 };
+        if closing == opening {
+            // The closing quotes before this one were pushed as content.
+            let pushed = literal.len().saturating_sub(usize::try_from(closing - 1).ok()?);
+            literal.truncate(pushed);
+            return Some(literal);
+        }
+        literal.push(character);
+    }
+    None
+}
+
+/// Reads a build file's tokens against the form: a docstring, the `load`, and the call.
+fn read_build_form((mut tokens, end): (BuildTokens, u32)) -> Result<(), BuildProblem> {
+    let _docstring: Option<(u32, BuildToken)> =
+        tokens.next_if(|(_, token)| matches!(token, BuildToken::Text(_)));
+    let load = [
+        BuildToken::Name("load".to_owned()),
+        BuildToken::Mark('('),
+        BuildToken::Text("//bazel:cargo_package.bzl".to_owned()),
+        BuildToken::Mark(','),
+        BuildToken::Text("cargo_package".to_owned()),
+    ];
+    for wanted in &load {
+        expect_token(&mut tokens, wanted, end)?;
+    }
+    let _trailing_comma: Option<(u32, BuildToken)> =
+        tokens.next_if(|(_, token)| *token == BuildToken::Mark(','));
+    expect_token(&mut tokens, &BuildToken::Mark(')'), end)?;
+    expect_token(&mut tokens, &BuildToken::Name("cargo_package".to_owned()), end)?;
+    expect_token(&mut tokens, &BuildToken::Mark('('), end)?;
+    read_build_arguments(&mut tokens, end)?;
+    match tokens.next() {
+        Some((line, token)) => Err((line, format!("{} after the call", describe(&token)))),
+        None => Ok(()),
+    }
+}
+
+/// Reads the arguments of the `cargo_package` call, up to and with its `)`.
+fn read_build_arguments(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    let mut seen: Vec<String> = Vec::new();
+    // Each round reads one argument that was not seen before, or the `)`.
+    for _ in 0..=BUILD_ARGUMENTS.len() {
+        let closing = tokens.next_if(|(_, token)| *token == BuildToken::Mark(')'));
+        if let Some((line, _)) = closing {
+            return named(&seen, line);
+        }
+        let (line, token) = tokens.next().ok_or((end, "the end of the file".to_owned()))?;
+        let BuildToken::Name(key) = token else {
+            return Err((line, format!("{} where an argument belongs", describe(&token))));
+        };
+        if !BUILD_ARGUMENTS.contains(&key.as_str()) || seen.contains(&key) {
+            return Err((line, format!("the argument `{key}`, which is not allowed here")));
+        }
+        expect_token(tokens, &BuildToken::Mark('='), end)?;
+        if key == "name" {
+            read_string(tokens, end)?;
+        } else {
+            read_string_list(tokens, end)?;
+        }
+        seen.push(key);
+        if tokens.next_if(|(_, next)| *next == BuildToken::Mark(',')).is_none() {
+            expect_token(tokens, &BuildToken::Mark(')'), end)?;
+            return named(&seen, line);
+        }
+    }
+    Err((end, "more arguments than `cargo_package` takes".to_owned()))
+}
+
+/// Accepts the arguments `seen` if `name` is one of them; `line` is the call's last.
+fn named(seen: &[String], line: u32) -> Result<(), BuildProblem> {
+    assert!(seen.len() <= BUILD_ARGUMENTS.len(), "each argument is seen at most once");
+    assert!(line >= 1, "lines count from one");
+    if seen.iter().any(|key| key == "name") {
+        Ok(())
+    } else {
+        Err((line, "a `cargo_package` call without `name`".to_owned()))
+    }
+}
+
+/// Reads one string literal.
+fn read_string(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    match tokens.next() {
+        Some((_, BuildToken::Text(_))) => Ok(()),
+        Some((line, token)) => Err((line, format!("{} where a string belongs", describe(&token)))),
+        None => Err((end, "the end of the file where a string belongs".to_owned())),
+    }
+}
+
+/// Reads a list of string literals, `[` to `]`, with an optional trailing comma.
+fn read_string_list(tokens: &mut BuildTokens, end: u32) -> Result<(), BuildProblem> {
+    expect_token(tokens, &BuildToken::Mark('['), end)?;
+    // Each round reads one string, so the tokens left bound the rounds.
+    for _ in 0..=tokens.len() {
+        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(']')).is_some() {
+            return Ok(());
+        }
+        read_string(tokens, end)?;
+        if tokens.next_if(|(_, token)| *token == BuildToken::Mark(',')).is_none() {
+            return expect_token(tokens, &BuildToken::Mark(']'), end);
+        }
+    }
+    Err((end, "the end of the file inside a list".to_owned()))
+}
+
+/// Takes the next token if it is `wanted`, else reports what is there instead.
+fn expect_token(
+    tokens: &mut BuildTokens,
+    wanted: &BuildToken,
+    end: u32,
+) -> Result<(), BuildProblem> {
+    match tokens.next() {
+        Some((_, token)) if token == *wanted => Ok(()),
+        Some((line, token)) => {
+            Err((line, format!("{} where {} belongs", describe(&token), describe(wanted))))
+        }
+        None => Err((end, format!("the end of the file where {} belongs", describe(wanted)))),
+    }
+}
+
+/// A token as a message quotes it; a long string is cut after 40 characters.
+fn describe(token: &BuildToken) -> String {
+    match token {
+        BuildToken::Name(name) => format!("`{name}`"),
+        BuildToken::Text(text) if text.chars().count() > 40 => {
+            format!("the string \"{}...\"", text.chars().take(40).collect::<String>())
+        }
+        BuildToken::Text(text) => format!("the string \"{text}\""),
+        BuildToken::Mark(mark) => format!("`{mark}`"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
     use super::{
-        Section, check_manifest, check_workspace_manifest, enforced_lints, header_segments,
-        inline_table_keys, key_segments, section_of, workspace_crates,
+        Section, check_build_file, check_manifest, check_target_tables, check_workspace_manifest,
+        enforced_lints, header_segments, inline_table_keys, is_package_build_file,
+        is_package_manifest, key_segments, section_of, workspace_crates,
     };
 
     /// What [`lines`] returns for a manifest that the rule passes.
@@ -939,5 +1333,202 @@ mod tests {
         assert!(names.is_sorted(), "names are sorted");
         assert!(names.iter().any(|name| name == "kernels"), "kernels is a workspace crate");
         assert!(!names.iter().any(|name| name == "xtask"), "xtask is not under crates/");
+    }
+
+    /// The lines that `build-file-form` reports in `crates/demo/BUILD.bazel`.
+    fn build_lines(text: &str) -> Vec<u32> {
+        let violations = check_build_file(Path::new("crates/demo/BUILD.bazel"), text);
+        assert!(violations.iter().all(|violation| violation.rule == "build-file-form"));
+        violations.iter().map(|violation| violation.line).collect()
+    }
+
+    /// The `load` that every package's build file starts with.
+    const LOAD: &str = "load(\"//bazel:cargo_package.bzl\", \"cargo_package\")\n";
+
+    // Goal: the plain form passes in each spelling that Starlark allows: a docstring and
+    // comments, single or double quotes, trailing commas, and every allowed argument.
+    #[test]
+    fn plain_build_files_pass() {
+        let plain = [
+            format!("{LOAD}cargo_package(name = \"base\")\n"),
+            format!(
+                "\"\"\"Doc.\n\nMore.\"\"\"\n\n# A comment.\n{LOAD}cargo_package(name = 'x',)\n"
+            ),
+            format!(
+                "{LOAD}cargo_package(\n    name = \"t\",\n    \
+                 workspace_deps = [\"//xtask:xtask_lib\"],\n    data = [],\n    \
+                 test_data = [\"a\", 'b',],\n)\n"
+            ),
+            "load('//bazel:cargo_package.bzl', 'cargo_package',)\ncargo_package(name = '')\n"
+                .to_owned(),
+        ];
+        for text in plain {
+            assert_eq!(build_lines(&text), NONE, "{text}");
+        }
+    }
+
+    // Goal: every way to switch a test off, or to add a target, is reported once, on the line
+    // where the file departs from the form.
+    #[test]
+    fn departures_from_the_form_fire_once_on_their_line() {
+        let cases = [
+            (format!("{LOAD}cargo_package(name = \"x\", run_tests = False)\n"), 2),
+            (
+                format!(
+                    "{LOAD}cargo_package(\n    name = \"x\",\n    test_tags = [\"manual\"],\n)\n"
+                ),
+                4,
+            ),
+            (format!("{LOAD}cargo_package(name = \"x\", test_env = {{}})\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\")\nfilegroup(name = \"s\")\n"), 3),
+            (format!("{LOAD}load(\"//:a.bzl\", \"b\")\ncargo_package(name = \"x\")\n"), 2),
+            (format!("{LOAD}cargo_package(data = [])\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", name = \"y\")\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = glob([\"**\"]))\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\", data = [\"a\"] + [\"b\"])\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\\u0041\")\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x)\n"), 2),
+            (format!("{LOAD}cargo_package(name = \"x\n\")\n"), 2),
+            (
+                format!("\"\"\"Doc.\n\nMore.\"\"\"\n{LOAD}cargo_package(name = \"x\", data = 1)\n"),
+                5,
+            ),
+            (format!("{LOAD}cargo_package(name = \"x\"\n"), 2),
+            ("cargo_package(name = \"x\")\n".to_owned(), 1),
+            (String::new(), 1),
+        ];
+        for (text, line) in cases {
+            assert_eq!(build_lines(&text), [line], "{text}");
+        }
+    }
+
+    // Goal: the message names what the file holds where the form departs, and what belongs
+    // there, and quotes a long string only up to its fortieth character.
+    #[test]
+    fn departures_name_what_is_found_and_what_belongs() {
+        let forty = "a".repeat(40);
+        let cases = [
+            (
+                format!("{LOAD}cargo_package[name = \"x\")\n"),
+                "found `[` where `(` belongs".to_owned(),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = \"{forty}\")\n"),
+                format!("found the string \"{forty}\" where `[` belongs"),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = \"x\", data = \"{forty}b\")\n"),
+                format!("found the string \"{forty}...\" where `[` belongs"),
+            ),
+            (
+                format!("{LOAD}cargo_package(name = x)\n"),
+                "found `x` where a string belongs".to_owned(),
+            ),
+        ];
+        for (text, found) in &cases {
+            let violations = check_build_file(Path::new("crates/demo/BUILD.bazel"), text);
+            assert_eq!(violations.len(), 1, "{text}");
+            let message = &violations[0].message;
+            assert!(message.contains(&format!("{found}. ")), "{message} names {found}");
+        }
+    }
+
+    // Goal: the rule reads both names Bazel accepts, everywhere except the protected build
+    // files, which are free to hold more.
+    #[test]
+    fn only_unprotected_build_files_have_the_form() {
+        for path in ["crates/a/BUILD.bazel", "crates/a/BUILD", "apps/b/BUILD.bazel", "BUILD"] {
+            assert!(is_package_build_file(Path::new(path)), "{path} has the form");
+        }
+        for path in
+            ["BUILD.bazel", "bazel/deny/BUILD.bazel", "xtask/BUILD.bazel", "lints/BUILD.bazel"]
+        {
+            assert!(!is_package_build_file(Path::new(path)), "{path} is protected");
+        }
+        // Below the rule paths, which have no owner, the form holds.
+        for path in ["lints/src/BUILD.bazel", "xtask/fixtures/tidy/BUILD"] {
+            assert!(is_package_build_file(Path::new(path)), "{path} has the form");
+        }
+        assert!(!is_package_build_file(Path::new("crates/a/BUILD.bzl")), "not a build file");
+    }
+
+    /// The lines that `cargo-target-table` reports in `crates/demo/Cargo.toml`, each with the
+    /// table its message names.
+    fn target_tables(text: &str) -> Vec<(u32, String)> {
+        let violations = check_target_tables(Path::new("crates/demo/Cargo.toml"), text);
+        let found = violations.iter().map(|violation| {
+            assert_eq!(violation.rule, "cargo-target-table", "only this rule reports");
+            let table = violation.message.split('`').nth(1).expect("the message names a table");
+            (violation.line, table.to_owned())
+        });
+        found.collect()
+    }
+
+    // Goal: every spelling of a target table that cargo reads is reported, at its line, by
+    // name; text that only looks like one is not. Method: headers, root-table keys, a key of
+    // another table, a multi-line string and a line inside an array.
+    #[test]
+    fn target_tables_are_reported_wherever_cargo_reads_them() {
+        let headers = "[package]\nname = \"demo\"\n[lib]\npath = \"src/other.rs\"\n[[bin]]\n\
+                       [[test]]\n[ \"bench\" ]\n[[example]]\n[features]\n";
+        let named = [(3, "lib"), (5, "bin"), (6, "test"), (7, "bench"), (8, "example")];
+        assert_eq!(target_tables(headers), named.map(|(line, table)| (line, table.to_owned())));
+        let root_keys = "lib.path = \"src/other.rs\"\ntest = [{ name = \"x\" }]\n[package]\n\
+                         lib = 1\n";
+        assert_eq!(target_tables(root_keys), [(1, "lib".to_owned()), (2, "test".to_owned())]);
+        let text_only = "[package]\nname = \"demo\"\ndescription = \"\"\"\n[lib]\n\"\"\"\n\
+                         keywords = [\n[\"bin\"],\n]\n";
+        assert_eq!(target_tables(text_only), []);
+    }
+
+    // Goal: a `[package]` key that moves the build script or switches off the default targets is
+    // reported in each of its spellings, and the same names elsewhere are not.
+    #[test]
+    fn package_keys_that_change_the_targets_are_reported() {
+        let path = Path::new("crates/demo/Cargo.toml");
+        let reported = |text: &str| -> Vec<u32> {
+            let violations = check_target_tables(path, text);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let header = "[package]\nname = \"demo\"\nbuild = \"gen/build.rs\"\nautotests = false\n";
+        assert_eq!(reported(header), [3, 4]);
+        assert_eq!(reported("package.build = \"gen/build.rs\"\n"), [1], "a dotted root key");
+        assert_eq!(reported("package = { name = \"d\", autobins = false }\n"), [1], "inline");
+        let elsewhere = "[package]\nmetadata.build = 1\n[features]\nbuild = []\n[dependencies]\n\
+                         build = \"1\"\n";
+        assert_eq!(reported(elsewhere), NONE, "a key of another table");
+        let comments = "# [lib]\n#lib.path = \"x\"\n\n# test = []\n[package]\n# build = \"b.rs\"\n\
+                        #build = \"b.rs\"\n# autotests = false\n";
+        assert_eq!(reported(comments), NONE, "a comment or a blank line names nothing");
+        let message = &check_target_tables(path, "[package]\nbuild = \"b.rs\"\n")[0].message;
+        assert!(message.contains("`build`"), "the message names the key: {message}");
+    }
+
+    // Goal: a line that starts with a byte order mark, which cargo skips at the start of a file,
+    // is reported, so that a marked header or key cannot hide a target table.
+    #[test]
+    fn a_byte_order_mark_is_reported() {
+        let path = Path::new("crates/demo/Cargo.toml");
+        for text in ["\u{feff}[lib]\npath = \"src/x.rs\"\n", "\u{feff}lib.path = \"src/x.rs\"\n"] {
+            let violations = check_target_tables(path, text);
+            let lines: Vec<u32> = violations.iter().map(|violation| violation.line).collect();
+            assert_eq!(lines, [1], "{text:?}");
+            assert!(violations[0].message.contains("byte order mark"), "{text:?}");
+        }
+    }
+
+    // Goal: the rule reads every manifest below the root except the root's, the lints' and
+    // those below `bazel/`, so every manifest that `cargo_package` builds, xtask's included.
+    #[test]
+    fn package_manifests_are_all_but_the_protected_ones() {
+        let read =
+            ["crates/a/Cargo.toml", "apps/b/Cargo.toml", "xtask/Cargo.toml", "lints/x/Cargo.toml"];
+        for path in read {
+            assert!(is_package_manifest(Path::new(path)), "{path} is read");
+        }
+        let skipped = ["Cargo.toml", "lints/Cargo.toml", "bazel/x/Cargo.toml", "crates/a/lib.toml"];
+        for path in skipped {
+            assert!(!is_package_manifest(Path::new(path)), "{path} is not read");
+        }
     }
 }

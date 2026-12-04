@@ -1,0 +1,11 @@
+# path: apps/demo/BUILD.bazel
+"""Bazel targets of this package, derived from its Cargo.toml and layout (cargo_package)."""
+
+load("//bazel:cargo_package.bzl", "cargo_package")
+
+# It uses another workspace package, which cargo_package cannot derive.
+cargo_package(
+    name = "demo",
+    workspace_deps = ["//crates/base"],
+    data = ['testdata/input.txt'],
+)
