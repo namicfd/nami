@@ -136,12 +136,27 @@ const FENCE_INSIDE_A_BLOCK: &str = "this fence-like line is inside a code block 
                                     bare three-backtick fence that closes it";
 /// A line that starts with three backticks and holds another backtick: inline code.
 const FENCE_LIKE_INLINE_CODE: &str = "this line starts like a fence but is inline code";
-/// A fence-like line indented four or more columns: `CommonMark` reads it as indented code.
+/// A fence-like line indented four or more columns: indented code at the top level, but a
+/// fence in a list item, and [`scan`] does not follow lists.
 const FENCE_INDENTED: &str = "this fence-like line is indented four or more columns, which \
-                              Markdown reads as indented code, not as a fence";
+                              Markdown reads as indented code at the top level but as a fence \
+                              in a list item, and this check does not follow lists";
+/// A fence after a list or block-quote marker, which opens a code block in that container.
+const FENCE_AFTER_MARKER: &str = "this fence follows a list or block-quote marker on its line, \
+                                  which opens a code block in Markdown but not for this check";
+/// A fence after a whitespace character other than a space or a tab: text, not a fence.
+const FENCE_AFTER_ODD_SPACE: &str = "this fence follows a whitespace character other than a \
+                                     space or a tab, so Markdown reads it as text";
+/// A line in a code block indented less than its opening fence, which ends a block in a list.
+const FENCE_BLOCK_OUTDENTED: &str = "this line is indented less than the fence that opened its \
+                                     code block, which in a list item ends the block";
 /// A fence whose code block runs to the end of the guide.
 const FENCE_NEVER_CLOSED: &str = "this fence opens a code block that is never closed, so the \
                                   rest of the guide reads as code";
+
+/// The problems that may fall on a line that is a rule line all the same.
+const PROSE_FENCE_PROBLEMS: [&str; 4] =
+    [FENCE_LIKE_INLINE_CODE, FENCE_INDENTED, FENCE_AFTER_MARKER, FENCE_AFTER_ODD_SPACE];
 
 /// A code fence: its character, a backtick or a tilde, and how many of them it has.
 type Fence = (char, usize);
@@ -153,44 +168,48 @@ type FenceProblem = (u32, &'static str);
 /// may take differently, with what is wrong with it.
 ///
 /// A code block closes as in `CommonMark`, at a bare fence of the opening fence's character
-/// that is at least as long. Only plain three-backtick fences, indented less than four columns
-/// and with no fence-like line between them, are read alike by every reader: by `CommonMark`,
-/// at the top level or in a list item, and by a reader that toggles at each line that starts
-/// with three backticks. So every other fence-like line is reported, from the top of the guide
-/// on, because a fence in the legend decides which rule lines are code. A guide with no report
-/// has no line that one reader takes as code and another as a rule.
+/// that is at least as long. Only plain three-backtick fences, alone on their lines after
+/// fewer than four columns of spaces or tabs, with no fence-like line between them and no line
+/// inside indented less than the opening fence, are read alike by every reader: by
+/// `CommonMark`, at the top level or in a list item, and by a reader that toggles at each line
+/// that starts with three backticks. So every other fence-like line is reported, from the top
+/// of the guide on, because a fence in the legend decides which rule lines are code. A guide
+/// with no report has no line that one reader takes as code and another as a rule.
 fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
     let mut found = Vec::new();
     let mut problems = Vec::new();
     let mut in_rules = false;
-    let mut open_fence = None;
+    let mut open_fence: Option<(Fence, usize)> = None;
     let mut opened_at = 0;
     for (line_index, line) in text.lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("documents have < 2^32 lines");
         in_rules |= line.starts_with("## ");
         let run = fence_and_rest(line).map(|(fence, _)| fence);
         let is_plain = run == Some(PLAIN_FENCE);
-        let (in_code, problem) = if let Some(opening) = open_fence {
+        let mut line_problems = fence_line_problems(line, run);
+        let in_code = if let Some((opening, opened_indent)) = open_fence {
             let closes = closes_fence(line, opening);
             if closes {
                 open_fence = None;
             }
-            (true, (run.is_some() && !(closes && is_plain)).then_some(FENCE_INSIDE_A_BLOCK))
+            if run.is_some() && !(closes && is_plain) {
+                line_problems.push(FENCE_INSIDE_A_BLOCK);
+            }
+            if !line.trim().is_empty() && indentation(line) < opened_indent {
+                line_problems.push(FENCE_BLOCK_OUTDENTED);
+            }
+            true
         } else {
-            open_fence = opening_fence(line);
+            open_fence = opening_fence(line).map(|fence| (fence, indentation(line)));
             opened_at = line_number;
-            let problem = match (run, open_fence) {
-                (Some(_), None) => Some(FENCE_LIKE_INLINE_CODE),
-                (Some(_), Some(_)) if !is_plain => Some(FENCE_OF_OTHER_FORM),
-                _ => None,
-            };
-            (open_fence.is_some(), problem)
+            match (run, open_fence) {
+                (Some(_), None) => line_problems.push(FENCE_LIKE_INLINE_CODE),
+                (Some(_), Some(_)) if !is_plain => line_problems.push(FENCE_OF_OTHER_FORM),
+                _ => {}
+            }
+            open_fence.is_some()
         };
-        let indented = run.is_some() && indentation(line) >= 4;
-        problems.extend(
-            if indented { Some(FENCE_INDENTED) } else { problem }
-                .map(|found_problem| (line_number, found_problem)),
-        );
+        problems.extend(line_problems.into_iter().map(|problem| (line_number, problem)));
         if in_rules && !in_code {
             found.push((line_number, line));
         }
@@ -200,21 +219,64 @@ fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
     }
     let is_code = |line: &u32| found.iter().all(|(number, _)| number != line);
     assert!(
-        problems.iter().all(|(line, problem)| {
-            [FENCE_LIKE_INLINE_CODE, FENCE_INDENTED].contains(problem) || is_code(line)
-        }),
-        "a fence line is never a rule line"
+        problems
+            .iter()
+            .all(|(line, problem)| { PROSE_FENCE_PROBLEMS.contains(problem) || is_code(line) }),
+        "a reported line is code, unless it is inline code, indented, after a marker or after an \
+         odd space"
     );
     (found, problems)
 }
 
-/// The columns of `line`'s indentation, a tab counting four as in `CommonMark`.
+/// What [`scan`] reports on `line` whether or not it is in a code block: `run` is the fence
+/// that starts it after its indentation, if any.
+fn fence_line_problems(line: &str, run: Option<Fence>) -> Vec<&'static str> {
+    let mut problems = Vec::new();
+    if run.is_some() && indentation(line) >= 4 {
+        problems.push(FENCE_INDENTED);
+    }
+    let after_any_space = line.trim_start();
+    if starts_like_a_fence(after_any_space) && run.is_none() {
+        problems.push(FENCE_AFTER_ODD_SPACE);
+    }
+    let after_markers = without_markers(line);
+    if starts_like_a_fence(after_markers) && after_markers.len() < after_any_space.len() {
+        problems.push(FENCE_AFTER_MARKER);
+    }
+    assert!(problems.len() <= 3, "each problem at most once");
+    problems
+}
+
+/// True if `text` starts with three or more backticks or tildes.
+fn starts_like_a_fence(text: &str) -> bool {
+    ["```", "~~~"].iter().any(|fence| text.starts_with(fence))
+}
+
+/// `line` after its indentation and the list and block-quote markers that start it, such as
+/// `- `, `1. ` and `> `, however they nest.
+fn without_markers(line: &str) -> &str {
+    let blank = [' ', '\t'];
+    let mut rest = line.trim_start_matches(blank);
+    for _ in 0..line.len() {
+        let bullet = ["-", "*", "+"].iter().find_map(|bullet| rest.strip_prefix(bullet));
+        let digits = rest.chars().take_while(char::is_ascii_digit).count();
+        let number = rest.get(digits..).filter(|_| (1..=9).contains(&digits));
+        let ordered = number.and_then(|after| after.strip_prefix(['.', ')']));
+        let item = bullet.or(ordered).filter(|after| after.starts_with(blank));
+        let Some(after) = rest.strip_prefix('>').or(item) else {
+            break;
+        };
+        rest = after.trim_start_matches(blank);
+    }
+    assert!(line.ends_with(rest), "only a prefix is removed");
+    rest
+}
+
+/// The columns of `line`'s indentation of spaces and tabs, a tab counting four as in
+/// `CommonMark`.
 fn indentation(line: &str) -> usize {
-    let columns = line
-        .chars()
-        .take_while(|character| character.is_whitespace())
-        .map(|character| if character == '\t' { 4 } else { 1 });
-    columns.sum()
+    let blank = line.chars().take_while(|character| [' ', '\t'].contains(character));
+    blank.map(|character| if character == '\t' { 4 } else { 1 }).sum()
 }
 
 /// The only fence that every reader takes alike: three backticks, indented less than four
@@ -239,10 +301,10 @@ fn closes_fence(line: &str, opening: Fence) -> bool {
     })
 }
 
-/// The run of at least three backticks or tildes that starts `line` after its indentation, and
-/// the text after it.
+/// The run of at least three backticks or tildes that starts `line` after its indentation of
+/// spaces and tabs, and the text after it.
 fn fence_and_rest(line: &str) -> Option<(Fence, &str)> {
-    let trimmed = line.trim_start();
+    let trimmed = line.trim_start_matches([' ', '\t']);
     let character = trimmed.chars().next().filter(|character| ['`', '~'].contains(character))?;
     let rest = trimmed.trim_start_matches(character);
     let length = trimmed.len() - rest.len();
@@ -325,15 +387,16 @@ fn fence_violations(relative: &Path, text: &str, rule: &'static str) -> Vec<Viol
         .map(|(line_number, problem)| {
             let message = format!(
                 "{problem}. Write each code block between two bare lines of three backticks, \
-                 indented less than four columns, an info string such as `rust` after the first \
-                 allowed, with no line inside that starts with three backticks or tildes, so \
+                 alone on their lines and indented less than four columns with spaces, an info \
+                 string such as `rust` after the first allowed, and its lines indented at least \
+                 as far as that fence, none of them starting with three backticks or tildes, so \
                  that every reader agrees which lines are code and no rule is hidden from the \
                  check {REFERENCE}"
             );
             Violation::new(relative, line_number, rule, message)
         })
         .collect();
-    assert!(violations.iter().all(|violation| violation.rule == rule), "one rule reports");
+    assert_eq!(violations.len(), scan(text).1.len(), "one violation per fence problem");
     violations
 }
 
@@ -934,7 +997,7 @@ mod tests {
             assert_eq!(tool_names(&text), expected, "{fence} around {inner}");
             assert_eq!(tags(&text), [Tag { line: 7, content: "tidy:no-such-rule" }], "{fence}");
         }
-        let plain = "## R\n\n  ```rust excerpt=x\ntidy `[tidy]`\n  ```\n- clippy.\n";
+        let plain = "## R\n\n  ```rust excerpt=x\n  tidy `[tidy]`\n  ```\n- clippy.\n";
         assert_eq!(tool_names(plain), [6], "plain fences, indented, are not reported");
         assert_eq!(tags(plain), [], "a tag in a code block is no tag");
         let longer_close = "## R\n\n```\ntidy\n`````\n- tidy.\n";
@@ -944,18 +1007,59 @@ mod tests {
         let unclosed = "## R\n\n- tidy.\n```\ntidy\n";
         assert_eq!(tool_names(unclosed), [3, 4], "an unclosed block is reported where it opens");
         let indented = "## R\n\n    ~~~\n- clippy. `[tidy:no-such-rule]`\n    ~~~\n";
-        assert_eq!(tool_names(indented), [3, 5], "a closed indented tilde pair is reported");
+        let tilde_lines = [3, 3, 4, 5, 5];
+        assert_eq!(tool_names(indented), tilde_lines, "both reasons, and the line between");
         let backticks = "## R\n\n    ```\n- clippy. `[tidy:no-such-rule]`\n    ```\n";
-        assert_eq!(tool_names(backticks), [3, 5], "and so is an indented backtick pair");
-        assert_eq!(tool_names("\t```\n## R\n- tidy.\n\t```\n"), [1, 4], "a tab is four columns");
+        assert_eq!(tool_names(backticks), [3, 4, 5], "and so is an indented backtick pair");
+        assert_eq!(
+            tool_names("\t```\n## R\n- tidy.\n\t```\n"),
+            [1, 2, 3, 4],
+            "a tab is four columns"
+        );
         let legend = "# Guide\n\n~~~\nlegend\n~~~\n\n## R\n";
         assert_eq!(tool_names(legend), [3, 5], "fences in the legend are checked too");
         let violations = check_tool_names(Path::new("x.md"), indented);
         let message = &violations[0].message;
         assert!(message.contains("indented four or more"), "says what is wrong: {message}");
         assert!(message.contains("bare lines of three backticks"), "says the fix: {message}");
+        let second = &violations[1].message;
+        assert!(second.contains("not three backticks"), "and the other reason: {second}");
         let other = &check_tool_names(Path::new("x.md"), &guide("~~~", "x"))[0].message;
         assert!(other.contains("not three backticks"), "says what is wrong: {other}");
+    }
+
+    // Goal: a fence that a container opens, a fence after an odd space, a line that leaves its
+    // block's indentation and a fence indented into a list item are reported, each with the
+    // reason, so that no reader's code block can hide a rule line silently.
+    #[test]
+    fn fences_in_containers_are_reported() {
+        let messages = |text: &str| -> Vec<(u32, String)> {
+            let found = check_tool_names(Path::new("x.md"), text);
+            found.into_iter().map(|violation| (violation.line, violation.message)).collect()
+        };
+        let says = |text: &str, line: u32, reason: &str| {
+            let found = messages(text);
+            let hit = found.iter().any(|(at, message)| *at == line && message.contains(reason));
+            assert!(hit, "line {line} should say `{reason}`: {found:?}");
+        };
+        let marker = "## R\n\n- ```rust\n  let x = 1;\n  ```\n\n- A. `[tidy:no-such]`\n\n  ```\n";
+        says(marker, 3, "list or block-quote marker");
+        says(marker, 7, "indented less than the fence");
+        assert_eq!(tool_names(marker), [3, 3, 7], "the rule line the closer would hide");
+        for opener in ["* ```", "1. ```", "2) ~~~", "> ```", "> - ```", "  -\t```"] {
+            says(&format!("## R\n\n{opener}\ncode\n"), 3, "list or block-quote marker");
+        }
+        assert_eq!(tool_names("## R\n\n- ``tidy`` and ```x```.\n"), [3], "inline code only");
+        let odd_space = "## R\n\n\u{a0}```\n- tidy.\n\u{a0}```\n";
+        says(odd_space, 3, "other than a space or a tab");
+        says(odd_space, 5, "other than a space or a tab");
+        let outdented = "## R\n\n- A.\n\n  ```rust\n  let x = 1;\nfn f() {}\n  ```\n";
+        says(outdented, 7, "indented less than the fence");
+        assert_eq!(tool_names(outdented), [7], "only the outdented line");
+        let in_item = "## R\n\n- A.\n\n    ```\n    code\n    ```\n";
+        says(in_item, 5, "as a fence in a list item");
+        let real_form = "## R\n\n- A.\n\n  ```rust excerpt=x\n  let x = 1;\n\n  ```\n- B.\n";
+        assert_eq!(tool_names(real_form), Vec::<u32>::new(), "the guide's own form passes");
     }
 
     // Goal: `doc-tag` reports every odd fence line too, in either scope, so that it fails every
