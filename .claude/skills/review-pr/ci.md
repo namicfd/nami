@@ -137,8 +137,9 @@ Each reviewer ends with a `FINDINGS … END` block.
      for a quiet skip, a shadow or side-by-side run, a trial period or an extra toggle to
      soften a failure, or for a new expensive check on every pull request: drop a suggestion
      that only asks for one, and drop that request from a finding. A pull request that adds
-     such machinery gets a finding that asks for the simpler design: let it fail hard, with one plain switch or fallback back. The
-     blocking cases above are unchanged (the ADR's point 8): failing hard means a check
+     such machinery gets a finding that asks for the simpler design: let it fail hard, with
+     one plain switch or fallback back, or run the expensive check less often than on every
+     pull request (the ADR's points 2 and 5). The blocking cases above are unchanged (the ADR's point 8): failing hard means a check
      fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
      or skips a test still blocks, and a finding that is a blocking case still blocks
      whatever its fix.
