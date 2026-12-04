@@ -228,6 +228,8 @@ mod tests {
             format!("{HEADER}\n{}", line.replace("caught", "killed")),
             format!("{HEADER}\n{}", line.replace("\t1\t", "\t-1\t")),
             format!("{HEADER}\n{}", line.replace(COMMIT, "main")),
+            format!("{HEADER}\n{}", line.replace(COMMIT, &COMMIT[1..])),
+            format!("{HEADER}\n{}", line.replace(COMMIT, &COMMIT.replace('0', "g"))),
             format!("{HEADER}\n{}", line.replace("\tname", "\t")),
             format!("{HEADER}\n{}", line.replace("\tname", "")),
             format!("{HEADER}\n{}", line.replace(&one, "1")),
