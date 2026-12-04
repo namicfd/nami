@@ -1195,7 +1195,7 @@ impl GitHub for Issues {
         Err("not used".to_owned())
     }
 
-    fn edits(&self, _number: u32) -> Result<Edits, String> {
+    fn edits(&self, _read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
         Err("not used".to_owned())
     }
 

@@ -151,8 +151,8 @@ fn main_of(remote: &str) -> String {
 ///
 /// The comments are read only when [`trust::needs_record`] says so. They are every author's,
 /// as [`trust::authored_texts`]: one that others changed last keeps its place but not its text.
-/// They go only to [`trust::unworkable`], which reads only the bot's. `found` was read before
-/// this, so one edit since then is seen.
+/// They go only to [`trust::unworkable`], which reads only the bot's. The edits vouch for
+/// `found` and these comments as they were read: a text that changed since is nobody's.
 ///
 /// # Errors
 ///
@@ -165,19 +165,19 @@ pub fn history(
     let events = github.label_events(found.number)?;
     let comments =
         if trust::needs_record(found, &events) { github.comments(found.number)? } else { vec![] };
-    let edits = github.edits(found.number)?;
+    let edits = github.edits(found, &comments)?;
     Ok((events, trust::authored_texts(&comments, &edits, trust), edits))
 }
 
-/// Prints a trusted issue and its trusted comments. The edits are read after the text, so an
-/// edit in between is seen.
+/// Prints a trusted issue and its trusted comments. The edits vouch for the texts as they were
+/// read: one that changed since is nobody's.
 fn show(issue: &Issue, github: &dyn GitHub, trust: &Trust) -> Result<String, String> {
     if let Some(reason) = trust::refused(issue, trust) {
         return Err(reason);
     }
     let comments = github.comments(issue.number)?;
     let events = github.label_events(issue.number)?;
-    let edits = github.edits(issue.number)?;
+    let edits = github.edits(issue, &comments)?;
     if let Some(reason) = trust::edited(issue, &edits, trust) {
         return Err(reason);
     }
@@ -728,10 +728,10 @@ mod tests {
             Ok([&self.events[..], meanwhile].concat())
         }
 
-        fn edits(&self, number: u32) -> Result<Edits, String> {
+        fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
             match &self.edits {
                 Some(edits) => edits.clone(),
-                None => Ok(unedited(&self.comments(number)?)),
+                None => Ok(unedited(&self.comments(read.number)?)),
             }
         }
 

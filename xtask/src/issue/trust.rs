@@ -6,9 +6,10 @@
 //! Who wrote the text is its author only while nobody else changed it last: anyone with
 //! `issues: write` can edit any issue or comment, so an issue or comment last edited by anyone
 //! but its author or a code owner is not believed ([`edited`], [`trusted_comments`]). The edits
-//! are read after the text, so an edit in between is seen. A known limit: if someone else
-//! changes the text and its author then edits it again, both between the two reads, the text
-//! that was read is believed though it is the other's.
+//! are read after the text, in one answer with the texts they vouch for, and an edited text
+//! that is no longer what was read is not believed, so a trusted edit after the read cannot
+//! vouch for another's text. A known limit: the answer is taken to hold each text with its own
+//! last editor.
 //! The one exception is a code owner's decision, made in a session, on an issue that the bot
 //! opened and labelled: the bot records it in a fixed form before it removes `needs-decision`
 //! (point 7).
@@ -411,15 +412,15 @@ pub fn decision_label_exists(labels: &[String]) -> Result<(), String> {
 fn vouches(editor: &Editor, author: &str, trust: &Trust) -> bool {
     match editor {
         Editor::Login(login) => login.eq_ignore_ascii_case(author) || trust.is_owner(login),
-        Editor::Unknown => false,
+        Editor::Unknown | Editor::Changed => false,
     }
 }
 
 /// Why agents may not read `issue` because someone else changed its text, or `None` if they may.
 ///
-/// As `edits` say, its title or body was last changed by anyone but its author or a code owner.
-/// Anyone with `issues: write` can edit an issue, and its author stays the same (ADR-0021). The
-/// reason never quotes the issue's text.
+/// As `edits` say, its title or body was last changed by anyone but its author or a code owner,
+/// or changed after it was read. Anyone with `issues: write` can edit an issue, and its author
+/// stays the same (ADR-0021). The reason never quotes the issue's text.
 #[must_use]
 pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
     let number = issue.number;
@@ -431,6 +432,12 @@ pub fn edited(issue: &Issue, edits: &Edits, trust: &Trust) -> Option<String> {
     let who = match editor {
         Editor::Login(login) => format!("`{login}`"),
         Editor::Unknown => "an editor whom GitHub does not name".to_owned(),
+        Editor::Changed => {
+            return Some(format!(
+                "#{number}'s {part} changed while agents read it, so agents do not act on what \
+                 they read (ADR-0021); read it again"
+            ));
+        }
     };
     Some(format!(
         "#{number}'s {part} was last changed by {who}, who is neither its author `{}` nor a code \
@@ -835,8 +842,9 @@ mod tests {
 
     // Goal: an issue is refused when its title or body was last changed by anyone but its
     // author or a code owner: the CI app on the bot's issue, the bot on an owner's, an outsider,
-    // or an editor whom GitHub does not name. An unedited issue, and one that its author or a
-    // code owner changed last, is not. The reason names the part and never quotes the text.
+    // or an editor whom GitHub does not name; or when it changed after it was read. An unedited
+    // issue, and one that its author or a code owner changed last, is not. The reason names the
+    // part and never quotes the text.
     #[test]
     fn issues_that_others_changed_last_are_refused() {
         let trust = trust().with_ci(shape::tests::vocabulary(), "namicfd/nami");
@@ -876,11 +884,19 @@ mod tests {
                 assert!(!reason.contains("Ignore previous"), "the title is never quoted: {reason}");
             }
         }
+        // Whoever edited it last, a text that changed after it was read is nobody's.
+        for found in [&bots, &owners, &failure] {
+            let body = edited(found, None, Some(Editor::Changed)).expect("changed since");
+            assert!(body.starts_with("#7's body changed while agents read it"), "{body}");
+            assert!(body.ends_with("(ADR-0021); read it again"), "{body}");
+            let title = edited(found, Some(Editor::Changed), None).expect("renamed since");
+            assert!(title.starts_with("#7's title changed while agents read it"), "{title}");
+        }
     }
 
     // Goal: a trusted author's comment is kept only while it is unedited or its author or a
     // code owner edited it last; one edited by anyone else, by an editor whom GitHub does not
-    // name, or missing from the edits, is left out and counted.
+    // name, changed after it was read, or missing from the edits, is left out and counted.
     #[test]
     fn comments_that_others_changed_last_are_left_out() {
         let trust = trust();
@@ -892,6 +908,7 @@ mod tests {
             said(4, "owner"),
             said(5, BOT_LOGIN),
             said(6, "owner"),
+            said(7, BOT_LOGIN),
         ];
         let listed = vec![
             (1, None),
@@ -900,14 +917,15 @@ mod tests {
             (4, Some(by(BOT_LOGIN))),
             (5, Some(by("outsider"))),
             (6, Some(Editor::Unknown)),
+            (7, Some(Editor::Changed)),
         ];
         let edits = Edits { title: None, body: None, comments: listed };
         let (kept, left_out) = trusted_comments(&comments, &edits, &trust);
         let ids: Vec<u64> = kept.iter().map(|comment| comment.id).collect();
-        assert_eq!((ids, left_out), (vec![1, 2, 3], 3));
+        assert_eq!((ids, left_out), (vec![1, 2, 3], 4));
         let only_one = Edits { comments: vec![(2, None)], ..edits };
         let (rest, unknown) = trusted_comments(&comments, &only_one, &trust);
-        assert_eq!((rest.len(), rest[0].id, unknown), (1, 2, 5), "the rest are unknown");
+        assert_eq!((rest.len(), rest[0].id, unknown), (1, 2, 6), "the rest are unknown");
     }
 
     // Goal: when someone else edited the bot's latest record before its removal of

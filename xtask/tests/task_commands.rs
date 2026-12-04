@@ -77,7 +77,8 @@ impl GitHub for Fake {
         Ok(events.map(|(_, event)| event.clone()).collect())
     }
 
-    fn edits(&self, number: u32) -> Result<Edits, String> {
+    fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+        let number = read.number;
         if self.is_down || self.partly_down == Some(Partly::Edits) {
             return Err(format!("cannot read who edited #{number}"));
         }

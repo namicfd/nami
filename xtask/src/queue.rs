@@ -974,9 +974,9 @@ mod tests {
             Err(format!("not asked for #{number}"))
         }
 
-        fn edits(&self, number: u32) -> Result<Edits, String> {
+        fn edits(&self, read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
             self.serve(Serves::WorkflowToken);
-            Err(format!("not asked for #{number}"))
+            Err(format!("not asked for #{}", read.number))
         }
 
         fn create(&self, title: &str, body: &str, labels: &[&str]) -> Result<u32, String> {
