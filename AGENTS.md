@@ -75,18 +75,30 @@ The aim is a project where the maintainer approves only the critical PRs and age
 This section covers how you plan and what you ask the human. It does not relax the
 non-negotiables or the rules in "When a check fails": those hold in full.
 
-- **Take the simplest path to the goal.** Do not build machinery, checklists or experiments for
-  problems that have not happened. When one does happen, fix it then.
+- **Take the simplest path to the goal,** pragmatic over thorough (ADR-20261204-1959). Do not
+  build machinery, checklists or experiments for problems that have not happened. When one does
+  happen, fix it then.
+- **Simple means less machinery, not quieter failure.** Build nothing special to soften a
+  failure: no quiet skips, shadow or side-by-side runs, trial periods or extra toggles. Let it
+  fail hard, and keep one plain switch or fallback to go back. Caches and the like are
+  optimisations: without them everything still works, only slower. When the goal is to save
+  resources, switch over rather than run old and new side by side. Do not add an expensive
+  check, such as mutation testing, to every PR, or make one blocking there, unless it becomes
+  very cheap; the advisory per-PR `mutants` workflow stays until a change of its own.
+  Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
+  that silences a check or skips a test still breaks "When a check fails".
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
   filed as an issue or task and comes soon. Name that issue or task in the PR, and do not build a
   workaround to close the gap meanwhile. This is about the order in which safeguards are built
   or switched on. It never lets you silence a check that fires.
 - **Evasion routes: hypothetical ones are notes, ones in your diff go to the maintainer**
-  (ADR-20261202-1638). A deliberate route round a check needs an act whose only purpose is to
-  defeat it, such as a symlink that points a path rule at another file or a banned string
-  assembled at run time. A hypothetical one, which your diff neither takes nor adds, does not
-  block: close it if that is cheap, else write it down as a known limit in the check's module
-  doc (or in its ADR if your PR adds that ADR), or file an issue. One that your diff takes or
+  (ADR-20261202-1638). Guardrails protect against honest mistakes, not malicious agents: the
+  threat is the honest mistake, and the act in a diff. A deliberate route round a check needs
+  an act whose only purpose is to defeat it, such as a symlink that points a path rule at
+  another file or a banned string assembled at run time. A hypothetical one, which your diff
+  neither takes nor adds, does not block: close it if that is cheap, else write it down as a
+  known limit in the check's module doc (or in its ADR if your PR adds that ADR), or file an
+  issue. One that your diff takes or
   adds blocks as possible guardrail evasion, on every PR, until your head no longer takes or
   adds it or a code owner decides on the PR. If you need such a construct, say why in the PR
   and ask for the code owner's review
