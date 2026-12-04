@@ -316,8 +316,9 @@ pub const RULES: &[Rule] = &[
         summary: "Every mechanism tag in `docs/TIGER_STYLE.md` has a known form and names a tidy \
                   rule, a lint that is switched on, or a planned mechanism that exists.",
         detail: "Reads the tags in backticks from the first `## ` heading on, outside fenced code \
-                 blocks, and reports every fence line that readers may take differently, as \
-                 `doc-tool-name` does, because such a fence decides which tags are read. A foreign \
+                 blocks, and reports every fence line that readers may take differently, and every \
+                 line that starts an HTML block, as `doc-tool-name` does, because such a line \
+                 decides which tags are read. A foreign \
                  gate (`--policy`) skips the `[tidy:<name>]` and `[planned:<name>]` tags, whose \
                  names this binary's registry decides, and checks the others against the tree's \
                  own lint tables and `lints/` declarations.",
@@ -340,8 +341,13 @@ pub const RULES: &[Rule] = &[
                  inline code, a fence indented four or more columns, a fence after a list or \
                  block-quote marker on its line, such as `- ` or `> ` before three backticks, a \
                  fence after a whitespace character other than a space or a tab, a line inside a \
-                 block indented less than its opening fence, which in a list item ends the block, \
-                 and a fence whose block never closes. On a guide with none of these, CommonMark, \
+                 block that holds more than spaces and tabs and is indented less than its opening \
+                 fence, which in a list item ends the block, and a fence whose block never \
+                 closes. So is every line outside a code block that starts an HTML block (`<` \
+                 and then a letter, `/`, `!` or `?`, after any list or block-quote markers), \
+                 other than an HTML comment that closes on its line, because CommonMark reads the \
+                 lines after it as raw HTML, fences included. On a guide with none of these, \
+                 CommonMark, \
                  at the top level or in a list item, and a reader that toggles at every line that \
                  starts with three backticks agree on which lines are code, so no rule line is \
                  read as code without a report. It reports the words `tidy`, `clippy`, `dylint`, \
@@ -367,8 +373,9 @@ pub const RULES: &[Rule] = &[
                  reworded: tidy as an English adjective, lints as a verb, and a span such as \
                  `cargo --locked build tidy`, where `build` could be the value of `--locked`, and \
                  a fence indented four or more columns inside a list item, which CommonMark reads \
-                 as a fence. Not seen: a phrase broken across two lines; an HTML block such as \
-                 `<pre>`, which CommonMark does not read as prose; other wrappers, such as \
+                 as a fence, and a paragraph line that starts with `<` and a letter, which \
+                 CommonMark reads as text. Not seen: a phrase broken across two lines; other \
+                 wrappers, such as \
                  `xargs`; a quote inside a word, as in `cargo cl\"ip\"py`; a command substitution \
                  inside double quotes; a command passed as one quoted argument, as in `env -S \
                  \"cargo clippy\"`; and prose that describes a check without naming its tool, such \

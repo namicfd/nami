@@ -154,9 +154,14 @@ const FENCE_BLOCK_OUTDENTED: &str = "this line is indented less than the fence t
 const FENCE_NEVER_CLOSED: &str = "this fence opens a code block that is never closed, so the \
                                   rest of the guide reads as code";
 
+/// A line outside a code block that starts an HTML block, which reads the lines after it as raw
+/// HTML in Markdown, fences included.
+const HTML_BLOCK: &str = "this line starts an HTML block, which Markdown reads as raw HTML up \
+                          to its end, fences included, while this check reads it as text";
+
 /// The problems that may fall on a line that is a rule line all the same.
-const PROSE_FENCE_PROBLEMS: [&str; 4] =
-    [FENCE_LIKE_INLINE_CODE, FENCE_INDENTED, FENCE_AFTER_MARKER, FENCE_AFTER_ODD_SPACE];
+const PROSE_FENCE_PROBLEMS: [&str; 5] =
+    [FENCE_LIKE_INLINE_CODE, FENCE_INDENTED, FENCE_AFTER_MARKER, FENCE_AFTER_ODD_SPACE, HTML_BLOCK];
 
 /// A code fence: its character, a backtick or a tilde, and how many of them it has.
 type Fence = (char, usize);
@@ -170,9 +175,11 @@ type FenceProblem = (u32, &'static str);
 /// A code block closes as in `CommonMark`, at a bare fence of the opening fence's character
 /// that is at least as long. Only plain three-backtick fences, alone on their lines after
 /// fewer than four columns of spaces or tabs, with no fence-like line between them and no line
-/// inside indented less than the opening fence, are read alike by every reader: by
+/// inside indented less than the opening fence, and no HTML block before them, are read alike
+/// by every reader: by
 /// `CommonMark`, at the top level or in a list item, and by a reader that toggles at each line
-/// that starts with three backticks. So every other fence-like line is reported, from the top
+/// that starts with three backticks. So every other fence-like line, and every line that starts
+/// an HTML block ([`starts_an_html_block`]), is reported, from the top
 /// of the guide on, because a fence in the legend decides which rule lines are code. A guide
 /// with no report has no line that one reader takes as code and another as a rule.
 fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
@@ -195,7 +202,7 @@ fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
             if run.is_some() && !(closes && is_plain) {
                 line_problems.push(FENCE_INSIDE_A_BLOCK);
             }
-            if !line.trim().is_empty() && indentation(line) < opened_indent {
+            if !line.trim_matches([' ', '\t']).is_empty() && indentation(line) < opened_indent {
                 line_problems.push(FENCE_BLOCK_OUTDENTED);
             }
             true
@@ -205,6 +212,7 @@ fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
             match (run, open_fence) {
                 (Some(_), None) => line_problems.push(FENCE_LIKE_INLINE_CODE),
                 (Some(_), Some(_)) if !is_plain => line_problems.push(FENCE_OF_OTHER_FORM),
+                (None, None) if starts_an_html_block(line) => line_problems.push(HTML_BLOCK),
                 _ => {}
             }
             open_fence.is_some()
@@ -222,8 +230,8 @@ fn scan(text: &str) -> (Vec<(u32, &str)>, Vec<FenceProblem>) {
         problems
             .iter()
             .all(|(line, problem)| { PROSE_FENCE_PROBLEMS.contains(problem) || is_code(line) }),
-        "a reported line is code, unless it is inline code, indented, after a marker or after an \
-         odd space"
+        "a reported line is code, unless it is inline code, indented, after a marker or an odd \
+         space, or starts an HTML block"
     );
     (found, problems)
 }
@@ -245,6 +253,19 @@ fn fence_line_problems(line: &str, run: Option<Fence>) -> Vec<&'static str> {
     }
     assert!(problems.len() <= 3, "each problem at most once");
     problems
+}
+
+/// True if `line` starts an HTML block in `CommonMark`: after its indentation and list and
+/// block-quote markers, `<` and then a letter, `/`, `!` or `?`. An HTML comment that closes on
+/// its line ends its block there, so it starts none that reaches the next line.
+fn starts_an_html_block(line: &str) -> bool {
+    let rest = without_markers(line);
+    let after = rest.strip_prefix('<').and_then(|tail| tail.chars().next());
+    let opens =
+        after.is_some_and(|next| next.is_ascii_alphabetic() || ['/', '!', '?'].contains(&next));
+    let closed_comment = rest.strip_prefix("<!--").is_some_and(|tail| tail.contains("-->"));
+    assert!(!closed_comment || opens, "a comment starts like an HTML block");
+    opens && !closed_comment
 }
 
 /// True if `text` starts with three or more backticks or tildes.
@@ -390,9 +411,9 @@ fn fence_violations(relative: &Path, text: &str, rule: &'static str) -> Vec<Viol
                 "{problem}. Write each code block between two bare lines of three backticks, \
                  alone on their lines and indented less than four columns with spaces, an info \
                  string such as `rust` after the first allowed, and its lines indented at least \
-                 as far as that fence, none of them starting with three backticks or tildes, so \
-                 that every reader agrees which lines are code and no rule is hidden from the \
-                 check {REFERENCE}"
+                 as far as that fence, none of them starting with three backticks or tildes, and \
+                 write no HTML blocks, so that every reader agrees which lines are code and no \
+                 rule is hidden from the check {REFERENCE}"
             );
             Violation::new(relative, line_number, rule, message)
         })
@@ -1081,6 +1102,16 @@ mod tests {
         let outdented = "## R\n\n- A.\n\n  ```rust\n  let x = 1;\nfn f() {}\n  ```\n";
         says(outdented, 7, "indented less than the fence");
         assert_eq!(tool_names(outdented), [7], "only the outdented line");
+        let nbsp_line = "## R\n\n- A.\n\n  ```rust\n  x\n\u{a0}\n  - C. `[tidy:x]`\n  ```\n";
+        says(nbsp_line, 7, "indented less than the fence");
+        let html = "## R\n\n<details>\n```rust\nx\n</details>\n\n- A. `[tidy:x]`\n\n```\n";
+        says(html, 3, "HTML block");
+        assert_eq!(tool_names(html), [3], "only the line that starts the HTML block");
+        for start in ["<div>", "- <pre>", "> <!-- a", "</p>", "<?x", "<!x"] {
+            says(&format!("## R\n\n{start}\n"), 3, "HTML block");
+        }
+        let not_html = "<!-- a -->\n## R\n\n- A < B, <1 and <\n<!-- b -->\n";
+        assert_eq!(tool_names(not_html), Vec::<u32>::new(), "closed comments and no tags");
         let in_item = "## R\n\n- A.\n\n    ```\n    code\n    ```\n";
         says(in_item, 5, "as a fence in a list item");
         let real_form = "## R\n\n- A.\n\n  ```rust excerpt=x\n  let x = 1;\n\n  ```\n- B.\n";
