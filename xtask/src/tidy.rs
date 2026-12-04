@@ -44,9 +44,21 @@ pub use assertions::AssertionStats;
 /// everything).
 const DIRECTORIES_MAX: u32 = 100_000;
 
-/// Directory names that the source walk never enters, except below the actions directory
-/// (`is_skipped`). Documents are listed separately.
-const SKIPPED_DIRECTORIES: [&str; 3] = ["target", ".git", "docs"];
+/// The repository's own data, skipped at the root. A `.git` below the root marks another
+/// checkout, which `is_skipped` skips whole.
+const GIT_DIRECTORY: &str = ".git";
+
+/// Cargo's build output, skipped at the root. Elsewhere, such as `crates/<crate>/src/target/`, a
+/// directory of this name is an ordinary module directory and is read (ADR-20261202-1021,
+/// point 6).
+const BUILD_DIRECTORY: &str = "target";
+
+/// The lint library's own build output, which its pinned nightly writes beside it.
+const LINTS_BUILD_DIRECTORY: &str = "lints/target";
+
+/// The documents, skipped only at the root, where their own walk reads them. Elsewhere, such as
+/// `crates/<crate>/src/docs/`, it is an ordinary module directory and is read.
+const DOCUMENTS_DIRECTORY: &str = "docs";
 
 /// Tidy's own fixtures hold deliberate violations, so the walk skips them.
 const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
@@ -230,6 +242,9 @@ enum FileKind {
     CrateManifest,
     /// The root `Cargo.toml`.
     WorkspaceManifest,
+    /// `config.toml` or `config` in a directory named `.cargo`, at any depth: cargo reads them
+    /// from the directory it runs in and every parent.
+    CargoConfig,
     /// `YYYYMMDD-HHMM-<title>.md` or `NNNN-<title>.md` in one of [`ADR_DIRECTORIES`].
     Adr,
     /// `docs/TIGER_STYLE.md`.
@@ -259,6 +274,10 @@ impl FileKind {
             Self::CrateManifest
         } else if relative == Path::new("Cargo.toml") {
             Self::WorkspaceManifest
+        } else if directory.file_name().is_some_and(|parent| parent == ".cargo")
+            && (name == "config.toml" || name == "config")
+        {
+            Self::CargoConfig
         } else if is_adr_directory(directory) && is_adr_file_name(&name) {
             Self::Adr
         } else if relative == Path::new(STYLE_GUIDE) {
@@ -366,9 +385,9 @@ fn check_tree(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violati
 /// Runs every source rule on one file: every rule that can be decided from that file alone.
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
-/// crate or workspace manifest, an ADR, the style guide, a workflow, a composite action or the
-/// root `justfile`. Any other file has no rules and yields nothing. `text` is the file's content,
-/// which need not be on disk yet.
+/// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
+/// a composite action or the root `justfile`. Any other file has no rules and yields nothing.
+/// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
 ///
@@ -396,6 +415,9 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         }
         FileKind::WorkspaceManifest => {
             report.violations = manifest::check_workspace_manifest(relative, text);
+        }
+        FileKind::CargoConfig => {
+            report.violations = manifest::check_cargo_config(relative, text);
         }
         FileKind::Adr => {
             report.violations = docs::check_adr(relative, text);
@@ -454,8 +476,9 @@ pub(crate) fn entries_of(root: &Path, directory: &str) -> io::Result<Vec<PathBuf
 }
 
 /// Lists every file below the directory `start` of `root` as a path relative to `root`, in
-/// sorted order. Skips build output and documents (except below `.github/actions/`), tidy's
-/// fixtures, and nested checkouts (git worktrees such as `.claude/worktrees/*`).
+/// sorted order. Skips the root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`,
+/// tidy's fixtures (`xtask/fixtures/`), and every nested checkout: a directory that holds a
+/// `.git` file or directory.
 pub(crate) fn files_below(root: &Path, start: &Path) -> io::Result<Vec<PathBuf>> {
     let mut pending = vec![root.join(start)];
     let mut found = Vec::new();
@@ -489,17 +512,25 @@ pub fn is_walked(root: &Path, relative: &Path) -> bool {
     is_document || !directories.any(|directory| is_skipped(root, directory))
 }
 
-/// True if the walk skips the directory at `relative` below `root`: a listed name outside
-/// [`ACTION_DIRECTORY`], another checkout, or a directory skipped only at the root. An action's
-/// directory may have any name, such as `docs`, and the walk still reads its metadata.
+/// True if the walk skips the directory at `relative` below `root`: another checkout, or one of
+/// the excluded directories that ADR-20261202-1021 (point 6) names, the root's `.git/` and
+/// `target/` and `lints/target/`, or the root's `docs/`, tidy's fixtures and the root's
+/// `.claude/`. Any other directory is read, whatever its name, such as a module directory
+/// `src/target/` or an action's directory `docs/`.
 fn is_skipped(root: &Path, relative: &Path) -> bool {
-    let name = relative.file_name().map(|name| name.to_string_lossy());
-    let is_listed = name.is_some_and(|found| SKIPPED_DIRECTORIES.contains(&found.as_ref()))
-        && !relative.starts_with(ACTION_DIRECTORY);
+    assert!(relative.is_relative(), "the walk names directories relative to the root");
     // A nested `.git` (a directory, or the file a worktree has) marks another checkout.
-    let is_checkout = root.join(relative).join(".git").exists();
-    let is_root_only = [FIXTURE_DIRECTORY, ROOT_AGENT_DIRECTORY].map(Path::new).contains(&relative);
-    is_listed || is_checkout || is_root_only
+    let is_checkout = root.join(relative).join(GIT_DIRECTORY).exists();
+    let excluded = [
+        GIT_DIRECTORY,
+        BUILD_DIRECTORY,
+        LINTS_BUILD_DIRECTORY,
+        DOCUMENTS_DIRECTORY,
+        FIXTURE_DIRECTORY,
+        ROOT_AGENT_DIRECTORY,
+    ];
+    let is_excluded = excluded.map(Path::new).contains(&relative);
+    is_checkout || is_excluded
 }
 
 #[cfg(test)]
@@ -760,6 +791,8 @@ mod tests {
         let step = "runs:\n  steps:\n    - shell: bash\n      run: cargo install just\n";
         assert_eq!(rules(action, step), ["cargo-locked"], "a composite action's step");
         assert_eq!(rules(action, &step.replace("install", "install --locked")), Vec::<&str>::new());
+        assert_eq!(rules(".cargo/config.toml", "[patch.crates-io]\n"), ["cargo-config-override"]);
+        assert_eq!(rules(".cargo/config.toml", "[alias]\n"), Vec::<&str>::new());
         assert_eq!(rules("docs/RULES.md", "stale"), Vec::<&str>::new(), "a workspace rule");
         assert_eq!(rules("README.md", "loop {}"), Vec::<&str>::new());
     }
@@ -788,6 +821,19 @@ mod tests {
         assert!(!super::is_skipped(&root, Path::new("crates/fixtures")), "only tidy's fixtures");
         assert!(super::is_skipped(&root, Path::new(".claude")), "agent configuration is skipped");
         assert!(!super::is_skipped(&root, Path::new("crates/.claude")), "only at the root");
+        assert!(super::is_skipped(&root, Path::new("docs")), "the documents have their own walk");
+        assert!(super::is_skipped(&root, Path::new("lints/target")), "the lints' build output");
+        assert!(super::is_skipped(&root, Path::new(".git")), "the root's git data");
+        let modules = [
+            "crates/base/src/docs",
+            "crates/base/src/target",
+            "crates/base/docs",
+            "crates/base/target",
+            "xtask/target",
+        ];
+        for module in modules {
+            assert!(!super::is_skipped(&root, Path::new(module)), "{module} is read");
+        }
     }
 
     // Goal: paths map to the scopes whose rules apply to them.
@@ -829,8 +875,8 @@ mod tests {
     }
 
     // Goal: the walk reads sources below no skipped directory, and the documents with rules,
-    // and nothing below any `docs/` or `target/` outside `.github/actions/`, tidy's fixtures or
-    // the root `.claude/`.
+    // and nothing below the root's `docs/`, `.git/` and `target/`, `lints/target/`, tidy's
+    // fixtures or the root `.claude/`; a directory of the same name elsewhere is read.
     #[test]
     fn walked_files_are_recognised() {
         let root = crate::workspace_root();
@@ -839,12 +885,14 @@ mod tests {
         assert!(walked("docs/design/0099-x.md") && walked("docs/TIGER_STYLE.md"));
         assert!(walked("docs/decisions/0099-x.md"), "both ADR directories are documents");
         assert!(!walked("docs/exec-plans/completed/r1.rs") && !walked(".claude/agents/r1.rs"));
-        assert!(!walked("crates/a/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
+        assert!(!walked("lints/target/r1.rs") && !walked("xtask/fixtures/tidy/r1.rs"));
+        assert!(!walked("target/debug/r1.rs") && !walked(".git/r1.rs"));
         assert!(walked("crates/a/.claude/r1.rs"), "only the root .claude is skipped");
-        assert!(!walked("crates/a/docs/r1.rs"), "a `docs` directory at any depth is skipped");
+        assert!(walked("crates/a/docs/r1.rs"), "only the root `docs` is skipped");
+        assert!(walked("crates/base/src/target/r1.rs"), "a module directory `target` is code");
+        assert!(walked("crates/base/target/r1.rs"), "only the named `target` directories");
         assert!(walked(".github/actions/docs/action.yml"), "an action's directory is any name");
         assert!(walked(".github/actions/a/target/action.yml"), "at any depth");
-        assert!(!walked(".github/docs/action.yml"), "only below the actions directory");
     }
 
     // Goal: the walk lists a composite action's metadata whatever its directories are called,
@@ -889,6 +937,12 @@ mod tests {
         assert_eq!(kind("Cargo.toml"), FileKind::WorkspaceManifest);
         assert_eq!(kind("xtask/Cargo.toml"), FileKind::Other);
         assert_eq!(kind("crates/base/sub/Cargo.toml"), FileKind::Other);
+        assert_eq!(kind(".cargo/config.toml"), FileKind::CargoConfig);
+        assert_eq!(kind(".cargo/config"), FileKind::CargoConfig, "the older name");
+        assert_eq!(kind("lints/.cargo/config.toml"), FileKind::CargoConfig, "cargo reads any");
+        assert_eq!(kind(".cargo/mutants.toml"), FileKind::Other);
+        assert_eq!(kind("config.toml"), FileKind::Other, "only in `.cargo`");
+        assert_eq!(kind("a.cargo/config.toml"), FileKind::Other, "whole components");
         assert_eq!(kind("docs/design/0001-dependency-policy.md"), FileKind::Adr);
         assert_eq!(kind("docs/design/README.md"), FileKind::Other);
         assert_eq!(kind("docs/decisions/0035-scope-and-roadmap.md"), FileKind::Adr);
@@ -920,6 +974,7 @@ mod tests {
         assert!(FileKind::Justfile.reads_text(), "the cargo rule reads the recipes");
         assert!(FileKind::CompositeAction.reads_text(), "the cargo rule reads the steps");
         assert!(FileKind::RustSource.reads_text(), "source rules read the text");
+        assert!(FileKind::CargoConfig.reads_text(), "the override rule reads the tables");
         assert!(!FileKind::SnapshotDraft.reads_text(), "a draft is reported by its name");
     }
 }

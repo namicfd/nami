@@ -181,6 +181,25 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "cargo-config-override",
+        kind: RuleKind::Source,
+        summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \
+                  top-level `paths` or `include` key: no dependency is swapped for other source \
+                  code under its own name.",
+        detail: "Reads every file named `config.toml` or `config` in a directory named `.cargo` \
+                 that the source walk reads, at any depth, since cargo reads them from the \
+                 directory it runs in and every parent; the walk skips `target/`, `docs/`, \
+                 `xtask/fixtures/`, the root `.claude/` and nested checkouts. Reports `patch`, \
+                 `source`, `paths` and `include` as the first segment of a header or of a \
+                 root-table key, dotted or inline, and any top-level key with an escape, which \
+                 tidy does not decode. The files are read line by line, like the manifests, \
+                 and a line that starts with a byte order mark is reported. Not read: \
+                 `--config` arguments, `CARGO_*` environment \
+                 variables and the cargo configuration outside the checkout. `cargo deny` \
+                 rejects a git override but not a path override.",
+        reference: "ADR-0001",
+    },
+    Rule {
         id: "cargo-locked",
         kind: RuleKind::Source,
         summary: "Every cargo command in a workflow in `.github/workflows/`, in a composite action \
@@ -238,6 +257,36 @@ pub const RULES: &[Rule] = &[
                  backtick opens. Reported though it may be meant as prose or code: a number in \
                  an indented code block, and \"round 2 places\"; write \"round to 2 places\".",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
+    },
+    Rule {
+        id: "compile-time-path",
+        kind: RuleKind::Source,
+        summary: "No Rust file compiles in a path of the tree that built it: no `env!` or \
+                  `option_env!` of `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_PATH`, \
+                  `CARGO_TARGET_TMPDIR` or `CARGO_BIN_EXE_*`, nor of `OUT_DIR` but as data that \
+                  `include_str!` or `include_bytes!` reads, and no `include_str!` or \
+                  `include_bytes!` of an absolute path. No `include!` at all, whose file the \
+                  rules may not read (ADR-20261202-1021, point 6).",
+        detail: "Reads the tokens of every Rust file tidy walks, test code included, at any \
+                 depth of macro arguments, so `concat!(env!(\"CARGO_MANIFEST_DIR\"), ..)` is \
+                 found. It reads a raw macro name (`r#env!`) as the plain one, reports every \
+                 `include!` whatever its argument, and otherwise looks at the first argument \
+                 when that is a string literal, raw strings included. The walk skips the \
+                 root's `.git/`, `target/`, `docs/` and `.claude/`, `lints/target/`, tidy's \
+                 fixtures (`xtask/fixtures/`), and every nested checkout, a directory that \
+                 holds a `.git` file or directory; any other directory is read, such as a \
+                 `docs/` or `target/` module directory. Allowed: variables that hold no path, \
+                 such as `CARGO_PKG_NAME`, and `env!(\"OUT_DIR\")` or `option_env!` of it as \
+                 an argument of `include_str!` or `include_bytes!`, directly or inside a \
+                 `concat!` there, since a build script writes those files for the build that \
+                 reads them; anywhere else, `OUT_DIR` is reported, even in an `include!`. Not \
+                 seen: a variable name or an absolute path that another macro builds \
+                 (`env!(concat!(..))`, `include_str!(concat!(\"/\", ..))`), a Windows path, \
+                 `#[path = \"..\"]` on a module, which ADR-20261202-1021 also forbids, \
+                 relative or absolute, doc-test code, and any macro whose name is not one of \
+                 these five, such as one that wraps `env!`. A user macro named `env` or \
+                 `include_str` is read as the built-in.",
+        reference: "TIGER_STYLE.md, Tooling",
     },
     Rule {
         id: "debt-marker",

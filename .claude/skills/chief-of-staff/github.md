@@ -53,7 +53,8 @@ had dismissed.
   their ping as soon as each is verified ready. PRs that share a file conflict as each one
   lands, and the merge of `main` that follows dismisses approvals. So ask first for the one
   that merges first; ask for the next only once it has taken in `main` and the bot approved
-  its new head. Never hold work back, or bundle PRs, to save approvals.
+  its new head. Never hold work back to save approvals, and bundle only small, related
+  items (`SKILL.md`, "Maximise parallelism").
 
 ## The reviewer bot
 
@@ -67,13 +68,15 @@ decision.
   verdict, plus its open threads (ADR-20261202-0631). A force-push, a rebase, or a merge of
   `main` that conflicts gets a full review again, and with it possibly new findings on
   unchanged text. Hence the round cap (`delegation.md`).
-- **It skips drafts.** That's why there is the draft toggle: open drafts, review locally, then
-  `gh pr ready`.
+- **It skips drafts.** Open drafts, review locally, check the text claims
+  (`/review-pr claims`), then `gh pr ready` once. After that, each round of fixes is one push
+  while the PR stays ready, after its own claims check: no draft toggle (ADR-20261204-0724).
 - **It runs after `ci` passes** (a `workflow_run`), so check that `ci` started after
   `gh pr ready`. GitHub sometimes drops the ready event: toggle again. Expect the review
   about 15 minutes after `ci`.
 - **A `review` run skipped at `review (select)` replays the skip when re-run,** because a
-  re-run replays the same event. Toggle the draft instead, then check that `ci` started:
+  re-run replays the same event. Toggle the draft instead, then check that `ci` started.
+  These two cases, and parking, are the only toggles left (ADR-20261204-0724, point 1):
 
   ```sh
   GH_TOKEN=$(xtask/agent-token.sh) gh pr ready --undo <n>
@@ -93,8 +96,9 @@ decision.
 - **"No verdict" approves nothing.** Re-run once. If it fails again, run a local `/review-pr` and
   ask for the code owner's review (AGENTS.md).
 - **Expect it to block** an ADR filed as the wrong kind (its prompt, `review-pr/ci.md`, says
-  so), and anything that contradicts AGENTS.md or an ADR in force, such as one PR for several
-  issues (ADR-0021). Get the maintainer's words on the PR first, or avoid the case.
+  so), and anything that contradicts AGENTS.md or an ADR in force, such as one PR for
+  several unrelated or large issues (ADR-20261203-1940, point 7). Get the maintainer's words
+  on the PR first, or avoid the case.
 
 ## Merge queue
 

@@ -38,6 +38,12 @@ REPO=namicfd/nami
 gh api -X PATCH "repos/$REPO" -F allow_squash_merge=true -F allow_merge_commit=false \
   -F allow_rebase_merge=false -F allow_auto_merge=true -F delete_branch_on_merge=true
 
+# The squash commit is the PR's title and description, so that a merge closes exactly the
+# issues that they name, which the CI review checks (ADR-20261203-1940, point 7). Applied on
+# 2026-12-04.
+gh api -X PATCH "repos/$REPO" -f squash_merge_commit_title=PR_TITLE \
+  -f squash_merge_commit_message=PR_BODY
+
 # Workflow tokens are read-only, and Actions may not approve PRs.
 gh api -X PUT "repos/$REPO/actions/permissions/workflow" \
   -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false
@@ -441,7 +447,7 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 
 ## 12. The self-hosted runner, `nami-home`
 
-**Set up on 2026-12-02, by the maintainer, by hand.** The commands below were written afterwards for a rebuild, and have not been run as written: run "Check it" to verify the setup. What the runner is, which jobs use it and what a job there cannot reach are in [self-hosted-runners.md](self-hosted-runners.md); the policy is ADR-20261202-2031 (the nightly shards) and ADR-20261203-0937 (the required checks, added on 2026-12-03). The host, its image, its pool and its gatekeeper are set up from the maintainer's local runbook, not from this file. This step covers the GitHub side.
+**Set up on 2026-12-02, by the maintainer, by hand.** The commands below were written afterwards for a rebuild, and have not been run as written: run "Check it" to verify the setup. What the runner is, which jobs use it and what a job there cannot reach are in [self-hosted-runners.md](self-hosted-runners.md); the policy is ADR-20261202-2031 (the nightly shards), ADR-20261203-0937 (the required checks, added on 2026-12-03) and ADR-20261204-1236 (`main`'s pushes on GitHub's runners). The host, its image, its pool and its gatekeeper are set up from the maintainer's local runbook, not from this file. This step covers the GitHub side.
 
 ### Set it up
 
@@ -451,7 +457,7 @@ Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. 
 4. **Fork approval** stays as step 1 sets it, `all_external_contributors`: a fork's workflows wait for your approval before they run, and the gatekeeper refuses a fork's `pull_request` job that asks for the runner; its merge group, once you approved and queued it, runs at home (ADR-20261203-0937, point 4).
 5. **The switches, last.** Two repository variables, each set to `["self-hosted","nami-home"]` once a runner of the pool is online, and each deleted to send its jobs back to GitHub's runners:
    - `NAMI_NIGHTLY_RUNNER`, for the nightly mutants shards (ADR-20261202-2031);
-   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami`, the merge queue and pushes to `main` (ADR-20261203-0937, point 10). Set it only after point 3 is done. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, it sends the required checks of every same-repository pull request, merge group and push to `main` home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows before this point is harmless: with the variable unset, no check asks for the runner.
+   - `NAMI_CHECKS_RUNNER`, for the jobs behind the required checks of pull requests from `namicfd/nami` and the merge queue (ADR-20261203-0937, point 10); pushes to `main` always run on GitHub's runners (ADR-20261204-1236). Set it only after point 3 is done. Set while the pool still runs an image whose gatekeeper admits only `post-merge.yml`, it sends the required checks of every same-repository pull request and merge group home, the gatekeeper refuses them all, and those checks fail (a fork's pull request is not affected). Merging the workflows before this point is harmless: with the variable unset, no check asks for the runner.
 
 With `gh`, as the maintainer, for point 2 (`<id>` is the Default group's ID, which the first command prints):
 

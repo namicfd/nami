@@ -12,14 +12,22 @@
 //! - `session-start`: exports the session's ID as `NAMI_SESSION_ID`, which a claim records, puts
 //!   `$HOME/.cargo/bin` on the session's `PATH`, and reports tools whose version is not the pinned
 //!   one.
+//! - `pre-bash`: refuses a Bash command that holds a heredoc ([`heredoc`]) and tells the agent to
+//!   write the text with the Write tool and pass the file. It needs no checkout. A payload it
+//!   cannot read is refused only if it holds `<<`, so that a broken payload never blocks every
+//!   command. Like the other hooks, it lets the command run when xtask cannot build or the hook
+//!   times out: failing closed would also block the commands that repair xtask.
+//!   `.claude/settings.json` builds it in its own target directory, `target/pre-bash-hook`: in the
+//!   shared one, every Bash command would wait for cargo's build lock while a build runs in the
+//!   project checkout.
 //!
 //! # Which checkout, and whose rules
 //!
 //! A subagent may work in its own git worktree, while Claude Code starts every hook command in
 //! the session's project directory, so this process runs the project's xtask. The hook takes the
-//! checkout from the payload instead: the nearest directory above the edited file, or above the
-//! `cwd` at stop and session start, that holds `rust-toolchain.toml` and `xtask/`. Finding it
-//! needs no git.
+//! checkout from the payload instead: the workspace root around the edited file, or around the
+//! `cwd` at stop and session start, as `cargo xtask` finds it ([`crate::workspace_root_of`]).
+//! Finding it needs no git.
 //!
 //! This process owns the hook: the payload, the checkout, the stop gate's state, its limit and
 //! the exit code. The checkout's own code runs only as a check, a plain command with a deadline
@@ -43,10 +51,10 @@
 //! The working state is named by a fingerprint: the git tree of everything that is tracked, or
 //! untracked and not ignored. Committing does not change it, so a commit cannot hide work from
 //! the gate. The gate is skipped only for a state that is known to be good: the merge base with
-//! `main`, or the state of the last passing run. A failing gate blocks the stop
-//! [`STOP_BLOCKS_MAX`] times in a row per session; after that it lets the agent go and tells the
-//! human. The state is kept in `target/stop-gate/` of the checkout, which git ignores, so each
-//! worktree has its own.
+//! `main` or with `origin/main`, or the state of the last passing run. A failing gate blocks the
+//! stop [`STOP_BLOCKS_MAX`] times in a row per session; after that it lets the agent go and
+//! tells the human. The state is kept in `target/stop-gate/` of the checkout, which git ignores, so
+//! each worktree has its own.
 //!
 //! The fingerprint is taken before the gate runs, and a pass is recorded under it. A file that
 //! changes while the gate runs, for example by a background process, may not have been seen by
@@ -65,7 +73,9 @@ use std::{env, fs, path, process, thread};
 
 use crate::fmt::{EDITION, pinned_nightly, toolchain_argument};
 use crate::tidy::cli::EXIT_VIOLATIONS;
-use crate::{doctor, tidy};
+use crate::{doctor, json, tidy};
+
+pub mod heredoc;
 
 /// Exit code that makes Claude Code show stderr to the agent.
 const EXIT_FEEDBACK: u8 = 2;
@@ -90,9 +100,6 @@ const REAP_SECONDS_MAX: u32 = 5;
 /// Milliseconds between two polls of a check for its end.
 const POLL_INTERVAL_MILLISECONDS: u32 = 20;
 
-/// Upper bound on directories walked up when looking for the workspace root.
-const ANCESTORS_MAX: u32 = 64;
-
 /// Upper bound on characters read from one JSON string value.
 const JSON_STRING_CHARACTERS_MAX: u32 = 65_536;
 
@@ -112,8 +119,16 @@ const GATE_STATE_DIRECTORY: &str = "target/stop-gate";
 /// The file in the state directory that holds the fingerprint of the last passing run.
 const GATE_PASSED_FILE: &str = "passed";
 
-/// Branches that mark where the work started, in order of preference.
-const BASE_BRANCHES: [&str; 2] = ["main", "origin/main"];
+/// Branches that mark where the work may have started. The merge base with each one that is not
+/// checked out, and that git gives a merge base with, counts if [`CHECKED_BRANCH`] contains it
+/// ([`base_trees`]). Full ref names, so that a local branch named `origin/main` cannot stand in
+/// for the remote one.
+const BASE_BRANCHES: [&str; 2] = ["refs/heads/main", CHECKED_BRANCH];
+
+/// `main` as GitHub holds it, as of the last fetch: the commits that reached GitHub's `main`,
+/// through the merge queue or the maintainer's admin bypass. A base counts only if this branch
+/// contains it ([`base_trees`]).
+const CHECKED_BRANCH: &str = "refs/remotes/origin/main";
 
 /// Upper bound on the characters of a session id that go into a file name or an env file.
 pub const SESSION_ID_CHARACTERS_MAX: usize = 128;
@@ -141,6 +156,8 @@ pub enum Event {
     Stop,
     /// `SessionStart`: sets up the session's environment and reports wrong tool versions.
     SessionStart,
+    /// `PreToolUse` for `Bash`: refuses a command that holds a heredoc.
+    PreBash,
 }
 
 impl Event {
@@ -151,6 +168,7 @@ impl Event {
             "post-edit" => Self::PostEdit,
             "stop" => Self::Stop,
             "session-start" => Self::SessionStart,
+            "pre-bash" => Self::PreBash,
             _ => return None,
         };
         assert_eq!(event.name(), name, "the name round-trips");
@@ -164,6 +182,7 @@ impl Event {
             Self::PostEdit => "post-edit",
             Self::Stop => "stop",
             Self::SessionStart => "session-start",
+            Self::PreBash => "pre-bash",
         }
     }
 }
@@ -172,7 +191,10 @@ impl Event {
 /// payload is about (see [`hook_root`]).
 pub fn run(event_name: &str) -> ExitCode {
     let Some(event) = Event::parse(event_name) else {
-        eprintln!("hook: unknown event `{event_name}`; expected post-edit, stop or session-start");
+        eprintln!(
+            "hook: unknown event `{event_name}`; expected post-edit, stop, session-start or \
+             pre-bash"
+        );
         return ExitCode::FAILURE;
     };
     let mut payload = String::new();
@@ -199,6 +221,7 @@ pub fn run(event_name: &str) -> ExitCode {
             }
         }
         Event::SessionStart => session_start(hook_checkout.as_deref(), &payload),
+        Event::PreBash => pre_bash(&payload),
     }
 }
 
@@ -208,7 +231,8 @@ pub fn run(event_name: &str) -> ExitCode {
 /// - at stop and session start, the one around the payload's `cwd`, or, if the payload has no
 ///   `cwd`, around `project` (`CLAUDE_PROJECT_DIR`), or else around the current directory.
 ///
-/// `None` if that is not in a nami checkout, or if an edit names no file.
+/// `None` if that is not in a nami checkout, if an edit names no file, or before a Bash command,
+/// whose check needs no checkout.
 #[must_use]
 pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<PathBuf> {
     let start = match event {
@@ -217,6 +241,7 @@ pub fn hook_root(event: Event, payload: &str, project: Option<&Path>) -> Option<
             .map(PathBuf::from)
             .or_else(|| project.map(Path::to_path_buf))
             .unwrap_or_else(|| PathBuf::from(".")),
+        Event::PreBash => return None,
     };
     let root = checkout_around(&start)?;
     assert!(root.is_absolute(), "the checkout is named by an absolute path");
@@ -625,7 +650,7 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
     let tree = tree_fingerprint(root);
     let recorded = fs::read_to_string(state.join(GATE_PASSED_FILE)).ok();
     let passed = recorded.as_deref().map(str::trim);
-    if gate_decision(tree.as_deref(), base_tree(root).as_deref(), passed) == Gate::Skip {
+    if gate_decision(tree.as_deref(), &base_trees(root), passed) == Gate::Skip {
         discard(attempts.as_deref());
         return ExitCode::SUCCESS;
     }
@@ -696,6 +721,73 @@ fn stop_failed(attempts: Option<&Path>, stop_hook: StopHook, output_tail: &str) 
             eprintln!("{output_tail}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Handles `PreToolUse` for `Bash`: exit code 2 with the refusal on stderr if the command holds
+/// a heredoc, which blocks it and shows the agent why; success otherwise.
+fn pre_bash(payload: &str) -> ExitCode {
+    match bash_refusal(payload) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(refusal) => {
+            assert!(refusal.contains("Write tool"), "the refusal names the way out: {refusal}");
+            eprintln!("{refusal}");
+            ExitCode::from(EXIT_FEEDBACK)
+        }
+    }
+}
+
+/// Characters of the command, from its heredoc operator on, that a refusal quotes.
+const QUOTED_CHARACTERS_MAX: usize = 40;
+
+/// What a refusal tells the agent to do instead when the command holds a heredoc, or when the
+/// hook cannot read the command and its payload holds `<<`.
+const WRITE_INSTEAD: &str = "A heredoc that ends early makes bash run the rest of its text as \
+     commands (AGENTS.md, Workflow). Write the text to a file with the Write tool, then pass the \
+     file: `git commit -F <file>`, `gh pr create --body-file <file>`, `gh api -F \
+     body=@<file>`, `cmd < <file>`. Here-strings (`<<<`) and a `<<` inside quotes or `$((..))` \
+     are allowed; if this `<<` is not a heredoc, quote it.";
+
+/// Checks the Bash command in a `PreToolUse` `payload` for a heredoc ([`heredoc::operator`]).
+///
+/// A command nested too deep to check is refused too. A payload that is not JSON or holds no
+/// command is refused only if its raw text holds `<<` (JSON leaves `<` unescaped), and passes
+/// otherwise, so that a payload the hook cannot read never blocks every command.
+///
+/// # Errors
+///
+/// Returns the message for the agent when the command is refused.
+pub fn bash_refusal(payload: &str) -> Result<(), String> {
+    let event = json::parse(payload).ok();
+    let input = event.as_ref().and_then(|parsed| parsed.get("tool_input")?.get("command"));
+    let Some(command) = input.and_then(json::Value::as_str) else {
+        if payload.contains("<<") {
+            return Err(format!(
+                "hook pre-bash: the hook cannot read the command in its payload, which holds \
+                 `<<`, so it was not run. {WRITE_INSTEAD}"
+            ));
+        }
+        return Ok(());
+    };
+    match heredoc::operator(command) {
+        None => Ok(()),
+        Some(heredoc::Finding::Heredoc(offset)) => {
+            let operator = command.get(offset..).expect("the operator is at a character boundary");
+            let line = operator.lines().next().unwrap_or_default();
+            let quoted: String = line.chars().take(QUOTED_CHARACTERS_MAX).collect();
+            assert!(quoted.starts_with('<'), "the quote starts at the operator: {quoted:?}");
+            Err(format!(
+                "hook pre-bash: this command holds a heredoc (`{quoted}`), so it was not run. \
+                 {WRITE_INSTEAD}"
+            ))
+        }
+        Some(heredoc::Finding::TooDeep(_)) => Err(format!(
+            "hook pre-bash: this command nests subshells, substitutions, quotes or arithmetic \
+             more than {} levels deep, too deep to check for a heredoc, so it was not run. \
+             Flatten the nesting, or write the commands to a script file with the Write tool \
+             and run it.",
+            heredoc::DEPTH_MAX
+        )),
     }
 }
 
@@ -873,15 +965,17 @@ pub enum Gate {
 
 /// Decides whether the gate runs for the working state `fingerprint`.
 ///
-/// `base` is the tree of the merge base with `main`, and `passed` the fingerprint of the last
-/// passing run. The gate is skipped only if the state equals one of them. A state that git
-/// cannot name runs the gate.
+/// `bases` are the trees of the merge bases with `main` and `origin/main` ([`base_trees`]), and
+/// `passed` the fingerprint of the last passing run. The gate is skipped only if the state
+/// equals one of them. A state that git cannot name runs the gate.
 #[must_use]
-pub fn gate_decision(fingerprint: Option<&str>, base: Option<&str>, passed: Option<&str>) -> Gate {
+pub fn gate_decision(fingerprint: Option<&str>, bases: &[String], passed: Option<&str>) -> Gate {
+    assert!(bases.len() <= BASE_BRANCHES.len(), "at most one base per base branch");
     let Some(current) = fingerprint else {
         return Gate::Run;
     };
-    if base == Some(current) || passed == Some(current) { Gate::Skip } else { Gate::Run }
+    let is_base = bases.iter().any(|base| base == current);
+    if is_base || passed == Some(current) { Gate::Skip } else { Gate::Run }
 }
 
 /// Whether an earlier stop hook already blocked this stop, as the payload's `stop_hook_active`
@@ -972,21 +1066,38 @@ pub fn tree_fingerprint(root: &Path) -> Option<String> {
     tree.filter(|written| is_object_id(written))
 }
 
-/// The tree of the commit where the work in the checkout at `root` started: the merge base of
-/// `HEAD` with `main`, or with `origin/main`. `None` if neither gives one.
+/// The trees of the commits where the work in the checkout at `root` may have started: the
+/// merge base of `HEAD` with each of `main` and `origin/main` that gives one and that
+/// `origin/main` contains, in that order.
+///
+/// Each of them counts, not only the first: local `main` often lags `origin/main`, and a
+/// worktree made from `origin/main` that changed nothing has the tree of its merge base with
+/// `origin/main`, not with `main`. The merge base with `origin/main` is a commit that `main`
+/// passed in CI. The one with local `main` counts only when `origin/main` contains it too, since
+/// local `main` can hold a commit that CI never saw, made there before the agent switched
+/// branch. Without `origin/main`, no base counts.
 #[must_use]
-pub fn base_tree(root: &Path) -> Option<String> {
-    let branch = git(root, None, &["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    base_candidates(branch.as_deref()).find_map(|base| {
-        let commit = git(root, None, &["merge-base", "HEAD", base])?;
-        let revision = format!("{commit}^{{tree}}");
-        git(root, None, &["rev-parse", "--verify", "--quiet", &revision])
-            .filter(|tree| is_object_id(tree))
-    })
+pub fn base_trees(root: &Path) -> Vec<String> {
+    let branch = git(root, None, &["symbolic-ref", "--quiet", "HEAD"]);
+    let is_full = branch.as_deref().is_none_or(|name| name.starts_with("refs/"));
+    assert!(is_full, "git names the checked-out branch by its full ref name");
+    let trees: Vec<String> = base_candidates(branch.as_deref())
+        .filter_map(|base| {
+            let commit = git(root, None, &["merge-base", "HEAD", base])?;
+            let checked = ["merge-base", "--is-ancestor", &commit, CHECKED_BRANCH];
+            let _contained = git(root, None, &checked)?;
+            let revision = format!("{commit}^{{tree}}");
+            git(root, None, &["rev-parse", "--verify", "--quiet", &revision])
+                .filter(|tree| is_object_id(tree))
+        })
+        .collect();
+    assert!(trees.iter().all(|tree| is_object_id(tree)), "every base is a git object id");
+    trees
 }
 
-/// The branches to take the merge base with, given the branch that is checked out. A branch is
-/// never its own base: on `main`, every commit would count as the unchanged start.
+/// The branches to take the merge base with, given the full ref name of the branch that is
+/// checked out. A branch is never its own base: on `main`, every commit would count as the
+/// unchanged start.
 fn base_candidates(branch: Option<&str>) -> impl Iterator<Item = &'static str> {
     BASE_BRANCHES.into_iter().filter(move |base| Some(*base) != branch)
 }
@@ -1074,21 +1185,14 @@ pub fn gate_state(root: &Path) -> PathBuf {
 
 /// The nami checkout or worktree that holds `start`.
 ///
-/// That is the nearest directory at or above it that holds `rust-toolchain.toml` and `xtask/`.
-/// `start` may be a file, or not exist yet. Needs no git, so a checkout is found even where git
-/// cannot run, and a git repository nested in a checkout belongs to the checkout around it.
+/// That is the workspace root around it, as `cargo xtask` finds it: [`crate::workspace_root_of`]
+/// is the one definition of a checkout. `start` may be relative, a file, or not exist yet. Needs
+/// no git, so a checkout is found even where git cannot run, and a git repository nested in a
+/// checkout belongs to the checkout around it.
 #[must_use]
 pub fn checkout_around(start: &Path) -> Option<PathBuf> {
     let absolute = path::absolute(start).ok()?;
-    let mut candidate = Some(absolute.as_path());
-    for _ in 0..ANCESTORS_MAX {
-        let directory = candidate?;
-        if directory.join("rust-toolchain.toml").is_file() && directory.join("xtask").is_dir() {
-            return Some(directory.to_path_buf());
-        }
-        candidate = directory.parent();
-    }
-    None
+    crate::workspace_root_of(&absolute)
 }
 
 /// Returns the first string value stored under `key`, decoding JSON escapes.
@@ -1156,7 +1260,7 @@ mod tests {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
     use std::process::{Child, Command, ExitCode, Stdio};
-    use std::{env, fs, io, process};
+    use std::{env, fs, io, process, slice};
 
     use super::{
         EXIT_FEEDBACK, Failure, Gate, STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place,
@@ -1240,7 +1344,8 @@ mod tests {
         for copied in ["rust-toolchain.toml", "rustfmt.toml", "lints/rust-toolchain.toml"] {
             scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
         }
-        scratch.write("xtask/README", "tooling\n");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("xtask/Cargo.toml", "[package]\n");
         let root = scratch.root();
         let apart = "//! A file.\n\nuse std::fs::read;\nuse std::fs::write;\n";
         let merged = "//! A file.\n\nuse std::fs::{read, write};\n";
@@ -1290,19 +1395,26 @@ mod tests {
 
     // Goal: the checkout is found from any file or directory inside it, even one that does not
     // exist yet, without git, and a git repository nested in it belongs to it; nothing is found
-    // outside a checkout. Each event takes it from its own field, and only a payload without
-    // `cwd` falls back to the project directory.
+    // outside a checkout. A checkout is what `cargo xtask` takes for one: a directory with only
+    // `rust-toolchain.toml` and `xtask/`, but no manifests, is not. Each event takes
+    // it from its own field, and only a payload without `cwd` falls back to the project
+    // directory.
     #[test]
     fn checkout_is_found_from_the_payload() {
         use super::{Event, checkout_around, hook_root};
         let scratch = Scratch::new("hook-checkout");
-        scratch.write("rust-toolchain.toml", "[toolchain]\n");
-        scratch.write("xtask/README", "tooling\n");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("xtask/Cargo.toml", "[package]\n");
         scratch.write("crates/base/src/lib.rs", "\n");
         scratch.write("target/tmp/nested/.git/HEAD", "ref: refs/heads/main\n");
+        scratch.write("vendor/old/rust-toolchain.toml", "[toolchain]\n");
+        scratch.write("vendor/old/xtask/README", "tooling\n");
         let root = scratch.root().to_path_buf();
         let file = root.join("crates/base/src/lib.rs");
         assert_eq!(checkout_around(&file), Some(root.clone()));
+        let old = root.join("vendor/old/src/lib.rs");
+        assert_eq!(checkout_around(&old), Some(root.clone()), "the old markers do not count");
+        assert_eq!(checkout_around(&old), crate::workspace_root_of(&old), "one definition");
         assert_eq!(checkout_around(&root.join("crates/base/src/new/new.rs")), Some(root.clone()));
         let nested = root.join("target/tmp/nested/src/lib.rs");
         assert_eq!(checkout_around(&nested), Some(root.clone()), "a nested repository");
@@ -1427,7 +1539,8 @@ mod tests {
         for copied in ["rust-toolchain.toml", "lints/rust-toolchain.toml"] {
             scratch.write(copied, &fs::read_to_string(workspace.join(copied)).unwrap());
         }
-        scratch.write("xtask/README", "tooling\n");
+        scratch.write("Cargo.toml", "[workspace]\n");
+        scratch.write("xtask/Cargo.toml", "[package]\n");
         // Unformatted, and with a debt marker that tidy reports. The marker is put together
         // here so that this file does not carry it.
         let debt = ["TO", "DO"].concat();
@@ -1556,7 +1669,7 @@ mod tests {
     #[test]
     fn events_are_parsed() {
         use super::Event;
-        for event in [Event::PostEdit, Event::Stop, Event::SessionStart] {
+        for event in [Event::PostEdit, Event::Stop, Event::SessionStart, Event::PreBash] {
             assert_eq!(Event::parse(event.name()), Some(event));
         }
         assert_eq!(Event::parse("subagent-stop"), None);
@@ -1570,20 +1683,29 @@ mod tests {
         assert_eq!(json_string_field(r#"{"file_path":42}"#, "file_path"), None);
     }
 
-    // Goal: the gate is skipped only for a state that equals the base or the last pass. Method:
-    // every combination of known and unknown inputs, including a state git cannot name.
+    // Goal: the gate is skipped only for a state that equals a base or the last pass. Method:
+    // every combination of known and unknown inputs, including a state git cannot name, with
+    // the state as the first or the second of two bases.
     #[test]
     fn gate_runs_unless_the_state_is_known_good() {
         let (state, other) = (Some("a1"), Some("b2"));
-        assert_eq!(gate_decision(state, state, None), Gate::Skip, "the unchanged base");
-        assert_eq!(gate_decision(state, None, state), Gate::Skip, "the last passing state");
-        assert_eq!(gate_decision(state, other, state), Gate::Skip, "passed, away from the base");
-        assert_eq!(gate_decision(state, state, other), Gate::Skip, "back at the base");
-        assert_eq!(gate_decision(state, other, other), Gate::Run, "a new state");
-        assert_eq!(gate_decision(state, None, None), Gate::Run, "nothing to compare with");
-        assert_eq!(gate_decision(state, other, None), Gate::Run, "changed, never passed");
-        assert_eq!(gate_decision(None, None, None), Gate::Run, "no fingerprint");
-        assert_eq!(gate_decision(None, state, state), Gate::Run, "no fingerprint, known others");
+        let [own, foreign] = ["a1", "b2"].map(String::from);
+        let (base, elsewhere) = (slice::from_ref(&own), slice::from_ref(&foreign));
+        assert_eq!(gate_decision(state, base, None), Gate::Skip, "the unchanged base");
+        assert_eq!(gate_decision(state, &[], state), Gate::Skip, "the last passing state");
+        assert_eq!(gate_decision(state, elsewhere, state), Gate::Skip, "passed, off the base");
+        assert_eq!(gate_decision(state, base, other), Gate::Skip, "back at the base");
+        let leading = [own.clone(), foreign.clone()];
+        assert_eq!(gate_decision(state, &leading, None), Gate::Skip, "the first of two bases");
+        let lagging = [foreign.clone(), own.clone()];
+        assert_eq!(gate_decision(state, &lagging, None), Gate::Skip, "the second of two bases");
+        let neither = [foreign.clone(), foreign.clone()];
+        assert_eq!(gate_decision(state, &neither, None), Gate::Run, "neither of two bases");
+        assert_eq!(gate_decision(state, elsewhere, other), Gate::Run, "a new state");
+        assert_eq!(gate_decision(state, &[], None), Gate::Run, "nothing to compare with");
+        assert_eq!(gate_decision(state, elsewhere, None), Gate::Run, "changed, never passed");
+        assert_eq!(gate_decision(None, &[], None), Gate::Run, "no fingerprint");
+        assert_eq!(gate_decision(None, base, state), Gate::Run, "no fingerprint, known others");
     }
 
     // Goal: a session is blocked exactly STOP_BLOCKS_MAX times in a row, whatever
@@ -1663,9 +1785,11 @@ mod tests {
     #[test]
     fn base_candidates_exclude_the_current_branch() {
         let candidates = |branch| super::base_candidates(branch).collect::<Vec<&str>>();
-        assert_eq!(candidates(None), ["main", "origin/main"]);
-        assert_eq!(candidates(Some("work")), ["main", "origin/main"]);
-        assert_eq!(candidates(Some("main")), ["origin/main"]);
+        let (main, origin) = ("refs/heads/main", "refs/remotes/origin/main");
+        assert_eq!(candidates(None), [main, origin]);
+        assert_eq!(candidates(Some("refs/heads/work")), [main, origin]);
+        assert_eq!(candidates(Some(main)), [origin]);
+        assert_eq!(candidates(Some("refs/heads/origin/main")), [main, origin], "a local name");
     }
 
     // Goal: the tail keeps the last lines, and all of them if there are few.

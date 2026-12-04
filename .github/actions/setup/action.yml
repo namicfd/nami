@@ -8,7 +8,25 @@ inputs:
       Each such job keeps its own cache, so that the first to finish cannot save a target
       directory without what the others build. Empty: the shared cache.
     default: ''
+  tools:
+    description: >-
+      The pinned tools the job runs, separated by spaces: any of just, cargo-nextest,
+      cargo-deny, cargo-mutants and cargo-dylint (which brings dylint-link). Each set has a
+      tools cache of its own, so a job never restores another job's smaller set.
+    default: just cargo-nextest cargo-deny cargo-mutants cargo-dylint
+  save-build:
+    description: >-
+      'false' for a job that restores a build cache but never saves one: a build too large to
+      keep within the repository's 10 GB of caches beside the others. 'true': a run on `main`
+      saves it.
+    default: 'true'
 
+# Caches are saved only by runs on `main` (pushes, the schedule and dispatches on `main`), and
+# pull requests and the merge queue only restore them. A cache saved in a pull request's scope
+# serves only that pull request; one per job and pull request would fill the repository's 10 GB.
+# Over the limit, GitHub evicts the entries whose last use is oldest, and among many fresh pull
+# request entries those are `main`'s, the only ones every run can restore. Saved only from
+# `main`, each cache exists once per key.
 runs:
   using: composite
   steps:
@@ -21,14 +39,53 @@ runs:
       working-directory: lints
       run: rustup toolchain install
 
+    # The set in a fixed order, joined by `+`, for the cache's key and the install step.
+    - name: The pinned tools this job runs
+      id: tools
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+        SAVE_BUILD: ${{ inputs.save-build }}
+      run: |
+        known=(just cargo-nextest cargo-deny cargo-mutants cargo-dylint)
+        # Split on any whitespace, newlines too, and selected from these words below. `read`
+        # fails at the end of its input without a NUL, which it never finds.
+        read -r -d '' -a words <<< "$TOOLS" || true
+        for tool in ${words[@]+"${words[@]}"}; do
+          if [[ " ${known[*]} " != *" ${tool} "* ]]; then
+            echo "::error::The setup action's input tools names '${tool}'; the pinned tools" \
+              "are: ${known[*]}."
+            exit 1
+          fi
+        done
+        chosen=()
+        for tool in "${known[@]}"; do
+          if [[ " ${words[*]-} " == *" ${tool} "* ]]; then
+            chosen+=("$tool")
+          fi
+        done
+        if (( ${#chosen[@]} == 0 )); then
+          echo "::error::The setup action's input tools names no tool; give at least one of:" \
+            "${known[*]}."
+          exit 1
+        fi
+        if [[ "$SAVE_BUILD" != true && "$SAVE_BUILD" != false ]]; then
+          echo "::error::The setup action's input save-build is '${SAVE_BUILD}'; give 'true'" \
+            "or 'false'."
+          exit 1
+        fi
+        echo "set=$(IFS=+; echo "${chosen[*]}")" >> "$GITHUB_OUTPUT"
+
     # Both caches are for GitHub's runners only. A self-hosted runner's image already holds the
     # pinned tools and the crates, and restoring a cached `target/` there would download
     # gigabytes over the maintainer's connection (docs/operations/self-hosted-runners.md). There
     # "Install pinned tools" runs, and finds each tool already installed at its pinned version.
-    - name: Cache tool binaries
+    # Every set lists the same paths, as a cache's paths must match between its save and its
+    # restore; a set's cache holds only the binaries the set installs.
+    - name: Restore the tool binaries
       id: tools-cache
       if: runner.environment == 'github-hosted'
-      uses: actions/cache@v6
+      uses: actions/cache/restore@v6
       with:
         path: |
           ~/.cargo/bin/just
@@ -37,20 +94,77 @@ runs:
           ~/.cargo/bin/cargo-mutants
           ~/.cargo/bin/cargo-dylint
           ~/.cargo/bin/dylint-link
-        key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-mutants27.1.0-dylint6.4.0
+        key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-mutants27.1.0-dylint6.4.0-${{ steps.tools.outputs.set }}
 
+    # Each `name@version` argument of these `cargo install --locked` lines pins a tool:
+    # `cargo xtask doctor` reads the pins from them.
     - name: Install pinned tools
       if: steps.tools-cache.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        WANTED: ${{ steps.tools.outputs.set }}
       run: |
-        cargo install --locked just@1.59.0
-        cargo install --locked cargo-nextest@0.9.152
-        cargo install --locked cargo-deny@0.22.1
-        cargo install --locked cargo-mutants@27.1.0
-        cargo install --locked cargo-dylint@6.4.0 dylint-link@6.4.0
+        wanted() { [[ "+${WANTED}+" == *"+$1+"* ]]; }
+        if wanted just; then
+          cargo install --locked just@1.59.0
+        fi
+        if wanted cargo-nextest; then
+          cargo install --locked cargo-nextest@0.9.152
+        fi
+        if wanted cargo-deny; then
+          cargo install --locked cargo-deny@0.22.1
+        fi
+        if wanted cargo-mutants; then
+          cargo install --locked cargo-mutants@27.1.0
+        fi
+        if wanted cargo-dylint; then
+          cargo install --locked cargo-dylint@6.4.0 dylint-link@6.4.0
+        fi
 
-    - name: Cache dependencies and build output
-      if: runner.environment == 'github-hosted'
+    # Straight after the install, not at the job's end, so that a job that fails or runs out of
+    # time later still keeps the tools, which take 6 to 18 minutes to build on macOS.
+    - name: Save the tool binaries
+      if: >-
+        runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+        steps.tools-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: |
+          ~/.cargo/bin/just
+          ~/.cargo/bin/cargo-nextest
+          ~/.cargo/bin/cargo-deny
+          ~/.cargo/bin/cargo-mutants
+          ~/.cargo/bin/cargo-dylint
+          ~/.cargo/bin/dylint-link
+        key: ${{ steps.tools-cache.outputs.cache-primary-key }}
+
+    # The key covers every file that changes how a dependency is built, besides the lockfiles
+    # and toolchains: the manifests of the two workspace roots (Cargo.toml and lints/Cargo.toml),
+    # whose [profile.*] tables and dependency features apply to their whole workspace, the
+    # rustflags in .cargo/config.toml, which lints/ reads too, xtask/Cargo.toml, which selects
+    # the features of syn and proc-macro2, and apps/*/Cargo.toml, which select those of gpui,
+    # gpui_platform, gpui_wgpu and image (Cargo.lock records no features). An exact hit is never
+    # saved again, so a stale key would rebuild them in every job. A named cache that does not
+    # exist yet starts from the most recent cache of the same files, named or shared, if there is
+    # one, and otherwise from the most recent build cache of any key (the last restore key). A
+    # run on `main` then saves it under its own key.
+    - name: The build cache's key
+      id: build
+      shell: bash
+      env:
+        FILES: ${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'apps/*/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
+        NAME: ${{ inputs.cache }}
+      run: |
+        files="build-${RUNNER_OS}-${RUNNER_ARCH}-${FILES}"
+        echo "files=${files}" >> "$GITHUB_OUTPUT"
+        echo "key=${files}${NAME:+-${NAME}}" >> "$GITHUB_OUTPUT"
+
+    # Two steps, one of which runs: a composite action has no step at the job's end, so the
+    # saving one is `actions/cache`, which saves in its post step when the job succeeds.
+    - name: Cache dependencies and build output (saved, on main)
+      if: >-
+        runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&
+        inputs.save-build == 'true'
       uses: actions/cache@v6
       with:
         path: |
@@ -60,18 +174,25 @@ runs:
           ~/.dylint_drivers/
           target/
           lints/target/
-        # The key covers every file that changes how a dependency is built, besides the lockfiles
-        # and toolchains: the manifests of the two workspace roots (Cargo.toml and
-        # lints/Cargo.toml), whose [profile.*] tables and dependency features apply to their
-        # whole workspace, the rustflags in .cargo/config.toml, which lints/ reads too,
-        # xtask/Cargo.toml, which selects the features of syn and proc-macro2, and
-        # apps/*/Cargo.toml, which select those of gpui, gpui_platform, gpui_wgpu and image
-        # (Cargo.lock records no features). An exact hit is never saved again, so a stale key
-        # would rebuild them in every job. A named cache that does not exist yet starts from the
-        # most recent cache of the same files, named or shared, if there is one, and otherwise
-        # from the most recent build cache of any key (the last restore key). It is then saved
-        # under its own key.
-        key: build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'apps/*/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}${{ inputs.cache != '' && format('-{0}', inputs.cache) || '' }}
+        key: ${{ steps.build.outputs.key }}
         restore-keys: |
-          build-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'xtask/Cargo.toml', 'apps/*/Cargo.toml', 'lints/Cargo.toml', 'lints/Cargo.lock', 'lints/rust-toolchain.toml') }}
+          ${{ steps.build.outputs.files }}
+          build-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Restore dependencies and build output
+      if: >-
+        runner.environment == 'github-hosted' &&
+        (github.ref != 'refs/heads/main' || inputs.save-build != 'true')
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry/index/
+          ~/.cargo/registry/cache/
+          ~/.cargo/git/db/
+          ~/.dylint_drivers/
+          target/
+          lints/target/
+        key: ${{ steps.build.outputs.key }}
+        restore-keys: |
+          ${{ steps.build.outputs.files }}
           build-${{ runner.os }}-${{ runner.arch }}-

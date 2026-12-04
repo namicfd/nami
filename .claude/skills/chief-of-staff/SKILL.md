@@ -141,8 +141,12 @@ of work is yours to choose.
 - **When they take the minimal option,** record the others as "not now" in memory.
 - **Never block work on an approval.** Ping per PR as soon as each one is verified ready, in
   merge order when several share files (`github.md`, "Approvals and pushes"). Don't ask
-  whether to batch. Meanwhile keep independent work running, and start the follow-up task
-  stacked on the pending branch (`delegation.md`, "Stacking").
+  whether to batch. A pending approval holds nothing back: stack the whole line above it at
+  once, at any depth (`delegation.md`, "Stacking", ADR-20261203-1940).
+- **Fill to the agent limit, unprompted.** Start every workable line without being asked: ready
+  plan tasks and issues from `cargo xtask task ready`, and tasks you can stack on pending
+  branches. Each time an agent finishes, refill from the same sources. Never idle below the
+  limit in your memory while work can start (ADR-20261203-1940, point 5).
 - **The exception is a freeze the maintainer orders** before a repo-wide change. Then nobody
   claims new work until the in-flight PRs have landed.
 - **Never ask for an approval while a push is still coming:** a push dismisses approvals. Say
@@ -150,9 +154,11 @@ of work is yours to choose.
 - **Before asking for any approval, check the PR yourself** (`github.md`). The maintainer once
   had to remind the supervisor to do this.
 - **Maximise parallelism.** Never propose serialising PRs to save the maintainer approvals.
-  Cut approvals by merging consecutive plan tasks in a re-plan, never by bundling several
-  tasks or issues into one PR: a plan task gets one PR (AGENTS.md), and an issue gets one
-  (ADR-0021).
+  Plans add a dependency only where tasks share files or one needs the other's interface.
+  Be pragmatic about bundling: small, related items go together, and unrelated or large ones
+  stay apart (ADR-20261203-1940). Small, related plan tasks are merged into one task in a
+  re-plan (`docs/exec-plans/README.md`, "Writing a plan"); small, related issues share one PR
+  that says `Fixes #<n>` for each (`docs/exec-plans/README.md`, "Issues").
 
 ## When the maintainer is away
 
@@ -168,9 +174,9 @@ When they say "keep pushing" or sign off:
 ## Quota and restarts
 
 - **Parallel agents:** too many agents at once uses up the weekly subscription limit. The
-  count at which that happened is in your memory, so stay below it. The real limits are
-  usually files that several PRs touch and the maintainer's approvals, so fix those
-  collisions before you add agents.
+  count at which that happened is in your memory: the agent limit you fill to stays below it.
+  The real limits are usually files that several PRs touch and the maintainer's approvals, so
+  fix those collisions before you add agents.
 - **After a quota stop:** resume each errored agent in its own session, with a note that `main`
   has moved.
 - **Restarts:** when the maintainer wants to restart their machine, say when no agent is

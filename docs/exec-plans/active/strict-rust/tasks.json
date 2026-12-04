@@ -220,18 +220,14 @@
       "id": "same-type-params",
       "title": "Dylint lint: adjacent parameters of the same type, which a caller can swap (TIGER_STYLE.md, Naming)",
       "depends_on": [
-        "literal-and-cfg-forms"
+        "assertion-comment-shape"
       ],
       "owner_paths": [
         "lints/src/same_type_params.rs",
         "lints/src/lib.rs",
         "lints/ui/same_type_params.rs",
         "lints/ui/same_type_params.stderr",
-        "xtask/src/tidy/lints.rs",
-        "xtask/src/tidy/registry.rs",
-        "docs/RULES.md",
-        "apps/taskui/src",
-        "apps/taskui/tests"
+        "xtask/src/tidy/lints.rs"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -253,11 +249,7 @@
         "lints/ui/cfg_test_in_body.stderr",
         "lints/ui/constant_eq.rs",
         "lints/ui/constant_eq.stderr",
-        "xtask/src/tidy/lints.rs",
-        "xtask/src/tidy/registry.rs",
-        "docs/RULES.md",
-        "apps/taskui/src",
-        "apps/taskui/tests"
+        "xtask/src/tidy/lints.rs"
       ],
       "acceptance": [
         "nami_lints::ui",
@@ -269,8 +261,9 @@
       "id": "bans-and-file-rules",
       "title": "Ban exit, abort, forget, leak, thread spawn, f64 min, max, clamp and is_nan, and Rc, Cell, Mutex and macro_rules in nami crates; kernels::math min and max; tidy workspace rules for file kinds, executable bits, text bytes, file size and orphan modules (ADR-0033)",
       "depends_on": [
-        "test-cheat-lints",
-        "miri"
+        "literal-and-cfg-forms",
+        "same-type-params",
+        "test-integrity"
       ],
       "owner_paths": [
         "Cargo.toml",
@@ -282,6 +275,7 @@
         "xtask/fixtures/clippy",
         "xtask/tests/clippy_fixtures.rs",
         "xtask/fixtures/tidy",
+        "xtask/fixtures/workspace",
         "xtask/src/tidy.rs",
         "xtask/src/tidy/rust_source.rs",
         "xtask/src/tidy/workspace.rs",
@@ -364,7 +358,10 @@
         "rust-toolchain.toml",
         "justfile",
         "crates/base",
-        "crates/kernels",
+        "crates/kernels/Cargo.toml",
+        "crates/kernels/src/lib.rs",
+        "crates/kernels/src/reduce.rs",
+        "crates/kernels/src/update.rs",
         "crates/alloc-guard"
       ],
       "acceptance": [
@@ -378,7 +375,8 @@
       "id": "rustdoc-gate",
       "title": "Every ADR, path, style-guide section, rule id and xtask command that a file cites exists, and every #[expect] reason cites a record; every nami crate root starts with the fixed header for its kind, and just check runs rustdoc with warnings denied (ADR-0033)",
       "depends_on": [
-        "bans-and-file-rules"
+        "bans-and-file-rules",
+        "miri"
       ],
       "owner_paths": [
         "justfile",
@@ -392,6 +390,7 @@
         "xtask/src/tidy/rust_source.rs",
         "crates",
         "xtask/fixtures/tidy",
+        "xtask/fixtures/workspace",
         "xtask/src/tidy/registry.rs",
         "docs/RULES.md",
         "apps/taskui/src",
@@ -431,7 +430,8 @@
       "id": "retag-style-guide",
       "title": "Retag the style guide's rules that the strict-rust tidy rules and lints now check, in one owner-reviewed PR",
       "depends_on": [
-        "markdown-title"
+        "markdown-title",
+        "test-cheat-lints"
       ],
       "owner_paths": [
         "docs/TIGER_STYLE.md",
