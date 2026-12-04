@@ -191,7 +191,8 @@ fn test_jobs_are_found_in_every_shape() {
 // mutants`, `cargo-mutants mutants`, a run after a listing on the same line, a job whose key
 // has a comment after it, a run (by `cargo` or by `cargo-mutants`) in a subshell, a
 // substitution, a quoted `bash -c` or against a redirection, a cargo option with or without a
-// value (`-q`, `-C xtask`, `--manifest-path`), and a `--list` in a trailing comment. A listing
+// value (`-q`, `-C xtask`, `--manifest-path`), `cargo` after a just recipe's `@` or a path,
+// cargo-mutants by its path, and a run after quoted text with a ` #` in it. A listing
 // of the mutants (`--list`, also in a `run: >-` block and in a substitution), the install of
 // cargo-mutants, prose that names it, a step's name and a job that runs only the tests are not
 // counted.
@@ -218,7 +219,10 @@ fn mutation_jobs_are_found_in_every_shape() {
         "  binarysubshell:\n    steps:\n      - run: (cd xtask && cargo-mutants mutants)\n",
         "  binarysubstituted:\n    steps:\n      - run: out=$(cargo-mutants mutants)\n",
         "  binaryredirected:\n    steps:\n      - run: cargo-mutants mutants>log\n",
-        "  trailing:\n    steps:\n      - run: cargo mutants --shard 0/2 # --list\n",
+        "  recipe:\n    steps:\n      - run: \"@cargo mutants --shard 0/2\"\n",
+        "  cargopath:\n    steps:\n      - run: ~/.cargo/bin/cargo mutants --shard 0/2\n",
+        "  binarypath:\n    steps:\n      - run: ~/.cargo/bin/cargo-mutants mutants\n",
+        "  hash:\n    steps:\n      - run: echo \"Shard # $SHARD\" && cargo mutants\n",
         "  prose:\n    steps:\n      - run: echo \"cargo-mutants exited with 2\"\n",
         "  list:\n    steps:\n      - run: cargo mutants --list --colors never\n",
         "  quotedlist:\n    steps:\n      - run: out=$(cargo mutants --list)\n",
@@ -248,7 +252,10 @@ fn mutation_jobs_are_found_in_every_shape() {
         "binarysubshell",
         "binarysubstituted",
         "binaryredirected",
-        "trailing",
+        "recipe",
+        "cargopath",
+        "binarypath",
+        "hash",
     ];
     assert_eq!(keys, expected, "every shape, and nothing else");
 }
@@ -546,15 +553,15 @@ fn runs_the_tests(line: &str) -> bool {
 }
 
 /// True if `line`, a job's trimmed line, tests mutants with cargo-mutants: one of the commands
-/// on its command ([`command`]), without a trailing ` #` comment and split at `&&`, `||`, `;`
-/// and `|`, runs cargo-mutants ([`runs_mutants_once`]).
+/// on its command ([`command`]), split at `&&`, `||`, `;` and `|`, runs cargo-mutants
+/// ([`runs_mutants_once`]).
 ///
 /// Known limits:
 /// - A command split over lines by a trailing `\` is read line by line, so `cargo` and `mutants` on
 ///   lines of their own are not matched, and a `--list` on a later line is not seen, so that
 ///   command counts as a run (its job must then install the driver although it needs none, which
-///   errs on the strict side). cargo-mutants called by a path (`~/.cargo/bin/cargo-mutants
-///   mutants`) is not matched.
+///   errs on the strict side). A shell comment is read as part of the command, so a `--list` in it
+///   makes the command a listing.
 /// - Only lines of a workflow's job are read, and of composite actions' manifests and the justfile,
 ///   which `mutants_run_only_from_workflow_jobs` shows run no mutants. A script that a run line
 ///   calls (in a workflow, an action's directory or a recipe) is not read, nor is a program that
@@ -566,24 +573,28 @@ fn runs_mutants(line: &str) -> bool {
     let Some(command) = command(line) else {
         return false;
     };
-    let uncommented = command.split_once(" #").map_or(command, |(before, _)| before);
-    uncommented.split(['&', '|', ';']).any(runs_mutants_once)
+    command.split(['&', '|', ';']).any(runs_mutants_once)
 }
 
 /// True if `command`, one command, runs cargo-mutants on mutants. Its words are split at
 /// whitespace and at quotes, brackets, `$` and redirections, so that a word in a subshell, a
 /// substitution, a quoted `bash -c` or against a redirection is a word of its own. It runs
 /// cargo-mutants when a word `cargo`, or `cargo-mutants` (which, called directly, takes the
-/// subcommand `mutants` too), comes before a word `mutants`, whatever options and values lie
-/// between, such as `+<toolchain>` or `-C <dir>`; and no word is `--list` (`--list=` too),
-/// which only lists the mutants and runs no test.
+/// subcommand `mutants` too: cargo-mutants 27.1.0 alone answers `Usage: cargo <COMMAND>`),
+/// also after a path or a just recipe's `@`, comes before a word `mutants`, whatever options and
+/// values lie between, such as `+<toolchain>` or `-C <dir>`; and no word is `--list` (`--list=`
+/// too), which only lists the mutants and runs no test.
 fn runs_mutants_once(command: &str) -> bool {
     let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
     let words: Vec<&str> = command
         .split(|letter: char| letter.is_whitespace() || separators.contains(&letter))
         .filter(|word| !word.is_empty())
         .collect();
-    let program = words.iter().position(|word| *word == "cargo" || *word == "cargo-mutants");
+    let program = words.iter().position(|word| {
+        let file = word.rsplit('/').next().unwrap_or(word);
+        let name = file.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+        name == "cargo" || name == "cargo-mutants"
+    });
     let invoked = program
         .is_some_and(|start| words.get(start + 1..).is_some_and(|rest| rest.contains(&"mutants")));
     let listing = words.iter().any(|word| *word == "--list" || word.starts_with("--list="));
