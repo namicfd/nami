@@ -181,6 +181,25 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "build-file-form",
+        kind: RuleKind::Source,
+        summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \
+                  it, with no argument that can switch a test off.",
+        detail: "Reads every file named `BUILD.bazel` or `BUILD` that the source walk reads, \
+                 except the protected ones: the root `BUILD.bazel`, everything below \
+                 `bazel/`, `lints/BUILD.bazel` and `xtask/BUILD.bazel` (`CUSTOM_BUILD_FILES`, \
+                 which a test holds to `.github/CODEOWNERS`). The file is tokenized, \
+                 comments and a docstring dropped, and must be exactly \
+                 `load(\"//bazel:cargo_package.bzl\", \"cargo_package\")` and \
+                 `cargo_package(...)` with `name` as a string and `workspace_deps`, `data` \
+                 and `test_data` as lists of strings: no \
+                 `run_tests`, `test_env` or `test_tags`, no other rule or macro, no \
+                 expression. A string with a backslash is reported, since tidy does not \
+                 decode escapes. Not seen: `.bazelignore`, `.bazelrc` and the `bazel/` macros, \
+                 which are protected instead.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "cargo-config-override",
         kind: RuleKind::Source,
         summary: "No cargo configuration file has a `[patch]` or `[source]` table or a \

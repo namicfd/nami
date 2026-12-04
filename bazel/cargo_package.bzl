@@ -18,7 +18,12 @@ not read: no package has one, and a package that adds one needs this macro exten
 Target names: the target named after the package directory is what `bazel run` or a dependent
 wants: the binary when there is one, else the library. With a binary, the library is
 `<name>_lib`. Tests: `<name>_unit_test` (the library's unit tests), `<name>_bin_unit_test` (the
-binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`.
+binary's), `<name>_doc_test`, and `<test>_test` for `tests/<test>.rs`. Files: `all_files`, and
+`sources` for `src/`.
+
+A package's BUILD file is only this macro's `load` and one call of it, without `run_tests`,
+`test_env` or `test_tags` (tidy's `build-file-form`, ADR-20261204-1031): those arguments are
+for the protected BUILD files, such as xtask's.
 """
 
 load("@crates//:crates.bzl", "all_crate_deps", "crate_edition")
@@ -126,6 +131,13 @@ def cargo_package(
     native.filegroup(
         name = "all_files",
         srcs = native.glob(["**"]),
+        visibility = ["//visibility:public"],
+    )
+
+    # The package's sources, for tests that read them (the style guide quotes the kernels).
+    native.filegroup(
+        name = "sources",
+        srcs = native.glob(["src/**"]),
         visibility = ["//visibility:public"],
     )
 

@@ -24,7 +24,7 @@ pub(crate) mod docs;
 #[cfg(test)]
 mod fixtures;
 pub(crate) mod lints;
-mod manifest;
+pub(crate) mod manifest;
 pub mod registry;
 mod rules_doc;
 mod rust_source;
@@ -261,6 +261,9 @@ enum FileKind {
     CompositeAction,
     /// The root `justfile`.
     Justfile,
+    /// A package's Bazel build file: `BUILD.bazel` or `BUILD` outside the protected ones
+    /// ([`manifest::is_package_build_file`]).
+    BuildFile,
     /// Anything else: no rule applies.
     Other,
 }
@@ -292,6 +295,8 @@ impl FileKind {
             Self::CompositeAction
         } else if relative == Path::new("justfile") {
             Self::Justfile
+        } else if manifest::is_package_build_file(relative) {
+            Self::BuildFile
         } else {
             Self::Other
         }
@@ -489,7 +494,8 @@ fn check_files(
 ///
 /// `relative` is the file's path below `root` and decides which rules apply: a Rust source, a
 /// crate or workspace manifest, a cargo configuration file, an ADR, the style guide, a workflow,
-/// a composite action or the root `justfile`. Any other file has no rules and yields nothing.
+/// a composite action, the root `justfile` or a package's Bazel build file. Any other file has
+/// no rules and yields nothing.
 /// `text` is the file's content, which need not be on disk yet.
 /// Context that a rule needs, such as the ADR index, the names of the workspace crates or the
 /// lint tables, is read from `root`.
@@ -540,6 +546,9 @@ fn check_file(root: &Path, relative: &Path, text: &str) -> io::Result<FileReport
         }
         FileKind::CompositeAction | FileKind::Justfile => {
             report.violations = text::check_cargo_locked(relative, text);
+        }
+        FileKind::BuildFile => {
+            report.violations = manifest::check_build_file(relative, text);
         }
         FileKind::Other => {}
     }

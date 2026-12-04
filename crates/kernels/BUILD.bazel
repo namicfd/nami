@@ -3,6 +3,3 @@
 load("//bazel:cargo_package.bzl", "cargo_package")
 
 cargo_package(name = "kernels")
-
-# The style guide quotes these sources (//xtask:style_guide_examples).
-filegroup(name = "sources", srcs = glob(["src/**"]), visibility = ["//visibility:public"])
