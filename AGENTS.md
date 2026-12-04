@@ -297,8 +297,9 @@ The authoritative list is `.github/CODEOWNERS`.
        after `ci` passes (`.github/workflows/review.yml`, #59), posting as
        `nami-reviewer[bot]`: an approval when nothing blocks, otherwise a thread per blocking
        finding. It also runs on every later push while the PR is ready, and reviews only the
-       change since its last verdict (ADR-20261202-0631), so push once more only to fix what
-       it found.
+       change since its last verdict, unless a force-push, a rebase or a merge of `main` that
+       conflicts calls for a full review (ADR-20261202-0631). So push once more only to fix
+       what it found.
 
     Every PR needs that approval or a code owner's to merge, because `main`'s ruleset asks for
     an approval of the last push.
@@ -308,7 +309,8 @@ The authoritative list is `.github/CODEOWNERS`.
       reports and you confirm, then push once. That is one `ci` run and one CI review. Never
       turn a ready PR back into a draft to push fixes: marking it ready again runs `ci` and
       `mutants` again on a head they already tested. Each push to a ready PR dismisses the
-      approval and is reviewed again. That run reads the replies by `nami-agent[bot]` and the
+      approval, and the newest head is reviewed once its `ci` passes; a head that a later push
+      replaces before then is not reviewed. That run reads the replies by `nami-agent[bot]` and the
       code owners (nobody else's), and resolves the threads that the new head fixes or that a
       reply shows to be wrong. A reply alone starts no run: push, or re-run the latest
       `review` run. Never resolve the reviewer's threads yourself; it opens them again.

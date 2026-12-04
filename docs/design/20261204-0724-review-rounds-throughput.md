@@ -54,7 +54,7 @@ The maintainer accepted both changes below on 2026-12-04, relayed by the supervi
    `/review-pr claims` (`.claude/skills/review-pr/SKILL.md`) on the round: on the whole PR the
    first time, and on the change since the head of the reviewer app's last verdict after that,
    which holds the delta that the CI review will read (after a merge of `main`, also `main`'s
-   own changes, which the check skips). One `tigerstyle-reviewer` subagent lists each
+   own changes, which the author tells the checker to leave out). One `tigerstyle-reviewer` subagent lists each
    claim that the changed text makes (ADRs and other documents, doc comments, comments,
    messages, the PR description) and checks it against the tree. The author verifies each claim
    it reports and fixes those that are wrong. It is a focused pass, not a second full review:
@@ -82,8 +82,11 @@ The maintainer accepted both changes below on 2026-12-04, relayed by the supervi
 - The claims check costs one subagent run on the subscription per round. It should catch most
   inaccurate text before the CI review does, so that a PR with a policy ADR needs fewer paid
   rounds.
-- Nothing here loosens a safeguard: every head pushed to a ready PR is still reviewed, and the
-  reviewer app's approval still means what ADR-20261202-0631 says.
+- Nothing here loosens a safeguard. As under the toggle, the newest head of a ready PR is
+  reviewed once its `ci` passes, and a head that a later push replaces before then is
+  cancelled and not reviewed; the delta of the newest head covers every change since the last
+  verdict, so nothing in between goes unreviewed. The reviewer app's approval still means what
+  ADR-20261202-0631 says.
 - **Known gaps:**
   - **Neither rule is checked.** Nothing checks that a round was one push, or that the claims
     check ran, as ADR-20261129-0635 already notes for the local review. GitHub's timeline of a
