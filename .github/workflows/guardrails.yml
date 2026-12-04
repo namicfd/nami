@@ -184,6 +184,9 @@ jobs:
         id: prior
         if: github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork
         continue-on-error: true
+        # Half of the job's two minutes, so that a slow search or download ends this step,
+        # which may fail, and never the job.
+        timeout-minutes: 1
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -212,6 +215,7 @@ jobs:
             >> "${GITHUB_STEP_SUMMARY}"
       - uses: actions/upload-artifact@v7
         if: steps.prior.outputs.found == 'true'
+        continue-on-error: true
         with:
           name: ratchet-prior
           path: ${{ runner.temp }}/prior/observations.json

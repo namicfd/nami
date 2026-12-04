@@ -144,11 +144,11 @@ pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: 
         if changed.is_empty() {
             continue;
         }
-        // A key that cannot be read only leaves the runs without one, to be run afresh.
-        let key = reuse::Key::of(base, head, workspace.name, &changed).ok();
+        let key = own_key(base, head, workspace, &changed);
         let keyed = |mut run: Run| {
-            let text = key.as_ref().map(reuse::Key::text);
-            let _new = text.map(|line| run.files.insert(reuse::KEY.to_owned(), Some(line)));
+            if let Some(own) = &key {
+                let _replaced = run.files.insert(reuse::KEY.to_owned(), Some(own.text()));
+            }
             run
         };
         let earlier = tools.prior.as_ref().zip(key.as_ref());
@@ -182,6 +182,25 @@ pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: 
             Ok(Some(null)) => observed.runs.push(keyed(null)),
             Ok(None) => {}
             Err(reason) => observed.fail(Step::NullRun, format!("{}: {reason}", workspace.name)),
+        }
+    }
+}
+
+/// The outcome key of `workspace`, whose `changed` files are mutated, for the observer's own
+/// runs. A key that cannot be read leaves them without one, to be run afresh, and says why on
+/// stderr, so that a lost reuse can be traced.
+fn own_key(
+    base: &Path,
+    head: &Path,
+    workspace: &Workspace,
+    changed: &[&String],
+) -> Option<reuse::Key> {
+    assert!(!changed.is_empty(), "a key is made only for a workspace with mutated files");
+    match reuse::Key::of(base, head, workspace.name, changed) {
+        Ok(key) => Some(key),
+        Err(error) => {
+            eprintln!("ratchet observe: {} runs record no outcome key: {error}", workspace.name);
+            None
         }
     }
 }

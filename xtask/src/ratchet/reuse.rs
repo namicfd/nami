@@ -1,9 +1,9 @@
 //! Outcomes of mutation testing reused by a later observation with the same inputs
 //! (ADR-20261204-1241, amending ADR-0022): the outcome key.
 //!
-//! A pull request is observed again on every push, and each observation used to run every
-//! mutant of its rule-path diff again, about ten minutes for a tidy change, even when the push
-//! changed nothing that those runs depend on: a merge of `main` that brought no change to the
+//! A pull request is observed again on every push. Without `--prior`, an observation runs every
+//! mutant of its rule-path diff, about ten minutes for a tidy change, even when the push changed
+//! nothing that those runs depend on: a merge of `main` that brought no change to the
 //! workspace's inputs, or a fix to an ADR. So the observer may be given the pull request's
 //! previous observation (`--prior`). A workspace whose [`Key`] equals the key that the previous
 //! mutation run recorded takes that run and its null-mutant run as they are, marked
@@ -24,8 +24,8 @@
 //!
 //! **The judge** computes the key of the trees that the evidence observed and compares it with
 //! the one that a reused run records ([`check`]). Another key, or none, is no verdict: the
-//! outcomes were tested on other inputs. A run that was not reused is judged as before, so
-//! observations made before this module existed, without keys, are still read.
+//! outcomes were tested on other inputs. A run that records no [`REUSED`] is judged as it is,
+//! so observations without keys are read too.
 //!
 //! **What the key leaves out:** files outside the inputs that a test reads from the checkout at
 //! run time, such as the workflows and ADRs that some xtask tests read, and the versions of
@@ -34,9 +34,9 @@
 //! every change to the trusted core ([`super::carry`]), so evidence reused under this key is
 //! never older, by what it leaves out, than the evidence that a merge already accepts.
 //!
-//! **Extending the key:** a store of nightly outcomes keys each mutant, not each
-//! workspace. That adds the mutated function's text and the mutation to [`Key`], and keeps
-//! [`Key::text`] as the one form that is recorded and compared, with a new [`VERSION`].
+//! **Extending the key:** a key per mutant, rather than per workspace, would add the mutated
+//! function's text and the mutation to [`Key`], and keep [`Key::text`] as the one form that is
+//! recorded and compared, under a new [`VERSION`].
 
 use std::path::Path;
 use std::{fs, io};

@@ -1223,7 +1223,7 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
 // Goal: an observation given the previous one takes its mutation and null-mutant runs when the
 // workspace's inputs and diff are the same, and runs no mutant (ADR-20261204-1241): a new
 // document leaves them, and the judge passes with a note. A new test in the workspace runs them
-// again. A reused run judged against trees whose key differs is no verdict.
+// again. A reused run judged against trees whose key differs is no verdict, the null run too.
 #[test]
 fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     let case = Case::new("reused");
@@ -1250,6 +1250,13 @@ fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
     assert!(verdict.line().starts_with("ratchet: pass (additive)"), "{}", verdict.summary());
     let reused = verdict.notes.iter().any(|note| note.contains("reuses the outcomes"));
     assert!(reused, "{}", verdict.summary());
+    let mut mixed = second.clone();
+    let other = "outcome-key-1 xtask inputs 0000000000000000 diff 0000000000000000";
+    for run in mixed.runs.iter_mut().filter(|run| run.mode == "null") {
+        let _replaced = run.files.insert("key".to_owned(), Some(other.to_owned()));
+    }
+    let null = judge(&case.base(), &case.head(), &mixed, &tools).expect_err("another null key");
+    assert!(null.contains("the null run of xtask reuses") && null.contains("other inputs"));
     write(&case.head(), "xtask/tests/later.rs", "// A new test is an input.\n");
     let mut moved = second.clone();
     moved.head = tree::fingerprint(&case.head()).expect("readable").0;
