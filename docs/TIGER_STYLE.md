@@ -459,13 +459,16 @@ finite-volume codes, and especially in agent-written ones.
   a flux). Use them only where the function cites the equations they come from.
   Everything else is written out: `wave_speed_max`, not `smax`; `index`, not `idx`. No other name
   but a generic parameter is shorter than three characters, and none contains `tmp`, `temp`,
-  `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data` or `info` as a word.
-  A short or abbreviated name that a trait chose wins over this rule: an implementation keeps the
-  trait's names for its methods, their parameters and its associated items, such as `f` in `fmt`
-  and `ptr` in `GlobalAlloc`. The exceptions are syn's `Visit` and the conversions `From`,
-  `TryFrom` and `FromStr`, whose parameters the code names (ADR-20261202-2241). Scripts use long
-  flags (`--force`, not `-f`). `[clippy:min_ident_chars]` `[clippy:disallowed_names]`
-  `[tidy:abbreviation]` `[review]`
+  `val`, `idx`, `buf`, `ctx`, `cfg`, `src`, `dst`, `cnt`, `res`, `ret`, `data`, `info` or `ptr`
+  as a word. A short or abbreviated name that a trait chose for an implementation's methods,
+  their parameters or its associated items is exempt where the implementation may not rename it
+  (`renamed_function_params`), such as `f` in `fmt` and `ptr` in `GlobalAlloc`; syn's `Visit` and
+  the conversions `From`, `TryFrom` and `FromStr` leave their parameters' names to the code
+  (ADR-20261202-2241). The check of a name's words spares such names. The checks of a whole
+  name's length and of whole forbidden names cannot tell them apart and spare only the allowed
+  symbols, such as `f`: a trait's other short parameter names, such as `n` in `Iterator::nth`,
+  are reported there. Scripts use long flags (`--force`, not `-f`). `[clippy:min_ident_chars]`
+  `[clippy:disallowed_names]` `[tidy:abbreviation]` `[review]`
 - **Put units and qualifiers last,** ordered by descending significance:
   - `wave_speed_max`, `dt_max`, `density_floor`, `time_end_s`, `cells_interior_count`;
   - not `max_wave_speed`.
