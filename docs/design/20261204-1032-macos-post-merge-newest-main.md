@@ -1,0 +1,80 @@
+# ADR-20261204-1032: The macOS post-merge gate checks the newest main
+
+- Date: 2026-12-04
+- Deciders: maintainer
+- Amends: ADR-0009 (Post-merge checks: the bot "bisects to the merge that caused it, reverts it
+  automatically", for the macOS job only)
+- Summary: `post-merge.yml`'s `gate (macOS arm64)` runs in one concurrency group that never
+  cancels a running job: at most one runs and one waits, and a newer push replaces the waiting
+  one. It checks the newest `main`, not every merge, so a macOS failure may first need
+  bisecting over the merges it skipped.
+
+## Context
+
+ADR-0009 runs the slow and cross-platform checks after merge, on `main` or nightly, and says
+that when one fails, the merge that caused it is found and reverted. `post-merge.yml` had no
+concurrency group, so every push to `main` started its own `gate (macOS arm64)` job, and every
+pull request that touches `xtask/**` or `apps/**` starts `taskui (macos)` besides. On busy
+days that is dozens of macOS jobs, all competing for GitHub's macOS arm64 runners.
+
+Between 2026-12-01 and 2026-12-03, 13 `gate (macOS arm64)` jobs on `main` ended after 15
+minutes without ever getting a runner: no steps ran, and each check run reads "The job was not
+acquired by Runner of type hosted even after multiple attempts", with GitHub's notice that
+macOS arm64 runners are short of capacity (#389). A job that never ran checked nothing, and its
+red result was noise beside the real ones.
+
+The maintainer decided on 2026-12-04, as relayed by the chief-of-staff session, that the macOS
+post-merge gate checks only the newest `main`.
+
+## Decision
+
+1. **One macOS gate at a time.** The job `macos` (`gate (macOS arm64)`) of `post-merge.yml`
+   has the job-level `concurrency: { group: post-merge-macos, cancel-in-progress: false }`.
+   A running job is never cancelled. At most one more waits; when a newer run of the workflow
+   (a push to `main`, the nightly schedule or a dispatch) reaches the job, GitHub cancels the
+   waiting one and the newer one waits instead. So the gate checks the newest `main` that was
+   waiting when the running job finished, not every merge.
+2. **A macOS failure is bisected before it is reverted.** ADR-0009's rule still holds: the
+   merge that caused the failure is reverted, not fixed forward. But the failing commit may
+   contain several merges that no macOS job checked, so finding the one that caused it may
+   need a bisect over them (on a macOS runner, or locally on Apple Silicon) instead of reading
+   it off the failing run.
+3. **Only the macOS gate.** The other post-merge jobs, and the pull requests' `taskui (macos)`,
+   keep running as before.
+
+## Enforcement
+
+The `concurrency:` key of the `macos` job in `.github/workflows/post-merge.yml`, which is
+code-owned. Rule 2 has no mechanism: the bisect-and-revert bot of ADR-0009 is not built yet,
+and whoever triages a macOS failure bisects by hand.
+
+## Consequences
+
+- At most two `gate (macOS arm64)` jobs exist at a time, one running and one waiting, instead
+  of one per merge. Fewer jobs wait for GitHub's macOS arm64 runners, so fewer end without
+  one. A job can still fail to get a runner when GitHub has none; that remains noise, now
+  rarer.
+- A replaced job shows as cancelled in its run. That is not a failure: a newer commit, which
+  contains the cancelled one's, was checked instead.
+- A macOS regression is found later on busy days, at the next commit whose job runs, and its
+  cause is a range of merges rather than one. The bisect-and-revert bot, when it is built,
+  needs to handle that range for this job.
+
+## Alternatives considered
+
+- **Keep one job per push.** Rejected by the maintainer: on busy days the jobs that never get
+  a runner are noise that hides the real failures, and they compete with the pull requests'
+  `taskui (macos)`.
+- **`cancel-in-progress: true`.** A busy day would cancel every job before it finished, so
+  `main` might go a whole day without a finished macOS check.
+- **Run the macOS gate only nightly.** Simpler, but a regression would surface up to a day
+  later, even on quiet days when every merge could have been checked.
+
+## Evidence
+
+- #389: the 13 runs whose macOS job never got a runner, 46684028435 to 47192402216, between
+  2026-12-01 and 2026-12-03.
+- GitHub's concurrency semantics, at most one running and one pending job per group, a newer
+  pending one replacing the older:
+  [GitHub docs](https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs).
+- The maintainer's decision of 2026-12-04, as relayed by the chief-of-staff session.
