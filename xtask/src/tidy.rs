@@ -356,8 +356,9 @@ pub fn check_with_policy(root: &Path, policy_root: &Path) -> io::Result<Vec<Viol
 /// sources' part alone, and a source edit the documents'.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
-    /// Every file the walk lists, which is every file but the documents under `docs/`, with the
-    /// rules that add up over them: the `#[expect]` budget and each crate's assertion density.
+    /// Every file the walk lists ([`files_below`]), which leaves out the documents under `docs/`,
+    /// with the rules that add up over them: the `#[expect]` budget and each crate's assertion
+    /// density.
     Sources,
     /// The documents with rules (the ADRs and the style guide), the plans, the ADR indexes, and
     /// the documents generated from the registry.
