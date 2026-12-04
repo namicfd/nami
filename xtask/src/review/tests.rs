@@ -988,3 +988,28 @@ fn only_the_writer_takes_the_review_token() {
     let review = ("GH_TOKEN".to_owned(), Some("write".to_owned()));
     assert_eq!(environment(&writes), [review, removed]);
 }
+
+// Goal: wired as in production, every read goes to the first client and every write to the
+// second, the reviewer app's (ADR-0023, rule 2).
+// Method: `execute_wired`, which `run` calls with the clients in the order that `clients`
+// returns them. The second fake's PR has moved on to another head, so a read from it posts
+// nothing; a write to the first fake shows in its own record.
+#[test]
+fn reads_and_writes_go_to_their_own_clients() {
+    let open = || pull("nami-agent[bot]", Account::App, "fix");
+    let moved = PullFacts { head_sha: "e".repeat(40), ..open() };
+    let clients = (fake(open(), vec![thread("T1")]), fake(moved, vec![thread("T1")]));
+    let path = env::temp_dir().join(format!("nami-review-wired-{}", process::id()));
+    fs::write(&path, answer(r#""T1""#)).expect("the result file is written");
+    let file = path.display().to_string();
+    let arguments = ["post", "--pr", "1", "--head", HEAD, "--result", &file];
+    let output = super::execute_wired(&crate::workspace_root(), &clients, REVIEWER, &arguments);
+    fs::remove_file(&path).expect("the result file is removed");
+    let printed = output.expect("the review is posted");
+    assert!(printed.starts_with("APPROVE on #1"), "{printed}");
+    let (reads, writes) = &clients;
+    assert!(reads.writes.borrow().is_empty(), "the reading client writes nothing");
+    let posted = writes.writes.borrow();
+    assert_eq!(posted[0], "resolve T1", "{posted:?}");
+    assert!(posted[1].contains(r#""event": "APPROVE""#), "{posted:?}");
+}
