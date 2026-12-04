@@ -25,9 +25,10 @@ it leaves open. It does not reopen the decision.
 cargo-mutants builds every mutant on its own. At the spike's load, a mutant cost about 31 s,
 nearly all of it build (`docs/research/mutants-c-spike.md`). The whole of `xtask`, 4,993
 cargo-mutants mutants in the spike's count, comes to about 43 h of one job. That is why the
-nightly rotates over seven nights (ADR-20261202-1025) and why an outcome store was built (#435). cargo-gamma, from
-Microsoft's `ox-tools`, compiles all mutants of a crate into one build (mutant schemata). It
-picks the active mutant at run time through the environment variable `GAMMA_ACTIVE`.
+nightly rotates over seven nights (ADR-20261202-1025) and why an outcome store was built
+(#435). cargo-gamma, from Microsoft's `ox-tools`, compiles all mutants of a crate into one
+build (mutant schemata). It picks the active mutant at run time through the environment
+variable `GAMMA_ACTIVE`.
 
 The trial in `docs/research/mutants-c-spike.md` (section "cargo-gamma trial", PR #434) ran
 cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its findings:
@@ -79,8 +80,8 @@ cargo-gamma 0.8.0 against cargo-mutants 27.1.0 on the spike's three samples. Its
      and every setting passed by the base's ratchet code. That is a tightening: today
      cargo-mutants reads the head's `.cargo/mutants.toml`, so the head's exclusions shape the
      ratchet's run. Under gamma the head cannot choose any setting through a `gamma.toml`.
-     The judge reads gamma's listing (`cargo gamma list mutants --in-diff`), its JSON report and its exit code, and they must
-     agree. It maps the verdicts as follows:
+     The judge reads gamma's listing (`cargo gamma list mutants --in-diff`), its JSON report
+     and its exit code, and they must agree. It maps the verdicts as follows:
      - `killed` is caught;
      - `survived` and `uncovered` are missed, and so are findings;
      - `timeout` and `outofmem` are neither caught nor missed, so the run gets no verdict, as a
