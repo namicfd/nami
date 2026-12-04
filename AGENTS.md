@@ -18,8 +18,9 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   Neither is committed (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
 - `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
-- `cargo xtask ratchet --base . --head <your tree> --no-review`: run inside a checkout of `main` to
-  see the findings and the class (`additive` or `edit`) of your rule change (ADR-0022). Without
+- `cargo xtask ratchet --base . --head <your tree> --no-review --no-mutants`: run inside a
+  checkout of `main` to see the findings and the class (`additive` or `edit`) of your rule change
+  (ADR-0022). `--no-mutants` skips mutation testing, as CI does (ADR-20261204-2002). Without
   the reviews the review check is skipped, which is missing evidence, so for a change to rule
   paths the local verdict line says `no verdict` even when CI would pass. Read the findings and
   the unproven items above it.
@@ -86,7 +87,7 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   optimisations: without them everything still works, only slower. When the goal is to save
   resources, switch over rather than run old and new side by side. Do not add an expensive
   check, such as mutation testing, to every PR, or make one blocking there, unless it becomes
-  very cheap; the advisory per-PR `mutants` workflow stays until a change of its own.
+  very cheap; until ADR-20261204-2002 is superseded, no mutation testing runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
   that silences a check or skips a test still breaks "When a check fails".
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
@@ -223,8 +224,9 @@ The protected paths are:
     fixtures and UI cases, new rule and ban rows): it merges on the required `ratchet` check's
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,
     and its approval is what satisfies the ruleset's last-push rule). The check proves
-    that every case `main` writes down still holds, the rule tables only tighten, and mutation
-    testing misses nothing; an open request for changes or thread by the reviewer app
+    that every case `main` writes down still holds and the rule tables only tighten (no
+    mutation testing on a PR: the nightly mutates `xtask` after merge, and the lint library
+    not at all, ADR-20261204-2002); an open request for changes or thread by the reviewer app
     (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
     new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full
@@ -340,8 +342,8 @@ The authoritative list is `.github/CODEOWNERS`.
       one push, while the PR stays ready** (ADR-20261204-0724): commit them all, run
       `/review-pr claims <head of the reviewer's last verdict>` on them and fix what it
       reports and you confirm, then push once. That is one `ci` run and one CI review. Never
-      turn a ready PR back into a draft to push fixes: marking it ready again runs `ci` and
-      `mutants` again on a head they already tested. Each push to a ready PR dismisses the
+      turn a ready PR back into a draft to push fixes: marking it ready again runs `ci`
+      again on a head it already tested. Each push to a ready PR dismisses the
       approval, and the newest head is reviewed once its `ci` passes; a head that a later push
       replaces before then is not reviewed. That run reads the replies by `nami-agent[bot]` and the
       code owners (nobody else's), and resolves the threads that the new head fixes or that a

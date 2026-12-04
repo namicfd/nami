@@ -58,7 +58,8 @@ jobs:
 
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
-  # cargo, dylint and cargo-mutants, as a pull request's run and then as the merge group's. They
+  # cargo, dylint and cargo-mutants, as a pull request's run and then as the merge group's, with
+  # the mutation testing that CI's ratchet leaves out (ADR-20261204-2002). They
   # are `#[ignore]` in the gate, being past nextest's limit; here they run nightly. A failure
   # means one of three things. The ratchet no longer passes them as additive, which is a
   # regression. A live file no longer holds one of their anchors exactly once: the test names
@@ -109,7 +110,7 @@ jobs:
       NIGHTS: 7
       # A shard of 250 mutants needs about 60 to 85 minutes at 15 to 20 seconds a mutant, and
       # fits the shard step's 185 even at 43 seconds, the slowest seen on a slice of slow
-      # tests (a `mutants.yml` shard), with the baseline's minute or two. A missed
+      # tests (a shard of a pull request's diff), with the baseline's minute or two. A missed
       # mutant runs the whole suite (about a minute), so a shard with many misses takes longer,
       # and says so if it runs out of time.
       PER_SHARD: 250
