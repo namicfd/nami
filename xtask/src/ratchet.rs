@@ -74,7 +74,7 @@
 use std::mem;
 
 use crate::issue::trust::Trust;
-use crate::pr;
+use crate::{doctor, pr};
 
 pub mod canonical;
 pub mod carry;
@@ -92,6 +92,7 @@ pub mod review;
 pub mod scope;
 pub mod source;
 pub mod tree;
+mod workspace_cases;
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -104,9 +105,13 @@ use tree::Scratch;
 
 /// Variables that the tools the ratchet runs never inherit: the GitHub token, which only the
 /// review check needs, and the overrides of rustup and cargo, so that each tree's pinned
-/// toolchain and own target directory apply.
+/// toolchain and own target directory apply. [`cargo`] sets `RUSTUP_TOOLCHAIN` again, to the
+/// channel that the tree pins.
 const WITHHELD_VARIABLES: [&str; 5] =
     ["GH_TOKEN", "GITHUB_TOKEN", "RUSTUP_TOOLCHAIN", "RUSTUP_TOOLCHAIN_SOURCE", "CARGO_TARGET_DIR"];
+
+/// The file that pins a toolchain, in a tree's root and in its `lints/`.
+const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
 
 /// What the tools the ratchet runs are told about color: none. The ratchet parses what they
 /// print, so their output must not depend on the caller's environment: CI sets
@@ -149,6 +154,8 @@ pub enum Check {
     RuleSet,
     /// The base's tidy fixtures hold through the head's tidy.
     TidyCorpus,
+    /// The base's workspace cases hold through the head's `tidy --root`.
+    WorkspaceCorpus,
     /// The base's lint UI cases hold through the head's lint library.
     LintCorpus,
     /// The head's commands report the base's cases planted in the head tree.
@@ -167,6 +174,7 @@ impl Check {
         match self {
             Self::RuleSet => "rule-set",
             Self::TidyCorpus => "tidy-corpus",
+            Self::WorkspaceCorpus => "workspace-corpus",
             Self::LintCorpus => "lint-corpus",
             Self::EndToEnd => "end-to-end",
             Self::Mutants => "mutants",
@@ -195,7 +203,7 @@ pub enum Step {
     /// commits judged and the seed.
     Observations,
     /// The head's recorded tidy runs on the base's planted fixtures, which is also the tidy half
-    /// of end to end.
+    /// of end to end, and on the base's workspace cases.
     TidyCorpus,
     /// The lint corpus's cases and the base library's expectations.
     LintCorpus,
@@ -815,9 +823,9 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 ///
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
-/// what was already observed: the fingerprints, the tidy corpus with end to end, the lint library,
-/// the lint cases, the head's own lint cases, and the mutation and null-mutant runs of each
-/// workspace. The judge's step for a phase fails on its recorded failure.
+/// what was already observed: the fingerprints, the tidy corpus with end to end, the workspace
+/// cases, the lint library, the lint cases, the head's own lint cases, and the mutation and
+/// null-mutant runs of each workspace. The judge's step for a phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -966,6 +974,7 @@ pub fn judge_with(
     let here = observed.ok().filter(|_| verdict.progress.observed);
     let compared = Compared { base, head, tools };
     corpus::judge(&compared, here, &mut verdict);
+    workspace_cases::judge(&compared, here, &mut verdict);
     let is_changed = !scoped || verdict.changed.iter().any(|path| scope::is_lint_tooling(path));
     let lint_tooling = if is_changed { LintTooling::Changed } else { LintTooling::Unchanged };
     lint::judge(&compared, here, lint_tooling, &mut verdict);
@@ -1082,7 +1091,8 @@ fn rule_set_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
                 for rule in uncovered {
                     let message = format!(
                         "rule {rule} has code in a rule path and no firing case in the base; \
-                         give it a fixture first, or move its code to the core (ADR-0022)"
+                         give it a fixture or a workspace case first, or move its code to the \
+                         core (ADR-0022, ADR-20261204-0428)"
                     );
                     verdict.record(Finding::new(source::REGISTRY, Check::RuleSet, message));
                 }
@@ -1095,7 +1105,8 @@ fn rule_set_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
             for rule in uncovered {
                 let message = format!(
                     "the new rule {rule} has code in a rule path and no firing case in the head; \
-                     add its fixture to `xtask/fixtures/tidy/` in this PR (ADR-0022)"
+                     add its fixture to `xtask/fixtures/tidy/`, or for a workspace rule its \
+                     case to `xtask/fixtures/workspace/<id>/`, in this PR (ADR-0022)"
                 );
                 verdict.record(Finding::new(source::REGISTRY, Check::RuleSet, message));
             }
@@ -1379,7 +1390,7 @@ pub fn settled(base: &Path, tools: &Tools<'_>, mut verdict: Verdict) -> Result<V
 
 /// Builds the head's xtask with `cargo` and returns the binary.
 fn build_xtask(cargo: &OsStr, head: &Path) -> Result<PathBuf, String> {
-    let mut command = command(cargo, head);
+    let mut command = self::cargo(cargo, head, head)?;
     let _command =
         command.args(["build", "--locked", "--quiet", "--package", "xtask", "--bin", "xtask"]);
     let output = output(&mut command, "`cargo build` of the head's xtask")?;
@@ -1416,6 +1427,33 @@ fn command(program: impl AsRef<OsStr>, directory: &Path) -> Command {
         "every command the ratchet runs prints without color"
     );
     command
+}
+
+/// A command for `cargo` in `directory`, as [`command`] makes it, with `RUSTUP_TOOLCHAIN` set to
+/// the channel of the [`TOOLCHAIN_FILE`] in the directory `pinned`. rustup reads that file only
+/// in the directory that cargo runs in and above it, and the UI-case packages in the work
+/// directory can be outside every tree, as CI's `--work` is, where rustup takes its default
+/// toolchain, which a runner need not have. So every cargo the ratchet runs names its toolchain.
+///
+/// # Errors
+///
+/// Returns why not: the file cannot be read or names no channel.
+fn cargo(cargo: &OsStr, pinned: &Path, directory: &Path) -> Result<Command, String> {
+    let file = pinned.join(TOOLCHAIN_FILE);
+    let text = fs::read_to_string(&file)
+        .map_err(|error| format!("cannot read {}: {error}", file.display()))?;
+    let channel = doctor::toolchain_channel(&text).ok_or_else(|| {
+        format!("{} names no toolchain: it needs a `channel = \"...\"` line", file.display())
+    })?;
+    let mut command = command(cargo, directory);
+    let _toolchain = command.env("RUSTUP_TOOLCHAIN", &channel);
+    assert!(
+        command.get_envs().any(|set| {
+            set == (OsStr::new("RUSTUP_TOOLCHAIN"), Some(OsStr::new(channel.as_str())))
+        }),
+        "every cargo the ratchet runs names the toolchain its tree pins"
+    );
+    Ok(command)
 }
 
 /// Runs `command` to the end and returns its output; `what` names it in the error.
@@ -1475,6 +1513,45 @@ mod tests {
         assert_ne!(tools(Some("p"), None).seed("c", "t"), tools(Some("q"), None).seed("c", "t"));
         let fixed = Tools { seed: Some(3), ..tools(Some("p"), None) };
         assert_eq!(fixed.seed("c", "t"), 3);
+    }
+
+    // Goal: a cargo command names the channel of the toolchain file it is given, in place of
+    // the inherited `RUSTUP_TOOLCHAIN`, whatever directory it runs in, and a file that is
+    // missing or names no channel is an error, never a fallback to rustup's default.
+    #[test]
+    fn cargo_names_the_pinned_toolchain() {
+        use std::ffi::OsStr;
+
+        use crate::tidy::scratch::Scratch;
+        let scratch = Scratch::new("ratchet-cargo-toolchain");
+        scratch.write("tree/lints/keep.txt", "");
+        scratch.write("outside/keep.txt", "");
+        let tree = scratch.root().join("tree");
+        let outside = scratch.root().join("outside");
+        let missing = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
+        assert!(missing.starts_with("cannot read") && missing.contains("rust-toolchain"));
+        scratch.write("tree/rust-toolchain.toml", "[toolchain]\nprofile = \"minimal\"\n");
+        let none = super::cargo(OsStr::new("cargo"), &tree, &outside).unwrap_err();
+        assert!(none.contains("names no toolchain"), "{none}");
+        scratch.write("tree/rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.0\"\n");
+        scratch.write("tree/lints/rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-x\"\n");
+        let toolchain = |pinned: &Path, directory: &Path| {
+            let command = super::cargo(OsStr::new("cargo"), pinned, directory).unwrap();
+            let named = command.get_envs().find(|(name, _)| *name == "RUSTUP_TOOLCHAIN");
+            named.and_then(|(_, value)| value).map(|value| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(toolchain(&tree, &outside).as_deref(), Some("1.100.0"));
+        let lints = tree.join("lints");
+        assert_eq!(toolchain(&lints, &lints).as_deref(), Some("nightly-x"));
+    }
+
+    // Goal: `Compared` shows its two trees; its tools hold trait objects, so they are elided.
+    #[test]
+    fn compared_debug_shows_the_trees() {
+        let tools = super::plain_tools();
+        let compared =
+            super::Compared { base: Path::new("base"), head: Path::new("head"), tools: &tools };
+        assert_eq!(format!("{compared:?}"), r#"Compared { base: "base", head: "head", .. }"#);
     }
 
     // Goal: observations of another commit or another PR head are no verdict; observations

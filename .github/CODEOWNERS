@@ -46,11 +46,14 @@
 /lints/src/
 /lints/ui/
 /xtask/fixtures/tidy/
+/xtask/fixtures/workspace/
 /xtask/src/tidy/docs.rs
 /xtask/src/tidy/lints.rs
 /xtask/src/tidy/manifest.rs
 /xtask/src/tidy/registry.rs
+/xtask/src/tidy/rules_doc.rs
 /xtask/src/tidy/rust_source.rs
 /xtask/src/tidy/style_guide.rs
 /xtask/src/tidy/text.rs
 /xtask/src/tidy/tokens.rs
+/xtask/src/tidy/workspace.rs
