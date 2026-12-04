@@ -88,6 +88,7 @@ mod lint;
 mod mutants;
 pub mod observations;
 pub mod plant;
+mod reuse;
 pub mod review;
 pub mod scope;
 pub mod source;
@@ -404,6 +405,10 @@ pub struct Tools<'a> {
     /// the judge reads instead of the observations' when the rule-path diffs are identical
     /// ([`carry`]), or why it could not be read; `None` reads the observations'.
     pub carried: Option<Result<carry::Carried, String>>,
+    /// For `observe`: the pull request's previous observation, whose mutation and null-mutant
+    /// runs a workspace with the same outcome key takes instead of running them ([`reuse`]);
+    /// `None` runs them all.
+    pub prior: Option<Observations>,
     /// Faults for the fault-injection test; [`Faults::default`] everywhere else.
     pub faults: Faults<'a>,
 }
@@ -1149,14 +1154,24 @@ fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict
     }
     classify_step(base, head, tools, verdict);
     carry_step(base, head, tools, verdict);
-    let evidence = match &tools.carried {
-        None => observed,
-        Some(Ok(carried)) if !verdict.has_failed(Step::Carry) => Some(&carried.observations),
-        Some(_) => None,
+    let (evidence, trees) = match &tools.carried {
+        None => (observed, (base, head)),
+        Some(Ok(carried)) if !verdict.has_failed(Step::Carry) => {
+            (Some(&carried.observations), (carried.base.as_path(), carried.head.as_path()))
+        }
+        Some(_) => (None, (base, head)),
     };
     let (rule_paths, owned_class) = (verdict.rule_paths.clone(), verdict.class.clone());
     let class = owned_class.as_ref();
-    let inputs = mutants::Inputs { base, head, rule_paths: &rule_paths, evidence, tools, class };
+    let inputs = mutants::Inputs {
+        base,
+        head,
+        rule_paths: &rule_paths,
+        evidence,
+        observed: trees,
+        tools,
+        class,
+    };
     mutants::judge(&inputs, verdict);
     review_gate(base, tools, verdict);
     conclude(verdict);
@@ -1445,6 +1460,7 @@ pub(crate) fn plain_tools() -> Tools<'static> {
         pr_head: None,
         commit: None,
         carried: None,
+        prior: None,
         faults: Faults::default(),
     }
 }

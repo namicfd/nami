@@ -12,6 +12,7 @@
 //!    | --no-review)                                           judge and neither
 //!   [--commits <base>..<head>]                                judge and neither
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
+//!   [--prior <file>]                                          observe
 //!   [--no-mutants] [--work <dir>]                             all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
 //! ```
@@ -24,7 +25,10 @@
 //! from a seed of the head's content, so that a re-run draws the same ones. `--carried` names a
 //! directory with a pull request's `observations.json` and the trees `base/` and `head/` it
 //! observed; a merge group's judge reads its mutation evidence when the rule-path diffs are
-//! identical, and gives no verdict otherwise ([`super::carry`]).
+//! identical, and gives no verdict otherwise ([`super::carry`]). `--prior` names the pull
+//! request's previous `observations.json`, whose mutation and null-mutant runs a workspace
+//! with the same outcome key takes instead of running them ([`super::reuse`]); one that cannot
+//! be read is left out, with a warning, and every mutant runs.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -45,7 +49,7 @@ const EXIT_NO_VERDICT: u8 = 2;
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
-                     [--commit <sha>] [--carried <dir>] \
+                     [--commit <sha>] [--carried <dir>] [--prior <file>] \
                      [--no-mutants] [--head-xtask <file>] [--seed <number>] [--work <dir>]";
 
 /// True for a full commit hash.
@@ -95,6 +99,9 @@ struct Arguments {
     /// A directory with a pull request's observation and the trees it observed, whose mutation
     /// evidence a merge group's judge reads ([`super::carry`]).
     carried: Option<PathBuf>,
+    /// `--prior`: the pull request's previous observations, whose mutation runs `observe`
+    /// may reuse ([`super::reuse`]).
+    prior: Option<PathBuf>,
 }
 
 /// The value `text` of the option `option`, parsed as a number.
@@ -110,8 +117,8 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         _ => ("", command_line),
     };
     let mut rest = options.iter();
-    let (mut base, mut head, mut pull, mut reviewer, mut no_review) =
-        (None, None, None, None, NoReview::Absent);
+    let (mut base, mut head, mut pull, mut reviewer, mut no_review, mut prior) =
+        (None, None, None, None, NoReview::Absent, None);
     let (mut pull_head, mut commits, mut commit, mut carried) = (None, None, None, None);
     let (mut mutants, mut head_xtask, mut seed, mut work, mut file) =
         (true, None, None, None, None);
@@ -136,6 +143,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--out" if subcommand == "observe" => file = Some(PathBuf::from(value()?)),
             "--observations" if subcommand == "judge" => file = Some(PathBuf::from(value()?)),
             "--carried" if subcommand == "judge" => carried = Some(PathBuf::from(value()?)),
+            "--prior" if subcommand == "observe" => prior = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown option `{other}`; {USAGE}")),
         }
     }
@@ -161,6 +169,7 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
         seed,
         work,
         carried,
+        prior,
     })
 }
 
@@ -234,6 +243,19 @@ fn work_directory(work: Option<&Path>, head: &Path) -> Result<PathBuf, String> {
         ));
     }
     Ok(chosen)
+}
+
+/// The prior observations in `file`, or `None`, with a warning, if they cannot be read: reuse
+/// only saves time, so without them every mutant runs.
+fn prior_observations(file: &Path) -> Option<Observations> {
+    assert!(!file.as_os_str().is_empty(), "`--prior` names a file");
+    match Observations::read(file) {
+        Ok(prior) => Some(prior),
+        Err(error) => {
+            eprintln!("ratchet observe: the prior observations are not used: {error}");
+            None
+        }
+    }
 }
 
 /// Resolves a directory argument to an absolute, canonical path.
@@ -310,6 +332,7 @@ fn run_checked(options: &[&str]) -> Result<Option<Verdict>, String> {
         pr_head: arguments.pull_head.clone(),
         commit: arguments.commit.clone(),
         carried,
+        prior: arguments.prior.as_deref().and_then(prior_observations),
         faults: super::Faults::default(),
     };
     match &arguments.mode {

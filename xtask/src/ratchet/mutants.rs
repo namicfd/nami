@@ -45,7 +45,7 @@ use std::{fs, thread};
 
 use super::escapes::without_escapes;
 use super::observations::{Observations, Run};
-use super::{Check, Compared, Finding, Reason, Step, Tools, Verdict};
+use super::{Check, Compared, Finding, Reason, Step, Tools, Verdict, reuse};
 use crate::hook;
 use crate::json::{self, Value};
 
@@ -129,7 +129,9 @@ fn sources<'a>(head: &Path, rule_paths: &'a [String], workspace: &Workspace) -> 
 
 /// The phases of `observe` for [`Step::Mutants`] and [`Step::NullRun`]: runs cargo-mutants on
 /// the head, once per workspace with changed rule-path sources, then the null mutant where
-/// there are mutants, and records what they left into `observed`. Runs head code; judges
+/// there are mutants, and records what they left into `observed`, each run with its key
+/// ([`reuse::KEY`]). A workspace whose runs the prior observation holds under the same key
+/// takes them instead, and runs nothing ([`reuse::reusable`]). Runs head code; judges
 /// nothing. What fails is recorded as its phase's failure, naming the workspace, and the runs
 /// gathered are kept: a null mutant that cannot be made keeps the mutation run and its missed
 /// mutants.
@@ -138,6 +140,20 @@ pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: 
     for workspace in &WORKSPACES {
         let changed = sources(head, rule_paths, workspace);
         if changed.is_empty() {
+            continue;
+        }
+        // A key that cannot be read only leaves the runs without one, to be run afresh.
+        let key = reuse::Key::of(base, head, workspace.name, &changed).ok();
+        let keyed = |mut run: Run| {
+            let text = key.as_ref().map(reuse::Key::text);
+            let _new = text.map(|line| run.files.insert(reuse::KEY.to_owned(), Some(line)));
+            run
+        };
+        let earlier = tools.prior.as_ref().zip(key.as_ref());
+        if let Some(runs) =
+            earlier.and_then(|(prior, own)| reuse::reusable(prior, workspace.name, own))
+        {
+            observed.runs.extend(runs);
             continue;
         }
         let unified: Result<String, String> = changed
@@ -152,7 +168,7 @@ pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: 
                 continue;
             }
         };
-        observed.runs.push(mutation);
+        observed.runs.push(keyed(mutation));
         let nulled = mutated.and_then(|files| {
             if files.is_empty() {
                 Ok(None)
@@ -161,7 +177,7 @@ pub(crate) fn observe(compared: &Compared<'_>, rule_paths: &[String], observed: 
             }
         });
         match super::observing(tools, Step::NullRun, nulled) {
-            Ok(Some(null)) => observed.runs.push(null),
+            Ok(Some(null)) => observed.runs.push(keyed(null)),
             Ok(None) => {}
             Err(reason) => observed.fail(Step::NullRun, format!("{}: {reason}", workspace.name)),
         }
@@ -417,6 +433,10 @@ pub(crate) struct Inputs<'a> {
     /// The observations or the carried evidence that hold the runs; `None` when neither could
     /// be judged, which a failed step already says.
     pub evidence: Option<&'a Observations>,
+    /// The base and head trees that the evidence observed: `base` and `head` for the
+    /// observations, the carried trees for carried evidence. A reused run's key is theirs
+    /// ([`reuse::check`]).
+    pub observed: (&'a Path, &'a Path),
     /// The work directory, `--mutants` and the faults.
     pub tools: &'a Tools<'a>,
     /// By file, the lines of the dispatch calls and of the new declarations, whose hunks need
@@ -464,10 +484,25 @@ fn mutation_step(inputs: &Inputs<'_>, starts: &mut Starts, verdict: &mut Verdict
     }
 }
 
-/// Judges the mutation run of one workspace, from `inputs`, which hold evidence. Its missed
-/// mutants are recorded from `missed.txt` before anything that can fail, the exit code, the
-/// counts and the timeouts among them, so that no later failure drops them. What cannot be
-/// judged fails [`Step::Mutants`].
+/// The key of `workspace` for the trees that the evidence in `inputs` observed.
+///
+/// # Errors
+///
+/// An input or a mutated file that cannot be read.
+fn observed_key(inputs: &Inputs<'_>, workspace: &Workspace) -> Result<reuse::Key, String> {
+    let (base, head) = inputs.observed;
+    assert!(base.is_absolute() && head.is_absolute(), "the observed trees have absolute paths");
+    let mutated = sources(head, inputs.rule_paths, workspace);
+    assert!(!mutated.is_empty(), "a key is asked only for a workspace with mutated files");
+    reuse::Key::of(base, head, workspace.name, &mutated)
+}
+
+/// Judges the mutation run of one workspace, from `inputs`, which hold evidence. A run reused
+/// from an earlier observation counts only under the key of the observed trees
+/// ([`reuse::check`]): outcomes of other inputs are no evidence, so their missed mutants are
+/// not findings either. Otherwise its missed mutants are recorded from `missed.txt` before
+/// anything else that can fail, the exit code, the counts and the timeouts among them, so that
+/// no later failure drops them. What cannot be judged fails [`Step::Mutants`].
 fn mutation_run(
     inputs: &Inputs<'_>,
     workspace: &Workspace,
@@ -483,6 +518,11 @@ fn mutation_run(
         Ok(run) => run,
         Err(reason) => return verdict.fail(Step::Mutants, reason),
     };
+    match reuse::check(run, || observed_key(inputs, workspace)) {
+        Ok(Some(note)) => verdict.notes.push(note),
+        Ok(None) => {}
+        Err(reason) => return verdict.fail(Step::Mutants, reason),
+    }
     if let Some(Some(missed)) = run.files.get(MISSED) {
         for finding in missed_findings(missed, workspace.directory) {
             verdict.record(finding);
@@ -568,6 +608,14 @@ fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
         let Some(here) = starts.get(workspace.name) else {
             continue;
         };
+        let reused = evidence
+            .runs_of(workspace.name, NULL)
+            .next()
+            .map(|run| reuse::check(run, || observed_key(inputs, workspace)));
+        if let Some(Err(reason)) = reused {
+            verdict.fail(Step::NullRun, reason);
+            continue;
+        }
         match verdict.inject(Step::NullRun, inputs.tools, judge_null(evidence, workspace, here)) {
             Ok(Some(what)) => verdict.fail(Step::NullRun, what),
             Ok(None) => {}
