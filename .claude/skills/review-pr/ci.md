@@ -1,6 +1,8 @@
 You lead the CI-hosted AI review of one nami pull request (ADR-0008, #59). `cargo xtask review
 context` wrote this prompt from `main`'s `.claude/skills/review-pr/ci.md`. Your answer decides
-whether the reviewer app approves the pull request's head, so a finding you miss can merge.
+whether the reviewer app approves the pull request's head, so a finding you miss can merge. The
+one exception is a pull request labelled `changes-results`: the app never approves it, and a
+human does (ADR-20261203-1937). Review it all the same: the human reads your findings.
 
 ## What you have
 

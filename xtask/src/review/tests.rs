@@ -133,6 +133,7 @@ fn pull(author: &str, account: Account, head_ref: &str) -> PullFacts {
         base_sha: "f".repeat(40),
         title: "A change".to_owned(),
         body: "Why".to_owned(),
+        labels: Vec::new(),
     }
 }
 
@@ -198,7 +199,7 @@ fn owners() -> Trust {
 
 /// A diff of `files` that needs no numerics review.
 fn diff(files: &[Commentable]) -> Diff<'_> {
-    Diff { files, needs_numerics: false, head: HEAD, since: None }
+    Diff { files, needs_numerics: false, head: HEAD, since: None, held: false }
 }
 
 // Goal: a thread whose finding was withheld, because someone else edited it, is never resolved,
@@ -603,7 +604,8 @@ fn the_commands_leave_a_code_owner_s_resolution_standing() {
 #[test]
 fn numerical_changes_need_numerics_verifier() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let numerical =
+        Diff { files: &files, needs_numerics: true, head: HEAD, since: None, held: false };
     let skipped = decide(&findings(vec![], &[]), &[], &numerical, "1");
     assert_eq!(skipped.event, "COMMENT");
     assert!(skipped.body.starts_with("**No verdict**"), "{}", skipped.body);
@@ -833,6 +835,111 @@ fn post_resolves_then_reviews_the_head() {
     let budget = r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 2}"#;
     assert!(post(&over, budget).starts_with("COMMENT on #1"));
     assert!(over.writes.borrow()[0].contains("ran over its budget"));
+}
+
+/// A pull request by the agents' app with the labels `labels`.
+fn labelled(labels: &[&str]) -> PullFacts {
+    let mut facts = pull("nami-agent[bot]", Account::App, "fix");
+    facts.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+    facts
+}
+
+// Goal: a trusted author's PR labelled `changes-results`, in any case, is selected as held: the
+// model reviews it (`kind=ai`), and the reason says that nothing is approved. Another label
+// changes nothing, and the label does not make an untrusted author's PR reviewed
+// (ADR-20261203-1937).
+#[test]
+fn select_holds_a_pull_request_that_changes_results() {
+    let selected = |facts: PullFacts| select(&fake(facts, vec![]), &owners(), 1, HEAD).unwrap();
+    assert_eq!(selected(labelled(&["docs", "changes-results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["Changes-Results"])), Selection::Held);
+    assert_eq!(selected(labelled(&["docs", "changes-results-later"])), Selection::Model);
+    let mut stranger = pull("someone", Account::User, "fix");
+    stranger.labels = vec!["changes-results".to_owned()];
+    assert!(matches!(selected(stranger), Selection::None(_)));
+    let output = Selection::Held.output();
+    assert!(output.starts_with("kind=ai\nreason="), "{output}");
+    // The messages name the label that is matched, so renaming it cannot leave them stale.
+    let label = format!("`{}`", super::HOLD_LABEL);
+    assert!(output.contains(&label) && output.contains("approves nothing"), "{output}");
+}
+
+// Goal: a held review never approves. Clean, it is a "Not approved" verdict on the head that
+// says nothing blocked and that the label waits for a human, and it still resolves the fixed
+// threads; with a blocking finding, it posts the thread as usual and says the same
+// (ADR-20261203-1937).
+#[test]
+fn a_held_review_posts_its_findings_and_never_approves() {
+    let files = [Commentable { path: "a.rs".to_owned(), lines: vec![1, 2, 3] }];
+    let held = Diff { held: true, ..diff(&files) };
+    let open = [thread("T1")];
+    let clean = decide(&findings(vec![], &["T1"]), &open, &held, "1");
+    assert_eq!((clean.event, clean.resolve.clone()), ("COMMENT", vec!["T1".to_owned()]));
+    let verdict = format!("**Not approved** `{HEAD}`: the CI review found nothing blocking.");
+    assert!(clean.body.starts_with(&verdict), "{}", clean.body);
+    let label = format!("labelled `{}`", super::HOLD_LABEL);
+    assert!(clean.body.contains(&label), "{}", clean.body);
+    let found = decide(&findings(vec![blocking("a.rs", 2)], &[]), &[], &held, "1");
+    assert_eq!((found.event, found.comments.len()), ("COMMENT", 1));
+    assert!(found.body.contains("labelled `changes-results`"), "{}", found.body);
+    let review = earlier(REVIEWER, HEAD, &clean.body);
+    assert_eq!(super::scope::reviewed_heads(&[review], REVIEWER), [HEAD], "a verdict");
+    let unheld = decide(&findings(vec![], &[]), &[], &diff(&files), "1");
+    assert!(!unheld.body.contains("changes-results"), "{}", unheld.body);
+}
+
+// Goal: `post` decides from its own read of the labels, after `select`'s: a label added while
+// the model ran holds the approval back, and one removed meanwhile no longer does
+// (ADR-20261203-1937).
+#[test]
+fn post_reads_the_labels_again_as_it_posts() {
+    let mut added = fake(labelled(&[]), vec![]);
+    added.later = vec![labelled(&["changes-results"])];
+    let printed = post(&added, &answer(""));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    assert!(added.reads.get() >= 2, "select and post each read the pull request");
+    let mut removed = fake(labelled(&["changes-results"]), vec![]);
+    removed.later = vec![labelled(&[])];
+    assert!(post(&removed, &answer("")).starts_with("APPROVE on #1"));
+}
+
+// Goal: a blocking finding goes through `post` as an inline thread on its line of the diff,
+// in a `COMMENT`, held or not; the held one says that the label waits for a human.
+#[test]
+fn post_puts_a_blocking_finding_on_its_diff_line() {
+    let found = r#"{"subtype": "success", "is_error": false, "total_cost_usd": 0.3,
+        "structured_output": {"summary": "s", "reviewers_run": ["tigerstyle-reviewer"],
+        "blocking": [{"reviewer": "tigerstyle-reviewer", "path": "a.rs", "line": 2,
+        "body": "Assert it."}], "suggestions": [], "fixed_threads": [], "dropped": 0}}"#;
+    for labels in [&[][..], &["changes-results"]] {
+        let target = fake(labelled(labels), vec![]);
+        let printed = post(&target, found);
+        assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+        let writes = target.writes.borrow();
+        assert_eq!(writes.len(), 1, "one review, nothing resolved: {writes:?}");
+        let thread = r#""path": "a.rs", "line": 2, "side": "RIGHT""#;
+        assert!(writes[0].contains(thread), "{}", writes[0]);
+        assert!(writes[0].contains("**Not approved**"), "{}", writes[0]);
+        let says_held = writes[0].contains("labelled `changes-results`");
+        assert_eq!(says_held, !labels.is_empty(), "{}", writes[0]);
+    }
+}
+
+// Goal: `post` reads the labels itself: a clean answer for a PR labelled `changes-results`
+// resolves the fixed thread and posts a `COMMENT`, never an `APPROVE`; the same answer for the
+// same PR without the label approves (ADR-20261203-1937).
+#[test]
+fn post_holds_the_approval_of_a_labelled_pull_request() {
+    let held = fake(labelled(&["changes-results"]), vec![thread("T1")]);
+    let printed = post(&held, &answer(r#""T1""#));
+    assert!(printed.starts_with("COMMENT on #1"), "{printed}");
+    let writes = held.writes.borrow();
+    assert_eq!(writes[0], "resolve T1");
+    assert!(writes[1].contains(r#""event": "COMMENT""#), "{}", writes[1]);
+    assert!(writes[1].contains("labelled `changes-results`"), "{}", writes[1]);
+    assert!(!writes[1].contains("APPROVE"), "{}", writes[1]);
+    let unlabelled = fake(labelled(&[]), vec![thread("T1")]);
+    assert!(post(&unlabelled, &answer(r#""T1""#)).starts_with("APPROVE on #1"));
 }
 
 // Goal: options are checked: a short SHA, a bad number and a reviewer login that is not an
@@ -1140,7 +1247,8 @@ fn a_follow_up_answered_under_another_number_is_not_described() {
 #[test]
 fn a_missing_numerics_review_still_reopens_threads() {
     let files = [Commentable { path: "crates/kernels/src/a.rs".to_owned(), lines: vec![1] }];
-    let numerical = Diff { files: &files, needs_numerics: true, head: HEAD, since: None };
+    let numerical =
+        Diff { files: &files, needs_numerics: true, head: HEAD, since: None, held: false };
     let mut cleared = thread("T1");
     cleared.resolved_by_other = true;
     let decision = decide(&findings(vec![], &[]), &[cleared, thread("T2")], &numerical, "1");

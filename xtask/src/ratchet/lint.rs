@@ -985,7 +985,9 @@ fn run_library(
     check_lock(tools, root, side)?;
     let fingerprint = dylint::fingerprint(root)
         .map_err(|error| format!("cannot read the {side}'s lint library: {error}"))?;
-    let mut command = super::command(&tools.cargo, package);
+    // The package lies outside the tree, so cargo is told the toolchain of the tree's root;
+    // cargo-dylint builds and runs the library with the one that `lints/` pins.
+    let mut command = super::cargo(&tools.cargo, root, package)?;
     let _command = command
         .args(["dylint", "--path"])
         .arg(root.join("lints"))
@@ -1008,9 +1010,10 @@ fn run_library(
 /// the tree holds. `cargo dylint` has no `--locked`, and the arguments after its `--` go to the
 /// UI-case package, so it would rewrite a stale lock as it builds the library, and the verdict
 /// would rest on a lock the tree does not hold (ADR-0001). `cargo metadata --locked` fails on a
-/// lock that would change or is missing, and writes none. It runs in `lints/`, so that the
-/// library's own toolchain reads the lock, as it does when `cargo dylint` builds the library. A
-/// tree without a `lints/` directory fails too.
+/// lock that would change or is missing, and writes none. It runs with the toolchain that
+/// `lints/rust-toolchain.toml` pins, named by [`super::cargo`], so that the library's own
+/// toolchain reads the lock, as it does when `cargo dylint` builds the library. A tree without a
+/// `lints/` directory fails too.
 fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> {
     assert!(root.is_absolute(), "the {side} tree has an absolute path");
     assert!(side == "base" || side == "head", "a side is the base or the head: {side}");
@@ -1018,7 +1021,7 @@ fn check_lock(tools: &Tools<'_>, root: &Path, side: &str) -> Result<(), String> 
     if !fs::symlink_metadata(&library).is_ok_and(|metadata| metadata.is_dir()) {
         return Err(format!("the {side} has no `lints/` directory, so it has no lint library"));
     }
-    let mut command = super::command(&tools.cargo, &library);
+    let mut command = super::cargo(&tools.cargo, &library, &library)?;
     let _command = command
         .args(["metadata", "--locked", "--format-version", "1", "--manifest-path"])
         .arg(library.join("Cargo.toml"));

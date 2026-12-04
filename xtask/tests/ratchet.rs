@@ -56,6 +56,11 @@ exit "$code"
 "#;
 
 /// A stand-in for cargo.
+/// - Like cargo behind rustup with no default toolchain, as on a runner whose image sets none, it
+///   fails unless `RUSTUP_TOOLCHAIN` names the toolchain or the nearest `rust-toolchain.toml`, in
+///   the directory it runs in or above, has a `channel` line. A `RUSTUP_TOOLCHAIN` that is not the
+///   channel of that file fails too, so a command that names a toolchain names the one its tree
+///   pins.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
 /// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
 ///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
@@ -84,6 +89,23 @@ exit "$code"
 ///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its size: a
 ///   test that pins the source text.
 const FAKE_CARGO: &str = r#"#!/bin/sh
+pinned=""
+directory="$PWD"
+while [ -z "$pinned" ] && [ "$directory" != / ]; do
+    [ -e "$directory/rust-toolchain.toml" ] && pinned="$directory/rust-toolchain.toml"
+    directory=$(dirname "$directory")
+done
+if [ -z "$RUSTUP_TOOLCHAIN" ] && ! { [ -n "$pinned" ] && grep -q '^channel = "' "$pinned"; }
+then
+    echo "error: rustup could not choose a version of cargo to run, because one wasn't" \
+        "specified explicitly, and no default is configured." >&2
+    exit 1
+fi
+if [ -n "$RUSTUP_TOOLCHAIN" ] && [ -n "$pinned" ] \
+    && ! grep -q -F -x "channel = \"$RUSTUP_TOOLCHAIN\"" "$pinned"; then
+    echo "fake cargo: RUSTUP_TOOLCHAIN $RUSTUP_TOOLCHAIN is not the channel of $pinned" >&2
+    exit 1
+fi
 if [ "$1" = build ]; then
     if [ -e broken-build ]; then
         echo "error: could not compile xtask" >&2
@@ -330,7 +352,7 @@ fn nami_tree(root: &Path) {
         ("crates/solver/src/step.rs", "//! A second file.\n".to_owned()),
         ("lints/Cargo.toml", "[package]\nname = \"nami_lints\"\n".to_owned()),
         ("lints/Cargo.lock", "version = 4\n".to_owned()),
-        ("lints/rust-toolchain.toml", "[toolchain]\n".to_owned()),
+        ("lints/rust-toolchain.toml", "[toolchain]\nchannel = \"nightly-2026-08-20\"\n".to_owned()),
         (
             "lints/src/lib.rs",
             "declare_lint! { pub NAMI_FAKE, Deny, \"a fake lint\" }\n\
@@ -485,6 +507,7 @@ impl Case {
             pr_head: None,
             commit: None,
             carried: None,
+            prior: None,
             faults: Faults::default(),
         }
     }
@@ -1218,6 +1241,58 @@ fn a_merge_group_carries_the_pr_s_mutation_evidence() {
     refused.carried = Some(Err("unreadable".to_owned()));
     let skipped = judge_all(&case.base(), &case.head(), &queued, &refused);
     assert!(skipped.failed.is_empty(), "no carried evidence is read without mutation testing");
+}
+
+// Goal: an observation given the previous one takes its mutation and null-mutant runs when the
+// workspace's inputs and diff are the same, and runs no mutant (ADR-20261204-1241), and the
+// judge passes with a note. xtask's inputs are the whole tree, so a new document runs them
+// again. A reused run judged against trees whose key differs is no verdict, the null run too.
+#[test]
+fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
+    let case = Case::new("reused");
+    let text = "xtask/src/tidy/text.rs";
+    write(&case.head(), text, "fn rule() -> bool {\n    true\n}\n");
+    let mut tools = case.tools(&HONEST, &REVIEWED);
+    let first = observed_cleanly(&case.base(), &case.head(), &tools);
+    let run_file = |observed: &Observations, mode: &str, file: &str| {
+        let run = observed.runs.iter().find(|run| run.subject == "xtask" && run.mode == mode);
+        run.expect("the workspace's run").files.get(file).cloned().flatten()
+    };
+    let key = run_file(&first, "mutants", "key").expect("a fresh run records its key");
+    assert_eq!(
+        run_file(&first, "null", "key").as_deref(),
+        Some(key.as_str()),
+        "so does its null run"
+    );
+    assert_eq!(run_file(&first, "mutants", "reused"), None, "a fresh run");
+    let diff = case.place.path("work/mutants-xtask.diff");
+    fs::remove_file(&diff).expect("the first run wrote its diff");
+    tools.prior = Some(first.clone());
+    let second = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert!(!diff.exists(), "cargo-mutants did not run");
+    assert_eq!(run_file(&second, "mutants", "reused").as_deref(), Some(" "), "commit and head");
+    assert_eq!(run_file(&second, "null", "key").as_deref(), Some(key.as_str()), "the null run too");
+    let verdict = judge(&case.base(), &case.head(), &second, &tools).expect("a verdict");
+    assert!(verdict.line().starts_with("ratchet: pass (additive)"), "{}", verdict.summary());
+    let reused = verdict.notes.iter().any(|note| note.contains("reuses the outcomes"));
+    assert!(reused, "{}", verdict.summary());
+    let mut mixed = second.clone();
+    let zeros = "0".repeat(64);
+    let other = format!("outcome-key-1 xtask inputs {zeros} diff {zeros}");
+    for run in mixed.runs.iter_mut().filter(|run| run.mode == "null") {
+        let _replaced = run.files.insert("key".to_owned(), Some(other.clone()));
+    }
+    let null = judge(&case.base(), &case.head(), &mixed, &tools).expect_err("another null key");
+    assert!(null.contains("the null run of xtask reuses") && null.contains("other inputs"));
+    write(&case.head(), "docs/later.md", "A document, which some xtask tests read.\n");
+    let mut moved = second.clone();
+    moved.head = tree::fingerprint(&case.head()).expect("readable").0;
+    let error = judge(&case.base(), &case.head(), &moved, &tools).expect_err("other inputs");
+    assert!(error.contains("tested on other inputs"), "{error}");
+    let third = observed_cleanly(&case.base(), &case.head(), &tools);
+    assert!(diff.exists(), "cargo-mutants ran again");
+    assert_eq!(run_file(&third, "mutants", "reused"), None, "a fresh run");
+    assert_ne!(run_file(&third, "mutants", "key"), Some(key), "under another key");
 }
 
 // Goal: a new test that pins its file through an existing helper (`read_optional`), which names
@@ -2413,6 +2488,7 @@ fn real_tools(work: PathBuf, carried: Option<carry::Carried>) -> Tools<'static> 
         pr_head: None,
         commit: None,
         carried: carried.map(Ok),
+        prior: None,
         faults: Faults::default(),
     }
 }
