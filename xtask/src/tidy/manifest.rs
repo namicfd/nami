@@ -174,9 +174,10 @@ fn check_overrides(relative: &Path, text: &str) -> Vec<Violation> {
     violations
 }
 
-/// The manifest `text` without the byte order mark that may start it. Cargo accepts one at the
-/// start of the file only. A U+FEFF anywhere else is content, for example inside a multi-line
-/// string, so a line that starts with one is not a header and is never stripped.
+/// The TOML `text` (a manifest or a cargo configuration file) without the byte order mark that
+/// may start it. Cargo accepts one at the start of the file only. A U+FEFF anywhere else is
+/// content, for example inside a multi-line string, so a line that starts with one is not a
+/// header and is never stripped.
 fn without_byte_order_mark(text: &str) -> &str {
     let stripped = text.strip_prefix('\u{feff}').unwrap_or(text);
     assert!(text.ends_with(stripped), "only a prefix of the manifest is skipped");
@@ -211,14 +212,14 @@ fn overridden(key: &str) -> String {
 ///
 /// As there, a top-level key with a backslash is reported too: tidy does not decode TOML
 /// escapes, so it could spell any of them. A byte order mark at the start of the file, which
-/// cargo accepts, is skipped.
+/// cargo accepts, is skipped ([`without_byte_order_mark`]).
 pub(crate) fn check_cargo_config(relative: &Path, text: &str) -> Vec<Violation> {
     let rule = "cargo-config-override";
     let mut violations = Vec::new();
     let mut in_root_table = true;
-    for (line_index, untrimmed) in text.lines().enumerate() {
+    for (line_index, untrimmed) in without_byte_order_mark(text).lines().enumerate() {
         let line_number = u32::try_from(line_index + 1).expect("a config has < 2^32 lines");
-        let line = untrimmed.trim_start_matches('\u{feff}').trim();
+        let line = untrimmed.trim();
         let key = if line.starts_with('[') {
             in_root_table = false;
             header_segments(line).into_iter().next()
@@ -690,6 +691,45 @@ mod tests {
         assert_eq!(enforced_lints(manifest, &["workspace", "lints", "rust"]), ["unsafe_code"]);
         assert_eq!(enforced_lints(manifest, &["workspace", "lints"]), Vec::<String>::new());
         assert_eq!(enforced_lints(manifest, &["lints"]), Vec::<String>::new());
+    }
+
+    // Goal: a byte order mark is skipped at the start of a manifest or cargo configuration
+    // file, by every reader of this module, and only there. Inside a multi-line string, a line
+    // that starts with one is content, not a header: it ends neither the root table nor a
+    // dependency entry, so a later override or rename is still reported.
+    #[test]
+    fn byte_order_mark_is_skipped_only_at_the_start() {
+        let (overrides, runtime) = ("dependency-override", "runtime-dependency");
+        let workspace = |text: &str| -> Vec<(u32, &'static str)> {
+            let violations = check_workspace_manifest(Path::new("Cargo.toml"), text);
+            violations.iter().map(|violation| (violation.line, violation.rule)).collect()
+        };
+        let config = |text: &str| -> Vec<u32> {
+            let violations = super::check_cargo_config(Path::new(".cargo/config.toml"), text);
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        let patch_key = "patch.crates-io.libm = { path = \"x\" }\n";
+        assert_eq!(workspace("\u{feff}[patch.crates-io]\n"), [(1, overrides)]);
+        assert_eq!(workspace(&format!("\u{feff}{patch_key}")), [(1, overrides)]);
+        let entry = "[workspace.dependencies.libm]\npackage = \"serde\"\n";
+        assert_eq!(workspace(&format!("\u{feff}{entry}")), [(2, runtime)]);
+        // As for cargo, a `[workspace]` header on the first line ends the root table.
+        assert_eq!(workspace(&format!("\u{feff}[workspace]\n{patch_key}")), []);
+        let in_string = "\"\"\"\n\u{feff}[workspace]\n\"\"\"\n";
+        assert_eq!(workspace(&format!("note = {in_string}{patch_key}")), [(4, overrides)]);
+        let hidden_rename = format!("[workspace.dependencies.libm]\nnote = {in_string}");
+        assert_eq!(workspace(&format!("{hidden_rename}package = \"serde\"\n")), [(5, runtime)]);
+        assert_eq!(lines("\u{feff}[dependencies]\nserde = \"1\"\n"), [2]);
+        assert_eq!(
+            lines(&format!("[dependencies.libm]\nnote = {in_string}package = \"x\"\n")),
+            [5]
+        );
+        assert_eq!(config("\u{feff}paths = [\"../libm\"]\n"), [1]);
+        assert_eq!(config(&format!("note = {in_string}paths = [\"../libm\"]\n")), [4]);
+        let rust_lints = ["workspace", "lints", "rust"];
+        let lints =
+            enforced_lints("\u{feff}[workspace.lints.rust]\nunsafe_code = \"deny\"\n", &rust_lints);
+        assert_eq!(lints, ["unsafe_code"]);
     }
 
     // Goal: the workspace crates are the directory names under `crates/`, in sorted order.
