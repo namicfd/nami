@@ -20,16 +20,15 @@ request cost a review round and often the maintainer's time.
 On 2026-12-04 (about 01:15 UTC) the maintainer asked, through their proxy, to make a set of
 principles durable for every agent and the CI reviewer, "so reviewers stop asking for extra
 machinery". In their words: "the simple solution is to not build anything special and just
-let it fail hard and flip the toggle". On expensive per-PR checks they said: "let's please
-kill 356 and wait until per-PR mutation checks were turned off. this is crazy."
+let it fail hard and flip the toggle".
 
 ## Decision
 
 These are the maintainer's decisions of 2026-12-04:
 
-1. **Pragmatic over thorough.** Prefer the simplest thing that works. Small, related changes
-   may share one PR (ADR-20261203-1940, points 6 and 7, point 7 as amended by
-   ADR-20261204-1631, say when).
+1. **Pragmatic over thorough.** Prefer the simplest thing that works. Small, related issues
+   may share one PR (ADR-20261203-1940 point 7, as amended by ADR-20261204-1631), and small,
+   related plan tasks are merged into one task in the plan (its point 6).
 2. **Simple means less machinery, not quieter failure.** Do not build special-case logic to
    soften a failure: no quiet skips, shadow or side-by-side runs, trial periods or extra
    toggles. Let it fail hard, and keep one plain switch or fallback to go back.
@@ -46,10 +45,12 @@ These are the maintainer's decisions of 2026-12-04:
    its blocking cases: a route that the PR's own diff takes or adds, an honest-mistake gap, a
    weakened check and a route for outsiders' input still block.
 7. **Reviewers do not ask for such machinery.** A review does not block on, or suggest, a
-   skip, shadow run, trial period, extra toggle or side-by-side run, and treats a PR that
-   adds one as a finding. Points 1 to 6 do not relax the non-negotiables, the rules in
-   AGENTS.md's "When a check fails" or ADR-20261202-1638's blocking cases: failing hard means
-   a check fires, never that one is silenced.
+   quiet skip, shadow run, trial period, extra toggle or side-by-side run to soften a
+   failure, and treats a PR that adds one as a finding.
+8. **None of this relaxes a blocking case.** Points 1 to 7 do not relax the non-negotiables,
+   the rules in AGENTS.md's "When a check fails" or ADR-20261202-1638's blocking cases
+   (points 4 and 5). Failing hard means a check fires, never that one is silenced: a skip or
+   toggle that silences a check, weakens it or skips a test still blocks, as before.
 
 ## Enforcement
 
@@ -57,8 +58,8 @@ Review only: whether a design is the simplest that works is a judgement.
 
 - `AGENTS.md` ("Be pragmatic") states points 1 to 6 for every agent; its Workflow section
   already says when small, related changes share a PR (point 1).
-- The reviewer's prompts state point 7: `.claude/skills/review-pr/ci.md` for the CI review and
-  `.claude/skills/review-pr/SKILL.md` for the local one.
+- The reviewer's prompts state points 7 and 8: `.claude/skills/review-pr/ci.md` for the CI
+  review and `.claude/skills/review-pr/SKILL.md` for the local one.
 - The `chief-of-staff` skill applies them when it briefs agents and decides
   (`.claude/skills/chief-of-staff/SKILL.md`, "Decide or ask").
 
@@ -70,6 +71,8 @@ Review only: whether a design is the simplest that works is a judgement.
   request today, and the `ratchet`'s mutation proof (ADR-0022) stay as they are until a
   change of their own; point 5 only stops the per-PR `mutants` run from becoming blocking on
   ADR-0009's terms.
+- Point 2 is about machinery that softens a failure. A plan on `main` that switches a check
+  on advisory first, such as ADR-0011's `owner_paths` check, stays until a change of its own.
 
 ## Alternatives considered
 
@@ -80,4 +83,4 @@ Review only: whether a design is the simplest that works is a judgement.
 ## Evidence
 
 - The maintainer's request and words of 2026-12-04, relayed by their proxy, quoted in Context.
-- ADR-20261202-1638, which records point 6 for evasion routes.
+- ADR-20261202-1638, points 1 to 4, which record point 6 for evasion routes.

@@ -6,10 +6,10 @@
 # a cancellation, and a cancelled `ci` starts no review (`review.yml` runs only after a `ci` that
 # succeeded).
 #
-# ADR-0009 caps this check at a fixed time budget; this workflow's budget is 20 minutes a job, and a push may hold up to `SHARDS_MAX`
-# runners for that long. A shard fails when cargo-mutants reports a
-# missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or when the
-# shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
+# ADR-0009 caps this check at a fixed time budget; this workflow's budget is 20 minutes a job,
+# and a push may hold up to `SHARDS_MAX` runners for that long. A shard fails when cargo-mutants
+# reports a missed mutant, a timed-out mutant, a failing baseline or a diff it cannot read, or
+# when the shard runs out of time, which its last step says. A failed `shards` job (setup, or a diff
 # cannot be read) turns this advisory workflow red too. What keeps it from failing when nothing
 # is wrong:
 # - the suite's time against each mutant's limit: each mutant has a fixed 120 seconds

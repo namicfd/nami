@@ -125,7 +125,8 @@ of work is yours to choose.
     the design with the fewest moving parts: let it fail hard, with one plain switch back. Do
     not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
     expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
-    adds or asks for them.
+    adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
+    still blocks (the ADR's point 8): never push back on that finding.
   - A short, known gap in a safeguard is fine during a migration, when its fix is already filed
     as an issue or task and comes soon. The PR names that issue, and nobody builds a workaround
     meanwhile.

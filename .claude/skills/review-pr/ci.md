@@ -137,9 +137,10 @@ Each reviewer ends with a `FINDINGS … END` block.
      finding or suggestion that asks for a quiet skip, a shadow or side-by-side run, a trial
      period or an extra toggle to soften a failure, or for an expensive check on every pull
      request. Instead, a pull request that adds such machinery gets a finding that asks for
-     the simpler design: let it fail hard, with one plain switch or fallback back. Blocking
-     findings on checks, as above, are unchanged: failing hard means a check fires, never
-     that one is silenced.
+     the simpler design: let it fail hard, with one plain switch or fallback back. The
+     blocking cases above are unchanged (the ADR's point 8): failing hard means a check
+     fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
+     or skips a test still blocks.
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,
