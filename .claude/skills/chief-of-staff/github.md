@@ -160,7 +160,7 @@ decision.
   1. the merge queue: re-queue what it dropped;
   2. once the queue has drained, re-run the PRs' failed checks: the latest run of each
      workflow, only where the outage caused the failure, and a `review` run at most once per
-     head ("Re-run, never cancel" below);
+     head ("Re-run, never cancel" above);
   3. wake every agent parked during the outage. Write the wake list down when you park them,
      and work through it: nothing wakes them otherwise.
 - **Moving jobs between runner pools can break the cache chain.** Only runs on `main`
