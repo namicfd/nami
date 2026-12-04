@@ -26,15 +26,25 @@ env:
 jobs:
   # Cross-platform: the same gate on Apple Silicon. Once the solver exists, this job also
   # compares output hashes with the Linux job (ADR-0005).
+  # `just check-full` builds gpui twice, for the tests and for `release-checked`, and GitHub's
+  # macOS runners differ about 2.5 times in speed: it took from 12 to over 19 minutes. The job
+  # blocks nothing, so it has room to spare.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      # It restores the most recent macOS build cache, `taskui (macos)`'s, and saves none: its
+      # own, several GB with both builds, would not fit in the repository's 10 GB beside the
+      # others.
       - uses: ./.github/actions/setup
+        with:
+          save-build: 'false'
+      # `--timestamp` prints the time before each command, so the log shows which recipe was
+      # slow.
       - name: just check-full
-        run: just check-full
+        run: just --timestamp check-full
 
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
