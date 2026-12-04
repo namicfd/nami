@@ -20,8 +20,9 @@ pub mod tidy;
 
 /// The variable that names the checkout cargo-mutants copies, as an absolute path.
 ///
-/// Every cargo-mutants run sets it: the `mutants` and `post-merge` workflows, and the ratchet's
-/// mutation run. In the copy, tidy's tests over the workspace read that checkout, which holds
+/// Every cargo-mutants run that tests mutants sets it: the `mutants` and `post-merge`
+/// workflows, and the ratchet's mutation run. A listing (`--list`) runs no tests and does not
+/// need it. In the copy, tidy's tests over the workspace read that checkout, which holds
 /// no mutant (`tidy::unmutated`).
 pub const UNMUTATED_ROOT: &str = "NAMI_UNMUTATED_ROOT";
 
