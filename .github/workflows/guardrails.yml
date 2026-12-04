@@ -32,11 +32,10 @@ env:
 jobs:
   # `base gate`, `ratchet (head)` and the judge `ratchet` run on the maintainer's self-hosted
   # `nami-home` runner while the repository variable `NAMI_CHECKS_RUNNER` holds its labels,
-  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. A pull request from
-  # a fork always asks for `ubuntu-latest`; on `merge_group` events `github.event.pull_request`
-  # is null. The line is `ci.yml`'s, whose guard for `push` events does nothing here, as this
-  # workflow has none. `ratchet (pull request head)` stays on GitHub's runners
-  # (ADR-20261203-0937, ADR-20261204-1236, docs/operations/self-hosted-runners.md).
+  # `["self-hosted","nami-home"]`, and on `ubuntu-latest` when it is unset. Every event but a
+  # pull request, so a merge group, and a pull request from a fork always ask for
+  # `ubuntu-latest`. `ratchet (pull request head)` stays on GitHub's runners (ADR-20261203-0937,
+  # ADR-20261204-1236, ADR-20261204-0829, docs/operations/self-hosted-runners.md).
   #
   # CI runs a PR's own checks, so a PR that weakens tidy passes its own gate. This job runs the
   # base branch's tidy on the PR's tree. Red means: this PR passes only because it changed a
@@ -44,7 +43,7 @@ jobs:
   base-gate:
     name: base gate
     if: github.event_name != 'merge_group'
-    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -188,7 +187,7 @@ jobs:
   ratchet-head:
     name: ratchet (head)
     needs: pull-head
-    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     # Mutation testing of a large lint change is the slow part (ADR-0022, Consequences).
     timeout-minutes: ${{ github.event_name == 'merge_group' && 15 || 120 }}
     permissions:
@@ -258,7 +257,7 @@ jobs:
     name: ratchet
     needs: [pull-head, ratchet-head]
     if: always()
-    runs-on: ${{ ((github.event_name == 'push' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
+    runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: ${{ github.event_name == 'merge_group' && 10 || 60 }}
     # Reading the reviews and their threads is the review check; reading runs finds a merge
     # group's carried evidence.
