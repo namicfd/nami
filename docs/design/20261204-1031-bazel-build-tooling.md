@@ -5,7 +5,9 @@
 - Extends: ADR-0001 (the dependency policy), with a category for pinned, sha256-checked
   build-time tooling
 - Amends: ADR-0001 (Enforcement, "`[licenses]` and `[advisories]` enabled"): the advisories
-  check is dropped
+  check is dropped; ADR-0019 (point 2, "What it runs"): the stop gate runs `bazel/check.sh`
+  where Bazel is available; ADR-20261201-2115 (Enforcement, points 2 and 3): `just deny` runs
+  only bans, licenses and sources on the apps
 - Summary: Supersedes ADR-20261202-1842. Bazel builds and tests the workspace from
   `Cargo.toml` and `Cargo.lock`, with every download pinned by sha256; its shared files are
   protected, a package's `BUILD.bazel` is one `cargo_package` call, cargo deny checks only bans,
@@ -55,13 +57,17 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
    rule of ADR-0001 is unchanged: `libm` only.
 3. **The shared Bazel files are protected.** `MODULE.bazel`, `MODULE.bazel.lock`, the root
    `BUILD.bazel`, `.bazelrc`, `.bazelversion`, `.bazeliskrc`, `.bazelignore` and `bazel/` need
-   the code owner's approval (`.github/CODEOWNERS`). They decide what runs and how.
+   the code owner's approval (`.github/CODEOWNERS`). They decide what runs and how. So do
+   `REPO.bazel` and the `WORKSPACE` files, which do not exist but would be read if added: they
+   could hide directories from `//...`.
 4. **A package's `BUILD.bazel` is one `cargo_package` call.** It is the `load` of
    `//bazel:cargo_package.bzl` and one call with `name`, and optionally `workspace_deps`,
-   `data` and `test_data`, as strings. It is not protected, so that a new crate needs no owner's
-   approval; and it cannot switch a test off, because `run_tests`, `test_env`, `test_tags` and
-   any other target are refused. A package that needs more gets it in the protected macro, or a
-   protected BUILD file (today xtask's and the lints').
+   `data` and `test_data`, as strings. It cannot switch a test off, because `run_tests`,
+   `test_env`, `test_tags` and any other target are refused, so it is not protected: a change
+   to an existing package's dependencies or test data needs no owner's approval. A new crate
+   still does, for `Cargo.lock`, which lists every workspace package, and for its manifest in
+   `MODULE.bazel`'s `WORKSPACE_MANIFESTS`. A package that needs more gets it in the protected
+   macro, or a protected BUILD file (today xtask's and the lints').
 5. **The advisories check is dropped; cargo deny keeps bans, licenses and sources.** This
    narrows a check. `cargo xtask deny`, `just deny`'s loop over the apps, `//:deny_workspace`
    and `//:deny_apps` run `cargo deny --offline check bans licenses sources`, which needs no
@@ -102,11 +108,14 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 
 ## Enforcement
 
-- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/` and `build.rs`, and the
-  root `BUILD.bazel` checks that every workspace member has a package (`check_workspace_members`).
-  `crates/kernels/tests/determinism.rs` pins the bits of the kernels' reductions, `sqrt`, an
-  explicit `mul_add` against a separate multiply and add, and a hundred conservative updates;
-  cargo and Bazel must reproduce them in every profile.
+- Point 1: `cargo_package` fails on `src/bin/`, `benches/`, `examples/`, `build.rs` and
+  `tests/<dir>/main.rs`, and the root `BUILD.bazel` checks that every workspace member has a
+  package (`check_workspace_members`). `crates/kernels/tests/determinism.rs` pins the result
+  bits of the kernels' reductions, `sqrt`, an explicit `mul_add` against a separate multiply
+  and add, and a hundred conservative updates; cargo and Bazel must reproduce them in every
+  profile. It pins results, not flags: these values are correctly rounded IEEE arithmetic, the
+  same at any opt-level or target CPU, so a flag that differs without changing a result passes.
+  The flags themselves were compared by hand (Evidence).
 - Point 2: Bazel's downloader checks every sha256; `--config=ci` adds `--lockfile_mode=error`.
   A missing hash is an omission the code owner's review of `MODULE.bazel` catches; no check
   refuses it mechanically yet.
@@ -116,8 +125,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
   `build-file-form.*.fixture`). It reads `BUILD.bazel` and `BUILD` everywhere except
   `CUSTOM_BUILD_FILES`, and `real_codeowners_protects_the_custom_build_files` checks that each
   of those is protected.
-- Point 5: `xtask/src/deny.rs` asserts that its arguments are `--offline` and leave out
-  `advisories`, and its test pins them; `deny_excludes_exactly_the_apps` in
+- Point 5: `the_checks_are_offline_and_leave_out_advisories` in `xtask/src/deny.rs` pins the
+  arguments of `cargo xtask deny`, `--offline` and without `advisories`; `deny_excludes_exactly_the_apps` in
   `xtask/tests/workflows.rs` pins the `justfile`'s recipe; `bazel/deny/deny_test.sh` runs with
   an empty cargo home, so a check that needed a database would fail. The Dependabot alerts are
   a setting, which no check reads.
@@ -128,7 +137,7 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 ## Consequences
 
 - An agent's `just check` drops from about 28 s to about 4 s when little changed; a new crate
-  costs one four-line BUILD file.
+  costs one four-line BUILD file and a line in `MODULE.bazel`, beside its cargo manifest.
 - **Two build definitions** until cargo's own checks retire: a manifest key that
   `cargo_package` does not model, such as an explicit target table, needs the macro extended.
 - **Feature unification.** crate_universe gives each crate the union of the features the
@@ -164,8 +173,8 @@ not per package; and Bazel passes its own compiler flags, not cargo's profiles.
 - **Pin the database and move the pin with a weekly bump PR** that merges on a required check
   (this ADR's first draft). Rejected by the maintainer: a scheduled workflow, a bot PR and a
   required check to build and keep, for advisories that cannot reach a result.
-- **Protect every `BUILD.bazel`.** Every new crate would wait for the code owner, for a file the
-  macro already decides.
+- **Protect every `BUILD.bazel`.** Every change to a package's Bazel dependencies or test data
+  would wait for the code owner, for a file whose form the rule already decides.
 - **A crate universe per package**, to resolve features as `cargo build -p` does. It would
   triple crate_universe's resolution time and change no result today (Evidence).
 

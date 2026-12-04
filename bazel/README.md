@@ -47,7 +47,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `MODULE.bazel.lock` | What the module extensions resolved, each crate with its sha256 |
 | `.bazelrc` | Shared settings and the configs; `.bazelrc.local` is the machine's |
 | `.bazelversion`, `.bazeliskrc` | Bazel's version and sha256 |
-| `.bazelignore` | `.bazel/`, where the convenience links go (`.bazel/bin`, `.bazel/testlogs`) |
+| `.bazelignore` | `.bazel/`, where the convenience links go (`.bazel/bin`, `.bazel/testlogs`); the worktrees, which are other checkouts; cargo's `target/` and `tools-local/` |
 | `BUILD.bazel` | The checkout's file groups, tidy, deny and the ratchet |
 | `<package>/BUILD.bazel` | One `cargo_package` per workspace package |
 | `bazel/cargo_package.bzl` | The macro that makes a package's targets as cargo finds them |
@@ -98,7 +98,8 @@ macro extended.
 ## How to
 
 **Add a crate.** Add it to `Cargo.toml` as for cargo, then a `BUILD.bazel` beside its
-`Cargo.toml`:
+`Cargo.toml`. `Cargo.lock`, which lists every package, and `MODULE.bazel` are protected, so a new
+crate waits for the code owner; its BUILD file is not, and the root finds it without a list:
 
 ```starlark
 load("//bazel:cargo_package.bzl", "cargo_package")
