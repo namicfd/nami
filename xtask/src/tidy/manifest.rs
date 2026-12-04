@@ -888,6 +888,8 @@ mod tests {
         assert_eq!(flags("a = \"\"\"x\"\"\"\nb = 1\n"), Vec::<usize>::new(), "on one line");
         assert_eq!(flags("a = \"\"\"\"\"\"\nb = 1\n"), Vec::<usize>::new(), "empty");
         assert_eq!(flags("a = \"\"\"\nx\"\"\"\"\"\nb = 1\n"), [2], "two quotes of content");
+        assert_eq!(flags("a = \"\"\"\nx\"\"\"\"\nb = 1\n"), [2], "one quote of content");
+        assert_eq!(flags("a = \"\"\"\"\n\"\"\"\nb = 1\n"), [2], "a quote after the opening");
         assert_eq!(flags("a = \"\"\"\n\\\"\"\"\nx\"\"\"\nb\n"), [2, 3], "an escaped quote");
         assert_eq!(flags("a = \"\"\"\nx\\\n\"\"\"\nb\n"), [2, 3], "a line-ending backslash");
         assert_eq!(flags("a = '''\nx\\'''\nb = 1\n"), [2], "no escapes in a literal string");
