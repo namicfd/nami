@@ -23,8 +23,8 @@ Bazel can cache, a CI judge that diffs them as data, and a CI observer that keep
 random placements. This ADR was to show how much of the random placements' evidence the spot
 check keeps, and to name every point that loosens or could loosen a safeguard.
 
-Measured on this branch (Evidence has the numbers): a run plants 346 cases, 66 at their own paths
-and **280 at random paths**. It also runs `tidy --root` 250 times, once per firing planting, at
+Measured on 6e92148 with #407's head (Evidence has the numbers): a run plants 346 cases, 66 at
+their own paths and **280 at random paths**. It also runs `tidy --root` 250 times, once per firing planting, at
 0.67 s each, while `tidy --file` takes about 5 ms. So almost all of the corpus's cost is the 346
 copies of the tree and the 250 whole-tree runs, not the number of placements. Planting many cases
 in one copy keeps every placement and drops most of the cost. That is why this ADR thins no
@@ -72,7 +72,8 @@ placement: the spot check is all of them.
 
    What only adds is no loosening: new ids, rows, paths and pairs on a firing case. `--loosen`
    only lets the files say what the code does: a deliberate loosening still needs an ADR and the
-   admin bypass (ADR-0022, point 8), and the ratchet in CI still fails it.
+   admin bypass (ADR-0022, point 8). The ratchet in CI fails it wherever its placements meet it,
+   and from stage 3 in every case.
 
 4. **Every random placement stays.** The ratchet draws the placements of ADR-0022, point 3,
    unchanged at every stage of this ADR: for each case, a file of the tree overwritten and a new
@@ -149,9 +150,10 @@ placement: the spot check is all of them.
 
 ## Consequences
 
-- **An agent sees a changed tidy case in `just check`,** in 0.08 s, with the rule, the path and
-  the line, instead of in a local ratchet run (21 s for the tidy corpus, 662 s with mutants) or
-  in CI. Bazel caches the check with the unit tests.
+- **An agent sees a changed tidy case in `just check`,** in 0.08 s, naming the stale file, and
+  the rule, the path and the line of each loosening, instead of in a local ratchet run (21 s
+  for the tidy corpus, 662 s with mutants) or in CI. Bazel caches the check with the unit
+  tests.
 - **Every rule PR updates a snapshot.** A new rule adds its file; a changed rule changes its own.
   A PR that forgets fails `just check` with the command to run.
 - **CI time.** Stage 1 adds 0.08 s. Stage 2 cuts the tidy corpus's whole-tree runs from 250 to
