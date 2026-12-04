@@ -43,6 +43,12 @@
 //! environment; the writes, and only they, act as `NAMI_REVIEW_TOKEN`, the reviewer app's
 //! token narrowed to `pull_requests: write`, plus `contents: write` for `post`, which resolving a
 //! thread needs, since the reviewer is not the PR's author (ADR-0023, rule 2).
+//!
+//! Known limit of `fixes.md` (ADR-20261202-1638): the squash commit also carries the
+//! `Co-authored-by:` trailers that GitHub takes from the branch's commits, and `context` reads
+//! no commits. A closing word put into such a trailer would reach `main`, and could close an
+//! issue that `fixes.md` never described. That needs a deliberately crafted trailer, so it is a
+//! hypothetical route, not an honest-mistake gap.
 
 use std::{env, fs};
 
@@ -641,8 +647,9 @@ fn describe_follow_ups(forge: &dyn Forge, trust: &Trust, body: &str) -> String {
 /// decision (ADR-20261203-1940, point 7). The squash commit carries the title and description
 /// onto `main`, not the branch's commit messages, because the repository's squash-merge title
 /// and message are set to them (`docs/operations/github-setup.md`); GitHub adds only the pull
-/// request's number to the title and co-author trailers. So a closing word in a commit message,
-/// which this does not read, closes nothing.
+/// request's number to the title and co-author trailers. So, while that setting holds, a
+/// closing word in a commit message, which this does not read, closes nothing. The co-author
+/// trailers are a known limit, recorded in the module doc.
 fn describe_mentions(forge: &dyn Forge, trust: &Trust, pull: &PullFacts) -> String {
     let numbers = pr::mentioned_numbers(&format!("{}\n\n{}", pull.title, pull.body));
     assert!(numbers.is_sorted(), "one line per issue, in order");
