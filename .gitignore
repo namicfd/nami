@@ -5,9 +5,8 @@
 /mutants.out.old/
 /.claude/worktrees/
 
-# Bazel proof of concept: local tools and outputs.
-/tools-local/
+# Bazel: convenience links, machine-local settings, and bazel/bazel.sh's caches and bazelisk.
 /.bazel/
 /.bazelrc.local
 /.bazel-out-root/
-/.bazel-disk-cache/
+/tools-local/

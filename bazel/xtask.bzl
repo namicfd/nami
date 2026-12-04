@@ -30,8 +30,8 @@ def xtask_test_binary(name, srcs = None, crate = None):
             ["//xtask:xtask_lib"] + all_crate_deps(normal = True) + dev_deps
         ),
         lint_config = LINTS,
-        # Run only through the sh_test; .bazelrc filters the tag out of `bazel test`.
-        tags = ["xtask_bin"],
+        # Run only through an xtask_test: `manual` keeps it out of `bazel test //...`.
+        tags = ["manual"],
     )
 
 def xtask_test(name, binary, data = [], args = [], rustup = False, cached = True, size = "medium"):

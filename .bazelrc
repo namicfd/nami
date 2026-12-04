@@ -1,11 +1,9 @@
-# Bazel proof of concept. Cargo stays the source of truth; see bazel/README.md.
-
-# The machine is shared: cap Bazel's parallelism.
-common --jobs=8
-common --local_resources=cpu=8
-common --local_test_jobs=8
+# Bazel settings shared by every checkout. bazel/README.md maps each config to its `just` recipe.
+# Machine-local settings (caches, job limits, linker) go in the gitignored .bazelrc.local, which
+# bazel/bazel.sh writes, or in ~/.bazelrc.
 
 common --enable_bzlmod
+# Locally, a change to MODULE.bazel updates MODULE.bazel.lock; --config=ci refuses a stale one.
 common --lockfile_mode=update
 
 build --incompatible_strict_action_env
@@ -15,8 +13,6 @@ build --incompatible_strict_action_env
 build --symlink_prefix=.bazel/
 test --test_output=errors
 test --test_summary=terse
-# xtask test binaries run through their xtask_test.sh wrappers, never directly.
-test --test_tag_filters=-xtask_bin
 
 # .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
 build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
@@ -31,22 +27,28 @@ build --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=2
 build --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
 build --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
 
-# `--config=clippy`: run the clippy aspect, warnings denied, as `just clippy`.
+# --config=clippy: the clippy aspect on every target, warnings denied, as `just clippy`.
 build:clippy --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
 build:clippy --output_groups=+clippy_checks
 build:clippy --@rules_rust//rust/settings:clippy_flag=-Dwarnings
 
-# `--config=rustfmt`: check formatting, as `just fmt-check`.
+# --config=rustfmt: rustfmt --check on every target, as `just fmt-check` for the workspace.
 build:rustfmt --aspects=@rules_rust//rust:defs.bzl%rustfmt_aspect
 build:rustfmt --output_groups=+rustfmt_checks
 
-# `--config=dylint`: the dylint library on every target, as `just dylint`. The driver links
+# --config=check: `bazel test //... --config=check` is `just check`: formatting, clippy, tidy
+# (//:tidy_*) and every test and doctest. It also runs cargo deny (//:deny_*).
+build:check --config=clippy
+build:check --config=rustfmt
+
+# --config=dylint: the dylint library on every target, as `just dylint`. The driver links
 # against the nightly compiler, so the whole build switches to the nightly.
 build:dylint --@rules_rust//rust/toolchain/channel=nightly
 build:dylint --aspects=//bazel/dylint:dylint.bzl%dylint_aspect
 build:dylint --output_groups=+dylint_checks
 
-# `--config=release-checked`: Cargo.toml's profile: release with debug assertions on.
+# --config=release-checked: Cargo.toml's profile, release with debug assertions and overflow
+# checks, as `just test-checked`.
 build:release-checked --compilation_mode=opt
 build:release-checked --@rules_rust//rust/settings:per_crate_rustc_flag=external/@-Copt-level=3
 build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Cdebug-assertions=on
@@ -54,6 +56,7 @@ build:release-checked --@rules_rust//rust/settings:extra_rustc_flag=-Coverflow-c
 build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug-assertions=on
 build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Coverflow-checks=on
 
-# Machine-local paths (output root, disk and repository caches), with absolute paths.
-# bazel/setup-local.sh writes it; it is gitignored.
+# --config=ci: what CI adds. MODULE.bazel.lock must be current, so that no fetch resolves anew.
+common:ci --lockfile_mode=error
+
 try-import %workspace%/.bazelrc.local
