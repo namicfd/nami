@@ -721,6 +721,10 @@ mod tests {
             "MODULE.bazel",
             "MODULE.bazel.lock",
             "README.md",
+            "REPO.bazel",
+            "WORKSPACE",
+            "WORKSPACE.bazel",
+            "WORKSPACE.bzlmod",
             "apps/taskui/BUILD.bazel",
             "bazel/cargo_package.bzl",
             "crates/base/BUILD.bazel",
@@ -770,7 +774,7 @@ mod tests {
                 }
             })
             .collect();
-        assert_eq!(build_files.len(), customs.len(), "one build file per exemption");
+        assert!(build_files.contains(&"BUILD.bazel".to_owned()), "the root's is exempt");
         assert_eq!(protected_paths(&real_codeowners(), &build_files), build_files);
     }
 

@@ -22,8 +22,10 @@
 /.github/                  @cxkoda
 /.claude/                  @cxkoda
 # The Bazel build (ADR-20261204-1031): the module and its lock, the settings, the macros and
-# the root BUILD file, which runs tidy and cargo deny. A package's own BUILD.bazel has no
-# owner: tidy's `build-file-form` holds it to one `cargo_package` call.
+# the root BUILD file, which runs tidy and cargo deny; and the root files Bazel would read if
+# they existed (`REPO.bazel` can hide directories from `//...`, a `WORKSPACE` file too). A
+# package's own BUILD.bazel has no owner: tidy's `build-file-form` holds it to one
+# `cargo_package` call.
 /MODULE.bazel              @cxkoda
 /MODULE.bazel.lock         @cxkoda
 /BUILD.bazel               @cxkoda
@@ -31,6 +33,10 @@
 /.bazelversion             @cxkoda
 /.bazeliskrc               @cxkoda
 /.bazelignore              @cxkoda
+/REPO.bazel                @cxkoda
+/WORKSPACE                 @cxkoda
+/WORKSPACE.bazel           @cxkoda
+/WORKSPACE.bzlmod          @cxkoda
 /bazel/                    @cxkoda
 
 # Agent instructions and policy. `docs/design/` holds the policy ADRs; the technical ADRs in
