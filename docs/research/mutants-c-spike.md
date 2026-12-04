@@ -31,7 +31,8 @@ the baselines and the spike's runs.
   for tests that are already running. `--max-fail=1:immediate` cut the xtask schema runs 3.3x
   to 21x, with identical outcomes. Passed to today's cargo-mutants (`--cargo-test-arg`), it
   saved 1.35x.
-- **An existing tool may already do this:** cargo-gamma (below). I could not measure it here.
+- **An existing tool may already do this:** cargo-gamma (below). I could not measure it here;
+  the later trial at the end of this report did.
 
 ## Method
 
@@ -197,7 +198,8 @@ Notes on the table:
   copy, with a process-local selector. It orders tests by the reach it learns as it goes, and
   leaves the code under test unchanged. Its 146 mutation operators are its own, so its counts
   can't be compared with cargo-mutants'. Not measured: installing a new third-party tool was
-  refused in this session, and installing it needs the maintainer's OK.
+  refused in this session, and installing it needs the maintainer's OK. The maintainer gave
+  it for the trial at the end of this report.
 
 ## Recommendation
 
@@ -223,3 +225,221 @@ Independent of all this, a proposal for its own pull request: pass
 `--cargo-test-arg=--max-fail=1:immediate` to today's cargo-mutants. On the one measured shard
 (29 `lints.rs` mutants) it saved 1.35x, with identical outcomes. The flag goes in
 `.github/workflows/`, a protected path, so the code owner approves it.
+
+## cargo-gamma trial (2026-12-04)
+
+Asked for by the maintainer on 2026-12-04: install cargo-gamma outside the repository, pinned,
+and compare it with cargo-mutants on the spike's samples before anything is adopted. Nothing
+was committed for it except this section.
+
+### Result in short
+
+- **Where both tools make the same mutant, the verdicts agree.** 335 of cargo-mutants' 426
+  mutants have an exact counterpart in cargo-gamma. Of those, 334 got the same verdict in
+  every mode run (without and with selection, under nextest and under libtest). The one
+  exception is #414's mutant (`lints.rs:387:32`), which cargo-mutants counts as caught only
+  because its marker comment makes the line too long. cargo-gamma calls it a survivor, as
+  the spike's selection did.
+- **It is fast on these mutants, mostly faster than the spike.** Against cargo-mutants' time
+  on the same mutants: 30x to 58x on `json.rs` plus `hook.rs`, 6.5x to 23x on `lints.rs`
+  (1.9x in one run at a load of up to 189), and 8x to 9x on `kernels`. The spike had 11.6x to
+  13x. Its `--nextest` mode is the slow one: it runs one test process at a time per mutant.
+  Under libtest (its default) the same verdicts came 1.9x to 3.6x sooner than under nextest
+  at a similar load.
+- **It makes a different set of mutants.** 1,626 against 426 on the three samples (3.8x).
+  It does not make 91 of cargo-mutants' mutants, 60 of them caught today; with
+  `--mutators all` that drops to 66, of which 35 are caught. It makes 1,291 that cargo-mutants
+  does not: literals, conditions, deleted statements, `?` turned into a panic, and more.
+  Survivors among those are where its time goes: the one run over a whole population
+  (`lints.rs`, without selection) settled 72 of 316 mutants in 20 minutes at a load of 93 to
+  187, and was stopped.
+- **It needs workarounds in nami,** and 12 tests can't be part of its oracle (below).
+- **Recommendation: adopt cargo-gamma rather than build our own, in two steps,** and keep
+  cargo-mutants until a policy ADR accepts its mutant set (see the end of this section).
+
+### Setup
+
+- **Version and source:** crates.io `cargo-gamma` 0.8.0, published 2026-11-25 from
+  `microsoft/ox-tools` commit `6650196cf0d06b9081dc6269a185c053376f6d0a`
+  (`crates/cargo-gamma`, per the crate's `.cargo_vcs_info.json`).
+- **Checksum:** the `.crate` file's sha256 is
+  `7853749b06af500e831bec1fde5b7a90afebc7bab2056ac006569ed500b53312`, the same as the
+  `cksum` of 0.8.0 in the crates.io index. Checked with `sha256sum` on the downloaded file;
+  `cargo install` checks the same value itself.
+- **Install:** `cargo install --locked --root <worktree>/target/tools cargo-gamma@=0.8.0`,
+  2 min 20 s with the pinned 1.100.0 toolchain (its MSRV is 1.97). No manifest, `xtask` or
+  workflow changed. 0.9.0 was published on the day of the trial and was not used.
+- **Tree:** a detached checkout of `6e92148`, the spike's commit, so the spike's
+  cargo-mutants baselines (`outcomes.json`, `mutants.json`) apply mutant by mutant.
+- **Command:** `cargo gamma run --no-config --nextest -j 4 --cargo-arg=--locked
+  --minimum-test-timeout 120 --incremental no --no-relaunch`, plus the sample's scope
+  (`-p kernels`, or `-p xtask` with `--file`), with `--whole-test-binaries` for the runs
+  without selection, and a fresh `CARGO_TARGET_DIR` for every run. The libtest runs leave out
+  `--nextest`. `-j 4` keeps four mutants in flight, each running one test process at a time.
+- **Which mutants:** on `kernels`, its whole population (80). On the two xtask samples, only
+  the gamma mutants that match a cargo-mutants mutant (`--mutant <id>` for each), because the
+  whole population did not finish in reasonable time at this load (above).
+- **Matching:** each tool's mutation is applied to the file's text, and the texts are
+  compared without whitespace, parentheses and cargo-mutants' marker comment. A few values
+  that the tools spell differently count as equal: `.into()` and `.to_owned()`, `vec![]` and
+  `Vec::new()`, `vec![x]` and `core::iter::once(x).collect()`, `::std::iter` and
+  `core::iter`. A cargo-mutants "delete match arm" matches gamma's `match_arm.never_matches`
+  on the same arm.
+- **Times:** cargo-mutants' time is one job's sum of per-mutant durations from
+  `outcomes.json`, its baseline included, as in the spike's tables. gamma's is its wall time,
+  build and baseline included. The units differ: cargo-mutants and the spike ran one mutant at
+  a time with nextest's parallel tests, gamma four mutants at a time with one test each. All
+  builds went through the machine's shared sccache, as the baselines' did. A run with
+  selection builds the same instrumented crate as the run without selection before it, so it
+  may have found that build in the cache.
+
+### Numbers
+
+| | `json.rs` + `hook.rs` | `lints.rs` | `kernels` |
+|---|---|---|---|
+| cargo-mutants mutants | 285 | 86 | 55 |
+| gamma mutants (default set) | 1,230 | 316 | 80 |
+| Exact counterparts | 212 | 69 | 54 |
+| gamma mutants run | the 212 | the 69 | all 80 |
+| cargo-mutants on the same mutants | 6,920 s | 2,193 s | 291 s (its 55) |
+| gamma, no selection, nextest | 232 s: **29.9x** | 1,129 s: **1.9x**; 340 s: **6.5x** | 32 s: **9.0x** |
+| gamma, selection, nextest | 154 s: **45.1x** | 299 s: **7.3x** | 35 s: **8.3x** |
+| gamma, no selection, libtest | 120 s: **57.8x** | 95 s: **23.0x** | not run |
+| Host load (1-min) in those runs | 41-75, 33-52, 33-39 | 67-189, 24-49, 44-80, 41-46 | 123, 100 |
+| Build, baseline, mutants (first run) | 31, 57, 139 s | 225, 258, 616 s | 21, 0.2, 4 s |
+| Median time per mutant (first run) | 1.4 s | 13.3 s (7.7 s again) | 0.2 s |
+| Spike, schemata alone, end to end | 738 s: 12.3x | 223 s: 11.6x | 22 s: 13.0x |
+| Spike, schemata plus selection | 970 s: 9.3x | 389 s: 6.7x | 32 s: 9.1x |
+| Verdicts as cargo-mutants (every run) | 212 of 212 | 68 of 69 | 54 of 54 |
+
+Notes on the table:
+
+- The spike's rows cover every mutant of a sample, and charge the ones its schema couldn't
+  hold at cargo-mutants' price. gamma's rows cover the matched mutants only, and gamma never
+  made the other 91, so nothing is charged for them. Neither side's ratio is a projection of
+  a whole crate.
+- The two runs of `lints.rs` without selection under nextest differ 3.3x, with nothing
+  changed but the load (up to 189, then up to 49). The baseline alone took 258 s and 42 s.
+  The selection runs and the libtest runs ran at the lower loads, so the 1.9x is mostly load.
+- gamma runs the oracle once without a mutant before the first one. On xtask that took 42 to
+  258 s under nextest, and 7 to 9 s under libtest.
+- `kernels` ran gamma's whole population, 25 more mutants than cargo-mutants made, in the
+  time shown.
+
+### Every difference, mutant by mutant
+
+Among the matched mutants there is one, in every gamma run:
+
+- `xtask/src/ratchet/dialect/lints.rs:387:32: replace match guard self.root with true`
+  (gamma's `match_guard.always_true`): caught by cargo-mutants, survived in gamma. It is the
+  catch by text alone of finding 2 (#414). gamma leaves no marker on disk, so tidy sees no
+  long line. The spike's selection runs gave the same verdict.
+
+Agreeing, but worth a note: `lints.rs:325:9: replace visit_stmt_macro with ()` survived in
+both tools (it is the baseline's one missed mutant), and the hook tests' cleared environments
+hid no mutant: all 117 matched `hook.rs` mutants were killed in every gamma run. gamma selects
+a mutant with the `GAMMA_ACTIVE` environment variable, so a test that sees a mutant only
+through a child whose environment it cleared would miss it. None did here.
+
+Beyond the matched mutants, the runs that covered gamma's own mutants found survivors that
+cargo-mutants cannot see, because it does not make them:
+
+- `crates/kernels/src/reduce.rs:47:12: replace sum.abs() >= value.abs() with (sum.abs()) >
+  (value.abs())` (`relational.ge_to_gt`). Probably equivalent: when `|sum| = |value|`, both
+  branches of the compensation add the same exact value.
+- In the stopped `lints.rs` run (72 of 316 mutants settled): `lints.rs:58:37` and
+  `lints.rs:218:26` (`?` replaced by a panic on error, `try.propagate_to_unwrap`), and
+  `lints.rs:183:9` (`delete visit::visit_expr_return(self, node);`, `stmt.delete_call`),
+  besides the `visit_stmt_macro` mutant that cargo-mutants also misses.
+
+### Mutation operators
+
+The 91 cargo-mutants mutants with no counterpart in gamma's default set, by kind (the
+outcome is cargo-mutants'):
+
+| Kind | Mutants | Caught | Unviable |
+|---|---|---|---|
+| `Some(_)` for a function returning `Option` | 31 | 30 | 1 |
+| `Ok(Default::default())` | 16 | 5 | 11 |
+| `&&` to `\|\|` in a `let` chain | 10 | 0 | 10 |
+| `Default::default()` for a type gamma can't show has one | 10 | 6 | 4 |
+| `+=` to `*=` on an integer | 9 | 9 | 0 |
+| `Box::leak` / `Vec::leak` values | 7 | 2 | 5 |
+| `>=` to `<`, and `<` to `==` | 4 | 4 | 0 |
+| `-=` to `/=` on an integer | 2 | 2 | 0 |
+| A `&str` literal for a function returning `&str` | 2 | 2 | 0 |
+
+gamma types its replacement values from source only, so it leaves out a value it can't show
+compiles. That is why none of cargo-mutants' 31 unviable mutants is in its set, and why it
+withdrew no mutant at build time in any run. `--mutators all` adds `fn_value.some`, which
+covers 25 of the 31 `Some(_)` mutants, and makes 1,707 mutants in all.
+
+gamma's 1,291 mutants without a counterpart, by family: `literal` 491, `cond` 177, `stmt` 83,
+`try` 72, `expr` 70, `logical` 56, `option` 54, `call` 51, `call_result` 46, `result` 40,
+`parameter` 24, `fn_value` 24 (all `Err(Default::default())`), `iter` 19, `range` 14,
+`match_arm` 14, `string` 12, `bool_expr` 9, `collection` 9, `match_guard` 8, `loop` 6,
+`return_value` 5, `relational` 4, `arith` 2, `unary` 1.
+
+### What it took to run here
+
+1. **Ten tests fail in its scratch copy before any mutant runs.** gamma writes
+   `--cap-lints=allow` into the copy's `.cargo/config.toml`. The builds that
+   `clippy_fixtures` (8 tests) and `style_guide_examples` (2 tests) start inherit it, so no
+   lint fires. Both binaries were left out of the oracle (`--exclude-test`). No cargo-mutants
+   catch in these samples depended on them.
+2. **The two tidy tests that read the tree fail on the instrumented text**
+   (`workspace_is_tidy`, `tidy_exit_code_follows_the_result`), as in finding 1. They were
+   skipped (`-- --skip`). The only cargo-mutants catch that depended on them alone is #414's.
+3. **Its baseline stops at each binary's first failure,** so finding those 12 tests took
+   two failed runs and one nextest run without fail-fast in its copy.
+4. **It refuses a `--cache-dir` below a directory that others may write to.** Every
+   directory under `.claude/worktrees/` is group-writable here, so the runs used
+   `CARGO_TARGET_DIR` instead. Memory control needs a systemd user scope, which the sandbox
+   lacks (`--no-relaunch`; the limits then only measure).
+
+### How it fits the rules
+
+- **No `unsafe` in our code.** gamma injects its runtime crate `cargo-gamma-rt` 0.8.0
+  (`no_std`, about 79 `unsafe` uses, to read the startup environment) into the scratch copy's
+  manifests and lockfile. Nothing in the repository changes.
+- **No runtime dependency.** It is a dev tool, like cargo-mutants: none of our manifests
+  changes.
+- **No nightly.** It built and ran on the pinned 1.100.0.
+- **No recursion in our code.** We would write no code for it. The spike's own prototype
+  needs a walk without recursion (above); gamma doesn't raise that question.
+- **Installing it in CI** is one more line beside the others in
+  `.github/actions/setup/action.yml`: `cargo install --locked cargo-gamma@0.8.0`, with
+  the version in the tools cache key. cargo checks the `.crate` against the index's sha256
+  (the value above), and `--locked` uses the lockfile shipped in the crate. That file is
+  protected, so the code owner approves it.
+- **Maturity.** 11 releases since 0.1.0 on 2026-09-03, the latest (0.9.0) on the day of the
+  trial, and 0.8.0 ships a `MIGRATION.md` of breaking changes to its flags and configuration.
+  41 commits to the crate between 2026-08-28 and 2026-12-04, about 3,100 downloads in all.
+  The `ox-tools` repository has 31 stars and 35 open issues and pull requests (all its
+  tools); 11 closed issues mention gamma. I did not read the issues' text.
+
+### Recommendation
+
+**Adopt cargo-gamma rather than build our own schemata, in two steps.** It gives the verdicts
+cargo-mutants gives on the mutants they share. Under libtest it is faster than the spike's
+prototype on both xtask samples, and it clears 5x on every sample once the load is
+moderate. It needs no code of ours, so the prototype's open work (exact blame for build
+errors, a fallback for what the schema can't hold, a walk without recursion) goes away.
+
+1. **First, run it beside cargo-mutants, changing nothing that counts.** A nightly job that
+   runs gamma over the whole of xtask, at the pinned version, under libtest (its default)
+   and without selection, with the oracle exclusions above, and reports its time and its
+   survivors. That measures what this trial could not: a whole crate's population, with
+   gamma's own survivors, at CI's load. Installing it touches `.github/`, so the code owner
+   approves it.
+2. **Then switch, with a policy ADR,** if the nightly holds up. Its mutant set is not
+   cargo-mutants': on these samples it does not make 35 mutants that cargo-mutants catches
+   (with `--mutators all`), and makes about three times as many others as cargo-mutants makes
+   in all. So the ADR decides that set, whether its selection counts as evidence, and
+   whether `clippy_fixtures`, `style_guide_examples` and the tree-reading tidy tests may stay
+   out of the oracle. The ratchet's mutation check (ADR-0022) stays on
+   cargo-mutants until that ADR says otherwise.
+
+What argues against it: it is young and breaks its interface from one release to the next, so
+every version bump is a change to check, and its oracle loses 12 tests here. If the maintainer
+rejects a third-party tool on those grounds, the spike's own plan still stands.
