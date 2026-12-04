@@ -35,6 +35,8 @@ small and related changes may share one PR, with a test that the reviewer can ap
    - their fixes belong to the same subsystem or tool, for example the AI review
      (`.claude/skills/review-pr/`, `xtask/src/review.rs`, `.github/workflows/review.yml`),
      tidy, the ratchet, the task commands (`cargo xtask task`), or one module of a crate.
+     The grain is one tool or one module: a whole crate, all of `xtask` or "the tooling" is
+     too coarse.
 
    They share a PR only when all of these hold too:
    - each fix is small, and the whole PR still reads in one sitting;
@@ -69,9 +71,8 @@ small and related changes may share one PR, with a test that the reviewer can ap
 - A bundle that spans files can be larger than one that shares a file. The one-sitting limit
   and the Summary's named subsystem are what keep it reviewable; a reviewer who cannot read it
   in one sitting blocks it.
-- Same files is a concrete test; "subsystem or tool" is a judgement. The examples give its
-  grain: one tool or one module, such as the task commands, not a whole crate, all of
-  `xtask`, or "the tooling".
+- Same files is a concrete test; "subsystem or tool" is a judgement, which point 1's examples
+  and grain bound.
 
 ## Alternatives considered
 
