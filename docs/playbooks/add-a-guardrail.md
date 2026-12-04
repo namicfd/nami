@@ -74,6 +74,13 @@ tree in which it fires, as `xtask/fixtures/workspace/<id>/<case>.fires.fixture`,
 counts something, a passing tree at its line as `<case>.passes.fixture` (format and checks:
 `xtask/src/ratchet/workspace_cases.rs`, ADR-20261204-0428).
 
+Then run `cargo xtask ratchet snapshot --update`. It writes `xtask/fixtures/tidy/<id>.snapshot`
+(ADR-20261204-1253): the rule's table rows and what tidy reports on its fixtures. A change to an
+existing rule updates that rule's snapshot, and those of other rules whose fixtures it touches;
+commit them. If the update refuses because it loosens a snapshot, fix the rule: a pair that a
+firing fixture no longer reports, or a passing fixture that reports anything new, is the
+loosening the ratchet fails in CI too.
+
 ### A dylint lint
 
 1. Add a module in `lints/src/`, declare the lint in `lints/src/lib.rs` at `Deny`, and register
