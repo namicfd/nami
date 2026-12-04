@@ -169,6 +169,9 @@ jobs:
         env:
           SHARD: ${{ matrix.k }}/${{ needs.shards.outputs.shards }}
           RULE_PATHS: ${{ needs.shards.outputs.rule_paths }}
+          # The checkout that cargo-mutants copies: tidy's tests over the workspace read it, not
+          # the copy with the mutant's marker in it (`xtask/src/tidy/unmutated.rs`).
+          NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
         run: |
           # The same exclusions as `shards` counted with, so that the shards split the same list.
           excludes=()
