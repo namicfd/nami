@@ -6,6 +6,7 @@
 //! lines of its `run: |` block. A workflow in any other shape fails these tests.
 
 use std::fs;
+use std::path::Path;
 
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
@@ -312,4 +313,271 @@ fn deny_excludes_exactly_the_apps() {
         ],
         "`just deny` checks every app with apps/deny.toml"
     );
+}
+
+/// One step of a workflow or a composite action: its lines, trimmed, comments left out, with
+/// the indentation each line had.
+struct Step {
+    lines: Vec<String>,
+    indents: Vec<usize>,
+}
+
+impl Step {
+    /// The value of the step's own `key:`, not one under `with:` or `env:`, with every line it
+    /// continues on (each line deeper than the step's keys, up to the next that is not) joined
+    /// by spaces, whether the value is plain or a block that opens with `>` or `|`.
+    fn value(&self, key: &str) -> Option<String> {
+        let prefix = format!("{key}:");
+        let level = self.indents.first().expect("a step has a line") + 2;
+        let rows = || self.lines.iter().zip(&self.indents).enumerate();
+        let mut own = rows().filter(|(row, (_, indent))| *row == 0 || **indent == level);
+        let (start, (line, _)) = own.find(|(_, (line, _))| {
+            line.strip_prefix("- ").unwrap_or(line).starts_with(prefix.as_str())
+        })?;
+        let first = line.strip_prefix("- ").unwrap_or(line).strip_prefix(prefix.as_str())?.trim();
+        let block = first.starts_with(['>', '|']);
+        let continued = rows().skip(start + 1).take_while(|(_, (_, indent))| **indent > level);
+        let mut joined: Vec<&str> = if block { Vec::new() } else { vec![first] };
+        joined.extend(continued.map(|(_, (text, _))| text.as_str()));
+        assert!(!joined.is_empty(), "the `{key}:` of a step has a value: {:?}", self.lines);
+        Some(joined.join(" "))
+    }
+
+    /// The lines of the block `key: |` under the step's `with:`: the lines after it up to the
+    /// next line no deeper than it.
+    fn block(&self, key: &str) -> Vec<&str> {
+        let opener = format!("{key}: |");
+        let found = self.lines.iter().position(|line| *line == opener);
+        let start = found.unwrap_or_else(|| panic!("the step has `{opener}`: {:?}", self.lines));
+        let depth = self.indents.get(start).expect("the opener's indentation");
+        let rows = self.lines.iter().zip(&self.indents).skip(start + 1);
+        let block: Vec<&str> =
+            rows.take_while(|(_, indent)| *indent > depth).map(|(line, _)| line.as_str()).collect();
+        assert!(!block.is_empty(), "the block `{opener}` has lines");
+        block
+    }
+}
+
+/// The steps of `text`, a workflow or a composite action, in order. A `steps:` line opens a
+/// list whose items, `- ` lines two spaces deeper, each start a step; a step runs to the next
+/// item, and the list to the next line no deeper than `steps:`.
+fn steps(text: &str) -> Vec<Step> {
+    let mut found: Vec<Step> = Vec::new();
+    let mut list: Option<usize> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if list.is_some_and(|open| indent <= open) {
+            list = None;
+        }
+        if trimmed == "steps:" {
+            list = Some(indent);
+            continue;
+        }
+        let Some(open) = list else { continue };
+        if indent == open + 2 && trimmed.starts_with("- ") {
+            found.push(Step { lines: Vec::new(), indents: Vec::new() });
+        }
+        let step = found.last_mut().unwrap_or_else(|| panic!("a `- ` item opens a step: {line}"));
+        step.lines.push(trimmed.to_owned());
+        step.indents.push(indent);
+    }
+    found
+}
+
+/// The condition under which a step that saves a cache may run: on `main` only.
+const ON_MAIN: &str = "github.ref == 'refs/heads/main'";
+
+/// Checks that every step of `text` that saves a cache, `actions/cache` (which saves in its post
+/// step) or `actions/cache/save`, runs only on `main`: its `if:` is a conjunction of terms,
+/// without `||` or a negation, one of which is [`ON_MAIN`]. Returns how many steps save a
+/// cache, or what is wrong with the first that is not checked so.
+///
+/// Known limits, none of them taken by a workflow today:
+/// - only GitHub's own cache action is recognised, in any case; a step that saves a cache through
+///   another action, a local action outside `.github/actions/<name>/`, or the cache service from a
+///   script is not counted;
+/// - the text is read line by line, not as YAML, so a `uses:` value spelled with an escape, such as
+///   `"actions\/cache@v6"`, is not recognised;
+/// - GitHub compares strings case-insensitively, so [`ON_MAIN`] also holds on a branch named
+///   `Main`, and it holds in a job started by `workflow_run`, `pull_request_target` or
+///   `issue_comment`, whose ref is the default branch.
+fn check_cache_saves(text: &str) -> Result<usize, String> {
+    let mut saves = 0;
+    for step in steps(text) {
+        let Some(uses) = step.value("uses").map(|value| value.to_lowercase()) else { continue };
+        if !(uses.starts_with("actions/cache@") || uses.starts_with("actions/cache/save@")) {
+            continue;
+        }
+        saves += 1;
+        let condition = step.value("if").ok_or(format!("`{uses}` saves only on main: no `if:`"))?;
+        let negated = condition.replace("!=", "").contains('!');
+        let on_main = condition.split("&&").any(|term| term.trim() == ON_MAIN);
+        if condition.contains("||") || negated || !on_main {
+            return Err(format!("`{uses}` saves only on main: `if: {condition}`"));
+        }
+    }
+    Ok(saves)
+}
+
+/// The workflows and composite actions, relative to the repository root, sorted.
+fn workflows_and_actions() -> Vec<String> {
+    let root = xtask::workspace_root();
+    let listed = |relative: &str| {
+        let directory = root.join(relative);
+        let entries = fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("{}: {error}", directory.display()));
+        let names = entries.map(|entry| entry.expect("a directory entry").file_name());
+        names.map(|name| name.to_string_lossy().into_owned()).collect::<Vec<String>>()
+    };
+    let mut files: Vec<String> = Vec::new();
+    for name in listed(".github/workflows") {
+        let extension = Path::new(&name).extension();
+        if extension.is_some_and(|found| found == "yml" || found == "yaml") {
+            files.push(format!(".github/workflows/{name}"));
+        }
+    }
+    for name in listed(".github/actions") {
+        for file in ["action.yml", "action.yaml"] {
+            let relative = format!(".github/actions/{name}/{file}");
+            if root.join(&relative).is_file() {
+                files.push(relative);
+            }
+        }
+    }
+    files.sort();
+    assert!(files.contains(&".github/workflows/ci.yml".to_owned()), "found ci.yml: {files:?}");
+    files
+}
+
+// Goal: only runs on `main` save caches; pull requests and the merge queue restore `main`'s and
+// save none. A cache saved in a pull request's scope serves only that pull request; one per job
+// and pull request would fill the repository's 10 GB. Over the limit, GitHub evicts the entries
+// whose last use is oldest, and among many fresh pull request entries those are `main`'s, the
+// only ones every run can restore. Every step of a workflow or a
+// composite action that saves a cache is checked, and the setup action has two: its tools and its
+// build output.
+#[test]
+fn only_main_saves_caches() {
+    let mut saves = 0;
+    for file in workflows_and_actions() {
+        let text = read(&file);
+        let found = check_cache_saves(&text).unwrap_or_else(|error| panic!("{file}: {error}"));
+        // Whatever the shape: a step the reader of steps missed, in a list it cannot read or
+        // behind a quoted `uses:`, still names the action on a line of its own.
+        let named = text.lines().filter(|line| {
+            let code = line.trim_start().to_lowercase();
+            !code.starts_with('#')
+                && (code.contains("actions/cache@") || code.contains("actions/cache/save@"))
+        });
+        assert_eq!(named.count(), found, "{file}: every step that saves a cache is read");
+        if file == ".github/actions/setup/action.yml" {
+            assert_eq!(found, 2, "the setup action saves the tools and the build output");
+        }
+        saves += found;
+    }
+    assert!(saves >= 2, "the steps that save caches are found: {saves}");
+}
+
+// Goal: `check_cache_saves` counts both actions that save, in a step's first line or a later
+// one and in any case, reads an `if:` folded with `>-` or continued on deeper lines, and rejects
+// a save with no `if:`, with `||` (on its first line or a later one), with a negation, or
+// without the exact term on `main`. A step that only restores needs no `if:`.
+#[test]
+fn a_cache_saved_off_main_is_rejected() {
+    let action = |head: &str, uses: &str| {
+        check_cache_saves(&format!(
+            "runs:\n  steps:\n    - name: s\n{head}      uses: {uses}\n      with:\n        \
+             key: k\n    - uses: actions/cache/restore@v6\n"
+        ))
+    };
+    let main = format!("      if: runner.environment == 'github-hosted' && {ON_MAIN}\n");
+    assert_eq!(action(&main, "actions/cache/save@v6"), Ok(1), "a save on main passes");
+    assert_eq!(action(&main, "actions/cache@v6"), Ok(1), "a cache on main passes");
+    assert_eq!(
+        action("", "Actions/Cache@v6"),
+        Err("`actions/cache@v6` saves only on main: no `if:`".into()),
+        "in any case"
+    );
+    let folded = format!("      if: >-\n        a == 'b' &&\n        {ON_MAIN}\n");
+    assert_eq!(action(&folded, "actions/cache/save@v6"), Ok(1), "a folded `if:` passes");
+    let first = check_cache_saves("jobs:\n  a:\n    steps:\n      - uses: actions/cache@v6\n");
+    assert!(first.is_err_and(|error| error.contains("no `if:`")), "a first-line `- uses:`");
+    let rejected = [
+        String::new(),
+        format!("      if: {ON_MAIN} || always()\n"),
+        format!("      if: {ON_MAIN}\n        || always()\n"),
+        format!("      if: {ON_MAIN} && !cancelled()\n"),
+        "      if: github.ref != 'refs/heads/main'\n".to_owned(),
+        "      if: github.ref == 'refs/heads/mainline'\n".to_owned(),
+        format!("      if: ${{{{ {ON_MAIN} }}}}\n"),
+    ];
+    for head in &rejected {
+        for uses in ["actions/cache@v6", "actions/cache/save@v6"] {
+            let outcome = action(head, uses);
+            assert!(outcome.is_err(), "rejected: `{uses}` with `{head}`: {outcome:?}");
+        }
+    }
+}
+
+// Goal: the setup action restores the tool binaries with `actions/cache/restore`, which saves
+// nothing at the job's end, and saves them in the step straight after their install, under the
+// key it restored and with the same paths. So a job that fails or runs out of time after the
+// install still keeps the tools, which take 6 to 18 minutes to build on macOS.
+#[test]
+fn the_tools_are_saved_straight_after_their_install() {
+    let action = steps(&read(".github/actions/setup/action.yml"));
+    let named =
+        |name: &str| action.iter().position(|step| step.value("name").as_deref() == Some(name));
+    let install = named("Install pinned tools").expect("a step installs the tools");
+    let restoring = action.iter().find(|step| step.value("id").as_deref() == Some("tools-cache"));
+    let restore = restoring.expect("a step `tools-cache` restores the tools");
+    assert_eq!(restore.value("uses").as_deref(), Some("actions/cache/restore@v6"), "restores");
+    let install_step = action.get(install).expect("the install step");
+    assert_eq!(
+        install_step.value("if").as_deref(),
+        Some("steps.tools-cache.outputs.cache-hit != 'true'"),
+        "the tools are installed when the cache missed"
+    );
+    let save = action.get(install + 1).expect("a step after the install");
+    let saving = save.value("uses");
+    assert!(saving.is_some_and(|uses| uses.starts_with("actions/cache/save@")), "saves next");
+    let key = "key: ${{ steps.tools-cache.outputs.cache-primary-key }}";
+    assert!(save.lines.iter().any(|line| line == key), "saves under the key it restored");
+    assert_eq!(save.block("path"), restore.block("path"), "saves the paths it restores");
+}
+
+// Goal: the setup action's two build-cache steps, the one that saves on `main` and the one that
+// only restores elsewhere, read the same cache: the same paths, key and restore keys. A cache's
+// version is a hash of its paths, so a path in one list and not the other would make every
+// pull request miss `main`'s build cache.
+#[test]
+fn both_build_cache_steps_read_the_same_cache() {
+    let action = steps(&read(".github/actions/setup/action.yml"));
+    let uses = |prefix: &str| {
+        let mut found = action
+            .iter()
+            .filter(|step| step.value("uses").is_some_and(|it| it.starts_with(prefix)));
+        let step = found.next().unwrap_or_else(|| panic!("a step uses `{prefix}`"));
+        assert!(found.next().is_none(), "one step uses `{prefix}`");
+        step
+    };
+    let saving = uses("actions/cache@");
+    let mut others =
+        action.iter().filter(|step| step.value("id").as_deref() != Some("tools-cache"));
+    let restore = others
+        .rfind(|step| step.value("uses").is_some_and(|it| it.starts_with("actions/cache/restore@")))
+        .expect("a step restores the build output");
+    assert_eq!(saving.block("path"), restore.block("path"), "the same paths");
+    assert_eq!(
+        saving.block("restore-keys"),
+        restore.block("restore-keys"),
+        "the same restore keys"
+    );
+    let key = |step: &Step| step.lines.iter().find(|line| line.starts_with("key: ")).cloned();
+    assert_eq!(key(saving), key(restore), "the same key");
+    assert!(key(saving).is_some(), "the build cache has a key");
 }
