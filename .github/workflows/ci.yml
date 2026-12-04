@@ -93,14 +93,14 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and on `main` the save step after the tests saves the download, unless a
-            # cache already holds the key.
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
               # A failed install from the cache can leave dpkg interrupted, and apt refuses to
               # install until dpkg has finished configuring what it unpacked. On a miss there is
-              # nothing to finish. If dpkg cannot finish, the step fails, and so does the gate.
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
               sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
@@ -194,14 +194,14 @@ jobs:
           if (( ${#missing[@]} > 0 )); then
             echo "installing: ${missing[*]}"
             # From the cache when it was restored. Else, or when that install fails, from the
-            # mirror, and on `main` the save step after the tests saves the download, unless a
-            # cache already holds the key.
+            # mirror, and on `main` the job's save step, if it has one, saves the download,
+            # unless a cache already holds the key.
             debs="${RUNNER_TEMP}/mesa-debs"
             if ! { compgen -G "${debs}/*.deb" > /dev/null \
               && sudo apt-get install -y -q --no-install-recommends "${debs}"/*.deb; }; then
               # A failed install from the cache can leave dpkg interrupted, and apt refuses to
               # install until dpkg has finished configuring what it unpacked. On a miss there is
-              # nothing to finish. If dpkg cannot finish, the step fails, and so does the gate.
+              # nothing to finish. If dpkg cannot finish, the step fails, and so does its job.
               sudo dpkg --configure -a
               rm -rf "${debs}"
               sudo apt-get clean
