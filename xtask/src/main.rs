@@ -5,7 +5,9 @@
 use std::env;
 use std::process::ExitCode;
 
-use xtask::{adr, deny, doctor, dylint, fmt, hook, issue, pr, queue, ratchet, review, task, tidy};
+use xtask::{
+    adr, deny, doctor, dylint, fmt, hook, issue, mutants, pr, queue, ratchet, review, task, tidy,
+};
 
 fn main() -> ExitCode {
     let owned: Vec<String> = env::args().skip(1).collect();
@@ -30,6 +32,7 @@ fn main() -> ExitCode {
         ["issue", rest @ ..] => issue::run(rest),
         ["queue", rest @ ..] => queue::run(rest),
         ["review", rest @ ..] => review::run(rest),
+        ["mutants", rest @ ..] => mutants::run(rest),
         _ => {
             eprintln!("usage: cargo xtask tidy [--file <path> | --root <dir> [--policy <dir>]]");
             eprintln!("       | rules | adr <new <--policy|--technical> <slug> | index>");
@@ -38,6 +41,7 @@ fn main() -> ExitCode {
             eprintln!("       | pr-body [--base <ref>]");
             eprintln!("       | hook <post-edit|stop|session-start|pre-bash> | task <command>");
             eprintln!("       | issue <command> | queue <command> | review <command>");
+            eprintln!("       | mutants <plan|record>");
             ExitCode::FAILURE
         }
     }

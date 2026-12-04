@@ -1,0 +1,156 @@
+# ADR-20261204-1305: The nightly mutation run keeps an outcome store that only `main` writes
+
+- Date: 2026-12-04
+- Deciders: maintainer
+- Amends: ADR-20261202-1025 (Full mutation testing rotates over seven nights: points 1, 2, 3
+  and 5, and the alternative "one long job a night, resuming where the last stopped")
+- Summary: `mutants (full)` keys each mutant on its function's text, its mutation and the
+  environment, and keeps the last outcome of each key in a store in `main`'s Actions cache.
+  Each night tests the stored outcomes about to go stale, the mutants whose key the store
+  lacks, and more of the oldest stored outcomes up to a seventh, and reports on every mutant.
+  Only the nightly run on `main` saves the store, from its own shards' outcomes, so no pull
+  request can write an outcome into it.
+
+## Context
+
+`mutants (full)` tests the workspace's mutants, about 5,300 on 2026-12-04, nearly all in
+`xtask`. ADR-20261202-1025 split them into fixed slices and tested a seventh of them each
+night. That bounds the night, but a mutant in code that merged today waits up to seven nights,
+each night's report covers only its own seventh, and every night retests slices in which
+nothing changed. Most of a night's mutants are unchanged since the night before: on three
+days measured on 2026-12-04, 96%, 46% and 83% of the mutants were in functions whose text had
+not changed (issue #403, research notes).
+
+cargo-mutants 27.1 has no store of its own. `--iterate` skips the names that a local
+`mutants.out` lists as caught, which is keyed on names (with line numbers) and needs the
+previous output directory. A store needs a key that survives unrelated edits, a place to live
+between runs, and a rule for who may write it: an outcome in the store is evidence that the
+nightly report states without testing again, so a wrong outcome there hides a missed mutant.
+
+## Decision
+
+1. **The key is what the mutated function shows.** A mutant's key hashes the recipe's version,
+   cargo-mutants' version and the arguments it runs with (`MUTANTS_ARGS`), the fingerprints of
+   the root workspace's build and test inputs that the ratchet's outcome key takes
+   (ADR-20261204-1241) without the `xtask/` directory (`.cargo/`, `.config/`,
+   `.github/actions/setup/`, `Cargo.lock`, `Cargo.toml` and `rust-toolchain.toml`), the
+   mutated package's name and `Cargo.toml`, the file's path, the
+   function's name, return type and text (the lines it spans, attributes and doc comments
+   included), and the mutation's genre, replacement and span relative to the function's first
+   line (`xtask/src/mutants/key.rs`). The tests are not in the key: cargo-mutants runs the
+   package's whole suite against every mutant, and that suite changes in most merges, so a key
+   on it would reuse nothing. Neither is the rest of the package's code.
+2. **Every stored outcome is tested again within seven nights.** Each night tests, in this
+   order: the stored outcomes that are seven nights old or older (or dated after tonight, which
+   only a wrong store can hold), oldest first; every mutant whose key the store lacks, in the
+   listing's order; then more of the oldest stored outcomes, until at least `ceil(stored / 7)`
+   of them are tested again (`xtask/src/mutants/plan.rs`). This revalidation bounds what the key
+   leaves out (a weakened or added test, a change in code that the function calls or that calls
+   it) to seven nights, the bound that the rotation gave every mutant. Overdue outcomes come
+   first, so a night that fell short (a dropped night, a shard out of time, a day of many new
+   mutants) is made up on the nights after instead of leaving a backlog that the fixed seventh
+   never clears. A night tests at most four shards of 250 mutants, as before. A workspace too
+   large for that no longer gets fuller shards (ADR-20261202-1025, point 2): what does not fit
+   waits for the next night, and the record says so and fails while any mutant has no outcome
+   or a stale one.
+3. **The night reports on every mutant and fails on any gap.** After the shards, a record job
+   writes the new store (one entry per listed mutant: tonight's outcome, or its stored one) and
+   reports every mutant's last outcome. It fails when any listed mutant is missed or timed out,
+   tonight or in the store; has no outcome yet; has an outcome more than seven nights old; was
+   planned tonight and not tested; or when a shard's outcome names a mutant that the listing
+   does not hold. Each shard still fails on its own misses, timeouts and time, as before.
+4. **Only the nightly run on `main` writes the store.** The store is a text file in the
+   Actions cache under keys that start with `mutants-store-1-`. The record job saves it only
+   in a scheduled or dispatched run of `post-merge.yml` on `main`, and only from the outcomes
+   of that run's own shards, which ran `main`'s code at the run's commit. The plan job
+   restores the newest store of the run's scope. GitHub scopes a cache to the ref of the run
+   that saved it: a pull request's runs save into their merge ref's scope and a merge group's
+   into its queue branch's, and a run on `main` restores neither, so no pull request's code can
+   write an outcome into the store. Runs on `workflow_run` and `pull_request_target` do run in
+   `main`'s scope and can save into it (`queue.yml` and `review.yml` run on `workflow_run`), so
+   such a job must never run a pull request's code where it could save a cache; none does
+   today, and none saves under the store's prefix. Since `main`'s workflows decide what
+   `main`'s runs save, a change that makes any other job save under that prefix is a change to
+   this ADR.
+5. **The store stays on GitHub's runners.** The plan and record jobs, on GitHub's runners,
+   restore and save it; the shards on the home runner download only this run's plan, the
+   names of their mutants, as an artifact (ADR-20261202-2031, point 5, holds).
+6. **A lost store starts again.** A store that GitHub evicted or that cannot be read counts as
+   empty: the plan says so, every mutant is new, and the nights fail until every mutant has an
+   outcome again, about five nights.
+7. **A dispatch runs the same plan as the schedule.** The `night` input of ADR-20261202-1025,
+   point 5, is gone: the store, not the date, decides what a night tests.
+
+## Enforcement
+
+- **The workflow** `.github/workflows/post-merge.yml` (jobs `mutants-full-shards`,
+  `mutants-full` and `mutants-full-store`) implements points 2 to 7, and CODEOWNERS on
+  `.github/` makes every change to it wait for the code owner (ADR-0015). That is the only check
+  that no other job saves under the store's prefix, and that no `workflow_run` or
+  `pull_request_target` job runs a pull request's code where it could save a cache (point 4).
+- **GitHub's cache scoping** keeps the caches that pull requests and merge groups save out of
+  `main`'s restores (point 4). Not enforced in the repository.
+- **`cargo xtask mutants`** (`xtask/src/mutants.rs` and its modules, code-owned) computes the
+  keys (point 1), the plan (point 2) and the record (point 3), with unit tests.
+- **The shard step** refuses a plan file without a `--re`, which would test the whole workspace.
+
+## Consequences
+
+- A mutant in code that merged today is tested the next night when the night has room, and
+  each night's report covers every mutant. The night's cost stays about where the rotation put
+  it: about 760 stored outcomes are revalidated each night, plus the new mutants, at most 1,000
+  in four shards, about 90 minutes side by side at 22 seconds a mutant. A day that changes more
+  functions than fit (the research measured a day with about 2,900 new mutants) spreads its new
+  mutants over the next nights, after the overdue outcomes, and those nights fail until every
+  mutant has an outcome.
+- Outcomes can be up to seven nights stale, as before, but only for mutants whose function did
+  not change. A test that a merge weakens shows within seven nights, as it did under the
+  rotation; a fix that adds a test clears a stored miss within seven nights, unless its function
+  also changed.
+- A stored miss fails every night until it is caught, instead of once a week; while the
+  workspace has misses, every night fails, as each night's shards failed before.
+- cargo-mutants 27.1 applies neither `--re` nor `--exclude-re` to the mutants that delete a
+  field from a struct expression (17 of them in the listing on 2026-12-04). The `--file`
+  filters keep them to a shard's own files; a shard may test a few mutants twice, and the
+  record keeps the worse outcome.
+- The cache may evict the store under pressure: the repository's caches share 10 GB. The store
+  is a few hundred kilobytes and is read nightly. An eviction costs about five failing nights
+  (point 6), not wrong outcomes.
+- Two nightly runs at the same time each save a store; the next night restores the newer, and
+  the other run's outcomes are tested again later.
+
+## Alternatives considered
+
+- **Keep the rotation.** Rejected: a change waits up to seven nights, and each report covers a
+  seventh.
+- **Key on the test code too.** Rejected for now: the tests that run against a mutant are the
+  package's whole suite, so the key would change in nearly every merge, as a key on the whole
+  crate did on every measured day. Coverage-based test selection (#405) would let a key name
+  only the tests that cover the function; then this can change.
+- **Retest every stored miss every night.** Rejected: one home-runner shard of 242 mutants had
+  21 misses on 2026-12-04, so the workspace likely has hundreds, at about a minute each.
+- **Run each mutant from its patch (`--list --json` diffs) without cargo-mutants.** Rejected:
+  it would re-implement the baseline, the timeouts, the copy of the tree and the outcome
+  classes. cargo-mutants' own `--file` and `--re` filters select exactly the planned mutants
+  (checked on all four shards of a cold plan), apart from the field deletions above.
+- **The store in a branch.** Rejected: a pull request's workflow from this repository can ask
+  for `contents: write` and push to any unprotected branch, so the branch would need a ruleset
+  to keep pull requests out, which only the maintainer can set and nothing here can check.
+- **The store as an artifact.** Rejected: a run would have to find the last nightly run's
+  artifact through the API and check its workflow, event and branch itself, where the cache's
+  scoping does that by construction; artifacts also count against the egress limit that has
+  already ejected merge-queue runs.
+- **`--iterate`.** Rejected: it skips by name, line numbers included, only what was caught,
+  and only from a local output directory.
+
+## Evidence
+
+- `cargo mutants --list --json` on 2026-12-04 (`6e92148` plus this change) lists 5,285
+  mutants in 1 second; `cargo xtask mutants plan` keys them and writes a cold plan of four
+  shards of 250 in under a second. Listing each shard with its arguments gives exactly its
+  250 planned names, plus one field deletion in one shard.
+- A shard of 3 planned mutants ran, was recorded, and the next plan moved on to the next 3.
+- Run 47282792909 (dispatched 2026-12-04 on the home runner): shard 4/21 tested 242 mutants in
+  90 minutes, 204 caught, 21 missed and 17 unviable, about 22 seconds a mutant.
+- The research notes on issue #403 (2026-12-04): reuse by function 96%, 46% and 83% from one
+  day to the next; by file 71%, 0% and 20%; by crate 0%.

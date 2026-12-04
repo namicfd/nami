@@ -9,19 +9,20 @@ on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
-    inputs:
-      night:
-        description: >-
-          The night of the mutants (full) rotation to run, 1 to 7. Empty: today's, as the
-          schedule picks it.
-        required: false
-        default: ""
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # How `mutants (full)` runs cargo-mutants. Each mutant has a fixed 120 seconds, and the
+  # unmutated baseline has no limit of its own. These arguments and cargo-mutants' version go
+  # into every key of the outcome store, so a change here tests every mutant again.
+  MUTANTS_ARGS: >-
+    --test-tool nextest --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle
+  # `mutants (full)`: every stored outcome is tested again within this many nights, and the
+  # record fails on an outcome older than that. One value for the plan and the record.
+  NIGHTS: 7
 
 jobs:
   # Cross-platform: the same gate on Apple Silicon. Once the solver exists, this job also
@@ -68,22 +69,32 @@ jobs:
       - name: The canonical diffs pass as additive
         run: cargo test --locked -p xtask --test ratchet -- --ignored canonical
 
-  # Full mutation testing, nightly only, in a rotation that covers every mutant once in
-  # `NIGHTS` nights while no shard runs out of time (ADR-20261202-1025). The whole set needs
-  # about 20 to 26 runner-hours (about 4,700 mutants at 15 to 20 seconds each), far more than
-  # one job may take or one night should hold. So it is split into `NIGHTS * per_night`
-  # shards, and each night tests `per_night` of them side by side: night `d` (days since the
-  # cron time of 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
-  # `d * per_night + per_night - 1`. `per_night` is the fewest that keep every shard at
-  # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that the nightly never holds
-  # more than that many runners and leaves the rest to pull requests.
-  # The shards are consecutive slices of the listing (`--sharding slice`): cargo-mutants makes
-  # each `ceil(count / shards)` long, and shard `k` starts at `k` times that. A merge that adds
-  # or removes mutants moves each later edge by that many, and, when it changes that length,
-  # every edge `k` by up to `k`. Round robin would move almost every mutant to another shard
-  # after any such merge, and a mutant could go untested for weeks. When the count crosses a
-  # multiple of `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change
-  # may test some mutants twice and miss others.
+  # Full mutation testing, nightly only, against an outcome store (ADR-20261204-1305, which
+  # amends ADR-20261202-1025). The whole set needs about 20 to 30 runner-hours (about 5,300
+  # mutants at 15 to 22 seconds each), far more than one night should hold, so each night tests
+  # only some of the mutants and the store remembers the rest:
+  # - `mutants-full-shards` keys every mutant of the listing on what decides its outcome as far
+  #   as its function shows: the function's text, the mutation, the package's manifest, the
+  #   ratchet's environment inputs (toolchain, `Cargo.lock`, cargo, nextest and cargo-mutants
+  #   configuration, this setup action), cargo-mutants' version and `MUTANTS_ARGS`
+  #   (`xtask/src/mutants/key.rs`). It plans tonight's mutants: the stored outcomes about to go
+  #   stale, every mutant whose key the store lacks, then more of the oldest stored outcomes
+  #   until a seventh of them is tested again, at most `PER_NIGHT_MAX` shards of `PER_SHARD`
+  #   (`xtask/src/mutants/plan.rs`).
+  # - each `mutants-full` shard tests its part of the plan;
+  # - `mutants-full-store` records the night's outcomes in the store and reports on every
+  #   mutant of the listing, tested tonight or not (`xtask/src/mutants/record.rs`).
+  #
+  # The store lives in the Actions cache of `main`, under keys that start with
+  # `mutants-store-1-`. Only `mutants-full-store` saves it, only in a scheduled or dispatched
+  # run on `main`, from the outcomes of this run's own shards. GitHub scopes a cache to the ref
+  # whose run saved it: a pull request's runs save into its merge ref's scope and a merge
+  # group's into its queue branch's, and a run on `main` restores neither, so no pull request's
+  # code can write an outcome into the store. Runs on `workflow_run` and `pull_request_target`
+  # do save into `main`'s scope: such a job must never run a pull request's code where it could
+  # save a cache (ADR-20261204-1305, point 4). A store that GitHub evicted, or that cannot be
+  # read, starts again from nothing: the plan says so, and the record fails until the store
+  # holds every mutant again, which takes about five nights.
   mutants-full-shards:
     name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -93,85 +104,85 @@ jobs:
     # nothing, and the job's timeout says so.
     timeout-minutes: 20
     outputs:
-      shards: ${{ steps.count.outputs.shards }}
-      matrix: ${{ steps.count.outputs.matrix }}
+      shards: ${{ steps.plan.outputs.shards }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     env:
-      NIGHTS: 7
-      # A shard of 250 mutants needs about 60 to 85 minutes at 15 to 20 seconds a mutant, and
-      # fits the shard step's 185 even at 43 seconds, the slowest seen on a slice of slow
-      # tests (a `mutants.yml` shard), with the baseline's minute or two. A missed
-      # mutant runs the whole suite (about a minute), so a shard with many misses takes longer,
-      # and says so if it runs out of time.
+      # A shard of 250 mutants needs about 60 to 92 minutes at 15 to 22 seconds a mutant (22 on
+      # the home runner, with its misses, on 2026-12-04), and fits the shard step's 185 even at
+      # 43 seconds, the slowest seen on a slice of slow tests (a `mutants.yml` shard), with the
+      # baseline's minute or two. A missed mutant runs the whole suite (about a minute), so a
+      # shard with many misses takes longer, and says so if it runs out of time.
       PER_SHARD: 250
-      # At most this many shards a night. A larger workspace gets fuller shards, which may run
-      # out of time and say so; then raise this or `NIGHTS`.
+      # At most this many shards a night, so that the nightly never holds more than that many
+      # runners. A night with more new mutants than fit tests the rest on the nights after.
       PER_NIGHT_MAX: 4
-      NIGHT_INPUT: ${{ inputs.night }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - name: Count the mutants and pick tonight's shards
-        id: count
+      # The newest store of this run's scope; on `main`, the last one a nightly run saved. The
+      # exact key never exists before this run saves it, so the prefix decides.
+      - name: Restore the outcome store
+        uses: actions/cache/restore@v6
+        with:
+          path: mutants-store.tsv
+          key: mutants-store-1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mutants-store-1-
+      - name: Plan tonight's mutants
+        id: plan
         run: |
-          # Without colour: the workflow sets CARGO_TERM_COLOR=always, which would colour the
-          # mutant names that the count's grep matches.
-          cargo mutants --list --colors never > mutants.list
-          # grep exits 1 when it counts none; any other failure stops the step.
-          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
-          if [ "$count" -eq 0 ]; then
-            echo "::error::No line of 'cargo mutants --list' matches '<file>.rs:<line>:<col>: '." \
-              "The workspace has mutants, so the listing's format changed: fix the pattern."
+          # Without colour: the workflow sets CARGO_TERM_COLOR=always.
+          cargo mutants --list --json --colors never > listing.json
+          if [ "$(jq length listing.json)" -eq 0 ]; then
+            echo "::error::'cargo mutants --list --json' lists no mutant. The workspace has" \
+              "mutants, so the listing's format changed: fix cargo xtask mutants plan."
             exit 1
           fi
-          per_night=$(( (count + NIGHTS * PER_SHARD - 1) / (NIGHTS * PER_SHARD) ))
-          per_night=$(( per_night < 1 ? 1 : per_night > PER_NIGHT_MAX ? PER_NIGHT_MAX : per_night ))
-          shards=$(( NIGHTS * per_night ))
-          if [ -z "$NIGHT_INPUT" ]; then
-            # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
-            # that a scheduled run that GitHub starts late, even after midnight, still tests
-            # its own day's night. A re-run of a dispatch that set `night` keeps that night.
-            # A dispatch without `night`, a re-run of one, and a re-run of a scheduled run
-            # test the night of the last 03:17 UTC before this step runs.
-            night=$(( ($(date -u +%s) - 11820) / 86400 % NIGHTS ))
-          elif [[ "$NIGHT_INPUT" =~ ^[1-9][0-9]*$ ]] && (( NIGHT_INPUT <= NIGHTS ))
-          then
-            night=$(( NIGHT_INPUT - 1 ))
-          else
-            echo "::error::The input night is '${NIGHT_INPUT}'; give a number from 1 to ${NIGHTS}."
-            exit 1
-          fi
-          include=$(for i in $(seq 0 $(( per_night - 1 ))); do
-            k=$(( night * per_night + i ))
-            printf '{"k":%d,"shard":%d,"night":"%d/%d","label":"%d/%d"}\n' "$k" \
-              "$(( k + 1 ))" "$(( night + 1 ))" "$NIGHTS" "$(( k + 1 ))" "$shards"
+          cargo xtask mutants plan --listing listing.json --store mutants-store.tsv \
+            --settings "$(cargo mutants --version) ${MUTANTS_ARGS}" \
+            --night "$(( $(date -u +%s) / 86400 ))" --nights "$NIGHTS" \
+            --per-shard "$PER_SHARD" --shards-max "$PER_NIGHT_MAX" --out plan
+          cat plan/summary.md >> "$GITHUB_STEP_SUMMARY"
+          shards=$(cat plan/shards)
+          include=$(for k in $(seq 0 $(( shards - 1 ))); do
+            printf '{"k":%d,"label":"%d/%d"}\n' "$k" "$(( k + 1 ))" "$shards"
           done | paste -sd, -)
-          echo "${count} mutants in ${shards} shard(s); night $(( night + 1 )) of ${NIGHTS}" \
-            "tests ${per_night} of them"
           echo "shards=${shards}" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mutants-plan
+          path: plan/
+          retention-days: 14
+          if-no-files-found: error
 
   # The shards run on the maintainer's self-hosted `nami-home` runner while the repository
   # variable `NAMI_NIGHTLY_RUNNER` holds its labels, `["self-hosted","nami-home"]`, and on
   # GitHub's runners when it is unset (ADR-20261202-2031,
-  # docs/operations/self-hosted-runners.md).
+  # docs/operations/self-hosted-runners.md). They restore no cache: the plan they download is
+  # this run's own artifact, the names of their mutants, and the store stays on GitHub's runners.
   mutants-full:
     name: mutants (full) ${{ matrix.label }}
     needs: mutants-full-shards
+    if: needs.mutants-full-shards.outputs.shards != '0'
     runs-on: ${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.mutants-full-shards.outputs.matrix) }}
     env:
-      SHARD: ${{ matrix.k }}/${{ needs.mutants-full-shards.outputs.shards }}
+      SHARD: ${{ matrix.k }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
-      - name: List the shard's mutants
-        run: >-
-          cargo mutants --list --colors never --shard "$SHARD" --sharding slice
-          > shard.list
-      # Each mutant has a fixed 120 seconds, and the unmutated baseline has no limit of its own.
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-plan
+          path: plan
+      # The plan's arguments: a `--file` for each file of the shard and a `--re` that matches
+      # exactly the name of each of its mutants. Without a `--re`, cargo-mutants would test the
+      # whole workspace, so a shard without one stops. cargo-mutants 27.1 does not filter the
+      # mutants that delete a field from a struct expression by `--re`, so a shard also tests
+      # those in its files; the record keeps their outcomes too.
       # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test
       # builds, which about halves the suite's time and keeps every test; the workspace's crates
       # keep the debug build.
@@ -180,10 +191,14 @@ jobs:
         id: mutants
         timeout-minutes: 185
         run: |
+          mapfile -t selection < "plan/shard-${SHARD}.args"
+          if ! grep -q '^--re=' "plan/shard-${SHARD}.args"; then
+            echo "::error::plan/shard-${SHARD}.args names no mutant; the plan is broken."
+            exit 1
+          fi
+          read -ra settings <<< "$MUTANTS_ARGS"
           status=0
-          cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
-            --cargo-arg=--locked \
-            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
+          cargo mutants --cargo-arg=--locked "${selection[@]}" "${settings[@]}" || status=$?
           echo "$status" > mutants.exit
           exit "$status"
       # cargo-mutants rewrites `outcomes.json` and appends to the lists after every mutant, so
@@ -191,20 +206,19 @@ jobs:
       - name: Report the shard
         if: always() && steps.mutants.outcome != 'skipped'
         env:
-          NIGHT: ${{ matrix.night }}
           LABEL: ${{ matrix.label }}
         run: |
-          expected=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' shard.list) || [ "$?" -eq 1 ]
+          expected=$(grep -c '^--re=' "plan/shard-${SHARD}.args") || [ "$?" -eq 1 ]
           read -r tested caught missed timeout unviable < <(
             jq -r '[.total_mutants, .caught, .missed, .timeout, .unviable] | @tsv' \
               mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
           # cargo-mutants' exit codes: 0 all caught, 2 missed, 3 timed out, 4 baseline failed.
           status=$(cat mutants.exit 2> /dev/null || true)
           # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
-          # tested its whole listing; an `outcomes.json` that is missing or counts otherwise
-          # does not match it.
+          # tested at least its plan: more when its files hold field deletions that `--re` does
+          # not filter. An `outcomes.json` that is missing or counts fewer does not match it.
           mismatch=false
-          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
+          if [ "$status" = 0 ] && [ "$tested" -lt "$expected" ]; then
             mismatch=true
           fi
           case "$status" in
@@ -213,7 +227,7 @@ jobs:
               if [ "$mismatch" = false ]; then
                 result="every mutant was caught or unviable."
               else
-                result="outcomes.json does not match the listing (${tested} of ${expected} tested)."
+                result="outcomes.json does not match the plan (${tested} of ${expected} tested)."
               fi
               ;;
             2) result="some mutants were missed." ;;
@@ -222,10 +236,11 @@ jobs:
             *) result="cargo-mutants exited with ${status}; read the step's log." ;;
           esac
           {
-            echo "### mutants (full), night ${NIGHT}: shard ${LABEL}"
+            echo "### mutants (full): shard ${LABEL}"
             echo
-            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected}: ${caught} caught," \
-              "${missed} missed, ${timeout} timed out, ${unviable} unviable. Result: ${result}"
+            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected} planned: ${caught}" \
+              "caught, ${missed} missed, ${timeout} timed out, ${unviable} unviable." \
+              "Result: ${result}"
             for file in missed timeout; do
               if [ -s "mutants.out/${file}.txt" ]; then
                 heading=Missed
@@ -239,23 +254,73 @@ jobs:
           if [ -z "$status" ]; then
             echo "::error::Shard ${LABEL} ran out of its 185 minutes after ${tested} of" \
               "${expected} mutants. Look first for missed or timed-out mutants above. If there" \
-              "are none, the shards hold more mutants than fit: lower PER_SHARD, or raise" \
-              "PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
+              "are none, the shards hold more mutants than fit: lower PER_SHARD in" \
+              "post-merge.yml."
             exit 1
           fi
           if [ "$mismatch" = true ]; then
             echo "::error::Shard ${LABEL} finished, but its outcomes.json does not match the" \
-              "listing: ${tested} of ${expected} mutants tested. It is missing, unreadable or" \
-              "counts differently from the shard's listing."
+              "plan: ${tested} of ${expected} mutants tested. It is missing, unreadable or" \
+              "counts fewer than the shard's plan."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
         if: always() && steps.mutants.outcome != 'skipped'
         with:
-          name: mutants-full-shard-${{ matrix.shard }}
+          name: mutants-full-shard-${{ matrix.k }}
           path: |
-            shard.list
             mutants.out/outcomes.json
             mutants.out/*.txt
           retention-days: 14
           if-no-files-found: warn
+
+  # Records the night: each shard's outcomes go into the store, and the report covers every
+  # mutant of the listing. It runs whatever the shards concluded, so that a shard that missed a
+  # mutant or ran out of time still records what it tested. It fails when any mutant of the
+  # listing is missed or timed out (tonight or in the store), has no outcome yet, has an outcome
+  # more than `NIGHTS` nights old, or was planned and not tested. It saves the store only in a
+  # run on `main`. This job and the plan job run on GitHub's runners and hold no app key.
+  mutants-full-store:
+    name: mutants (full) store
+    needs: [mutants-full-shards, mutants-full]
+    if: always() && needs.mutants-full-shards.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v8
+        with:
+          name: mutants-plan
+          path: plan
+      # Only this run's artifacts: download-artifact reads another run's only when given its ID.
+      # When every shard failed before it uploaded, nothing matches; the record still runs and
+      # fails on the planned mutants that have no outcome, so this step's failure is not needed.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: mutants-full-shard-*
+          path: shards
+      - name: Record the night
+        run: |
+          outcomes=()
+          for file in shards/*/outcomes.json; do
+            if [ -e "$file" ]; then
+              outcomes+=(--outcomes "$file")
+            fi
+          done
+          status=0
+          cargo xtask mutants record --plan plan --commit "$GITHUB_SHA" \
+            --night "$(( $(date -u +%s) / 86400 ))" --nights "$NIGHTS" \
+            --store mutants-store.tsv --summary record.md "${outcomes[@]}" || status=$?
+          if [ -s record.md ]; then
+            cat record.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+      # Saved even when the night fails: the store holds what was tested, whatever it showed.
+      - name: Save the outcome store
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('mutants-store.tsv') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: mutants-store.tsv
+          key: mutants-store-1-${{ github.run_id }}-${{ github.run_attempt }}
