@@ -49,7 +49,7 @@ These are the maintainer's decisions of 2026-12-04:
    failure, and treats a PR that adds one as a finding.
 8. **None of this relaxes a blocking case.** Points 1 to 7 do not relax the non-negotiables,
    the rules in AGENTS.md's "When a check fails" or ADR-20261202-1638's blocking cases
-   (points 4 and 5). Failing hard means a check fires, never that one is silenced: a skip or
+   (points 4 to 6). Failing hard means a check fires, never that one is silenced: a skip or
    toggle that silences a check, weakens it or skips a test still blocks, as before.
 
 ## Enforcement
@@ -83,4 +83,5 @@ Review only: whether a design is the simplest that works is a judgement.
 ## Evidence
 
 - The maintainer's request and words of 2026-12-04, relayed by their proxy, quoted in Context.
-- ADR-20261202-1638, points 1 to 4, which record point 6 for evasion routes.
+- ADR-20261202-1638, points 1 to 6, which record point 6: evasion routes and the cases that
+  still block.
