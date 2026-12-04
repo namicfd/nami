@@ -201,12 +201,12 @@ pub fn reference_after(text: &str) -> Option<Reference> {
     if !text.starts_with(|character: char| character.is_ascii_digit()) {
         return None;
     }
-    let found = parse_prefix(text).filter(|(_, rest)| !starts_with_digit(rest));
-    Some(found.map_or(Reference::Malformed, |(id, _)| Reference::Id(id)))
+    Some(parse_prefix(text).map_or(Reference::Malformed, |(id, _)| Reference::Id(id)))
 }
 
 /// Reads an ID at the start of `text`: a stamp, `YYYYMMDD-HHMM`, or else a legacy number of
-/// exactly four digits. Returns the ID and the text after it.
+/// exactly four digits. Returns the ID and the text after it. Each run of digits is read whole
+/// and must have exactly its length, so the text after the ID never starts with a digit.
 fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     if digits == DATE_DIGITS {
@@ -229,11 +229,6 @@ fn parse_prefix(text: &str) -> Option<(AdrId, &str)> {
         return Some((AdrId::Legacy(number.parse().ok()?), rest));
     }
     None
-}
-
-/// Whether `text` starts with an ASCII digit; after an ID, that makes the reference malformed.
-fn starts_with_digit(text: &str) -> bool {
-    text.starts_with(|character: char| character.is_ascii_digit())
 }
 
 /// Days in `month` of `year`, in the Gregorian calendar.
@@ -377,7 +372,17 @@ mod tests {
         assert_eq!(id("20261128-1903, point 2"), Some(Reference::Id(stamped)));
         assert_eq!(id("NNNN"), None, "a placeholder");
         assert_eq!(id("YYYYMMDD-HHMM"), None, "a placeholder");
-        for malformed in ["123", "00221", "20261128", "20261128-19031", "20261340-1200"] {
+        let malformed_ids = [
+            "123",
+            "00221",
+            "12345",
+            "20261128",
+            "20261128-19031",
+            "20261201-15170",
+            "202612011-1517",
+            "20261340-1200",
+        ];
+        for malformed in malformed_ids {
             assert_eq!(id(malformed), Some(Reference::Malformed), "{malformed}");
         }
     }

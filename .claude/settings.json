@@ -39,6 +39,18 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && CARGO_TARGET_DIR=\"$CLAUDE_PROJECT_DIR/target/pre-bash-hook\" PATH=\"$HOME/.cargo/bin:$PATH\" cargo xtask hook pre-bash",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit",
