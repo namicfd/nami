@@ -161,6 +161,9 @@ fn label_by_a_code_owner_lifts_the_check() {
     assert!(passes(&found, &Label::ByOwner), "the owner's label lifts a removed test");
     let never = vec![Finding::new("a.rs", 1, "x".to_owned(), Lift::Never)];
     assert!(!passes(&never, &Label::ByOwner), "and never a finding no label lifts");
+    let report = super::report(&found, &absent());
+    assert!(report.contains("changes-tests"), "the report says how to ask for the label");
+    assert!(report.ends_with(crate::WAY_OUT), "and ends with the way out: {report}");
 }
 
 // Goal: an added `#[cfg_attr(miri, ignore = "..")]` and a `should_panic` in a nested
@@ -365,6 +368,35 @@ fn gates_beyond_test_functions_need_the_label() {
         tests(&format!("trait T {{\nfn check(&self) {{\n{gate}\nassert!(x());\n}}\n}}"))
     };
     needs_label("inside a trait's default method", &default(""), &default(slow));
+}
+
+// Goal: a `cfg!` that test code gains in an item's tokens needs the label: in a constant's or a
+// static's value, an impl's constant and an item macro in a test module (ADR-20261202-1021,
+// point 4).
+#[test]
+fn gates_in_items_need_the_label() {
+    let skip = "cfg!(not(feature = \"slow\"))";
+    let with_test = |item: &str| tests(&format!("{item}\n#[test]\nfn a() {{}}"));
+    for (case, base, head) in [
+        (
+            "a constant's value",
+            "const SKIP: bool = false;".to_owned(),
+            format!("const SKIP: bool = {skip};"),
+        ),
+        (
+            "a static's value",
+            "static SKIP: bool = false;".to_owned(),
+            format!("static SKIP: bool = {skip};"),
+        ),
+        (
+            "an impl's constant",
+            "struct H;\nimpl H {\nconst SKIP: bool = false;\n}".to_owned(),
+            format!("struct H;\nimpl H {{\nconst SKIP: bool = {skip};\n}}"),
+        ),
+        ("an item macro", "m! { false }".to_owned(), format!("m! {{ {skip} }}")),
+    ] {
+        needs_label(case, &with_test(&base), &with_test(&head));
+    }
 }
 
 // Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose

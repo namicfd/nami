@@ -29,10 +29,10 @@ pub(crate) mod walk;
 mod tests;
 
 use std::collections::BTreeSet;
-use std::io::Write as _;
+use std::io::{BufRead, BufReader, Write as _};
 use std::path::Path;
 use std::process::{ExitCode, Stdio};
-use std::{fmt, fs, thread};
+use std::{fmt, fs};
 
 use proc_macro2::{TokenStream, TokenTree};
 
@@ -222,50 +222,53 @@ pub fn base_files(root: &Path, base: &str) -> Result<BaseTree, String> {
 
 /// The texts of the git blobs `objects`, in order, read in one `git cat-file --batch`; a blob
 /// that is not UTF-8 reads as empty, which `syn` parses to no tests.
+///
+/// It writes one id and reads its answer before the next: git answers while it reads, so ids
+/// written ahead fill one pipe while its answers fill the other, and each side waits on the
+/// other. Git flushes each answer, as `--buffer` is not given.
 fn blob_texts(root: &Path, objects: &[&str]) -> Result<Vec<String>, String> {
     let mut command = claims::git_command(root, &["cat-file", "--batch"], &[]);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("cannot run git cat-file: {error}"))?;
-    let input = format!("{}\n", objects.join("\n"));
     let mut stdin = child.stdin.take().ok_or("git cat-file has no stdin")?;
-    // Git answers while it reads, so the ids are written from a thread of their own while this
-    // one reads the answers: written first, both pipes fill and each side waits on the other.
-    let (written, answered) = thread::scope(|scope| {
-        let writer = scope.spawn(move || stdin.write_all(input.as_bytes()));
-        let answers = child.wait_with_output();
-        (writer.join(), answers)
-    });
-    written
-        .map_err(|_| "the thread that writes to git panicked".to_owned())?
-        .map_err(|error| format!("cannot write to git: {error}"))?;
-    let output = answered.map_err(|error| format!("git cat-file: {error}"))?;
-    if !output.status.success() {
-        return Err(format!("git cat-file failed: {}", String::from_utf8_lossy(&output.stderr)));
-    }
-    let mut rest = output.stdout.as_slice();
-    let mut texts = Vec::new();
+    let mut answers = BufReader::new(child.stdout.take().ok_or("git cat-file has no stdout")?);
+    let mut texts = Vec::with_capacity(objects.len());
     for object in objects {
-        let header_end =
-            rest.iter().position(|&byte| byte == b'\n').ok_or("git cat-file stopped early")?;
-        let header =
-            String::from_utf8_lossy(rest.get(..header_end).unwrap_or_default()).into_owned();
-        let size: usize = header
-            .rsplit(' ')
-            .next()
-            .and_then(|size| size.parse().ok())
-            .ok_or_else(|| format!("git cat-file answered `{header}` for {object}"))?;
-        let body = rest
-            .get(header_end + 1..header_end + 1 + size)
-            .ok_or("git cat-file cut a blob short")?;
-        texts.push(String::from_utf8(body.to_vec()).unwrap_or_default());
-        rest = rest.get(header_end + 2 + size..).unwrap_or_default();
+        writeln!(stdin, "{object}")
+            .and_then(|()| stdin.flush())
+            .map_err(|error| format!("cannot write to git: {error}"))?;
+        texts.push(answer(&mut answers, object)?);
+    }
+    drop(stdin);
+    let status = child.wait().map_err(|error| format!("git cat-file: {error}"))?;
+    if !status.success() {
+        return Err(format!("git cat-file failed: {status}"));
     }
     assert_eq!(texts.len(), objects.len(), "one text per blob");
     Ok(texts)
+}
+
+/// The text of `object`, read from `answers`, git cat-file's output: a header that ends in the
+/// size, the blob, and a newline.
+fn answer<Answers: BufRead>(answers: &mut Answers, object: &str) -> Result<String, String> {
+    let mut header = String::new();
+    let _: usize =
+        answers.read_line(&mut header).map_err(|error| format!("cannot read git: {error}"))?;
+    let size: usize = header
+        .trim_end()
+        .rsplit(' ')
+        .next()
+        .and_then(|size| size.parse().ok())
+        .ok_or_else(|| format!("git cat-file answered `{}` for {object}", header.trim_end()))?;
+    let mut body = vec![0_u8; size + 1];
+    answers.read_exact(&mut body).map_err(|_| "git cat-file cut a blob short".to_owned())?;
+    let newline = body.pop();
+    assert_eq!(newline, Some(b'\n'), "git ends each blob with a newline");
+    Ok(String::from_utf8(body).unwrap_or_default())
 }
 
 /// Whether the pull request `number` carries the label from a code owner, by the trust rule of

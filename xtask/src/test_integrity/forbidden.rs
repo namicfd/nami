@@ -19,10 +19,7 @@ use proc_macro2::{Delimiter, LineColumn, Span, TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
 use super::model::{Source, bracket_contents, is_allowed_skip, is_test};
-use super::{Finding, Lift};
-
-/// Upper bound on the token groups of one file (`TIGER_STYLE.md`, Put a limit on everything).
-const GROUPS_MAX: u32 = 4_000_000;
+use super::{Finding, GROUPS_MAX, Lift};
 
 /// Where the identifier `miri` may stand: the reason the check gives for every other place.
 const MIRI_RULE: &str = "the only place `miri` may stand is the one allowed Miri skip, \

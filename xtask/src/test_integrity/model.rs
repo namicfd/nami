@@ -268,6 +268,15 @@ impl<'text> Source<'text> {
     }
 }
 
+/// Where the reader reads an item's members.
+#[derive(Clone, Copy)]
+enum Members {
+    /// On their own: a function's statements, an impl's or a trait's items.
+    Apart,
+    /// Within the item's tokens.
+    Within,
+}
+
 /// A module that the reader is inside.
 struct Module {
     /// Its name; `file` for the file itself.
@@ -409,6 +418,20 @@ impl Reader<'_> {
         }
     }
 
+    /// Records the gates of the item at `span`: those of its whole tokens, so that a `cfg!` in
+    /// a constant's value or a gate inside an item macro counts, except for an item whose
+    /// `members` (a function's statements, an impl's or a trait's items) are read on their own,
+    /// whose leading attributes alone are read here.
+    fn whole_item_gates(&mut self, span: Span, members: Members) {
+        let tokens = self.source.tokens(span);
+        let (attributes, naming) = leading_attributes(tokens.clone());
+        let read = match members {
+            Members::Apart => attributes,
+            Members::Within => tokens,
+        };
+        self.item_gates(&naming, &token_predicates(read), line_of(span));
+    }
+
     /// Records the gates in the statements of the function `function`'s `block`.
     fn statement_gates(&mut self, function: &str, block: &syn::Block) {
         for (index, statement) in block.stmts.iter().enumerate() {
@@ -483,8 +506,12 @@ impl<'ast> Visit<'ast> for Reader<'_> {
     fn visit_item(&mut self, node: &'ast syn::Item) {
         let is_own = matches!(node, syn::Item::Fn(_) | syn::Item::Mod(_));
         if !is_own && self.in_test_code() {
-            let (attributes, naming) = leading_attributes(self.source.tokens(node.span()));
-            self.item_gates(&naming, &token_predicates(attributes), line_of(node.span()));
+            let members = if matches!(node, syn::Item::Impl(_) | syn::Item::Trait(_)) {
+                Members::Apart
+            } else {
+                Members::Within
+            };
+            self.whole_item_gates(node.span(), members);
         }
         visit::visit_item(self, node);
     }
@@ -517,8 +544,9 @@ impl<'ast> Visit<'ast> for Reader<'_> {
 
     fn visit_impl_item(&mut self, node: &'ast syn::ImplItem) {
         if self.in_test_code() {
-            let (attributes, naming) = leading_attributes(self.source.tokens(node.span()));
-            self.item_gates(&naming, &token_predicates(attributes), line_of(node.span()));
+            let members =
+                if matches!(node, syn::ImplItem::Fn(_)) { Members::Apart } else { Members::Within };
+            self.whole_item_gates(node.span(), members);
         }
         visit::visit_impl_item(self, node);
     }
@@ -536,8 +564,12 @@ impl<'ast> Visit<'ast> for Reader<'_> {
 
     fn visit_trait_item(&mut self, node: &'ast syn::TraitItem) {
         if self.in_test_code() {
-            let (attributes, naming) = leading_attributes(self.source.tokens(node.span()));
-            self.item_gates(&naming, &token_predicates(attributes), line_of(node.span()));
+            let members = if matches!(node, syn::TraitItem::Fn(_)) {
+                Members::Apart
+            } else {
+                Members::Within
+            };
+            self.whole_item_gates(node.span(), members);
         }
         visit::visit_trait_item(self, node);
     }
