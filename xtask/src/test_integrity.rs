@@ -15,9 +15,17 @@
 //! CI runs the base branch's `xtask` on the pull request's tree, as `guardrails`' base gate does
 //! for tidy (ADR-0020), so that a pull request cannot weaken the check and a test in one change.
 //!
-//! Known limits, left to review: a test that a macro generates is invisible to the model, since
-//! the check does not expand macros; and the label, read when the check runs, lifts the test
-//! changes of every later push to the pull request until a code owner removes it.
+//! Known limits, left to review:
+//! - a test that a macro generates is invisible to the model, since the check does not expand
+//!   macros;
+//! - the label, read when the check runs, lifts the test changes of every later push to the pull
+//!   request until a code owner removes it;
+//! - every `#[test]` in every walked file counts, whether or not a `mod` reaches its file, so
+//!   removing `mod tests;` and keeping `tests.rs` turns its tests off unseen. Tidy's planned
+//!   `orphan-module` rule closes this (strict-rust task `bans-and-file-rules`): every `.rs` file is
+//!   then reached from a crate root, or is a root itself;
+//! - a float literal is compared by value, not by its place: a new factor beside a kept literal
+//!   passes, and literals in the helpers that a test calls are not compared.
 
 pub(crate) mod cargo;
 pub(crate) mod compare;

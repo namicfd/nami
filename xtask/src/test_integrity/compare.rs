@@ -3,7 +3,8 @@
 //! - a test of the base that the head lacks, removed or renamed;
 //! - fewer assertion macros in a test that both have;
 //! - a float literal of the base's test missing from the head's (changed or removed), and a changed
-//!   or removed constant whose name ends in `_TOLERANCE` or `_THRESHOLD`;
+//!   or removed constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
+//!   wherever it stands in the name;
 //! - an `ignore` or `should_panic` whose predicate the test did not have in the base (the bare
 //!   attribute's predicate is empty), also on a new test (ADR-20261202-1021, points 1 and 3);
 //! - a weakened `should_panic` (ADR-20261202-2046): for a predicate under which the test has a

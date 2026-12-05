@@ -5,8 +5,9 @@
 //! as removed. For each the model keeps the assertion macros its body invokes, the float
 //! literals in it, its `ignore` and `should_panic` attributes by predicate, whether its body
 //! names a way to catch a panic, and the predicates of the modules that enclose it. It also keeps
-//! every constant whose name ends in `_TOLERANCE` or `_THRESHOLD`, anywhere, and the `cfg`
-//! gates of test code.
+//! every constant whose name holds `TOLERANCE` or `THRESHOLD` as a word between underscores,
+//! anywhere: `MASS_TOLERANCE`, and `PRESSURE_TOLERANCE_RELATIVE` in the qualifier-last form
+//! that the naming rules ask for (ADR-0033); and the `cfg` gates of test code.
 //!
 //! **Gates** (ADR-20261202-1021, point 4; the plan's "Skips under a `cfg` predicate"). Test code
 //! is every test, every module that encloses one, every item in a module whose predicate
@@ -86,7 +87,7 @@ pub(crate) struct Test {
     pub enclosing_gates: Vec<String>,
 }
 
-/// A constant whose name ends in `_TOLERANCE` or `_THRESHOLD`.
+/// A constant whose name holds `TOLERANCE` or `THRESHOLD` as a word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Constant {
     /// Where its name stands.
@@ -493,7 +494,8 @@ impl Reader<'_> {
     /// tolerance or a threshold.
     fn add_constant(&mut self, name: &syn::Ident, value: Span) {
         let text = name.to_string();
-        if !text.ends_with("_TOLERANCE") && !text.ends_with("_THRESHOLD") {
+        let is_limit = text.split('_').any(|word| word == "TOLERANCE" || word == "THRESHOLD");
+        if !is_limit {
             return;
         }
         let spot = Spot { path: self.path.to_owned(), line: line_of(name.span()) };

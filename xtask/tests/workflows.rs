@@ -148,6 +148,8 @@ fn ci_gate_runs_test_integrity() {
     assert!(probe < fallback, "only then the fallback: {:?}", job.lines);
     assert!(fallback < enter, "the tool is chosen before it runs: {:?}", job.lines);
     assert!(enter < run, "the command runs in the chosen tree: {:?}", job.lines);
+    let numbered = job.position("--pr \"${number}\"");
+    assert_eq!(numbered, run + 1, "the command names the pull request: {:?}", job.lines);
     let fallbacks = job.lines.iter().filter(|line| line.starts_with("tool=")).count();
     assert_eq!(fallbacks, 2, "the base, and only the bootstrap fallback: {:?}", job.lines);
     let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));

@@ -91,7 +91,8 @@ fn removed_test_fails() {
 }
 
 // Goal: a changed float literal in a test, and a changed or removed tolerance or threshold
-// constant anywhere, need the label; an added float literal does not.
+// constant anywhere, need the label, whatever the place of `TOLERANCE` or `THRESHOLD` among
+// the name's words; an added float literal, and a name that only contains such a word, do not.
 #[test]
 fn weakened_tolerance_fails() {
     let base = tests("#[test]\nfn a() { assert!(f() < 1e-12); }");
@@ -105,6 +106,19 @@ fn weakened_tolerance_fails() {
     let constant = "pub const MASS_TOLERANCE: f64 = 1e-12;\n";
     needs_label("a loosened tolerance", constant, "pub const MASS_TOLERANCE: f64 = 1e-9;\n");
     needs_label("a removed threshold", "const CFL_THRESHOLD: f64 = 0.5;\n", "");
+    let relative = "pub const PRESSURE_TOLERANCE_RELATIVE: f64 = 1e-12;\n";
+    let loosened = "pub const PRESSURE_TOLERANCE_RELATIVE: f64 = 1e-6;\n";
+    needs_label("a tolerance named qualifier last", relative, loosened);
+    needs_label(
+        "a bare tolerance",
+        "const TOLERANCE: f64 = 1e-12;\n",
+        "const TOLERANCE: f64 = 1.0;\n",
+    );
+    passes_alone(
+        "a word that only contains it",
+        "const INTOLERANCE: u32 = 1;\n",
+        "const INTOLERANCE: u32 = 2;\n",
+    );
     passes_alone("another constant", "const STEPS: u32 = 1;\n", "const STEPS: u32 = 2;\n");
 }
 
