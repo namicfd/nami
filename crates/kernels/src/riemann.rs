@@ -222,13 +222,13 @@ mod tests {
         assert_eq!(from_slowest.to_bits(), (-5.5_f64).to_bits(), "fan in [-5, -2]");
     }
 
-    // Goal: bounds that understate the signal speed are rejected (checked builds). The system
-    // moves at 2 but reports a fan within [−1, 1], so LLF's speed 1 is below the bound 2 that
-    // `signal_speed_max` gives for the left state (TIGER_STYLE.md, Physical admissibility).
+    // Goal: bounds that understate the signal speed are rejected (checked builds). With states 3
+    // and 1 at speed 2, `signal_speed_max` gives the bounds 6 and 2, so LLF's speed 4 bounds the
+    // right state and not the left one (TIGER_STYLE.md, Physical admissibility).
     #[test]
     #[should_panic(expected = "the LLF speed must bound the left state's signal speed")]
     fn a_speed_below_the_bound_is_rejected() {
-        let flux = misreported_flux(1.0, 1.0, 2.0, SignalSpeeds { slowest: -1.0, fastest: 1.0 });
+        let flux = misreported_flux(3.0, 1.0, 2.0, SignalSpeeds { slowest: -4.0, fastest: 4.0 });
         unreachable!("LLF must panic, not return {flux}");
     }
 
