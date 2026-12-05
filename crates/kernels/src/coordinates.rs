@@ -1,35 +1,90 @@
-//! Coordinates: the face areas and cell volumes of the conservative update (ADR-0035, ADR-0037).
+//! Coordinates: face areas, cell volumes and geometric source terms (ADR-0035, ADR-0037).
 //!
-//! The update in area/volume form is `ū ← ū − (Δt/V) (A_high F_high − A_low F_low)`, one sweep
-//! per direction (`crate::update`). Only the ratio of an area to a volume enters it, so a
-//! coordinate system gives both per unit of the cell's cross-section across the sweep: for a
-//! sweep along x, divided by `Δy Δz`. Cartesian coordinates then have an area of exactly 1 and a
-//! volume of exactly `Δx`, and the update rounds exactly as `(Δt/Δx) (F_high − F_low)`, the 1D
-//! form. With `A = Δy Δz` and `V = Δx Δy Δz` it would not: `A/V` rounds differently from `1/Δx`,
-//! and a 1D problem embedded in 3D would no longer give the 1D bits (ADR-0042, point 4;
-//! `docs/ARCHITECTURE.md`, § 4(b)).
+//! The update in area/volume form is `ū_i ← ū_i − (Δt/V_i) Δ(A F)_i + Δt S_geom`, where
+//! `Δ(A F)_i = A_{i+½} F_{i+½} − A_{i−½} F_{i−½}`, with one sweep per direction for the flux
+//! terms (`crate::update`). A cell's update uses only the
+//! ratios of its face areas to its volume, so a coordinate system gives areas and volumes per unit
+//! of a cross-section across the sweep that is the same for every cell along it: for a sweep along
+//! x, divided by `Δy Δz`. Neighbours along the sweep then see the same area for the face they
+//! share, and the update stays conservative.
 //!
-//! Cartesian coordinates have no geometric source term, so this trait has no method for one. The
-//! form of such a term depends on the equation system (ADR-0037).
+//! Cartesian coordinates then have areas of exactly 1 and volumes of exactly `Δx`, and the update
+//! rounds exactly as `(Δt/Δx) (F_{i+½} − F_{i−½})`, the 1D form. With `A = Δy Δz` and
+//! `V = Δx Δy Δz` it would not: `A/V` rounds differently from `1/Δx`, and a 1D problem embedded
+//! in 3D would no longer give the 1D bits (ADR-0042, point 4; `docs/ARCHITECTURE.md`, § 4(b)).
+//!
+//! The geometric source term `S_geom` is the coordinates' part of the source phase
+//! (`docs/ARCHITECTURE.md`, § 4(c)): it acts on the conserved variables of an equation system,
+//! so it is generic over the system. Cartesian coordinates have none.
 
-use crate::system::Direction;
+use base::index::CellIndex;
+use base::rows::RowPosition;
 
-/// The geometry that the conservative update reads: face areas and cell volumes.
+use crate::system::{Direction, EquationSystem};
+
+/// The geometry of a block that the update reads: face areas, cell volumes and the geometric
+/// source term.
 ///
-/// Both are given per unit of the cell's cross-section across `direction` (see the module doc),
-/// so only their ratio has a meaning. Every face normal to a direction has the same area and
-/// every cell the same volume, as on a uniform Cartesian block, so the methods take the
-/// direction alone. Both are positive and finite.
+/// Areas and volumes are given per unit of a cross-section across `direction` that does not
+/// change along it (see the module doc), so only their ratios have a meaning. Both are positive
+/// and finite.
 pub trait Coordinates {
-    /// The area of a face normal to `direction`, per unit of the cross-section across it.
-    fn face_area(&self, direction: Direction) -> f64;
+    /// The area of the face normal to `direction` on the low side of `cell`, per unit of the
+    /// cross-section across `direction`.
+    ///
+    /// `cell` may lie one past the block's last cell along `direction`: that is the face at the
+    /// block's high end.
+    fn face_area(&self, direction: Direction, cell: CellPosition) -> f64;
 
-    /// The volume of a cell, per unit of its cross-section across `direction`: its length along
-    /// `direction`.
-    fn cell_volume(&self, direction: Direction) -> f64;
+    /// The volume of `cell`, per unit of the cross-section across `direction`.
+    fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64;
+
+    /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
+    /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
+    /// coordinates have no such term.
+    fn geometric_source<E: EquationSystem>(
+        &self,
+        cell: CellPosition,
+        primitive: E::Primitive,
+        parameters: &E::Parameters,
+    ) -> Option<E::Conserved>;
 }
 
-/// Cartesian coordinates on a uniform block: areas of exactly 1, volumes of exactly the spacing.
+/// The position of a cell in a block, ghost cells included (`base::rows`): its row, and its
+/// place along the row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CellPosition {
+    /// The row: the position along y (j) and along z (k).
+    pub row: RowPosition,
+    /// The position along x (i), within the row.
+    pub along_x: CellIndex,
+}
+
+impl CellPosition {
+    /// The position of the next cell along `direction`: the cell whose low face is this cell's
+    /// high face.
+    #[must_use]
+    pub fn next(self, direction: Direction) -> Self {
+        let step = |position: CellIndex| {
+            debug_assert!(position.value() < u32::MAX, "the next position fits in u32 (ADR-0002)");
+            CellIndex::new(position.value() + 1)
+        };
+        match direction {
+            Direction::AlongX => Self { along_x: step(self.along_x), ..self },
+            Direction::AlongY => {
+                let row = RowPosition { along_y: step(self.row.along_y), ..self.row };
+                Self { row, ..self }
+            }
+            Direction::AlongZ => {
+                let row = RowPosition { along_z: step(self.row.along_z), ..self.row };
+                Self { row, ..self }
+            }
+        }
+    }
+}
+
+/// Cartesian coordinates on a uniform block: areas of exactly 1, volumes of exactly the spacing,
+/// and no geometric source term.
 ///
 /// The area is the constant 1, so `1 × F` folds away and rounds as `F` even where it does not;
 /// the volume is the spacing along the sweep, a constant of the block.
@@ -55,26 +110,46 @@ impl Cartesian {
 
 impl Coordinates for Cartesian {
     /// Exactly 1: a face normal to `direction` covers the whole cross-section across it.
-    fn face_area(&self, _direction: Direction) -> f64 {
+    fn face_area(&self, _direction: Direction, _cell: CellPosition) -> f64 {
         1.0
     }
 
     /// The spacing along `direction`, positive and finite since [`Cartesian::new`].
-    fn cell_volume(&self, direction: Direction) -> f64 {
+    fn cell_volume(&self, direction: Direction, _cell: CellPosition) -> f64 {
         let [length_normal, _, _] = direction.to_face_frame(self.spacing);
         length_normal
+    }
+
+    /// None: Cartesian coordinates add no geometric source term.
+    fn geometric_source<E: EquationSystem>(
+        &self,
+        _cell: CellPosition,
+        _primitive: E::Primitive,
+        _parameters: &E::Parameters,
+    ) -> Option<E::Conserved> {
+        None
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cartesian, Coordinates};
+    use base::index::CellIndex;
+    use base::rows::RowPosition;
+
+    use super::{Cartesian, CellPosition, Coordinates};
+    use crate::advection::{Advection, AdvectionParameters, Scalar};
     use crate::system::Direction;
 
-    // Goal: Cartesian areas are exactly 1 and volumes exactly the spacing along the sweep, the
-    // constants that make the update the 1D form. Method: spacings that differ per axis and are
-    // not powers of two, so that a direction mixed up with another, or an area computed as
-    // `Δy Δz`, gives other bits.
+    fn position(along_x: u32, along_y: u32, along_z: u32) -> CellPosition {
+        let row =
+            RowPosition { along_y: CellIndex::new(along_y), along_z: CellIndex::new(along_z) };
+        CellPosition { row, along_x: CellIndex::new(along_x) }
+    }
+
+    // Goal: Cartesian areas are exactly 1 and volumes exactly the spacing along the sweep, in
+    // every cell, the constants that make the update the 1D form. Method: spacings that differ per
+    // axis and are not powers of two, so that a direction mixed up with another, or an area
+    // computed as `Δy Δz`, gives other bits; and cells spread over the block.
     #[test]
     fn cartesian_areas_and_volumes_are_constant() {
         let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
@@ -83,12 +158,37 @@ mod tests {
             (Direction::AlongY, 0.3_f64),
             (Direction::AlongZ, 0.7_f64),
         ];
+        let cells = [position(0, 0, 0), position(5, 1, 0), position(2, 7, 3), position(9, 9, 9)];
         for (direction, length) in expected {
-            let area = coordinates.face_area(direction);
-            let volume = coordinates.cell_volume(direction);
-            assert_eq!(area.to_bits(), 1.0_f64.to_bits(), "area along {direction:?}");
-            assert_eq!(volume.to_bits(), length.to_bits(), "volume along {direction:?}");
+            for cell in cells {
+                let area = coordinates.face_area(direction, cell);
+                let volume = coordinates.cell_volume(direction, cell);
+                assert_eq!(area.to_bits(), 1.0_f64.to_bits(), "area along {direction:?}");
+                assert_eq!(volume.to_bits(), length.to_bits(), "volume along {direction:?}");
+            }
         }
+    }
+
+    // Goal: Cartesian coordinates add no geometric source term.
+    #[test]
+    fn cartesian_has_no_geometric_source() {
+        let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
+        let parameters = AdvectionParameters { velocity: [1.0, 0.0, 0.0] };
+        let source = coordinates.geometric_source::<Advection>(
+            position(1, 2, 3),
+            Scalar { value: 2.5 },
+            &parameters,
+        );
+        assert!(source.is_none(), "Cartesian has no geometric source: {source:?}");
+    }
+
+    // Goal: `next` steps one cell along the asked direction and leaves the other positions.
+    #[test]
+    fn positions_step_along_their_direction() {
+        let cell = position(4, 5, 6);
+        assert_eq!(cell.next(Direction::AlongX), position(5, 5, 6));
+        assert_eq!(cell.next(Direction::AlongY), position(4, 6, 6));
+        assert_eq!(cell.next(Direction::AlongZ), position(4, 5, 7));
     }
 
     // Goal: a cell of zero length, which would divide the update by zero, is refused when the
