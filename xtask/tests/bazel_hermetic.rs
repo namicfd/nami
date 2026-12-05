@@ -1,8 +1,8 @@
 //! Bazel's test wrappers, `bazel/xtask_test.sh` and `bazel/checkout_test.sh`, run with only
 //! programs of the base that `docs/exec-plans/active/hermetic-bazel/plan.md` defines: each copies
 //! the declared data of a fake runfiles tree into `$TEST_TMPDIR/checkout`, dereferenced and with
-//! the files' modes and modification times, leaves out what it runs (the test and xtask
-//! binaries for `xtask_test.sh`, the tool for `checkout_test.sh`), and runs it there.
+//! the files' modes and modification times, leaves out its binaries (the test and xtask binaries
+//! for `xtask_test.sh`, the tool for `checkout_test.sh`), and runs the test or the tool there.
 //!
 //! Bazel runs only on linux-amd64 (`bazel/bazel.sh`), so the wrappers are Linux scripts and this
 //! test runs only there.
