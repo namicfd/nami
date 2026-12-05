@@ -22,8 +22,8 @@ pub mod tidy;
 /// The sentence that ends every gate failure (ADR-0033, point 8).
 ///
 /// The stop hook, tidy's summary, `just check` and `cargo xtask test-integrity` end with it. It
-/// is defined here once, and `cargo xtask way-out` prints it for the recipes that run no xtask
-/// code of their own. AGENTS.md, When a check fails, states it too.
+/// is defined here once, and `cargo xtask way-out` prints it for the recipes whose failing
+/// command does not print it itself. AGENTS.md, When a check fails, states it too.
 pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do not work around \
                            it: stop, and file it with `cargo xtask issue file --kind bug`.";
 

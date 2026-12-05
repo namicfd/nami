@@ -311,7 +311,7 @@ jobs:
   # weaken the check and a test in one change. In a merge group the base is the group's parent
   # and the pull request's number comes from the group's branch,
   # `gh-readonly-queue/<base>/pr-<number>-<commit>`. The check reads the pull request's labels
-  # with the run's own token, so it stays on GitHub's runners, as the jobs that read GitHub do.
+  # with the run's own token.
   # When a code owner adds the label `changes-tests`, re-run this job: it reads the labels when
   # it runs. A required check once the maintainer adds it to the ruleset
   # (docs/operations/github-setup.md, step 13). Until a base has the command, which is only

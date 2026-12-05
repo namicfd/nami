@@ -77,7 +77,8 @@ fn run_tidy() -> ExitCode {
 }
 
 /// Prints the sentence that ends every gate failure (ADR-0033, point 8), for a `justfile`
-/// recipe whose failing command is not `xtask`'s own. It fails, so that the recipe still does.
+/// recipe whose failing command does not print it itself. It fails, so that the recipe still
+/// does.
 fn way_out() -> ExitCode {
     eprintln!("{}", xtask::WAY_OUT);
     ExitCode::FAILURE
