@@ -1,4 +1,4 @@
-# ADR-20261205-0356: The switch sends merge groups' gate to Bazel at home too
+# ADR-20261205-0356: Merge groups take the Bazel switch, and main's pushes skip the gate
 
 - Date: 2026-12-05
 - Deciders: maintainer
@@ -7,13 +7,14 @@
   merge queue still runs the cargo path"); ADR-20261204-0829 (point 3, "No merge group's code
   runs at home through these jobs"; point 4, "no merge group asks for the runner, so its
   `merge_group` rule admits nothing"; Consequences, "The merge queue no longer depends on the
-  home pool" and "The pool serves pull requests only, besides the nightly shards"), each while
-  `NAMI_BAZEL_RUNNER` is set
+  home pool" and "The pool serves pull requests only, besides the nightly shards");
+  ADR-20261204-1236 (point 2, `main`'s pushes save every cache a job of `ci.yml` restores:
+  the three cargo gate jobs no longer run on a push), each while `NAMI_BAZEL_RUNNER` is set
 - Summary: While `NAMI_BAZEL_RUNNER` is set, a merge group runs `gate (bazel)` at home in place
   of the three cargo jobs, as a pull request from `namicfd/nami` does, so the merge queue checks
-  with Bazel the tree it merges; a push to `main` and a fork's pull request stay on the cargo
-  path. The merge queue then depends on the home pool, and deleting the variable is the one
-  fallback for pull requests and merge groups alike.
+  with Bazel the tree it merges; a push to `main` runs neither path, and `gate` is skipped on
+  it, and a fork's pull request stays on the cargo path. The merge queue then depends on the
+  home pool, and deleting the variable is the one fallback for every event.
 
 ## Context
 
@@ -31,12 +32,18 @@ Bazel-only break, such as a test reading a file its target does not declare, can
 a merge that neither pull request's Bazel run saw.
 
 The maintainer decided on 2026-12-05, relayed by a proxy session, for option A of #455 as a
-switch: "catch it BEFORE merge, with the same either/or switch that PRs already use". As
-relayed, the decision also names what follows from it: while the variable is set, merge groups
-replace the cargo gate with `gate (bazel)`, the merge queue depends on the home pool, and
-deleting the variable is the one fallback. The switch is the one ADR-20261204-1907 already has:
-no new variable, and no skip logic (ADR-20261204-1959). The code owner confirms the decision on
-this ADR's pull request.
+switch: "catch it BEFORE merge, with the same either/or switch that PRs already use". The
+switch is the one ADR-20261204-1907 already has: no new variable, and no skip logic
+(ADR-20261204-1959). What follows from it, that merge groups replace the cargo gate with
+`gate (bazel)` and that the merge queue depends on the home pool while the variable is set,
+is this ADR's proposal, which the code owner's approval of its pull request decides. On that
+pull request the code owner decided on 2026-12-05 that forks' merge groups may run `gate
+(bazel)` at home (point 5;
+https://github.com/namicfd/nami/pull/463#issuecomment-7436603698).
+
+The maintainer then asked, relayed by the same proxy session, that a push to `main` run no
+cargo gate while the variable is set: the merge queue already checked the commit, and the
+host's cache builder builds it with Bazel. So the switch is either/or for every event.
 
 ## Decision
 
@@ -52,12 +59,21 @@ this ADR's pull request.
        && github.event.pull_request.head.repo.fork != true }}
    ```
 
-   and each cargo job's `if:` its negation (one line each in `ci.yml`). A merge group names no
-   pull request, so its `fork` is null, which is not `true`. A push to `main` and a fork's pull
-   request stay on the cargo path, and so does an event that the workflow gains later, until an
-   ADR names it. `lints (UI tests)` runs on both paths, and `gate` keeps its rule of
-   ADR-20261204-1907's point 1: it passes only when every job of one path passed and every job
-   of the other was skipped.
+   and each cargo job's `if:`
+
+   ```text
+   ${{ vars.NAMI_BAZEL_RUNNER == ''
+       || (github.event_name != 'pull_request' && github.event_name != 'merge_group'
+           && github.event_name != 'push')
+       || github.event.pull_request.head.repo.fork == true }}
+   ```
+
+   (one line each in `ci.yml`), the Bazel job's negation on every event but a push (point 6).
+   A merge group and a push name no pull request, so their `fork` is null, which is not
+   `true`. A fork's pull request stays on the cargo path, and so does an event that the
+   workflow gains later, until an ADR names it. `lints (UI tests)` runs on both paths. On a
+   pull request and a merge group, `gate` keeps its rule of ADR-20261204-1907's point 1: it
+   passes only when every job of one path passed and every job of the other was skipped.
 2. **The merge queue depends on the home pool while the variable is set.** A merge group's
    Bazel job waits for a home slot, behind the pull requests, and must finish within the merge
    queue's 30 minutes; a merge group that runs out of them, or fails on a broken host, leaves
@@ -83,11 +99,18 @@ this ADR's pull request.
    only with an approval of its last push, in practice the code owner's, and that GitHub's
    enqueue refuses a head without that approval is still to be confirmed on GitHub. With it, a
    fork's code runs at home before the merge only once the code owner has approved it for
-   `main`, as it would after the merge through the nightly shards. The code owner decides this
-   point on this ADR's pull request.
-6. **`main`'s pushes stay on the cargo path on GitHub's runners.** They keep saving the caches
-   that merge groups restore while the variable is unset (ADR-20261204-0829, point 2;
-   ADR-20261204-1236). The host's cache builder, not the push run, builds `main` with Bazel.
+   `main`, as it would after the merge through the nightly shards. The code owner decided
+   this point on this ADR's pull request: forks' merge groups may run `gate (bazel)` at home.
+6. **A push to `main` runs no gate path while the variable is set.** The three cargo jobs skip
+   (point 1), `gate (bazel)` never runs on a push, and `gate`'s own `if:`,
+   `${{ always() && (vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'push') }}`, skips
+   `gate` too, so that its rule "exactly one path ran and passed" is not asked of a run where
+   no path runs. A push has no required check, so a skipped `gate` there blocks nothing; on a
+   pull request and a merge group the `if:` is `always()`, as before. The merge queue checked
+   the commit before it reached `main`, and the host's cache builder builds it with Bazel.
+   `lints (UI tests)` still runs on a push, on GitHub's runners, and saves its cache. While
+   the variable is unset, a push runs the cargo path on GitHub's runners and saves every cache
+   that a job of `ci.yml` restores, as ADR-20261204-1236's point 2 says.
 
 ## Enforcement
 
@@ -100,8 +123,9 @@ this ADR's pull request.
   it.
 - Point 4: the host's, as ADR-20261204-1907's point 5; nothing in the repository can check it.
 - Point 5: the gatekeeper and the ruleset on `main`, as ADR-20261203-0937's point 4.
-- Point 6: `ci_gate_recipes` (`CARGO_PATH_IF` keeps a push on the cargo path) and
-  `workflow_runners` (`CHECKS_RUNS_ON` sends it to `ubuntu-latest`).
+- Point 6: `ci_gate_recipes` pins `CARGO_PATH_IF`, which skips the cargo jobs on a push
+  while the variable is set, and `gate`'s `if:` (`GATE_IF`, part of `GATE_SHAPE`);
+  `workflow_runners` (`CHECKS_RUNS_ON`) still sends a push's jobs to `ubuntu-latest`.
 - CODEOWNERS on `.github/` (ADR-0015): every change to the workflows waits for the code owner.
 
 ## Consequences
@@ -109,15 +133,25 @@ this ADR's pull request.
 - **The merge queue checks with Bazel what it merges** while the variable is set, so a
   Bazel-only break that two pull requests make together fails their merge group, not the next
   agent's stop hook.
-- **A difference between cargo and Bazel shows after the merge.** While the variable is set,
-  no run before the merge takes the cargo path for a pull request from `namicfd/nami`, which
-  ADR-20261204-1907's Consequences counted on. `main`'s push run still does, so a cargo-only
-  failure shows on `main`, and is fixed there.
+- **No CI run takes the cargo gate for this repository's own changes** while the variable is
+  set: not the pull request, which ADR-20261204-1907's Consequences counted on, not the merge
+  group and not `main`'s push. A failure that only cargo would show, and Bazel would not,
+  shows only after the merge, in `post-merge.yml`'s `gate (macOS arm64)`, which runs `just
+  check-full` on each push to `main` on macOS, or before it in a fork's pull request and in an
+  agent's local `just check` where Bazel is missing.
+- **Forks' pull requests build colder.** They are the only runs left on the cargo path, and
+  they restore the caches that `main`'s pushes saved (ADR-20261204-1236, point 2). While the
+  variable is set no push saves `gate-checks`, `gate-tests`, `gate-checked` or Mesa's
+  packages, so a fork's jobs restore older caches, built from older files, or none once GitHub
+  evicts them after 7 days unused. The maintainer accepted that cost. `ratchet (head)`
+  restores the shared cache that the nightly saves, and its fallback to a cache that a push
+  saved finds `lints (UI tests)`'s. After the variable is deleted, the merge groups restore
+  the same aged caches until `main`'s next push saves new ones: slower, not wrong.
 - **A merge group can wait for the pool.** When many pull requests are open, a merge group's
   Bazel job waits behind them, as #375's merge group did on 2026-12-04 (ADR-20261204-0829,
   Evidence), and may time out. The relayed decision accepts that dependence for catching
   the break before the merge; deleting the variable ends it.
-- **Unset, nothing changes:** the merge queue runs the cargo path on GitHub's runners, and
+- **Unset, nothing changes:** pull requests, merge groups and pushes run the cargo path, and
   Bazel runs only in the agents' stop hooks, so #455's race is open again, as before this ADR.
 
 ## Alternatives considered
@@ -129,6 +163,12 @@ this ADR's pull request.
   the step needs (ADR-20261204-1959): one switch covers pull requests and merge groups, and its
   fallback is the same.
 - **Keep merge groups on cargo** (ADR-20261204-1907's choice). It leaves #455's race open.
+- **Keep the cargo gate on `main`'s pushes.** It saved the caches for forks' pull requests,
+  but checked again with cargo a commit that the merge queue had already checked, and kept
+  the switch from being either/or for every event; the maintainer chose to drop it.
+- **`gate` accepts a run where neither path ran.** It would weaken `gate`'s rule for pull
+  requests and merge groups, where neither path running is a fault; skipping `gate` on a push
+  leaves that rule as it is.
 
 ## Evidence
 

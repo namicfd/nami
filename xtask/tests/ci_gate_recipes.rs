@@ -159,12 +159,12 @@ fn jobs(workflow: &str) -> (String, Vec<Job>) {
 /// its `needs:` line, its `<NAME>: ${{ needs.<job>.result }}` lines (one placeholder for each
 /// run of them), and its loop's list of parts. Any other change to `gate` fails the test, so
 /// that an edit cannot make `gate` pass while a part fails: it runs whatever its parts
-/// concluded (`if: always()`), and its script fails unless one path ran, each part of it
+/// concluded ([`GATE_IF`]), and its script fails unless one path ran, each part of it
 /// concluded `success` and each part of the other path `skipped` (ADR-20261204-1907). The part
 /// labelled `gate (bazel)` is the Bazel path, the others the cargo path ([`check_paths`]).
 const GATE_SHAPE: &str = r#"    name: gate
     needs: [<jobs>]
-    if: always()
+    if: ${{ always() && (vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'push') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -200,19 +200,29 @@ const GATE_SHAPE: &str = r#"    name: gate
           fi
 "#;
 
+/// `gate`'s `if:` line in [`GATE_SHAPE`]: it runs whatever its parts concluded, on every run
+/// but a push while `NAMI_BAZEL_RUNNER` is set, where neither path runs and a push has no
+/// required check (ADR-20261205-0356).
+const GATE_IF: &str =
+    "    if: ${{ always() && (vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'push') }}\n";
+
 /// The label of `gate`'s part that is the Bazel path; every other part is the cargo path.
 const BAZEL_LABEL: &str = "gate (bazel)";
 
-/// The job-level `if:` of each job of the cargo path: it runs unless `NAMI_BAZEL_RUNNER`
-/// switches a pull request from this repository or a merge group to the Bazel path
-/// (ADR-20261205-0356). A push, a fork's pull request and any other event always take the
-/// cargo path. A merge group has no pull request, so its `fork` is null, never `true`.
+/// The job-level `if:` of each job of the cargo path: it runs unless `NAMI_BAZEL_RUNNER` is
+/// set and the run is a pull request from this repository or a merge group, which take the
+/// Bazel path, or a push, which takes neither (ADR-20261205-0356). A fork's pull request and
+/// any other event always take the cargo path. A merge group and a push have no pull request,
+/// so their `fork` is null, never `true`.
 const CARGO_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
                              || (github.event_name != 'pull_request' \
-                             && github.event_name != 'merge_group') \
+                             && github.event_name != 'merge_group' \
+                             && github.event_name != 'push') \
                              || github.event.pull_request.head.repo.fork == true }}";
 
-/// The job-level `if:` of the job of the Bazel path: the negation of [`CARGO_PATH_IF`].
+/// The job-level `if:` of the job of the Bazel path: the negation of [`CARGO_PATH_IF`] on every
+/// event but a push, where neither holds while `NAMI_BAZEL_RUNNER` is set, and [`GATE_IF`]
+/// skips `gate` too.
 const BAZEL_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER != '' \
                              && (github.event_name == 'pull_request' \
                              || github.event_name == 'merge_group') \
@@ -616,9 +626,10 @@ fn bazel_step(key: &str, body: &str) -> String {
 /// ([`check_gate`]) and each job's path ([`check_needed_job`]): exactly one part is labelled
 /// [`BAZEL_LABEL`], its job is on the Bazel path, has the step [`BAZEL_STEP`] to the letter and
 /// runs no `just`, and every other part's job is on the cargo path. As [`CARGO_PATH_IF`] and
-/// [`BAZEL_PATH_IF`] are each other's negation, exactly one path runs, and [`GATE_SHAPE`] fails
-/// unless it passed. A gate with no Bazel part fails too: with all the cargo jobs skipped, it
-/// would pass.
+/// [`BAZEL_PATH_IF`] are each other's negation on every event but a push, exactly one path
+/// runs there, and [`GATE_SHAPE`] fails unless it passed; on a push while `NAMI_BAZEL_RUNNER`
+/// is set neither runs, and [`GATE_IF`] skips `gate`. A gate with no Bazel part fails too: with
+/// all the cargo jobs skipped, it would pass.
 fn check_paths(parts: &[(String, String)], all: &[Job], paths: &[(String, Path)]) {
     let path_of = |job: &str| {
         let found = paths.iter().find(|(key, _)| key == job);
@@ -897,7 +908,8 @@ fn edits_to_the_two_paths_fail() {
 }
 
 // Goal: an edit that lets `gate` pass while a part fails fails the reader. Method: drop
-// `gate`'s `if: always()`, change its test of either path or its `exit 1`, add a
+// `gate`'s `if:` (GATE_IF), cut it to `always()` or so that it skips every push, change its
+// test of either path or its `exit 1`, add a
 // `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
 // unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
 // that list unterminated; give a needed job an `if: false` or a `continue-on-error:`, give its
@@ -912,14 +924,17 @@ fn edits_that_disable_gate_fail() {
     };
     let good = || workflow_with(STEP, "");
     let shape = "has the shape GATE_SHAPE";
-    fails(good().replace("    if: always()\n", ""), shape);
+    fails(good().replace(GATE_IF, ""), shape);
+    fails(good().replace(GATE_IF, "    if: always()\n"), shape);
+    let every_push = GATE_IF.replace("vars.NAMI_BAZEL_RUNNER == '' || ", "");
+    fails(good().replace(GATE_IF, &every_push), shape);
     fails(good().replace("every success \"${cargo", "every failure \"${cargo"), shape);
     fails(good().replace("every skipped \"${bazel", "true || every \"${bazel"), shape);
     fails(good().replace("every success \"${bazel", "every failure \"${bazel"), shape);
     fails(good().replace("elif every skipped \"${cargo", "elif true || every \"${cargo"), shape);
     fails(good().replace("            exit 1\n", "            exit 0\n"), shape);
-    let quiet = "    if: always()\n    continue-on-error: true\n";
-    fails(good().replace("    if: always()\n", quiet), shape);
+    let quiet = format!("{GATE_IF}    continue-on-error: true\n");
+    fails(good().replace(GATE_IF, &quiet), shape);
     fails(
         good().replace("${Z}\"; do", "${Z}\"; do exit 0; done; for x in \"y\"; do"),
         "a part `\"<label>=${<NAME>}\"`: ",
