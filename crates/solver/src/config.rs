@@ -575,8 +575,9 @@ impl Table<'_> {
         name.strip_prefix(self.0).is_some_and(|rest| rest.starts_with('.'))
     }
 
-    /// Whether `entry` defines this table as well, which a header for it may not: as a key of
-    /// that name, or as a table that the dotted part of its key creates. TOML refuses both.
+    /// Whether `entry`, written before this table's header, defines the table as well, which the
+    /// header may not: as a key of that name or of a table that holds it, or as a table that the
+    /// dotted part of its key creates. TOML refuses all three.
     fn defined_by(self, entry: &Entry<'_>) -> bool {
         assert!(!self.0.is_empty(), "a table has a name: parse_header refuses an empty one");
         // The entry's dotted key creates the tables between its header's table and its name.
@@ -587,8 +588,43 @@ impl Table<'_> {
                 "the dots create tables inside the header's"
             );
         }
-        entry.name == self.0 || created_by_dots
+        entry.name == self.0 || Table(&entry.name).holds(self.0) || created_by_dots
     }
+
+    /// Whether `entry`, written after this table's header, defines a table that the header
+    /// created: this table or one that holds it. A key may not be such a table, and dotted keys
+    /// may not create one, since TOML lets dotted keys create only tables not created before.
+    fn reopened_by(self, entry: &Entry<'_>) -> bool {
+        assert!(!self.0.is_empty(), "a table has a name: parse_header refuses an empty one");
+        assert!(matches!(entry.place, Place::Line { .. }), "only the file's lines meet headers");
+        let as_key = entry.name == self.0 || Table(&entry.name).holds(self.0);
+        let created = table_created(&entry.table, &entry.name);
+        let by_dots = created.is_some_and(|table| self.reopened_by_table(&table));
+        as_key || by_dots
+    }
+
+    /// Whether dotted keys that create the table `created` create this table again, or one that
+    /// holds it.
+    fn reopened_by_table(self, created: &str) -> bool {
+        created == self.0 || Table(created).holds(self.0)
+    }
+}
+
+/// The outermost table that the dots of a key create, if the key is dotted: `outer`, the table
+/// of the header the key is written below, then the key's first segment. Every other table its
+/// dots create lies inside that one.
+fn table_created(outer: &str, name: &str) -> Option<String> {
+    assert!(name.split('.').all(bare_key_holds), "a name is bare keys joined by dots");
+    let relative = if outer.is_empty() {
+        name
+    } else {
+        let prefix = format!("{outer}.");
+        name.strip_prefix(prefix.as_str()).expect("a key lies in the table of its header")
+    };
+    let (first, _) = relative.split_once('.')?;
+    let created = if outer.is_empty() { first.to_owned() } else { format!("{outer}.{first}") };
+    assert!(Table(&created).holds(name), "the created table holds the key");
+    Some(created)
 }
 
 /// Whether `segment` is a bare key: one or more of `A-Z`, `a-z`, `0-9`, `_` and `-`.
@@ -687,11 +723,16 @@ fn parse_file_entry_check(
     assert!(matches!(entry.place, Place::Line { .. }), "override_apply checks the overrides");
     if let Some(earlier) = entries.iter().find(|earlier| earlier.name == entry.name) {
         let problem = format!("`{}` is set twice, also at {}", entry.name, earlier.place);
-        return Err(ConfigError::new(Reason::Duplicate, entry.place, &problem, Fix("keep one")));
+        return Err(ConfigError::new(
+            Reason::Duplicate,
+            entry.place,
+            &problem,
+            Fix("remove one of the two"),
+        ));
     }
-    if let Some(header) = headers.iter().find(|header| Table(&header.table).defined_by(entry)) {
+    if let Some(header) = headers.iter().find(|header| Table(&header.table).reopened_by(entry)) {
         let problem = format!(
-            "`{}` defines table `[{}]` again, which has its header on line {}",
+            "`{}` redefines a table that the header `[{}]` on line {} already created",
             entry.name, header.table, header.line,
         );
         let fix = "write a table's keys below one header or as dotted keys, not both";
@@ -771,7 +812,12 @@ fn override_apply<'input>(
         Some(entry) => {
             if let Place::Set { .. } = entry.place {
                 let problem = format!("`{name}` is set twice, also by {}", entry.place);
-                return Err(ConfigError::new(Reason::Duplicate, place, &problem, Fix("keep one")));
+                return Err(ConfigError::new(
+                    Reason::Duplicate,
+                    place,
+                    &problem,
+                    Fix("remove one of the two"),
+                ));
             }
             entry.value = value;
             entry.place = place;
@@ -999,8 +1045,8 @@ fn parse_integer(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
 fn parse_float(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
     assert!(float_grammar_holds(token), "the caller checked the grammar");
     // The standard library rounds correctly, so the same text gives the same bits everywhere.
-    let parsed = token.parse::<f64>();
-    let Some(float) = parsed.ok().filter(|float| float.is_finite()) else {
+    let parsed = token.parse::<f64>().expect("float_grammar_holds admits only floats that parse");
+    let Some(float) = Some(parsed).filter(|float| float.is_finite()) else {
         let problem = format!("`{token}` is beyond the range of a 64-bit float");
         let fix = "write a float of magnitude at most 1.7976931348623157e308";
         return Err(ConfigError::new(Reason::Syntax, place, &problem, Fix(fix)));
@@ -1100,23 +1146,41 @@ fn unknown_error(entry: &Entry<'_>, schema: &[Key]) -> ConfigError {
 }
 
 /// The error for a key that has no value. It names the line to add, and where: below the
-/// header of the innermost table that holds the key, or else outside any table, where the full
-/// dotted key is valid TOML whatever the other lines define.
+/// header of the innermost table that holds the key, or else outside any table. When the dots of
+/// that line would create a table that any header in the file creates, it names a header for the
+/// key's own table instead: such a line is refused when it comes after that header, and the
+/// header form is valid wherever it goes.
 fn missing_error(file: &str, key: &Key, headers: &[Header]) -> ConfigError {
     let expectation = key.kind.wording().expectation;
     let innermost = headers
         .iter()
         .filter(|header| Table(&header.table).holds(key.name))
         .max_by_key(|header| header.table.len());
-    let (place, fix) = if let Some(header) = innermost {
-        let prefix = format!("{}.", header.table);
-        let relative = key.name.strip_prefix(&prefix).expect("the header's table holds the key");
-        let fix = format!("add `{relative} = ` and {expectation} below this header");
-        (Place::Line { file, line: header.line }, fix)
+    let outer = innermost.map_or("", |header| header.table.as_str());
+    let relative = if outer.is_empty() {
+        key.name
     } else {
-        let name = key.name;
-        let fix = format!("add `{name} = ` and {expectation} before the first table header");
-        (Place::File { file }, fix)
+        let prefix = format!("{outer}.");
+        key.name.strip_prefix(prefix.as_str()).expect("the header's table holds the key")
+    };
+    let reopens = table_created(outer, key.name).is_some_and(|created| {
+        headers.iter().any(|header| Table(&header.table).reopened_by_table(&created))
+    });
+    let (place, fix) = match innermost {
+        _ if reopens => {
+            let (table, leaf) = name_split(key.name);
+            let fix = format!("add a `[{table}]` header with `{leaf} = ` and {expectation}");
+            (Place::File { file }, fix)
+        }
+        Some(header) => {
+            let fix = format!("add `{relative} = ` and {expectation} below this header");
+            (Place::Line { file, line: header.line }, fix)
+        }
+        None => {
+            let fix =
+                format!("add `{relative} = ` and {expectation} before the first table header");
+            (Place::File { file }, fix)
+        }
     };
     let problem = format!("`{}` ({}) is missing", key.name, key.meaning);
     assert!(!key.meaning.is_empty(), "schema_assert checked the meaning");
@@ -1140,10 +1204,12 @@ mod tests {
         Key { name: "output.enabled", kind: Kind::Boolean, meaning: "whether to write outputs" },
     ];
 
-    /// A schema with a key three segments deep, for the innermost header of a missing key.
+    /// A schema with keys three and four segments deep, for the innermost header of a missing
+    /// key and for tables that a header creates on its way.
     const NESTED: &[Key] = &[
         Key { name: "a.b.c", kind: Kind::Integer, meaning: "a nested key" },
         Key { name: "a.d", kind: Kind::Integer, meaning: "a key beside it" },
+        Key { name: "a.b.x.k", kind: Kind::Integer, meaning: "a deeper key" },
     ];
 
     /// A configuration that `SCHEMA` accepts. The comments give the line numbers.
@@ -1251,8 +1317,22 @@ mod tests {
             "run.toml:2: `a.b.c` (a nested key) is missing: add `b.c = ` and an integer below \
              this header",
         );
-        let fixed = nested("# Only a.d.\n[a]\nd = 1\nb.c = 2\n").expect("the line is valid");
+        let fixed =
+            nested("# Only a.d.\n[a]\nd = 1\nb.c = 2\nb.x.k = 3\n").expect("the line is valid");
         assert_eq!(fixed.integer("a.b.c"), 2);
+
+        // When that line's dots would create a table that a header created, which TOML refuses,
+        // the fix names a header for the key's own table instead, which TOML allows.
+        let created = "[a.b.x]\nk = 1\n[a]\nd = 1\n";
+        let header = nested(created).expect_err("a.b.c is missing");
+        assert_eq!(
+            &*header.message,
+            "run.toml: `a.b.c` (a nested key) is missing: add a `[a.b]` header with `c = ` and \
+             an integer",
+        );
+        let header_fixed =
+            nested(&format!("{created}[a.b]\nc = 2\n")).expect("the header is valid");
+        assert_eq!(header_fixed.integer("a.b.c"), 2);
 
         let root = refused(&replaced("name = \"pulse\"\n", ""), &[], Reason::Missing);
         assert!(root.starts_with("run.toml: `name` (the run's name) is missing"), "{root}");
@@ -1465,7 +1545,11 @@ mod tests {
         let table = refused(&format!("{VALID}[mesh]\n"), &[], Reason::Duplicate);
         assert!(table.starts_with("run.toml:18: table `[mesh]` appears twice, also on line 4"));
         let key = refused(&format!("{VALID}steps = 3\n"), &[], Reason::Duplicate);
-        assert_eq!(key, "run.toml:18: `output.steps` is set twice, also at run.toml:16: keep one");
+        assert_eq!(
+            key,
+            "run.toml:18: `output.steps` is set twice, also at run.toml:16: remove one of the \
+             two"
+        );
 
         // The fix for a float beyond range names a value that a float key accepts.
         let overflow = refused(&replaced("end = 2.5e-1", "end = 1e400"), &[], Reason::Syntax);
@@ -1484,9 +1568,9 @@ mod tests {
     }
 
     // Goal: a table that a header and dotted keys both define is refused, as TOML refuses it,
-    // while the definitions TOML allows pass. Method: dotted keys and then a header, a header
-    // and then dotted keys into it, a key and then a header of its name; then dotted keys
-    // beside the headers of other tables, which TOML allows.
+    // while the definitions TOML allows pass. Method: dotted keys and then a header, a key and
+    // then a header of its name; then dotted keys beside the headers of other tables, which TOML
+    // allows. `dotted_keys_do_not_reopen_a_header_table` covers the other order.
     #[test]
     fn a_table_defined_twice_is_rejected() {
         let dotted_then_header = replaced(
@@ -1499,19 +1583,6 @@ mod tests {
             dotted_message,
             "run.toml:5: table `[mesh]` is already defined by `mesh.cells` at run.toml:3: write \
              a table's keys below one header or as dotted keys, not both",
-        );
-
-        let header_then_dotted = replaced(
-            "[advection]\nspeed = -1.0\n",
-            "[advection.inner]\nk = 1\n[advection]\nspeed = -1.0\ninner.j = 2\n",
-        );
-        let nested_message = refused(&header_then_dotted, &[], Reason::Duplicate);
-        assert!(
-            nested_message.starts_with(
-                "run.toml:12: `advection.inner.j` defines table `[advection.inner]` again, \
-                 which has its header on line 8"
-            ),
-            "{nested_message}",
         );
 
         let key_then_header = replaced("name = \"pulse\"\n", "name = \"pulse\"\ntime = 1\n");
@@ -1542,5 +1613,44 @@ mod tests {
             allowed.replacen("output.steps = 1\n", "", 1).replacen("false", "false\nsteps = 1", 1);
         let config = read(&mixed, &[]).expect("dotted keys and headers of other tables mix");
         assert_eq!(config.integer("output.steps"), 1);
+    }
+
+    // Goal: dotted keys below a header may not create a table that an earlier header created,
+    // as TOML refuses. Method: a header for an inner table, then dotted keys into it below the
+    // outer table's header; then a header three tables deep, and dotted keys below its
+    // outermost table that create the table between.
+    #[test]
+    fn dotted_keys_do_not_reopen_a_header_table() {
+        let header_then_dotted = replaced(
+            "[advection]\nspeed = -1.0\n",
+            "[advection.inner]\nk = 1\n[advection]\nspeed = -1.0\ninner.j = 2\n",
+        );
+        let nested_message = refused(&header_then_dotted, &[], Reason::Duplicate);
+        assert!(
+            nested_message.starts_with(
+                "run.toml:12: `advection.inner.j` redefines a table that the header \
+                 `[advection.inner]` on line 8 already created"
+            ),
+            "{nested_message}",
+        );
+
+        // A header creates the tables that hold its own too, and dotted keys may not create
+        // those again.
+        let reopen = Config::parse(
+            Input {
+                file: "run.toml",
+                text: "[a.b.x]\nk = 1\n[a]\nd = 1\nb.c = 1\n",
+                overrides: &[],
+            },
+            NESTED,
+        );
+        let reopen_message = reopen.expect_err("a.b is created twice").message;
+        assert!(
+            reopen_message.starts_with(
+                "run.toml:5: `a.b.c` redefines a table that the header `[a.b.x]` on line 1 already \
+                 created"
+            ),
+            "{reopen_message}",
+        );
     }
 }
