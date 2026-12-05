@@ -1,5 +1,6 @@
 # ADR-20261202-0658: Re-queue once after a transient ejection from the merge queue
 
+- Status: Superseded by ADR-20261205-1116
 - Date: 2026-12-02
 - Deciders: maintainer
 - Amends: ADR-0023 (the `nami-ci` app's role, and the queue-failure job's token, which gains

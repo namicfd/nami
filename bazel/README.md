@@ -192,10 +192,10 @@ feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rust
 `bazel run //:ratchet -- <ratchet arguments>` runs `cargo xtask ratchet` with this checkout's
 xtask from Bazel's cache, and builds the head's xtask with Bazel in the head tree (unless
 `--head-xtask` is given), writing nothing to it. The ratchet itself is unchanged: its planting,
-tidy and dylint runs and mutation testing are its own, with cargo where it uses cargo. A head
+tidy and dylint runs are its own, with cargo where it uses cargo. A head
 without Bazel files, or whose Bazel build fails, falls back to the ratchet's own cargo build.
 
-On a probe head (one rule-path file changed), `cargo xtask ratchet --no-mutants --no-review`
+On a probe head (one rule-path file changed), `cargo xtask ratchet --no-review`
 and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
 cargo, 49 s and 40 s with Bazel (load about 29). Caching the ratchet would mean splitting the
 observer into Bazel actions, a change to the ratchet itself; a cached test of the whole ratchet
@@ -294,10 +294,9 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 - `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
 - **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
-- **Mutation testing** (cargo-gamma, nightly), and the ratchet's mutation evidence, which CI
-  does not gather (ADR-20261204-2002).
-- **The ratchet's** dylint observations and mutants runs: `bazel run //:ratchet` supplies the
-  xtask binaries only.
+- **Mutation testing** (cargo-gamma, nightly). The ratchet runs none (ADR-20261204-2002).
+- **The ratchet's** dylint observations: `bazel run //:ratchet` supplies the xtask binaries
+  only.
 - **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the
   Claude Code hooks other than the stop gate, which run `cargo xtask`.
 - **CI**: the workflows still run `just`; switching them is a separate change.

@@ -18,12 +18,11 @@ lists the commands and rules you cannot infer from the code. The reasons behind 
   Neither is committed (ADR-20261201-1517).
 - `cargo xtask doctor`: compare your tools with the pinned versions.
 - `cargo xtask protected`: list the protected paths your branch changes, for the PR description.
-- `cargo xtask ratchet --base . --head <your tree> --no-review --no-mutants`: run inside a
-  checkout of `main` to see the findings and the class (`additive` or `edit`) of your rule change
-  (ADR-0022). `--no-mutants` skips mutation testing, as CI does (ADR-20261204-2002). Without
-  the reviews the review check is skipped, which is missing evidence, so for a change to rule
-  paths the local verdict line says `no verdict` even when CI would pass. Read the findings and
-  the unproven items above it.
+- `cargo xtask ratchet --base . --head <your tree> --no-review`: run inside a checkout of `main`
+  to see the findings and the class (`additive` or `edit`) of your rule change (ADR-0022). It
+  runs no mutation testing (ADR-20261204-2002). Without the reviews the review check is skipped,
+  which is missing evidence, so for a change to rule paths the local verdict line says
+  `no verdict` even when CI would pass. Read the findings and the unproven items above it.
 - `cargo xtask adr new --policy <slug>` or `--technical <slug>`: start an ADR (ADR-20261129-0742).
   **Policy** goes in `docs/design/` and waits for the code owner: review, merging, CI, protected
   paths, the rules and checks, the agents' workflow, or anything that could loosen a safeguard.

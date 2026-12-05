@@ -175,12 +175,9 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   the clock, threads or the network, nor use `include_str!`, `file!` or `env!`, not even in a
   test. In a test module, write functions, helper types and their plain `impl`s and imports
   only. In a lint, don't reach `dcx` or `sess`, not even as `float_reduction` reads `tcx.sess`:
-  copying that makes the PR an edit. No test
-  may depend on the source text or line numbers of the file it tests: the ratchet, run with
-  mutants, runs the tests on a copy with a blank line and a comment added, and gives no verdict
-  if one fails. CI runs it without them (ADR-20261204-2002): the class still refuses a new
-  test that names `include_str!`, `file!`, `env!` or `fs`, but one that pins its file
-  through an existing helper is left to review.
+  copying that makes the PR an edit. No test may depend on the source text or line numbers of
+  the file it tests: the class refuses a new test that names `include_str!`, `file!`, `env!` or
+  `fs`, and one that pins its file through an existing helper is left to review.
   **Tags:** until #77 (rule tags out of the style guide) lands, a new rule whose tag goes
   in `docs/TIGER_STYLE.md` (step 5), which is core, waits for the owner. A rule may also merge
   untagged: `cargo xtask rules` lists it.
@@ -198,8 +195,7 @@ bot. What else the PR needs depends on its class, which the summary names (`pass
   loosen the rule.
 
 Run the check yourself first, inside a checkout of `main`:
-`cargo xtask ratchet --base . --head <your tree> --no-review --no-mutants`, as CI runs it
-without mutation testing. Without a review, it reports the
+`cargo xtask ratchet --base . --head <your tree> --no-review`. Without a review, it reports the
 skipped review check as unproven, missing evidence that nothing settles, so its verdict line says
 `no verdict` for a change to rule paths, whatever else changed. Read the findings, the class and
 the other unproven items.
