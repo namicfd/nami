@@ -7,18 +7,21 @@
   `cargo_build_script`, lints it like any target, and gives the script `NAMI_CARGO_LOCK` and
   `NAMI_BUILD_SYSTEM=bazel`. Under `--stamp`, the package's library gets the commit and dirty
   flag in `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`; without it, the literal `unstamped`.
+  Every crate may have a build script, and every `build.rs` is code-owned.
 
 ## Context
 
 ADR-20261204-1031 has `cargo_package` fail on a `build.rs`, because the macro did not model
 one. M0's output header (ADR-0041) needs the rustc version, a hash of `Cargo.lock`, the commit
-and whether the build's inputs differ from it, and the task m0-output reads them in
-`crates/solver/build.rs`.
-Under cargo a build script can run git and find the lockfile next to the manifest. Under Bazel
-it runs in a sandbox, without the checkout's git, and only sees the files it declares.
+and whether the tree differs from it, and the task m0-output reads them in
+`crates/solver/build.rs`. Under cargo a build script can run git in the checkout and find the
+lockfile at the workspace root. Under Bazel it runs in a sandbox that holds only the files it
+declares and none of the checkout's git state.
 
 The design was proposed by the m0-output agent and approved by the maintainer through their
-supervisor session on 2026-12-05.
+supervisor session on 2026-12-05. The maintainer also decided, the same day, that build
+scripts are allowed in every crate and that each needs the code owner, and that the dirty
+flag is exact: the whole tree, untracked files included.
 
 ## Decision
 
@@ -30,18 +33,21 @@ supervisor session on 2026-12-05.
    `NAMI_BUILD_SYSTEM=bazel`, beside what rules_rust sets, such as `RUSTC`.
 3. **The commit and dirty flag come from Bazel's workspace status.** `.bazelrc` runs
    `bazel/workspace_status.sh` on every build: it prints `STABLE_NAMI_COMMIT` (`git rev-parse
-   HEAD`) and `STABLE_NAMI_DIRTY`. Dirty has the meaning m0-output gives it under cargo, so
-   that both builds record the same for the same tree: `true` when a file under `crates/`,
-   `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.cargo/` differs from the commit, or
-   an untracked file that git does not ignore lies under them, which Bazel's globs would
-   compile. Git runs with `--no-optional-locks`, so it never rewrites the index. A git error
-   fails the script, and with it the build, as does a build outside a git checkout.
+   HEAD`) and `STABLE_NAMI_DIRTY`. Dirty is exact, and means the same under cargo, so that
+   both builds record the same for the same tree: `true` when a tracked file differs from the
+   commit or an untracked file exists that git does not ignore, that is when `git status
+   --porcelain` prints anything. Git runs with `--no-optional-locks`, so it never rewrites the
+   index. A git error fails the script, and with it the build, as does a build outside a git
+   checkout.
 4. **Stamping is Bazel's `--stamp`.** The library of a package with a build script, and its
    unit test, which compiles the same sources, get `NAMI_BUILD_COMMIT` and `NAMI_BUILD_DIRTY`:
    the workspace status under `--stamp`, the literal `unstamped` otherwise. Every gate and test
    runs without `--stamp`, so their results stay cached when the commit changes.
 5. **The build script is checked like any target:** clippy, rustfmt and dylint run on it, as
    `--all-targets` does under cargo.
+6. **Every crate may have a build script, and every `build.rs` is code-owned:** a new or
+   changed build script waits for the code owner, like a manifest. A build script runs
+   arbitrary code at build time, on every machine that builds the workspace.
 
 ADR-20261204-1031, Enforcement, point 1: read "`cargo_package` fails on `src/bin/`,
 `benches/`, `examples/`, `build.rs` and `tests/<dir>/main.rs`" as "`cargo_package` fails on
@@ -56,6 +62,10 @@ fails the build.
   which puts it in `//...`, where the aspects of `--config=check` and `--config=dylint` reach
   it.
 - Point 3: `.bazelrc` and `bazel/workspace_status.sh`, protected.
+- Point 6: `**/build.rs @cxkoda` in `.github/CODEOWNERS`, which `cargo xtask protected` reads.
+  The rule paths' lines come last and the last match wins, so a build script under a rule
+  path, such as `lints/src/build.rs`, stays a rule path: the ratchet already calls a change
+  to it an edit that only a code owner's approval settles (AGENTS.md, Protected paths).
 - tidy's `build-file-form` is unchanged: a package's `BUILD.bazel` is still one `cargo_package`
   call with the same arguments, so it gains no way to switch a test off.
 
@@ -73,8 +83,10 @@ fails the build.
 
 ## Alternatives considered
 
-- **Let the script run git under Bazel.** The sandbox has no checkout, and a result that
-  depends on the commit would rebuild the library on every commit, cold for every gate.
+- **Let the script run git under Bazel.** The sandbox holds none of the checkout's git state:
+  in a worktree whose output base lies inside the main checkout, git there finds the main
+  checkout's repository and reports its commit, not the build's. And a result that depends on
+  the commit would rebuild the library on every commit, cold for every gate.
 - **Leave `{STABLE_NAMI_COMMIT}` unreplaced when not stamping.** rules_rust does that by
   default; `unstamped` says what happened instead of looking like a broken substitution, at the
   cost of a `select` and two small env files.
@@ -92,10 +104,12 @@ A scratch `crates/solver/build.rs`, never pushed, read `NAMI_CARGO_LOCK` and ran
   "159873", ".../execroot/_main/./Cargo.lock", "bazel"]`. 159873 is the size of `Cargo.lock`
   in bytes. A run two commits later printed the same sandbox path, which the build script's
   run records: neither the script's run nor the test's compile was redone for the new commit.
-- With `--stamp`: `["e23537626fc796729d2b8ea5c30a8f254bde064e", "false", ...]`, the scratch
-  commit, clean.
-- `bazel/workspace_status.sh` in a scratch repository: `false` when clean and when only a file
-  outside the inputs (`README`) changed; `true` with an untracked `crates/new.rs`; exit 128,
-  with git's `fatal: .git/index: index file smaller than expected`, on a corrupt index.
+- With `--stamp`: `["c850a929a031d8f1b99c894d9b47fe02dd116f08", "false", ...]`, the scratch
+  commit, clean; `"true"` with an untracked file at the root of the checkout.
+- `cargo xtask protected` on the scratch commit listed `crates/solver/build.rs`.
+- `bazel/workspace_status.sh` in a scratch repository: `false` when clean and when only an
+  ignored file was added; `true` with a changed `README` and with an untracked `crates/new.rs`;
+  exit 128, with git's `fatal: .git/index: index file smaller than expected`, on a corrupt
+  index, and outside a git repository.
 - With an `unwrap()` planted in the script, `bazel build --config=clippy` failed on
   `//crates/solver:solver_build_script_` with `used unwrap() on a Result value`.
