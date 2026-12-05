@@ -34,10 +34,14 @@ const TOTALS_KEY: &str = ",\"totals\":{";
 const ACTIVATIONS_KEY: &str = "},\"activations\":{";
 /// Closes the object of activation counts, the line's object and the line.
 const LINE_END: &str = "}}\n";
-/// The text around one entry of an object, with its separator: `"name":` and `,`.
-const ENTRY_PUNCTUATION: &str = "\"\":,";
+/// The text around the name of one entry of an object: `"name":`.
+const ENTRY_QUOTES_COLON: &str = "\"\":";
+/// Separates the entries of an object.
+const ENTRY_SEPARATOR: &str = ",";
 /// Longest `{:e}` text of a finite `f64`: a sign, 17 digits and the point, and `e-308`.
 const FLOAT_TEXT_LENGTH_MAX: usize = "-1.2345678901234567e-308".len();
+/// Longest `{:e}` text of a finite `f64` that is not negative, such as the time.
+const FLOAT_POSITIVE_TEXT_LENGTH_MAX: usize = "1.2345678901234567e-308".len();
 /// Longest text of a `u64`.
 const INTEGER_TEXT_LENGTH_MAX: usize = "18446744073709551615".len();
 
@@ -46,7 +50,11 @@ const ERROR_PREFIX: &[u8] = b"ERROR ";
 /// Ends an error line whose message did not fit, before its newline.
 const TRUNCATION_MARK: &[u8] = b" [truncated]";
 /// Size of the error line buffer in bytes, prefix and newline included.
-const ERROR_LINE_CAPACITY: u32 = 1024;
+const ERROR_LINE_CAPACITY: usize = 1024;
+const _: () = assert!(
+    ERROR_LINE_CAPACITY > ERROR_PREFIX.len() + TRUNCATION_MARK.len() + 1,
+    "the error line has room for a message"
+);
 /// Longest UTF-8 encoding of one character, in bytes.
 const UTF8_LENGTH_MAX: usize = 4;
 
@@ -156,10 +164,7 @@ impl<Sink: Write> ErrorWriter<Sink> {
     /// Makes a writer for error lines, and allocates its line buffer.
     #[must_use]
     pub fn new(sink: Sink) -> Self {
-        let capacity =
-            usize::try_from(ERROR_LINE_CAPACITY).expect("usize holds every u32 (ADR-0002)");
-        let line = vec![0_u8; capacity].into_boxed_slice();
-        assert!(line.len() > ERROR_PREFIX.len() + TRUNCATION_MARK.len() + 1, "room for a message");
+        let line = vec![0_u8; ERROR_LINE_CAPACITY].into_boxed_slice();
         Self { sink, line }
     }
 
@@ -225,23 +230,24 @@ fn step_writer_line(variable_names: &[Box<str>], mechanism_names: &[Box<str>]) -
     let fixed = STEP_KEY.len()
         + INTEGER_TEXT_LENGTH_MAX
         + TIME_KEY.len()
-        + FLOAT_TEXT_LENGTH_MAX
+        + FLOAT_POSITIVE_TEXT_LENGTH_MAX
         + TIME_STEP_KEY.len()
-        + FLOAT_TEXT_LENGTH_MAX
+        + FLOAT_POSITIVE_TEXT_LENGTH_MAX
         + TOTALS_KEY.len()
         + ACTIVATIONS_KEY.len()
         + LINE_END.len();
-    let mut capacity = fixed;
+    assert!(!variable_names.is_empty(), "every line holds at least one total");
+    // Within each object, every entry but the first follows a separator.
+    let mut capacity = fixed + (variable_names.len() - 1) * ENTRY_SEPARATOR.len();
+    capacity += mechanism_names.len().saturating_sub(1) * ENTRY_SEPARATOR.len();
     for name in variable_names {
-        capacity += name.len() + ENTRY_PUNCTUATION.len() + FLOAT_TEXT_LENGTH_MAX;
+        capacity += name.len() + ENTRY_QUOTES_COLON.len() + FLOAT_TEXT_LENGTH_MAX;
     }
     for name in mechanism_names {
-        capacity += name.len() + ENTRY_PUNCTUATION.len() + INTEGER_TEXT_LENGTH_MAX;
+        capacity += name.len() + ENTRY_QUOTES_COLON.len() + INTEGER_TEXT_LENGTH_MAX;
     }
-    assert!(capacity > fixed, "every line holds at least one total");
-    let line = vec![0_u8; capacity].into_boxed_slice();
-    assert_eq!(line.len(), capacity, "the line buffer has the computed capacity");
-    line
+    assert!(capacity > fixed, "the totals take room");
+    vec![0_u8; capacity].into_boxed_slice()
 }
 
 /// Formats the step's line into `cursor`, which advances past the bytes written.
@@ -257,12 +263,12 @@ fn write_step_line<Output: Write>(
     write!(cursor, "{TIME_KEY}{:e}", record.time)?;
     write!(cursor, "{TIME_STEP_KEY}{:e}{TOTALS_KEY}", record.time_step)?;
     for (position, (name, total)) in variable_names.iter().zip(record.totals).enumerate() {
-        let separator = if position == 0 { "" } else { "," };
+        let separator = if position == 0 { "" } else { ENTRY_SEPARATOR };
         write!(cursor, "{separator}\"{name}\":{total:e}")?;
     }
     write!(cursor, "{ACTIVATIONS_KEY}")?;
     for (position, (name, count)) in mechanism_names.iter().zip(record.activations).enumerate() {
-        let separator = if position == 0 { "" } else { "," };
+        let separator = if position == 0 { "" } else { ENTRY_SEPARATOR };
         write!(cursor, "{separator}\"{name}\":{count}")?;
     }
     write!(cursor, "{LINE_END}")
@@ -311,7 +317,8 @@ mod tests {
     };
 
     // The solver's unit tests run in one binary, and a binary has one global allocator. This
-    // one counts, so that `assert_no_allocations` can see an allocation (ADR-0003).
+    // one counts, so that `assert_no_allocations` can see an allocation (ADR-0003). The other
+    // modules' tests rely on it too.
     #[global_allocator]
     static ALLOCATOR: alloc_guard::CountingAllocator = alloc_guard::CountingAllocator;
 
@@ -384,29 +391,36 @@ mod tests {
         assert_eq!(value_after(third, "floor"), "18446744073709551615");
     }
 
-    // Goal: after init, writing a step allocates nothing, also for the longest numbers. Method:
-    // make the writer outside the guard, write steps inside it.
+    // Goal: after init, writing a step allocates nothing, and the buffer sized at init holds
+    // the longest line exactly. Method: make the writer outside the guard, write steps whose
+    // every number has its longest text inside it, and compare each line with the buffer.
     #[test]
     fn writing_a_step_does_not_allocate() {
         let mut storage = vec![0_u8; 4096];
         let sink = Cursor::new(storage.as_mut_slice());
-        let mut writer = StepWriter::new(sink, &["density", "momentum_x"], &["density_floor"]);
+        let mechanisms = ["density_floor", "pressure_floor"];
+        let mut writer = StepWriter::new(sink, &["density", "momentum_x"], &mechanisms);
+        let capacity = writer.line.len();
         let longest = -2.225_073_858_507_201_4e-308_f64;
         assert_eq!(format!("{longest:e}").len(), FLOAT_TEXT_LENGTH_MAX, "the longest float");
         alloc_guard::assert_no_allocations(|| {
-            for step in 1..=4 {
+            for step in u64::MAX - 3..=u64::MAX {
                 let record = StepRecord {
                     step,
-                    time: longest.abs(),
-                    time_step: f64::MAX,
-                    totals: &[longest, f64::MIN],
-                    activations: &[u64::MAX],
+                    time: -longest,
+                    time_step: -longest,
+                    totals: &[longest, longest],
+                    activations: &[u64::MAX, u64::MAX],
                 };
                 writer.write_step(&record).unwrap();
             }
         });
         let written = usize::try_from(writer.into_sink().position()).unwrap();
-        assert_eq!(lines(&storage[..written]).len(), 4, "every step was written");
+        let lines = lines(&storage[..written]);
+        assert_eq!(lines.len(), 4, "every step was written");
+        for line in lines {
+            assert_eq!(line.len(), capacity, "the longest line fills the buffer exactly");
+        }
     }
 
     // Goal: an error is one line that starts with `ERROR`, whatever its message holds, and
@@ -416,7 +430,7 @@ mod tests {
     fn an_error_is_one_line_starting_with_error() {
         let mut storage = vec![0_u8; 4096];
         let mut writer = ErrorWriter::new(Cursor::new(storage.as_mut_slice()));
-        let long = "é".repeat(usize::try_from(ERROR_LINE_CAPACITY).unwrap());
+        let long = "é".repeat(ERROR_LINE_CAPACITY);
         alloc_guard::assert_no_allocations(|| {
             writer.write_error(format_args!("config.toml:3: {}\nfix: {}\r", "bad key", 7)).unwrap();
             writer.write_error(format_args!("{long}")).unwrap();
@@ -427,7 +441,7 @@ mod tests {
         assert_eq!(lines[0], "ERROR config.toml:3: bad key\\nfix: 7\\r\n");
         assert!(lines[1].starts_with("ERROR éé"), "a long message keeps its start");
         assert!(lines[1].ends_with("é [truncated]\n"), "a cut message says so, at a character");
-        let capacity = usize::try_from(ERROR_LINE_CAPACITY).unwrap();
+        let capacity = ERROR_LINE_CAPACITY;
         assert!(lines[1].len() <= capacity, "the line fits the buffer");
         assert!(lines[1].len() > capacity - 4, "the buffer is used up to a character");
     }
