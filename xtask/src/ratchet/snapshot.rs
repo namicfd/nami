@@ -775,7 +775,7 @@ mod tests {
         fs::write(&file, current.replacen(pair, "", 1)).expect("the scratch tree is writable");
         let grown = sync(scratch.root(), Mode::Update).expect("the update runs");
         assert!(grown.loosenings.is_empty(), "a pair more is no loosening");
-        assert!(grown.written, "a pair more is no loosening");
+        assert!(grown.written, "the grown snapshot is written");
         assert_eq!(fs::read_to_string(&file).unwrap_or_default(), current, "written");
     }
 }

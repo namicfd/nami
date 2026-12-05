@@ -75,8 +75,8 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         let fenced = fenced_lines(block);
         let mut lines = block.iter().zip(&fenced).filter(|&(comment, &is_code)| {
             let content = comment.content.trim();
-            let is_ruler =
-                content.len() >= 3 && content.chars().all(|next| content.starts_with(next));
+            let is_ruler = content.chars().count() >= 3
+                && content.chars().all(|next| content.starts_with(next));
             let is_directive = comment.marker == "//" && content.starts_with("#[");
             !content.is_empty() && (is_code || !is_ruler && !is_directive)
         });
@@ -87,7 +87,8 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         if !starts_sentence(opening) {
             let message = "a comment on a line of its own starts with a capital letter, a \
                            numeral, a code span or an intra-doc link to code, or in a doc \
-                           comment a heading: it is a sentence (TIGER_STYLE.md, Comments)";
+                           comment a heading: it is a sentence (TIGER_STYLE.md, Comments, docs \
+                           and commits)";
             violations.push(Violation::new(path, opening.line, COMMENT_SENTENCE, message));
         }
         // A sentence in parentheses ends inside them: `(.. says why.)`.
@@ -95,7 +96,7 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         if !closes_code && !end.ends_with(SENTENCE_ENDS) {
             let message = "a comment on a line of its own ends with `.`, `:` before what \
                            follows, `?` or a code block: it is a sentence (TIGER_STYLE.md, \
-                           Comments)";
+                           Comments, docs and commits)";
             violations.push(Violation::new(path, closing.line, COMMENT_SENTENCE, message));
         }
     }
@@ -2049,6 +2050,7 @@ mod tests {
         assert_eq!(sentence_lines("//\nfn a() {}\n"), none, "an empty comment");
         assert_eq!(sentence_lines("fn a() {}\n// a\n"), [2, 2], "one letter is no ruler");
         assert_eq!(sentence_lines("fn a() {}\n// Cells.\n// ==\n"), [3], "nor are two");
+        assert_eq!(sentence_lines("fn a() {}\n// →\n"), [2, 2], "characters are counted");
         let directive = "fn a() {}\n// Glue.\n// #[gamma::skip(reason = \"x\")]\nfn b() {}\n";
         assert_eq!(sentence_lines(directive), none, "a tool's attribute in a comment");
         assert_eq!(sentence_lines("fn a() {}\n/// #[a]\nfn b() {}\n"), [2], "only in `//`");

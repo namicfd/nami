@@ -405,7 +405,7 @@ pub const RULES: &[Rule] = &[
                  compiler test input, and a `//` comment on the first line of a file, which is \
                  a header: a fixture's virtual path, or the random name that the ratchet puts \
                  in its place. Not read: block comments.",
-        reference: "TIGER_STYLE.md, Comments",
+        reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
     Rule {
         id: "compile-time-path",

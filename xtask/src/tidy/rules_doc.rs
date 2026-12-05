@@ -383,7 +383,7 @@ mod tests {
         assert!(text.contains("`doc-tool-name` on the style guide included"), "it still runs");
         assert!(text.contains("| `direct-libm` | paths that start with `libm::`"), "path bans");
         assert!(text.contains("`debug_assert!`, `debug_assert_eq!`, `debug_assert_ne!`"));
-        assert!(text.ends_with(".\n"), "one trailing newline");
+        assert!(text.ends_with(".\n"), "the last line ends with a full stop");
         assert!(!text.ends_with("\n\n"), "one trailing newline");
     }
 
