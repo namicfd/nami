@@ -135,9 +135,11 @@ impl Fake {
 fn fake_runfiles(scratch: &Path) -> PathBuf {
     let runfiles = scratch.join("runfiles");
     let outside = scratch.join("outside");
-    for relative in ["Cargo.toml", "docs/a file.md", "xtask/Cargo.toml"] {
+    for relative in ["Cargo.toml", "xtask/Cargo.toml"] {
         write(&runfiles.join(relative), relative, 0o644);
     }
+    // A mode that the usual umask, 022 or 002, would change: only a copy that keeps it passes.
+    write(&runfiles.join("docs/a file.md"), "docs/a file.md", 0o666);
     write(&runfiles.join("bazel/run.sh"), "bazel/run.sh", 0o755);
     write(&runfiles.join("docs/read-only.md"), "docs/read-only.md", 0o444);
     write(&runfiles.join(TEST_BINARY), FAKE_TEST, 0o755);
@@ -193,8 +195,13 @@ fn assert_copied(runfiles: &Path, checkout: &Path, expected: &[&str]) {
     assert_eq!(files_below(checkout), wanted, "the copy holds the declared data only");
     for relative in expected {
         let copy = checkout.join(relative);
+        // No part of the path is a link, a directory link such as `tree` included.
+        for part in Path::new(relative).ancestors().filter(|part| !part.as_os_str().is_empty()) {
+            let entry = fs::symlink_metadata(checkout.join(part)).expect("the copied path exists");
+            assert!(!entry.is_symlink(), "{} is copied, not linked", part.display());
+        }
         let metadata = fs::symlink_metadata(&copy).expect("the copied file exists");
-        assert!(metadata.is_file(), "{relative} is copied as a file, not a link");
+        assert!(metadata.is_file(), "{relative} is copied as a regular file");
         let source = fs::metadata(runfiles.join(relative)).expect("the runfile exists");
         let mode = |file: &fs::Metadata| file.permissions().mode() & 0o7777;
         assert_eq!(mode(&metadata), mode(&source), "{relative} keeps its mode");
