@@ -110,7 +110,8 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   a time. This replaces the waits that the bullets above and below describe. Where the plans
   share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`, whose
   `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri` waits for `m0-update`, since both
-  own files of `crates/base` and `crates/kernels`; and `rustdoc-gate`, which owns all of
+  own `crates/kernels/src/update.rs`, and so also for `m0-scaffold` and `m0-rows`, which own
+  files of `crates/base` that `miri` owns too; and `rustdoc-gate`, which owns all of
   `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code tasks but
   `m0-style-guide`. So `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
   tracking-view's `taskui-model` included, wait for that code. `m0-style-guide` still comes
