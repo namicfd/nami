@@ -101,7 +101,9 @@ const EDIT_BUDGET_SECONDS_MAX: u32 = 80;
 const OWN_WORK_SECONDS_MIN: u32 = 30;
 
 /// Seconds the stop gate may take, its reap after a kill included (hook timeout: 600). A cold
-/// gate took 114 seconds.
+/// `just` gate took 114 seconds. A cold Bazel gate, a full build with no cache, is not measured
+/// and need not fit: the hook's timeout caps the budget whatever it takes, and Bazel keeps each
+/// action it finished in its caches, so the gate that runs at the next stop starts from them.
 const GATE_SECONDS_MAX: u32 = 480;
 
 /// Seconds a killed check may take to end before the hook stops waiting for it.

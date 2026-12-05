@@ -22,6 +22,13 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags
+# that .bazelrc imports into every run, and that this script would overwrite: refuse it.
+if git -C "$root" ls-files --error-unmatch -- .bazelrc.local > /dev/null 2>&1; then
+  echo "bazel.sh: git tracks .bazelrc.local, which is machine-local and gitignored." >&2
+  echo "Take it out of the index: git rm --cached -- .bazelrc.local" >&2
+  exit 1
+fi
 # The main checkout: the one whose .git directory this checkout shares (itself, unless it is a
 # worktree), or this one when git cannot say.
 common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)"

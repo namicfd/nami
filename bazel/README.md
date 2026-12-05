@@ -183,9 +183,11 @@ release configs. crate_universe unifies features across the workspace, as
 `cargo build --workspace` does; for the numerical crates that adds only libm's `default`, which
 changes no code.
 
-`crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. It
-passes under cargo and Bazel in all three profiles; if it fails under one build only, a flag or
-feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
+`crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
+gates run it under cargo and Bazel in the dev and release-checked profiles. The release profile
+is run by no gate: it passed under both, by hand, when the probe was added and again on
+2026-12-05 (#451). If it fails under one build only, a flag or feature differs, so compare
+`cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 
@@ -193,7 +195,9 @@ feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rust
 xtask from Bazel's cache, and builds the head's xtask with Bazel in the head tree (unless
 `--head-xtask` is given), writing nothing to it. The ratchet itself is unchanged: its planting,
 tidy and dylint runs and mutation testing are its own, with cargo where it uses cargo. A head
-without Bazel files, or whose Bazel build fails, falls back to the ratchet's own cargo build.
+without Bazel files gets the ratchet's own cargo build. A head whose Bazel build fails fails the
+run, with no fallback to cargo (ADR-20261204-1959): to judge it with cargo, run
+`cargo xtask ratchet` with the same arguments.
 
 On a probe head (one rule-path file changed), `cargo xtask ratchet --no-mutants --no-review`
 and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
