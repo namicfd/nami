@@ -5,9 +5,9 @@
 - Amends: ADR-20261202-1021 (point 4, and the strict-rust plan's list "Skips under a `cfg`
   predicate", entries "Tests and test code" and "Other predicates")
 - Summary: For `cargo xtask test-integrity`, a `cfg_attr` that applies only attributes which
-  neither remove an item nor skip a test (`no_std`, `no_main`, `allow`, `warn`, `deny`,
-  `forbid`, `expect`, `doc`, `inline`, `cold`, `must_use`, `deprecated`, `repr`, each named by
-  one identifier) is no gate. A module's predicate makes everything in it test code only when it
+  neither remove an item nor skip a test (`no_std`, `allow`, `warn`, `deny`, `forbid`, `expect`,
+  `doc`, `inline`, `cold`, `must_use`, `deprecated`, `repr`, each named by one identifier) is no
+  gate. A module's predicate makes everything in it test code only when it
   names `test` outside every `not(..)`. Every other predicate still counts as before, `not(test)`
   included where it gates a test.
 
@@ -31,8 +31,9 @@ same change without the header passed. That is the case the plan lists as one th
 ## Decision
 
 1. **A `cfg_attr` that applies only harmless attributes is no gate.** The harmless attributes are
-   `no_std`, `no_main`, `allow`, `warn`, `deny`, `forbid`, `expect`, `doc`, `inline`, `cold`,
-   `must_use`, `deprecated` and `repr`, each named by one identifier. None of them removes an
+   `no_std`, `allow`, `warn`, `deny`, `forbid`, `expect`, `doc`, `inline`, `cold`, `must_use`,
+   `deprecated` and `repr`, each named by one identifier. `no_main` is not among them: with a
+   hand-written entry point it could stop a crate's tests from running. None of them removes an
    item or keeps a test from running. Any other attribute counts, and so does an attribute named
    by a path, such as `tool::name`, since it may be a macro that removes the item. A `cfg_attr`
    that applies `cfg`, `cfg_attr`, `test`, `ignore` or `should_panic` counts as before.
@@ -48,11 +49,15 @@ same change without the header passed. That is the case the plan lists as one th
 
 `xtask/src/test_integrity/model.rs`: the constant `HARMLESS` and `applies_only_harmless` for
 point 1, `requires_test` for point 2. The test
-`xtask::test_integrity::tests::harmless_configuration_attributes_are_no_gate` pins both:
+`xtask::test_integrity::tests::harmless_configuration_attributes_are_no_gate` pins point 1:
 - a new test under the header passes, in the crate root and in a file below a `mod`;
 - a gained `cfg_attr(.., allow(..))` passes;
 - a `cfg_attr` that applies `cfg` still needs the label;
 - a `cfg_attr` that applies an attribute named by a path still needs the label.
+
+The same test pins point 2 on a module gated `#[cfg(not(test))]`, without the header:
+- a gate gained in it, where no test stands, passes;
+- a new test in it still needs the label.
 
 The other acceptance tests of `test-integrity` still pass. Point 3: review, and the code owner's
 review of `xtask/`, which is protected.

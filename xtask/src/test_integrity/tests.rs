@@ -411,11 +411,13 @@ fn gates_in_items_need_the_label() {
     }
 }
 
-// Goal: a `cfg_attr` that applies only attributes which neither remove an item nor skip a test
-// gates nothing: under the crate roots' `#![cfg_attr(not(test), no_std)]`, a new test in an
-// unchanged `#[cfg(test)] mod tests` passes, in the root and in a file below a `mod`, and so
-// does a gained `cfg_attr(.., allow(..))`. One that applies `cfg`, or an attribute named by a
-// path, still needs the label (ADR-20261202-1021, point 4).
+// Goal (ADR-20261205-1700, points 1 and 2): a `cfg_attr` that applies only attributes which
+// neither remove an item nor skip a test gates nothing: under the crate roots'
+// `#![cfg_attr(not(test), no_std)]`, a new test in an unchanged `#[cfg(test)] mod tests` passes,
+// in the root and in a file below a `mod`, and so does a gained `cfg_attr(.., allow(..))`. One
+// that applies `cfg`, or an attribute named by a path, still needs the label. A module gated
+// `#[cfg(not(test))]` is no test code, so a gate gained in it without a test passes; but its
+// predicate gates the tests it encloses, so a new test in it needs the label.
 #[test]
 fn harmless_configuration_attributes_are_no_gate() {
     let header = "#![cfg_attr(not(test), no_std)]\n";
@@ -433,6 +435,15 @@ fn harmless_configuration_attributes_are_no_gate() {
     needs_label("a `cfg_attr` that applies `cfg`", &lint(""), &lint(gated));
     let tool = "#[cfg_attr(feature = \"x\", tool::allow)]";
     needs_label("an attribute named by a path", &lint(""), &lint(tool));
+    let real =
+        |gate: &str| format!("#[cfg(not(test))]\nmod real {{\n{gate}\npub fn f() {{}}\n}}\n");
+    passes_alone("a gate in a `not(test)` module", &real(""), &real("#[cfg(feature = \"x\")]"));
+    let enclosing = |body: &str| format!("#[cfg(not(test))]\nmod real {{\n{body}\n}}\n");
+    needs_label(
+        "a new test in a `not(test)` module",
+        &enclosing("#[test]\nfn a() {}"),
+        &enclosing("#[test]\nfn a() {}\n#[test]\nfn b() {}"),
+    );
 }
 
 // Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose

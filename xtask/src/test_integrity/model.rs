@@ -674,9 +674,8 @@ fn leading_attributes(tokens: TokenStream) -> (TokenStream, String) {
 /// crate roots' `#![cfg_attr(not(test), no_std)]`. Any other attribute, a path such as
 /// `tool::name` included, may be a macro that removes the item, so it counts
 /// (ADR-20261205-1700, point 1; adding a name needs a policy ADR, point 3).
-const HARMLESS: [&str; 13] = [
+const HARMLESS: [&str; 12] = [
     "no_std",
-    "no_main",
     "allow",
     "warn",
     "deny",
