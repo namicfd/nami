@@ -127,6 +127,40 @@ pub fn parse_registry(text: &str) -> Result<Registry, String> {
     Ok(registry)
 }
 
+/// Parses `text` as a file whose spans index the text it returns: `text` with any shebang line
+/// as spaces of the same byte length. Slice and lex that text by the spans, never `text`.
+///
+/// `syn::parse_file` strips a leading byte order mark or shebang line before it lexes, so its
+/// spans count from after it. So it only finds the shebang line, which rustc ignores, and
+/// `syn::parse_str` parses the blanked text: it skips a byte order mark but counts from the
+/// start of the text.
+///
+/// # Errors
+///
+/// The text does not parse.
+pub fn parse_spanned(text: &str) -> Result<(String, syn::File), syn::Error> {
+    let shebang = syn::parse_file(text)?.shebang;
+    let spanned = blank_shebang(text, shebang.as_deref());
+    let file = syn::parse_str::<syn::File>(&spanned)?;
+    assert_eq!(spanned.len(), text.len(), "the spanned text keeps every byte offset");
+    Ok((spanned, file))
+}
+
+/// `text` with its `shebang` line, which `syn::parse_file` reported, as spaces of the same byte
+/// length.
+fn blank_shebang(text: &str, shebang: Option<&str>) -> String {
+    let Some(line) = shebang else {
+        return text.to_owned();
+    };
+    assert!(!line.contains('\n'), "a shebang is one line");
+    let start = if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let (mark, rest) = text.split_at(start);
+    let body = rest.strip_prefix(line).expect("the shebang line follows any byte order mark");
+    let blanked = format!("{mark}{}{body}", " ".repeat(line.len()));
+    assert_eq!(blanked.len(), text.len(), "blanking keeps every byte offset");
+    blanked
+}
+
 /// The rows of a table of the registry; an error unless it is written as `&[..]`.
 fn rows(expr: &Expr) -> Result<Vec<&Expr>, String> {
     let Expr::Reference(reference) = expr else {

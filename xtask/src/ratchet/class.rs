@@ -270,16 +270,9 @@ impl Code {
             let Some(source) = side else {
                 return Ok(None);
             };
-            // `parse_file` strips a leading byte order mark or shebang line before it lexes, so
-            // its spans count from after it and do not index `source`, which the comparisons
-            // slice and lex. So it only finds the shebang line, which rustc ignores; the side
-            // keeps `source` with that line as spaces, and `parse_str` parses that: it skips a
-            // byte order mark but counts from the start of the text.
-            let shebang = syn::parse_file(&source)
-                .map_err(|error| format!("{path} does not parse: {error}"))?
-                .shebang;
-            let text = blank_shebang(&source, shebang.as_deref());
-            let file = syn::parse_str::<syn::File>(&text)
+            // The side keeps the text that the spans index, which the comparisons slice and
+            // lex: `source` with any shebang line as spaces.
+            let (text, file) = super::source::parse_spanned(&source)
                 .map_err(|error| format!("{path} does not parse: {error}"))?;
             Ok(Some(Side { text, file }))
         };
@@ -339,21 +332,6 @@ impl Code {
         let mut existing = Existing { code: self, base, head, new, class, dispatched };
         existing.compare()
     }
-}
-
-/// `text` with its `shebang` line, which rustc ignores and `syn::parse_file` reported, as spaces
-/// of the same byte length, so that the spans of the parsed text index `text`.
-fn blank_shebang(text: &str, shebang: Option<&str>) -> String {
-    let Some(line) = shebang else {
-        return text.to_owned();
-    };
-    assert!(!line.contains('\n'), "a shebang is one line");
-    let start = if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
-    let (mark, rest) = text.split_at(start);
-    let body = rest.strip_prefix(line).expect("the shebang line follows any byte order mark");
-    let blanked = format!("{mark}{}{body}", " ".repeat(line.len()));
-    assert_eq!(blanked.len(), text.len(), "blanking keeps every byte offset");
-    blanked
 }
 
 /// The new items of the diff that a dispatch call or an `impl` may name.
