@@ -3,7 +3,9 @@
 - Date: 2026-12-04
 - Deciders: maintainer
 - Amends: ADR-0033 (point 3: the forbidden abbreviations are checked by tidy's `abbreviation`
-  rule, not by clippy's `disallowed-names`)
+  rule, not by clippy's `disallowed-names`); ADR-20261202-1638, for pull request #336 only
+  (point 5: the honest-mistake gap of #461 does not block it while no nami code hits it, point 4
+  below)
 - Summary: `xtask/expect-budget.txt` is 5, not 2, while three
   `#[expect(clippy::min_ident_chars)]` sit on the `id` fields of the tidy registry's `Rule`,
   `PathBan` and `MacroBan` rows; issue #342 renames those fields in two steps and sets the
@@ -66,13 +68,16 @@ and `min_ident_chars` and tidy's `abbreviation` already spare them; `disallowed_
      spares it as a trait-implementation parameter, so a forbidden abbreviation there is not
      reported; no trait that nami declares has such a parameter, and the implementations of
      rustc's `LateLintPass` in `lints/src/lib.rs` name them `cx`, `expression` and `local`
-     (#461; the code owner's decision of 2026-12-05 below).
+     (#461; the code owner's decision of 2026-12-05 below). This is not a route that only a
+     deliberate act takes: `ctx` or `val` there is an ordinary spelling, an honest-mistake gap
+     under ADR-20261202-1638, and it is waived only because no nami code hits it.
 
-   The code owner decided on 2026-12-05 that, for pull request #336, further corner cases of
-   these rules that no nami code hits are follow-up issues and known limits listed here, and do
-   not block it, while gaps that nami code hits still block
-   (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606>, posted by the
-   maintainer's proxy session as cxkoda and relayed by the supervisor session).
+   The code owner decided on 2026-12-05, in comments by `cxkoda` on pull request #336
+   (<https://github.com/namicfd/nami/pull/336#issuecomment-7429191606> and
+   <https://github.com/namicfd/nami/pull/336#issuecomment-7431348246>), that further corner
+   cases of these rules that no nami code hits are follow-up issues and known limits listed
+   here, and do not block it, while gaps that nami code hits still block; and that the short
+   names in `lints/` (#462), which nami code does use, are a known limit too.
 
 The maintainer decided points 1 and 2 in a code-owner comment on pull request #336 on
 2026-12-04 (comment 4798515281, on its `xtask/expect-budget.txt` thread), and point 3 in another
