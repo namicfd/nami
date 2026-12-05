@@ -395,9 +395,13 @@ mod tests {
         scratch
             .write(super::BAZEL_LOCKFILE, &format!("{{\n  \"@@//Cargo.toml\": \"{digest}\"\n}}\n"));
         assert_eq!(lines(scratch.root()), [0], "entries in another form check nothing");
-        let two = format!("\"FILE:@@//gone.toml {digest}\", \"FILE:@@//lost.toml {digest}\"\n");
+        let two = format!(
+            "\"FILE:@@//gone.toml {digest}\", \"FILE:@@//Cargo.toml {digest}\", \
+             \"FILE:@@//lost.toml {digest}\"\n"
+        );
         scratch.write(super::BAZEL_LOCKFILE, &two);
-        assert_eq!(lines(scratch.root()), [1, 1], "both entries on a line are read");
+        let message = "every entry on a line is read, and a good one passes";
+        assert_eq!(lines(scratch.root()), [1, 1], "{message}");
         let bare = Scratch::new("bazel-lockfile-missing");
         bare.write("MODULE.bazel", "module(name = \"a\")\n");
         assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");

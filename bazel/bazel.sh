@@ -25,19 +25,19 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags,
 # which .bazelrc imports into every Bazel run outside this wrapper and which this wrapper would
 # overwrite in silence: refuse it. Only a tree that git reports to be in no repository (an
-# exported one), or a machine without git, skips the check. Anywhere else git must answer:
+# exported one) skips the check; without git, the script fails. Anywhere else git must answer:
 # tracked (0) is refused, untracked (1) goes on, and anything else, such as a repository git
 # refuses or a damaged index, fails the script.
 in_repository=false
 if [[ -e "$root/.git" ]]; then
   in_repository=true
-elif command -v git > /dev/null; then
-  if probe="$(LC_ALL=C git -C "$root" rev-parse --show-toplevel 2>&1)"; then
-    in_repository=true
-  elif [[ "$probe" != *"not a git repository"* ]]; then
-    echo "bazel.sh: git cannot say whether $root is in a repository: $probe" >&2
-    exit 1
-  fi
+elif probe="$(LC_ALL=C git -C "$root" rev-parse --show-toplevel 2>&1)"; then
+  in_repository=true
+# Discovery's wording, "(or any of the parent directories)" or "(or any parent up to mount
+# point ...)", not the one for a GIT_DIR that names no repository.
+elif [[ "$probe" != *"not a git repository (or any "* ]]; then
+  echo "bazel.sh: git cannot say whether $root is in a repository: $probe" >&2
+  exit 1
 fi
 if $in_repository; then
   tracked=0
