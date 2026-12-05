@@ -1,9 +1,13 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
-# three parallel jobs: the static checks, the tests, and the release-checked tests. The job
-# `gate`, the required check, passes only when all three passed. Each job names its recipes on
-# a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check` runs, fails
-# unless those lines run every recipe of `just check-full`, each once.
+# three parallel jobs: the static checks, the tests, and the release-checked tests. While the
+# repository variable `NAMI_BAZEL_RUNNER` is set, a pull request from this repository runs
+# them instead in one job, `gate (bazel)`, through Bazel at home (ADR-20261204-1907); every
+# other run takes the three jobs. The job `gate`, the required check, passes only when the
+# jobs of one path all passed and the other's were skipped. Each of the three names its
+# recipes on a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check`
+# runs, fails unless those lines run every recipe of `just check-full`, each once, and the
+# Bazel job runs `bazel/check-full.sh`.
 name: ci
 
 on:
@@ -35,9 +39,11 @@ jobs:
   # and `main`'s push runs save on GitHub the caches that merge groups restore (the setup
   # action saves none at home). The aggregator `gate` stays on GitHub's runners
   # (ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829,
-  # docs/operations/self-hosted-runners.md).
+  # docs/operations/self-hosted-runners.md). The `if:` of the first three is the cargo path of
+  # the gate: they are skipped when `gate (bazel)` runs in their place (ADR-20261204-1907).
   checks:
     name: gate (checks)
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
@@ -50,6 +56,7 @@ jobs:
 
   tests:
     name: gate (tests)
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
@@ -174,6 +181,7 @@ jobs:
 
   release-checked:
     name: gate (release-checked tests)
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     steps:
@@ -236,34 +244,57 @@ jobs:
           path: ${{ runner.temp }}/mesa-debs
           key: ${{ steps.mesa-cache.outputs.key }}
 
-  # The required check. It runs after the other three jobs whatever they concluded, so that it
-  # never counts as skipped, and passes only when all three passed: a failed, cancelled or
-  # skipped part fails it. In a cancelled run, `gate` therefore shows failed, not cancelled;
-  # `!cancelled()` would skip it instead, and a skipped required check passes. `guardrails`'s
-  # required `ratchet` job works the same way.
+  # The required check. It runs after the other jobs of the gate whatever they concluded, so
+  # that it never counts as skipped. The gate has two paths, and the repository variable
+  # `NAMI_BAZEL_RUNNER` switches between them (ADR-20261204-1907): the cargo path, `gate
+  # (checks)`, `gate (tests)` and `gate (release-checked tests)`, and the Bazel path, `gate
+  # (bazel)`. Each job's `if:` runs exactly one of them; the other's jobs are skipped. `gate`
+  # passes only when one path ran, every job of it passed, and every job of the other path was
+  # skipped: a failed, cancelled or skipped part of the path that ran fails it, and so does a
+  # run where both paths, or neither, ran. In a cancelled run, `gate` therefore shows failed,
+  # not cancelled; `!cancelled()` would skip it instead, and a skipped required check passes.
+  # `guardrails`'s required `ratchet` job works the same way.
   gate:
     name: gate
-    needs: [checks, tests, release-checked]
+    needs: [checks, tests, release-checked, bazel]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every part of the gate passed
+      - name: One path of the gate ran, and every part of it passed
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
           RELEASE_CHECKED: ${{ needs.release-checked.result }}
+          BAZEL: ${{ needs.bazel.result }}
         run: |
-          failed=0
+          cargo=()
+          bazel=()
           for part in "gate (checks)=${CHECKS}" "gate (tests)=${TESTS}" \
-            "gate (release-checked tests)=${RELEASE_CHECKED}"; do
+            "gate (release-checked tests)=${RELEASE_CHECKED}" "gate (bazel)=${BAZEL}"; do
             echo "${part%=*}: ${part##*=}"
-            if [[ "${part##*=}" != success ]]; then
-              echo "error: the job ${part%=*} did not pass; read its log" >&2
-              failed=1
+            if [[ "${part%=*}" == "gate (bazel)" ]]; then
+              bazel+=("${part##*=}")
+            else
+              cargo+=("${part##*=}")
             fi
           done
-          exit "$failed"
+          every() {
+            local wanted="$1"
+            shift
+            for result in "$@"; do
+              [[ "${result}" == "${wanted}" ]] || return 1
+            done
+          }
+          if every success "${cargo[@]}" && every skipped "${bazel[@]}"; then
+            echo "The cargo path ran and passed."
+          elif every skipped "${cargo[@]}" && every success "${bazel[@]}"; then
+            echo "The Bazel path ran and passed."
+          else
+            echo "error: not exactly one path of the gate ran and passed; read the log of" \
+              "each part above that is not \`success\` or \`skipped\`" >&2
+            exit 1
+          fi
 
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
@@ -281,6 +312,97 @@ jobs:
       - name: cargo test (lints/)
         working-directory: lints
         run: cargo test --locked
+
+  # The Bazel path of the gate (ADR-20261204-1907; phase 2 of ADR-20261204-1031): `just
+  # check-full` through Bazel, `bazel/check-full.sh --config=ci`, in place of `gate (checks)`,
+  # `gate (tests)` and `gate (release-checked tests)`. It runs while the repository variable
+  # `NAMI_BAZEL_RUNNER` names a runner, `["self-hosted","nami-home"]`, and only for a pull
+  # request from this repository; a merge group, a push to `main` and a fork's pull request
+  # take the cargo path. Deleting the variable switches every run back to the cargo path. The
+  # image sets `NAMI_BAZEL_CACHE` to the host's cache, which only a build of `main` writes and
+  # each job reads through a throwaway layer, and `NAMI_BAZEL_JOBS`, and puts the pinned
+  # bazelisk on `PATH`; `bazel/bazel.sh` reads them. The cache only saves time: without it the
+  # job builds from nothing, and its timeout allows for that. It fails as the cargo jobs do.
+  # `lints (UI tests)` runs on both paths, as Bazel does not run the lints' UI tests.
+  bazel:
+    name: gate (bazel)
+    if: ${{ vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true }}
+    runs-on: ${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"') }}
+    timeout-minutes: 45
+    # As in `gate (tests)`, for check-pr.
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      # A diagnostic only: the host's note on its cache (which commit of `main` built it, or
+      # why there is none) goes to the job's summary, to explain a cold build. It never fails
+      # the job; GitHub's runners have no such file.
+      - name: The host's Bazel cache status
+        run: cat /run/nami-cache-status >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      # Two commits deep, as in `gate (tests)`, for check-pr.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      # Exactly the environment that the host's cache builder runs Bazel with, so that every
+      # action key matches the cached one: the tests that run rustup's tools inherit PATH and
+      # HOME, and the deny repository rule's `cargo metadata` sees CARGO_TARGET_DIR
+      # (ADR-20261204-1907, point 6). The builder also sets CHECK_FULL_STATUS_FILE, which
+      # check-full.sh unsets before Bazel starts. The image's values pass through; PATH is the
+      # builder's.
+      - name: bazel/check-full.sh --config=ci
+        run: |
+          env -i \
+            PATH=/home/runner/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            HOME="${HOME}" LANG=C.UTF-8 \
+            NAMI_BAZEL_CACHE="${NAMI_BAZEL_CACHE:-}" NAMI_BAZEL_JOBS="${NAMI_BAZEL_JOBS:-}" \
+            ${CARGO_TARGET_DIR:+CARGO_TARGET_DIR="${CARGO_TARGET_DIR}"} \
+            bazel/check-full.sh --config=ci
+      # check-pr stays on cargo (bazel/README.md): the pinned toolchain and nextest, which the
+      # image already holds, then the same step as `gate (tests)`'s.
+      - uses: ./.github/actions/setup
+        with:
+          cache: gate-tests
+          tools: cargo-nextest
+      # A PR may set only its own task's `passes`, the task of its branch `task/<id>`, from
+      # false to true, and only when that task's acceptance tests pass in this run; no change
+      # sets one back to false (ADR-20261129-1827). On `task/<id>` branches this also lists
+      # files outside the task's owner_paths (advisory), and fails a PR from `task/<id>` that
+      # leaves its own `passes` false (ADR-20261201-2013).
+      - name: A PR sets only its own task's passes
+        if: github.event_name != 'push'
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_REF: ${{ github.head_ref || github.event.merge_group.head_ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        # A PR is checked out as GitHub's test merge, whose first parent is the tip of `main` it
+        # merges into. The event's base commit can be older than that tip, and then every file
+        # `main` gained since counts as the PR's change. Against `HEAD^1` the PR is
+        # judged on what its merge changes on `main`, as the merge queue judges each entry on
+        # its squashed commit (ADR-20261129-1827). The step fails closed unless the second
+        # parent is the PR head: otherwise `HEAD^1` could be the PR's own earlier commit. A
+        # merge group names its base, which can be older than the checkout.
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "pull_request" ]]; then
+            if [[ "$(git rev-parse --quiet --verify 'HEAD^2')" != "${PR_HEAD_SHA}" ]]; then
+              echo "error: the checkout is not GitHub's test merge of ${PR_HEAD_SHA}" >&2
+              exit 1
+            fi
+            base="$(git rev-parse HEAD^1)"
+            cargo xtask task check-pr "$base" "$HEAD_REF" "$PR_NUMBER" \
+              --author "$PR_AUTHOR" --head-repo "$PR_HEAD_REPO" --repo "$REPOSITORY"
+          elif [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
+            base="${QUEUE_BASE}"
+            git fetch --quiet --no-tags --depth=1 origin "$base"
+            cargo xtask task check-pr "$base" "${HEAD_REF#refs/heads/}" ""
+          else
+            echo "error: a ${GITHUB_EVENT_NAME} event has no base for check-pr" >&2
+            exit 1
+          fi
 
   # No mutation testing runs on a pull request (ADR-20261204-2002): the nightly
   # `mutants (full)` in `post-merge.yml` is the mutation check.

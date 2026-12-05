@@ -1314,11 +1314,13 @@ fn check_pr_compares_a_test_merge_with_its_first_parent() {
     let is_merge_of_head = "\"$(git rev-parse --quiet --verify 'HEAD^2')\" != \"${PR_HEAD_SHA}\"";
     assert!(workflow.contains(is_merge_of_head), "a checkout that is no test merge fails closed");
     assert!(workflow.contains("has no base for check-pr"), "an unknown event fails closed");
+    // The step runs on both paths of the gate (ADR-20261204-1907), in `gate (tests)` and in
+    // `gate (bazel)`, each with its two calls.
     let calls = workflow.matches("cargo xtask task check-pr ").count();
     let on_base = workflow.matches("cargo xtask task check-pr \"$base\" ").count();
     assert!(
-        calls == 2 && on_base == calls,
-        "both check-pr calls take \"$base\": {on_base}/{calls}"
+        calls == 4 && on_base == calls,
+        "every check-pr call of both steps takes \"$base\": {on_base}/{calls}"
     );
     fs::remove_dir_all(&root).expect("cleanup");
 }

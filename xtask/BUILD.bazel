@@ -69,7 +69,7 @@ xtask_test(
 INTEGRATION = {
     "agent_token": ["agent-token.sh", "//:.claude/settings.json"],
     "checkout": [],
-    "ci_gate_recipes": ["//:workflows", "//:justfile"],
+    "ci_gate_recipes": ["//:workflows", "//:justfile", "//bazel:check-full.sh"],
     "clippy_fixtures": [],
     "pre_bash": [],
     "ratchet": [":fixtures"],

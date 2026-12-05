@@ -70,5 +70,12 @@ build:release-checked --@rules_rust//rust/settings:extra_exec_rustc_flag=-Cdebug
 
 # --config=ci: what CI adds. MODULE.bazel.lock must be current, so that no fetch resolves anew.
 common:ci --lockfile_mode=error
+# A cold cache or a new pin downloads from the Bazel Central Registry, GitHub releases,
+# static.rust-lang.org and static.crates.io: CI retries each download more often than Bazel's
+# defaults (5 retries, 8 attempts) and waits twice as long before a timeout
+# (ADR-20261204-1907, point 8). Every download is still checked by its sha256.
+common:ci --experimental_repository_downloader_retries=10
+common:ci --http_connector_attempts=12
+common:ci --http_timeout_scaling=2.0
 
 try-import %workspace%/.bazelrc.local
