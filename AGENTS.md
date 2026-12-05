@@ -86,9 +86,10 @@ non-negotiables or the rules in "When a check fails": those hold in full.
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
   optimisations: without them everything still works, only slower. Old and new never run side
   by side, whatever the goal, GitHub's runners included: switch over, with one switch back
-  that a person flips (ADR-20261205-0442 defines old and new and its exceptions). Do not add an expensive check, such as mutation testing, to every PR,
-  or make one blocking there, unless it becomes very cheap; until ADR-20261204-2002 is
-  superseded, no mutation testing runs on a PR.
+  that a person flips (ADR-20261205-0442 defines old and new and its exceptions). Do not add
+  an expensive check, such as mutation testing, to every PR, or make one blocking there,
+  unless it becomes very cheap; until ADR-20261204-2002 is superseded, no mutation testing
+  runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
   that silences a check or skips a test still breaks "When a check fails".
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
