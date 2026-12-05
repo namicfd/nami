@@ -111,11 +111,14 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`, whose
   `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri` waits for `m0-update`, since both
   own files of `crates/base` and `crates/kernels`; and `rustdoc-gate`, which owns all of
-  `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code. So
-  `rustdoc-gate` and everything after it, guardrails' `usize-alias` and tracking-view's
-  `taskui-model` included, wait for M0's code. The cost: a rule of this plan that lands after
-  M0 code fires on it, and its PR fixes that code in the same PR, never narrowing the rule.
-- **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
+  `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code tasks but
+  `m0-style-guide`. So `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
+  tracking-view's `taskui-model` included, wait for that code. `m0-style-guide` still comes
+  after `determinism-hash`, and so after `rustdoc-gate` through the guardrails chain: it is
+  written under the gate. The cost: a rule of this plan that lands after M0 code fires on it,
+  and its PR fixes that code in the same PR, never narrowing the rule.
+- **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and
+  `review-tag-ratchet`, which
   check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
@@ -905,7 +908,8 @@ then the crate headers and rustdoc with warnings denied. Both are checks of the 
 the crate roots across the whole tree: the first that what a file cites exists, the second that
 each crate root has its fixed header and that rustdoc, broken intra-doc links included, warns
 about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-restart` and
-`m0-wire-references`, so it checks, and fixes, all of M0's code.
+`m0-wire-references`, so it checks, and fixes, all of M0's code but `m0-style-guide`, which
+comes after it through the guardrails chain.
 
 #### Citations exist
 

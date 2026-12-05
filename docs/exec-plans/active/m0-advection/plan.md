@@ -258,11 +258,13 @@ that its code would be written under that plan's rules (the maintainer put that 
 2026-11-28, and #115 narrowed the wait on 2026-11-29); the strict-rust plan records the history.
 Where the plans share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`,
 whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for `m0-update`; and `rustdoc-gate`,
-which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`. The cost: a
-strict-rust rule that lands after M0 code fires on it, and its PR fixes that code in the same PR,
-never narrowing the rule.
+which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's
+code tasks but `m0-style-guide`, which still comes after `rustdoc-gate` through the guardrails
+chain. The cost: a strict-rust rule that lands after M0 code fires on it, and its PR fixes that
+code in the same PR, never narrowing the rule.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
-also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.
+come after `rustdoc-gate` in the guardrails chain, so after M0's code tasks but
+`m0-style-guide`; M0 code they fire on is fixed in their own PRs.
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
 `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
@@ -280,7 +282,7 @@ Create the crate structure, so that later tasks own disjoint files.
 - Empty modules, each with a doc comment saying what will live there and which ADR governs it:
   - `base::rows`;
   - `kernels::{system, advection, riemann, reconstruct, coordinates, integrator}`;
-  - `solver::{config, output, build_info, diagnostics, problem, time_loop, cli, restart}`;
+  - `solver::{config, output, build_fields, diagnostics, problem, time_loop, cli, restart}`;
   - `reference::{thresholds, contract, checks, combinations, advection}`.
 - Dependencies: `kernels` → `base`, `libm`; `mesh` → `base`; `solver` → `base`, `kernels`,
   `mesh`; `solver` dev-dependencies → `reference`, `alloc-guard`; `reference` → `base` only (it
@@ -291,8 +293,14 @@ Create the crate structure, so that later tasks own disjoint files.
     beyond the index types.
 
   The compiler does not enforce either (ADR-0038).
+- The Bazel build follows: `crates/mesh/BUILD.bazel`, the new path dependencies in the crates'
+  `BUILD.bazel`, `mesh` in the manifest lists of `MODULE.bazel` and the root `BUILD.bazel`, and
+  the new test in `xtask/BUILD.bazel`.
 
-The manifests and `Cargo.lock` are protected: put them in a commit of their own.
+`reference::checks` is `checks.rs`, not `checks/mod.rs`: clippy's `mod_module_files` refuses a
+`mod.rs`. The module is `build_fields`, not `build_info`: tidy's `abbreviation` rule refuses
+`info`. The manifests, `Cargo.lock` and the Bazel files above are protected: put them in a
+commit of their own.
 
 ### claim-session-id
 
@@ -475,7 +483,7 @@ floats and booleans.
 
   The data is raw little-endian `f64`, each block at an offset computed in advance and written
   with `write_at`. It includes a reader for the round-trip tests.
-- `solver::build_info` and `crates/solver/build.rs` (`std` only): the commit and dirty flag, the
+- `solver::build_fields` and `crates/solver/build.rs` (`std` only): the commit and dirty flag, the
   `rustc` version, the `Cargo.lock` hash, the target and its CPU flags.
 
 The numpy reader in `tools/` is a separate later task.

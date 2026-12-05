@@ -67,7 +67,9 @@ strict-rust's line, as on 2026-12-02 before the port existed:
   The strict-rust tasks whose rules check code, `naming-rules` to `rustdoc-gate` except
   `test-integrity`, `miri` and the two dylint tasks (whose lints skip `taskui` until the port),
   own those paths too, to fix their rules' firings there, so `taskui-model` waits for the last
-  of them, `rustdoc-gate`; the taskui tasks then run beside the rest of strict-rust and M0.
+  of them, `rustdoc-gate`; the taskui tasks then run beside the rest of strict-rust. Since
+  2026-12-05 `rustdoc-gate` waits for M0's code tasks but `m0-style-guide`, so `taskui-model`
+  waits for them too (the strict-rust plan says why).
 - **`lints-nightly-port` is goal (a),** and stays out of the line: nothing waits for it. It owns
   `lints/src` and `lints/ui`, as do open tasks of strict-rust (`naming-rules`, `same-type-params`,
   `test-cheat-lints`) and guardrails (`usize-alias`, `recursion-cross-crate`), and none of them

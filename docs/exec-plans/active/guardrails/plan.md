@@ -48,10 +48,11 @@ shared line sits between `doc-example-sync` and `usize-alias`.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
-  the chain. Its last CI task before M0, `rustdoc-gate`, comes before `determinism-hash`
-  through M0 (`m0-cli` waits for `m0-scaffold`, which waits for `rustdoc-gate`), so the two
-  never run at once although both edit `.github/workflows/ci.yml` and
-  `xtask/tests/workflows.rs`. Its `determinism-matrix` waits for `determinism-hash`.
+  the chain. Its last CI task, `rustdoc-gate`, comes before `determinism-hash` through this
+  chain (`rustdoc-gate` ... `usize-alias` ... `alloc-after-init` ── `determinism-hash`), so the
+  two never run at once although both edit `.github/workflows/ci.yml` and
+  `xtask/tests/workflows.rs`. Since 2026-12-05 M0 no longer waits for `rustdoc-gate`; instead
+  `rustdoc-gate` waits for M0's code tasks but `m0-style-guide` (both plans say why). Its `determinism-matrix` waits for `determinism-hash`.
 - **One tracking-view task runs inside that line,** `taskui-scaffold`, right after
   `lints-signatures-division`. On 2026-12-02 the maintainer put `lints-nightly-port` and then
   the scaffold there (#288), with a fallback: if either stalls, it is taken out again. The port
