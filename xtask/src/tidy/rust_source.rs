@@ -3098,8 +3098,8 @@ mod tests {
     // Goal: a float literal whose exponent follows a mantissa without fractional digits is
     // reported anywhere in the file, macro bodies and other scopes included, but not an integer
     // with an `e` in its suffix or digits; a suffixed float literal that is the whole value of a
-    // `let`, `const`, `static` or associated `const` written `f32` or `f64` is reported, but not
-    // one whose type the syntax does not fix.
+    // `let`, `const`, `static`, associated `const` or trait default constant written `f32` or
+    // `f64` is reported, but not one whose type the syntax does not fix.
     #[test]
     fn float_literal_form_rule_fires() {
         let rule = ["float-literal-form"];
