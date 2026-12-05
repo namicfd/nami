@@ -109,6 +109,7 @@ filegroup(
         "//crates/alloc-guard:Cargo.toml",
         "//crates/base:Cargo.toml",
         "//crates/kernels:Cargo.toml",
+        "//crates/mesh:Cargo.toml",
         "//crates/reference:Cargo.toml",
         "//crates/solver:Cargo.toml",
         "//lints:all_files",

@@ -7,5 +7,14 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[dependencies]
+base = { path = "../base", version = "=0.0.0" }
+kernels = { path = "../kernels", version = "=0.0.0" }
+mesh = { path = "../mesh", version = "=0.0.0" }
+
+[dev-dependencies]
+alloc-guard = { path = "../alloc-guard", version = "=0.0.0" }
+reference = { path = "../reference", version = "=0.0.0" }
+
 [lints]
 workspace = true

@@ -2,4 +2,11 @@
 
 load("//bazel:cargo_package.bzl", "cargo_package")
 
-cargo_package(name = "solver")
+cargo_package(
+    name = "solver",
+    workspace_deps = [
+        "//crates/base",
+        "//crates/kernels",
+        "//crates/mesh",
+    ],
+)

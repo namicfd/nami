@@ -54,6 +54,7 @@ WORKSPACE_MANIFESTS = [
     "//crates/alloc-guard:Cargo.toml",
     "//crates/base:Cargo.toml",
     "//crates/kernels:Cargo.toml",
+    "//crates/mesh:Cargo.toml",
     "//crates/reference:Cargo.toml",
     "//crates/solver:Cargo.toml",
     "//xtask:Cargo.toml",
