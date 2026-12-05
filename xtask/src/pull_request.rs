@@ -475,6 +475,7 @@ fn is_mentioned(path: &str, mentions: &[&str]) -> bool {
 }
 
 /// Prints the protected paths that differ between the merge base with the base ref and `HEAD`.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run_protected(options: &[&str]) -> ExitCode {
     match changed_protected(&crate::workspace_root(), options) {
         Ok(paths) => {
@@ -492,6 +493,7 @@ pub fn run_protected(options: &[&str]) -> ExitCode {
 
 /// Checks the PR description in the environment variable `PR_BODY` and prints its problems.
 /// The branch is `PR_BRANCH`, or else git's current branch.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run_body(options: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let body = env::var("PR_BODY").ok();

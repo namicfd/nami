@@ -41,6 +41,7 @@ pub struct Pin {
 }
 
 /// Runs the doctor on this workspace and prints one line per finding.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run() -> ExitCode {
     let findings = findings(&crate::workspace_root());
     for finding in &findings {
@@ -301,7 +302,7 @@ mod tests {
         let action = fs::read_to_string(crate::workspace_root().join(super::ACTION_FILE))
             .expect("the setup action is readable");
         let pins = pinned_tools(&action).expect("the setup action pins its tools");
-        for tool in ["just", "cargo-nextest", "cargo-deny", "cargo-mutants", "cargo-dylint"] {
+        for tool in ["just", "cargo-nextest", "cargo-deny", "cargo-gamma", "cargo-dylint"] {
             let found = pins.iter().filter(|pin| pin.name == tool).count();
             assert_eq!(found, 1, "{tool} is pinned exactly once in {pins:?}");
         }

@@ -127,7 +127,7 @@ fn ci_installs_software_vulkan() {
     }
 }
 
-// Goal: every job of every workflow that tests mutants with cargo-mutants first installs
+// Goal: every job of every workflow that tests mutants with cargo-gamma first installs
 // Mesa's software Vulkan driver and the loader when the runner lacks them, as the test jobs do
 // (`ci_installs_software_vulkan`): a shard whose mutants include taskui's runs its renders,
 // in the baseline and for each mutant. The jobs are found by their command, in any shape
@@ -398,49 +398,48 @@ fn recipes_are_read_through_prefixes_and_aliases() {
 }
 
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
-// a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain>
-// mutants`, `cargo-mutants mutants`, a run after a listing on the same line, a job whose key
-// has a comment after it, a run (by `cargo` or by `cargo-mutants`) in a subshell, a
-// substitution, a quoted `bash -c` or against a redirection, a cargo option with or without a
-// value (`-q`, `-C xtask`, `--manifest-path`), `cargo` after a just recipe's `@` or a path,
-// cargo-mutants by its path, and a run after quoted text with a ` #` in it. A listing
-// of the mutants (`--list`, also in a `run: >-` block and in a substitution), the install of
-// cargo-mutants, prose that names it, a step's name and a job that runs only the tests are not
-// counted.
+// a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain> gamma
+// run`, `cargo-gamma gamma run`, a run after a listing on the same line, a job whose key has a
+// comment after it, a run (by `cargo` or by `cargo-gamma`) in a subshell, a substitution, a
+// quoted `bash -c` or against a redirection, a cargo option with or without a value (`-q`,
+// `-C xtask`, `--manifest-path`), `cargo` after a just recipe's `@` or a path, cargo-gamma by
+// its path, and a run after quoted text with a ` #` in it. A listing of the mutants (`cargo
+// gamma list`, also in a `run: >-` block and in a substitution), the install of cargo-gamma,
+// prose that names it, a step's name and a job that runs only the tests are not counted.
 #[test]
 fn mutation_jobs_are_found_in_every_shape() {
     let workflow = concat!(
         "name: x\njobs:\n",
-        "  plain:\n    steps:\n      - name: m\n        run: cargo mutants --in-diff pr.diff\n",
-        "  dash:\n    steps:\n      - run: cargo mutants --shard 0/2\n",
+        "  plain:\n    steps:\n      - name: m\n        run: cargo gamma run --in-diff pr.diff\n",
+        "  dash:\n    steps:\n      - run: cargo gamma run --shard-count 2\n",
         "  block:\n    steps:\n      - name: m\n        run: |\n",
-        "          cargo mutants --shard \"$SHARD\" \\\n            --no-shuffle\n",
-        "  toolchain:\n    steps:\n      - run: cargo +nightly mutants --shard 0/2\n",
-        "  binary:\n    steps:\n      - run: timeout 600 cargo-mutants mutants\n",
-        "  both:\n    steps:\n      - run: cargo mutants --list > all && cargo mutants\n",
-        "  commented:  # a comment\n    steps:\n      - run: cargo mutants\n",
-        "  subshell:\n    steps:\n      - run: (cd xtask && cargo mutants)\n",
-        "  substituted:\n    steps:\n      - run: out=$(cargo mutants --shard 0/2)\n",
-        "  quoted:\n    steps:\n      - run: bash -c \"cargo mutants --shard 0/2\"\n",
-        "  redirected:\n    steps:\n      - run: cargo mutants>log\n",
-        "  option:\n    steps:\n      - run: cargo -q mutants\n",
-        "  directory:\n    steps:\n      - run: cargo -C xtask mutants\n",
-        "  manifest:\n    steps:\n      - run: cargo --manifest-path x/Cargo.toml mutants\n",
-        "  binaryquoted:\n    steps:\n      - run: bash -c \"cargo-mutants mutants\"\n",
-        "  binarysubshell:\n    steps:\n      - run: (cd xtask && cargo-mutants mutants)\n",
-        "  binarysubstituted:\n    steps:\n      - run: out=$(cargo-mutants mutants)\n",
-        "  binaryredirected:\n    steps:\n      - run: cargo-mutants mutants>log\n",
-        "  recipe:\n    steps:\n      - run: \"@cargo mutants --shard 0/2\"\n",
-        "  cargopath:\n    steps:\n      - run: ~/.cargo/bin/cargo mutants --shard 0/2\n",
-        "  binarypath:\n    steps:\n      - run: ~/.cargo/bin/cargo-mutants mutants\n",
-        "  hash:\n    steps:\n      - run: echo \"Shard # $SHARD\" && cargo mutants\n",
-        "  prose:\n    steps:\n      - run: echo \"cargo-mutants exited with 2\"\n",
-        "  list:\n    steps:\n      - run: cargo mutants --list --colors never\n",
-        "  quotedlist:\n    steps:\n      - run: out=$(cargo mutants --list)\n",
+        "          cargo gamma run --shard-index \"$INDEX\" \\\n            --no-config\n",
+        "  toolchain:\n    steps:\n      - run: cargo +nightly gamma run --shard-count 2\n",
+        "  binary:\n    steps:\n      - run: timeout 600 cargo-gamma gamma run\n",
+        "  both:\n    steps:\n      - run: cargo gamma list mutants > all && cargo gamma run\n",
+        "  commented:  # a comment\n    steps:\n      - run: cargo gamma run\n",
+        "  subshell:\n    steps:\n      - run: (cd xtask && cargo gamma run)\n",
+        "  substituted:\n    steps:\n      - run: out=$(cargo gamma run --shard-count 2)\n",
+        "  quoted:\n    steps:\n      - run: bash -c \"cargo gamma run --shard-count 2\"\n",
+        "  redirected:\n    steps:\n      - run: cargo gamma run>log\n",
+        "  option:\n    steps:\n      - run: cargo -q gamma run\n",
+        "  directory:\n    steps:\n      - run: cargo -C xtask gamma run\n",
+        "  manifest:\n    steps:\n      - run: cargo --manifest-path x/Cargo.toml gamma run\n",
+        "  binaryquoted:\n    steps:\n      - run: bash -c \"cargo-gamma gamma run\"\n",
+        "  binarysubshell:\n    steps:\n      - run: (cd xtask && cargo-gamma gamma run)\n",
+        "  binarysubstituted:\n    steps:\n      - run: out=$(cargo-gamma gamma run)\n",
+        "  binaryredirected:\n    steps:\n      - run: cargo-gamma gamma run>log\n",
+        "  recipe:\n    steps:\n      - run: \"@cargo gamma run --shard-count 2\"\n",
+        "  cargopath:\n    steps:\n      - run: ~/.cargo/bin/cargo gamma run --shard-count 2\n",
+        "  binarypath:\n    steps:\n      - run: ~/.cargo/bin/cargo-gamma gamma run\n",
+        "  hash:\n    steps:\n      - run: echo \"Shard # $INDEX\" && cargo gamma run\n",
+        "  prose:\n    steps:\n      - run: echo \"cargo-gamma exited with 2\"\n",
+        "  list:\n    steps:\n      - run: cargo gamma list mutants --json\n",
+        "  quotedlist:\n    steps:\n      - run: out=$(cargo gamma list mutants)\n",
         "  folded:\n    steps:\n      - name: l\n        run: >-\n",
-        "          cargo mutants --list --shard \"$SHARD\"\n          > shard.list\n",
-        "  install:\n    steps:\n      - run: cargo install --locked cargo-mutants@27.1.0\n",
-        "  named:\n    steps:\n      - name: cargo mutants\n        run: echo\n",
+        "          cargo gamma list mutants --shard-count \"$SHARDS\"\n          > shard.list\n",
+        "  install:\n    steps:\n      - run: cargo install --locked cargo-gamma@0.8.0\n",
+        "  named:\n    steps:\n      - name: cargo gamma run\n        run: echo\n",
         "  tests:\n    steps:\n      - run: just test\n",
     );
     let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
@@ -608,7 +607,7 @@ fn an_install_out_of_order_is_rejected() {
 // would let the mutants run without the driver, be skipped, or fail while the job passes.
 #[test]
 fn a_skipped_mutation_step_is_rejected() {
-    let command = "cargo mutants --shard \"$SHARD\" --test-tool nextest";
+    let command = "cargo gamma run --shard-count \"$SHARDS\" --shard-index \"$INDEX\"";
     let check = |workflow: &str| {
         let mut found = mutation_jobs(workflow);
         assert_eq!(found.len(), 1, "one mutation job in {workflow}");
@@ -636,7 +635,7 @@ fn a_skipped_mutation_step_is_rejected() {
     let error = check(&late).expect_err("an install after the mutants is rejected");
     assert!(error.contains("installs, runs"), "rejected for its order: {error}");
     let again = "      - name: again\n        if: github.event_name == 'push'\n\
-                 \x20       run: cargo mutants --shard 1/2\n";
+                 \x20       run: cargo gamma run --shard-count 2 --shard-index 1\n";
     let second = format!("{}{again}", one_job("", "", command, ""));
     let later = check(&second).expect_err("a later mutants step that may be skipped");
     assert!(later.contains("skips nothing"), "rejected for its `if:`: {later}");
@@ -655,7 +654,7 @@ fn a_failing_step_at_the_jobs_indentation_is_rejected() {
     };
     let tests = test_jobs(&workflow("just test"));
     assert_eq!(tests.len(), 1, "one test job");
-    let mutants = mutation_jobs(&workflow("cargo mutants --shard 0/2"));
+    let mutants = mutation_jobs(&workflow("cargo gamma run --shard-count 2"));
     assert_eq!(mutants.len(), 1, "one mutation job");
     let outcomes = [check_test_job(&tests[0]), mutant_check(&mutants[0])];
     for outcome in outcomes {
@@ -709,7 +708,7 @@ fn test_jobs(workflow: &str) -> Vec<Job> {
     jobs(workflow).into_iter().filter(|job| test_lines(job).contains(&true)).collect()
 }
 
-/// The jobs of `workflow` that test mutants with cargo-mutants.
+/// The jobs of `workflow` that test mutants with cargo-gamma.
 fn mutation_jobs(workflow: &str) -> Vec<Job> {
     jobs(workflow).into_iter().filter(|job| running(job, runs_mutants).contains(&true)).collect()
 }
@@ -1162,14 +1161,14 @@ fn runs_mutants(line: &str) -> bool {
     command.split(['&', '|', ';']).any(runs_mutants_once)
 }
 
-/// True if `command`, one command, runs cargo-mutants on mutants. Its words are split at
+/// True if `command`, one command, runs cargo-gamma on mutants. Its words are split at
 /// whitespace and at quotes, brackets, `$` and redirections, so that a word in a subshell, a
 /// substitution, a quoted `bash -c` or against a redirection is a word of its own. It runs
-/// cargo-mutants when a word `cargo`, or `cargo-mutants` (which, called directly, takes the
-/// subcommand `mutants` too: cargo-mutants 27.1.0 alone answers `Usage: cargo <COMMAND>`),
-/// also after a path or a just recipe's `@`, comes before a word `mutants`, whatever options and
-/// values lie between, such as `+<toolchain>` or `-C <dir>`; and no word is `--list` (`--list=`
-/// too), which only lists the mutants and runs no test.
+/// cargo-gamma when a word `cargo`, or `cargo-gamma` (which, called directly, takes the
+/// subcommand `gamma` too, as cargo passes it), also after a path or a just recipe's `@`, comes
+/// before a word `gamma`, whatever options and values lie between, such as `+<toolchain>` or
+/// `-C <dir>`, and the word after that `gamma` is `run`. `cargo gamma list` only lists the
+/// mutants and runs no test.
 fn runs_mutants_once(command: &str) -> bool {
     let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
     let words: Vec<&str> = command
@@ -1179,12 +1178,11 @@ fn runs_mutants_once(command: &str) -> bool {
     let program = words.iter().position(|word| {
         let file = word.rsplit('/').next().unwrap_or(word);
         let name = file.trim_start_matches(|letter: char| !letter.is_alphanumeric());
-        name == "cargo" || name == "cargo-mutants"
+        name == "cargo" || name == "cargo-gamma"
     });
-    let invoked = program
-        .is_some_and(|start| words.get(start + 1..).is_some_and(|rest| rest.contains(&"mutants")));
-    let listing = words.iter().any(|word| *word == "--list" || word.starts_with("--list="));
-    invoked && !listing
+    let rest = program.and_then(|start| words.get(start + 1..)).unwrap_or_default();
+    let gamma = rest.iter().position(|word| *word == "gamma");
+    gamma.is_some_and(|at| rest.get(at + 1) == Some(&"run"))
 }
 
 /// What `line`, a job's trimmed line, is read as a command: the text after `run:` on a `run:`

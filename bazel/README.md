@@ -294,7 +294,8 @@ nightly. For a pinned nightly its output is fixed: it is checked in as
 
 - `Cargo.toml` and `Cargo.lock`: the source of truth; Bazel reads them.
 - **The lints' UI tests** (`cargo test` in `lints/`, CI's `lints` job).
-- **Mutation testing** (cargo-mutants), and with it the ratchet's mutation evidence.
+- **Mutation testing** (cargo-gamma, nightly), and the ratchet's mutation evidence, which CI
+  no longer gathers (ADR-20261204-2002).
 - **The ratchet's** dylint observations and mutants runs: `bazel run //:ratchet` supplies the
   xtask binaries only.
 - **`cargo xtask task check-pr`**, which runs a task's acceptance tests with nextest, and the

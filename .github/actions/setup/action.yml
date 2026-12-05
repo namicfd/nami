@@ -11,9 +11,9 @@ inputs:
   tools:
     description: >-
       The pinned tools the job runs, separated by spaces: any of just, cargo-nextest,
-      cargo-deny, cargo-mutants and cargo-dylint (which brings dylint-link). Each set has a
+      cargo-deny, cargo-gamma and cargo-dylint (which brings dylint-link). Each set has a
       tools cache of its own, so a job never restores another job's smaller set.
-    default: just cargo-nextest cargo-deny cargo-mutants cargo-dylint
+    default: just cargo-nextest cargo-deny cargo-gamma cargo-dylint
   save-build:
     description: >-
       'false' for a job that restores a build cache but never saves one: a build too large to
@@ -47,7 +47,7 @@ runs:
         TOOLS: ${{ inputs.tools }}
         SAVE_BUILD: ${{ inputs.save-build }}
       run: |
-        known=(just cargo-nextest cargo-deny cargo-mutants cargo-dylint)
+        known=(just cargo-nextest cargo-deny cargo-gamma cargo-dylint)
         # Split on any whitespace, newlines too, and selected from these words below. `read`
         # fails at the end of its input without a NUL, which it never finds.
         read -r -d '' -a words <<< "$TOOLS" || true
@@ -91,10 +91,10 @@ runs:
           ~/.cargo/bin/just
           ~/.cargo/bin/cargo-nextest
           ~/.cargo/bin/cargo-deny
-          ~/.cargo/bin/cargo-mutants
+          ~/.cargo/bin/cargo-gamma
           ~/.cargo/bin/cargo-dylint
           ~/.cargo/bin/dylint-link
-        key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-mutants27.1.0-dylint6.4.0-${{ steps.tools.outputs.set }}
+        key: tools-${{ runner.os }}-${{ runner.arch }}-just1.59.0-nextest0.9.152-deny0.22.1-gamma0.8.0-dylint6.4.0-${{ steps.tools.outputs.set }}
 
     # Each `name@version` argument of these `cargo install --locked` lines pins a tool:
     # `cargo xtask doctor` reads the pins from them.
@@ -114,8 +114,20 @@ runs:
         if wanted cargo-deny; then
           cargo install --locked cargo-deny@0.22.1
         fi
-        if wanted cargo-mutants; then
-          cargo install --locked cargo-mutants@27.1.0
+        if wanted cargo-gamma; then
+          # Pinned by checksum too (ADR-20261204-1926): cargo checks the downloaded `.crate`
+          # against the index's sha256, and this checks that the index's sha256 is the one the
+          # trial tested (microsoft/ox-tools 6650196c).
+          pinned=7853749b06af500e831bec1fde5b7a90afebc7bab2056ac006569ed500b53312
+          indexed=$(curl --fail --silent --show-error --retry 3 \
+            https://index.crates.io/ca/rg/cargo-gamma \
+            | jq -r 'select(.vers == "0.8.0") | .cksum')
+          if [[ "$indexed" != "$pinned" ]]; then
+            echo "::error::cargo-gamma 0.8.0's sha256 in the crates.io index is '${indexed}';" \
+              "the pin is ${pinned}."
+            exit 1
+          fi
+          cargo install --locked cargo-gamma@0.8.0
         fi
         if wanted cargo-dylint; then
           cargo install --locked cargo-dylint@6.4.0 dylint-link@6.4.0
@@ -133,7 +145,7 @@ runs:
           ~/.cargo/bin/just
           ~/.cargo/bin/cargo-nextest
           ~/.cargo/bin/cargo-deny
-          ~/.cargo/bin/cargo-mutants
+          ~/.cargo/bin/cargo-gamma
           ~/.cargo/bin/cargo-dylint
           ~/.cargo/bin/dylint-link
         key: ${{ steps.tools-cache.outputs.cache-primary-key }}

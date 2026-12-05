@@ -40,6 +40,7 @@ impl GhProcess {
 }
 
 impl Api for GhProcess {
+    // #[gamma::skip(reason = "only spawns gh; its command and its output's handling are tested")]
     fn call(&self, arguments: &[&str]) -> Result<String, String> {
         assert!(!arguments.is_empty(), "gh runs a command");
         let mut command = Command::new("gh");

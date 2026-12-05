@@ -58,10 +58,9 @@ jobs:
 
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
-  # cargo, dylint and cargo-mutants, as a pull request's run and then as the merge group's, with
-  # the mutation testing that CI's ratchet leaves out (ADR-20261204-2002). They
-  # are `#[ignore]` in the gate, being past nextest's limit; here they run nightly. A failure
-  # means one of three things. The ratchet no longer passes them as additive, which is a
+  # cargo and dylint, as a pull request's run and then as the merge group's, without mutation
+  # testing, as CI's ratchet runs (ADR-20261204-2002). They are `#[ignore]` in the gate, being
+  # past nextest's limit; here they run nightly. A failure means one of three things. The ratchet no longer passes them as additive, which is a
   # regression. A live file no longer holds one of their anchors exactly once: the test names
   # the anchor, to fix in `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs
   # and the anchor after them, such as a lint between `nami_empty_match` and
@@ -79,22 +78,20 @@ jobs:
       - name: The canonical diffs pass as additive
         run: cargo test --locked -p xtask --test ratchet -- --ignored canonical
 
-  # Full mutation testing, nightly only, in a rotation that covers every mutant once in
-  # `NIGHTS` nights while no shard runs out of time (ADR-20261202-1025). The whole set needs
-  # about 20 to 26 runner-hours (about 4,700 mutants at 15 to 20 seconds each), far more than
-  # one job may take or one night should hold. So it is split into `NIGHTS * per_night`
+  # Full mutation testing with cargo-gamma, nightly only (ADR-20261204-1926), in a rotation that
+  # covers every mutant once in `NIGHTS` nights while no shard runs out of time
+  # (ADR-20261202-1025). Two workspaces are mutated: the root workspace, and the lint library
+  # `lints/`, its own workspace on a pinned nightly. Each is split into `NIGHTS * per_night`
   # shards, and each night tests `per_night` of them side by side: night `d` (days since the
   # cron time of 1970-01-01, modulo `NIGHTS`) tests shards `d * per_night` to
   # `d * per_night + per_night - 1`. `per_night` is the fewest that keep every shard at
-  # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX`, so that the nightly never holds
-  # more than that many runners and leaves the rest to pull requests.
-  # The shards are consecutive slices of the listing (`--sharding slice`): cargo-mutants makes
-  # each `ceil(count / shards)` long, and shard `k` starts at `k` times that. A merge that adds
-  # or removes mutants moves each later edge by that many, and, when it changes that length,
-  # every edge `k` by up to `k`. Round robin would move almost every mutant to another shard
-  # after any such merge, and a mutant could go untested for weeks. When the count crosses a
-  # multiple of `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change
-  # may test some mutants twice and miss others.
+  # `PER_SHARD` mutants or fewer, and at most `PER_NIGHT_MAX - 1` for the root workspace and 1
+  # for `lints/`, so that the nightly never holds more than `PER_NIGHT_MAX` runners and leaves
+  # the rest to pull requests.
+  # gamma puts a mutant in a shard by a hash of its identity (`--shard-count`, `--shard-index`),
+  # which a merge elsewhere in the code does not change. When the count crosses a multiple of
+  # `NIGHTS * PER_SHARD`, the number of shards changes, and the week of the change may test
+  # some mutants twice and miss others.
   mutants-full-shards:
     name: mutants (full) shards
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -104,18 +101,15 @@ jobs:
     # nothing, and the job's timeout says so.
     timeout-minutes: 20
     outputs:
-      shards: ${{ steps.count.outputs.shards }}
       matrix: ${{ steps.count.outputs.matrix }}
     env:
       NIGHTS: 7
-      # A shard of 250 mutants needs about 60 to 85 minutes at 15 to 20 seconds a mutant, and
-      # fits the shard step's 185 even at 43 seconds, the slowest seen on a slice of slow
-      # tests (a shard of a pull request's diff), with the baseline's minute or two. A missed
-      # mutant runs the whole suite (about a minute), so a shard with many misses takes longer,
-      # and says so if it runs out of time.
-      PER_SHARD: 250
-      # At most this many shards a night. A larger workspace gets fuller shards, which may run
-      # out of time and say so; then raise this or `NIGHTS`.
+      # A first guess, about 3,400 xtask mutants a night: the first nights measure it. In the
+      # trial and in a local run, a mutant took 1 to 9 seconds, and a shard's cold build takes
+      # some minutes more. A shard that runs out of its 185 minutes says so; then lower this.
+      PER_SHARD: 1200
+      # At most this many shards a night, one of them for `lints/`. A larger workspace gets
+      # fuller shards, which may run out of time and say so; then raise this or `NIGHTS`.
       PER_NIGHT_MAX: 4
       NIGHT_INPUT: ${{ inputs.night }}
     steps:
@@ -124,19 +118,6 @@ jobs:
       - name: Count the mutants and pick tonight's shards
         id: count
         run: |
-          # Without colour: the workflow sets CARGO_TERM_COLOR=always, which would colour the
-          # mutant names that the count's grep matches.
-          cargo mutants --list --colors never > mutants.list
-          # grep exits 1 when it counts none; any other failure stops the step.
-          count=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' mutants.list) || [ "$?" -eq 1 ]
-          if [ "$count" -eq 0 ]; then
-            echo "::error::No line of 'cargo mutants --list' matches '<file>.rs:<line>:<col>: '." \
-              "The workspace has mutants, so the listing's format changed: fix the pattern."
-            exit 1
-          fi
-          per_night=$(( (count + NIGHTS * PER_SHARD - 1) / (NIGHTS * PER_SHARD) ))
-          per_night=$(( per_night < 1 ? 1 : per_night > PER_NIGHT_MAX ? PER_NIGHT_MAX : per_night ))
-          shards=$(( NIGHTS * per_night ))
           if [ -z "$NIGHT_INPUT" ]; then
             # Days counted from 03:17 UTC, the cron's time (11,820 seconds after midnight), so
             # that a scheduled run that GitHub starts late, even after midnight, still tests
@@ -151,14 +132,38 @@ jobs:
             echo "::error::The input night is '${NIGHT_INPUT}'; give a number from 1 to ${NIGHTS}."
             exit 1
           fi
-          include=$(for i in $(seq 0 $(( per_night - 1 ))); do
-            k=$(( night * per_night + i ))
-            printf '{"k":%d,"shard":%d,"night":"%d/%d","label":"%d/%d"}\n' "$k" \
-              "$(( k + 1 ))" "$(( night + 1 ))" "$NIGHTS" "$(( k + 1 ))" "$shards"
-          done | paste -sd, -)
-          echo "${count} mutants in ${shards} shard(s); night $(( night + 1 )) of ${NIGHTS}" \
-            "tests ${per_night} of them"
-          echo "shards=${shards}" >> "$GITHUB_OUTPUT"
+          # The mutants of each workspace, selected as the `mutants (full)` step selects them.
+          # A failed listing stops the step.
+          # The listing names the mutants that a `gamma::skip` comment suppresses too.
+          count='[.[] | select(.suppression == null)] | length'
+          root=$(cargo gamma list mutants --no-config --workspace --mutators all \
+            --exclude-file xtask/src/main.rs --json | jq "$count")
+          lints=$(cd lints && cargo gamma list mutants --no-config --mutators all --json \
+            | jq "$count")
+          for count in "$root" "$lints"; do
+            if ! [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::cargo gamma lists '${count}' mutants in a workspace that has" \
+                "code (root ${root}, lints ${lints}): the listing or its reading changed."
+              exit 1
+            fi
+          done
+          # Prints tonight's matrix entries for the workspace `$1` in the directory `$2`, with
+          # `$3` mutants and at most `$4` shards a night.
+          plan() {
+            local name=$1 dir=$2 count=$3 max=$4 per_night shards i k
+            per_night=$(( (count + NIGHTS * PER_SHARD - 1) / (NIGHTS * PER_SHARD) ))
+            per_night=$(( per_night < 1 ? 1 : per_night > max ? max : per_night ))
+            shards=$(( NIGHTS * per_night ))
+            for i in $(seq 0 $(( per_night - 1 ))); do
+              k=$(( night * per_night + i ))
+              printf '{"name":"%s","dir":"%s","k":%d,"shards":%d,"night":"%d/%d",' \
+                "$name" "$dir" "$k" "$shards" "$(( night + 1 ))" "$NIGHTS"
+              printf '"label":"%s %d/%d"}\n' "$name" "$(( k + 1 ))" "$shards"
+            done
+            echo "${name}: ${count} mutants in ${shards} shard(s); tonight tests ${per_night}" >&2
+          }
+          include=$( { plan workspace . "$root" $(( PER_NIGHT_MAX - 1 ))
+            plan lints lints "$lints" 1; } | paste -sd, -)
           echo "matrix={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
 
   # The shards run on the maintainer's self-hosted `nami-home` runner while the repository
@@ -173,8 +178,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.mutants-full-shards.outputs.matrix) }}
-    env:
-      SHARD: ${{ matrix.k }}/${{ needs.mutants-full-shards.outputs.shards }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -222,100 +225,97 @@ jobs:
               fi
             fi
           fi
-      - name: List the shard's mutants
-        run: >-
-          cargo mutants --list --colors never --shard "$SHARD" --sharding slice
-          > shard.list
-      # Each mutant has a fixed 120 seconds, and the unmutated baseline has no limit of its own.
-      # The workspace `Cargo.toml` builds the dependencies at `opt-level = 2` in dev and test
-      # builds, which about halves the suite's time and keeps every test; the workspace's crates
-      # keep the debug build.
+      # All of gamma's mutators, every test of each reachable test binary (no selection), under
+      # libtest, from a cold start: the checkout's fresh `target/` and `--incremental no`
+      # (ADR-20261204-1926, points 4, 7 and 8). `--min-score 100` fails the shard on any mutant
+      # that survived, timed out, ran out of memory or no test reached, and `--max-flaky 0` on
+      # one that could not be judged. `--memory off`: a runner gives gamma no cgroup of its own, and
+      # a mutant that exhausts memory fails the job. Each test binary gets at least 120 seconds.
       # The step's limit is below the job's, so that the next steps still report and upload.
-      - name: cargo mutants
+      - name: cargo gamma run
         id: mutants
         timeout-minutes: 185
+        working-directory: ${{ matrix.dir }}
         env:
-          # The checkout that cargo-mutants copies: tidy's tests over the workspace read it, not
-          # the copy with the mutant's marker in it (`xtask/src/tidy/unmutated.rs`).
+          # The checkout that gamma copies: tidy's tests over the workspace read it, not the
+          # copy with the mutants in it (`xtask/src/tidy/unmutated.rs`). The lint library's
+          # tests do not read it.
           NAMI_UNMUTATED_ROOT: ${{ github.workspace }}
+          SHARDS: ${{ matrix.shards }}
+          INDEX: ${{ matrix.k }}
+          OUT: ${{ github.workspace }}/gamma.out
+          NAME: ${{ matrix.name }}
+          CARGO_TERM_COLOR: never
         run: |
+          selection=(--mutators all)
+          if [ "$NAME" = workspace ]; then
+            # Process glue reads stdin or the environment, prints and maps exit codes; what it
+            # calls is tested. The clippy and lint fixture tests run rustc on their fixtures,
+            # which gamma's `--cap-lints=allow` silences: a known limit (ADR-20261204-1926,
+            # point 9).
+            selection=(--workspace --mutators all --exclude-file xtask/src/main.rs
+              --exclude-test clippy_fixtures --exclude-test style_guide_examples)
+          fi
+          mkdir -p "$OUT"
           status=0
-          cargo mutants --shard "$SHARD" --sharding slice --test-tool nextest \
-            --cargo-arg=--locked \
-            --minimum-test-timeout 120 --timeout-multiplier 0 --no-shuffle || status=$?
-          echo "$status" > mutants.exit
+          cargo gamma run --no-config "${selection[@]}" --whole-test-binaries \
+            --shard-count "$SHARDS" --shard-index "$INDEX" --jobs 2 \
+            --cargo-arg=--locked --minimum-test-timeout 120 --incremental no \
+            --memory off --no-relaunch --progress never --min-score 100 --max-flaky 0 \
+            --artifact-dir "$OUT" 2>&1 | tee "$OUT/run.log" || status=$?
+          echo "$status" > "$OUT/exit"
           exit "$status"
-      # cargo-mutants rewrites `outcomes.json` and appends to the lists after every mutant, so
-      # a shard that ran out of time still reports what it tested.
       - name: Report the shard
         if: always() && steps.mutants.outcome != 'skipped'
         env:
           NIGHT: ${{ matrix.night }}
           LABEL: ${{ matrix.label }}
+          DIR: ${{ matrix.dir }}
         run: |
-          expected=$(grep -c -E '^[^ ]+\.rs:[0-9]+:[0-9]+: ' shard.list) || [ "$?" -eq 1 ]
-          read -r tested caught missed timeout unviable < <(
-            jq -r '[.total_mutants, .caught, .missed, .timeout, .unviable] | @tsv' \
-              mutants.out/outcomes.json 2> /dev/null || echo "0 0 0 0 0")
-          # cargo-mutants' exit codes: 0 all caught, 2 missed, 3 timed out, 4 baseline failed.
-          status=$(cat mutants.exit 2> /dev/null || true)
-          # `total_mutants` counts the mutants tested so far. A shard that finished cleanly
-          # tested its whole listing; an `outcomes.json` that is missing or counts otherwise
-          # does not match it.
-          mismatch=false
-          if [ "$status" = 0 ] && [ "$tested" != "$expected" ]; then
-            mismatch=true
+          status=$(cat gamma.out/exit 2> /dev/null || true)
+          # gamma writes its reports when it ends, and its progress log, a line for each
+          # verdict, as it goes: what a shard that ran out of time tested is there.
+          progress=$(find "${DIR}/target/cargo-gamma" -name gamma-progress.log 2> /dev/null \
+            | head -n 1) || true
+          if [ -n "$progress" ]; then
+            cp "$progress" gamma.out/progress.log
           fi
+          # gamma's one summary line, and a line for each mutant that it did not detect.
+          summary=$(grep -E '^Summary: ' gamma.out/run.log 2> /dev/null | tail -n 1 || true)
+          undetected=$(grep -E '^ *(SURVIVED|TIMEOUT|OUTOFMEM|UNCOVERED|FLAKY) ' \
+            gamma.out/run.log 2> /dev/null || true)
+          # cargo-gamma's exit codes: 0 every gate passed, 1 a usage error, 2 a gate failed,
+          # 3 it could not proceed (a red baseline, a tree that does not build), 70 its bug.
           case "$status" in
             "") result="ran out of time before it tested every mutant." ;;
-            0)
-              if [ "$mismatch" = false ]; then
-                result="every mutant was caught or unviable."
-              else
-                result="outcomes.json does not match the listing (${tested} of ${expected} tested)."
-              fi
-              ;;
-            2) result="some mutants were missed." ;;
-            3) result="some mutants timed out." ;;
-            4) result="the tests failed without a mutant (the unmutated baseline)." ;;
-            *) result="cargo-mutants exited with ${status}; read the step's log." ;;
+            0) result="every mutant was killed, unviable or ignored." ;;
+            2) result="some mutants were not detected, or could not be judged." ;;
+            3) result="gamma could not proceed: the baseline failed or the tree did not build." ;;
+            *) result="cargo-gamma exited with ${status}; read the step's log." ;;
           esac
           {
-            echo "### mutants (full), night ${NIGHT}: shard ${LABEL}"
+            echo "### mutants (full), night ${NIGHT}: ${LABEL}"
             echo
-            echo "Commit ${GITHUB_SHA}. Tested ${tested} of ${expected}: ${caught} caught," \
-              "${missed} missed, ${timeout} timed out, ${unviable} unviable. Result: ${result}"
-            for file in missed timeout; do
-              if [ -s "mutants.out/${file}.txt" ]; then
-                heading=Missed
-                [ "$file" = missed ] || heading="Timed out"
-                printf '\n%s:\n\n```\n' "$heading"
-                cat "mutants.out/${file}.txt"
-                printf '```\n'
-              fi
-            done
+            echo "Commit ${GITHUB_SHA}. ${summary:-No summary line.} Result: ${result}"
+            if [ -n "$undetected" ]; then
+              printf '\nNot detected:\n\n```\n%s\n```\n' "$undetected"
+            fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
           if [ -z "$status" ]; then
-            echo "::error::Shard ${LABEL} ran out of its 185 minutes after ${tested} of" \
-              "${expected} mutants. Look first for missed or timed-out mutants above. If there" \
-              "are none, the shards hold more mutants than fit: lower PER_SHARD, or raise" \
-              "PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
-            exit 1
-          fi
-          if [ "$mismatch" = true ]; then
-            echo "::error::Shard ${LABEL} finished, but its outcomes.json does not match the" \
-              "listing: ${tested} of ${expected} mutants tested. It is missing, unreadable or" \
-              "counts differently from the shard's listing."
+            echo "::error::Shard ${LABEL} ran out of its 185 minutes. Its artifact's" \
+              "progress.log lists the verdicts so far: look first for mutants that survived or" \
+              "timed out. If there are none, the shards hold more mutants than fit: lower" \
+              "PER_SHARD, or raise PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
         if: always() && steps.mutants.outcome != 'skipped'
         with:
-          name: mutants-full-shard-${{ matrix.shard }}
+          name: mutants-full-${{ matrix.name }}-${{ matrix.k }}
           path: |
-            shard.list
-            mutants.out/outcomes.json
-            mutants.out/*.txt
+            gamma.out/run.log
+            gamma.out/progress.log
+            gamma.out/gamma-report.json
           retention-days: 14
           if-no-files-found: warn
       # After the mutants, whatever they concluded, and on `main` only: the packages the

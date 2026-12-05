@@ -51,6 +51,7 @@ const USAGE: &str = "usage: cargo xtask task status | ready | claim <id> | relea
                      validate | test <id> | check-pr <base> [<branch> [<pull request>]]";
 
 /// Runs one `cargo xtask task` command in this checkout: prints its output, or its error.
+// #[gamma::skip(reason = "process glue (stdin, env, exit codes); everything it calls is tested")]
 pub fn run(arguments: &[&str]) -> ExitCode {
     let root = crate::workspace_root();
     let remote = env::var("NAMI_TASK_REMOTE").unwrap_or_else(|_| "origin".to_owned());

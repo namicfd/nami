@@ -299,6 +299,7 @@ enum ResolvedBy {
     Reviewer,
 }
 
+// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl Forge for GitHubCli {
     fn pull(&self, number: u32) -> Result<PullFacts, String> {
         let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}");
@@ -366,6 +367,7 @@ impl Forge for GitHubCli {
     }
 }
 
+// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl Poster for GitHubCli {
     fn resolve(&self, thread_id: &str) -> Result<(), String> {
         self.set_resolved(thread_id, &RESOLVE)
@@ -382,6 +384,7 @@ impl Poster for GitHubCli {
     }
 }
 
+// #[gamma::skip(reason = "runs gh api; its parsing is tested on JSON, the trait on fakes")]
 impl GitHubCli {
     /// Runs `mutation` on thread `thread_id`, and checks that the thread's `isResolved` is then
     /// what the mutation leaves.

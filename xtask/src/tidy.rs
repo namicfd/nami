@@ -66,7 +66,7 @@ const DOCUMENTS_DIRECTORY: &str = "docs";
 const FIXTURE_DIRECTORY: &str = "xtask/fixtures";
 
 /// Skipped only at the workspace root: agent configuration and Claude Code's worktrees, which
-/// are other checkouts. Copies of the tree (cargo-mutants) drop the worktrees' `.git` files, so
+/// are other checkouts. A copy of the tree may drop the worktrees' `.git` files, so
 /// the nested-checkout rule alone does not catch them there.
 const ROOT_AGENT_DIRECTORY: &str = ".claude";
 
@@ -689,7 +689,7 @@ mod tests {
 
     // Goal: the repository itself is tidy. This is what makes tidy part of every test run. In a
     // mutation run it reads the unmutated checkout (`unmutated`), so that only a mutant of tidy's
-    // code, never the mutant's marker in the tree, can fail it.
+    // code, never the instrumented text of the mutation tool's copy, can fail it.
     #[test]
     fn workspace_is_tidy() {
         let violations = check(&super::unmutated::tidied_root()).expect("workspace is readable");

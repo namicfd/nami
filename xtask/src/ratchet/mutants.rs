@@ -8,9 +8,9 @@
 //!
 //! **Off in CI.** CI runs the ratchet with `--no-mutants`, on pull requests and in the merge
 //! queue (ADR-20261204-2002): mutation testing is then no part of the verdict, which says so
-//! in a note. The nightly `mutants (full)` run tests `xtask`'s rule code after merge, and nothing
-//! in CI the lint library's. A local run
-//! without the flag still runs and judges everything below.
+//! in a note. The nightly `mutants (full)` run tests the rule code of `xtask` and of the lint
+//! library after merge, with cargo-gamma (ADR-20261204-1926). A local run without the flag
+//! still runs and judges everything below, with cargo-mutants, which is no longer pinned.
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
@@ -705,8 +705,8 @@ fn null_step(inputs: &Inputs<'_>, starts: &Starts, verdict: &mut Verdict) {
 /// The note of a verdict judged with `--no-mutants`.
 pub(crate) const NO_MUTANTS: &str = "Mutation testing is off (`--no-mutants`), and no part of \
                                      this verdict: the nightly `mutants (full)` run tests \
-                                     `xtask`'s rule code after merge, and nothing in CI \
-                                     tests the lint library's (ADR-20261204-2002).";
+                                     the rule code of `xtask` and the lint library after \
+                                     merge (ADR-20261204-2002, ADR-20261204-1926).";
 
 /// Why the mutation steps skip without evidence.
 const NO_EVIDENCE: &str =

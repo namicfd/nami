@@ -27,7 +27,7 @@ Three repository variables, each read as a job's `runs-on`, send three sets of j
 
 | Variable | Jobs | Workflow |
 |---|---|---|
-| `NAMI_NIGHTLY_RUNNER` | `mutants (full) <k>/<n>` (`mutants-full`), the nightly shards of the full mutation run | `post-merge.yml` |
+| `NAMI_NIGHTLY_RUNNER` | `mutants (full) <workspace> <k>/<n>` (`mutants-full`), the nightly shards of the full mutation run, with cargo-gamma | `post-merge.yml` |
 | `NAMI_CHECKS_RUNNER` | `gate (checks)`, `gate (tests)`, `gate (release-checked tests)` and `lints (UI tests)` (`checks`, `tests`, `release-checked`, `lints`) | `ci.yml` |
 | `NAMI_CHECKS_RUNNER` | `base gate`, `ratchet (head)` and `ratchet` (`base-gate`, `ratchet-head`, `ratchet`) | `guardrails.yml` |
 | `NAMI_BAZEL_RUNNER` | `gate (bazel)` (`bazel`), for pull requests from `namicfd/nami` only, in place of `gate (checks)`, `gate (tests)` and `gate (release-checked tests)`; see "The Bazel path" below | `ci.yml` |

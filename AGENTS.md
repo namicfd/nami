@@ -225,8 +225,8 @@ The protected paths are:
     proof, with no code owner's approval needed (the AI review of "Done means" still runs,
     and its approval is what satisfies the ruleset's last-push rule). The check proves
     that every case `main` writes down still holds and the rule tables only tighten (no
-    mutation testing on a PR: the nightly mutates `xtask` after merge, and the lint library
-    not at all, ADR-20261204-2002); an open request for changes or thread by the reviewer app
+    mutation testing on a PR: the nightly mutates `xtask` and the lint library after merge,
+    ADR-20261204-2002, ADR-20261204-1926); an open request for changes or thread by the reviewer app
     (`NAMI_REVIEWER_LOGIN`, not the agents' bot) still blocks it;
   - an **edit** to existing rule code (a changed function, constant, test, fixture or UI case, a
     new constant or static, a new `PLANNED` row, a `use` added to an existing file (write full

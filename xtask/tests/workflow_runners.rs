@@ -46,7 +46,7 @@ const CHECKS_JOBS: [(&str, &str); 7] = [
     ("guardrails.yml", "ratchet"),
 ];
 
-/// The jobs whose `runs-on:` is [`NIGHTLY_RUNS_ON`]: `mutants (full) <k>/<n>`.
+/// The jobs whose `runs-on:` is [`NIGHTLY_RUNS_ON`]: `mutants (full) <workspace> <k>/<n>`.
 const NIGHTLY_JOBS: [(&str, &str); 1] = [("post-merge.yml", "mutants-full")];
 
 /// The labels of GitHub's hosted runners that every other job may ask for.
