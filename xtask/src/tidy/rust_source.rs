@@ -2513,11 +2513,7 @@ impl KernelFinder {
         if self.test_depth > 0 {
             return;
         }
-        let messages = kernel_shape_messages(signature, block, visibility);
-        let (first, last) = (line_of(signature.fn_token.span), line_of_end(block.span()));
-        let inside = messages.iter().all(|(line, _message)| (first..=last).contains(line));
-        assert!(inside, "every report of `{}` lies within the function", signature.ident);
-        self.messages.extend(messages);
+        self.messages.extend(kernel_shape_messages(signature, block, visibility));
     }
 }
 
@@ -2587,8 +2583,6 @@ impl StatementScan {
         let mut scan =
             StatementScan { asserted: Vec::new(), checked_finite: Vec::new(), has_loop: false };
         scan.visit_stmt(statement);
-        let covered = scan.checked_finite.iter().all(|name| scan.asserted.contains(name));
-        assert!(covered, "the arguments of a backstop are identifiers of its assertion");
         scan
     }
 }
@@ -2669,15 +2663,17 @@ fn kernel_shape_messages(
     let scans: Vec<StatementScan> = block.stmts.iter().map(StatementScan::scan).collect();
     let first_loop = scans.iter().position(|scan| scan.has_loop);
     let after_last_loop = scans.iter().rposition(|scan| scan.has_loop).map_or(0, |last| last + 1);
-    assert!(first_loop.is_none_or(|first| first < after_last_loop), "the loops are ordered");
     let mut messages = Vec::new();
-    if is_public && let Some(receiver) = signature.receiver() {
+    if is_public
+        && first_loop.is_some()
+        && let Some(receiver) = signature.receiver()
+    {
         messages.push((
             line_of(receiver.span()),
             format!(
-                "`{name}` takes `self`; a public function of `crates/kernels` is a free function \
-                 over slices and primitives, as `update_pencil` in `crates/kernels/src/update.rs` \
-                 is (TIGER_STYLE.md, Numerical code)"
+                "`{name}` loops and takes `self`; a public function of `crates/kernels` with a \
+                 loop is a free function over slices and primitives, as `update_pencil` in \
+                 `crates/kernels/src/update.rs` is (TIGER_STYLE.md, Numerical code)"
             ),
         ));
     }
@@ -2718,6 +2714,8 @@ fn kernel_shape_messages(
             ));
         }
     }
+    let bound = 2 * signature.inputs.len();
+    assert!(messages.len() <= bound, "at most two reports per parameter, `self` included");
     messages
 }
 
@@ -2744,23 +2742,26 @@ fn finite_checked(invocation: &syn::Macro) -> Vec<String> {
             found.extend(inner.iter().flatten().filter_map(identifier).map(ToString::to_string));
         }
     }
-    let names_backstop = invocation.tokens.to_string().contains("all_finite");
-    assert!(found.is_empty() || names_backstop, "only a call of `all_finite` yields names");
     found
 }
 
-/// True if `written` is `&mut [f64]`, the type of a kernel's output slice.
+/// True if `written` is `&mut [f64]` or `&mut [f64; N]`, the types of a kernel's output.
 fn is_mutable_float_slice(written: &Type) -> bool {
     let Type::Reference(reference) = written else {
         return false;
     };
-    let Type::Slice(slice) = &*reference.elem else {
+    let element = if let Type::Slice(slice) = &*reference.elem {
+        &*slice.elem
+    } else if let Type::Array(array) = &*reference.elem {
+        &*array.elem
+    } else {
         return false;
     };
-    let Type::Path(element) = &*slice.elem else {
+    let Type::Path(element_path) = element else {
         return false;
     };
-    reference.mutability.is_some() && element.qself.is_none() && element.path.is_ident("f64")
+    let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
+    reference.mutability.is_some() && is_float
 }
 
 /// The line on which `span` starts, counted from 1.
@@ -4097,10 +4098,10 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
     }
 
     // Goal: a kernel in `crates/kernels` follows the template of `update.rs`. A public method
-    // with `self`, an argument not asserted before the first loop and an output slice without
-    // `all_finite` after the last loop are each reported; other crates, private helpers'
-    // arguments, loop-free functions, `debug_assert!` credit and the loops written as calls are
-    // told apart.
+    // with a loop and `self`, an argument not asserted before the first loop and an output slice
+    // or array without `all_finite` after the last loop are each reported; other crates,
+    // private helpers' arguments, loop-free functions, `debug_assert!` credit and the loops
+    // written as calls are told apart.
     #[test]
     fn kernel_shape_rule_fires() {
         let template = "pub fn a(x: &[f64], y: &mut [f64]) {\n\
@@ -4109,9 +4110,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
                         assert!(all_finite(y), \"m\");\n}";
         assert_eq!(kernel(template), NONE, "the template passes");
         assert_eq!(rules(template, Scope::Crate), NONE, "only the kernels are checked");
-        let receiver = "impl S { pub fn a(&self) {} }";
-        assert_eq!(kernel(receiver), ["kernel-shape"], "a public method takes `self`");
-        assert_eq!(kernel("impl S { fn a(&self) {} }"), NONE, "a private method may");
+        let receiver = "impl S { pub fn a(&self) { for _ in 0..1 {} } }";
+        assert_eq!(kernel(receiver), ["kernel-shape"], "a public method with a loop takes `self`");
+        assert_eq!(kernel("impl S { fn a(&self) { loop {} } }"), NONE, "a private method may");
+        let accessor = "impl S { pub fn a(&self) -> f64 { self.x } }";
+        assert_eq!(kernel(accessor), NONE, "and so may a public method without a loop");
         let unasserted = "pub fn a(x: f64, n: u32) {\nassert!(n > 0, \"m\");\nfor _ in 0..n {}\n}";
         assert_eq!(kernel(unasserted), ["kernel-shape"], "`x` is not asserted");
         let late = "pub fn a(n: u32) {\nfor _ in 0..1 {}\nassert!(n > 0, \"m\");\n}";
@@ -4130,6 +4133,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel(qualified), NONE, "a qualified call on a reborrow counts");
         let integers = "fn a(y: &mut [u32]) {\nfor v in y.iter_mut() { *v = 1; }\n}";
         assert_eq!(kernel(integers), NONE, "only float output slices need the backstop");
+        assert_eq!(kernel("fn a(y: &mut [f64; 3]) {}"), ["kernel-shape"], "and float arrays");
+        assert_eq!(kernel("fn a(y: &mut [u32; 3]) {}"), NONE, "but not integer arrays");
         let for_each = "pub fn a(x: f64, y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
                         y.iter_mut().for_each(|v| *v = x);\n}";
         let found = kernel(for_each);
