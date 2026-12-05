@@ -74,8 +74,9 @@ jobs:
   # - two tokens, each narrow (rule 2). Every read (the run, its jobs and logs, the PR, its
   #   merge-queue entry, the repository's contents and the open issues) uses the workflow's
   #   own token, GH_TOKEN, with the read permissions below: nami-ci has no Actions permission.
-  #   The CI app's token, NAMI_FILING_TOKEN, is narrowed to `issues: write` and only creates
-  #   the issue;
+  #   The CI app's token, NAMI_FILING_TOKEN, is narrowed to `issues: write` and
+  #   `contents: write`, and only creates the issue; no command uses contents write any more,
+  #   and it goes once `main`'s tidy allows `issues: write` alone (ADR-20261205-1116);
   # - no cache is restored (rule 5). Main's caches are written by jobs without a key, which run
   #   the build scripts and tests of code that no human may have read, so the job does not use
   #   ./.github/actions/setup. It builds xtask from a clean checkout, with the toolchain that
@@ -126,7 +127,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NAMI_AGENT_APP: ci
           NAMI_CI_CLIENT_ID: ${{ vars.NAMI_CI_CLIENT_ID }}
-          NAMI_AGENT_PERMISSIONS: '{"issues":"write"}'
+          NAMI_AGENT_PERMISSIONS: '{"issues":"write","contents":"write"}'
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           key="${RUNNER_TEMP}/nami-ci.pem"

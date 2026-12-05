@@ -5,14 +5,14 @@
 - Amends: ADR-0022 (point 3, the Mutants row, the null mutant and what an approval settles;
   point 5, the merge queue's carried evidence; Enforcement), ADR-20261204-2002 (point 2, a run
   without `--no-mutants`; Enforcement; Consequences, the code that stays), ADR-0023 and
-  ADR-0021 (point 6: the queue-failure job's token is `issues: write` only again), ADR-0009
+  ADR-0021 (point 6: the queue-failure job's token goes back to `issues: write` only), ADR-0009
   (an infrastructure failure in the merge queue is re-queued by hand)
 - Summary: Supersedes ADR-20261202-0658 and ADR-20261204-1241. The ratchet has no mutation
   code: no mutation or null-mutant runs, no reuse of earlier runs, no carried evidence and no
   `rule-paths` subcommand; `--no-mutants` is accepted and does nothing while the workflows
   pass it. The merge group's step that downloaded the carried evidence is gone, with the
-  `ratchet` job's `actions: read`, and so is the queue-failure job's automatic re-queue and
-  its `contents: write`.
+  `ratchet` job's `actions: read`, and so is the queue-failure job's automatic re-queue,
+  whose `contents: write` a follow-up drops.
 
 ## Context
 
@@ -45,10 +45,11 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
 3. **No merge-group download.** `guardrails.yml`'s `ratchet` job no longer downloads the PR's
    own observation in a merge group, and no longer has `actions: read`.
 4. **No automatic re-queue.** `cargo xtask queue failed` files every merge-queue failure as
-   before ADR-20261202-0658 (ADR-0021, point 6). The CI app's token in `queue.yml` is narrowed
-   to `issues: write` again, and the job needs only `main`'s tip. Tidy's `workflow-key-job`
-   allows that set for `queue failed`, and the old one too until #479: the ratchet replays
-   `main`'s passing case of the rule, which holds the old set. A PR that the queue drops for an
+   before ADR-20261202-0658 (ADR-0021, point 6), and the job needs only `main`'s tip. The CI
+   app's token in `queue.yml` goes back to `issues: write` alone, in two steps, because CI
+   checks a PR with `main`'s tidy and `main`'s cases: here tidy's `workflow-key-job` also
+   allows `queue failed` with `issues: write` alone, and its passing case uses it; then #479
+   narrows `queue.yml` and drops the wider set from the allow-list. A PR that the queue drops for an
    infrastructure failure is put back by hand, at the same head: ADR-0009's automatic retry no
    longer covers the merge queue.
 
@@ -59,8 +60,8 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
   null-run or carry step, and the fault-injection test runs over the steps that are left.
 - `xtask/src/ratchet/cli.rs` accepts `--no-mutants` and tests it as a flag that changes
   nothing; `--carried`, `--prior` and `rule-paths` are unknown arguments.
-- `.github/workflows/queue.yml` asks for `{"issues":"write"}` only, and its passing case in
-  `xtask/fixtures/tidy/workflow-key-job.passes.fixture` does too.
+- Tidy's `workflow-key-job` allows `queue failed` with `{"issues":"write"}`, and its passing
+  case in `xtask/fixtures/tidy/workflow-key-job.passes.fixture` uses it.
 
 ## Consequences
 
@@ -70,8 +71,8 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
   gone.
 - Should per-PR mutation testing come back, it is built anew on cargo-gamma, under its own
   ADR.
-- Until #479 lands, the workflows still pass `--no-mutants`, which does nothing, and tidy
-  still allows the wider token for `queue failed`.
+- Until #479 lands, the workflows still pass `--no-mutants`, which does nothing, and the CI
+  app's token in `queue.yml` still holds `contents: write`, which no command uses.
 
 ## Alternatives considered
 
