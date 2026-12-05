@@ -239,7 +239,7 @@ The other job in that workflow, `adr clashes`, comments with the workflow's own 
 | GitHub App | `nami-ci`, client ID `Iv23ctUmyQzRCojbV2Em`, webhooks off |
 | Bot | `nami-ci[bot]`, user ID 361707243 |
 | Installation | `namicfd/nami` only |
-| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. No command uses contents or pull requests write (ADR-20261129-1827, ADR-20261205-1116). Pull requests write can be removed. Contents write can be removed only when `queue.yml`'s `NAMI_AGENT_PERMISSIONS` no longer names it (ADR-20261205-1116, point 4): a token that asks for a permission the app lacks is refused. No Actions permission: jobs read runs and logs with the workflow's own token. |
+| Repository permissions | Contents: read and write. Issues: read and write. Pull requests: read and write. Metadata: read. No job asks for contents or pull requests write, so both can be removed (ADR-20261129-1827, ADR-20261205-1116). No Actions permission: jobs read runs and logs with the workflow's own token. |
 | Environment | `nami-ci`, deployment branches limited to `main`, no required reviewers |
 | Environment secret | `NAMI_CI_PRIVATE_KEY`: the full contents of a private key of `nami-ci` |
 | Repository variable | `NAMI_CI_CLIENT_ID`: `Iv23ctUmyQzRCojbV2Em` |

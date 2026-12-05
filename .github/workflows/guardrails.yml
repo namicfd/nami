@@ -176,10 +176,8 @@ jobs:
   # re-run draws the same ones.
   #
   # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
-  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. It
-  # still passes `--no-mutants`, which the ratchet accepts and ignores, while the base's ratchet
-  # may be one that runs its mutation step without it (ADR-20261205-1116). So the three jobs fit
-  # in the queue's 30 minutes: 2 for the pull request head, 15 here and 10 for the judge,
+  # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. So
+  # the three jobs fit in the queue's 30 minutes: 2 for the pull request head, 15 here and 10 for the judge,
   # against seconds for the first and about 2 minutes each for the others, measured on the
   # canonical diffs, which leaves 3 for runners to pick the jobs up. This job waits for the pull
   # request head, in a merge group too: the placements' seed is drawn from it
@@ -229,8 +227,7 @@ jobs:
           pr_head="${PR_HEAD}"
           cargo xtask ratchet observe --base . --head "${GITHUB_WORKSPACE}" \
             --out "${RUNNER_TEMP}/observations/observations.json" --work "${RUNNER_TEMP}/work" \
-            --pr-head "${pr_head}" --commit "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)" \
-            --no-mutants
+            --pr-head "${pr_head}" --commit "$(git -C "${GITHUB_WORKSPACE}" rev-parse HEAD)"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -250,7 +247,7 @@ jobs:
   # names the commits judged: in a merge group, the group's parent commit, which is the entry
   # ahead in the queue or the target branch, and the group's head. The pull request and its head
   # come from `ratchet (pull request head)`; without them it gives no verdict. Mutation testing
-  # is no part of the verdict (ADR-20261204-2002); `--no-mutants` stays as in `ratchet (head)`.
+  # is no part of the verdict (ADR-20261204-2002).
   ratchet:
     name: ratchet
     needs: [pull-head, ratchet-head]
@@ -328,7 +325,7 @@ jobs:
           cargo xtask ratchet judge --base . --head "${GITHUB_WORKSPACE}" \
             --observations "${RUNNER_TEMP}/observations/observations.json" \
             --pr "${number}" --pr-head "${pr_head}" --commits "${commits}" \
-            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" --no-mutants \
+            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" \
             > "${RUNNER_TEMP}/ratchet.md"
           status=$?
           cat "${RUNNER_TEMP}/ratchet.md" >> "${GITHUB_STEP_SUMMARY}"

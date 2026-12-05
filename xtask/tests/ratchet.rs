@@ -1822,8 +1822,7 @@ fn the_head_xtask_is_built_from_the_head() {
 #[test]
 fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let case = Case::new("command-line");
-    // A core change: the owner reviews, so no review is needed for a verdict. `--no-mutants`
-    // is accepted and changes nothing, as long as the workflows pass it.
+    // A core change: the owner reviews, so no review is needed for a verdict.
     write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
@@ -1838,7 +1837,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
             .arg(&base)
             .arg("--head")
             .arg(case.head())
-            .args(["--no-mutants", "--seed", "5", "--work"])
+            .args(["--seed", "5", "--work"])
             .arg(case.place.path("work"))
             .current_dir(directory)
             .output()

@@ -11,7 +11,7 @@
 //!    | --no-review)                                           judge and neither
 //!   [--commits <base>..<head>]                                judge and neither
 //!   [--pr-head <sha>] [--commit <sha>]                        observe
-//!   [--no-mutants] [--work <dir>]                             all
+//!   [--work <dir>]                                            all
 //!   [--head-xtask <file>] [--seed <number>]                   observe and neither
 //! ```
 //!
@@ -20,10 +20,7 @@
 //! and the judge gives no verdict if the pull request has moved on. `--commits` names the
 //! commits whose trees are judged, for the summary; its head must be the commit that `observe`
 //! recorded with `--commit`, if it did. Without `--seed`, the placements are drawn
-//! from a seed of the head's content, so that a re-run draws the same ones. `--no-mutants` is
-//! accepted and does nothing: the ratchet runs no mutation testing, and the workflows still pass
-//! the flag, because CI runs the base's ratchet with the pull request's workflows, so the flag
-//! leaves them only after this binary is the base (ADR-20261205-1116).
+//! from a seed of the head's content, so that a re-run draws the same ones.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -44,7 +41,7 @@ const EXIT_NO_VERDICT: u8 = 2;
 const USAGE: &str = "usage: cargo xtask ratchet [observe --out <file> | judge --observations \
                      <file>] --base <dir> --head <dir> [(--pr <number> --pr-head <sha> \
                      [--reviewer <login>]) | --no-review] [--commits <base>..<head>] \
-                     [--commit <sha>] [--no-mutants] [--head-xtask <file>] [--seed <number>] \
+                     [--commit <sha>] [--head-xtask <file>] [--seed <number>] \
                      [--work <dir>]";
 
 /// True for a full commit hash.
@@ -122,8 +119,6 @@ fn parse(command_line: &[&str]) -> Result<Arguments, String> {
             "--commit" => commit = Some(value()?.to_owned()),
             "--reviewer" => reviewer = Some(value()?.to_owned()).filter(|login| !login.is_empty()),
             "--no-review" => no_review = NoReview::Given,
-            // Accepted while the workflows pass it; see the module documentation.
-            "--no-mutants" => {}
             "--head-xtask" => head_xtask = Some(PathBuf::from(value()?)),
             "--seed" => seed = Some(number::<u64>("--seed", value()?)?),
             "--work" => work = Some(PathBuf::from(value()?)),
@@ -348,7 +343,6 @@ mod tests {
             &range,
             "--reviewer",
             "r[bot]",
-            "--no-mutants",
             "--seed",
             "5",
         ])
@@ -416,9 +410,10 @@ mod tests {
         assert_eq!(super::work_directory(Some(Path::new("/w")), head), Ok("/w".into()));
     }
 
-    // Goal: a missing value, an unknown option, a bad number, a mode without its file, neither
-    // or both of `--pr` and `--no-review` where reviews are judged, `--pr` without a full
-    // `--pr-head`, and a `--commits` that is not two full commits, are errors.
+    // Goal: a missing value, an unknown option (the removed mutation flags among them), a bad
+    // number, a mode without its file, neither or both of `--pr` and `--no-review` where reviews
+    // are judged, `--pr` without a full `--pr-head`, and a `--commits` that is not two full
+    // commits, are errors.
     #[test]
     fn bad_options_are_errors() {
         let errors = [
@@ -427,6 +422,7 @@ mod tests {
             vec!["--base", "b", "--head", "h", "--pr", "x"],
             vec!["--base", "b", "--no-review"],
             vec!["--base", "b", "--head", "h", "--no-review", "--fast"],
+            vec!["--base", "b", "--head", "h", "--no-review", "--no-mutants"],
             vec!["--base"],
             vec!["observe", "--base", "b", "--head", "h"],
             vec!["observe", "--base", "b", "--head", "h", "--out", "o", "--pr", "1"],

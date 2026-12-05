@@ -188,7 +188,7 @@ jobs:
           cargo xtask ratchet judge --base . --head "${GITHUB_WORKSPACE}" \
             --observations "${RUNNER_TEMP}/observations/observations.json" \
             --pr "${PR_NUMBER}" --pr-head "${PR_HEAD}" --commits "${commits}" \
-            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" --no-mutants \
+            --reviewer "${REVIEWER}" --work "${RUNNER_TEMP}/work" \
             > "${RUNNER_TEMP}/ratchet.md"
           status=$?
           cat "${RUNNER_TEMP}/ratchet.md" >> "${GITHUB_STEP_SUMMARY}"
