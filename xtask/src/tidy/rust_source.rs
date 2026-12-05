@@ -2576,7 +2576,8 @@ struct StatementScan {
     asserted: Vec<String>,
     /// The identifiers in the arguments of each `all_finite` call in those assertions.
     checked_finite: Vec<String>,
-    /// True if it holds a `for`, `while` or `loop`, inside a closure or not.
+    /// True if it holds a `for`, `while` or `loop`, or a call of `for_each` or `try_for_each`,
+    /// inside a closure or not.
     has_loop: bool,
 }
 
@@ -2625,6 +2626,16 @@ impl<'ast> Visit<'ast> for StatementScan {
         // is how a reduction such as `all_finite` visits every value without a loop body.
         self.has_loop |= node.method == "for_each" || node.method == "try_for_each";
         visit::visit_expr_method_call(self, node);
+    }
+
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        // The same loops called by path, such as `Iterator::for_each(cells, ..)`.
+        if let Expr::Path(callee) = &*node.func {
+            let path = &callee.path;
+            self.has_loop |=
+                last_segment_is(path, "for_each") || last_segment_is(path, "try_for_each");
+        }
+        visit::visit_expr_call(self, node);
     }
 }
 
@@ -4077,8 +4088,8 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
     }
 
     /// The reports of `kernel-shape` alone on `text` in `crates/kernels`: `while` and `loop`
-    /// are also `unbounded-loop`, and a `debug_assert!` outside a loop is also
-    /// `debug-assert-placement`.
+    /// are also `unbounded-loop`, and `rules` checks the path `fixture.rs`, outside
+    /// `crates/kernels`, where a `debug_assert!` is also `debug-assert-placement`.
     fn kernel(text: &str) -> Vec<&'static str> {
         let mut found = rules(text, Scope::Kernels);
         found.retain(|rule| *rule == "kernel-shape");
@@ -4123,6 +4134,13 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
                         y.iter_mut().for_each(|v| *v = x);\n}";
         let found = kernel(for_each);
         assert_eq!(found, ["kernel-shape"; 2], "`for_each` is a loop: `x` and the backstop");
+        let by_path = "fn a(y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
+                       Iterator::for_each(y.iter_mut(), |v| *v = 1.0);\n}";
+        assert_eq!(
+            kernel(by_path),
+            ["kernel-shape"],
+            "a loop called by path: the backstop is early"
+        );
         let try_for_each = "fn a(y: &mut [f64]) -> Option<()> {\nassert!(all_finite(y), \"m\");\n\
                             y.iter_mut().try_for_each(|v| Some(*v = 1.0))\n}";
         assert_eq!(kernel(try_for_each), ["kernel-shape"], "and so is `try_for_each`");
