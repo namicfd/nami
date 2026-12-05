@@ -1,5 +1,6 @@
 //! Which jobs may run on the maintainer's self-hosted `nami-home` runner (ADR-20261202-2031,
-//! ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829, ADR-20261204-1907). Each job of
+//! ADR-20261203-0937, ADR-20261204-1236, ADR-20261204-0829, ADR-20261204-1907,
+//! ADR-20261205-0356). Each job of
 //! `.github/workflows/` names its runner on one `runs-on:` line. The jobs that a repository
 //! variable may send home are listed here with their exact line, the event and fork guard
 //! included, except for the Bazel job, whose event and fork guard is its `if:`
@@ -24,8 +25,9 @@ const CHECKS_RUNS_ON: &str = "${{ ((github.event_name != 'pull_request' \
 const NIGHTLY_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_NIGHTLY_RUNNER || '\"ubuntu-latest\"') }}";
 
 /// The `runs-on:` line of the Bazel job: the runner that its own variable `NAMI_BAZEL_RUNNER`
-/// names (ADR-20261204-1907). The job runs only while the variable is set, and never for a
-/// fork's pull request or a push: its `if:` says so, and `ci_gate_recipes` checks that `if:`
+/// names (ADR-20261204-1907). The job runs only while the variable is set, for a pull request
+/// from this repository or a merge group (ADR-20261205-0356), and never for a fork's pull
+/// request or a push: its `if:` says so, and `ci_gate_recipes` checks that `if:`
 /// to the letter (`BAZEL_PATH_IF`), so the fork guard is there, not here. The fallback to
 /// `ubuntu-latest` only keeps the expression valid while the variable is unset.
 const BAZEL_RUNS_ON: &str = "${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '\"ubuntu-latest\"') }}";

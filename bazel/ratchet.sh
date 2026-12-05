@@ -10,9 +10,10 @@
 #   checkout, as for cargo.
 # - Unless the arguments name `--head-xtask`, the head's xtask is built by Bazel in the head
 #   tree and passed as `--head-xtask`, which the ratchet runs as it would run its own cargo
-#   build of it. A head without Bazel files, or whose Bazel build fails, gets no
-#   `--head-xtask`: the ratchet builds it with cargo, and a head that cargo cannot build
-#   either is the ratchet's finding, as before.
+#   build of it. A head without Bazel files gets no `--head-xtask`: the ratchet builds it with
+#   cargo. A head whose Bazel build fails fails the script, with no fallback to cargo
+#   (ADR-20261204-1959): to judge such a head with cargo, a person runs `cargo xtask ratchet`,
+#   or passes a head xtask built by other means as `--head-xtask`.
 #
 # Everything else, the planting, tidy and dylint runs and the mutation testing, is the
 # ratchet's own, with cargo where it uses cargo.
@@ -54,14 +55,15 @@ if ! $has_head_xtask && [[ -n "$head" && -f "$head/MODULE.bazel" ]]; then
     startup=(--bazelrc="$BUILD_WORKSPACE_DIRECTORY/.bazelrc.local")
   flags=(--symlink_prefix=/ --lockfile_mode=error --noshow_progress --disk_cache=)
   echo "ratchet.sh: building the head's xtask with Bazel in $head" >&2
-  if (cd "$head" && "$bazel" "${startup[@]}" build "${flags[@]}" //xtask:xtask >&2); then
-    execution_root="$(cd "$head" && "$bazel" "${startup[@]}" info "${flags[@]}" execution_root)"
-    built="$(cd "$head" && "$bazel" "${startup[@]}" cquery "${flags[@]}" --output=files \
-      //xtask:xtask 2> /dev/null)"
-    extra=(--head-xtask "$execution_root/$built")
-  else
-    echo "ratchet.sh: the head's Bazel build failed; the ratchet builds it with cargo" >&2
+  if ! (cd "$head" && "$bazel" "${startup[@]}" build "${flags[@]}" //xtask:xtask >&2); then
+    echo "ratchet.sh: the head's Bazel build of //xtask:xtask failed (above). Fix the head's" \
+      "build, or judge the head with cargo: cargo xtask ratchet with the same arguments." >&2
+    exit 1
   fi
+  execution_root="$(cd "$head" && "$bazel" "${startup[@]}" info "${flags[@]}" execution_root)"
+  built="$(cd "$head" && "$bazel" "${startup[@]}" cquery "${flags[@]}" --output=files \
+    //xtask:xtask 2> /dev/null)"
+  extra=(--head-xtask "$execution_root/$built")
 fi
 
 "$xtask" ratchet "$@" "${extra[@]}"

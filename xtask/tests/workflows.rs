@@ -860,11 +860,14 @@ fn at_job_level(job: &Job, key: &str) -> bool {
 }
 
 /// The one `if:` that a test job may have at the job's level: the cargo path's, which runs it
-/// unless `NAMI_BAZEL_RUNNER` switches the run to the Bazel path (ADR-20261204-1907). It is
+/// unless `NAMI_BAZEL_RUNNER` switches the run to the Bazel path or, on a push to `main`, to
+/// neither (ADR-20261204-1907, ADR-20261205-0356). It is
 /// `if: ` and then `ci_gate_recipes`'s `CARGO_PATH_IF`, which test checks that `gate` then
 /// requires the Bazel path to pass instead.
 const CARGO_PATH_IF: &str = "if: ${{ vars.NAMI_BAZEL_RUNNER == '' \
-                             || github.event_name != 'pull_request' \
+                             || (github.event_name != 'pull_request' \
+                             && github.event_name != 'merge_group' \
+                             && github.event_name != 'push') \
                              || github.event.pull_request.head.repo.fork == true }}";
 
 /// Whether `job`, a test job, passes [`check_vulkan`] and also has no `continue-on-error:` at

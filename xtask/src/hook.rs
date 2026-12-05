@@ -34,10 +34,11 @@
 //! whose process group is killed when the deadline passes:
 //!
 //! - At stop, the gate is the checkout's `bazel/check.sh`, which runs `just check dylint`'s checks
-//!   with Bazel, or `just check dylint` where the checkout has no Bazel build or no bazelisk with
-//!   the pinned sha256; the hook says which, and why ([`GateRun`]). Either runs the checkout's own
-//!   code, wherever it came from. A gate that fails, cannot start or runs out of time is a failed
-//!   gate, never a pass.
+//!   with Bazel, or `just check dylint` where the checkout has no Bazel build (`MODULE.bazel`) at
+//!   all ([`GateRun`]). A checkout with a Bazel build but no bazelisk with the pinned sha256 fails
+//!   the gate, with a message that says how to install it; it never falls back to `just`
+//!   (ADR-20261205-1211). Either gate runs the checkout's own code, wherever it came from. A gate
+//!   that fails, cannot start or runs out of time is a failed gate, never a pass.
 //! - After an edit in another worktree of this repository, the file is formatted by the rustfmt of
 //!   the nightly that worktree pins and checked by its `cargo xtask tidy --file`, so that new rules
 //!   on a branch apply to it. Such a worktree is one whose git toplevel is the checkout, whose git
@@ -101,7 +102,10 @@ const EDIT_BUDGET_SECONDS_MAX: u32 = 80;
 const OWN_WORK_SECONDS_MIN: u32 = 30;
 
 /// Seconds the stop gate may take, its reap after a kill included (hook timeout: 600). A cold
-/// gate took 114 seconds.
+/// `just` gate took 114 seconds. A cold Bazel gate, a full build with no cache, is not measured
+/// and need not fit: this budget ends the gate whatever it takes, a gate that runs out fails,
+/// and the hook's timeout lies above it. Bazel keeps each action it finished in its caches, so
+/// the gate that runs at the next stop starts from them.
 const GATE_SECONDS_MAX: u32 = 480;
 
 /// Seconds a killed check may take to end before the hook stops waiting for it.
@@ -134,8 +138,9 @@ const BAZEL_MODULE: &str = "MODULE.bazel";
 const LOCAL_BAZELISK: &str = "tools-local/bazelisk";
 
 /// The sha256 of the one bazelisk the Bazel gate runs: v1.31.0 for linux-amd64, the same pin
-/// as `bazel/bazel.sh`'s. Another platform has no pin, so there the gate runs `just`. A pin that
-/// drifts from the script's fails closed: the gate runs `just`, or the script refuses.
+/// as `bazel/bazel.sh`'s. Another platform has no pin, so there a checkout with a Bazel build
+/// fails the gate. A pin that drifts from the script's fails closed: the hook or the script
+/// refuses.
 const BAZELISK_SHA256: &str = "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1";
 
 /// Where the stop gate keeps its state, below the checkout root.
@@ -680,8 +685,16 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
         discard(attempts.as_deref());
         return ExitCode::SUCCESS;
     }
-    let gate = GateRun::choose(root, env::var_os("PATH").as_deref(), BAZELISK_SHA256);
-    let output = match run_gate(root, &gate) {
+    let (gate, outcome) =
+        match GateRun::choose(root, env::var_os("PATH").as_deref(), BAZELISK_SHA256) {
+            Ok(gate) => {
+                let outcome = run_gate(root, &gate);
+                (gate, outcome)
+            }
+            // A Bazel build without the pinned bazelisk fails the Bazel gate, without running it.
+            Err(missing) => (GateRun::Bazel, Err(missing)),
+        };
+    let output = match outcome {
         Ok(()) => {
             if let Some(fingerprint) = tree
                 && let Err(error) = fs::write(state.join(GATE_PASSED_FILE), fingerprint)
@@ -707,15 +720,12 @@ fn stop(root: &Path, payload: &str) -> ExitCode {
 enum GateRun {
     /// The checkout's [`BAZEL_GATE`], with Bazel's cache.
     Bazel,
-    /// `just check dylint`, because Bazel is not available, for the reason given.
-    Just {
-        /// Why Bazel is not available, as the hook reports it.
-        why: String,
-    },
+    /// `just check dylint`, because the checkout has no Bazel build at all.
+    Just,
 }
 
 /// Whether `file` is a file that can be run, as `bazel/bazel.sh` needs bazelisk to be: a
-/// bazelisk without the execute bit makes the gate fail instead of falling back to `just`.
+/// bazelisk without the execute bit does not count.
 fn is_executable(file: &Path) -> bool {
     assert!(file.file_name().is_some(), "{} names a file", file.display());
     let metadata = fs::metadata(file);
@@ -745,16 +755,19 @@ fn sha256_of(file: &Path) -> Option<String> {
 }
 
 impl GateRun {
-    /// Chooses Bazel when the checkout at `root` has a Bazel build and its gate script, and the
-    /// bazelisk that `bazel/bazel.sh` may run has the sha256 `pinned`: the first on `path` (the
-    /// `PATH` the gate inherits) or the one in [`LOCAL_BAZELISK`]; otherwise `just`, with the
-    /// reason. The script checks the same pin before it runs bazelisk.
-    fn choose(root: &Path, path: Option<&OsStr>, pinned: &str) -> Self {
+    /// Chooses `just` when the checkout at `root` has no Bazel build ([`BAZEL_MODULE`]), and
+    /// Bazel when it has one and the bazelisk that `bazel/bazel.sh` may run has the sha256
+    /// `pinned`: the first on `path` (the `PATH` the gate inherits) or the one in
+    /// [`LOCAL_BAZELISK`]. The script checks the same pin before it runs bazelisk.
+    ///
+    /// # Errors
+    ///
+    /// A Bazel build without the pinned bazelisk: what is missing and how to install it. The
+    /// gate fails then; it never falls back to `just` (ADR-20261205-1211).
+    fn choose(root: &Path, path: Option<&OsStr>, pinned: &str) -> Result<Self, String> {
         assert_eq!(pinned.len(), 64, "a sha256 is 64 hex digits");
-        let missing =
-            [BAZEL_MODULE, BAZEL_GATE].into_iter().find(|file| !root.join(file).is_file());
-        if let Some(file) = missing {
-            return Self::Just { why: format!("the checkout has no `{file}`") };
+        if !root.join(BAZEL_MODULE).is_file() {
+            return Ok(Self::Just);
         }
         let on_path = path.and_then(|directories| {
             let mut candidates = env::split_paths(directories).map(|item| item.join("bazelisk"));
@@ -762,34 +775,34 @@ impl GateRun {
         });
         let local = Some(root.join(LOCAL_BAZELISK)).filter(|file| is_executable(file));
         let found: Vec<PathBuf> = on_path.into_iter().chain(local).collect();
-        if found.is_empty() {
-            Self::Just { why: format!("no bazelisk on `PATH` or in `{LOCAL_BAZELISK}`") }
-        } else if found.iter().any(|file| sha256_of(file).as_deref() == Some(pinned)) {
-            Self::Bazel
-        } else {
-            Self::Just {
-                why: format!(
-                    "no bazelisk on `PATH` or in `{LOCAL_BAZELISK}` has the pinned sha256 \
-                     {pinned} of bazelisk v1.31.0 for linux-amd64"
-                ),
-            }
+        if found.iter().any(|file| sha256_of(file).as_deref() == Some(pinned)) {
+            return Ok(Self::Bazel);
         }
+        let problem = if found.is_empty() { "is" } else { "with the pinned sha256 is" };
+        Err(format!(
+            "The checkout has a Bazel build (`{BAZEL_MODULE}`), so the stop gate is \
+             `{BAZEL_GATE}`, and no bazelisk {problem} on `PATH` or in `{LOCAL_BAZELISK}`. \
+             Install the pinned bazelisk at `~/.cargo/bin/bazelisk` and make it executable: \
+             v1.31.0, `bazelisk-linux-amd64` from github.com/bazelbuild/bazelisk/releases, sha256 \
+             {pinned} (the pin in `bazel/bazel.sh`; no other platform is pinned yet). See \
+             `bazel/README.md`, Setup."
+        ))
     }
 
     /// The gate as its messages name it.
     fn name(&self) -> &'static str {
         match self {
             Self::Bazel => "`bazel/check.sh` (Bazel's `just check dylint`)",
-            Self::Just { .. } => "`just check dylint`",
+            Self::Just => "`just check dylint`",
         }
     }
 
-    /// The line that says why the gate fell back to `just`, if it did. A failed gate prints it,
-    /// so that the agent knows that Bazel's cache was not used.
-    fn fallback_note(&self) -> Option<String> {
+    /// The line that says why the gate ran `just`, if it did. A failed gate prints it, so that
+    /// the agent knows that Bazel's cache was not used.
+    fn fallback_note(&self) -> Option<&'static str> {
         match self {
             Self::Bazel => None,
-            Self::Just { why } => Some(format!("(Not run with Bazel: {why}.)")),
+            Self::Just => Some("(Not run with Bazel: the checkout has no `MODULE.bazel`.)"),
         }
     }
 }
@@ -800,7 +813,7 @@ impl GateRun {
 fn run_gate(root: &Path, gate: &GateRun) -> Result<(), String> {
     let (program, arguments): (PathBuf, &[&str]) = match gate {
         GateRun::Bazel => (root.join(BAZEL_GATE), &[]),
-        GateRun::Just { .. } => (PathBuf::from("just"), &GATE_RECIPES),
+        GateRun::Just => (PathBuf::from("just"), &GATE_RECIPES),
     };
     let mut gate_command = Command::new(program);
     // `bazel/check.sh` runs `$BAZEL` when it is set: an inherited one would skip the bazelisk
@@ -1396,6 +1409,7 @@ fn json_escape(characters: &mut Chars<'_>) -> Option<char> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::path::Path;
@@ -1403,9 +1417,9 @@ mod tests {
     use std::{env, fs, io, process, slice};
 
     use super::{
-        BAZEL_GATE, BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun,
-        LOCAL_BAZELISK, STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place,
-        gate_decision, json_bool_field, json_string_field, sha256_of,
+        BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun, LOCAL_BAZELISK,
+        STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place, gate_decision,
+        json_bool_field, json_string_field, sha256_of,
     };
     use crate::json;
     use crate::json::Value;
@@ -1855,39 +1869,43 @@ mod tests {
         assert_eq!(gate_decision(None, base, state), Gate::Run, "no fingerprint, known others");
     }
 
-    // Goal: the gate runs with Bazel only where the checkout has a Bazel build and its gate
-    // script and an executable bazelisk on PATH or in tools-local/ has the pinned sha256, and
-    // otherwise falls back to `just` with a reason that names what is missing. Method: a stand-in
-    // bazelisk, judged once against the real pin, which it cannot match, and once against a pin
-    // of its own bytes.
+    // Goal: a checkout with no Bazel build runs `just`; one with a Bazel build runs Bazel only
+    // where an executable bazelisk on PATH or in tools-local/ has the pinned sha256, and
+    // otherwise fails, with a message that names what is missing and the fix: the pinned
+    // version, the sha256 and where to install it. It never falls back to `just`. Method: a
+    // stand-in bazelisk, judged once against the real pin, which it cannot match, and once
+    // against a pin of its own bytes.
     #[test]
     fn the_gate_runs_with_bazel_only_where_it_can() {
         let scratch = Scratch::new("hook-gate-run");
         let root = scratch.root();
         let bin = root.join("bin");
         let path = Some(bin.as_os_str());
-        let just = |gate: GateRun, missing: &str| match gate {
-            GateRun::Just { why } => assert!(why.contains(missing), "{why} names {missing}"),
-            GateRun::Bazel => panic!("Bazel chosen although {missing} is missing"),
+        let fails = |directories: Option<&OsStr>, pinned: &str, missing: &str| {
+            let chosen = GateRun::choose(root, directories, pinned);
+            let why = chosen.expect_err("a Bazel build without the pinned bazelisk fails");
+            assert!(why.contains(missing), "{why} names {missing}");
+            for fix in ["v1.31.0", pinned, "~/.cargo/bin/bazelisk", "bazel/README.md"] {
+                assert!(why.contains(fix), "{why} names the fix: {fix}");
+            }
         };
-        just(GateRun::choose(root, path, BAZELISK_SHA256), BAZEL_MODULE);
+        assert_eq!(GateRun::choose(root, path, BAZELISK_SHA256), Ok(GateRun::Just), "no build");
         scratch.write(BAZEL_MODULE, "module(name = \"nami\")\n");
-        just(GateRun::choose(root, path, BAZELISK_SHA256), BAZEL_GATE);
-        scratch.write(BAZEL_GATE, "#!/bin/sh\n");
-        just(GateRun::choose(root, path, BAZELISK_SHA256), "no bazelisk");
-        just(GateRun::choose(root, None, BAZELISK_SHA256), "no bazelisk");
+        fails(path, BAZELISK_SHA256, "no bazelisk is on `PATH`");
+        fails(None, BAZELISK_SHA256, "no bazelisk is on `PATH`");
         scratch.write("bin/bazelisk", "#!/bin/sh\n");
-        just(GateRun::choose(root, path, BAZELISK_SHA256), "no bazelisk");
+        fails(path, BAZELISK_SHA256, "no bazelisk is on `PATH`");
         fs::set_permissions(bin.join("bazelisk"), PermissionsExt::from_mode(0o755)).unwrap();
         let own = sha256_of(&bin.join("bazelisk")).expect("sha256sum or shasum runs");
         assert_ne!(own, BAZELISK_SHA256, "the stand-in is not bazelisk");
-        just(GateRun::choose(root, path, BAZELISK_SHA256), "pinned sha256");
-        assert_eq!(GateRun::choose(root, path, &own), GateRun::Bazel, "pinned on PATH");
+        fails(path, BAZELISK_SHA256, "with the pinned sha256");
+        assert_eq!(GateRun::choose(root, path, &own), Ok(GateRun::Bazel), "pinned on PATH");
         scratch.write(LOCAL_BAZELISK, "#!/bin/sh\n");
-        just(GateRun::choose(root, None, &own), "no bazelisk");
+        fails(None, &own, "no bazelisk is on `PATH`");
         fs::set_permissions(root.join(LOCAL_BAZELISK), PermissionsExt::from_mode(0o755)).unwrap();
-        just(GateRun::choose(root, None, BAZELISK_SHA256), "pinned sha256");
-        assert_eq!(GateRun::choose(root, None, &own), GateRun::Bazel, "tools-local/ counts too");
+        fails(None, BAZELISK_SHA256, "with the pinned sha256");
+        let local = GateRun::choose(root, None, &own);
+        assert_eq!(local, Ok(GateRun::Bazel), "tools-local/ counts too");
     }
 
     // Goal: the hash is the file's sha256 in lower-case hex, as the pins are written.

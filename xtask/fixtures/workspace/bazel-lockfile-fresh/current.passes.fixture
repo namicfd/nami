@@ -1,0 +1,25 @@
+==> xtask/expect-budget.txt <==
+0
+==> docs/design/README.md <==
+# Policy decisions
+==> MODULE.bazel.lock <==
+{
+  "lockFileVersion": 24,
+  "moduleExtensions": {
+    "@@rules_rust+//crate_universe:extensions.bzl%crate": {
+      "general": {
+        "bzlTransitiveDigest": "unread",
+        "recordedInputs": [
+          "FILE:@@//Cargo.lock e1bf93804d3b5ba2623431bd520e0347bd5f2c49f14814b7ea6b994855685306",
+          "FILE:@@//Cargo.toml 0143e666a02b15303ee849ddc0043560fc3c6723d044fecec41c90ffffaaddb0"
+        ]
+      }
+    }
+  }
+}
+==> Cargo.toml <==
+[workspace]
+members = ["crates/demo"]
+==> Cargo.lock <==
+# Cargo.lock
+version = 4

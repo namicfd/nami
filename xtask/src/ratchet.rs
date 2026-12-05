@@ -83,6 +83,7 @@ pub mod class;
 pub mod cli;
 mod corpus;
 pub mod dialect;
+pub(crate) mod digest;
 mod escapes;
 mod lint;
 pub mod observations;

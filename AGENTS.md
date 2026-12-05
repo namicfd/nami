@@ -46,9 +46,10 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
 - **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
-  last tree that passed. Where the checkout has a Bazel build and the pinned bazelisk, the
-  hook runs their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from
-  any earlier run, count (ADR-20261204-1031). A failure sends you back to work, up to three times in a row. After that
+  last tree that passed. Where the checkout has a Bazel build (`MODULE.bazel`), the hook runs
+  their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from any
+  earlier run, count (ADR-20261204-1031). Without the pinned bazelisk it fails and says how
+  to install it; it never falls back to `just` (ADR-20261205-1211). A failure sends you back to work, up to three times in a row. After that
   the hook lets you stop and tells the human that the work is not done.
 
 ## Repository map
@@ -83,10 +84,12 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 - **Simple means less machinery, not quieter failure.** Build nothing special to soften a
   failure: no quiet skips, shadow or side-by-side runs, trial periods or extra toggles. Let it
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
-  optimisations: without them everything still works, only slower. When the goal is to save
-  resources, switch over rather than run old and new side by side. Do not add an expensive
-  check, such as mutation testing, to every PR, or make one blocking there, unless it becomes
-  very cheap; until ADR-20261204-2002 is superseded, no mutation testing runs on a PR.
+  optimisations: without them everything still works, only slower. Old and new never run side
+  by side, whatever the goal, GitHub's runners included: switch over, with one switch back
+  that a person flips (ADR-20261205-0442 defines old and new and its exceptions). Do not add
+  an expensive check, such as mutation testing, to every PR, or make one blocking there,
+  unless it becomes very cheap; until ADR-20261204-2002 is superseded, no mutation testing
+  runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
   that silences a check or skips a test still breaks "When a check fails".
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already
