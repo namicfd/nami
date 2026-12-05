@@ -22,6 +22,35 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags,
+# which .bazelrc imports into every Bazel run outside this wrapper and which this wrapper would
+# overwrite in silence: refuse it. Only a tree that git reports to be in no repository (an
+# exported one) skips the check; without git, the script fails. Anywhere else git must answer:
+# tracked (0) is refused, untracked (1) goes on, and anything else, such as a repository git
+# refuses or a damaged index, fails the script.
+in_repository=false
+if [[ -e "$root/.git" ]]; then
+  in_repository=true
+elif probe="$(LC_ALL=C git -C "$root" rev-parse --show-toplevel 2>&1)"; then
+  in_repository=true
+# Discovery's wording, "(or any of the parent directories)" or "(or any parent up to mount
+# point ...)", not the one for a GIT_DIR that names no repository.
+elif [[ "$probe" != *"not a git repository (or any "* ]]; then
+  echo "bazel.sh: git cannot say whether $root is in a repository: $probe" >&2
+  exit 1
+fi
+if $in_repository; then
+  tracked=0
+  git -C "$root" ls-files --error-unmatch -- .bazelrc.local > /dev/null 2>&1 || tracked=$?
+  if [[ $tracked -eq 0 ]]; then
+    echo "bazel.sh: git tracks .bazelrc.local, which is machine-local and gitignored." >&2
+    echo "Take it out of the index: git rm --cached -- .bazelrc.local" >&2
+    exit 1
+  elif [[ $tracked -ne 1 ]]; then
+    echo "bazel.sh: git ls-files failed ($tracked) on .bazelrc.local; is the checkout sound?" >&2
+    exit 1
+  fi
+fi
 # The main checkout: the one whose .git directory this checkout shares (itself, unless it is a
 # worktree), or this one when git cannot say.
 common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2> /dev/null || true)"
@@ -73,7 +102,14 @@ if command -v mold > /dev/null; then
   wanted+=$'\n'"build --@rules_rust//rust/settings:extra_rustc_flag=-Clink-arg=-fuse-ld=mold"
 fi
 local_rc="$root/.bazelrc.local"
+# Never written through a link, which could point at a tracked file: a symbolic link is
+# refused, and the file is removed before it is written, so a hard link is broken, not followed.
+if [[ -L "$local_rc" ]]; then
+  echo "bazel.sh: $local_rc is a symbolic link; remove it, and this script writes the file." >&2
+  exit 1
+fi
 if [[ ! -f "$local_rc" ]] || [[ "$(cat "$local_rc")" != "$wanted" ]]; then
+  rm -f -- "$local_rc"
   printf '%s\n' "$wanted" > "$local_rc"
 fi
 

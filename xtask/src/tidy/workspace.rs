@@ -14,6 +14,8 @@ use std::{fs, io};
 use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
 
 use super::{AssertionStats, Violation};
+use crate::ratchet::digest::sha256_hex;
+use crate::ratchet::tree::is_plain_relative;
 
 /// File holding the maximum number of `#[expect]` attributes. Only humans raise it (ADR-0006).
 pub(crate) const EXPECT_BUDGET_FILE: &str = "xtask/expect-budget.txt";
@@ -170,6 +172,81 @@ pub(crate) fn check_expect_budget(
     Ok(vec![Violation::new(path, 1, "expect-budget", message)])
 }
 
+/// Bazel's module lockfile, relative to the root (ADR-20261204-1031).
+const BAZEL_LOCKFILE: &str = "MODULE.bazel.lock";
+
+/// The start of a lockfile entry that records a workspace file's SHA-256, as `rules_rust`'s
+/// `crate_universe` writes it for every manifest and `Cargo.lock` it reads:
+/// `"FILE:@@//<path> <sha256>"`.
+const BAZEL_LOCKFILE_ENTRY: &str = "\"FILE:@@//";
+
+/// `bazel-lockfile-fresh`: every workspace file that `MODULE.bazel.lock` records by SHA-256
+/// still has that SHA-256 (ADR-20261204-1031). An edit to a `Cargo.toml` or `Cargo.lock`,
+/// even a comment, leaves the lockfile stale, and `--lockfile_mode=error` (`--config=ci`)
+/// then fails every Bazel run; this catches it without Bazel, on the cargo path too. A tree
+/// without `MODULE.bazel` and its lockfile passes; one with `MODULE.bazel` and no lockfile
+/// fails. The entries are found by their text, every one on every line, not by parsing the
+/// JSON: a lockfile that holds none in this form is reported too, so that a new form, after a
+/// `rules_rust` or Bazel bump, fails here instead of leaving nothing checked.
+pub(crate) fn check_bazel_lockfile(root: &Path) -> io::Result<Vec<Violation>> {
+    let lockfile = Path::new(BAZEL_LOCKFILE);
+    let fix = "run `bazel/bazel.sh build --nobuild //...` and commit `MODULE.bazel.lock` (not \
+               `bazel mod deps`, which adds entries the build never uses)";
+    let text = match fs::read_to_string(root.join(lockfile)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            if !root.join("MODULE.bazel").try_exists()? {
+                return Ok(Vec::new());
+            }
+            let message = format!("`MODULE.bazel` has no lockfile; {fix}");
+            return Ok(vec![Violation::new(lockfile, 0, "bazel-lockfile-fresh", message)]);
+        }
+        Err(error) => return Err(error),
+    };
+    let mut violations = Vec::new();
+    let mut entries: u32 = 0;
+    for (line_index, line) in text.lines().enumerate() {
+        let line_number = u32::try_from(line_index + 1).expect("fewer than 2^32 lines");
+        for (start, _) in line.match_indices(BAZEL_LOCKFILE_ENTRY) {
+            entries += 1;
+            let rest = &line[start + BAZEL_LOCKFILE_ENTRY.len()..];
+            let entry = rest.split('"').next().expect("split yields at least one part");
+            if let Some(problem) = lockfile_entry_problem(root, entry) {
+                let message = format!("{problem}; {fix}");
+                let rule = "bazel-lockfile-fresh";
+                violations.push(Violation::new(lockfile, line_number, rule, message));
+            }
+        }
+    }
+    if entries == 0 {
+        let message = format!(
+            "no line holds an entry `{BAZEL_LOCKFILE_ENTRY}<path> <sha256>\"`, so no digest is \
+             checked; if `rules_rust` now writes its entries in another form, teach this rule \
+             that form"
+        );
+        violations.push(Violation::new(lockfile, 0, "bazel-lockfile-fresh", message));
+    }
+    Ok(violations)
+}
+
+/// What is wrong with one lockfile entry, `<path> <sha256>` below `root`, if anything: a path
+/// that is not plain and relative, a file that cannot be read, or one whose SHA-256 differs.
+fn lockfile_entry_problem(root: &Path, entry: &str) -> Option<String> {
+    let Some((path, digest)) = entry.rsplit_once(' ') else {
+        return Some(format!("the entry `{entry}` is not `<plain relative path> <sha256>`"));
+    };
+    if !is_plain_relative(Path::new(path)) {
+        return Some(format!("the entry `{entry}` is not `<plain relative path> <sha256>`"));
+    }
+    match fs::read(root.join(path)) {
+        Ok(bytes) if sha256_hex(&bytes) == digest => None,
+        Ok(_) => Some(format!("`{path}` changed since the lockfile recorded its SHA-256")),
+        Err(error) => {
+            Some(format!("`{path}`, which the lockfile records, cannot be read: {error}"))
+        }
+    }
+}
+
 /// Assertion density: at least two assertions per non-trivial function, per crate (ADR-0004).
 pub(crate) fn density_violations(
     stats_by_crate: &BTreeMap<PathBuf, AssertionStats>,
@@ -282,5 +359,51 @@ mod tests {
         assert_eq!(rules(0), ["expect-budget"], "one fewer ratchets the budget down");
         scratch.write(super::EXPECT_BUDGET_FILE, "many\n");
         assert_eq!(rules(1), ["expect-budget"], "the budget must be a number");
+    }
+
+    // Goal: the lockfile's recorded digests must match the files: no lockfile and a current
+    // one pass; an edited, a missing and an outside file, and an entry without a digest, fail,
+    // each on its own line, also a second entry on a line; a lockfile with no entry in the form
+    // read, and `MODULE.bazel` without a lockfile, fail as a whole.
+    // Method: digests of `a\n` from `sha256sum`.
+    #[test]
+    fn bazel_lockfile_digests_match_the_files() {
+        let scratch = Scratch::new("bazel-lockfile");
+        let lines = |root: &Path| -> Vec<u32> {
+            let violations = super::check_bazel_lockfile(root).unwrap();
+            assert!(violations.iter().all(|violation| violation.rule == "bazel-lockfile-fresh"));
+            violations.iter().map(|violation| violation.line).collect()
+        };
+        assert_eq!(lines(scratch.root()), Vec::<u32>::new(), "no lockfile, nothing to check");
+        let digest = "87428fc522803d31065e7bce3cf03fe475096631e5e07bbd7a0fde60c4cf25c7";
+        let lockfile = format!(
+            "{{\n  \"FILE:@@//Cargo.toml {digest}\",\n  \"FILE:@@//crates/a/Cargo.toml \
+             {digest}\",\n}}\n"
+        );
+        scratch.write(super::BAZEL_LOCKFILE, &lockfile);
+        scratch.write("Cargo.toml", "a\n");
+        scratch.write("crates/a/Cargo.toml", "a\n");
+        assert_eq!(lines(scratch.root()), Vec::<u32>::new(), "every digest matches");
+        scratch.write("crates/a/Cargo.toml", "a # a comment counts\n");
+        assert_eq!(lines(scratch.root()), [3], "an edited manifest");
+        let broken = format!(
+            "\"FILE:@@//missing.toml {digest}\",\n\"FILE:@@//../Cargo.toml {digest}\",\n\
+             \"FILE:@@//Cargo.toml\",\n"
+        );
+        scratch.write(super::BAZEL_LOCKFILE, &broken);
+        assert_eq!(lines(scratch.root()), [1, 2, 3], "missing, outside, no digest");
+        scratch
+            .write(super::BAZEL_LOCKFILE, &format!("{{\n  \"@@//Cargo.toml\": \"{digest}\"\n}}\n"));
+        assert_eq!(lines(scratch.root()), [0], "entries in another form check nothing");
+        let two = format!(
+            "\"FILE:@@//gone.toml {digest}\", \"FILE:@@//Cargo.toml {digest}\", \
+             \"FILE:@@//lost.toml {digest}\"\n"
+        );
+        scratch.write(super::BAZEL_LOCKFILE, &two);
+        let message = "every entry on a line is read, and a good one passes";
+        assert_eq!(lines(scratch.root()), [1, 1], "{message}");
+        let bare = Scratch::new("bazel-lockfile-missing");
+        bare.write("MODULE.bazel", "module(name = \"a\")\n");
+        assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");
     }
 }

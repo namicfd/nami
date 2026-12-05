@@ -220,6 +220,25 @@ pub const RULES: &[Rule] = &[
         reference: "TIGER_STYLE.md, Control flow",
     },
     Rule {
+        id: "bazel-lockfile-fresh",
+        kind: RuleKind::Workspace,
+        summary: "Every workspace file that `MODULE.bazel.lock` records by SHA-256, each \
+                  `Cargo.toml` and `Cargo.lock` that crate_universe reads, still has that \
+                  SHA-256.",
+        detail: "Reads each line of the root's `MODULE.bazel.lock` that holds an entry \
+                 `\"FILE:@@//<path> <sha256>\"`, and reports one whose path is not plain and \
+                 relative, whose file cannot be read, or whose file's SHA-256 differs. A stale \
+                 lockfile fails every Bazel run with `--config=ci` (`--lockfile_mode=error`), \
+                 and the cargo path never runs Bazel, so this rule is what catches it there. A \
+                 tree without `MODULE.bazel` and its lockfile passes; `MODULE.bazel` without a \
+                 lockfile is reported. The entries are found by their text, every one on every \
+                 line, not by parsing the JSON, so a lockfile that holds no entry in this \
+                 form is reported as a whole, at line 0: a new form fails rather than leaving \
+                 nothing checked. The lockfile's other inputs, such as `MODULE.bazel` itself, \
+                 are Bazel's to check.",
+        reference: "ADR-20261204-1031",
+    },
+    Rule {
         id: "build-file-form",
         kind: RuleKind::Source,
         summary: "A package's Bazel build file is a `load` of `cargo_package` and one call of \

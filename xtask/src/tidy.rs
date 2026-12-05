@@ -446,7 +446,7 @@ fn is_registry_bound(rule: &str) -> bool {
 }
 
 /// [`Part::Sources`]: the source rules on every walked file, then the `#[expect]` budget, read
-/// from `policy_root` if given, and each crate's assertion density.
+/// from `policy_root` if given, each crate's assertion density, and `MODULE.bazel.lock`'s digests.
 fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Violation>> {
     let paths = files_below(root, Path::new(""))?;
     let mut tally = workspace::Tally::new();
@@ -454,6 +454,7 @@ fn check_sources(root: &Path, policy_root: Option<&Path>) -> io::Result<Vec<Viol
     violations.extend(workspace::density_violations(&tally.stats_by_crate));
     let budget_root = policy_root.unwrap_or(root);
     violations.extend(workspace::check_expect_budget(budget_root, tally.expect_count)?);
+    violations.extend(workspace::check_bazel_lockfile(root)?);
     Ok(violations)
 }
 
@@ -722,6 +723,9 @@ mod tests {
         scratch.write("crates/demo/src/lib.rs", &unasserted);
         scratch.write("crates/demo/src/a.snap.new", "");
         scratch.write("Cargo.toml", "[workspace.dependencies]\nlibm = { package = \"serde\" }\n");
+        // A digest that is not the manifest's: the lockfile is stale.
+        let stale = format!("\"FILE:@@//Cargo.toml {}\",\n", "0".repeat(64));
+        scratch.write("MODULE.bazel.lock", &stale);
         scratch.write(style_guide::STYLE_GUIDE, "## Rules\n\n- A rule. `[tidy:no-such-rule]`\n");
         scratch.write("target/ignored/skipped.rs", "fn a() { loop {} }");
         scratch.write("xtask/fixtures/tidy/skipped.rs", "fn a() { loop {} }");
@@ -785,8 +789,9 @@ mod tests {
         let planned_tasks = vec!["planned-task"; registry::PLANNED.len()];
         assert_eq!(
             rules,
-            ["runtime-dependency", "assertion-density", "runtime-dependency", "unbounded-loop"]
+            ["runtime-dependency", "bazel-lockfile-fresh", "assertion-density"]
                 .into_iter()
+                .chain(["runtime-dependency", "unbounded-loop"])
                 .chain(["snapshot-draft", "unasserted-function", "rules-doc", "doc-tag"])
                 .chain(["adr-kind", "adr-status", "adr-in-force", "adr-index-doc"])
                 .chain(["adr-number"])
@@ -798,8 +803,9 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(violations[0].path, Path::new("Cargo.toml"));
-        assert_eq!(violations[1].path, Path::new("crates/demo"));
-        assert_eq!(violations[1].to_string().split(':').next(), Some("crates/demo"));
+        assert_eq!(violations[1].path, Path::new("MODULE.bazel.lock"));
+        assert_eq!(violations[2].path, Path::new("crates/demo"));
+        assert_eq!(violations[2].to_string().split(':').next(), Some("crates/demo"));
     }
 
     // Goal: every workspace rule in the registry fires on the broken workspace, and no workspace

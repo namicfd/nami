@@ -183,9 +183,11 @@ release configs. crate_universe unifies features across the workspace, as
 `cargo build --workspace` does; for the numerical crates that adds only libm's `default`, which
 changes no code.
 
-`crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. It
-passes under cargo and Bazel in all three profiles; if it fails under one build only, a flag or
-feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
+`crates/kernels/tests/determinism.rs` pins the bits of the kernels' results on fixed inputs. The
+gates run it under cargo and Bazel in the dev and release-checked profiles. No gate runs the
+release profile: run it by hand, with `bazel test //crates/kernels/... --config=release` and
+`cargo test --release`. If it fails under one build only, a flag or feature differs, so
+compare `cargo build -vv` with `bazel aquery 'mnemonic("Rustc", ...)'`.
 
 ## The ratchet
 
@@ -193,7 +195,9 @@ feature differs, so compare `cargo build -vv` with `bazel aquery 'mnemonic("Rust
 xtask from Bazel's cache, and builds the head's xtask with Bazel in the head tree (unless
 `--head-xtask` is given), writing nothing to it. The ratchet itself is unchanged: its planting,
 tidy and dylint runs and mutation testing are its own, with cargo where it uses cargo. A head
-without Bazel files, or whose Bazel build fails, falls back to the ratchet's own cargo build.
+without Bazel files gets the ratchet's own cargo build. A head whose Bazel build fails fails the
+run, with no fallback to cargo (ADR-20261204-1959): to judge it with cargo, run
+`cargo xtask ratchet` with the same arguments.
 
 On a probe head (one rule-path file changed), `cargo xtask ratchet --no-mutants --no-review`
 and `bazel run //:ratchet` printed the same summary in about the same time: 56 s and 37 s with
@@ -239,10 +243,11 @@ fingerprint; and it would need a cache per trust level. Nothing of it was built.
 ## The stop hook
 
 The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh` in place of
-`just check dylint` when the checkout has `MODULE.bazel` and `bazel/check.sh` and the pinned
-bazelisk (by sha256) is on `PATH` or in `tools-local/`. Its skip rules (the merge base's tree, the last tree that
-passed) and its three blocks are unchanged. Otherwise it runs `just check dylint`, and its
-block message says why Bazel did not run.
+`just check dylint` when the checkout has `MODULE.bazel`. Without the pinned bazelisk (by
+sha256) on `PATH` or in `tools-local/`, the gate fails, and its message says how to install it
+(Setup above); it never falls back to `just` (ADR-20261205-1211). Its skip rules (the merge
+base's tree, the last tree that passed) and its three blocks are unchanged. A checkout without
+`MODULE.bazel` runs `just check dylint`, and its block message says why Bazel did not run.
 
 Timings at a load of 12 to 15: a tree the hook has not recorded but whose checks Bazel has
 cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against 13.8 to
