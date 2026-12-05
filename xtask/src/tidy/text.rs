@@ -774,9 +774,9 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
         Some(&"gamma") => (commands.next() != Some(&"list")
             && !arguments.contains(&"--cargo-arg=--locked"))
         .then_some(
-            "`cargo gamma` without `--cargo-arg=--locked` lets its builds and test runs \
-             rewrite `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it \
-             passes to each of them (ADR-0001)",
+            "`cargo gamma` without `--cargo-arg=--locked` lets its builds rewrite \
+             `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it passes to \
+             every cargo command it runs (ADR-0001)",
         ),
         _ => (!arguments.contains(&"--locked")).then_some(
             "a cargo command without `--locked` may rewrite `Cargo.lock` instead of failing; \

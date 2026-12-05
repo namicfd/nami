@@ -308,8 +308,8 @@ pub const RULES: &[Rule] = &[
                  continuation line of a block scalar under another key, such as a multi-line \
                  `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
                  its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
-                 `src/cargo.rs`), and so does `cargo gamma run` (cargo-gamma 0.8.0, \
-                 `--cargo-arg` in `cargo gamma run --help`).",
+                 `src/cargo.rs`); `cargo gamma run` hands it to every cargo command it runs, \
+                 its builds (cargo-gamma 0.8.0, `--cargo-arg` in `cargo gamma run --help`).",
         reference: "ADR-0001",
     },
     Rule {
