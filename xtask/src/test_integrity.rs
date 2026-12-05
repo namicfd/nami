@@ -4,7 +4,8 @@
 //! The check compares the tests of the head, the tree at `--root` (the workspace by default),
 //! with those of the commit `--base`, which it reads through git, and fails if the head removes
 //! a test or a file under a `tests/` directory, has fewer assertions in a test, adds or re-gates
-//! an `ignore` or `should_panic`, weakens a `should_panic`'s `expected`, gains a `cfg` gate in
+//! an `ignore` or `should_panic` on a test of the base (a new test may carry either,
+//! ADR-20261205-1811), weakens a `should_panic`'s `expected`, gains a `cfg` gate in
 //! test code, or changes a float literal in a test or a tolerance or threshold constant
 //! ([`compare`]). A `changes-tests` label lifts these only if a code owner added it last, by the
 //! trust rule of [`crate::issue::trust`]; with `--pr <number>`, the check reads the pull
