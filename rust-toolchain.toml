@@ -2,6 +2,4 @@
 [toolchain]
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]
-# `base` and `kernels` also build for a target with no `std` (`just bare-metal`, CI's `bare metal`).
-targets = ["x86_64-unknown-none"]
 profile = "minimal"

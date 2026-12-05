@@ -153,7 +153,7 @@ fn ci_gate_runs_test_integrity() {
 #[test]
 fn post_merge_runs_miri_with_several_seeds() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "miri");
-    assert_unconditional(&job, &["continue-on-error:", "if:"]);
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
     let pinned =
         "nightly=\"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' lints/rust-toolchain.toml)\"";
     let read_pin = job.position(pinned);
@@ -174,23 +174,24 @@ fn post_merge_runs_miri_with_several_seeds() {
 }
 
 // Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on
-// every event, with the command that `just bare-metal` runs, and rust-toolchain.toml installs
-// the target (ADR-0003). No step may fail or be skipped while the job passes.
+// every event, with the commands that `just bare-metal` runs: add the target, then build
+// (ADR-0003). rust-toolchain.toml does not list the target, so that no other checkout downloads
+// it. No step may fail or be skipped while the job passes.
 #[test]
 fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
-    let command = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
+    let add = "rustup target add x86_64-unknown-none";
+    let build = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
     let job = job_named(&read(".github/workflows/ci.yml"), "bare metal");
-    assert_unconditional(&job, &["continue-on-error:", "if:"]);
-    let install = job.position("run: rustup toolchain install");
-    let build = job.position(&format!("run: {command}"));
-    assert!(install < build, "the target is installed before the build: {:?}", job.lines);
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
+    let added = job.position(add);
+    let built = job.position(&format!("run: {build}"));
+    assert!(added < built, "the target is added before the build: {:?}", job.lines);
     let justfile = read("justfile");
-    let body = justfile.split_once("\nbare-metal:\n").map(|(_, after)| after);
-    let recipe = body.and_then(|after| after.lines().next()).map(str::trim);
-    assert_eq!(recipe, Some(command), "`just bare-metal` runs the same build");
+    let body = justfile.split_once("\nbare-metal:\n").map_or("", |(_, after)| after);
+    let recipe: Vec<&str> = body.lines().take(2).map(str::trim).collect();
+    assert_eq!(recipe, [add, build], "`just bare-metal` runs the same commands");
     let toolchain = read("rust-toolchain.toml");
-    let target = "targets = [\"x86_64-unknown-none\"]";
-    assert!(toolchain.lines().any(|line| line == target), "the toolchain installs the target");
+    assert!(!toolchain.contains("x86_64-unknown-none"), "rust-toolchain.toml lists no target");
 }
 
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
