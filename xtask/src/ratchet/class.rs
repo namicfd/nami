@@ -247,7 +247,7 @@ fn line_of(position: usize) -> u32 {
 
 /// One side of a changed Rust file: its text, which the spans point into, and its syntax.
 struct Side {
-    /// The file's text, which the spans of `file` point into.
+    /// The file's text, with any shebang line as spaces, which the spans of `file` point into.
     text: String,
     /// The file's syntax, parsed from `text`.
     file: syn::File,
@@ -267,10 +267,19 @@ impl Code {
     /// Parses the file's `base` and `head` text, either of which may be absent but not both.
     fn read(path: &str, base: Option<String>, head: Option<String>) -> Result<Self, String> {
         let parse = |side: Option<String>| -> Result<Option<Side>, String> {
-            let Some(text) = side else {
+            let Some(source) = side else {
                 return Ok(None);
             };
-            let file = syn::parse_file(&text)
+            // `parse_file` strips a leading byte order mark or shebang line before it lexes, so
+            // its spans count from after it and do not index `source`, which the comparisons
+            // slice and lex. So it only finds the shebang line, which rustc ignores; the side
+            // keeps `source` with that line as spaces, and `parse_str` parses that: it skips a
+            // byte order mark but counts from the start of the text.
+            let shebang = syn::parse_file(&source)
+                .map_err(|error| format!("{path} does not parse: {error}"))?
+                .shebang;
+            let text = blank_shebang(&source, shebang.as_deref());
+            let file = syn::parse_str::<syn::File>(&text)
                 .map_err(|error| format!("{path} does not parse: {error}"))?;
             Ok(Some(Side { text, file }))
         };
@@ -330,6 +339,21 @@ impl Code {
         let mut existing = Existing { code: self, base, head, new, class, dispatched };
         existing.compare()
     }
+}
+
+/// `text` with its `shebang` line, which rustc ignores and `syn::parse_file` reported, as spaces
+/// of the same byte length, so that the spans of the parsed text index `text`.
+fn blank_shebang(text: &str, shebang: Option<&str>) -> String {
+    let Some(line) = shebang else {
+        return text.to_owned();
+    };
+    assert!(!line.contains('\n'), "a shebang is one line");
+    let start = if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+    let (mark, rest) = text.split_at(start);
+    let body = rest.strip_prefix(line).expect("the shebang line follows any byte order mark");
+    let blanked = format!("{mark}{}{body}", " ".repeat(line.len()));
+    assert_eq!(blanked.len(), text.len(), "blanking keeps every byte offset");
+    blanked
 }
 
 /// The new items of the diff that a dispatch call or an `impl` may name.
@@ -1044,10 +1068,11 @@ fn normal(stream: TokenStream) -> String {
             }
             TokenTree::Group(group) => {
                 let (open, close) = match group.delimiter() {
-                    Delimiter::Parenthesis => ("(", ")"),
+                    // Text parsed from source has no `None`-delimited group: one comes only
+                    // from a macro expansion, which this walk never sees.
+                    Delimiter::Parenthesis | Delimiter::None => ("(", ")"),
                     Delimiter::Brace => ("{", "}"),
                     Delimiter::Bracket => ("[", "]"),
-                    Delimiter::None => ("", ""),
                 };
                 words.push(open.to_owned());
                 pending.push(Piece::Close(close));
@@ -1122,7 +1147,7 @@ fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> 
             Ok("the test module".to_owned())
         }
         syn::Item::Mod(module) => named("mod", &module.ident),
-        syn::Item::Impl(block) => header(path, text, block.span(), block.brace_token.span.open()),
+        syn::Item::Impl(block) => Ok(header(text, block.span(), block.brace_token.span.open())),
         other @ (syn::Item::ExternCrate(_)
         | syn::Item::ForeignMod(_)
         | syn::Item::Macro(_)
@@ -1134,14 +1159,15 @@ fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> 
 }
 
 /// The normalised text of `text` from the start of `span` to the start of `open`: an item's
-/// attributes and header up to its opening brace.
-fn header(path: &str, text: &str, span: Span, open: Span) -> Result<String, String> {
+/// attributes and header up to its opening brace. Both spans come from parsing all of `text`
+/// (`Code::read`), so the range lies in it, and the header of an item that parsed ends before
+/// its body's brace with its delimiters balanced, so it lexes.
+fn header(text: &str, span: Span, open: Span) -> String {
     let range = span.byte_range().start..open.byte_range().start;
-    let source =
-        text.get(range).ok_or_else(|| format!("{path}: a header lies outside its file"))?;
-    let tokens: TokenStream =
-        source.parse().map_err(|error| format!("{path}: a header does not lex: {error}"))?;
-    Ok(normal(tokens))
+    assert!(range.start <= range.end, "an item starts before its opening brace");
+    let source = text.get(range).expect("a parsed item's header lies in its file");
+    let tokens: TokenStream = source.parse().expect("a parsed item's header lexes");
+    normal(tokens)
 }
 
 /// A short name of an `impl` for messages: `Visitor`, or `<Visitor as Visit>`.
@@ -1392,11 +1418,10 @@ impl Existing<'_> {
         };
         // A report list is `&mut` or a binding of the body, which a shared parameter never is.
         assert!(places.lists.is_disjoint(&places.shared), "a shared parameter is no report list");
-        let path = self.code.path.clone();
         let base_open = before.block.brace_token.span.open();
         let head_open = after.block.brace_token.span.open();
-        if header(&path, &self.base.text, before.span, base_open)?
-            != header(&path, &self.head.text, after.span, head_open)?
+        if header(&self.base.text, before.span, base_open)
+            != header(&self.head.text, after.span, head_open)
         {
             self.edit(&format!("the signature or attributes of `{name}` changed"));
             return Ok(());
@@ -1446,6 +1471,8 @@ impl Existing<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{Class, classify};
     use crate::ratchet;
     use crate::tidy::scratch::Scratch;
@@ -2283,6 +2310,7 @@ mod tests {
             "    visitor.violations.extend(extra_rule(&visitor.violations.split_off(0)));\n",
             "    visitor.take().extend(extra_rule(&path));\n",
             "    visitor.violations.extend(extra_rule(&<Path as Lookup>::ROOT));\n",
+            "    visitor.violations.extend(#[cfg(any())] extra_rule(&path));\n",
         ];
         for (index, call) in calls.iter().enumerate() {
             let head = format!("{}{rule}", replaced(&base, visit, &format!("{visit}{call}")));
@@ -2291,6 +2319,48 @@ mod tests {
             let found = class.edits.iter().any(|edit| edit.contains("`check`"));
             assert!(found, "{call}: {:?}", class.edits);
         }
+    }
+
+    // Goal: the spans of a side index its whole text: after a byte order mark, a shebang line
+    // or both, the `impl` headers and the file's names are those of the same items without
+    // them, and an inner attribute, which starts with `#!` too, still parses as one.
+    #[test]
+    fn spans_index_the_whole_text() {
+        let items = "impl A {}\n// —\nimpl B for C {}\n";
+        let keys = |text: String| -> (Vec<String>, BTreeSet<String>) {
+            let code = super::Code::read("lints/src/a.rs", None, Some(text)).unwrap();
+            let side = code.head.expect("the head side");
+            let parsed = side.file.items.iter();
+            let keys = parsed.map(|item| super::item_key("a.rs", &side.text, item).unwrap());
+            (keys.collect(), super::file_identifiers("a.rs", &side.text).unwrap())
+        };
+        let plain = keys(items.to_owned());
+        assert_eq!(plain.0.len(), 2, "{plain:?}");
+        assert_eq!(keys(format!("\u{feff}{items}")), plain, "a byte order mark");
+        assert_eq!(keys(format!("#!/bin/sh —\n{items}")), plain, "a shebang line");
+        assert_eq!(keys(format!("\u{feff}#!/bin/sh\n{items}")), plain, "both");
+        let inner = format!("#![doc = \"a\"]\n{items}");
+        let code = super::Code::read("lints/src/a.rs", None, Some(inner)).unwrap();
+        let attributes = code.head.expect("the head side").file.attrs;
+        assert_eq!(attributes.len(), 1, "the inner attribute stays");
+    }
+
+    // Goal: each new item adds its own name: two functions and three lints, added one by one,
+    // give two functions and three lints, and `add`'s check that an item defines at most one
+    // name holds however many names came before, which a count of them that is too low would trip.
+    #[test]
+    fn new_names_count_each_item_once() {
+        let text = "fn first() {}\nfn second() {}\n\
+                    dylint_linting::declare_lint! { pub NAMI_A, Deny, \"a\" }\n\
+                    dylint_linting::declare_lint! { pub NAMI_B, Deny, \"b\" }\n\
+                    dylint_linting::declare_lint! { pub NAMI_C, Deny, \"c\" }\n";
+        let file = syn::parse_file(text).expect("the items parse");
+        let mut names = super::NewNames::default();
+        for item in &file.items {
+            names.add("lints/src/new.rs", item);
+        }
+        assert_eq!(names.functions.len(), 2, "{names:?}");
+        assert_eq!(names.lints.len(), 3, "{names:?}");
     }
 
     // Goal: a new lint is additive in the layout that tidy's `lint-library-order` keeps: its

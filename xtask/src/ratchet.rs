@@ -1417,14 +1417,17 @@ mod tests {
     use std::path::Path;
 
     use super::review::GhReviews;
-    use super::{Check, Finding, Reason, ReviewSource, Step, Tools, Verdict, same_commits, tail};
+    use super::{
+        Check, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, plain_tools,
+        same_commits, tail,
+    };
     use crate::ratchet::observations::Observations;
 
     fn tools(pr_head: Option<&str>, commits: Option<&str>) -> Tools<'static> {
         Tools {
             commits: commits.map(str::to_owned),
             pr_head: pr_head.map(str::to_owned),
-            ..super::plain_tools()
+            ..plain_tools()
         }
     }
 
@@ -1474,7 +1477,7 @@ mod tests {
     // Goal: `Compared` shows its two trees; its tools hold trait objects, so they are elided.
     #[test]
     fn compared_debug_shows_the_trees() {
-        let tools = super::plain_tools();
+        let tools = plain_tools();
         let compared =
             super::Compared { base: Path::new("base"), head: Path::new("head"), tools: &tools };
         assert_eq!(format!("{compared:?}"), r#"Compared { base: "base", head: "head", .. }"#);
@@ -1516,7 +1519,8 @@ mod tests {
         assert_eq!(verdict.line(), "ratchet: fail, 1 finding(s)");
         let summary = verdict.summary();
         assert!(summary.ends_with("ratchet: fail, 1 finding(s)\n"), "{summary}");
-        assert!(summary.contains("a.rs:3: error[ratchet-tidy-corpus]"), "{summary}");
+        let fenced = "\n```\na.rs:3: error[ratchet-tidy-corpus]: what; fix\n```\n";
+        assert!(summary.contains(fenced), "the findings are fenced: {summary}");
         assert!(summary.contains("- **Unproven:** a build file"), "{summary}");
         assert!(summary.contains("- `docs/TIGER_STYLE.md`"), "{summary}");
         let mut owned = Verdict { owner_reviews: true, ..Verdict::default() };
@@ -1564,6 +1568,40 @@ mod tests {
         let mut skipped = Verdict::default();
         skipped.unprovable(Reason::Evidence, "the review check was skipped".to_owned());
         assert!(skipped.line().ends_with("thing(s) unproven; fix the PR or re-run"));
+        assert_eq!(skipped.unproven_after, ["the review check was skipped"], "after the flip too");
+        let after = skipped.line_after();
+        assert!(after.ends_with("thing(s) unproven; fix the PR or re-run"), "{after}");
+    }
+
+    // Goal: a no verdict names every failed step, by its name, joined with "; and ".
+    #[test]
+    fn settled_names_every_failed_step() {
+        let mut verdict = Verdict::default();
+        verdict.fail(Step::Scope, "a");
+        verdict.fail(Step::LintLibrary, "b");
+        let error = super::settled(Path::new("/b"), &plain_tools(), verdict).unwrap_err();
+        let named = "scope: a; and lint library: b. No approval settles";
+        assert!(error.starts_with(named), "{error}");
+    }
+
+    // Goal: each step has its own name, which the failures and the summary print.
+    #[test]
+    fn steps_have_their_names() {
+        let names = [
+            "scope",
+            "rule set",
+            "owner approval",
+            "observations",
+            "tidy corpus",
+            "lint corpus",
+            "lint library",
+            "lint cases",
+            "lint head cases",
+            "classify",
+            "review gate",
+        ];
+        assert_eq!(STEPS.map(Step::name), names);
+        assert!(STEPS.iter().all(|&step| Step::from_name(step.name()) == Some(step)));
     }
 
     // Goal: an edit leaves its first change unproven, counting the rest; an additive diff leaves

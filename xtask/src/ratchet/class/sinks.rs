@@ -441,9 +441,15 @@ fn mentions(stream: TokenStream, segments: &[&str]) -> bool {
 /// `self.violations`, `visitor.violations`. `None` for any other expression.
 #[must_use]
 pub fn place_name(expression: &syn::Expr) -> Option<String> {
+    place_name_within(expression, super::TOKENS_MAX)
+}
+
+/// [`place_name`] of a chain of at most `max` names: `None` for a longer one.
+fn place_name_within(expression: &syn::Expr, max: u32) -> Option<String> {
+    assert!(max > 0, "a place has at least one name");
     let mut fields = Vec::new();
     let mut current = expression;
-    for _ in 0..super::TOKENS_MAX {
+    for _ in 0..max {
         if let syn::Expr::Path(path) = current {
             // A qualified path (`<A>::c`, `<A as B>::c`) has a leading `::` or two segments, so
             // `get_ident` refuses it.
@@ -467,4 +473,17 @@ pub fn place_name(expression: &syn::Expr) -> Option<String> {
         current = &field.base;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::place_name_within;
+
+    // Goal: a chain of as many names as the bound is read, and a longer one is no place.
+    #[test]
+    fn a_place_is_bounded_by_its_names() {
+        let expression = |text: &str| syn::parse_str::<syn::Expr>(text).expect("an expression");
+        assert_eq!(place_name_within(&expression("a.b"), 2).as_deref(), Some("a.b"));
+        assert_eq!(place_name_within(&expression("a.b.c"), 2), None);
+    }
 }
