@@ -177,10 +177,10 @@ jobs:
   #
   # It runs no mutation testing, on a pull request and in a merge group alike (ADR-20261204-2002):
   # the nightly `mutants (full)` run tests the rule code of `xtask` and `lints/` after merge. So
-  # the three jobs fit in the queue's 30 minutes: 2 for the pull request head, 15 here and 10 for the judge,
-  # against seconds for the first and about 2 minutes each for the others, measured on the
-  # canonical diffs, which leaves 3 for runners to pick the jobs up. This job waits for the pull
-  # request head, in a merge group too: the placements' seed is drawn from it
+  # the three jobs fit in the queue's 30 minutes: 2 for the pull request head, 15 here and 10
+  # for the judge, against seconds for the first and about 2 minutes each for the others,
+  # measured on the canonical diffs, which leaves 3 for runners to pick the jobs up. This job
+  # waits for the pull request head, in a merge group too: the placements' seed is drawn from it
   # (`Tools::seed`), and the judge, given the same head, checks the observed seed and `pr_head`
   # against it, so an observation without it gives no verdict.
   ratchet-head:

@@ -410,8 +410,8 @@ mod tests {
         assert_eq!(super::work_directory(Some(Path::new("/w")), head), Ok("/w".into()));
     }
 
-    // Goal: a missing value, an unknown option (the removed mutation flags among them), a bad
-    // number, a mode without its file, neither or both of `--pr` and `--no-review` where reviews
+    // Goal: a missing value, an unknown option (`--no-mutants` among them), a bad number,
+    // a mode without its file, neither or both of `--pr` and `--no-review` where reviews
     // are judged, `--pr` without a full `--pr-head`, and a `--commits` that is not two full
     // commits, are errors.
     #[test]
