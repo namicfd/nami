@@ -317,7 +317,7 @@
         "solver::diagnostics::tests::writing_a_step_does_not_allocate",
         "solver::diagnostics::tests::an_error_is_one_line_starting_with_error"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-time-loop",
