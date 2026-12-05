@@ -55,8 +55,9 @@ const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
 /// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
 /// comment can be a phrase. Lines with no prose at either end of a block are skipped: blank
 /// ones, rulers such as `// -----`, one character three times or more, and cargo-gamma's
-/// markers, `// #[gamma::skip(reason = ..)]`, which it reads from a comment
-/// (ADR-20261204-1926). The compiler test input in `lints/ui/` is exempt, as in
+/// markers, such as `// #[gamma::skip(reason = ..)]`, which it reads from a comment: a line
+/// that starts with [`GAMMA_MARKER`] and ends with `]` (ADR-20261204-1926). The compiler test
+/// input in `lints/ui/` is exempt, as in
 /// `comment-history`, and so is a header on a file's first line, as [`is_header`] says.
 fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
     if path.starts_with(COMMENT_HISTORY_EXEMPT) {
@@ -74,7 +75,9 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
             let content = comment.content.trim();
             let is_ruler = content.chars().count() >= 3
                 && content.chars().all(|next| content.starts_with(next));
-            let is_directive = comment.marker == "//" && content.starts_with(GAMMA_MARKER);
+            let is_directive = comment.marker == "//"
+                && content.starts_with(GAMMA_MARKER)
+                && content.ends_with(']');
             !content.is_empty() && (is_code || !is_ruler && !is_directive)
         });
         let Some((opening, _)) = lines.next() else {
@@ -120,7 +123,6 @@ fn is_header(comment: &LineComment<'_>) -> bool {
     let is_disguised = digits.len() == 8
         && digits.bytes().all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit));
     let is_path = super::fixture_virtual_path(&format!("//{}", comment.content)).is_some();
-    assert!(!(is_disguised && is_path), "a header is one of the two");
     is_disguised || is_path
 }
 
@@ -2076,6 +2078,8 @@ mod tests {
         assert_eq!(sentence_lines("fn a() {}\n/// #[a]\nfn b() {}\n"), [2], "only in `//`");
         let attribute = "fn a() {}\n// Glue\n// #[expect(dead_code)] stays\nfn b() {}\n";
         assert_eq!(sentence_lines(attribute), [3], "only cargo-gamma's markers");
+        let prose = "fn a() {}\n// Glue.\n// #[gamma::skip] and then prose\nfn b() {}\n";
+        assert_eq!(sentence_lines(prose), [3], "a marker ends with its bracket");
     }
 
     // Goal: end-of-line comments, `lints/ui/` and the two `//` headers on a file's first line,

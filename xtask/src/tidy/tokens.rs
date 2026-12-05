@@ -171,8 +171,7 @@ pub(crate) fn assertion_shape(arguments: TokenStream) -> Option<AssertionShape> 
 
 /// Every `assert!` inside the tokens of a macro, at any depth, as the line of its `!` and its
 /// shape problem: syn keeps a macro's arguments and a `macro_rules!` body as tokens, so the
-/// syntax walk does not see them. A metavariable such as `$a` is read as the name `a`, so that
-/// `assert!($a == $b)` parses; a repetition such as `$($a)&&*` does not, and is not read.
+/// syntax walk does not see them. Their conditions are read as [`macro_assertion_shape`] says.
 #[must_use]
 pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, AssertionShape)> {
     let mut found = Vec::new();
@@ -184,8 +183,7 @@ pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, Assertio
             if name != "assert" || !is_punct(bang, '!') {
                 continue;
             }
-            let named = arguments.stream().to_string().replace('$', "");
-            let Some(shape) = named.parse::<TokenStream>().ok().and_then(assertion_shape) else {
+            let Some(shape) = macro_assertion_shape(&arguments.stream()) else {
                 continue;
             };
             let line = u32::try_from(bang.span().start().line);
@@ -194,6 +192,31 @@ pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, Assertio
     }
     assert!(found.iter().all(|&(line, _)| line > 0), "lines count from 1");
     found
+}
+
+/// The shape problem of an `assert!` whose arguments `arguments` lie in a macro's tokens, where
+/// metavariables may stand in the condition. A repetition at its top whose separator is `&&`,
+/// as in `assert!($($c)&&+)`, is a conjunction. Otherwise a metavariable such as `$a` is read
+/// as the name `a`, so that `assert!($a == $b)` parses: the `$` sign is dropped where the
+/// token printer sets it apart, `$ a`, which leaves literals such as `'$'` alone.
+fn macro_assertion_shape(arguments: &TokenStream) -> Option<AssertionShape> {
+    let top: Vec<TokenTree> = arguments.clone().into_iter().collect();
+    let condition = top.split(|tree| is_punct(tree, ',')).next().unwrap_or_default();
+    let joins_by_and = condition.array_windows::<5>().any(|window| {
+        let [sign, TokenTree::Group(_), first, second, repeat] = window else {
+            return false;
+        };
+        is_punct(sign, '$')
+            && is_punct(first, '&')
+            && is_punct(second, '&')
+            && (is_punct(repeat, '+') || is_punct(repeat, '*'))
+    });
+    if joins_by_and {
+        return Some(AssertionShape::Conjunction);
+    }
+    let named = arguments.to_string().replace("$ ", "");
+    assert!(named.len() <= arguments.to_string().len(), "dropping signs never adds text");
+    named.parse::<TokenStream>().ok().and_then(assertion_shape)
 }
 
 /// True if `expression` is a float literal, negated or not: `0.0` or `-1.5e3`.
@@ -380,7 +403,8 @@ mod tests {
     }
 
     // Goal: an `assert!` whose condition is `==`, `!=` or `&&` at the top is reported, on the
-    // line of its `!`, with the fix that suits its operator.
+    // line of its `!`, with the fix that suits its operator, also inside a macro's tokens, where
+    // `$a` reads as `a`, a literal `'$'` stays, and a repetition joined by `&&` is a conjunction.
     #[test]
     fn assertion_shape_rule_fires() {
         let shape = |text: &str| assertion_shape(text.parse().unwrap());
@@ -408,7 +432,11 @@ mod tests {
             "macro_rules! m {\n    ($a:expr) => {\n        assert!($a == 1, \"m\");\n    };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", rules), [3], "in a `macro_rules!` body");
         let repeated = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)&&*); };\n}\n";
-        assert_eq!(shape_lines_at("xtask/src/a.rs", repeated), [0_u32; 0], "a repetition");
+        assert_eq!(shape_lines_at("xtask/src/a.rs", repeated), [2], "a repetition joined by &&");
+        let listed = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)||*); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", listed), [0_u32; 0], "one joined by ||");
+        let sign = "macro_rules! m {\n    ($a:expr) => { assert!($a != '$', \"m\"); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", sign), [2], "a literal `'$'` stays");
     }
 
     // Goal: const contexts, where `assert_eq!` cannot run, and `lints/ui/` are exempt, and the

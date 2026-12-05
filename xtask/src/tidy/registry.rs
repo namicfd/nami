@@ -219,10 +219,12 @@ pub const RULES: &[Rule] = &[
                  `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
                  `lints/ui/`, whose files are compiler test input. It also reads an `assert!` \
                  inside another macro's tokens, such as a `macro_rules!` body or a closure in \
-                 another `assert!`'s condition, where a metavariable `$a` reads as `a`. Not \
-                 read: `debug_assert!`, a condition that does not parse as an expression, such \
-                 as one with a repetition `$($a)&&*`, and a condition bound to a name first, \
-                 as in `let both = a && b; assert!(both)`.",
+                 another `assert!`'s condition, where a metavariable `$a` reads as `a` and a \
+                 repetition joined by `&&`, as in `assert!($($c)&&+)`, is a conjunction. Not \
+                 read: `debug_assert!`, a condition that does not parse as an expression, and \
+                 a condition bound to a name first, as in `let both = a && b; assert!(both)`, \
+                 and an `assert!` inside a macro's tokens spelt as a raw identifier, \
+                 `r#assert!`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {
@@ -393,7 +395,8 @@ pub const RULES: &[Rule] = &[
                  `comment-history` does. Lines with no prose at either end are skipped: blank \
                  ones, rulers such as `// -----`, one character three times or more, and \
                  cargo-gamma's markers, `// #[gamma::skip(reason = ..)]`, which it reads from \
-                 a comment (ADR-20261204-1926); any other `// #[..]` line is read. It \
+                 a comment (ADR-20261204-1926): a line that starts with `#[gamma::` and ends \
+                 with `]`. Any other `// #[..]` line is read. It \
                  checks only the block's first and last characters, so a sentence inside it \
                  may start in lower case or end without a stop. A block may also start with a \
                  numeral, an intra-doc link to code such as ``[`check`]``, or, in a doc \
@@ -405,7 +408,9 @@ pub const RULES: &[Rule] = &[
                  end-of-line comments, which can be phrases, `lints/ui/`, whose files are \
                  compiler test input, and two headers on a file's first line: a fixture's \
                  `// path: ..` line, and the random name, `// r` and eight lower-case hexadecimal \
-                 digits, that the ratchet puts in its place. Any other first line is read. Not \
+                 digits, that the ratchet puts in its place. Any other first line is read. Both \
+                 forms are matched by their text, so a source file whose first line is one of \
+                 them is exempt there too. Not \
                  read: block comments (`/* .. */`).",
         reference: "TIGER_STYLE.md, Comments, docs and commits",
     },
