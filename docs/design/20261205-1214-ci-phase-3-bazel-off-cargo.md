@@ -5,12 +5,16 @@
 - Amends: ADR-20261204-1031 (point 6.3: the cache it leaves open is chosen here);
   ADR-20261204-1907 (point 1: a fork's pull request takes the cargo path, `lints (UI tests)`
   runs on both paths and check-pr stays on cargo; point 2: the Bazel job runs only at home);
-  ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path);
-  ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and `ratchet` run on GitHub's
-  runners; point 2: the nightly `ratchet (canonical diffs)` saves on GitHub's runners the
-  build cache that `ratchet (head)` restores; point 3: no merge group's code runs at home
-  through these jobs); ADR-20261203-0937 (points 1 and 2: the list of jobs that may run at
-  home gains `ratchet (canonical diffs)`); each only while `NAMI_BAZEL_RUNNER` is set
+  ADR-20261205-0356 (point 1: a fork's pull request stays on the cargo path, and
+  `lints (UI tests)` runs on both paths; point 6: `lints (UI tests)` still runs on a push and
+  saves its cache); ADR-20261204-0829 (point 1: a merge group's `ratchet (head)` and
+  `ratchet` run on GitHub's runners; point 2: the nightly `ratchet (canonical diffs)` saves on
+  GitHub's runners the build cache that `ratchet (head)` restores; point 3: no merge group's
+  code runs at home through these jobs; point 4 and Consequences: of `main`'s runs only the
+  nightly shards ask for the home runner); ADR-20261204-1236 (point 2: `main`'s pushes save
+  the `lints` build cache, and the canonical diffs save the shared one); ADR-20261203-0937
+  (points 1 and 2: the list of jobs that may run at home gains `ratchet (canonical diffs)`);
+  each only while `NAMI_BAZEL_RUNNER` is set
 - Summary: While `NAMI_BAZEL_RUNNER` is set, every check runs on Bazel and none on cargo,
   except the nightly's cargo-gamma. For now, only the macOS jobs get a cache on GitHub's
   runners: Bazel's disk cache in GitHub's cache action, keyed by runner image and saved only
@@ -244,6 +248,10 @@ is revisited after step 3's measurements (point 11). Nothing is built by this pu
   `ratchet-review.yml`'s judge build cold with cargo already, while `pr body` and
   `adr clashes` restore `main`'s cargo caches through the setup action: those two lose a warm
   cache.
+- **The lints' UI tests no longer run on a push to `main`,** as the rest of the gate has not
+  since ADR-20261205-0356, point 6: the merge group runs them through `gate (bazel)`, and the
+  host's cache builder runs them on `main`. A bypass merge, which skips the merge queue, gets
+  no CI run of them, as it already gets none of the gate.
 - **No job builds `main` on GitHub's Linux runners** for now; under option B one would,
   beside the host's builder (point 4).
 - **The macOS cache goes cold on each new runner image** (point 6).
