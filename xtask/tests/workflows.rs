@@ -167,6 +167,13 @@ fn assert_only_the_switch(job: &Job, others: &[&str]) {
 /// The lines of the step that holds the line at `index`: from the step's start, its `- ` line,
 /// to the next `- ` line at the same indentation, or the job's end.
 fn step_at(job: &Job, index: usize) -> &[String] {
+    let range = step_range(job, index);
+    assert!(range.contains(&index), "job `{}`: the step holds the line at {index}", job.key);
+    job.lines.get(range).expect("the step is in the job")
+}
+
+/// The indices of the lines of the step that holds the line at `index`, as `step_at` finds them.
+fn step_range(job: &Job, index: usize) -> Range<usize> {
     let lines = job.lines.get(..=index).expect("the line is in the job");
     let found_start = lines.iter().rposition(|line| line.starts_with("- "));
     let start = found_start.unwrap_or_else(|| panic!("job `{}` has a step at {index}", job.key));
@@ -174,19 +181,23 @@ fn step_at(job: &Job, index: usize) -> &[String] {
     let mut after = job.lines.iter().zip(&job.indents).skip(index + 1);
     let next = after.position(|(line, depth)| depth == indent && line.starts_with("- "));
     let end = next.map_or(job.lines.len(), |offset| index + 1 + offset);
-    job.lines.get(start..end).expect("the step is in the job")
+    assert!(start <= index, "job `{}`: the step starts at or before {index}", job.key);
+    start..end
 }
 
-/// The value of the `if:` of the step that holds the line at `index`, if it has one.
-fn condition_at(job: &Job, index: usize) -> Option<&str> {
-    step_at(job, index).iter().find_map(|line| {
-        let key = line.strip_prefix("- ").unwrap_or(line);
-        key.strip_prefix("if: ")
-    })
+/// The condition of the step that holds the line at `index`, if it has one, as `conditions`
+/// reads it, in any spelling it reads.
+fn condition_at(job: &Job, index: usize) -> Option<String> {
+    let step = step_range(job, index);
+    let all = conditions(job).unwrap_or_else(|error| panic!("{error}"));
+    let mut held = all.into_iter().filter(|(line, _)| step.contains(line));
+    let found = held.next().map(|(_, condition)| condition);
+    assert!(held.next().is_none(), "job `{}`: the step at {index} has one `if`", job.key);
+    found
 }
 
 /// The condition of the step that holds the line at `index`, or fails.
-fn condition_of(job: &Job, index: usize) -> &str {
+fn condition_of(job: &Job, index: usize) -> String {
     let found = condition_at(job, index);
     found.unwrap_or_else(|| panic!("job `{}`: the step at {index} has a condition", job.key))
 }
@@ -323,18 +334,21 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
 // those forms, a switch's condition that deeper lines continue, after a `-` with more spaces,
 // with a quoted key or a space before its colon, an `if:` without a value, a step written as a
 // flow mapping, and any condition of the job's own: each would let a step, or the whole job, be
-// skipped while the workflow passes.
+// skipped while the workflow passes. A step's own check (`condition_at`) reads its condition in
+// each spelling that check accepts and fails on the rest, so that no step that must run on both
+// paths can hide one.
 #[test]
 fn a_condition_other_than_the_switch_is_rejected() {
-    let check = |head: &str, step: &str| {
+    let shape = |head: &str, step: &str| {
         let workflow = format!(
             "on: push\njobs:\n  shape:\n    name: shape\n    runs-on: macos-latest\n{head}    \
              steps:\n{step}"
         );
-        let all = jobs(&workflow);
-        let job = all.first().unwrap_or_else(|| panic!("one job in {workflow}"));
-        check_only_the_switch(job, &[])
+        let mut all = jobs(&workflow);
+        assert_eq!(all.len(), 1, "one job in {workflow}");
+        all.remove(0)
     };
+    let check = |head: &str, step: &str| check_only_the_switch(&shape(head, step), &[]);
     let run = "        run: echo\n";
     let plain = "      - uses: actions/checkout@v7\n".to_owned();
     let accepted = [
@@ -371,6 +385,17 @@ fn a_condition_other_than_the_switch_is_rejected() {
     ];
     for step in &other {
         assert!(check("", step).is_err(), "rejected: {step:?}");
+    }
+    let spelled = [
+        format!("      -   if: {CARGO_PATH}\n{run}"),
+        format!("      - name: a\n        \"if\": {CARGO_PATH}\n{run}"),
+        format!("      - name: a\n        if : {CARGO_PATH}\n{run}"),
+    ];
+    for step in &spelled {
+        let job = shape("", step);
+        let last = job.lines.len() - 1;
+        let found = condition_at(&job, last);
+        assert_eq!(found.as_deref(), Some(CARGO_PATH), "a step's condition reads: {step:?}");
     }
 }
 

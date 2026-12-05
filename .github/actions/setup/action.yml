@@ -184,8 +184,9 @@ runs:
         echo "files=${files}" >> "$GITHUB_OUTPUT"
         echo "key=${files}${NAME:+-${NAME}}" >> "$GITHUB_OUTPUT"
 
-    # Two steps, one of which runs: a composite action has no step at the job's end, so the
-    # saving one is `actions/cache`, which saves in its post step when the job succeeds.
+    # Two steps, at most one of which runs, and neither when restore-build is false: a composite
+    # action has no step at the job's end, so the saving one is `actions/cache`, which saves in
+    # its post step when the job succeeds.
     - name: Cache dependencies and build output (saved, on main)
       if: >-
         runner.environment == 'github-hosted' && github.ref == 'refs/heads/main' &&

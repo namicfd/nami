@@ -45,9 +45,9 @@ jobs:
   # dispatch from another branch gets a group of its own, its run's ID, so that it never
   # replaces `main`'s waiting job.
   # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
-  # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo, as
-  # before. A cold Bazel run fetches the toolchains and builds every crate and gpui twice: its
-  # timeout allows for that.
+  # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo
+  # (point 1 there). A cold Bazel run fetches the toolchains and builds every crate and gpui
+  # twice: its timeout allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
