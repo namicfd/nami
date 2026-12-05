@@ -743,9 +743,11 @@ fn quote_after(before: Option<char>, text: &str) -> Option<char> {
 }
 
 /// Why the cargo command whose arguments start `rest` may rewrite `Cargo.lock`, or `None` if
-/// it cannot. `cargo xtask` is the alias in `.cargo/config.toml`, which passes `--locked`, and
-/// `cargo mutants --list` and `cargo gamma list` build nothing. The words after `--` go to the
-/// program that cargo runs, not to cargo.
+/// it cannot or is exempt. `cargo xtask` is the alias in `.cargo/config.toml`, which passes
+/// `--locked`, and `cargo mutants --list` builds nothing. `cargo gamma list` is exempt: it
+/// refuses `--locked` and has no `--cargo-arg`, so no form of it could pass
+/// (ADR-20261204-1926, point 12). The words after `--` go to the program that cargo runs, not
+/// to cargo.
 fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
     assert!(rest.iter().all(|&(_, word)| !word.is_empty()), "words have text");
     let mut arguments = Vec::new();
@@ -774,9 +776,9 @@ fn unlocked_message(rest: &[(usize, &str)]) -> Option<&'static str> {
         Some(&"gamma") => (commands.next() != Some(&"list")
             && !arguments.contains(&"--cargo-arg=--locked"))
         .then_some(
-            "`cargo gamma` without `--cargo-arg=--locked` lets its builds rewrite \
-             `Cargo.lock` instead of failing; add `--cargo-arg=--locked`, which it passes to \
-             every cargo command it runs (ADR-0001)",
+            "`cargo gamma` without `--cargo-arg=--locked` lets its builds resolve crates \
+             from the network; add `--cargo-arg=--locked`, which gamma turns into `--offline` \
+             for its builds and test runs (ADR-0001)",
         ),
         _ => (!arguments.contains(&"--locked")).then_some(
             "a cargo command without `--locked` may rewrite `Cargo.lock` instead of failing; \

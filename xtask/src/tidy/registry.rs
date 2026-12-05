@@ -292,9 +292,11 @@ pub const RULES: &[Rule] = &[
                  skipped. Exempt: \
                  `cargo xtask`, whose alias in `.cargo/config.toml` passes `--locked` (the rule \
                  does not read the alias, and the alias locks only xtask's own build, not the \
-                 cargo commands xtask runs: #270), and `cargo mutants --list` and \
-                 `cargo gamma list` (`list` the first word after `gamma` that is no option), \
-                 which build nothing. It misses a command inside quotes, as in \
+                 cargo commands xtask runs: #270), `cargo mutants --list`, which builds \
+                 nothing, and `cargo gamma list` (`list` the first word after `gamma` that is \
+                 no option), which refuses `--locked` and has no `--cargo-arg`, so no form of \
+                 it could pass (ADR-20261204-1926, point 12). It misses a command inside \
+                 quotes, as in \
                  `\"$(cargo ..)\"` or `bash -c 'cargo ..'`, after a backtick or a `;` with no \
                  space, after a ` #` inside quotes, a YAML-quoted value such as \
                  `run: \"cargo ..\"`, an operator \
@@ -308,8 +310,11 @@ pub const RULES: &[Rule] = &[
                  continuation line of a block scalar under another key, such as a multi-line \
                  `description`, which it reads as shell. `cargo mutants` hands `--cargo-arg` to \
                  its build and test runs (cargo-mutants 27.1.0, `cargo_argv` in \
-                 `src/cargo.rs`); `cargo gamma run` hands it to every cargo command it runs, \
-                 its builds (cargo-gamma 0.8.0, `--cargo-arg` in `cargo gamma run --help`).",
+                 `src/cargo.rs`). `cargo gamma run` turns it into `--offline` for its builds \
+                 and test runs, since it changes its scratch copy's lockfile itself \
+                 (cargo-gamma-lib 0.8.0, `adjust_lock_flags` in `src/exec/cargo_options.rs`), \
+                 and its discovery's `cargo metadata` in the checkout runs without it, so \
+                 `post-merge.yml` runs `cargo fetch --locked` before each shard.",
         reference: "ADR-0001",
     },
     Rule {
