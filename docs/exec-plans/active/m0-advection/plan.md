@@ -299,8 +299,11 @@ Create the crate structure, so that later tasks own disjoint files.
 
 `reference::checks` is `checks.rs`, not `checks/mod.rs`: clippy's `mod_module_files` refuses a
 `mod.rs`. The module is `build_fields`, not `build_info`: tidy's `abbreviation` rule refuses
-`info`. The manifests, `Cargo.lock` and the Bazel files above are protected: put them in a
-commit of their own.
+`info`. The manifests, `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel` and
+`xtask/BUILD.bazel` are protected (a package's own `BUILD.bazel` is not): put them in a commit
+of their own. `cargo_package` takes only normal path dependencies (`workspace_deps`), so
+`solver`'s dev-dependencies on `reference` and `alloc-guard` are not in its Bazel targets yet;
+the first `solver` test that uses one needs `bazel/cargo_package.bzl` extended (#490).
 
 ### claim-session-id
 

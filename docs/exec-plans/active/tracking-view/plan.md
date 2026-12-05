@@ -48,7 +48,7 @@ expected outputs." So the scaffold no longer waits for the port, and it goes bac
 strict-rust's line, as on 2026-12-02 before the port existed:
 
 - **The line.** `lints-signatures-division` ── `taskui-scaffold` ── `naming-rules`. Every later
-  task of strict-rust, M0's `m0-scaffold` (through `rustdoc-gate` and `miri`), and the guardrails
+  task of strict-rust, M0's `m0-scaffold` (through `assertion-comment-shape`), and the guardrails
   tasks from `usize-alias` on (through `review-tag-ratchet`), `determinism-hash` included, wait
   for the scaffold, and so for the code owner's approval of it. They start one task later than
   before; the maintainer accepted a slip of two tasks on #288, and this is one.

@@ -118,9 +118,9 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   written under the gate. The cost: a rule of this plan that lands after M0 code fires on it,
   and its PR fixes that code in the same PR, never narrowing the rule.
 - **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and
-  `review-tag-ratchet`, which
-  check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
-  `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
+  `review-tag-ratchet`, which check documents, and none of which owns a path of M0's code.
+  `retag-style-guide` and M0's `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails
+  chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
   `same-type-params` or `test-cheat-lints`, so they run at the same time as those, and `miri`
   shares none with `bans-and-file-rules` either. The bans wait for `test-integrity`, so that the
