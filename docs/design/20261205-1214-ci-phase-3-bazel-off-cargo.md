@@ -81,7 +81,7 @@ approval. Nothing is built by this pull request.
 1. **One switch, and every check on Bazel.** `NAMI_BAZEL_RUNNER` decides Bazel or cargo for
    every job that checks the code; there is no other variable (ADR-20261204-1959, point 2).
    While it is set, no check runs on cargo, and no job runs both or falls back from Bazel to
-   cargo by itself (points 1 and 3 of the rule against side-by-side runs proposed in #467).
+   cargo by itself (ADR-20261205-0442, points 1 and 3).
    Deleting it returns every job to cargo. Each job's cargo form stays in the workflows only
    as that way back, until step 3 of point 6 decides otherwise.
 2. **Each cargo check gets its Bazel form:**
@@ -98,10 +98,12 @@ approval. Nothing is built by this pull request.
    - **The ratchet and `base gate`:** xtask, base's and head's, comes from Bazel, and so do
      the head's lint library and its dylint runs, through `bazel/dylint/`. The rules of
      ADR-20261204-1907, point 9, hold: the head builds without a cache it could write that
-     the base reads. `bazel/ratchet.sh` loses its cargo fallback (#472).
+     the base reads; `bazel/ratchet.sh` already has no cargo fallback (#478).
    - **xtask's commands** in `pr-body.yml`, `queue.yml`, `ratchet-review.yml` and
-     `review.yml`: xtask is built by Bazel, reading the remote cache with the read-only key.
-     A job that holds a key reads only what `main`'s code wrote, as ADR-0023 asks.
+     `review.yml`: xtask is built by Bazel, reading the remote cache with the read-only key,
+     except in a job that holds a key: there Bazel runs with no cache at all, local or
+     remote, as ADR-0023, rule 5, asks of every cache, so such a job builds xtask from
+     nothing.
    - **macOS:** `gate (macOS arm64)` runs `bazel/check-full.sh --config=ci`, and
      `taskui (macos)` the Bazel targets of `taskui`, then the binary's render, as today. This
      needs a pinned bazelisk and bazel-remote for `darwin-arm64` and a Bazel build that
@@ -138,15 +140,19 @@ approval. Nothing is built by this pull request.
    `ImageOS` and `ImageVersion`, as ADR-20261204-1907, point 7, asks for machine-dependent
    results. A new image starts an empty prefix, which the next push on that image fills. A
    lifecycle rule deletes objects some days after upload, so that old images' prefixes go
-   away; the number of days is set from the measurements of point 6.
+   away; the number of days is set from the measurements of point 8.
 6. **The order, each step its own pull request, each switched by point 1's variable:**
    1. **The R2 cache and its writer.** The pinned bazel-remote, the settings, and `gate
       (bazel)` on `ubuntu-latest` on each push to `main`, writing. This reverses
-      ADR-20261205-0356, point 6: a push runs the Bazel path again, so `gate` runs on a push
-      too and needs no push exception. The home cache builder keeps building `main` for the
-      home image; the push job builds it for GitHub's. Both are the Bazel path on different
-      images, each serving its own readers, so this is not old beside new; step 3 removes
-      the duplication by deciding which machines stay.
+      ADR-20261205-0356, point 6: a push runs a gate path again, now the Bazel one, so `gate`
+      runs on a push too and needs no push exception. The home cache builder keeps building
+      `main` for the home image; the push job builds it for GitHub's. Both are the Bazel path
+      on different images, each serving its own readers. ADR-20261205-0442, point 2, counts the cache
+      builder as a CI path, and defines old and new as two paths that do the same job, the
+      new meant to replace the old. Here neither replaces the other: both run the same
+      path, Bazel's check-full, for readers on two images, and each serves only its own.
+      It is still the same commit built twice, which step 3 ends by deciding which machines
+      stay.
    2. **macOS, forks and the remaining cargo checks on Bazel,** reading R2: the macOS gate
       becomes the macOS writer; forks run `gate (bazel)` on `ubuntu-latest`; the lints' UI
       tests, check-pr, the ratchet, `base gate`, xtask's commands and the canonical diffs move
@@ -199,15 +205,15 @@ approval. Nothing is built by this pull request.
 
 - **While the switch is set, cargo checks nothing but the mutants.** Cargo stays the source
   of truth for what is built (ADR-20261204-1031, point 1) and the path back.
-- **Every push to `main` runs the Bazel gate on GitHub's Linux runner again,** and on macOS
-  for the newest `main`. A bypass merge is then checked on `main` too, which closes
+- **Every push to `main` runs a gate again, now the Bazel one on GitHub's Linux runner,**
+  and on macOS for the newest `main`. A bypass merge is then checked on `main` too, which closes
   ADR-20261205-0356's known limit.
 - **The cache goes cold on each new runner image,** about weekly, and during the 2 to 3 days
   of a rollout readers and the writer can sit on different images, so reads miss more. The
   measurements of point 8 show how much.
-- **Cost, estimated, not measured.** check-full has about 15,800 actions across its four
-  configs (`bazel aquery`, Evidence); an action result is an object, and its outputs one to
-  a few more. A reader that finds everything makes some tens of thousands of Class B
+- **Cost, estimated, not measured.** `bazel/check-full.sh` runs three invocations of at most about
+  11,800 actions together (`bazel aquery`, Evidence); an action result is an object, and its
+  outputs one to a few more. A reader that finds everything makes some tens of thousands of Class B
   operations a run; a writer makes Class A operations only for what changed, a full build's
   worth on a new image. With GitHub's Linux jobs only the writer and forks, and the macOS
   jobs the main readers, that is about $10 to $25 a month. If every pull request's gate ran
@@ -251,9 +257,10 @@ Read on 2026-12-05:
   image cadence ("weekly updates", deployment "2-3 days"): https://github.com/actions/runner-images
 - Bazel's fallback for an unreachable remote cache: https://github.com/bazelbuild/bazel/pull/27996
   and https://bazel.build/reference/command-line-reference
-- `bazel/bazel.sh aquery --output=summary 'deps(//...)'` on this branch: 3,662 actions by
-  default, 3,664 with `--config=release-checked`, 3,695 with `--config=clippy` and 4,443 with
-  `--config=dylint`.
+- `bazel/bazel.sh aquery --output=summary 'deps(//...)'` on this branch, for the three configs
+  that `bazel/check-full.sh` runs: 3,728 actions with `--config=check`, 4,443 with
+  `--config=dylint` (whose build leaves out `//apps/...`, so fewer run) and 3,664 with
+  `--config=release-checked`; the three share some.
 - Pull requests: 233 in all, none from a fork (`gh pr list --state all`). `taskui.yml` ran
   433 times between 2026-12-03, when it was added (#324), and 2026-12-05.
 - Not measured: any run against R2, a Bazel build on macOS, a cold `gate (bazel)` on
