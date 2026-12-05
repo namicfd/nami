@@ -98,7 +98,7 @@ inside the main checkout, git would find that checkout's repository and report i
 `NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
-changes. Dirty means the same as under cargo: a tracked file differs from the commit, or an
+changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
 untracked file exists that git does not ignore (`git status --porcelain` prints anything). The
 script fails, and the build with it, on a git error or outside a git checkout. Every
 `build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
