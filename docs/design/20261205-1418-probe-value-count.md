@@ -27,7 +27,9 @@ that it does not fix the probe's number of values, and later checks need no amen
    Changing or removing one is not covered by this ADR.
 3. **The advected total is checked against the inputs.** Besides its golden `ADVECTED_TOTAL`,
    the advection probe asserts that the bits of the advected state's compensated total equal
-   those of `sum_compensated` over the inputs, computed in the test (#484).
+   those of `sum_compensated` over the inputs, computed in the test (#484). The scheme
+   conserves the total only up to rounding, so this equality holds for the probe's inputs,
+   Courant number and step count, not in general.
 
 ## Enforcement
 
