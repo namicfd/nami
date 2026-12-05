@@ -17,9 +17,11 @@
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
 # It runs the first of PATH's bazelisk and tools-local/bazelisk (gitignored) that has the pinned
-# sha256 of bazelisk v1.31.0 for linux-amd64, and fails when neither has it. Bazelisk
-# runs the Bazel of .bazelversion and checks it against .bazeliskrc's sha256. It exports BAZEL
-# for `bazel run //:ratchet`, which builds the head tree with the same Bazel.
+# sha256 of bazelisk v1.31.0 for the machine, linux-amd64 or darwin-arm64 (the macOS jobs), and
+# fails when neither has it or the machine is neither. Bazelisk runs the Bazel of .bazelversion
+# and checks it against .bazeliskrc's sha256, or on darwin-arm64 against the one this script
+# exports. It exports BAZEL for `bazel run //:ratchet`, which builds the head tree with the same
+# Bazel.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"

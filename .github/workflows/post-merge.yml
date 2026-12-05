@@ -73,6 +73,23 @@ jobs:
       - name: bazel/check-full.sh --config=ci
         if: vars.NAMI_BAZEL_RUNNER != ''
         run: bazel/check-full.sh --config=ci
+      # The disk cache's size after the gate goes to the job's summary (ADR-20261205-1214,
+      # point 10), and the job fails above its budget, so that the cache the save step keeps
+      # leaves room in the repository's 10 GB for cargo's caches (point 5). Bazel's own limit,
+      # --experimental_disk_cache_gc_max_size, collects only once its server has been idle for
+      # --experimental_disk_cache_gc_idle_delay (5 minutes by default), which the gate's three
+      # runs back to back never are, so the budget is checked here.
+      - name: The Bazel disk cache is within its budget of 5 GiB
+        if: vars.NAMI_BAZEL_RUNNER != ''
+        run: |
+          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
+          echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
+          budget=$((5 * 1024 * 1024))
+          if (( size > budget )); then
+            echo "::error::The macOS Bazel cache holds ${size} KiB, over its budget of" \
+              "${budget} KiB (ADR-20261205-1214, option A)."
+            exit 1
+          fi
       # Saved once per runner image, by the first push to `main` on it, so that the repository
       # holds one macOS Bazel cache, the size of one cold build, beside the others; a new image
       # starts a new one (ADR-20261205-1214, point 6). Only `main`'s pushes save it, and only

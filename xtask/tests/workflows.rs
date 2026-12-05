@@ -130,7 +130,8 @@ fn condition_of(job: &Job, index: usize) -> &str {
 // finds none) and cargo builds the binary; while it is set, Bazel tests the app's targets and
 // builds the binary (ADR-20261205-1214, point 2). Each step comes after the one it needs, each
 // path's steps hold that path's condition, the render runs on both, and no step may fail or be
-// skipped on another condition while the job passes.
+// skipped on another condition while the job passes. The job saves no cache, and on a fork's
+// pull request restores none (ADR-20261205-1214, point 3).
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
     let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
@@ -171,6 +172,14 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
     }
     let saves = job.lines.iter().find(|line| line.contains("actions/cache"));
     assert_eq!(saves, None, "only the macOS gate saves the macOS Bazel cache");
+    let prepare = job.position("uses: ./.github/actions/bazel-macos");
+    assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
+    let restore = job.lines.get(prepare + 1..prepare + 3).expect("the action's input");
+    assert_eq!(
+        restore,
+        ["with:", "restore: ${{ github.event.pull_request.head.repo.fork != true }}"],
+        "a fork's pull request restores no cache (ADR-20261205-1214, point 3)"
+    );
     let output = job.lines.get(render - 2..render).expect("the render's block has a start");
     assert_eq!(
         output,
@@ -181,10 +190,11 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 
 // Goal: the macOS gate runs the whole gate on `macos-latest` on one path of the switch:
 // `just check-full` while `NAMI_BAZEL_RUNNER` is unset, `bazel/check-full.sh --config=ci` while
-// it is set (ADR-20261205-1214, point 2). It is the one writer of the macOS Bazel cache: one
-// save step, after the gate, on the Bazel path, only on a push to `main` and only when the
-// image's cache was not restored (points 5 and 6). The cargo path saves no build cache, and no
-// step may fail while the job passes.
+// it is set (ADR-20261205-1214, point 2), each after its own setup on its own path. It is the
+// one writer of the macOS Bazel cache: one save step, after the gate and a step that fails the
+// job when the cache is over its budget of 5 GiB, on the Bazel path, only on a push to `main`
+// and only when the image's cache was not restored (points 5 and 6). The cargo path saves no
+// build cache, and no step may fail while the job passes.
 #[test]
 fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
@@ -197,12 +207,21 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let setup = job.position("uses: ./.github/actions/setup");
     let no_save = job.lines.get(setup + 1..setup + 3);
     assert_eq!(no_save, Some(["with:", "save-build: 'false'"].map(String::from).as_slice()));
+    assert_eq!(condition_of(&job, setup), CARGO_PATH, "cargo's setup: {:?}", job.lines);
+    let prepare = job.position("uses: ./.github/actions/bazel-macos");
+    assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
+    assert!(prepare < bazel, "Bazel's setup before its gate: {:?}", job.lines);
+    let budget = job.position("- name: The Bazel disk cache is within its budget of 5 GiB");
+    assert_eq!(condition_of(&job, budget + 1), BAZEL_PATH, "the budget: {:?}", job.lines);
+    assert!(bazel < budget, "the budget after the gate: {:?}", job.lines);
+    let limit = job.position("budget=$((5 * 1024 * 1024))");
+    assert!(budget < limit, "the budget's step holds its limit: {:?}", job.lines);
     let saves: Vec<usize> = (0..job.lines.len())
         .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
         .collect();
     let save = job.position("uses: actions/cache/save@v6");
     assert_eq!(saves, [save], "one cache step, the save: {:?}", job.lines);
-    assert!(bazel < save, "the save after the gate: {:?}", job.lines);
+    assert!(budget < save, "the save after the budget: {:?}", job.lines);
     let start = job.position("- name: Save the Bazel disk cache");
     let condition = job.lines.get(start + 1..save).expect("the save's condition").join(" ");
     let wanted = "if: >- vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' && \
