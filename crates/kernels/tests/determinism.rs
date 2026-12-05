@@ -130,10 +130,18 @@ fn mul_add_is_fused_only_where_written() {
 }
 
 // Goal: a hundred conservative updates give the same state, and the same total, in every
-// build.
+// build, and that total is the inputs' total bit for bit, checked here rather than through a
+// second copy of a golden.
 #[test]
 fn advection_matches_golden() {
     let state = advect(inputs());
+    let total = sum_compensated(&state).to_bits();
     check("advected", checksum(&state), ADVECTED);
-    check("advected_total", sum_compensated(&state).to_bits(), ADVECTED_TOTAL);
+    check("advected_total", total, ADVECTED_TOTAL);
+    let input_total = sum_compensated(&inputs()).to_bits();
+    assert_eq!(
+        total, input_total,
+        "advected_total: {total:#018x}, the inputs' total {input_total:#018x}: the updates must \
+         conserve the compensated total bit for bit"
+    );
 }
