@@ -1200,7 +1200,7 @@ fn runs_mutants_once(command: &str) -> bool {
     });
     let rest = program.and_then(|start| words.get(start + 1..)).unwrap_or_default();
     let gamma = rest.iter().position(|word| *word == "gamma");
-    gamma.is_some_and(|at| rest.get(at + 1) != Some(&"list"))
+    gamma.is_some_and(|index| rest.get(index + 1) != Some(&"list"))
 }
 
 /// What `line`, a job's trimmed line, is read as a command: the text after `run:` on a `run:`
