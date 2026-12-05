@@ -1369,6 +1369,31 @@ mod tests {
         );
     }
 
+    // Goal: a package is written afresh: a case of an earlier package in the same directory is
+    // gone, and a path that is a file is an error, not a panic.
+    #[test]
+    fn packages_are_written_afresh() {
+        let case = |stem: &str| UiCase {
+            stem: stem.to_owned(),
+            is_test: false,
+            text: String::new(),
+            stderr: String::new(),
+        };
+        let scratch = Scratch::new("ratchet-ui-package");
+        let directory = scratch.root().join("package");
+        super::write_package(&directory, "cases", &[case("a"), case("b")]).expect("written");
+        assert!(directory.join("b.rs").exists(), "the first package has `b`");
+        super::write_package(&directory, "cases", &[case("a")]).expect("written again");
+        assert!(directory.join("a.rs").exists(), "the second package has `a`");
+        assert!(!directory.join("b.rs").exists(), "the earlier package's case is gone");
+        let file = scratch.root().join("a-file");
+        fs::write(&file, "").expect("a file");
+        assert!(
+            super::write_package(&file, "cases", &[case("a")]).is_err(),
+            "a file is no package"
+        );
+    }
+
     // Goal: a test-harness case is planted as a benchmark, which cargo compiles with `--test`
     // as the UI test does, so that a lint that fires only inside `#[test]` is checked; any
     // other case as an example; and the probe, drawn after the cases, as an integration test

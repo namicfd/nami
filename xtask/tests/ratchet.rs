@@ -67,6 +67,7 @@ exit "$code"
 ///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
 /// - `cargo dylint --path <tree>/lints ...` "lints" every `.rs` file of the package it runs in and
 ///   of its `tests/`, reporting each `line:column` of `<tree>/lints/src/fake-lint.txt` as JSON.
+///   With a `--manifest-path` other than that package's `Cargo.toml`, it is unexpected.
 /// - `cargo dylint --all -- --workspace ...`, which the head's `xtask dylint` runs, reports them in
 ///   human form on the examples, benchmarks and integration tests of the crates of the workspace it
 ///   runs in, in color while `CARGO_TERM_COLOR` is `always`, as rustc 1.100 colors them. As `cargo
@@ -120,6 +121,10 @@ if [ "$1" != dylint ]; then
     exit 101
 fi
 if [ "$2" = --path ]; then
+    if [ "$5 $6" != "--manifest-path $PWD/Cargo.toml" ]; then
+        echo "fake cargo: dylint on another manifest than $PWD/Cargo.toml: $*" >&2
+        exit 101
+    fi
     message='"reason":"compiler-message","message":{"code":{"code":"nami_fake"},"level":"error"'
     for file in *.rs tests/*.rs; do
         [ -e "$file" ] || continue
@@ -567,6 +572,23 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     assert_eq!(owned.unwrap().line(), "ratchet: pass (edit)", "a code owner's approval");
 }
 
+// Goal: a base with a workspace case has it run end to end: the verdict counts the workspace
+// corpus among its checks, which it can only when the head's tidy ran the case.
+#[test]
+fn a_workspace_case_is_run_end_to_end() {
+    let case = Case::new("workspace-case");
+    let fixture = "xtask/fixtures/workspace/expect-budget/none.passes.fixture";
+    let tree = "==> xtask/expect-budget.txt <==\n0\n==> docs/design/README.md <==\n# Policy \
+                decisions\n==> crates/demo/src/lib.rs <==\nfn plain() {}\n";
+    write(&case.base(), fixture, tree);
+    write(&case.head(), fixture, tree);
+    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
+    declare_module(&case.head(), "extra");
+    let outcome = case.run(NOTHING, "any");
+    assert!(outcome.checks.contains(&Check::WorkspaceCorpus), "{}", outcome.summary());
+    assert_eq!(outcome.failed, Vec::<String>::new(), "{}", outcome.summary());
+}
+
 // Goal: a data-only change that the rule-set check covers passes as additive: a new rule with
 // its ban row in the registry.
 #[test]
@@ -588,6 +610,8 @@ fn a_pure_new_ban_row_passes() {
     assert!(outcome.findings.is_empty(), "{}", outcome.summary());
     assert!(outcome.unproven.is_empty(), "{}", outcome.summary());
     assert_eq!(outcome.line(), "ratchet: pass (additive)", "{}", outcome.summary());
+    let no_lints = (Step::LintCorpus, "nothing below `lints/` changed".to_owned());
+    assert!(outcome.skipped.contains(&no_lints), "{:?}", outcome.skipped);
 }
 
 // Goal: a registry change counts as covered by the data checks only field by field: a
@@ -1554,6 +1578,20 @@ fn no_failed_step_drops_another_step_s_finding() {
         &mut tools,
         (&others, &alone, failing),
     );
+}
+
+// Goal: when the scope cannot be read, the class and the review gate still run: the review gate
+// needs no rule path to find a request for changes, so a failed scope never skips it.
+#[test]
+fn a_failed_scope_still_reaches_the_review_gate() {
+    let case = fault_case("scope-fails");
+    let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
+    let (base, head) = (case.base(), case.head());
+    let observed = observed_cleanly(&base, &head, &tools);
+    tools.faults = Faults { fail: Some(Step::Scope), ..Faults::default() };
+    let raw = judge_all(&base, &head, &observed, &tools);
+    assert!(raw.has_failed(Step::Scope), "{:?}", raw.failed);
+    assert!(raw.reached.contains(&Step::ReviewGate), "{}", raw.summary());
 }
 
 // Goal: as `no_failed_step_drops_another_step_s_finding`, for each step S of the second half of

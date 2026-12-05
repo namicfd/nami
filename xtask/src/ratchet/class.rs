@@ -1044,10 +1044,11 @@ fn normal(stream: TokenStream) -> String {
             }
             TokenTree::Group(group) => {
                 let (open, close) = match group.delimiter() {
-                    Delimiter::Parenthesis => ("(", ")"),
+                    // Text parsed from source has no `None`-delimited group: one comes only
+                    // from a macro expansion, which this walk never sees.
+                    Delimiter::Parenthesis | Delimiter::None => ("(", ")"),
                     Delimiter::Brace => ("{", "}"),
                     Delimiter::Bracket => ("[", "]"),
-                    Delimiter::None => ("", ""),
                 };
                 words.push(open.to_owned());
                 pending.push(Piece::Close(close));
@@ -1122,7 +1123,7 @@ fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> 
             Ok("the test module".to_owned())
         }
         syn::Item::Mod(module) => named("mod", &module.ident),
-        syn::Item::Impl(block) => header(path, text, block.span(), block.brace_token.span.open()),
+        syn::Item::Impl(block) => Ok(header(text, block.span(), block.brace_token.span.open())),
         other @ (syn::Item::ExternCrate(_)
         | syn::Item::ForeignMod(_)
         | syn::Item::Macro(_)
@@ -1134,14 +1135,15 @@ fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> 
 }
 
 /// The normalised text of `text` from the start of `span` to the start of `open`: an item's
-/// attributes and header up to its opening brace.
-fn header(path: &str, text: &str, span: Span, open: Span) -> Result<String, String> {
+/// attributes and header up to its opening brace. Both spans come from parsing `text`, so the
+/// range lies in it, and the header of an item that parsed ends before its body's brace with
+/// its delimiters balanced, so it lexes.
+fn header(text: &str, span: Span, open: Span) -> String {
     let range = span.byte_range().start..open.byte_range().start;
-    let source =
-        text.get(range).ok_or_else(|| format!("{path}: a header lies outside its file"))?;
-    let tokens: TokenStream =
-        source.parse().map_err(|error| format!("{path}: a header does not lex: {error}"))?;
-    Ok(normal(tokens))
+    assert!(range.start <= range.end, "an item starts before its opening brace");
+    let source = text.get(range).expect("a parsed item's header lies in its file");
+    let tokens: TokenStream = source.parse().expect("a parsed item's header lexes");
+    normal(tokens)
 }
 
 /// A short name of an `impl` for messages: `Visitor`, or `<Visitor as Visit>`.
@@ -1392,11 +1394,10 @@ impl Existing<'_> {
         };
         // A report list is `&mut` or a binding of the body, which a shared parameter never is.
         assert!(places.lists.is_disjoint(&places.shared), "a shared parameter is no report list");
-        let path = self.code.path.clone();
         let base_open = before.block.brace_token.span.open();
         let head_open = after.block.brace_token.span.open();
-        if header(&path, &self.base.text, before.span, base_open)?
-            != header(&path, &self.head.text, after.span, head_open)?
+        if header(&self.base.text, before.span, base_open)
+            != header(&self.head.text, after.span, head_open)
         {
             self.edit(&format!("the signature or attributes of `{name}` changed"));
             return Ok(());
@@ -2283,6 +2284,7 @@ mod tests {
             "    visitor.violations.extend(extra_rule(&visitor.violations.split_off(0)));\n",
             "    visitor.take().extend(extra_rule(&path));\n",
             "    visitor.violations.extend(extra_rule(&<Path as Lookup>::ROOT));\n",
+            "    visitor.violations.extend(#[cfg(any())] extra_rule(&path));\n",
         ];
         for (index, call) in calls.iter().enumerate() {
             let head = format!("{}{rule}", replaced(&base, visit, &format!("{visit}{call}")));
@@ -2291,6 +2293,23 @@ mod tests {
             let found = class.edits.iter().any(|edit| edit.contains("`check`"));
             assert!(found, "{call}: {:?}", class.edits);
         }
+    }
+
+    // Goal: each new item adds its own name: two functions and three lints, added one by one,
+    // give two functions and three lints, however many names came before.
+    #[test]
+    fn new_names_count_each_item_once() {
+        let text = "fn first() {}\nfn second() {}\n\
+                    dylint_linting::declare_lint! { pub NAMI_A, Deny, \"a\" }\n\
+                    dylint_linting::declare_lint! { pub NAMI_B, Deny, \"b\" }\n\
+                    dylint_linting::declare_lint! { pub NAMI_C, Deny, \"c\" }\n";
+        let file = syn::parse_file(text).expect("the items parse");
+        let mut names = super::NewNames::default();
+        for item in &file.items {
+            names.add("lints/src/new.rs", item);
+        }
+        assert_eq!(names.functions.len(), 2, "{names:?}");
+        assert_eq!(names.lints.len(), 3, "{names:?}");
     }
 
     // Goal: a new lint is additive in the layout that tidy's `lint-library-order` keeps: its
