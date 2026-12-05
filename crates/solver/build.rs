@@ -12,8 +12,12 @@
 //!
 //! Under Bazel (`NAMI_BUILD_SYSTEM=bazel`), the script runs in a sandbox without the checkout's
 //! git. It reads the lockfile at `NAMI_CARGO_LOCK`, and `bazel/cargo_package.bzl` gives the
-//! library the commit and the dirty flag itself, so the script must not set them too. Any
-//! failure fails the build: an output never records a field that was not measured.
+//! library the commit and the dirty flag itself, so the script must not set them too. A cargo
+//! build cannot take that branch: cargo sets `CARGO_MANIFEST_PATH` for a build script and
+//! `rules_rust` does not, so `NAMI_BUILD_SYSTEM=bazel` under cargo fails the build. Under cargo,
+//! the lockfile is always the workspace's `Cargo.lock`, and the commit and the dirty flag always
+//! come from git. Any failure fails the build: an output never records a field that was not
+//! measured.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -37,23 +41,28 @@ enum BuildSystem {
 
 fn main() {
     println!("cargo:rerun-if-env-changed=NAMI_BUILD_SYSTEM");
-    println!("cargo:rerun-if-env-changed=NAMI_CARGO_LOCK");
     let system = match env::var("NAMI_BUILD_SYSTEM") {
         Ok(value) if value == "bazel" => BuildSystem::Bazel,
         Err(env::VarError::NotPresent) => BuildSystem::Cargo,
         other => panic!("NAMI_BUILD_SYSTEM must be `bazel` or unset, not {other:?}"),
     };
+    let under_cargo = env::var_os("CARGO_MANIFEST_PATH").is_some();
+    assert_eq!(
+        system == BuildSystem::Cargo,
+        under_cargo,
+        "NAMI_BUILD_SYSTEM=bazel is set by Bazel only: cargo sets CARGO_MANIFEST_PATH for a build \
+         script, so unset NAMI_BUILD_SYSTEM for a cargo build"
+    );
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
     let shown = manifest.display();
     assert!(manifest.is_dir(), "CARGO_MANIFEST_DIR is the package's directory: {shown}");
-    let lockfile = match env::var_os("NAMI_CARGO_LOCK") {
-        Some(path) => PathBuf::from(path),
-        None => manifest.join("../../Cargo.lock"),
+    let lockfile = match system {
+        BuildSystem::Cargo => manifest.join("../../Cargo.lock"),
+        BuildSystem::Bazel => {
+            let named = env::var_os("NAMI_CARGO_LOCK");
+            PathBuf::from(named.expect("under Bazel, NAMI_CARGO_LOCK names the lockfile"))
+        }
     };
-    assert!(
-        system == BuildSystem::Cargo || env::var_os("NAMI_CARGO_LOCK").is_some(),
-        "under Bazel, NAMI_CARGO_LOCK names the lockfile"
-    );
     emit("NAMI_BUILD_RUSTC", &rustc_version());
     emit("NAMI_BUILD_CARGO_LOCK", &lockfile_hash(&lockfile));
     let target = env::var("TARGET").expect("cargo and rules_rust set TARGET for a build script");
