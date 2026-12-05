@@ -544,7 +544,7 @@ impl GitHubCli {
     /// and the variable itself is removed from gh's environment.
     #[must_use]
     pub fn with_token_from(root: &Path, variable: &'static str) -> Self {
-        assert!(!variable.is_empty(), "a variable other than GH_TOKEN");
+        assert!(!variable.is_empty(), "a variable is named");
         assert_ne!(variable, "GH_TOKEN", "a variable other than GH_TOKEN");
         assert!(!root.as_os_str().is_empty(), "gh runs in a checkout");
         Self { root: root.to_path_buf(), token_variable: Some(variable), hidden: None }
@@ -561,7 +561,7 @@ impl GitHubCli {
     /// the token it holds.
     #[must_use]
     pub fn hiding(self, variable: &'static str) -> Self {
-        assert!(!variable.is_empty(), "a variable other than GH_TOKEN");
+        assert!(!variable.is_empty(), "a variable is named");
         assert_ne!(variable, "GH_TOKEN", "a variable other than GH_TOKEN");
         assert!(self.token_variable.is_none(), "a client with its own token hides it already");
         Self { hidden: Some(variable), ..self }

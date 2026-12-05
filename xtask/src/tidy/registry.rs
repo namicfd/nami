@@ -210,12 +210,17 @@ pub const RULES: &[Rule] = &[
         detail: "Parses the condition of every `assert!`, whatever its path, and reads the \
                  operator at its top, so `assert!(!(a && b))` and a disjunction of comparisons \
                  are not reported. A comparison with a float literal on either side, such as \
-                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is left to `clippy::float_cmp`, \
-                 and so is one of two float values that are not literals, which is reported. \
-                 Exempt: const contexts (constants, statics, `const fn` bodies and `const` \
-                 blocks), where `assert_eq!` cannot run, and `lints/ui/`, whose files are \
-                 compiler test input. Not read: `debug_assert!`, a condition that does not \
-                 parse as an expression, and assertions inside a `macro_rules!` body.",
+                 `assert!(x == 0.0)` or `assert!(x != -1.0)`, is not reported: \
+                 `clippy::float_cmp` covers it. The rule sees no types, so it does report \
+                 `==` or `!=` between two float values that are not literals, and its message \
+                 says to compare floats within a named tolerance, because `float_cmp` does not \
+                 look inside `assert_eq!`. Exempt: const contexts (constants, statics, \
+                 `const fn` bodies and `const` blocks), where `assert_eq!` cannot run, and \
+                 `lints/ui/`, whose files are compiler test input. Not read: `debug_assert!`, \
+                 a condition that does not parse as an expression, an `assert!` inside another \
+                 macro's arguments (a `macro_rules!` body, or a closure in another \
+                 `assert!`'s condition), and a condition bound to a name first, as in \
+                 `let both = a && b; assert!(both)`.",
         reference: "TIGER_STYLE.md, Assertions",
     },
     Rule {

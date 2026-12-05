@@ -46,9 +46,10 @@ const COMMENT_SENTENCE: &str = "comment-sentence";
 /// question mark.
 const SENTENCE_ENDS: [char; 3] = ['.', ':', '?'];
 
-/// Reports every comment block on lines of its own that does not start with a capital letter
-/// or a code span, on its first line, and every one that does not end with `.`, `:`, `?` or a
-/// fenced code block, on its last line.
+/// Reports every comment block on lines of its own that does not start as a sentence, on its
+/// first line, and every one that does not end with `.`, `:`, `?` or a fenced code block, on
+/// its last line. A sentence starts as [`starts_sentence`] says, and one in parentheses may end
+/// the block as `.)`.
 ///
 /// A block is a run of `//`, `///` or `//!` comments of one kind on consecutive lines, as in
 /// `comment-history`, but a comment after code on its line is no part of one: an end-of-line
@@ -66,8 +67,9 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         .into_iter()
         .filter(|comment| !comment.trailing && !is_header(comment))
         .collect();
+    let blocks = comment_blocks(&comments);
     let mut violations = Vec::new();
-    for block in comment_blocks(&comments) {
+    for &block in &blocks {
         let fenced = fenced_lines(block);
         let mut lines = block.iter().zip(&fenced).filter(|&(comment, &is_code)| {
             let content = comment.content.trim();
@@ -79,8 +81,9 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
         };
         let (closing, &closes_code) = lines.next_back().unwrap_or((opening, &false));
         if !starts_sentence(opening) {
-            let message = "a comment on a line of its own starts with a capital letter or a \
-                           code span: it is a sentence (TIGER_STYLE.md, Comments)";
+            let message = "a comment on a line of its own starts with a capital letter, a \
+                           numeral, a code span or an intra-doc link to code, or in a doc \
+                           comment a heading: it is a sentence (TIGER_STYLE.md, Comments)";
             violations.push(Violation::new(path, opening.line, COMMENT_SENTENCE, message));
         }
         // A sentence in parentheses ends inside them: `(.. says why.)`.
@@ -92,7 +95,7 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
             violations.push(Violation::new(path, closing.line, COMMENT_SENTENCE, message));
         }
     }
-    assert!(violations.len() <= comments.len() * 2, "at most two reports per comment block");
+    assert!(violations.len() <= blocks.len() * 2, "at most two reports per comment block");
     violations
 }
 
@@ -100,12 +103,13 @@ fn comment_sentences(path: &Path, text: &str) -> Vec<Violation> {
 /// intra-doc link to code such as ``[`check`]``, or, in a doc comment, a Markdown heading.
 fn starts_sentence(comment: &LineComment<'_>) -> bool {
     let start = comment.content.trim_start();
+    assert!(!start.is_empty(), "blank lines are skipped before a block's ends are read");
     let is_heading = comment.marker != "//" && start.starts_with('#');
     let starts = start
         .starts_with(|next: char| next.is_uppercase() || next.is_ascii_digit() || next == '`')
         || start.starts_with("[`")
         || is_heading;
-    assert!(!starts || !start.is_empty(), "an empty comment starts no sentence");
+    assert!(!is_heading || starts, "a doc heading starts a sentence");
     starts
 }
 
@@ -233,7 +237,7 @@ fn line_comments(text: &str) -> Vec<LineComment<'_>> {
 /// The line comment `body`, which starts with `//`, on `line`, as if it stood on a line of its
 /// own: the caller says whether code precedes it.
 fn line_comment(body: &str, line: u32) -> LineComment<'_> {
-    assert!(body.starts_with("//"), "a line comment is one line");
+    assert!(body.starts_with("//"), "a line comment starts with `//`");
     assert!(!body.contains('\n'), "a line comment is one line");
     let (marker, content) = if body.starts_with("///") && !body.starts_with("////") {
         ("///", &body[3..])
@@ -1521,7 +1525,7 @@ fn key_step_problems(step: &[(usize, usize, &str)]) -> Vec<(usize, String)> {
 /// True if `code` has the YAML key `key`, quoted or not and in any case: followed by `:`, at the
 /// start or after a space, `{` or `,`.
 fn names_yaml_key(code: &str, key: &str) -> bool {
-    assert!(!key.is_empty(), "a key is lower-case");
+    assert!(!key.is_empty(), "a key is not empty");
     assert_eq!(key, key.to_ascii_lowercase(), "a key is lower-case");
     let lower = code.to_ascii_lowercase();
     let spellings = [key.to_owned(), format!("\"{key}\""), format!("'{key}'")];

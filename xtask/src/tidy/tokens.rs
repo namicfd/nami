@@ -4,8 +4,12 @@
 //! so a syntax rule sees neither `assert!(libm::sqrt(x) > 0.0)` nor
 //! `#[cfg_attr(all(), expect(..))]`. The rules here read those tokens directly.
 //!
-//! Token trees nest. Every walk here uses an explicit work list with a bound and no recursion,
-//! because the no-recursion lint also checks `xtask` (ADR-0006).
+//! Token trees nest. Every walk over tokens here uses an explicit work list with a bound and no
+//! recursion, because the no-recursion lint also checks `xtask` (ADR-0006). The one walk over a
+//! syntax tree, the `assertion-shape` rule's search for `assert!` invocations, goes through
+//! `syn::visit` under the tooling exception that `rust_source` states: the depth is bounded by
+//! the nesting of one file, and the recursion happens inside `syn`. That rule then reads each
+//! condition's tokens.
 
 use std::path::Path;
 
@@ -123,8 +127,16 @@ impl AssertionShape {
     /// The fix that the report names.
     const fn fix(self) -> &'static str {
         match self {
-            Self::Equality => "write `assert_eq!(a, b, ..)`, which prints both sides",
-            Self::Inequality => "write `assert_ne!(a, b, ..)`, which prints both sides",
+            Self::Equality => {
+                "write `assert_eq!(a, b, ..)`, which prints both sides. If the sides are \
+                 floats, compare within a named tolerance instead: `assert_eq!` is only for \
+                 an exact sentinel or a bitwise determinism test"
+            }
+            Self::Inequality => {
+                "write `assert_ne!(a, b, ..)`, which prints both sides. If the sides are \
+                 floats, compare within a named tolerance instead: `assert_ne!` is only for \
+                 an exact sentinel or a bitwise determinism test"
+            }
             Self::Conjunction => {
                 "write one assertion per condition, which says which of them failed"
             }

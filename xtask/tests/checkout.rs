@@ -79,7 +79,7 @@ if [ -e rustfmt-fails ]; then
     echo "error: rustfmt with $toolchain did not finish" >&2
     exit 1
 fi
-echo "// Formatted by $toolchain."
+echo "// formatted by $toolchain"
 cat
 "#;
 
@@ -868,7 +868,7 @@ fn rust_files_in_a_worktree_are_formatted_by_its_toolchain() {
     let stderr = String::from_utf8_lossy(&edited.stderr);
     assert_eq!(edited.status.code(), Some(0), "the formatted file is clean: {stderr}");
     let formatted = fs::read_to_string(&source).unwrap();
-    let by_nightly = format!("// Formatted by {SCRATCH_NIGHTLY}.\n");
+    let by_nightly = format!("// formatted by {SCRATCH_NIGHTLY}\n");
     assert_eq!(formatted, format!("{by_nightly}fn a() {{}}\n"), "with the pinned nightly");
     let arguments = format!("+{SCRATCH_NIGHTLY} --edition 2024 --emit stdout");
     let pinned = format!("{}|||{arguments}", worktree.display());
@@ -947,7 +947,7 @@ fn a_detached_worktree_gets_the_project_rules() {
     let formatted = scratch.hook("post-edit", &edit_payload(&project, &source), &toolchain);
     assert_eq!(formatted.status.code(), Some(0), "the Rust file is formatted and clean");
     let text = fs::read_to_string(&source).unwrap();
-    let expected = format!("// Formatted by {SCRATCH_NIGHTLY}.\nfn a() {{}}\n");
+    let expected = format!("// formatted by {SCRATCH_NIGHTLY}\nfn a() {{}}\n");
     assert_eq!(text, expected, "by the project, with the pinned nightly");
     assert_eq!(cargo_calls(&detached), Vec::<String>::new(), "none of its code ran");
 }

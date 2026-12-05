@@ -1762,8 +1762,8 @@ mod tests {
         for (case, fake) in filed.iter().enumerate() {
             let output = run(fake, &["failed", "--run", "900"]).expect("filed");
             assert!(output.starts_with("filed #70"), "case {case}: {output}");
-            let untouched = fake.enqueued.borrow().is_empty() && fake.posted.borrow().is_empty();
-            assert!(untouched, "case {case}: nothing re-queued or commented");
+            assert!(fake.enqueued.borrow().is_empty(), "case {case}: nothing re-queued");
+            assert!(fake.posted.borrow().is_empty(), "case {case}: nothing commented");
         }
         let raw = "HTTP 503: 503 Egress is over the account limit.\nratchet: no verdict\n";
         assert!(!super::requeue::is_transient(raw), "the raw 503 line alone is not transient");
@@ -1785,9 +1785,9 @@ mod tests {
         let output = run(&late, &["failed", "--run", "900"]).unwrap();
         assert!(output.contains("re-queued at"), "{output}");
         assert!(output.contains("nothing to file"), "{output}");
-        let untouched = late.enqueued.borrow().is_empty() && late.posted.borrow().is_empty();
-        assert!(untouched, "no second re-queue, no issue");
-        assert!(late.filed.borrow().is_empty(), "no second re-queue, no issue");
+        assert!(late.enqueued.borrow().is_empty(), "no second re-queue");
+        assert!(late.posted.borrow().is_empty(), "no second comment");
+        assert!(late.filed.borrow().is_empty(), "no issue");
 
         let refused = Fake { enqueue: Enqueue::Refused, ..transient() };
         let again = run(&refused, &["failed", "--run", "900"]).unwrap();

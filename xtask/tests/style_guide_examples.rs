@@ -432,7 +432,10 @@ fn hidden_code_is_rejected() {
     ];
     for (text, line, phrase) in hidden {
         let payload = panic::catch_unwind(|| blocks(text)).expect_err(text);
-        let message = payload.downcast_ref::<String>().map_or("", String::as_str);
+        let panicked = payload.downcast_ref::<String>().map_or("", String::as_str);
+        // An `assert_eq!` puts its own words before the report.
+        let message =
+            panicked.strip_prefix("assertion `left == right` failed: ").unwrap_or(panicked);
         let place = format!("docs/TIGER_STYLE.md:{line}: ");
         assert!(message.starts_with(&place), "{text}: {message}");
         assert!(message.contains(phrase), "{text}: {message}");
@@ -613,11 +616,8 @@ fn blocks(text: &str) -> Vec<Block> {
         open = match (open.take(), fence) {
             (Some((block, opener)), Some(rest)) => {
                 lists.after_text = false;
-                // The message is the report, which starts with the place, so it stays in
-                // `assert!`, whose message is not prefixed as `assert_eq!`'s is.
-                let at_opener = indent == opener;
-                assert!(
-                    at_opener,
+                assert_eq!(
+                    indent, opener,
                     "{STYLE_GUIDE}:{number}: close a code block with a bare `{FENCE}` at the \
                      indentation of its opener, which is {opener} spaces"
                 );
