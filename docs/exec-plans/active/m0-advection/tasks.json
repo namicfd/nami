@@ -50,7 +50,7 @@
         "xtask::crate_graph::kernels_depends_only_on_base_and_libm",
         "xtask::crate_graph::reference_depends_only_on_base"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "claim-session-id",
