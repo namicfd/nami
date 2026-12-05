@@ -51,8 +51,9 @@ the owner.
 ## Order
 
 Most of the plan is one line, inserted into the guardrails chain between `doc-example-sync` and
-`usize-alias`. A few tasks run beside it, and M0 starts after `rustdoc-gate`, `miri` and
-`test-cheat-lints`, not at the end. A `*` marks the tasks that merge on the ratchet's proof:
+`usize-alias`. A few tasks run beside it. Since 2026-12-05 M0 runs beside this plan too:
+`m0-scaffold` waits only for `assertion-comment-shape`, and `miri` and `rustdoc-gate` wait for
+M0's code where they share its paths. A `*` marks the tasks that merge on the ratchet's proof:
 
 ```
 clippy-fixtures ── doc-example-sync ──┬─ rustfmt-nightly ── lints-shadowing-visibility
@@ -62,11 +63,12 @@ lints-signatures-division ── taskui-scaffold (tracking-view) ── naming-r
 naming-rules ── kernel-shape* ── assertion-comment-shape
 assertion-comment-shape ─┬─ literal-and-cfg-forms* ──┐
                          ├─ same-type-params* ───────┴─ bans-and-file-rules ── rustdoc-gate
-                         └─ test-integrity ── miri ── rustdoc-gate (beside them)
+                         ├─ test-integrity ── miri ── rustdoc-gate (beside them)
+                         └─ m0-scaffold (m0-advection): M0 runs beside this plan
 same-type-params* ── test-cheat-lints* (beside the bans and rustdoc-gate)
-rustdoc-gate ─┬─ m0-scaffold (m0-advection, also after miri and test-cheat-lints): M0 runs
-              │  beside the rest of this plan
-              └─ markdown-title* ── retag-style-guide (also after test-cheat-lints)
+m0-update (m0-advection) ── miri
+m0-restart, m0-wire-references (m0-advection) ── rustdoc-gate
+rustdoc-gate ── markdown-title* ── retag-style-guide (also after test-cheat-lints)
 retag-style-guide ── review-tag-ratchet* ── usize-alias (guardrails)
 determinism-hash (guardrails, after M0's commands) ── determinism-matrix
 ```
@@ -103,7 +105,17 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   `mutants-required` instead of before it, and the way-out messages, now part of
   `test-integrity`, come before `miri` instead of after it. The kept IDs are those that
   other plans name (`rustfmt-nightly`, `miri`, `rustdoc-gate`) and `test-integrity`.
-- **Beside M0.** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
+- **M0 no longer waits for this plan (2026-12-05).** The maintainer made M0 the main focus, asked
+  through his supervisor session: M0 starts now, and this plan continues beside it, one task at
+  a time. This replaces the waits that the bullets above and below describe. Where the plans
+  share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`, whose
+  `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri` waits for `m0-update`, since both
+  own files of `crates/base` and `crates/kernels`; and `rustdoc-gate`, which owns all of
+  `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code. So
+  `rustdoc-gate` and everything after it, guardrails' `usize-alias` and tracking-view's
+  `taskui-model` included, wait for M0's code. The cost: a rule of this plan that lands after
+  M0 code fires on it, and its PR fixes that code in the same PR, never narrowing the rule.
+- **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and `review-tag-ratchet`, which
   check documents, and none of which owns a path of M0's code. `retag-style-guide` and M0's
   `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails chain keeps them apart.
 - **Beside the line.** `test-integrity` and `miri` share no path with `literal-and-cfg-forms`,
@@ -735,7 +747,8 @@ before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and 
 owner. The first also extends the queue tooling; the second adds the
 toolchain's target and may mark crate tests that Miri cannot run. It owns every file of
 `crates/kernels` except `math.rs`, which `bans-and-file-rules` edits beside it; the three tests
-there are plain arithmetic that Miri runs. If the first needs shards, split it out first, as the
+there are plain arithmetic that Miri runs. Since 2026-12-05 it waits for M0's `m0-update`, so
+that M0's edits to those files land first. If the first needs shards, split it out first, as the
 note after the table says.
 
 #### Mutants required
@@ -891,7 +904,8 @@ Two parts, in this order: what a file cites exists (the task `citations-exist` b
 then the crate headers and rustdoc with warnings denied. Both are checks of the documentation and
 the crate roots across the whole tree: the first that what a file cites exists, the second that
 each crate root has its fixed header and that rustdoc, broken intra-doc links included, warns
-about nothing. Both wait for the owner.
+about nothing. Both wait for the owner. Since 2026-12-05 it waits for M0's `m0-restart` and
+`m0-wire-references`, so it checks, and fixes, all of M0's code.
 
 #### Citations exist
 

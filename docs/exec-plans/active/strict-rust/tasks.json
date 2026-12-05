@@ -341,7 +341,8 @@
       "id": "miri",
       "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises; Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
       "depends_on": [
-        "test-integrity"
+        "test-integrity",
+        "m0-update"
       ],
       "owner_paths": [
         ".github/workflows/mutants.yml",
@@ -376,7 +377,9 @@
       "title": "Every ADR, path, style-guide section, rule id and xtask command that a file cites exists, and every #[expect] reason cites a record; every nami crate root starts with the fixed header for its kind, and just check runs rustdoc with warnings denied (ADR-0033)",
       "depends_on": [
         "bans-and-file-rules",
-        "miri"
+        "miri",
+        "m0-restart",
+        "m0-wire-references"
       ],
       "owner_paths": [
         "justfile",

@@ -4,9 +4,7 @@
       "id": "m0-scaffold",
       "title": "Crate structure for M0: the mesh crate, empty modules, dependencies, and a test over the crate graph (ADR-0038)",
       "depends_on": [
-        "rustdoc-gate",
-        "miri",
-        "test-cheat-lints"
+        "assertion-comment-shape"
       ],
       "owner_paths": [
         "Cargo.lock",

@@ -234,7 +234,7 @@ the code of M0 runs in parallel beside it.
 ## Order
 
 ```
-rustdoc-gate, miri, test-cheat-lints (strict-rust) ── m0-scaffold
+assertion-comment-shape (strict-rust) ── m0-scaffold
 claim-session-id (beside clippy-fixtures) ── thresholds-file (also after m0-scaffold)
 m0-scaffold ─┬─ thresholds-file ── reference-suite ── m0-reference-advection
              ├─ m0-rows ─┬─ m0-reconstruct ─┐                                      │
@@ -247,28 +247,20 @@ m0-time-loop ─┬─ m0-wire-references (also after m0-reference-advection)
               ├─ m0-cli (also after m0-output, m0-diagnostics) ── m0-restart
               └─ alloc-after-init (guardrails)
 m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
+m0-update ── miri (strict-rust);   m0-restart, m0-wire-references ── rustdoc-gate (strict-rust)
 glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
 ```
 
-`m0-scaffold` waits for `rustdoc-gate` and `miri` of `strict-rust`, not for the whole plan: the
-maintainer put that plan first (2026-11-28), and #115 narrowed the wait on 2026-11-29, as that
-plan records. It also waits for `test-cheat-lints`, whose dylint lints check `crates/` and,
-since that plan's re-plan for parallelism on 2026-12-03, run beside `rustdoc-gate` instead of
-before it. By then every rule of that plan that checks code in `crates/`, and its guards
-against weakened tests, have landed, so M0's code is written under them. Only three rules that
-check documents land beside M0, and no later task of that plan owns a path of M0's code.
-On 2026-12-02 the maintainer moved the tracking-view plan's `taskui-scaffold` into strict-rust's
-line, so `m0-scaffold` waited for it through `naming-rules`. The scaffold stalled the same day
-(#288), and by the maintainer's fallback it left the line again. The maintainer then decided on
-#288 (2026-12-02) that the tracking-view plan's `lints-nightly-port` and then `taskui-scaffold`
-go into strict-rust's line right after `lints-signatures-division`, accepting that M0 slips by
-these two tasks, with the same fallback. The port stalled on 2026-12-02 (#309), and by that
-fallback both left the line again. The maintainer then decided on #309 (2026-12-03) that the
-lints stay on their nightly and `just dylint` skips `apps/` (the scaffold skips its one app,
-`taskui`, by name, under a policy ADR), so the scaffold goes back into
-strict-rust's line after `lints-signatures-division` without the port: `m0-scaffold` waits for it
-through `naming-rules`, and M0 slips by that one task. The port stays out of the line, and M0
-does not wait for it, as both plans record.
+Since 2026-12-05 `m0-scaffold` no longer waits for `rustdoc-gate`, `miri` and `test-cheat-lints`
+of `strict-rust`: the maintainer made M0 the main focus, asked through his supervisor session,
+and strict-rust continues beside it, one task at a time. Before, M0 waited for those three so
+that its code would be written under that plan's rules (the maintainer put that plan first on
+2026-11-28, and #115 narrowed the wait on 2026-11-29); the strict-rust plan records the history.
+Where the plans share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`,
+whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for `m0-update`; and `rustdoc-gate`,
+which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`. The cost: a
+strict-rust rule that lands after M0 code fires on it, and its PR fixes that code in the same PR,
+never narrowing the rule.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
 also run beside M0, as they did before #115; M0 code they fire on is fixed in their own PRs.
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
