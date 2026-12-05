@@ -270,7 +270,11 @@ impl Code {
             let Some(text) = side else {
                 return Ok(None);
             };
-            let file = syn::parse_file(&text)
+            // `parse_str`, not `parse_file`: `parse_file` strips a leading byte order mark or
+            // shebang line before it lexes, so its spans count from after it and do not index
+            // `text`, which `header` slices. `parse_str` skips a byte order mark but counts
+            // from the start of `text`, and refuses a shebang line as not Rust.
+            let file = syn::parse_str::<syn::File>(&text)
                 .map_err(|error| format!("{path} does not parse: {error}"))?;
             Ok(Some(Side { text, file }))
         };
@@ -1135,9 +1139,9 @@ fn item_key(path: &str, text: &str, item: &syn::Item) -> Result<String, String> 
 }
 
 /// The normalised text of `text` from the start of `span` to the start of `open`: an item's
-/// attributes and header up to its opening brace. Both spans come from parsing `text`, so the
-/// range lies in it, and the header of an item that parsed ends before its body's brace with
-/// its delimiters balanced, so it lexes.
+/// attributes and header up to its opening brace. Both spans come from parsing all of `text`
+/// (`Code::read`), so the range lies in it, and the header of an item that parsed ends before its
+/// body's brace with its delimiters balanced, so it lexes.
 fn header(text: &str, span: Span, open: Span) -> String {
     let range = span.byte_range().start..open.byte_range().start;
     assert!(range.start <= range.end, "an item starts before its opening brace");
@@ -2295,8 +2299,32 @@ mod tests {
         }
     }
 
+    // Goal: the spans of a side index its whole text: after a byte order mark, the `impl`
+    // headers are those of the same items without it; a shebang line does not parse.
+    #[test]
+    fn spans_index_the_whole_text() {
+        let items = "impl A {}\n// —\nimpl B for C {}\n";
+        let keys = |text: String| -> Vec<String> {
+            let code = super::Code::read("lints/src/a.rs", None, Some(text)).unwrap();
+            let side = code.head.expect("the head side");
+            side.file
+                .items
+                .iter()
+                .map(|item| super::item_key("a.rs", &side.text, item).unwrap())
+                .collect()
+        };
+        let plain = keys(items.to_owned());
+        assert_eq!(plain.len(), 2, "{plain:?}");
+        assert_eq!(keys(format!("\u{feff}{items}")), plain, "a byte order mark");
+        let shebang =
+            super::Code::read("lints/src/a.rs", None, Some(format!("#!/bin/sh\n{items}")));
+        let error = shebang.err().expect("a shebang line does not parse");
+        assert!(error.starts_with("lints/src/a.rs does not parse"), "{error}");
+    }
+
     // Goal: each new item adds its own name: two functions and three lints, added one by one,
-    // give two functions and three lints, however many names came before.
+    // give two functions and three lints, and `add`'s check that an item defines at most one
+    // name holds however many names came before, which a wrong count of them would trip.
     #[test]
     fn new_names_count_each_item_once() {
         let text = "fn first() {}\nfn second() {}\n\

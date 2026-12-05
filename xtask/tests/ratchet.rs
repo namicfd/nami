@@ -573,7 +573,8 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
 }
 
 // Goal: a base with a workspace case has it run end to end: the verdict counts the workspace
-// corpus among its checks, which it can only when the head's tidy ran the case.
+// corpus among its checks, and nothing fails, which it would if the head's tidy had not run the
+// case, since the judge compares the number of runs with the base's cases.
 #[test]
 fn a_workspace_case_is_run_end_to_end() {
     let case = Case::new("workspace-case");
@@ -1580,8 +1581,8 @@ fn no_failed_step_drops_another_step_s_finding() {
     );
 }
 
-// Goal: when the scope cannot be read, the class and the review gate still run: the review gate
-// needs no rule path to find a request for changes, so a failed scope never skips it.
+// Goal: when the scope cannot be read, the review gate still runs: it needs no rule path to
+// find a request for changes, so a failed scope never skips it.
 #[test]
 fn a_failed_scope_still_reaches_the_review_gate() {
     let case = fault_case("scope-fails");
