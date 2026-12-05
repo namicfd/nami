@@ -42,6 +42,9 @@ fails hard there instead (ADR-20261204-1959: fail hard, one path, least machiner
   `the_gate_runs_with_bazel_where_the_checkout_has_a_bazel_build` covers no build, no
   bazelisk, a bazelisk that is not executable, one with another sha256, and the pinned one on
   `PATH` and in `tools-local/`, and checks that the failure names the fix.
+  `a_bazel_build_without_bazelisk_fails_the_stop` in `xtask/tests/checkout.rs` runs the hook
+  in a scratch checkout with `MODULE.bazel` and no bazelisk on `PATH`: the stop is blocked
+  with the fix in its message, and `just` never runs.
 
 ## Consequences
 
