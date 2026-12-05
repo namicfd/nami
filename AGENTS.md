@@ -84,10 +84,11 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 - **Simple means less machinery, not quieter failure.** Build nothing special to soften a
   failure: no quiet skips, shadow or side-by-side runs, trial periods or extra toggles. Let it
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
-  optimisations: without them everything still works, only slower. When the goal is to save
-  resources, switch over rather than run old and new side by side. Do not add an expensive
-  check, such as mutation testing, to every PR, or make one blocking there, unless it becomes
-  very cheap; until ADR-20261204-2002 is superseded, no mutation testing runs on a PR.
+  optimisations: without them everything still works, only slower. Old and new never run side
+  by side, whatever the goal, GitHub's runners included: switch over, and keep one switch back
+  (ADR-20261205-0442). Do not add an expensive check, such as mutation testing, to every PR,
+  or make one blocking there, unless it becomes very cheap; until ADR-20261204-2002 is
+  superseded, no mutation testing runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle
   that silences a check or skips a test still breaks "When a check fails".
 - **A short, known gap in a safeguard is acceptable during a migration** when its fix is already

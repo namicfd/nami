@@ -139,7 +139,9 @@ Each reviewer ends with a `FINDINGS … END` block.
      that only asks for one, and drop that request from a finding. A pull request that adds
      such machinery gets a finding that asks for the simpler design: let it fail hard, with
      one plain switch or fallback back, or run the expensive check less often than on every
-     pull request (the ADR's points 2 and 5). The blocking cases above are unchanged (the ADR's point 8): failing hard means a check
+     pull request (the ADR's points 2 and 5). A pull request that runs old and new side by
+     side gets that finding whatever its reason, GitHub's runners included: switch over, with
+     one switch back (ADR-20261205-0442). The blocking cases above are unchanged (the ADR's point 8): failing hard means a check
      fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
      or skips a test still blocks, and a finding that is a blocking case still blocks
      whatever its fix.
