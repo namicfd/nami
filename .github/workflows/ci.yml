@@ -314,9 +314,7 @@ jobs:
   # with the run's own token.
   # When a code owner adds the label `changes-tests`, re-run this job: it reads the labels when
   # it runs. A required check once the maintainer adds it to the ruleset
-  # (docs/operations/github-setup.md, step 13). Until a base has the command, which is only
-  # while this job's own pull request is open, the pull request's `xtask` runs instead, and the
-  # job summary says so.
+  # (docs/operations/github-setup.md, step 13).
   test-integrity:
     name: test integrity
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -365,13 +363,7 @@ jobs:
             exit 1
           fi
           git worktree add --detach "${RUNNER_TEMP}/base" "${base}"
-          tool="${RUNNER_TEMP}/base"
-          if ! grep --quiet '"test-integrity"' "${tool}/xtask/src/main.rs"; then
-            echo "The base's xtask has no test-integrity yet; the pull request's own ran." \
-              >> "${GITHUB_STEP_SUMMARY}"
-            tool="${GITHUB_WORKSPACE}"
-          fi
-          cd "${tool}"
+          cd "${RUNNER_TEMP}/base"
           cargo xtask test-integrity --root "${GITHUB_WORKSPACE}" --base "${base}" \
             --pr "${number}"
 
