@@ -34,11 +34,11 @@
 //!   the same review, with every finding, but always as `COMMENT`, whose body says so; `post` reads
 //!   the labels again, as it posts. `--since` says that the review covered only the change since
 //!   that head; the review's body says which scope it had. It posts a `COMMENT` that says there is
-//!   no verdict, and approves nothing, when the review ran over its budget or stopped early, could
-//!   not reach the model (an API error or a failed sign-in), gave an answer that cannot be read in
-//!   the schema's shape, did not run `numerics-verifier` although files under `crates/` or `tools/`
-//!   changed, has a blocking finding that no line of the diff can hold, or names in `--since` a
-//!   head on which the reviewer app gave no verdict.
+//!   no verdict, and approves nothing, when the review ran over its budget or stopped early, met
+//!   the subscription's usage limit, could not reach the model (an API error or a failed sign-in),
+//!   gave an answer that cannot be read in the schema's shape, did not run `numerics-verifier`
+//!   although files under `crates/` or `tools/` changed, has a blocking finding that no line of the
+//!   diff can hold, or names in `--since` a head on which the reviewer app gave no verdict.
 //!
 //! A head that moved since `ci` ran is never reviewed or approved: the newer head's run does
 //! it. The reviewer app's login comes from `NAMI_REVIEWER_LOGIN`. Every read acts as

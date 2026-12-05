@@ -989,6 +989,14 @@ fn is_workflow_token(secret: Option<&str>) -> bool {
     secret.is_some_and(|name| name.eq_ignore_ascii_case("GITHUB_TOKEN"))
 }
 
+/// Whether `secret` is the review model's subscription token, `CLAUDE_CODE_OAUTH_TOKEN`, in any
+/// case: a credential that Claude Code reads from its environment, not an app's key, so there
+/// is no app token to narrow with `NAMI_AGENT_PERMISSIONS` (ADR-0023, rule 2, as
+/// ADR-20261205-0519 amends it).
+fn is_model_token(secret: Option<&str>) -> bool {
+    secret.is_some_and(|name| name.eq_ignore_ascii_case("CLAUDE_CODE_OAUTH_TOKEN"))
+}
+
 /// The secrets that `code` names, in any case: `Some(name)` for each `secrets.<NAME>`, and
 /// `None` for each other use of the `secrets` context: an operand in an expression, such as
 /// `toJSON(secrets)` or `secrets[..]`, or the key `secrets:` at the start of the line. The word
@@ -1149,6 +1157,9 @@ fn check_key_job(
     let steps_entry = keys.iter().find(|entry| entry.key == "steps");
     let steps = yaml_items(steps_entry.map_or(&[][..], |entry| entry.body));
     let mut reports = key_job_shape(job_line, block, &keys, unsafe_events);
+    if uses.iter().any(|&(_, name)| !is_model_token(name)) {
+        reports.extend(key_job_permissions(job_line, block));
+    }
     let flow = "tidy reads a key job's steps only as block mappings; write `steps:` as a list \
                 of `- key: value` items, one key per line (ADR-0023)";
     if let Some(entry) = steps_entry.filter(|entry| !entry.value.is_empty()) {
@@ -1175,7 +1186,7 @@ fn check_key_job(
 }
 
 /// The reports on a key job's own keys, `keys` of its `block`: its environment, its triggers,
-/// its token's permissions, and what it reads of a PR's head.
+/// and what it reads of a PR's head.
 fn key_job_shape(
     job_line: usize,
     block: &[(usize, usize, &str)],
@@ -1208,13 +1219,6 @@ fn key_job_shape(
             ),
         ));
     }
-    let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS=", "NAMI_AGENT_PERMISSIONS\":"];
-    if !block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set))) {
-        let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its \
-                       token is not narrowed; set it to what the app's identity is needed for \
-                       where the job runs `xtask/agent-token.sh` (ADR-0023, rule 2)";
-        reports.push((job_line, message.to_owned()));
-    }
     for &(index, _, text) in block {
         if let Some(head) = pr_head_read(text) {
             reports.push((index, format!(
@@ -1224,9 +1228,22 @@ fn key_job_shape(
             )));
         }
     }
-    assert!(reports.len() <= block.len() + 3, "at most one report per line, and three more");
+    assert!(reports.len() <= block.len() + 2, "at most one report per line, and two more");
     assert!(reports.iter().all(|(_, message)| message.contains("ADR-0023")), "reports cite why");
     reports
+}
+
+/// The report on a job, whose key is on `job_line` and whose lines are `block`, that holds an
+/// app's key but never sets `NAMI_AGENT_PERMISSIONS` (ADR-0023, rule 2).
+fn key_job_permissions(job_line: usize, block: &[(usize, usize, &str)]) -> Option<(usize, String)> {
+    let sets = ["NAMI_AGENT_PERMISSIONS:", "NAMI_AGENT_PERMISSIONS=", "NAMI_AGENT_PERMISSIONS\":"];
+    assert!(block.iter().all(|line| line.0 > job_line), "a job's lines follow its key");
+    assert!(!block.is_empty(), "a job that names a secret has lines");
+    let narrowed = block.iter().any(|&(_, _, text)| sets.iter().any(|set| text.contains(set)));
+    let message = "a job that names a secret never sets `NAMI_AGENT_PERMISSIONS`, so its token \
+                   is not narrowed; set it to what the app's identity is needed for where the \
+                   job runs `xtask/agent-token.sh` (ADR-0023, rule 2)";
+    (!narrowed).then(|| (job_line, message.to_owned()))
 }
 
 /// What `code` reads that leads to a PR's code, in any case, with an index read as a field
@@ -2203,6 +2220,43 @@ mod tests {
         let token = "on: pull_request\njobs:\n  a:\n    steps:\n      - env:\n          \
                      A: ${{ secrets.GITHUB_TOKEN }}\n          B: ${{ secrets.github_token }}\n";
         assert_eq!(key_job_lines(token), none);
+    }
+
+    // Goal: a job whose only secret is the review model's subscription token, in any case,
+    // needs no `NAMI_AGENT_PERMISSIONS`, since it mints no app token (ADR-20261205-0519); it
+    // still needs an environment, and any other secret still needs the permissions.
+    #[test]
+    fn model_token_job_needs_no_narrowed_permissions() {
+        let none = Vec::<u32>::new();
+        let model = [
+            "on: workflow_run",
+            "jobs:",
+            "  review:",
+            "    environment: nami-reviewer",
+            "    steps:",
+            "      - env:",
+            "          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}",
+            "        run: claude -p",
+            "",
+        ]
+        .join("\n");
+        assert_eq!(key_job_lines(&model), none);
+        let lower = model.replace("secrets.CLAUDE_CODE", "secrets.claude_code");
+        assert_eq!(key_job_lines(&lower), none);
+        let open = model.replace("    environment: nami-reviewer\n", "");
+        assert_eq!(key_job_lines(&open), [3]);
+        assert!(key_job_reports(&open)[0].1.contains("names no `environment:`"));
+        let other = model.replace("secrets.CLAUDE_CODE_OAUTH_TOKEN", "secrets.API_KEY");
+        assert_eq!(key_job_lines(&other), [3]);
+        assert!(key_job_reports(&other)[0].1.contains("`NAMI_AGENT_PERMISSIONS`"));
+        // Beside an app's key, the token exempts nothing: the job must narrow the key's token,
+        // and the second secret is reported too.
+        let token = "          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}\n";
+        let key = "          KEY: ${{ secrets.NAMI_REVIEWER_PRIVATE_KEY }}\n";
+        let both = model.replace(token, &format!("{token}{key}"));
+        let reports = key_job_reports(&both);
+        assert!(reports.iter().any(|(_, text)| text.contains("`NAMI_AGENT_PERMISSIONS`")));
+        assert!(reports.iter().any(|(_, text)| text.contains("second secret")), "{reports:?}");
     }
 
     // Goal: a key job may run on `workflow_run`, `schedule` and a `push` to `main` only; any

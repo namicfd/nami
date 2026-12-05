@@ -787,7 +787,8 @@ pub const RULES: &[Rule] = &[
                   holds an app's key, and keeps it from a PR's code: it names an \
                   `environment:`, runs only on `workflow_run`, `schedule` or a `push` to \
                   `main`, reads no PR head, names its one secret in one step's `env:`, sets \
-                  `NAMI_AGENT_PERMISSIONS` and restores no cache. With the CI app's key, the \
+                  `NAMI_AGENT_PERMISSIONS` unless that secret is the review model's \
+                  `CLAUDE_CODE_OAUTH_TOKEN`, and restores no cache. With the CI app's key, the \
                   step that mints the token runs one allowed `cargo xtask` command, and \
                   besides it only the mint, `rm`, `echo`, `export` of the token and a `trap` \
                   that deletes the key's file.",
@@ -810,9 +811,11 @@ pub const RULES: &[Rule] = &[
                  `&&` term `github.event_name == 'workflow_run'` or `.. == 'schedule'`, or \
                  has a top-level or-operator; no line of the job sets \
                  `NAMI_AGENT_PERMISSIONS:`, `\"NAMI_AGENT_PERMISSIONS\":` or \
-                 `NAMI_AGENT_PERMISSIONS=`; a line reads, in any case and with an index read \
-                 as a field (white space inside brackets dropped, `''` read as a quote, \
-                 `['name']` as `.name`), `github.event.pull_request.head`, `github.head_ref`, \
+                 `NAMI_AGENT_PERMISSIONS=`, unless every secret it names is \
+                 `CLAUDE_CODE_OAUTH_TOKEN`, in any case (ADR-20261205-0519); a line reads, in \
+                 any case and with an index read as a field (white space inside brackets \
+                 dropped, `''` read as a quote, `['name']` as `.name`), \
+                 `github.event.pull_request.head`, `github.head_ref`, \
                  `$GITHUB_HEAD_REF`, the whole `github` context in a `${{ }}` expression \
                  outside a quoted literal (as in `toJSON(github)` or a computed index), the \
                  whole `github.event` or \

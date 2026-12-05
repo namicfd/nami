@@ -9,8 +9,12 @@
 # - `review (select)` decides what the head gets: the model's review for a PR by
 #   nami-agent[bot] or a code owner, and nothing for anyone else.
 # - `review (model)` runs Claude Code on the PR with read-only tools and writes its answer as
-#   data. It holds no stored key: it signs in to Anthropic through workload identity
-#   federation, with GitHub's OIDC token for this job, and never holds an app's key.
+#   data. It signs in to Anthropic through workload identity federation, with GitHub's OIDC
+#   token for this job, when the repository variable ANTHROPIC_FEDERATION_RULE_ID is set: the
+#   default. Without it, it signs in with the maintainer's Claude subscription, through the
+#   OAuth token of `claude setup-token`; with neither, it fails. A person switches by setting
+#   or deleting that variable; a run never tries one sign-in after the other failed
+#   (ADR-20261205-0519). It never holds an app's key.
 # - `review (post)` holds the reviewer app's key, runs no PR code, reads the answer as data,
 #   and posts one review on the head: APPROVE when nothing blocks, otherwise COMMENT with each
 #   blocking finding as a thread. A PR labelled `changes-results` always gets COMMENT: it waits
@@ -28,14 +32,16 @@
 #   the event and the triggering workflow's path; the checkouts have no `ref:` (rule 4);
 # - the reviewer app's key is the secret NAMI_REVIEWER_PRIVATE_KEY of the environment
 #   `nami-reviewer`, which only main may use (rule 1; docs/operations/github-setup.md, step
-#   11). That environment must exist before this file reaches main: a job that names a missing
-#   environment makes GitHub create it with no branch rule. The model job's Anthropic access
-#   has no secret and needs no environment: Anthropic's federation rule accepts only an OIDC
-#   token for this repository's `refs/heads/main`, from a `workflow_run`, whose
-#   `job_workflow_ref` is this file on main, which a PR, another branch or another workflow
-#   cannot mint (docs/operations/github-setup.md, step 11, has the rule's exact match);
-# - one step has the secret in its environment (rule 3); `id-token: write` is in the model
-#   job only;
+#   11). The subscription's token is the secret CLAUDE_CODE_OAUTH_TOKEN of the same
+#   environment, which both jobs name; never a repository secret, which a `pull_request` run
+#   of any branch could read. The model job names only that token, never the app's key, and
+#   the post job only the key (ADR-20261205-0519). Federation needs no secret: Anthropic's
+#   rule accepts only the OIDC token of the model job, on main, in the environment
+#   `nami-reviewer` (github-setup.md, step 11, has the rule's exact match);
+# - in each job, one step has the secret in its environment (rule 3). The post job's step only
+#   writes the key to a file. The model job's step cannot: Claude Code itself needs the
+#   subscription's token, so the step holds it while the model reads the PR
+#   (ADR-20261205-0519). `id-token: write` is in the model job only, for federation;
 # - two tokens, each narrow (rule 2): every read uses the workflow's own token, GH_TOKEN; the
 #   reviewer app's token, NAMI_REVIEW_TOKEN, has `pull_requests: write`, plus `contents: write`
 #   for the model's review, which resolves threads (only the PR's author or a writer may), and
@@ -49,10 +55,18 @@
 # `--settings '{"disableAllHooks":true}'`, `--strict-mcp-config` (no MCP server),
 # `--disable-slash-commands` (no skills), CLAUDE_CODE_DISABLE_CLAUDE_MDS and
 # CLAUDE_CODE_DISABLE_AUTO_MEMORY, with only Read, Grep, Glob and Agent. Not `--bare`, which
-# would do the same but signs in only with an API key, and ignores federation. Its working
-# directory is the context directory, not the tree, and the tree is an export of the head
-# commit, not a checkout. The identity token's file is outside both directories, and the job
-# fails rather than upload an answer that contains the token or GitHub's request token.
+# would do the same but signs in only with an API key, and ignores federation and
+# CLAUDE_CODE_OAUTH_TOKEN. Its working directory is the context directory, not the tree, and
+# the tree is an export of the head commit, not a checkout. No tool of the model's runs a
+# command, and the file tools stay inside those two directories, so the model cannot read a
+# token from the process's environment or the identity token's file; the job fails rather
+# than upload an answer that contains the subscription's token, an identity token or
+# GitHub's request token.
+#
+# On the subscription, its 5-hour and weekly limits are shared with the maintainer's own
+# sessions. A run refused at one is no verdict that says "subscription usage limit reached,
+# re-run later" (Claude Code's `api_error` `usage_limit_reached`, read by
+# xtask/src/review/findings.rs), and the PR falls back to a code owner.
 name: review
 
 on:
@@ -82,7 +96,10 @@ env:
   # The pinned Claude Code release, the model and the budget of one review run. The decision
   # on #59 caps a run at 2 USD; Claude Code checks the cap after each turn, so the cap here
   # leaves one turn's margin. A run over it is no verdict, and the PR falls back to a code
-  # owner.
+  # owner. On the subscription no run is billed: Claude Code still enforces the cap, but
+  # against its own estimate of the run's cost at API prices (`error_max_budget_usd`, checked
+  # with Claude Code 2.1.335 and a subscription's sign-in on 2026-12-05), so there it bounds
+  # a run's size, not money.
   #
   # The model was chosen by replaying this review on #101 at 88b19f3 and #103 at 1f0d813,
   # whose real blocking findings are known. Haiku 5.5 at xhigh caught them in all 4 runs, two
@@ -146,13 +163,16 @@ jobs:
     if: needs.select.outputs.kind == 'ai'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # No environment: with none, GitHub's OIDC subject ends in `:ref:<ref>`, which for a
-    # `workflow_run` job is `refs/heads/main`. The repository uses GitHub's immutable subject,
-    # so it starts `repo:namicfd@360887709/nami@1470964610`. Anthropic's federation rule
-    # matches that subject, and this file's `job_workflow_ref` on main. `id-token: write` lets
-    # this job, and only it, ask GitHub for that token. `issues: read` lets `review context`
-    # look up the issues under the description's `## Follow-up issues`; it writes only the
-    # number, state, author and title of those by nami-agent[bot] or a code owner (#137).
+    # The environment holds the subscription's token, beside the app's key that only the post
+    # job names, and only main may deploy to it (ADR-0023, rule 1; ADR-20261205-0519): a
+    # `workflow_run` job runs on main, a `pull_request` run never does. With it, GitHub's OIDC
+    # subject ends in `:environment:nami-reviewer`; the repository uses GitHub's immutable
+    # subject, so it starts `repo:namicfd@360887709/nami@1470964610`. Anthropic's federation
+    # rule matches that subject, and this file's `job_workflow_ref` on main. `id-token: write`
+    # lets this job, and only it, ask GitHub for that token. `issues: read` lets `review
+    # context` look up the issues under the description's `## Follow-up issues`; it writes
+    # only the number, state, author and title of those by nami-agent[bot] or a code owner.
+    environment: nami-reviewer
     permissions:
       contents: read
       issues: read
@@ -208,21 +228,29 @@ jobs:
         run: |
           cargo xtask review context --pr "${PR_NUMBER}" --tree "${RUNNER_TEMP}/review/tree" \
             --out "${RUNNER_TEMP}/review/context"
-      # Workload identity federation: Claude Code reads GitHub's OIDC token from
-      # ANTHROPIC_IDENTITY_TOKEN_FILE, and exchanges it for an Anthropic token as the Console
-      # service account. A GitHub token lives about 5 minutes and is good for one exchange, and
-      # an exchanged token at most twice the GitHub token's remaining life. So a background
-      # loop writes a new token every 2 minutes; Claude Code reads the file again at each
-      # exchange. The IDs are identifiers, not credentials, and are written here as Anthropic's
-      # own example does: they name the Console's federation rule, its service account and
-      # workspace, and the organization (docs/operations/github-setup.md, step 11).
+      # The sign-in, chosen by hand, never by a failure (ADR-20261205-0519): workload identity
+      # federation when the repository variable ANTHROPIC_FEDERATION_RULE_ID is set, the
+      # default; otherwise the maintainer's Claude subscription, through the OAuth token of
+      # `claude setup-token` in the secret CLAUDE_CODE_OAUTH_TOKEN; with neither, the step
+      # fails. A run never tries the other sign-in after one fails. Only the chosen credential
+      # reaches Claude Code; the other is unset (docs/operations/github-setup.md, step 11).
+      #
+      # Federation: Claude Code reads GitHub's OIDC token from ANTHROPIC_IDENTITY_TOKEN_FILE,
+      # and exchanges it for an Anthropic token as the Console service account. A GitHub token
+      # lives about 5 minutes and is good for one exchange, and an exchanged token at most
+      # twice the GitHub token's remaining life. So a background loop writes a new token every
+      # 2 minutes; Claude Code reads the file again at each exchange. The IDs are identifiers,
+      # not credentials. The rule's is the repository variable that also selects federation;
+      # the service account's, the workspace's and the organization's are written here, as
+      # Anthropic's own example does.
       - name: Review with Claude Code
         working-directory: ${{ runner.temp }}/review/context
         env:
-          ANTHROPIC_FEDERATION_RULE_ID: fdrl_017fSGiRGU5Jfp7u97ALXiBR
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: 0416496c-32e5-4763-9196-74c97ee546c1
           ANTHROPIC_SERVICE_ACCOUNT_ID: svac_01KnMx9ku6iFenthj25yPLd3
           ANTHROPIC_WORKSPACE_ID: wrkspc_01VYB3z9y8d3zv3c4bMQHJAr
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1"
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1"
           # What `--bare` also turned off: the pinned release stays pinned, and nothing but
@@ -237,43 +265,60 @@ jobs:
           CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION: "2"
           CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS: "1"
         run: |
-          # A key in the environment would win over federation without a word.
-          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+          # The subscription's token stays in this shell, unexported, until it is chosen. Any
+          # other key in the environment would win over the chosen sign-in without a word.
+          oauth_token="${CLAUDE_CODE_OAUTH_TOKEN}"
+          unset CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN
           oidc="${RUNNER_TEMP}/oidc"
-          (umask 077 && mkdir -p "${oidc}")
-          export ANTHROPIC_IDENTITY_TOKEN_FILE="${oidc}/token"
-          # The request token goes through stdin, so it never shows in the process list. Each
-          # step returns on failure itself: under `fetch || ...`, bash turns errexit off inside
-          # the function, and a failed fetch must leave the last good token in place (#98's
-          # review). Every token written is kept in `all`, for the leak check below.
-          fetch() {
-            printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" |
-              curl --silent --show-error --fail --header @- \
-                "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://api.anthropic.com" |
-              jq -re '.value | select(type == "string" and length > 0)' > "${oidc}/next" ||
-              return 1
-            [[ -s "${oidc}/next" ]] || return 1
-            cat "${oidc}/next" >> "${oidc}/all" || return 1
-            mv -f "${oidc}/next" "${ANTHROPIC_IDENTITY_TOKEN_FILE}" || return 1
-          }
-          fetch
-          # The claims that the federation rule matches, for the log; never the token.
-          cut -d. -f2 < "${ANTHROPIC_IDENTITY_TOKEN_FILE}" | tr '_-' '/+' |
-            awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d |
-            jq -c '{sub, ref, event_name, repository_id, job_workflow_ref, environment}' ||
-            echo "::warning::the OIDC token's claims could not be shown"
-          (
-            while sleep 120; do
-              fetch || echo "::warning::refreshing the OIDC token failed"
-            done
-          ) &
-          refresher=$!
-          trap 'kill "${refresher}" 2> /dev/null || true; rm -rf "${oidc}"' EXIT
+          refresher=""
+          trap '[[ -z "${refresher}" ]] || kill "${refresher}" 2> /dev/null || true
+            rm -rf "${oidc}"' EXIT
+          if [[ -n "${ANTHROPIC_FEDERATION_RULE_ID}" ]]; then
+            echo "Sign-in: workload identity federation (ANTHROPIC_FEDERATION_RULE_ID is set)."
+            (umask 077 && mkdir -p "${oidc}")
+            export ANTHROPIC_IDENTITY_TOKEN_FILE="${oidc}/token"
+            # The request token goes through stdin, so it never shows in the process list.
+            # Each step returns on failure itself: under `fetch || ...`, bash turns errexit off
+            # inside the function, and a failed fetch must leave the last good token in place.
+            # Every token written is kept in `all`, for the leak check below.
+            fetch() {
+              printf 'Authorization: Bearer %s\n' "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" |
+                curl --silent --show-error --fail --header @- \
+                  "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=https://api.anthropic.com" |
+                jq -re '.value | select(type == "string" and length > 0)' > "${oidc}/next" ||
+                return 1
+              [[ -s "${oidc}/next" ]] || return 1
+              cat "${oidc}/next" >> "${oidc}/all" || return 1
+              mv -f "${oidc}/next" "${ANTHROPIC_IDENTITY_TOKEN_FILE}" || return 1
+            }
+            fetch
+            # The claims that the federation rule matches, for the log; never the token.
+            cut -d. -f2 < "${ANTHROPIC_IDENTITY_TOKEN_FILE}" | tr '_-' '/+' |
+              awk '{ while (length($0) % 4) $0 = $0 "="; print }' | base64 -d |
+              jq -c '{sub, ref, event_name, repository_id, job_workflow_ref, environment}' ||
+              echo "::warning::the OIDC token's claims could not be shown"
+            (
+              while sleep 120; do
+                fetch || echo "::warning::refreshing the OIDC token failed"
+              done
+            ) &
+            refresher=$!
+          elif [[ -n "${oauth_token}" ]]; then
+            echo "Sign-in: the Claude subscription (ANTHROPIC_FEDERATION_RULE_ID is unset)."
+            unset ANTHROPIC_FEDERATION_RULE_ID ANTHROPIC_ORGANIZATION_ID \
+              ANTHROPIC_SERVICE_ACCOUNT_ID ANTHROPIC_WORKSPACE_ID
+            export CLAUDE_CODE_OAUTH_TOKEN="${oauth_token}"
+          else
+            echo "::error::No sign-in for the review: set the repository variable" \
+              "ANTHROPIC_FEDERATION_RULE_ID, or the secret CLAUDE_CODE_OAUTH_TOKEN; see" \
+              "docs/operations/github-setup.md, step 11"
+            exit 1
+          fi
           status=0
           # The model's process has no use for GitHub's request token, which mints OIDC tokens
-          # for any audience, so it starts without it. This step's own shell still holds it;
-          # what keeps the model from that shell's environment is the file tools' directory
-          # limits (`--restricted`), not this.
+          # for any audience, so it starts without it. This step's own shell still holds it,
+          # and the subscription's token; what keeps the model from that shell's environment
+          # is the file tools' directory limits (`--restricted`), not this.
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             "${RUNNER_TEMP}/claude/node_modules/.bin/claude" -p --restricted \
             --settings '{"disableAllHooks":true}' --strict-mcp-config --disable-slash-commands \
@@ -284,25 +329,39 @@ jobs:
             --output-format json --json-schema "$(cat schema.json)" \
             "$(cat prompt.md)" > "${RUNNER_TEMP}/review/result.json" || status=$?
           echo "Claude Code exited with ${status}; the post job reads its result."
-          kill "${refresher}" 2> /dev/null || true
+          [[ -z "${refresher}" ]] || kill "${refresher}" 2> /dev/null || true
           result="${RUNNER_TEMP}/review/result.json"
-          # Counts and agent names only, never the model's text: whether the subagent settings
-          # above took effect (none in the background, no Explore or Plan agent).
-          jq -c '{cost: .total_cost_usd, turns: .num_turns, subagents: (.subagent_stats |
-            {spawned, started_in_background, by_type})}' "${result}" ||
+          # Counts, agent names and Claude Code's own error kind only, never the model's text:
+          # whether the subagent settings above took effect (none in the background, no Explore
+          # or Plan agent), and whether the subscription's usage limit stopped the run.
+          jq -c '{cost: .total_cost_usd, turns: .num_turns, api_error, subagents:
+            (.subagent_stats | {spawned, started_in_background, by_type})}' "${result}" ||
             echo "::warning::the run's subagent counts could not be read"
-          leaked=false
+          # Every token this step held, one per line, through files and pipes: never as an
+          # argument that the process list would show. An empty one is left out, since an
+          # empty pattern matches everything.
+          tokens=()
+          if [[ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" ]]; then
+            tokens+=("${ACTIONS_ID_TOKEN_REQUEST_TOKEN}")
+          fi
+          if [[ -n "${oauth_token}" ]]; then tokens+=("${oauth_token}"); fi
           # grep exits 1 for no match; a match (0) or its own error (2) counts as a leak, so
           # that the check never fails open.
-          found=0
-          grep -qF -- "${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${result}" || found=$?
-          if [[ "${found}" != 1 ]]; then leaked=true; fi
-          found=0
-          grep -qF -f "${oidc}/all" "${result}" || found=$?
-          if [[ "${found}" != 1 ]]; then leaked=true; fi
+          leaked=false
+          if (( ${#tokens[@]} > 0 )); then
+            found=0
+            printf '%s\n' "${tokens[@]}" | grep -qF -f - "${result}" || found=$?
+            if [[ "${found}" != 1 ]]; then leaked=true; fi
+          fi
+          if [[ -n "${refresher}" ]]; then
+            found=0
+            grep -qF -f "${oidc}/all" "${result}" || found=$?
+            if [[ "${found}" != 1 ]]; then leaked=true; fi
+          fi
           if [[ "${leaked}" == true ]]; then
             : > "${result}"
-            echo "::error::The review's answer contains a token; nothing is uploaded."
+            echo "::error::The review's answer contains a token; nothing is uploaded. If it" \
+              "is the subscription's, revoke it and make a new one (github-setup.md, step 11)."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
