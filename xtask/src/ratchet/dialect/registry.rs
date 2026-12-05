@@ -263,8 +263,8 @@ pub fn unproven_rows(base_text: &str, head_text: &str) -> Result<Vec<String>, St
 
 /// The rows of every table of `text`, by table and id.
 fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
-    let file =
-        syn::parse_file(text).map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
+    let (spanned, file) = super::super::source::parse_spanned(text)
+        .map_err(|error| format!("{REGISTRY} does not parse: {error}"))?;
     let mut rows = BTreeMap::new();
     for item in &file.items {
         let syn::Item::Const(constant) = item else {
@@ -274,7 +274,7 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
             continue;
         };
         for row in elements(&constant.expr, table)? {
-            let fields = row_fields(text, row, table)?;
+            let fields = row_fields(&spanned, row, table)?;
             let literal =
                 fields.get("id").and_then(|value| syn::parse_str::<syn::LitStr>(value).ok());
             let row_id =
@@ -290,7 +290,8 @@ fn rows_of(text: &str) -> Result<BTreeMap<(String, String), Row>, String> {
 }
 
 /// The fields of one row by name, each as normalised token text; the arguments of
-/// `planned(..)` by [`PLANNED_FIELDS`].
+/// `planned(..)` by [`PLANNED_FIELDS`]. `text` is the text that the row's spans index
+/// ([`super::super::source::parse_spanned`]).
 fn row_fields(text: &str, row: &Expr, table: &str) -> Result<BTreeMap<String, String>, String> {
     let value = |expr: &Expr| -> Result<String, String> {
         let source = text.get(expr.span().byte_range()).ok_or("a field lies outside its file")?;
