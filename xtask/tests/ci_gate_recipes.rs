@@ -204,15 +204,18 @@ const GATE_SHAPE: &str = r#"    name: gate
 const BAZEL_LABEL: &str = "gate (bazel)";
 
 /// The job-level `if:` of each job of the cargo path: it runs unless `NAMI_BAZEL_RUNNER`
-/// switches a pull request from this repository to the Bazel path. A merge group, a push and
-/// a fork's pull request always take the cargo path.
+/// switches a pull request from this repository or a merge group to the Bazel path
+/// (ADR-20261205-0356). A push, a fork's pull request and any other event always take the
+/// cargo path. A merge group has no pull request, so its `fork` is null, never `true`.
 const CARGO_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER == '' \
-                             || github.event_name != 'pull_request' \
+                             || (github.event_name != 'pull_request' \
+                             && github.event_name != 'merge_group') \
                              || github.event.pull_request.head.repo.fork == true }}";
 
 /// The job-level `if:` of the job of the Bazel path: the negation of [`CARGO_PATH_IF`].
 const BAZEL_PATH_IF: &str = "${{ vars.NAMI_BAZEL_RUNNER != '' \
-                             && github.event_name == 'pull_request' \
+                             && (github.event_name == 'pull_request' \
+                             || github.event_name == 'merge_group') \
                              && github.event.pull_request.head.repo.fork != true }}";
 
 /// Which path of the gate a job that `gate` needs belongs to, by its job-level `if:`.

@@ -1,9 +1,10 @@
 # Blocking gate for pull requests and the merge queue (ADR-0009). Target: about 5 minutes.
 # The gate runs the recipes of `just check-full`, which developers and agents run locally, in
 # three parallel jobs: the static checks, the tests, and the release-checked tests. While the
-# repository variable `NAMI_BAZEL_RUNNER` is set, a pull request from this repository runs
-# them instead in one job, `gate (bazel)`, through Bazel at home (ADR-20261204-1907); every
-# other run takes the three jobs. The job `gate`, the required check, passes only when the
+# repository variable `NAMI_BAZEL_RUNNER` is set, a pull request from this repository and a
+# merge group run them instead in one job, `gate (bazel)`, through Bazel at home
+# (ADR-20261204-1907, ADR-20261205-0356); a push to `main` and a fork's pull request take the
+# three jobs, and so does every run while the variable is unset. The job `gate`, the required check, passes only when the
 # jobs of one path all passed and the other's were skipped. Each of the three names its
 # recipes on a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check`
 # runs, fails unless those lines run every recipe of `just check-full`, each once, and the
@@ -43,7 +44,7 @@ jobs:
   # the gate: they are skipped when `gate (bazel)` runs in their place (ADR-20261204-1907).
   checks:
     name: gate (checks)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 15
     steps:
@@ -56,7 +57,7 @@ jobs:
 
   tests:
     name: gate (tests)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     # Reading pull requests lets check-pr find the head branch of a merge-queue entry. A PR's
@@ -181,7 +182,7 @@ jobs:
 
   release-checked:
     name: gate (release-checked tests)
-    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true }}
+    if: ${{ vars.NAMI_BAZEL_RUNNER == '' || (github.event_name != 'pull_request' && github.event_name != 'merge_group') || github.event.pull_request.head.repo.fork == true }}
     runs-on: ${{ ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork) && 'ubuntu-latest') || fromJSON(vars.NAMI_CHECKS_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 25
     steps:
@@ -317,8 +318,9 @@ jobs:
   # check-full` through Bazel, `bazel/check-full.sh --config=ci`, in place of `gate (checks)`,
   # `gate (tests)` and `gate (release-checked tests)`. It runs while the repository variable
   # `NAMI_BAZEL_RUNNER` names a runner, `["self-hosted","nami-home"]`, and only for a pull
-  # request from this repository; a merge group, a push to `main` and a fork's pull request
-  # take the cargo path. Deleting the variable switches every run back to the cargo path. The
+  # request from this repository and for a merge group, so that the merge queue checks with
+  # Bazel what it merges (ADR-20261205-0356); a push to `main` and a fork's pull request take
+  # the cargo path. Deleting the variable switches every run back to the cargo path. The
   # image sets `NAMI_BAZEL_CACHE` to the host's cache, which only a build of `main` writes and
   # each job reads through a throwaway layer, and `NAMI_BAZEL_JOBS`, and puts the pinned
   # bazelisk on `PATH`; `bazel/bazel.sh` reads them. The cache only saves time: without it the
@@ -326,7 +328,7 @@ jobs:
   # `lints (UI tests)` runs on both paths, as Bazel does not run the lints' UI tests.
   bazel:
     name: gate (bazel)
-    if: ${{ vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true }}
+    if: ${{ vars.NAMI_BAZEL_RUNNER != '' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') && github.event.pull_request.head.repo.fork != true }}
     runs-on: ${{ fromJSON(vars.NAMI_BAZEL_RUNNER || '"ubuntu-latest"') }}
     timeout-minutes: 45
     # As in `gate (tests)`, for check-pr.
