@@ -183,8 +183,8 @@ fn text_of(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("an observation has no text `{key}`"))
 }
 
-/// Reads one recorded run back from its JSON object. A `files` member, which observations
-/// written before the ratchet's mutation testing was removed hold, is not read.
+/// Reads one recorded run back from its JSON object. Members it does not read, such as `files`,
+/// are ignored (ADR-20261205-1116).
 fn run_from(value: &Value) -> Result<Run, String> {
     let exit = match value.get("exit") {
         Some(Value::Null) => None,

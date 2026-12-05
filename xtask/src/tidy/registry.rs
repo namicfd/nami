@@ -851,8 +851,7 @@ pub const RULES: &[Rule] = &[
                  and each such step sets `NAMI_AGENT_APP: ci` and `NAMI_AGENT_PERMISSIONS` in \
                  its block `env:`; runs exactly one cargo command, a `cargo xtask` command that \
                  with those permissions is on the allow-list (`queue failed` with issues write, \
-                 and, until `queue.yml` asks for issues write alone, with contents write too, \
-                 ADR-20261205-1116); runs no program but \
+                 or with issues and contents write, ADR-20261205-1116); runs no program but \
                  `xtask/agent-token.sh`, `rm`, `export`, `trap` and `echo`, and no word `gh`, \
                  `curl` or `wget` after a separator or `/`; has no redirect; has a `trap` only \
                  as `trap 'rm -f <file>' <SIGNALS>`, with no `$(`, backtick or separator in \

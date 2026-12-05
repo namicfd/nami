@@ -75,8 +75,8 @@ jobs:
   #   merge-queue entry, the repository's contents and the open issues) uses the workflow's
   #   own token, GH_TOKEN, with the read permissions below: nami-ci has no Actions permission.
   #   The CI app's token, NAMI_FILING_TOKEN, is narrowed to `issues: write` and
-  #   `contents: write`, and only creates the issue; no command uses contents write any more,
-  #   and it goes once `main`'s tidy allows `issues: write` alone (ADR-20261205-1116);
+  #   `contents: write`, and only creates the issue, which needs only issues write; tidy's
+  #   `workflow-key-job` allows both sets (ADR-20261205-1116, point 4);
   # - no cache is restored (rule 5). Main's caches are written by jobs without a key, which run
   #   the build scripts and tests of code that no human may have read, so the job does not use
   #   ./.github/actions/setup. It builds xtask from a clean checkout, with the toolchain that
