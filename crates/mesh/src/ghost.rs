@@ -10,6 +10,9 @@
 //! within the interior rows, y over the interior planes in k, and z over every row of a plane.
 //! So the edge and corner ghost cells are copies too, and every ghost cell is written before the
 //! step reads it (`TIGER_STYLE.md`, Ghost cells).
+//!
+//! Every position here is at most n + 2g along its axis, which `BlockLayout::new` asserts fits
+//! in `u32`, so the sums of interior and ghost cells cannot overflow.
 
 use base::index::{CellCount, CellIndex};
 use base::rows::{AxisExtent, RowPosition, RowsMut, VariableCount, VariableIndex};

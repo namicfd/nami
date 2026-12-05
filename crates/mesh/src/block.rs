@@ -38,20 +38,47 @@ impl BlockLayout {
     /// An active axis holds at least as many interior cells as ghost cells, so that each ghost
     /// layer is a copy of interior cells of one neighbour, or of the block itself when the axis
     /// is periodic.
+    ///
+    /// The values of a block, every cell, ghost cells included, of every variable, are at most
+    /// `u32::MAX`, the largest [`CellCount`] (ADR-0002); [`BlockLayout::fits`] says whether they
+    /// are. A caller whose cell counts come from the configuration refuses a layout that does
+    /// not fit as an operating error before it calls this.
     #[must_use]
     pub fn new(interior: InteriorCells, ghosts: CellCount, variables: VariableCount) -> Self {
-        assert!(ghosts.value() > 0, "a block has ghost cells along its active axes");
-        assert!(variables.value() > 0, "a block holds at least one variable");
-        let extents = Extents {
-            row: block_layout_extent(interior.row, ghosts),
-            along_y: block_layout_extent(interior.along_y, ghosts),
-            along_z: block_layout_extent(interior.along_z, ghosts),
-        };
+        assert!(
+            Self::fits(interior, ghosts, variables),
+            "a block's values, ghost cells included, are at most u32::MAX (ADR-0002): \
+             {interior:?} with {ghosts:?} ghost cells per side and {variables:?}"
+        );
+        let extents = block_layout_extents(interior, ghosts);
         let active = [extents.row, extents.along_y, extents.along_z].map(is_active);
         assert!(active.contains(&true), "a block has at least one active axis");
         let layout = Self { shape: BlockShape::new(extents), variables };
         assert_eq!(layout.shape.extents(), extents, "the shape keeps its extents");
         layout
+    }
+
+    /// Returns true if the values of blocks with `interior` cells, `ghosts` ghost cells on each
+    /// side of every active axis, and `variables` variables are at most `u32::MAX`, so that
+    /// [`BlockLayout::new`] accepts them. Every sum and product is checked, so no count
+    /// overflows here.
+    #[must_use]
+    pub fn fits(interior: InteriorCells, ghosts: CellCount, variables: VariableCount) -> bool {
+        assert!(ghosts.value() > 0, "a block has ghost cells along its active axes");
+        assert!(variables.value() > 0, "a block holds at least one variable");
+        let extents = block_layout_extents(interior, ghosts);
+        let mut values = Some(variables.value());
+        for extent in [extents.row, extents.along_y, extents.along_z] {
+            let both_sides = extent.ghosts.value().checked_mul(2);
+            let cells =
+                both_sides.and_then(|ghost_cells| ghost_cells.checked_add(extent.interior.value()));
+            values = values.zip(cells).and_then(|(running, axis)| running.checked_mul(axis));
+        }
+        assert!(
+            values.is_none_or(|count| count >= variables.value()),
+            "a block's values hold every variable of every cell"
+        );
+        values.is_some()
     }
 
     /// Returns the shape of a block: its cells along each axis, ghost cells included.
@@ -80,6 +107,27 @@ fn is_active(extent: AxisExtent) -> bool {
     let active = extent.interior.value() > 1;
     assert!(active || extent.ghosts.value() == 0, "an inactive axis has no ghost cells");
     active
+}
+
+/// The extents of a block with `interior` cells and `ghosts` ghost cells on each side of every
+/// active axis.
+fn block_layout_extents(interior: InteriorCells, ghosts: CellCount) -> Extents {
+    let extents = Extents {
+        row: block_layout_extent(interior.row, ghosts),
+        along_y: block_layout_extent(interior.along_y, ghosts),
+        along_z: block_layout_extent(interior.along_z, ghosts),
+    };
+    let axes = [extents.row, extents.along_y, extents.along_z];
+    assert_eq!(
+        axes.map(|extent| extent.interior),
+        [interior.row, interior.along_y, interior.along_z],
+        "the extents keep the interior cells"
+    );
+    assert!(
+        axes.iter().all(|extent| extent.ghosts == ghosts || extent.ghosts.value() == 0),
+        "every axis has the ghost width or no ghost cells"
+    );
+    extents
 }
 
 /// The extent along an axis of `interior` cells: `ghosts` ghost cells on each side if the axis
@@ -374,6 +422,40 @@ mod tests {
     #[should_panic(expected = "every axis of a block has an interior cell")]
     fn zero_interior_cells_are_rejected() {
         let layout = BlockLayout::new(interior(4, 0, 1), CellCount::new(1), VariableCount::new(1));
+        unreachable!("BlockLayout::new must panic, not return {layout:?}");
+    }
+
+    // Goal: a layout fits exactly when its values, ghost cells included, are at most u32::MAX,
+    // whether the limit is reached by the cells along one axis, the product of the axes or the
+    // variables. Method: u32::MAX = 3 · 5 · 17 · 257 · 65537, so each case has one layout whose
+    // values are exactly u32::MAX and one just above it.
+    #[test]
+    fn values_fit_up_to_u32_max() {
+        let one = CellCount::new(1);
+        let fits = |cells: InteriorCells, variables: u32| {
+            BlockLayout::fits(cells, one, VariableCount::new(variables))
+        };
+        // Along one axis: n + 2 cells.
+        assert!(fits(interior(u32::MAX - 2, 1, 1), 1), "u32::MAX cells fit");
+        assert!(!fits(interior(u32::MAX - 1, 1, 1), 1), "u32::MAX + 1 cells do not");
+        // Across axes: 65537 · 65535 cells, then 65537 · 65536.
+        assert!(fits(interior(65535, 65533, 1), 1), "65537 · 65535 cells fit");
+        assert!(!fits(interior(65535, 65534, 1), 1), "65537 · 65536 cells do not");
+        // With variables: 65537 · 257 cells of 255 variables, then of 256.
+        assert!(fits(interior(1, 65535, 255), 255), "255 variables of 65537 · 257 cells fit");
+        assert!(!fits(interior(1, 65535, 255), 256), "256 variables of them do not");
+        let largest = BlockLayout::new(interior(u32::MAX - 2, 1, 1), one, VariableCount::new(1));
+        assert_eq!(largest.values(), CellCount::new(u32::MAX), "the largest layout is built");
+    }
+
+    // Goal: a layout whose values exceed u32::MAX is refused with a message that names the
+    // limit, not by an overflow inside `base`. Method: u32::MAX interior cells with one ghost
+    // cell per side, which a configuration's cell count allows.
+    #[test]
+    #[should_panic(expected = "a block's values, ghost cells included, are at most u32::MAX")]
+    fn values_above_u32_max_are_rejected() {
+        let cells = interior(u32::MAX, 1, 1);
+        let layout = BlockLayout::new(cells, CellCount::new(1), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 
