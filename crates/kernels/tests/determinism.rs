@@ -53,9 +53,11 @@ fn inputs() -> Pencil {
 }
 
 /// A checksum of the bits of `values`, with FNV-1a's offset basis and prime but over whole
-/// 64-bit words, not bytes: equal checksums mean equal bits, up to a collision. Known blind
-/// spot: the prime is odd, so flipping a value's sign bit flips only the checksum's top bit,
-/// and an even number of sign flips leaves the checksum unchanged.
+/// 64-bit words, not bytes. Unequal checksums mean unequal bits; equal ones do not prove equal
+/// bits. Known blind spot: bit k of the checksum depends only on bits 0 to k of the values, so
+/// differences confined to the values' high bits (the sign and the top of the exponent) reach
+/// only the checksum's high bits and cancel far more often than a collision would. The sign
+/// bit is the extreme case: an even number of sign flips always leaves the checksum unchanged.
 fn checksum(values: &[f64]) -> u64 {
     assert!(!values.is_empty(), "a checksum needs values");
     let mut hash = 0xCBF2_9CE4_8422_2325_u64;

@@ -24,11 +24,22 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 # .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags,
 # which .bazelrc imports into every Bazel run outside this wrapper and which this wrapper would
-# overwrite in silence: refuse it.
-# A checkout without .git (an exported tree) has no index to ask; in one with .git, git must
-# answer: tracked (0) is refused, untracked (1) goes on, and anything else, such as a refused
-# repository or a damaged index, fails the script.
+# overwrite in silence: refuse it. Only a tree that git reports to be in no repository (an
+# exported one), or a machine without git, skips the check. Anywhere else git must answer:
+# tracked (0) is refused, untracked (1) goes on, and anything else, such as a repository git
+# refuses or a damaged index, fails the script.
+in_repository=false
 if [[ -e "$root/.git" ]]; then
+  in_repository=true
+elif command -v git > /dev/null; then
+  if probe="$(LC_ALL=C git -C "$root" rev-parse --show-toplevel 2>&1)"; then
+    in_repository=true
+  elif [[ "$probe" != *"not a git repository"* ]]; then
+    echo "bazel.sh: git cannot say whether $root is in a repository: $probe" >&2
+    exit 1
+  fi
+fi
+if $in_repository; then
   tracked=0
   git -C "$root" ls-files --error-unmatch -- .bazelrc.local > /dev/null 2>&1 || tracked=$?
   if [[ $tracked -eq 0 ]]; then
@@ -91,12 +102,14 @@ if command -v mold > /dev/null; then
   wanted+=$'\n'"build --@rules_rust//rust/settings:extra_rustc_flag=-Clink-arg=-fuse-ld=mold"
 fi
 local_rc="$root/.bazelrc.local"
-# Written in place, so never through a link, which could point at a tracked file.
+# Never written through a link, which could point at a tracked file: a symbolic link is
+# refused, and the file is removed before it is written, so a hard link is broken, not followed.
 if [[ -L "$local_rc" ]]; then
   echo "bazel.sh: $local_rc is a symbolic link; remove it, and this script writes the file." >&2
   exit 1
 fi
 if [[ ! -f "$local_rc" ]] || [[ "$(cat "$local_rc")" != "$wanted" ]]; then
+  rm -f -- "$local_rc"
   printf '%s\n' "$wanted" > "$local_rc"
 fi
 

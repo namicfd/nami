@@ -195,7 +195,7 @@ pub(crate) fn check_bazel_lockfile(root: &Path) -> io::Result<Vec<Violation>> {
     let text = match fs::read_to_string(root.join(lockfile)) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if !root.join("MODULE.bazel").exists() {
+            if !root.join("MODULE.bazel").try_exists()? {
                 return Ok(Vec::new());
             }
             let message = format!("`MODULE.bazel` has no lockfile; {fix}");
@@ -395,9 +395,9 @@ mod tests {
         scratch
             .write(super::BAZEL_LOCKFILE, &format!("{{\n  \"@@//Cargo.toml\": \"{digest}\"\n}}\n"));
         assert_eq!(lines(scratch.root()), [0], "entries in another form check nothing");
-        let two = format!("\"FILE:@@//Cargo.toml {digest}\", \"FILE:@@//gone.toml {digest}\"\n");
+        let two = format!("\"FILE:@@//gone.toml {digest}\", \"FILE:@@//lost.toml {digest}\"\n");
         scratch.write(super::BAZEL_LOCKFILE, &two);
-        assert_eq!(lines(scratch.root()), [1], "the second entry on a line is read too");
+        assert_eq!(lines(scratch.root()), [1, 1], "both entries on a line are read");
         let bare = Scratch::new("bazel-lockfile-missing");
         bare.write("MODULE.bazel", "module(name = \"a\")\n");
         assert_eq!(lines(bare.root()), [0], "MODULE.bazel without its lockfile");
