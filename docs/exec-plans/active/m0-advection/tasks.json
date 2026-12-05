@@ -72,7 +72,8 @@
       "title": "crates/reference/src/thresholds.rs: every test tolerance as a documented Rust constant (ADR-0007, ADR-0042)",
       "depends_on": [
         "m0-scaffold",
-        "claim-session-id"
+        "claim-session-id",
+        "test-integrity"
       ],
       "owner_paths": [
         "crates/reference/src/thresholds.rs"

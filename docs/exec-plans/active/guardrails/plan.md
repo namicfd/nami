@@ -48,7 +48,7 @@ shared line sits between `doc-example-sync` and `usize-alias`.
 - **The `strict-rust` plan runs inside this chain,** between `doc-example-sync` and
   `usize-alias`, for the same reason: its tasks edit the same files. Its lints are cheap only
   while `crates/` is small, so they go first; its plan says why. A few of its tasks run beside
-  the chain. Its last CI task but `determinism-matrix`, `rustdoc-gate`, comes before
+  the chain. Its CI task `rustdoc-gate` comes before
   `determinism-hash` through this chain (`rustdoc-gate` ... `usize-alias` ...
   `alloc-after-init` ── `determinism-hash`), so the two never run at once although both edit `.github/workflows/ci.yml` and
   `xtask/tests/workflows.rs`. Since 2026-12-05 M0 no longer waits for `rustdoc-gate`;

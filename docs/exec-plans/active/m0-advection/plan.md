@@ -247,7 +247,9 @@ m0-time-loop ─┬─ m0-wire-references (also after m0-reference-advection)
               ├─ m0-cli (also after m0-output, m0-diagnostics) ── m0-restart
               └─ alloc-after-init (guardrails)
 m0-config ── m0-output;   m0-scaffold ── m0-diagnostics
-m0-update ── miri (strict-rust);   m0-restart, m0-wire-references ── rustdoc-gate (strict-rust)
+m0-riemann, m0-reconstruct, m0-update, m0-integrator ── miri (strict-rust)
+m0-restart, m0-wire-references ── rustdoc-gate (strict-rust)
+test-integrity (strict-rust) ── thresholds-file
 glossary (guardrails) ── tier-tag ── alloc-after-init ── determinism-hash ── m0-style-guide
 ```
 
@@ -257,14 +259,16 @@ and strict-rust continues beside it, one task at a time. Before, M0 waited for t
 that its code would be written under that plan's rules (the maintainer put that plan first on
 2026-11-28, and #115 narrowed the wait on 2026-11-29); the strict-rust plan records the history.
 Where the plans share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`,
-whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for `m0-update`; and `rustdoc-gate`,
+whose `xtask/tests` holds `crate_graph.rs`; `miri` waits for M0's kernels tasks; `thresholds-file`
+waits for `test-integrity`, the guard against weakened tests; and `rustdoc-gate`,
 which owns all of `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's
 code tasks but `m0-style-guide`, which still comes after `rustdoc-gate` through the guardrails
 chain. The cost: a strict-rust rule that lands after M0 code fires on it, and its PR fixes that
 code in the same PR, never narrowing the rule.
 Two dylint rules of `guardrails` over `crates/`, `usize-alias` and `recursion-cross-crate`,
 come after `rustdoc-gate` in the guardrails chain, so after M0's code tasks but
-`m0-style-guide`; M0 code they fire on is fixed in their own PRs.
+`m0-style-guide`; M0 code they fire on is fixed in their own PRs, outside their `owner_paths`
+(the strict-rust plan names the rules and this gap).
 `claim-session-id` edits only `xtask/`, so it does not wait for `m0-scaffold`; it runs beside
 `clippy-fixtures`, and `rustfmt-nightly` waits for it. `m0-time-loop` waits for
 `m0-reference-advection`, so that the references land before the solver they test (ADR-0007).
@@ -300,7 +304,8 @@ Create the crate structure, so that later tasks own disjoint files.
 `reference::checks` is `checks.rs`, not `checks/mod.rs`: clippy's `mod_module_files` refuses a
 `mod.rs`. The module is `build_fields`, not `build_info`: tidy's `abbreviation` rule refuses
 `info`. The manifests, `Cargo.lock`, `MODULE.bazel` and its lock, the root `BUILD.bazel` and
-`xtask/BUILD.bazel` are protected, and so is every file of `crates/reference`, its
+`xtask/BUILD.bazel` are protected, and so are `xtask/tests/crate_graph.rs` and every file of
+`crates/reference`, its
 `BUILD.bazel` included (a package's own `BUILD.bazel` is not protected elsewhere): put the
 manifests, the lock and the Bazel files in a commit of their own. `cargo_package` takes only normal path dependencies (`workspace_deps`), so
 `solver`'s dev-dependencies on `reference` and `alloc-guard` are not in its Bazel targets yet;

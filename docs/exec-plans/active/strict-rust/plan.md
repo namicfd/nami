@@ -109,15 +109,31 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   through his supervisor session: M0 starts now, and this plan continues beside it, one task at
   a time. This replaces the waits that the bullets above and below describe. Where the plans
   share a path, M0 goes first: `m0-scaffold` waits for `assertion-comment-shape`, whose
-  `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri` waits for `m0-update`, since both
-  own `crates/kernels/src/update.rs`, and so also for `m0-scaffold` and `m0-rows`, which own
-  files of `crates/base` that `miri` owns too; and `rustdoc-gate`, which owns all of
+  `xtask/tests` holds the scaffold's `crate_graph.rs`; `miri`, which owns `crates/base` and
+  every file of `crates/kernels` but `math.rs`, waits for every M0 task that owns one of them:
+  `m0-riemann`, `m0-reconstruct`, `m0-update` and `m0-integrator`, and through them
+  `m0-scaffold`, `m0-rows` and `m0-system`; and `rustdoc-gate`, which owns all of
   `crates`, waits for `m0-restart` and `m0-wire-references`, the last of M0's code tasks but
   `m0-style-guide`. So `rustdoc-gate` and everything after it, guardrails' `usize-alias` and
   tracking-view's `taskui-model` included, wait for that code. `m0-style-guide` still comes
   after `determinism-hash`, and so after `rustdoc-gate` through the guardrails chain: it is
   written under the gate. The cost: a rule of this plan that lands after M0 code fires on it,
   and its PR fixes that code in the same PR, never narrowing the rule.
+  - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
+    `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
+    `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
+    of these tasks owns M0's files (the bans own only `math.rs`), and none is ordered against
+    the M0 tasks, so each fixes its firings in M0's files in its own PR, outside its
+    `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and
+    a file that an M0 task in flight also edits conflicts at merge, which whichever PR lands
+    second resolves by merging `main`. This is a known gap in the owner-path order. It closes
+    as these tasks land, the last of them `recursion-cross-crate`. `rustdoc-gate` and `miri` are
+    ordered after the M0 code they own, as above.
+  - **The guard against weakened tests.** M0 no longer waits for `test-integrity` through
+    `rustdoc-gate`. M0's `thresholds-file`, and so the reference tasks after it, wait for it
+    directly, so that the tolerances are guarded from the start. The other M0 tasks that land
+    before it are not guarded against weakening an earlier M0 test; `test-integrity` closes
+    that gap, and it runs beside `m0-scaffold`, one task after `assertion-comment-shape`.
 - **Beside M0 (before 2026-12-05).** Only `markdown-title`, `retag-style-guide` and
   `review-tag-ratchet`, which check documents, and none of which owns a path of M0's code.
   `retag-style-guide` and M0's `m0-style-guide` both own `docs/TIGER_STYLE.md`; the guardrails
@@ -751,8 +767,9 @@ before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and 
 owner. The first also extends the queue tooling; the second adds the
 toolchain's target and may mark crate tests that Miri cannot run. It owns every file of
 `crates/kernels` except `math.rs`, which `bans-and-file-rules` edits beside it; the three tests
-there are plain arithmetic that Miri runs. Since 2026-12-05 it waits for M0's `m0-update`, so
-that M0's edits to those files land first. If the first needs shards, split it out first, as the
+there are plain arithmetic that Miri runs. Since 2026-12-05 it waits for M0's kernels tasks
+(`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and owns the kernels files they
+add, so that M0's edits to those files land first and Miri runs their tests. If the first needs shards, split it out first, as the
 note after the table says.
 
 #### Mutants required

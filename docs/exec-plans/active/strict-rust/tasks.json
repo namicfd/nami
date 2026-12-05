@@ -342,7 +342,10 @@
       "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises; Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
       "depends_on": [
         "test-integrity",
-        "m0-update"
+        "m0-riemann",
+        "m0-reconstruct",
+        "m0-update",
+        "m0-integrator"
       ],
       "owner_paths": [
         ".github/workflows/mutants.yml",
@@ -363,6 +366,12 @@
         "crates/kernels/src/lib.rs",
         "crates/kernels/src/reduce.rs",
         "crates/kernels/src/update.rs",
+        "crates/kernels/src/system.rs",
+        "crates/kernels/src/advection.rs",
+        "crates/kernels/src/riemann.rs",
+        "crates/kernels/src/reconstruct.rs",
+        "crates/kernels/src/coordinates.rs",
+        "crates/kernels/src/integrator.rs",
         "crates/alloc-guard"
       ],
       "acceptance": [
