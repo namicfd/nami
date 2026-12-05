@@ -105,13 +105,17 @@ proxy: "let's go with option 1 for now until we have the mutant under better con
    holds at most four runners. `PER_SHARD` starts at 1,200, a guess that the first nights
    measure. A shard that runs out of time says so; then `PER_SHARD`, `PER_NIGHT_MAX` or
    `NIGHTS` changes in `post-merge.yml`.
-7. **A shard fails on any mutant that is not detected.** `--min-score 100` fails it on a
-   mutant that survived, timed out, ran out of memory or that no test reached, and
-   `--max-flaky 0` on one that could not be judged. gamma's exit status 3 (a red baseline, a
-   tree that does not build) fails it too. It reports gamma's summary line and the mutants not
-   detected in the job summary, and uploads gamma's log, its JSON report and its progress log
-   (a line per verdict, written as it goes, so a shard that runs out of time still shows what
-   it tested), kept 14 days.
+7. **A shard fails on any mutant that is not detected.** `--min-score 100` fails it on a mutant that
+   survived, timed out, ran out of memory or that no test reached, and `--max-flaky 0` on one that
+   could not be judged. gamma's exit status 3 (a red baseline, a tree that does not build) fails it
+   too. Both gates also fail on `pending` work, a mutant that gamma never judged (cargo-gamma 0.8.0,
+   `docs/DESIGN.md`, "Verdicts, scoring, and exit behavior"), so a shard that passes has judged
+   every mutant of its shard. That replaces the cargo-mutants shard's check that the mutants it
+   tested matched its listing: the shard no longer lists its mutants. A mutant withdrawn without a
+   test run counts as judged, outside the score: `unviable`, as in that check, and `notbuilt`. It
+   reports gamma's summary line and the mutants not detected in the job summary, and uploads gamma's
+   log, its JSON report and its progress log (a line per verdict, written as it goes, so a shard
+   that runs out of time still shows what it tested), kept 14 days.
 8. **Every shard starts cold:** it deletes gamma's state below `target/` and `lints/target/`
    before it runs, since on GitHub's runners the setup action restores a build cache, and it
    passes `--incremental no`, so no earlier run's record withdraws a mutant without building it. It
