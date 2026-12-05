@@ -219,7 +219,8 @@ test script uses.
 **Every test rule sets `PATH` to the empty string** in its `env`, and a script that needs
 programs builds the base-only `PATH` itself, from that file. This task sets `PATH = ""` on
 `xtask_test` and `xtask_test_binary` (`bazel/xtask.bzl`) and on `checkout_test` and `deny_test`
-(`bazel/checks.bzl`); `hermetic-rust-tools` does the same for `cargo_package`'s tests. That is
+(`bazel/checks.bzl`); `hermetic-rust-tools` does the same for `cargo_package`'s tests, all but
+the doc tests, which have no `env` (see `hermetic-guard`). That is
 the form the guard in `hermetic-guard` checks. The task confirms that Bazel's own test setup
 runs with an empty `PATH`; if it does not, the PR says so and changes this rule openly, with the
 guard's, rather than working around it.
@@ -298,7 +299,10 @@ xtask's code does not change.
 environment, whose `PATH` is the host's `/bin:/usr/bin:/usr/local/bin`. No crate test runs a
 program today, and nor do taskui's. `cargo_package` gives all of them, taskui's included, an
 empty `PATH`, so that one which starts to run a program fails hard instead of using the host's.
-A test that needs a program belongs in xtask's tests, which get the pinned tools.
+A test that needs a program belongs in xtask's tests, which get the pinned tools. The doc tests
+are the one exception: rules_rust 0.75.0's `rust_doc_test` has no `env` attribute, so they keep
+Bazel's `PATH`. This task makes them run the pinned toolchains' rustdoc and linker, and
+`hermetic-guard` names the gap.
 
 **Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
 
@@ -373,7 +377,10 @@ with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ra
   and so gets Bazel's. The base-only `PATH` is never written in a rule: the scripts build it at
   run time (`hermetic-test-tools`). This covers `xtask_test`, `xtask_test_binary`,
   `checkout_test`, `deny_test` and `cargo_package`'s tests, which those two tasks give
-  `PATH = ""`, as well as any new test.
+  `PATH = ""`, as well as any new test. The one rule it allows without that is `rust_doc_test`
+  in `bazel/cargo_package.bzl`: rules_rust 0.75.0 gives it no `env` attribute, so no rule can
+  set it, and it gets Bazel's `PATH`. This task's ADR names that gap beside taskui's exception;
+  `hermetic-rust-tools` makes the doc tests use the pinned toolchains' rustdoc and linker.
 
 The one exception is taskui's tag, which the test names. The test scans text, so a tag assembled
 from pieces gets past it. That would be a deliberate act, not an honest mistake
@@ -416,8 +423,9 @@ twice.
   rule id and message), which xtask's wrapper of the loader turns into `tidy::Violation`s. The
   check that a task id does not start with `issue-` (ADR-0021), in `task_from_json` today,
   moves from the loader into that wrapper, so `issue::ID_PREFIX` keeps one source in xtask, and
-  the tidy rules do not change. taskui, the loader's other caller, needs no such check of its
-  own: tidy runs that check on every plan before it reaches `main`, which taskui reads.
+  the tidy rules do not change. taskui, which will call the loader once tracking-view's
+  `taskui-model` lands, needs no such check of its own: tidy runs that check on every plan
+  before it reaches `main`, which taskui reads.
 - **It stays guarded like xtask.** The moved code includes what `task check-pr` and tidy use to
   read plans, and what the ratchet, the review and the queue use to parse JSON. So
   `/task-model/ @cxkoda` goes in `.github/CODEOWNERS`, `task-model/` in AGENTS.md's protected
