@@ -12,8 +12,9 @@
 //! library after merge, with cargo-gamma (ADR-20261204-1926). What follows describes a run
 //! without the flag, which fails: it calls cargo-mutants, which the setup action does not
 //! install, and tidy's tests refuse `NAMI_UNMUTATED_ROOT` outside gamma's copy
-//! (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3, removes
-//! this path.
+//! (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3, leaves
+//! this path to a follow-up that removes it, unless the ADR that brings per-PR runs back ports
+//! it to gamma.
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
