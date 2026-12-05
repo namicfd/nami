@@ -124,10 +124,11 @@ determinism-hash (guardrails, after M0's commands) ── determinism-matrix
   - **Which rules, and where their fixes land.** The rules of `literal-and-cfg-forms`,
     `same-type-params`, `test-cheat-lints` and `bans-and-file-rules` here, and of guardrails'
     `usize-alias` and `recursion-cross-crate`, check `crates/` and can land after M0 code. None
-    of these tasks owns M0's files (the bans own only `math.rs`). The first four wait for no
-    M0 task; the two guardrails tasks come after M0's code tasks but `m0-style-guide`, through
-    `rustdoc-gate`. So each fixes its firings in M0's files in its own PR, outside its
-    `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and
+    of these tasks owns M0's files in `crates/` (the bans own only `math.rs`); the bans and
+    the two guardrails tasks share only `docs/TIGER_STYLE.md` with M0's `m0-style-guide`,
+    which comes after all three. The first four wait for no M0 task; the two guardrails tasks
+    come after M0's code tasks but `m0-style-guide`, through `rustdoc-gate`. So each fixes its
+    firings in M0's files in its own PR, outside its `owner_paths`. `check-pr` lists such files only as advice (`docs/exec-plans/README.md`), and
     a file that an M0 task in flight also edits conflicts at merge, which whichever PR lands
     second resolves by merging `main`. This is a known gap in the owner-path order. It closes
     as these tasks land, the last of them `recursion-cross-crate`. `rustdoc-gate` and `miri` are
@@ -768,12 +769,14 @@ decision for after the sentence has been measured.
 Two parts, in this order: `mutants (diff)` becomes a required check (the task `mutants-required`
 before 2026-12-02), then Miri and the bare-metal build. Both add CI checks, and both wait for the
 owner. The first also extends the queue tooling; the second adds the
-toolchain's target and may mark crate tests that Miri cannot run. It owns every file of
-`crates/kernels` except `math.rs`, which `bans-and-file-rules` edits beside it; the three tests
-there are plain arithmetic that Miri runs. Since 2026-12-05 it waits for M0's kernels tasks
-(`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and owns the kernels source
-files they add, so that M0's edits to those files land first and Miri runs their tests; only
-`m0-style-guide`'s edit of `update.rs` comes after it. If the first needs shards, split it out
+toolchain's target and may mark crate tests that Miri cannot run. It owns the manifest and
+every source file of `crates/kernels/src` except `math.rs`, which `bans-and-file-rules` edits
+beside it; the three tests there are plain arithmetic that Miri runs. Since 2026-12-05 it waits
+for M0's kernels tasks (`m0-riemann`, `m0-reconstruct`, `m0-update`, `m0-integrator`), and
+owns the kernels source files they write (`m0-scaffold` creates them empty; `m0-update` also
+extends `update.rs`), so that M0's edits
+to those files land first and Miri runs their tests; only `m0-style-guide`'s edit of
+`update.rs` comes after it. If the first needs shards, split it out
 first, as the note after the table says.
 
 #### Mutants required
