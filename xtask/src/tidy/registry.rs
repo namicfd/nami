@@ -230,10 +230,12 @@ pub const RULES: &[Rule] = &[
                  relative, whose file cannot be read, or whose file's SHA-256 differs. A stale \
                  lockfile fails every Bazel run with `--config=ci` (`--lockfile_mode=error`), \
                  and the cargo path never runs Bazel, so this rule is what catches it there. A \
-                 tree without the lockfile passes. The entries are found by their text, not by \
-                 parsing the JSON, so a lockfile that holds no entry in this form is reported \
-                 as a whole, at line 0: a new form fails rather than leaving nothing checked. The \
-                 lockfile's other inputs, such as `MODULE.bazel` itself, are Bazel's to check.",
+                 tree without `MODULE.bazel` and its lockfile passes; `MODULE.bazel` without a \
+                 lockfile is reported. The entries are found by their text, every one on every \
+                 line, not by parsing the JSON, so a lockfile that holds no entry in this \
+                 form is reported as a whole, at line 0: a new form fails rather than leaving \
+                 nothing checked. The lockfile's other inputs, such as `MODULE.bazel` itself, \
+                 are Bazel's to check.",
         reference: "ADR-20261204-1031",
     },
     Rule {

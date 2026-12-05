@@ -22,12 +22,23 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
-# .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags
-# that .bazelrc imports into every run, and that this script would overwrite: refuse it.
-if git -C "$root" ls-files --error-unmatch -- .bazelrc.local > /dev/null 2>&1; then
-  echo "bazel.sh: git tracks .bazelrc.local, which is machine-local and gitignored." >&2
-  echo "Take it out of the index: git rm --cached -- .bazelrc.local" >&2
-  exit 1
+# .bazelrc.local is this machine's, written below. One that git tracks would be a commit's flags,
+# which .bazelrc imports into every Bazel run outside this wrapper and which this wrapper would
+# overwrite in silence: refuse it.
+# A checkout without .git (an exported tree) has no index to ask; in one with .git, git must
+# answer: tracked (0) is refused, untracked (1) goes on, and anything else, such as a refused
+# repository or a damaged index, fails the script.
+if [[ -e "$root/.git" ]]; then
+  tracked=0
+  git -C "$root" ls-files --error-unmatch -- .bazelrc.local > /dev/null 2>&1 || tracked=$?
+  if [[ $tracked -eq 0 ]]; then
+    echo "bazel.sh: git tracks .bazelrc.local, which is machine-local and gitignored." >&2
+    echo "Take it out of the index: git rm --cached -- .bazelrc.local" >&2
+    exit 1
+  elif [[ $tracked -ne 1 ]]; then
+    echo "bazel.sh: git ls-files failed ($tracked) on .bazelrc.local; is the checkout sound?" >&2
+    exit 1
+  fi
 fi
 # The main checkout: the one whose .git directory this checkout shares (itself, unless it is a
 # worktree), or this one when git cannot say.
@@ -80,6 +91,11 @@ if command -v mold > /dev/null; then
   wanted+=$'\n'"build --@rules_rust//rust/settings:extra_rustc_flag=-Clink-arg=-fuse-ld=mold"
 fi
 local_rc="$root/.bazelrc.local"
+# Written in place, so never through a link, which could point at a tracked file.
+if [[ -L "$local_rc" ]]; then
+  echo "bazel.sh: $local_rc is a symbolic link; remove it, and this script writes the file." >&2
+  exit 1
+fi
 if [[ ! -f "$local_rc" ]] || [[ "$(cat "$local_rc")" != "$wanted" ]]; then
   printf '%s\n' "$wanted" > "$local_rc"
 fi
