@@ -197,9 +197,9 @@ nightly that builds gpui (`lints-nightly-port`).
 ### taskui-model
 
 After `taskui-task-model` (plan hermetic-bazel) merges, taskui depends on `task-model`, not
-xtask: read every `xtask::...` below as `task_model::...`. taskui's tests run with no `PATH`, so
-the fixture gives its claims as data, not as git branches; `claims::list` itself is tested in
-`xtask/tests/task_claims.rs`.
+xtask: read every `xtask::...` below as `task_model::...`. taskui's tests run with an empty
+`PATH`, so the fixture gives its claims as data, not as git branches; `claims::list` itself is
+tested in `xtask/tests/task_claims.rs`.
 
 - `model.rs`: a `Board` of plans and tasks, built from `xtask::task::plan::load`,
   `xtask::task::claims::list` and `xtask::task::states`, so done, claimed, ready and blocked never
@@ -216,9 +216,9 @@ the fixture gives its claims as data, not as git branches; `claims::list` itself
   is a pure function of the board.
 
 Acceptance: `states_match_a_hand_written_fixture` builds a board from a fixture tree of plans and
-claims given as data and compares it with states written out by hand: ready, claimed with its holder and
-session, blocked on named tasks, and can stack on a named branch. It also pins the stacking state,
-which the model computes itself; `the_state_round_trips_through_json`;
+claims given as data and compares it with states written out by hand: ready, claimed with its
+holder and session, blocked on named tasks, and can stack on a named branch. It also pins the
+stacking state, which the model computes itself; `the_state_round_trips_through_json`;
 `every_dependency_sits_in_an_earlier_layer`; `the_layout_is_deterministic` lays out the same board
 twice, with tasks in a shuffled order, and gets the same positions.
 
