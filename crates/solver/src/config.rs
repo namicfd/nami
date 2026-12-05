@@ -399,7 +399,8 @@ impl Kind {
                 "write a whole number of cells from 1 to 4294967295",
             ),
         };
-        // The errors print "is {expectation}" and "add `key = ` and {expectation}".
+        // The errors print "is not {expectation}", "but must be {expectation}" and
+        // "add `key = ` and {expectation}".
         assert!(expectation.starts_with('a'), "an expectation is a noun phrase with an article");
         assert!(fix.starts_with("write "), "a fix is an instruction to the user");
         Wording { expectation, fix }
@@ -774,6 +775,7 @@ fn override_apply<'input>(
             }
             entry.value = value;
             entry.place = place;
+            entry.table.clear();
         }
         None => entries.push(Entry { name, value, place, table: String::new() }),
     }
@@ -934,7 +936,8 @@ fn escape_resolve(character: char, place: Place<'_>) -> Result<char, ConfigError
     Ok(resolved)
 }
 
-/// Refuses a control character in a string, other than tab, as TOML does.
+/// Refuses a control character in a string, other than tab: every Unicode control character,
+/// which is more than TOML refuses, since TOML allows U+0080 to U+009F.
 fn control_check(character: char, place: Place<'_>) -> Result<(), ConfigError> {
     if character.is_control() && character != '\t' {
         let problem =
@@ -1238,7 +1241,8 @@ mod tests {
              header",
         );
 
-        // The fix names the line below the innermost header that holds the key.
+        // The error points at the innermost header that holds the key, and the fix says to add
+        // the key below that header.
         let nested =
             |text: &str| Config::parse(Input { file: "run.toml", text, overrides: &[] }, NESTED);
         let inner = nested("# Only a.d.\n[a]\nd = 1\n").expect_err("a.b.c is missing");
@@ -1420,7 +1424,8 @@ mod tests {
     }
 
     // Goal: what is outside the subset, or written twice, is refused at its line with a fix.
-    // Method: one line per refused construct, each replacing a valid line.
+    // Method: one line per refused construct, each replacing a valid line; then a table and a key
+    // written twice, each added after the valid lines.
     #[test]
     fn the_subset_refuses_what_it_does_not_support() {
         let cases = [
