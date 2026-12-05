@@ -1301,9 +1301,11 @@ mod tests {
     #[should_panic(expected = "an output's path is shorter than 384 bytes")]
     fn a_path_of_384_bytes_is_rejected() {
         let directory = env::temp_dir();
-        let length = directory.as_os_str().len();
+        // `join` adds a separator only when the directory does not already end in one, as a
+        // `TMPDIR` of `/tmp/` does, so the length is measured after joining a one-byte name.
+        let length = directory.join("p").as_os_str().len();
         assert!(length < 380, "the temporary directory leaves room for a name");
-        let path = directory.join("p".repeat(383 - length));
+        let path = directory.join("p".repeat(385 - length));
         assert_eq!(path.as_os_str().len(), 384, "the path is exactly the limit");
         let header = header();
         drop(writer(&header).create(&path, header.time, header.steps));
