@@ -90,16 +90,18 @@ crate_universe:
 | `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
 
 A build script's output reaches the library, the binary and the integration tests, as cargo's
-does. It runs in Bazel's sandbox, without git, and gets the lockfile's absolute path in
-`NAMI_CARGO_LOCK` and `NAMI_BUILD_SYSTEM=bazel`. The library of a package with a build script
+does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
+checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK` and
+`NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
+inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
 (and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
 `NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
 `false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
 literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
-changes. Dirty has the meaning m0-output gives it under cargo: a file under `crates/`,
-`Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or `.cargo/` differs from the commit, or an
-untracked file that git does not ignore lies under them. The script fails, and the build with
-it, on a git error or outside a git checkout.
+changes. Dirty means the same as under cargo: a tracked file differs from the commit, or an
+untracked file exists that git does not ignore (`git status --porcelain` prints anything). The
+script fails, and the build with it, on a git error or outside a git checkout. Every
+`build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
 stays the way to run xtask: under `bazel run` it starts in the runfiles, outside the checkout it
