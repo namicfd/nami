@@ -18,6 +18,13 @@ on:
           schedule picks it.
         required: false
         default: ""
+      only:
+        description: >-
+          'macos-gate' runs only the macOS gate, as to test a branch on macOS without the
+          nightly's mutants and canonical diffs; 'all' runs every job the schedule runs.
+        type: choice
+        options: [all, macos-gate]
+        default: all
 
 permissions:
   contents: read
@@ -91,7 +98,9 @@ jobs:
   # insertion out of order: move that anchor in `canonical.rs` to the new neighbour.
   ratchet-canonical:
     name: ratchet (canonical diffs)
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
     # Both take about 3 minutes on a warm local build; setup and the build add the rest.
     timeout-minutes: 45
@@ -117,7 +126,9 @@ jobs:
   # some mutants twice and miss others.
   mutants-full-shards:
     name: mutants (full) shards
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')
     runs-on: ubuntu-latest
     # Setup takes about a minute with the tools cache, as on every pull request. A cache miss
     # builds the tools from source and may run out of these 20 minutes; the night then tests

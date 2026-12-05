@@ -210,6 +210,42 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     assert_eq!(condition, wanted, "only a push to `main` saves, on a miss, on the Bazel path");
 }
 
+// Goal: a dispatch of `post-merge` with `only: macos-gate` runs the macOS gate alone, to test
+// a branch on macOS, while the nightly's jobs, the canonical diffs and the mutants' shards (and
+// the shards' matrix, which needs them), run only on the schedule or a dispatch of `all`, never
+// on a push. The input is a choice of those two, `all` by default.
+#[test]
+fn a_macos_gate_dispatch_runs_no_nightly_job() {
+    let workflow = read(".github/workflows/post-merge.yml");
+    let choice = "only:\n        description: >-";
+    assert!(workflow.contains(choice), "the dispatch has the input `only`");
+    let options = "type: choice\n        options: [all, macos-gate]\n        default: all\n";
+    assert!(workflow.contains(options), "`only` chooses `all` or `macos-gate`, `all` by default");
+    let all = jobs(&workflow);
+    let keys: Vec<&str> = all.iter().map(|job| job.key.as_str()).collect();
+    assert_eq!(keys, ["macos", "ratchet-canonical", "mutants-full-shards", "mutants-full"]);
+    let wanted = [
+        "if: >-",
+        "github.event_name == 'schedule' ||",
+        "(github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')",
+    ];
+    for key in ["ratchet-canonical", "mutants-full-shards"] {
+        let job = all.iter().find(|job| job.key == key).expect("the nightly job");
+        let start = job.position("if: >-");
+        let condition = job.lines.get(start..start + 3).expect("the job's condition");
+        assert_eq!(condition, wanted, "job `{key}` runs only nightly or on a dispatch of `all`");
+        assert_eq!(job.indents.get(start), Some(&4), "job `{key}`'s own condition");
+    }
+    let matrix = all.iter().find(|job| job.key == "mutants-full").expect("the shards' matrix");
+    assert_eq!(matrix.value("needs"), Some("mutants-full-shards"), "it needs the shards' job");
+    let own = matrix
+        .indents
+        .iter()
+        .zip(&matrix.lines)
+        .any(|(&indent, line)| indent == 4 && line.starts_with("if:"));
+    assert!(!own, "the matrix job runs only when the shards' job ran and passed");
+}
+
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
 // installs Mesa's software Vulkan driver (lavapipe) and the loader when the runner lacks them:
 // GitHub's runners have no GPU, and the renders fail without a driver. The jobs are found by
