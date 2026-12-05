@@ -76,7 +76,7 @@ impl BlockLayout {
 
 /// Returns true if cells vary along the axis of `extent`: it has more than one interior cell.
 #[must_use]
-pub fn is_active(extent: AxisExtent) -> bool {
+fn is_active(extent: AxisExtent) -> bool {
     assert!(extent.interior.value() > 0, "every axis of a block has an interior cell");
     let active = extent.interior.value() > 1;
     if !active {
@@ -127,8 +127,9 @@ pub struct Geometry {
 impl Geometry {
     /// Asserts that every origin is finite and every spacing positive and finite.
     ///
-    /// Callers reject other values as operating errors before they build a block. [`Block::new`],
-    /// [`BlockMut::new`] and `Pool::take` call this, so a geometry that reaches a block holds it.
+    /// Callers must reject other values as operating errors before they build a block.
+    /// [`Block::new`], [`BlockMut::new`] and `Pool::take` call this, so a geometry that reaches
+    /// a block holds it.
     pub fn assert_admissible(&self) {
         for axis in [self.row, self.along_y, self.along_z] {
             assert!(axis.origin.is_finite(), "the origin is finite: {axis:?}");
@@ -367,6 +368,15 @@ mod tests {
     #[should_panic(expected = "a block has ghost cells along its active axes")]
     fn a_zero_ghost_width_is_rejected() {
         let layout = BlockLayout::new(interior(4, 1, 1), CellCount::new(0), VariableCount::new(1));
+        unreachable!("BlockLayout::new must panic, not return {layout:?}");
+    }
+
+    // Goal: a layout with no interior cell along an axis is refused: a block holds at least one
+    // cell along every axis, and an inactive axis holds exactly one.
+    #[test]
+    #[should_panic(expected = "every axis of a block has an interior cell")]
+    fn zero_interior_cells_are_rejected() {
+        let layout = BlockLayout::new(interior(4, 0, 1), CellCount::new(1), VariableCount::new(1));
         unreachable!("BlockLayout::new must panic, not return {layout:?}");
     }
 

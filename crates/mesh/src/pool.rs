@@ -3,7 +3,7 @@
 //! The configuration sets a memory budget. [`Pool::new`] turns it into a number of block slots
 //! and allocates every slot once, so the time loop does not allocate (ADR-0003). A block takes a
 //! slot with [`Pool::take`]. When every slot is taken, taking another is an operating error that
-//! reports the memory the run would have needed.
+//! reports the budget that one block more would need.
 //!
 //! New storage is NaN in `dev`, `test` and `release-checked` builds, so that a cell read before
 //! it was written trips the finite-state assertions (`TIGER_STYLE.md`, Ghost cells). In
