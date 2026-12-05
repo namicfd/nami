@@ -208,8 +208,10 @@ fn macro_assertion_shape(arguments: &TokenStream) -> Option<AssertionShape> {
     named.parse::<TokenStream>().ok().and_then(assertion_shape)
 }
 
-/// Upper bound on the separator tokens of one repetition: `&&` is two.
-const REPETITION_SEPARATOR_MAX: usize = 2;
+/// Upper bound on the separator tokens of one repetition: a separator is one Rust token, which
+/// `proc_macro2` splits into one punctuation per character, and the longest, such as `<<=` or
+/// `..=`, have three.
+const REPETITION_SEPARATOR_MAX: usize = 3;
 
 /// The text of `arguments` with each top-level repetition `$(inner) sep op` written out as
 /// `(inner) sep (inner)`, or as `(inner)` when it has no separator. A `$` before a group that
@@ -363,7 +365,10 @@ mod tests {
 
     use proc_macro2::TokenStream;
 
-    use super::{AssertionShape, assertion_shape, assertion_shapes, findings, sequences};
+    use super::{
+        AssertionShape, assertion_shape, assertion_shapes, findings, sequences,
+        unrolled_repetitions,
+    };
 
     fn names(idents: &[&proc_macro2::Ident]) -> Vec<String> {
         idents.iter().map(ToString::to_string).collect()
@@ -472,6 +477,9 @@ mod tests {
         assert_eq!(found, [0_u32; 0], "a && repetition under a top-level ||");
         let equal = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)-* == 1); };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", equal), [2], "a difference compared");
+        let shifted = unrolled_repetitions(&"$($a)<<=* == 1".parse().unwrap());
+        assert!(!shifted.contains('*'), "a three-character separator is unrolled: {shifted}");
+        assert_eq!(shifted.matches('a').count(), 2, "written out twice: {shifted}");
         let sign = "macro_rules! m {\n    ($a:expr) => { assert!($a != '$', \"m\"); };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", sign), [2], "a literal `'$'` stays");
     }
