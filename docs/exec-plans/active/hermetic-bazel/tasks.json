@@ -2,18 +2,36 @@
   "tasks": [
     {
       "id": "hermetic-test-tools",
-      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs; every test script but the rustup tests, which follow in hermetic-rust-tools, gets a base-only PATH (#545)",
+      "title": "Bazel's test wrappers copy the declared data without cpio, one way for every target (#545)",
       "depends_on": [],
       "owner_paths": [
         "bazel",
+        "xtask/BUILD.bazel",
+        "xtask/tests/bazel_hermetic.rs"
+      ],
+      "acceptance": [
+        "xtask::bazel_hermetic::the_wrappers_copy_with_only_the_base_programs"
+      ],
+      "passes": false
+    },
+    {
+      "id": "hermetic-rust-tools",
+      "title": "The switch-over: every Bazel test gets an empty PATH and only pinned tools (git, bash, openssl, jq and kill as Ubuntu packages; rustup, the toolchains and nextest), with no host environment or cargo configuration; doc tests run wrapped (#545)",
+      "depends_on": [
+        "hermetic-test-tools"
+      ],
+      "owner_paths": [
+        "bazel",
+        "BUILD.bazel",
         "MODULE.bazel",
         "MODULE.bazel.lock",
         "xtask/BUILD.bazel",
         "xtask/tests/bazel_hermetic.rs"
       ],
       "acceptance": [
-        "xtask::bazel_hermetic::the_wrappers_copy_with_only_the_base_programs",
-        "xtask::bazel_hermetic::a_test_sees_only_the_pinned_tools_and_the_base"
+        "xtask::bazel_hermetic::a_test_sees_only_the_pinned_tools_and_the_base",
+        "xtask::bazel_hermetic::rust_tools_come_from_the_pinned_toolchains",
+        "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test"
       ],
       "passes": false
     },
@@ -21,7 +39,7 @@
       "id": "hermetic-taskui-lavapipe",
       "title": "taskui's Bazel tests load a pinned lavapipe Vulkan driver, Vulkan loader and font, and nothing from the host but glibc (#545)",
       "depends_on": [
-        "hermetic-test-tools"
+        "hermetic-rust-tools"
       ],
       "owner_paths": [
         "bazel",
@@ -36,30 +54,10 @@
       "passes": false
     },
     {
-      "id": "hermetic-rust-tools",
-      "title": "The rustup tests and fmt_check run Bazel's pinned rustup, toolchains and nextest with no host environment or cargo configuration; the crates' tests get an empty PATH (#545)",
-      "depends_on": [
-        "hermetic-taskui-lavapipe"
-      ],
-      "owner_paths": [
-        "bazel",
-        "BUILD.bazel",
-        "MODULE.bazel",
-        "MODULE.bazel.lock",
-        "xtask/BUILD.bazel",
-        "xtask/tests/bazel_hermetic.rs"
-      ],
-      "acceptance": [
-        "xtask::bazel_hermetic::rust_tools_come_from_the_pinned_toolchains",
-        "xtask::bazel_hermetic::no_cargo_configuration_from_the_host_reaches_a_test"
-      ],
-      "passes": false
-    },
-    {
       "id": "hermetic-guard",
       "title": "A policy ADR records that every Bazel test is hermetic, with no local-only exception, and a test keeps it so (#545, amends ADR-20261204-1907)",
       "depends_on": [
-        "hermetic-rust-tools",
+        "hermetic-taskui-lavapipe",
         "miri"
       ],
       "owner_paths": [

@@ -13,7 +13,7 @@ Ubuntu 24.04 image, the crates built and their tests passed, but these did not:
 | What | Why | Task |
 |---|---|---|
 | Every xtask test, `//:tidy_*` and `//:fmt_check` | `bazel/xtask_test.sh` and `bazel/checkout_test.sh` copy the declared data with `cpio`, which the image lacks | `hermetic-test-tools` |
-| The xtask tests that run `git`, `bash` or `openssl` | they take them from the host's `/usr/bin` | `hermetic-test-tools` |
+| The xtask tests that run `git`, `bash` or `openssl` | they take them from the host's `/usr/bin` | `hermetic-rust-tools` |
 | `unit_test_rustup`, `clippy_fixtures_rustup`, `crate_graph_rustup`, `style_guide_examples_rustup`, `task_passes_rustup` and `//:fmt_check` | they run rustup's cargo, clippy, rustfmt and nextest, and whatever `RUSTC_WRAPPER` the host's cargo configuration sets (one failed through the host's sccache) | `hermetic-rust-tools` |
 | taskui's unit tests | they need a Vulkan driver and fonts, and take Mesa's and the fonts from the host | `hermetic-taskui-lavapipe` |
 
@@ -34,8 +34,8 @@ that choice. Nothing in this plan assumes R2, BuildBuddy or neither. The tasks m
 hermetic, which any of them needs. The cache and executor settings are not part of this plan
 (see Out of scope).
 
-**#545.** This plan covers every point of #545, and its tasks do the work, so the PR that adds
-it closes the issue.
+**#545.** This plan is part of #545. The last of its tasks to merge, `taskui-task-model`, says
+`Fixes #545`.
 
 ## What hermetic means here
 
@@ -79,26 +79,28 @@ them, not Bazel.
 ## Order
 
 ```
-hermetic-test-tools ── hermetic-taskui-lavapipe ── hermetic-rust-tools ──┐
+hermetic-test-tools ── hermetic-rust-tools ── hermetic-taskui-lavapipe ──┐
 miri (strict-rust) ──────────────────────────────────────────────────────┴── hermetic-guard
 hermetic-guard, bans-and-file-rules (strict-rust) ── taskui-task-model
 taskui-task-model ── rustdoc-gate (strict-rust)
 ```
 
-`hermetic-test-tools` and `hermetic-taskui-lavapipe` each also wait for `miri` if, and only if,
+`hermetic-rust-tools` and `hermetic-taskui-lavapipe` each also wait for `miri` if, and only if,
 the code owner asks that task for an ADR (their sections say why); the diagram shows the case
 without one.
 
 - **The Bazel tasks run in series.** They all change `bazel/`, `xtask/BUILD.bazel` and
-  `xtask/tests/bazel_hermetic.rs`, and the first three also `MODULE.bazel` and
+  `xtask/tests/bazel_hermetic.rs`, and the second and third also `MODULE.bazel` and
   `MODULE.bazel.lock`. All of them wait for the code owner anyway, so the plans README would merge
   them into one task if a reviewer could read the result in one sitting. Pinned system packages,
   a pinned Vulkan driver, rustup over Bazel's toolchains, the guard and its policy ADR together
-  are too much for that. `hermetic-test-tools` comes first: it is the smaller change, and it
-  alone makes every xtask test but the rustup ones, and tidy's three checks, run on a stock
-  image. `hermetic-taskui-lavapipe` follows it, because it reuses its rule for Ubuntu packages.
-  `hermetic-taskui-lavapipe` and `hermetic-rust-tools` both change `bazel/` and `MODULE.bazel`,
-  so `hermetic-rust-tools` waits for it.
+  are too much for that.
+- **One switch-over.** Old and new never run side by side (ADR-20261205-0442), so every test
+  moves to the hermetic environment in one PR, `hermetic-rust-tools`, which is the largest
+  task. `hermetic-test-tools` comes first with the one change that is the same for every
+  target: the copy without `cpio`, which lets the xtask tests and tidy's three checks run on an
+  image without `cpio`. `hermetic-taskui-lavapipe` follows `hermetic-rust-tools`, whose rule
+  for Ubuntu packages it reuses.
 - **`hermetic-guard` waits for `miri` too.** Its policy ADR goes in `docs/design`, which `miri`
   (strict-rust) owns, and tidy requires that tasks which may run at the same time own disjoint
   paths. Until it merges, nothing stops a new test from reading the host: a known gap that this
@@ -113,10 +115,10 @@ without one.
   which are several tasks away, so this task should be done before `rustdoc-gate` could start,
   and strict-rust should not slip.
 - **Every task touches protected paths, so each waits for the code owner:**
-  - `hermetic-test-tools`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
-  - `hermetic-taskui-lavapipe`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
+  - `hermetic-test-tools`: `bazel/`, `xtask/`;
   - `hermetic-rust-tools`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, the root
     `BUILD.bazel`, `xtask/`;
+  - `hermetic-taskui-lavapipe`: `bazel/`, `MODULE.bazel`, `MODULE.bazel.lock`, `xtask/`;
   - `hermetic-guard`: `bazel/`, `xtask/`, `docs/design/`;
   - `taskui-task-model`: `Cargo.toml`, `Cargo.lock`, `MODULE.bazel`, `MODULE.bazel.lock`,
     `xtask/`, `.github/CODEOWNERS`, `.github/workflows/taskui.yml`, `docs/design/`, `AGENTS.md`,
@@ -136,14 +138,15 @@ This PR changes two other plans, only as far as this plan needs:
 ## Rules for every task
 
 - **Fail hard, with one way.** A missing program is "command not found". A wrong sha256 fails
-  the fetch. There is no fallback to the host's tool, no "if installed" branch and no switch
-  between the old and new way, but for one interim, named in `hermetic-test-tools`: the
-  wrappers get a branch, selected per target by the existing `rustup` parameter, that keeps the
-  rustup tests on their old environment until `hermetic-rust-tools` removes the branch with the
-  parameter. Each target runs one way, and nothing falls back.
-- **No side by side.** The PR that adds the hermetic way removes the old one: the `cpio` copy,
-  the `*_rustup` targets, `RUSTUP_ENV`, the `rustup` and `external` tags. The short gaps between
-  tasks are named in the task that opens them, with the task that closes them.
+  the fetch. There is no fallback to the host's tool, no "if installed" branch and no branch
+  that keeps some targets on the old way.
+- **No side by side** (ADR-20261205-0442). The PR that adds the hermetic way removes the old one,
+  for every target at once: the `cpio` copy, the inherited environment, the `*_rustup` targets,
+  `RUSTUP_ENV`, the `rustup` and `external` tags. The short gaps between tasks are named in the
+  task that opens them, with the task that closes them.
+- **A rule that cannot hold stops the task.** If Bazel cannot run a test the way this plan
+  says, such as with an empty `PATH`, the task stops and the code owner decides, through a
+  policy ADR. A task never weakens this plan's rules or the guard in its own PR.
 - **The xtask tests' code stays as it is.** The wrappers give the tests the environment they
   need: a scratch `HOME` with no git configuration, the pinned tools on `PATH`. If a test cannot
   pass that way, the PR says why and changes only the test's environment, never an expected
@@ -176,22 +179,43 @@ This PR changes two other plans, only as far as this plan needs:
 
 ### hermetic-test-tools
 
-Make every xtask test but the rustup ones, and tidy's three checks, run with only the base and
-pinned tools: the wrappers copy without `cpio`, and the tests get `git`, `bash` and `openssl`
-from Bazel.
+Make the two wrappers copy the declared data without `cpio`, the same way for every target.
 
 **The copy.** `bazel/xtask_test.sh` and `bazel/checkout_test.sh` copy the declared data,
 dereferenced, into `$TEST_TMPDIR/checkout` with `find | cpio -pdmL`. Replace `cpio` with
 coreutils, for example `cp -L --parents` per file. The copy still takes only the declared data,
-and leaves out the binaries and the tool trees below. The wrappers use only base programs, which
-the copy loop and `run_one` already do apart from `cpio`.
+and leaves out the binaries and the tool trees below. The wrappers then use only base programs,
+which the copy loop and `run_one` already do apart from `cpio`. Every target, the `*_rustup`
+ones included, copies this one way; nothing else changes, so nothing runs old and new side by
+side.
 
-**The tools.** Pin `git`, `bash`, `openssl` and `jq`, which `xtask/agent-token.sh` runs and
+**Acceptance.** A new test file, `xtask/tests/bazel_hermetic.rs`, with its `INTEGRATION` entry
+in `xtask/BUILD.bazel`. It runs the wrappers under cargo on a small fake runfiles tree, with a
+script as the test binary:
+
+- `the_wrappers_copy_with_only_the_base_programs`: both wrappers, run with `PATH` holding links
+  to the base programs only, copy every declared file and run the fake test. Today this fails,
+  because `cpio` is not in the base.
+
+The PR also reports `bazel test //...` passing, and the targets and test counts before and
+after.
+
+**Out of scope:** the tests' environment and tools (next task).
+
+### hermetic-rust-tools
+
+The switch-over: every Bazel test gets the hermetic environment in this one PR. The xtask tests
+get `git`, `bash`, `openssl`, `jq` and `kill` from Bazel; the rustup tests and `//:fmt_check`
+get Rust tools that Bazel pins; every test rule sets an empty `PATH`, the crates' tests and doc
+tests included; and nothing inherits the host's environment.
+
+**The packages.** Pin `git`, `bash`, `openssl` and `jq`, which `xtask/agent-token.sh` runs and
 `xtask/tests/agent_token.rs` runs that script; `kill`, which `xtask/src/hook.rs` runs to stop a
 process group (`kill -KILL -- <group>`, the program, not bash's builtin); and any other program
 outside the base that a test runs, as Ubuntu 24.04 packages from `snapshot.ubuntu.com`. Pin
 each by URL and sha256 in `MODULE.bazel`, together with every library they load beyond glibc.
-One repository rule in `bazel/` unpacks them into one tree and exposes its `bin` directory.
+One repository rule in `bazel/` unpacks them into one tree and exposes its `bin` directory;
+`hermetic-taskui-lavapipe` reuses it.
 
 Whether these need an ADR is the code owner's question, when they review the `MODULE.bazel`
 edit. ADR-20261204-1031, point 2, allows pinned build-time tools by an edit of `MODULE.bazel`,
@@ -203,61 +227,115 @@ asks the question explicitly. If the code owner judges them a new kind, the task
 `miri`, which owns `docs/design`, and adds the policy ADR: a conditional edge that the Order
 section names.
 
+**The Rust tools.** The rustup tests use rustup's interface. They run `cargo`, `cargo clippy`,
+`rustfmt` with a `+<toolchain>` argument, `RUSTUP_TOOLCHAIN` and `rust-toolchain.toml`, and
+`cargo nextest`. Give them that interface over the toolchains that `MODULE.bazel` already pins:
+
+- rustup itself, pinned: `rustup-init` from `static.rust-lang.org/rustup/archive/<version>/`,
+  by sha256;
+- a `RUSTUP_HOME` whose toolchains, `1.100.0` and `nightly-2026-08-20` with the components the
+  tests use, are the toolchain repositories of rules_rust. Point rustup's download server at an
+  address that does not resolve, and turn auto-install off, so that an attempt to install
+  anything fails hard;
+- cargo-nextest's release binary, at the version `.github/actions/setup` installs, as an
+  `http_archive` like `cargo_deny`.
+
+If rustup refuses toolchains it did not install, write a small proxy in `bazel/` instead. It
+implements exactly the interface the tests use, for exactly the two pinned toolchains, and fails
+on any other. The PR says which of the two it uses and why. This is a choice made once in the
+PR, not a fallback at run time.
+
 **The environment.** The wrappers run each test with:
 
 - `PATH` set to one directory the wrapper builds in `$TEST_TMPDIR`. It holds links to the
-  pinned tools and to the base programs, which one array in the wrapper lists; `bash` and `sh`
-  are the pinned bash. No host directory is on `PATH`.
+  pinned tools, the Rust tools above and the base programs, which one array lists; `bash` and
+  `sh` are the pinned bash. No host directory is on `PATH`.
 - Every path compiled into a pinned tool pointed into the tree or switched off: git's exec path
   (`GIT_EXEC_PATH`), its system configuration (`GIT_CONFIG_NOSYSTEM=1`), openssl's
   configuration (`OPENSSL_CONF`), and the libraries (`LD_LIBRARY_PATH`, the tree's libraries
   only, never glibc).
 - `HOME` in `$TEST_TMPDIR`, empty, whatever the host's is.
+- No cargo configuration from the host. Cargo reads `$CARGO_HOME/config.toml` and also the
+  `.cargo/config.toml` of every directory above the one it runs in, whatever `CARGO_HOME` says.
+  Bazel's output base can lie below `$HOME` or a checkout, and the agents' `~/.cargo/config.toml`
+  sets `rustc-wrapper` to sccache, which is how the spike's failure came about. So the wrapper
+  makes the checkout copy, `CARGO_HOME` and `RUSTUP_HOME` below a fresh scratch directory (as
+  it already does for `TMPDIR`), checks that no directory above the copy holds a `.cargo/config`
+  or `.cargo/config.toml`, and fails hard, naming the file, if one does. The scratch
+  directory's parent is a wrapper argument: `bazel/xtask.bzl` passes `/tmp`, and the tests
+  below pass a private directory of their own. `RUSTC_WRAPPER` and the other variables of
+  cargo's configuration are unset. The checkout's own `.cargo/config.toml` is a declared input
+  inside the copy, and stays.
 
-`bazel/xtask.bzl` and `bazel/checks.bzl` pass the tool tree to the wrappers. The list of base
+`bazel/xtask.bzl` and `bazel/checks.bzl` pass the tool trees to the wrappers. The list of base
 programs and the code that builds the `PATH` directory live in one file in `bazel/`, which every
 test script uses.
 
 **Every test rule sets `PATH` to the empty string** in its `env`, and a script that needs
-programs builds the base-only `PATH` itself, from that file. This task sets `PATH = ""` on
-`xtask_test` and `xtask_test_binary` (`bazel/xtask.bzl`) and on `checkout_test` and `deny_test`
-(`bazel/checks.bzl`); `hermetic-rust-tools` does the same for `cargo_package`'s tests, all but
-the doc tests, which have no `env` (see `hermetic-guard`). That is
-the form the guard in `hermetic-guard` checks. The task confirms that Bazel's own test setup
-runs with an empty `PATH`; if it does not, the PR says so and changes this rule openly, with the
-guard's, rather than working around it.
+programs builds its `PATH` itself, from that file. This task sets `PATH = ""` on `xtask_test`
+and `xtask_test_binary` (`bazel/xtask.bzl`), on `checkout_test` and `deny_test`
+(`bazel/checks.bzl`), and on every test that `cargo_package` makes. That is the form the guard in
+`hermetic-guard` checks.
 
-**cargo deny's tests.** `deny_test` (`bazel/checks.bzl`, `//:deny_workspace` and
-`//:deny_apps`) is a plain `sh_test`, so it runs with Bazel's strict `PATH`,
-`/bin:/usr/bin:/usr/local/bin`. `bazel/deny/deny_test.sh` expects cargo-deny to log that it
-failed to run cargo, which a `cargo` in `/usr/bin` would change. Its rule gets `PATH = ""`, and
-`deny_test.sh` builds the same base-only `PATH`; it uses only base programs.
+- **cargo deny's tests.** `deny_test` (`//:deny_workspace` and `//:deny_apps`) is a plain
+  `sh_test`, so it runs with Bazel's strict `PATH`, `/bin:/usr/bin:/usr/local/bin`.
+  `bazel/deny/deny_test.sh` expects cargo-deny to log that it failed to run cargo, which a
+  `cargo` in `/usr/bin` would change. `deny_test.sh` builds the base-only `PATH`; it uses only
+  base programs.
+- **The crates' tests.** The tests that `cargo_package` makes run under Bazel's strict `PATH`
+  today. No crate test runs a program, and nor do taskui's, so with an empty `PATH` one that
+  starts to run a program fails hard instead of using the host's. A test that needs a program
+  belongs in xtask's tests, which get the pinned tools.
+- **The doc tests.** rules_rust 0.75.0's `rust_doc_test` has no `env` attribute. So
+  `cargo_package` wraps each doc test in a test rule that sets `PATH = ""` and runs the doc
+  test's executable from its runfiles; the `rust_doc_test` itself is tagged `manual`, so that
+  `bazel test //...` runs it once, through the wrapper. Doc tests compile when they run, so they
+  must reach the pinned toolchains' rustdoc and linker without `PATH`.
 
-**The migration gap.** The `rustup` tests keep their inherited environment, unchanged, until
-`hermetic-rust-tools`, the next task, replaces it. For those targets only, the wrappers run the
-old way: a branch in the wrappers, which pass the inherited `PATH` through, selected by the
-existing `rustup` parameter. That is a known, short gap, and the next task removes the branch
-with the parameter.
+If Bazel's own test setup, or the doc tests, cannot run with an empty `PATH`, the task stops and
+the code owner decides, through a policy ADR (Rules for every task).
 
-**Acceptance.** A new test file, `xtask/tests/bazel_hermetic.rs`, with its `INTEGRATION` entry
-in `xtask/BUILD.bazel`. It runs the wrappers under cargo on a small fake runfiles tree, with a
-script as the test binary:
+**The targets.** Remove `RUSTUP_ENV`, `env_inherit`, the `rustup` parameter and tag,
+`no-remote`, and `cached = False` with its `external` tag. A `*_rustup` target merges back
+into its sibling where the data allow, or keeps its own target under a name without the suffix.
+xtask's code does not change.
 
-- `the_wrappers_copy_with_only_the_base_programs`: both wrappers, run with `PATH` holding links
-  to the base programs only, copy every declared file and run the fake test. Today this fails,
-  because `cpio` is not in the base.
+**Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
+
 - `a_test_sees_only_the_pinned_tools_and_the_base`: given a fake tool tree, and with decoy
   `git`, `openssl` and `cpio` programs on the caller's `PATH`, the fake test records
   `command -v git openssl bash cpio`, `PATH` and `HOME`. `PATH` is exactly the one directory
   that the wrapper builds below `$TEST_TMPDIR`, with nothing of the caller's `PATH` after it.
   `git`, `openssl` and `bash` resolve into the tree; `cpio` resolves nowhere; `HOME` lies below
   `$TEST_TMPDIR`.
+- `rust_tools_come_from_the_pinned_toolchains`: given fake toolchain, rustup and nextest trees,
+  the wrapper's fake test records `command -v cargo rustfmt rustup cargo-nextest`,
+  `RUSTUP_HOME`, `CARGO_HOME` and `RUSTC_WRAPPER`. Each tool resolves into its declared tree, the
+  homes lie below the wrapper's scratch directory, and `RUSTC_WRAPPER` is unset even when the
+  caller set it.
+- `no_cargo_configuration_from_the_host_reaches_a_test`: the caller's `HOME` and `TEST_TMPDIR`
+  lie below a directory whose `.cargo/config.toml` sets `build.rustc-wrapper`. The fake test
+  records every `.cargo/config` and `.cargo/config.toml` in its working directory's parents
+  above the copy, and in `CARGO_HOME`: there is none. A second case gives the wrapper a scratch
+  parent inside the test's own temporary directory, puts such a file above it, and checks that
+  the wrapper fails, naming it. Neither case writes outside the test's own temporary directory,
+  never to the shared `/tmp/.cargo`.
 
 The PR also reports `bazel test //...` passing on the agents' machine, whose `/usr/bin` has
-`git`, `cpio` and `openssl`, and the targets and test counts before and after.
+`git`, `cpio` and `openssl`; that a warm `bazel test //... --config=check` with nothing changed
+reruns no test (today it reruns `task_passes_rustup`, which is never cached); and the targets
+and test counts before and after.
 
-**Out of scope:** taskui's driver and fonts (next task); the rustup tests
-(`hermetic-rust-tools`).
+**Also:** update `bazel/README.md`, and file a docs issue for the comment in `ci.yml` that this
+makes stale (Out of scope).
+
+**A known gap until `hermetic-guard`.** Policy ADR-20261204-1907, points 6 and 7, describes
+`RUSTUP_ENV`, the rustup tests' `no-remote` and `task_passes_rustup`'s `external` tag, which this
+task removes. From this task's merge to `hermetic-guard`'s, the ADR still describes that older,
+looser setup while `main` is stricter, which loosens nothing. `hermetic-guard` amends it; this
+task does not, because `docs/design` belongs to `miri` until then.
+
+**Out of scope:** taskui's driver and fonts (next task).
 
 ### hermetic-taskui-lavapipe
 
@@ -267,14 +345,15 @@ the host but glibc.
 **The packages.** Pin 39 Ubuntu 24.04 packages from `snapshot.ubuntu.com`, each by URL and
 sha256 in `MODULE.bazel`: `mesa-vulkan-drivers` 25.2.8, `libvulkan1`, `fonts-dejavu-core`,
 `libegl1` and `libglvnd0`, with every library they load, but not `libc6`. They are unpacked with
-Bazel 9's own `.deb` extraction, by the rule for Ubuntu packages that `hermetic-test-tools`
+Bazel 9's own `.deb` extraction, by the rule for Ubuntu packages that `hermetic-rust-tools`
 added, into a tree of their own. Its glob keeps only the lavapipe driver, its library and its
 `lvp_icd` manifest, of the drivers that `mesa-vulkan-drivers` ships. The driver needs glibc
 2.38 or later, within the base.
 
 **The environment.** `bazel/cargo_package.bzl` sets it for the tests of the package `taskui`,
-on Linux only: tidy's `build-file-form` refuses `test_env` in a package's `BUILD.bazel`, so it
-cannot go in `apps/taskui/BUILD.bazel`. macOS does not change: its taskui job runs cargo.
+on Linux only, beside the empty `PATH` that every test has: tidy's `build-file-form` refuses
+`test_env` in a package's `BUILD.bazel`, so it cannot go in `apps/taskui/BUILD.bazel`. macOS
+does not change: its taskui job runs cargo.
 
 - `LD_LIBRARY_PATH`: the tree's library directories, derived through the runfiles, never from
   the repository's canonical name;
@@ -307,86 +386,8 @@ tree's driver.
 **The ADR question.** These packages put a pinned driver into the test process, not only a
 program the test runs. This plan treats such a driver as a pinned tool, and `hermetic-guard`'s
 ADR writes that down. Whether it already falls under ADR-20261204-1031, point 2, is the code
-owner's question at this task's review, as for `hermetic-test-tools`' packages. If they judge
+owner's question at this task's review, as for `hermetic-rust-tools`' packages. If they judge
 that it needs an ADR first, this task waits for `miri`, which owns `docs/design`, and adds it.
-
-**Out of scope:** the rustup tests (next task).
-
-### hermetic-rust-tools
-
-Run the rustup tests and `//:fmt_check` with Rust tools that Bazel pins, with no host
-environment, and give the crates' tests an empty `PATH`.
-
-**The tools.** The tests use rustup's interface. They run `cargo`, `cargo clippy`, `rustfmt`
-with a `+<toolchain>` argument, `RUSTUP_TOOLCHAIN` and `rust-toolchain.toml`, and
-`cargo nextest`. Give them that interface over the toolchains that `MODULE.bazel` already pins:
-
-- rustup itself, pinned: `rustup-init` from `static.rust-lang.org/rustup/archive/<version>/`,
-  by sha256;
-- a `RUSTUP_HOME` whose toolchains, `1.100.0` and `nightly-2026-08-20` with the components the
-  tests use, are the toolchain repositories of rules_rust. Point rustup's download server at an
-  address that does not resolve, and turn auto-install off, so that an attempt to install
-  anything fails hard;
-- cargo-nextest's release binary, at the version `.github/actions/setup` installs, as an
-  `http_archive` like `cargo_deny`;
-- no cargo configuration from the host. Cargo reads `$CARGO_HOME/config.toml` and also the
-  `.cargo/config.toml` of every directory above the one it runs in, whatever `CARGO_HOME` says.
-  Bazel's output base can lie below `$HOME` or a checkout, and the agents' `~/.cargo/config.toml`
-  sets `rustc-wrapper` to sccache, which is how the spike's failure came about. So the wrapper
-  makes the checkout copy, `CARGO_HOME` and `RUSTUP_HOME` below a fresh scratch directory (as
-  it already does for `TMPDIR`), checks that no directory above the copy holds a `.cargo/config`
-  or `.cargo/config.toml`, and fails hard, naming the file, if one does. The scratch
-  directory's parent is a wrapper argument: `bazel/xtask.bzl` passes `/tmp`, and the tests
-  below pass a private directory of their own. `RUSTC_WRAPPER` and the
-  other variables of cargo's configuration are unset. The checkout's own `.cargo/config.toml` is
-  a declared input inside the copy, and stays.
-
-If rustup refuses toolchains it did not install, write a small proxy in `bazel/` instead. It
-implements exactly the interface the tests use, for exactly the two pinned toolchains, and fails
-on any other. The PR says which of the two it uses and why. This is a choice made once in the
-PR, not a fallback at run time.
-
-**The targets.** Remove `RUSTUP_ENV`, `env_inherit`, the `rustup` parameter and tag,
-`no-remote`, and `cached = False` with its `external` tag. A `*_rustup` target merges back
-into its sibling where the data allow, or keeps its own target under a name without the suffix.
-xtask's code does not change.
-
-**The crates' tests.** The tests that `cargo_package` makes run under Bazel's strict action
-environment, whose `PATH` is the host's `/bin:/usr/bin:/usr/local/bin`. No crate test runs a
-program today, and nor do taskui's. `cargo_package` gives all of them, taskui's included, an
-empty `PATH`, so that one which starts to run a program fails hard instead of using the host's.
-A test that needs a program belongs in xtask's tests, which get the pinned tools. The doc tests
-are the one exception: rules_rust 0.75.0's `rust_doc_test` has no `env` attribute, so they keep
-Bazel's `PATH`. This task makes them run the pinned toolchains' rustdoc and linker, and
-`hermetic-guard` names the gap.
-
-**Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
-
-- `rust_tools_come_from_the_pinned_toolchains`: given fake toolchain, rustup and nextest trees,
-  the wrapper's fake test records `command -v cargo rustfmt rustup cargo-nextest`,
-  `RUSTUP_HOME`, `CARGO_HOME` and `RUSTC_WRAPPER`. Each tool resolves into its declared tree, the
-  homes lie below the wrapper's scratch directory, and `RUSTC_WRAPPER` is unset even when the
-  caller set it.
-- `no_cargo_configuration_from_the_host_reaches_a_test`: the caller's `HOME` and `TEST_TMPDIR`
-  lie below a directory whose `.cargo/config.toml` sets `build.rustc-wrapper`. The fake test
-  records every `.cargo/config` and `.cargo/config.toml` in its working directory's parents
-  above the copy, and in `CARGO_HOME`: there is none. A second case gives the wrapper a scratch
-  parent inside the test's own temporary directory, puts such a file above it, and checks that
-  the wrapper fails, naming it. Neither case writes outside the test's own temporary directory,
-  never to the shared `/tmp/.cargo`.
-
-The PR also reports that a warm `bazel test //... --config=check` with nothing changed reruns no
-test (today it reruns `task_passes_rustup`, which is never cached). It also reports the targets
-and test counts before and after.
-
-**Also:** update `bazel/README.md`, and file a docs issue for the comment in `ci.yml` that this
-makes stale (Out of scope).
-
-**A known gap until `hermetic-guard`.** Policy ADR-20261204-1907, points 6 and 7, describes
-`RUSTUP_ENV`, the rustup tests' `no-remote` and `task_passes_rustup`'s `external` tag, which this
-task removes. From this task's merge to `hermetic-guard`'s, the ADR still describes that older,
-looser setup while `main` is stricter, which loosens nothing. `hermetic-guard` amends it; this
-task does not, because `docs/design` belongs to `miri` until then.
 
 ### hermetic-guard
 
@@ -422,14 +423,14 @@ with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ra
 - any test rule (`sh_test`, `rust_test` or another `*_test`) whose `env` does not set `PATH` to
   the empty string: a test that sets `PATH = "/usr/bin:/bin"` fails, as does one that sets none
   and so gets Bazel's. The base-only `PATH` is never written in a rule: the scripts build it at
-  run time (`hermetic-test-tools`). This covers `xtask_test`, `xtask_test_binary`,
-  `checkout_test`, `deny_test` and `cargo_package`'s tests, which those two tasks give
-  `PATH = ""`, as well as any new test. The one rule it allows without that is `rust_doc_test`
-  in `bazel/cargo_package.bzl`: rules_rust 0.75.0 gives it no `env` attribute, so no rule can
-  set it, and it gets Bazel's `PATH`. This task's ADR names that gap; `hermetic-rust-tools`
-  makes the doc tests use the pinned toolchains' rustdoc and linker.
+  run time (`hermetic-rust-tools`). This covers `xtask_test`, `xtask_test_binary`,
+  `checkout_test`, `deny_test`, `cargo_package`'s tests and its doc-test wrappers, which
+  `hermetic-rust-tools` gives `PATH = ""`, as well as any new test;
+- a bare `rust_doc_test`, which has no `env`: one that is not both tagged `manual` and run, in
+  the same macro, by a wrapper test rule that sets `PATH = ""`, as `hermetic-rust-tools` does.
 
-The guard allows no exception: no test is tagged `no-remote`, taskui's included. The test scans
+The guard allows no exception: no test is tagged `no-remote`, taskui's included, and no rule
+is exempt from the `PATH` rule. The test scans
 text, so a tag assembled from pieces gets past it. That would be a deliberate act, not an
 honest mistake (ADR-20261202-1638), and the test's module doc says so as a known limit.
 
@@ -443,9 +444,10 @@ that is also run on short planted texts, one per banned form, each of which must
 - `the_guard_fires_on_every_banned_form`: the guard's checker, run on one planted text per
   banned form above, reports each one, and reports nothing on a clean text. The planted forms
   include a test rule with `PATH = "/usr/bin:/bin"`, a test rule with no `PATH`,
-  `--test_env=PATH=/usr/bin`, `--action_env=HOME`, and such a flag in a workflow's `run:` step
-  and in a composite action's. The clean texts include an `xtask_test`-style rule with
-  `PATH = ""`.
+  `--test_env=PATH=/usr/bin`, `--action_env=HOME`, such a flag in a workflow's `run:` step and
+  in a composite action's, and a bare `rust_doc_test`. The clean texts include an
+  `xtask_test`-style rule with `PATH = ""` and a doc test wrapped as `hermetic-rust-tools` wraps
+  it.
 - `no_test_is_tagged_no_remote`: no `*.bzl` or `BUILD.bazel` file of the checkout tags a test
   `no-remote`, `bazel/cargo_package.bzl` and taskui's tests included. Today it fails: the
   `*_rustup` targets carry the tag, until `hermetic-rust-tools` removes it.
@@ -516,3 +518,4 @@ tracking-view plan says so.
 
 The PR also reports what an xtask-only edit rebuilds before and after, for example with
 `bazel build //... --explain`. taskui's binary and test binaries must no longer be among them.
+Its description says `Fixes #545`.
