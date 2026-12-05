@@ -114,6 +114,13 @@ def cargo_package(
             lint_config = LINTS,
         )
         deps = deps + [":" + name + "_build_script"]
+
+        # rules_rust tags the script's binary `manual`, so `//...` would leave it out, and with it
+        # the clippy, rustfmt and dylint aspects that cargo's `--all-targets` runs on build.rs.
+        native.alias(
+            name = name + "_build_script_binary",
+            actual = ":" + name + "_build_script_",
+        )
     lib = (name + "_lib") if has_bin else name
     if has_lib:
         rust_library(
@@ -137,6 +144,8 @@ def cargo_package(
                 deps = dev_deps,
                 data = test_data,
                 env = test_env,
+                # It compiles the library's sources again, with the library's rustc_env_files.
+                stamp = -1 if has_build_script else 0,
                 lint_config = LINTS,
                 tags = test_tags,
             )
