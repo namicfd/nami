@@ -18,6 +18,7 @@ on:
           schedule picks it.
         required: false
         default: ""
+      # A dispatch of the macOS gate alone, as to test a branch (ADR-20261205-1920).
       only:
         description: >-
           'macos-gate' runs only the macOS gate, as to test a branch on macOS without the
