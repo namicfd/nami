@@ -111,11 +111,12 @@ fn if_key(line: &str) -> Option<(usize, &str)> {
     Some((line.len() - key.len(), value.trim()))
 }
 
-/// Every `if:` of `job`'s steps, with its line's index. A value on the lines below the key,
-/// plain or a block (`>-`, `|`), is those deeper lines joined by spaces. Fails on an `if:` of
-/// the job itself, at the job's level of four, which skips every step at once, on an `if:`
-/// without a value, and on a step written as a flow mapping (`- {...}`), whose keys it cannot
-/// read.
+/// Every `if:` of `job`'s steps, with its line's index. The value is the text after the key,
+/// unless that is a block's indicator (`>-`, `|`), and the lines below it that are deeper than
+/// the key, which continue it, joined by spaces, which GitHub's expressions read the same as
+/// the newlines of a `|` block. Fails on an `if:` of the job itself, at the job's level of
+/// four, which skips every step at once, on an `if:` without a value, and on a step written as
+/// a flow mapping (`- {...}`), whose keys it cannot read.
 fn conditions(job: &Job) -> Result<Vec<(usize, String)>, String> {
     let mut found = Vec::new();
     for (index, (line, depth)) in job.lines.iter().zip(&job.indents).enumerate() {
@@ -126,15 +127,14 @@ fn conditions(job: &Job) -> Result<Vec<(usize, String)>, String> {
         if *depth == 4 {
             return Err(format!("job `{}` has a condition of its own: {line}", job.key));
         }
-        let below = value.is_empty() || value.starts_with('>') || value.starts_with('|');
-        let condition = if below {
-            let key_depth = depth + column;
-            let after = job.lines.iter().zip(&job.indents).skip(index + 1);
-            let deeper = after.take_while(|(_, under)| **under > key_depth);
-            deeper.map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ")
-        } else {
-            value.to_owned()
-        };
+        let block = value.starts_with('>') || value.starts_with('|');
+        let first = if block { "" } else { value };
+        let key_depth = depth + column;
+        let after = job.lines.iter().zip(&job.indents).skip(index + 1);
+        let deeper = after.take_while(|(_, under)| **under > key_depth);
+        let mut parts: Vec<&str> = deeper.map(|(text, _)| text.as_str()).collect();
+        parts.insert(0, first);
+        let condition = parts.join(" ").trim().to_owned();
         if condition.is_empty() {
             return Err(format!("job `{}`: the `if:` at {index} has no value", job.key));
         }
@@ -320,9 +320,10 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
 
 // Goal: the check of a job's conditions accepts steps that hold the switch's conditions, on the
 // key's line, on the lines below it or as a block, and rejects a step's other condition in any of
-// those forms, after a `-` with more spaces, with a quoted key or a space before its colon, an
-// `if:` without a value, a step written as a flow mapping, and any condition of the job's own:
-// each would let a step, or the whole job, be skipped while the workflow passes.
+// those forms, a switch's condition that deeper lines continue, after a `-` with more spaces,
+// with a quoted key or a space before its colon, an `if:` without a value, a step written as a
+// flow mapping, and any condition of the job's own: each would let a step, or the whole job, be
+// skipped while the workflow passes.
 #[test]
 fn a_condition_other_than_the_switch_is_rejected() {
     let check = |head: &str, step: &str| {
@@ -361,6 +362,8 @@ fn a_condition_other_than_the_switch_is_rejected() {
         format!("      - name: a\n        if:\n          false\n{run}"),
         format!("      - name: a\n        if: >-\n          false\n{run}"),
         format!("      - name: a\n        if:\n{run}"),
+        format!("      - if: {BAZEL_PATH}\n          && github.event_name == 'push'\n{run}"),
+        format!("      - name: a\n        if: {CARGO_PATH}\n          || true\n{run}"),
         format!("      - name: a\n        if : false\n{run}"),
         format!("      - name: a\n        \"if\": false\n{run}"),
         format!("      - name: a\n        'if': false\n{run}"),
