@@ -2,16 +2,18 @@
 //!
 //! The update in area/volume form is `ū_i ← ū_i − (Δt/V_i) Δ(A F)_i + Δt S_geom`, where
 //! `Δ(A F)_i = A_{i+½} F_{i+½} − A_{i−½} F_{i−½}`, with one sweep per direction for the flux
-//! terms (`crate::update`). A cell's update uses only the
-//! ratios of its face areas to its volume, so a coordinate system gives areas and volumes per unit
-//! of a cross-section across the sweep that is the same for every cell along it: for a sweep along
-//! x, divided by `Δy Δz`. Neighbours along the sweep then see the same area for the face they
-//! share, and the update stays conservative.
+//! terms (`crate::update`). That form is the default of [`Coordinates::flux_change`]. It uses
+//! only the ratios of a cell's face areas to its volume, so a coordinate system gives areas and
+//! volumes per unit of a cross-section across the sweep that is the same for every cell along
+//! it: for a sweep along x, divided by `Δy Δz`. Neighbours along the sweep then see the same
+//! area for the face they share, and the update stays conservative.
 //!
-//! Cartesian coordinates then have areas of exactly 1 and volumes of exactly `Δx`, and the update
-//! rounds exactly as `(Δt/Δx) (F_{i+½} − F_{i−½})`, the 1D form. With `A = Δy Δz` and
-//! `V = Δx Δy Δz` it would not: `A/V` rounds differently from `1/Δx`, and a 1D problem embedded
-//! in 3D would no longer give the 1D bits (ADR-0042, point 4; `docs/ARCHITECTURE.md`, § 4(b)).
+//! Cartesian coordinates override `flux_change` with the 1D form `(Δt/Δx) (F_{i+½} − F_{i−½})`,
+//! written per direction, as ADR-0042 (point 4) and `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask:
+//! the override, not the areas and volumes, gives the 1D bits, so that a 1D problem embedded in
+//! 3D gives exactly the bits of the 1D problem. Written with `A = Δy Δz` and `V = Δx Δy Δz`, the
+//! update would round differently. Cartesian's areas and volumes per unit cross-section, 1 and
+//! `Δx`, are those that the default form would use.
 //!
 //! The geometric source term `S_geom` is the coordinates' part of the source phase
 //! (`docs/ARCHITECTURE.md`, § 4(c)): it acts on the conserved variables of an equation system,
@@ -161,11 +163,8 @@ impl Coordinates for Cartesian {
     fn flux_change(&self, direction: Direction, _cell: CellPosition, fluxes: CellFluxes) -> f64 {
         let [length_normal, _, _] = direction.to_face_frame(self.spacing);
         let time_step_over_length = fluxes.time_step / length_normal;
-        debug_assert!(time_step_over_length > 0.0, "Δt/V must be positive: Δt/Δx {direction:?}");
-        debug_assert!(
-            time_step_over_length.is_finite(),
-            "Δt/V must be finite: Δt/Δx {direction:?}"
-        );
+        debug_assert!(time_step_over_length > 0.0, "Δt/Δx must be positive: {direction:?}");
+        debug_assert!(time_step_over_length.is_finite(), "Δt/Δx must be finite: {direction:?}");
         time_step_over_length * (fluxes.flux_high - fluxes.flux_low)
     }
 
@@ -196,9 +195,11 @@ mod tests {
     }
 
     // Goal: Cartesian areas are exactly 1 and volumes exactly the spacing along the sweep, in
-    // every cell, the constants that make the update the 1D form. Method: spacings that differ per
-    // axis and are not powers of two, so that a direction mixed up with another, or an area
-    // computed as `Δy Δz`, gives other bits; and cells spread over the block.
+    // every cell: per unit cross-section, the constants of a uniform block. (The update's 1D bits
+    // come from Cartesian's own `flux_change`, which `crate::update`'s tests check.) Method:
+    // spacings that differ per axis and are not powers of two, so that a direction mixed up
+    // with another, or an area computed as `Δy Δz`, gives other bits; and cells spread over the
+    // block.
     #[test]
     fn cartesian_areas_and_volumes_are_constant() {
         let coordinates = Cartesian::new([0.1, 0.3, 0.7]);

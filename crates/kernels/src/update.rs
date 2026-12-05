@@ -12,10 +12,11 @@
 //! correctly, the conservation identity, and one test per assertion (the negative space).
 //!
 //! [`update_row`] is the update of the 3D data model: one row of a block (ADR-0043), one sweep
-//! direction at a time, in the area/volume form of [`Coordinates`] (ADR-0035), with an area at
-//! each face and a volume in each cell. It updates the row in place, so the sweeps along x, y and
-//! z add their flux differences to the same state. With Cartesian coordinates, a sweep whose
-//! fluxes are uniform leaves the row bitwise unchanged.
+//! direction at a time. Each cell's change is [`Coordinates::flux_change`]: by default the
+//! area/volume form (ADR-0035), with an area at each face and a volume in each cell, and for
+//! Cartesian coordinates the 1D form `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4). It updates
+//! the row in place, so the sweeps along x, y and z add their flux differences to the same state.
+//! With Cartesian coordinates, a sweep whose fluxes are uniform leaves the row bitwise unchanged.
 
 use base::index::{CellCount, CellIndex};
 
@@ -514,7 +515,9 @@ mod tests {
         let mut row = [1.0];
         let sweep = Sweep { time_step: 0.5, cell_first: position(0, u32::MAX, 0) };
         let fluxes = FaceFluxes::across_rows(Direction::AlongY, &[0.0], &[0.0]);
-        // The default `flux_change` of `Given` reads the area of each cell's high face.
+        // `Given` keeps the default `flux_change`, which reads the area of each cell's high face
+        // at the next position along y: without the check before the loop, `CellPosition::next`
+        // would fail there instead, with a message that does not name the row.
         update_row(&Given { area: 1.0, volume: 1.0 }, sweep, fluxes, &mut row);
         unreachable!("update_row must panic, not leave {row:?}");
     }
@@ -546,21 +549,41 @@ mod tests {
         unreachable!("update_row must panic, not return {swept:?}");
     }
 
-    // Goal: a time step that underflows to zero over a huge volume, which would make the sweep a
-    // silent no-op, is refused.
+    // Goal: in the default `flux_change`, a time step that underflows to zero over a huge volume,
+    // which would make the sweep a silent no-op, is refused. `Given` keeps the default.
     #[test]
     #[should_panic(expected = "Δt/V must be positive")]
     fn an_underflowing_time_step_over_volume_is_rejected() {
+        let coordinates = Given { area: 1.0, volume: 1.0e300 };
+        let swept = along_x(&coordinates, from_origin(1.0e-300), &[0.0, 0.0], &[1.0]);
+        unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: in the default `flux_change`, a time step that overflows when divided by a tiny
+    // volume is refused, not turned into infinite states.
+    #[test]
+    #[should_panic(expected = "Δt/V must be finite")]
+    fn an_overflowing_time_step_over_volume_is_rejected() {
+        let coordinates = Given { area: 1.0, volume: 1.0e-300 };
+        let swept = along_x(&coordinates, from_origin(1.0e10), &[0.0, 0.0], &[1.0]);
+        unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: as `an_underflowing_time_step_over_volume_is_rejected`, in Cartesian's own
+    // `flux_change`: Δt/Δx that underflows to zero is refused.
+    #[test]
+    #[should_panic(expected = "Δt/Δx must be positive")]
+    fn an_underflowing_cartesian_time_step_over_spacing_is_rejected() {
         let coordinates = Cartesian::new([1.0e300, 1.0, 1.0]);
         let swept = along_x(&coordinates, from_origin(1.0e-300), &[0.0, 0.0], &[1.0]);
         unreachable!("update_row must panic, not return {swept:?}");
     }
 
-    // Goal: a time step that overflows when divided by a tiny volume is refused, not turned
-    // into infinite states.
+    // Goal: as `an_overflowing_time_step_over_volume_is_rejected`, in Cartesian's own
+    // `flux_change`: Δt/Δx that overflows is refused.
     #[test]
-    #[should_panic(expected = "Δt/V must be finite")]
-    fn an_overflowing_time_step_over_volume_is_rejected() {
+    #[should_panic(expected = "Δt/Δx must be finite")]
+    fn an_overflowing_cartesian_time_step_over_spacing_is_rejected() {
         let coordinates = Cartesian::new([1.0e-300, 1.0, 1.0]);
         let swept = along_x(&coordinates, from_origin(1.0e10), &[0.0, 0.0], &[1.0]);
         unreachable!("update_row must panic, not return {swept:?}");
