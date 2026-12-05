@@ -146,7 +146,7 @@ for script in crates/*/build.rs; do
     top=$(git -C "${script%/build.rs}" rev-parse --show-toplevel 2>&1)
     if [ "$top" != "$PWD" ] || ! git rev-parse --verify --quiet HEAD > /dev/null; then
         echo "error: failed to run custom build command for \`${script%/build.rs}\`" >&2
-        echo "  \`git rev-parse --show-toplevel\` failed: $top" >&2
+        echo "  the crate's checkout is not the tree, or has no commit: $top" >&2
         exit 101
     fi
 done
