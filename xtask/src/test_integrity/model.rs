@@ -476,7 +476,7 @@ impl Reader<'_> {
             enclosing_gates,
         };
         let key =
-            (1..GROUPS_MAX)
+            (1..=self.model.tests.len() + 1)
                 .map(|copy| {
                     if copy == 1 {
                         identity.to_owned()
@@ -485,7 +485,7 @@ impl Reader<'_> {
                     }
                 })
                 .find(|key| !self.model.tests.contains_key(key))
-                .unwrap_or_else(|| panic!("more than {GROUPS_MAX} tests named {identity}"));
+                .expect("one of n + 1 keys is free among n tests");
         let _: Option<Test> = self.model.tests.insert(key, test);
     }
 

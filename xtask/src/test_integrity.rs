@@ -47,6 +47,9 @@ pub const LABEL: &str = "changes-tests";
 /// everything).
 pub(crate) const GROUPS_MAX: u32 = 4_000_000;
 
+/// Upper bound on the bytes of one Rust file of the base's tree.
+const BLOB_BYTES_MAX: usize = 64 * 1024 * 1024;
+
 /// Upper bound on the files of the base's tree.
 const BASE_FILES_MAX: usize = 1_000_000;
 
@@ -264,10 +267,14 @@ fn answer<Answers: BufRead>(answers: &mut Answers, object: &str) -> Result<Strin
         .next()
         .and_then(|size| size.parse().ok())
         .ok_or_else(|| format!("git cat-file answered `{}` for {object}", header.trim_end()))?;
+    if size > BLOB_BYTES_MAX {
+        return Err(format!("the base's {object} is larger than {BLOB_BYTES_MAX} bytes"));
+    }
     let mut body = vec![0_u8; size + 1];
     answers.read_exact(&mut body).map_err(|_| "git cat-file cut a blob short".to_owned())?;
-    let newline = body.pop();
-    assert_eq!(newline, Some(b'\n'), "git ends each blob with a newline");
+    if body.pop() != Some(b'\n') {
+        return Err(format!("git cat-file did not end {object} with a newline"));
+    }
     Ok(String::from_utf8(body).unwrap_or_default())
 }
 

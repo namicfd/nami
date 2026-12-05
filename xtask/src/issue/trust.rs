@@ -285,8 +285,7 @@ pub fn bot_owns_label<'events>(
 ///
 /// `labels` are the pull request's labels and `events` its label events, oldest first. The
 /// label lifts the check only if it is on and a code owner made its latest addition (ADR-0033,
-/// point 7: the trust rule of `needs-decision`, ADR-0021, which trusts only the code owners'
-/// acts). Every agent holds the bot's key, and the bot can add labels, so its addition never
+/// point 7). Every agent holds the bot's key, and the bot can add labels, so its addition never
 /// counts.
 ///
 /// # Errors
