@@ -5,6 +5,9 @@
 //! compiler flag, a crate feature or a dependency differs between them; find that difference
 //! instead of updating a golden. The goldens were taken from `cargo test` in the dev profile.
 //! A deliberate change to a kernel's results updates them, and its PR is `changes-results`.
+//! The conservation assertion in `advection_matches_golden` is different: it compares two
+//! totals from the same build, so its failure means that the updates changed the total, not
+//! that two builds differ (the test's comment says what to do).
 //!
 //! Run the tests with `--nocapture` to print every result as hex bits.
 
@@ -129,21 +132,22 @@ fn mul_add_is_fused_only_where_written() {
     check("unfused", checksum(&unfused), UNFUSED);
 }
 
-// Goal: a hundred conservative updates give the same state, and the same total, in every
-// build, and that total is the inputs' total bit for bit, checked here and not only through a
-// second copy of a golden. The scheme conserves the total only up to rounding: the bits match
-// for these inputs, `COURANT` and `STEPS`, not for every choice of them, so a change to those
-// may need this assertion revisited, not the kernel.
+// Goal: a hundred conservative updates keep the inputs' compensated total bit for bit, and
+// give the same state and the same total in every build. The flux differences telescope, so
+// the total is conserved exactly in exact arithmetic and up to rounding in floating point;
+// its bits equal the inputs' for these inputs, `COURANT` and `STEPS`, `update_pencil`'s
+// operation order and `advect`'s flux construction. A mismatch is never fixed with a tolerance
+// or by editing this assertion alone: find what changed the total.
 #[test]
 fn advection_matches_golden() {
     let state = advect(inputs());
-    let total = sum_compensated(&state).to_bits();
-    check("advected", checksum(&state), ADVECTED);
-    check("advected_total", total, ADVECTED_TOTAL);
-    let input_total = sum_compensated(&inputs()).to_bits();
+    let advected_total_bits = sum_compensated(&state).to_bits();
+    let inputs_total_bits = sum_compensated(&inputs()).to_bits();
     assert_eq!(
-        total, input_total,
-        "advected_total: {total:#018x}, the inputs' total {input_total:#018x}: for these inputs, \
-         COURANT and STEPS the updates conserve the compensated total bit for bit"
+        advected_total_bits, inputs_total_bits,
+        "advected_total: {advected_total_bits:#018x}, the inputs' total \
+         {inputs_total_bits:#018x}: the updates changed the compensated total"
     );
+    check("advected", checksum(&state), ADVECTED);
+    check("advected_total", advected_total_bits, ADVECTED_TOTAL);
 }
