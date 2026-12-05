@@ -203,13 +203,6 @@ nightly that builds gpui (`lints-nightly-port`).
   dependency is claimed), and the fixture test pins it. Each task: ID, title, plan, dependencies,
   state (done, claimed with holder, session and age, ready, blocked on which tasks, can stack on
   which branches), owner paths, acceptance tests and its `### <id>` section from `plan.md`.
-- **Through `task-model`, not xtask.** Since `taskui-task-model` (plan hermetic-bazel), taskui
-  depends on the package `task-model` instead of xtask, and `xtask/tests/crate_graph.rs` keeps
-  it so: an xtask edit must not relink the GUI app (#545). So this task first moves
-  `plan::load`, `claims::list`, `states` and `json` with what they need from xtask into
-  `task-model`, and xtask uses them from there; the names in this section are then
-  `task_model::...`. The package's own tests run no program. Code that runs git is tested
-  through xtask's tests, which get the pinned git.
 - `taskui state` prints the board as JSON, with the same fields. The writer is written by hand
   with `xtask::json::quote`, since the plan adds no serialisation crate.
 - `layout.rs`: a layered layout of the dependency graph. A task's layer is one more than its
