@@ -281,6 +281,41 @@ pub fn bot_owns_label<'events>(
     latest_addition(events).ok_or_else(|| format!("no addition of `{NEEDS_DECISION}` is on record"))
 }
 
+/// Whether `label` lifts a check on a pull request: only if a code owner added it last.
+///
+/// `labels` are the pull request's labels and `events` its label events, oldest first. The
+/// label lifts the check only if it is on and a code owner made its latest addition, as only a
+/// code owner's removal lifts `needs-decision` (ADR-0021; ADR-0033, point 7). Every agent holds
+/// the bot's key, and the bot can add labels, so its addition never counts.
+///
+/// # Errors
+///
+/// Why the label does not lift the check: it is off, was never added, or someone who is not a
+/// code owner added it last.
+pub fn label_added_by_owner(
+    label: &str,
+    labels: &[String],
+    events: &[LabelEvent],
+    trust: &Trust,
+) -> Result<(), String> {
+    assert!(!label.is_empty(), "a label is named");
+    if !labels.iter().any(|name| name == label) {
+        return Err(format!("the pull request does not carry `{label}`"));
+    }
+    let latest = events.iter().rev().find(|event| event.label == label && event.added);
+    let Some(addition) = latest else {
+        return Err(format!("no addition of `{label}` is on record"));
+    };
+    if !trust.is_owner(&addition.actor) {
+        return Err(format!(
+            "`{}` added `{label}` last, and only a code owner's addition counts",
+            addition.actor
+        ));
+    }
+    assert!(addition.added, "the latest addition is an addition");
+    Ok(())
+}
+
 /// Why the question that `needs-decision` asked on `issue` is still open, as a phrase after
 /// the issue's number, or `None` when the label was never on it or its last removal counts: by
 /// a code owner, or by the bot with the [`answering_record`].

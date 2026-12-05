@@ -114,6 +114,40 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
     );
 }
 
+// Goal: `ci` runs `test integrity` (ADR-0033, point 7) on every pull request and merge group,
+// with the base's `xtask` on the pull request's tree, as the base gate does (ADR-0020). The base
+// is the test merge's first parent, as `check-pr` takes it, never the event's possibly stale
+// base commit. The step checks the base out in a worktree of its own and runs the command from
+// there, with `--root` at the pull request's checkout and `--base` at the base; no step may fail
+// or be skipped while the job passes. The one way to the pull request's own `xtask` is a base
+// that does not have the command yet.
+#[test]
+fn ci_gate_runs_test_integrity() {
+    let job = job_named(&read(".github/workflows/ci.yml"), "test integrity");
+    let on_both = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+    assert_eq!(job.value("if"), Some(on_both), "the job runs on both events");
+    let conditions = job.lines.iter().filter(|line| line.starts_with("if:")).count();
+    assert_eq!(conditions, 1, "only the job's own `if:`: {:?}", job.lines);
+    assert_unconditional(&job, &["continue-on-error:"]);
+    let first_parent = job.position("base=\"$(git rev-parse HEAD^1)\"");
+    let checkout = job.position("git worktree add --detach \"${RUNNER_TEMP}/base\" \"${base}\"");
+    let in_base = job.position("tool=\"${RUNNER_TEMP}/base\"");
+    let fallback = job.position("tool=\"${GITHUB_WORKSPACE}\"");
+    let enter = job.position("cd \"${tool}\"");
+    let run = job.position(
+        "cargo xtask test-integrity --root \"${GITHUB_WORKSPACE}\" --base \"${base}\" \\",
+    );
+    assert!(first_parent < checkout, "the base is found first: {:?}", job.lines);
+    assert!(checkout < in_base, "then checked out: {:?}", job.lines);
+    assert!(in_base < fallback, "the fallback overrides the base: {:?}", job.lines);
+    assert!(fallback < enter, "the tool is chosen before it runs: {:?}", job.lines);
+    assert!(enter < run, "the command runs in the chosen tree: {:?}", job.lines);
+    let fallbacks = job.lines.iter().filter(|line| line.starts_with("tool=")).count();
+    assert_eq!(fallbacks, 2, "the base, and only the bootstrap fallback: {:?}", job.lines);
+    let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
+    assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
 // installs Mesa's software Vulkan driver (lavapipe) and the loader when the runner lacks them:
 // GitHub's runners have no GPU, and the renders fail without a driver. The jobs are found by

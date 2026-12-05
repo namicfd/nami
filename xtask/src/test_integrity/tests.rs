@@ -1,0 +1,604 @@
+//! The acceptance tests of `test-integrity` (ADR-0033, point 7; ADR-20261202-1021;
+//! ADR-20261202-2046), each case named as the plan's `test-integrity` section lists it, except
+//! the two whose names there hold `cfg`, which tidy's `abbreviation` rule rejects: they write
+//! `configuration` instead.
+
+use std::fs;
+use std::os::unix::fs::symlink;
+
+use super::compare::compare;
+use super::model::model;
+use super::walk::is_rust;
+use super::{Finding, Label, Lift, findings, label_of, passes};
+use crate::issue::github::{Comment, Edits, GitHub, Issue, LabelEvent, Timestamp};
+use crate::issue::trust::Trust;
+use crate::tidy::scratch::Scratch;
+
+/// The file that the comparison cases put their code in.
+const PATH: &str = "crates/a/src/lib.rs";
+
+/// The findings for one file whose text is `base` in the base and `head` in the head.
+fn compared(base: &str, head: &str) -> Vec<Finding> {
+    let before = model(&[(PATH.to_owned(), base.to_owned())]);
+    let after = model(&[(PATH.to_owned(), head.to_owned())]);
+    compare(&before, &after)
+}
+
+/// A label that does not lift the check.
+fn absent() -> Label {
+    Label::Absent("not added".to_owned())
+}
+
+/// Fails unless the change from `base` to `head` fails without the label and passes with a code
+/// owner's.
+fn needs_label(case: &str, base: &str, head: &str) {
+    let found = compared(base, head);
+    assert!(!passes(&found, &absent()), "{case}: fails without the label");
+    assert!(passes(&found, &Label::ByOwner), "{case}: passes with a code owner's: {found:#?}");
+}
+
+/// Fails unless the change from `base` to `head` passes without the label.
+fn passes_alone(case: &str, base: &str, head: &str) {
+    let found = compared(base, head);
+    assert!(passes(&found, &absent()), "{case}: passes without the label: {found:#?}");
+    assert!(found.is_empty(), "{case}: no finding");
+}
+
+/// A test module holding `body`, the items of a test module.
+fn tests(body: &str) -> String {
+    format!("#[cfg(test)]\nmod tests {{\n{body}\n}}\n")
+}
+
+// Goal: a test of the base that the head lacks, removed or renamed, and a file under `tests/`
+// that the head lacks need the label; fewer assertions in a kept test do too.
+#[test]
+fn removed_test_fails() {
+    let two = tests("#[test]\nfn a() { assert!(x()); }\n#[test]\nfn b() {}");
+    needs_label("a removed test", &two, &tests("#[test]\nfn a() { assert!(x()); }"));
+    needs_label(
+        "a renamed test",
+        &two,
+        &tests("#[test]\nfn c() { assert!(x()); }\n#[test]\nfn b() {}"),
+    );
+    needs_label("a removed assertion", &two, &tests("#[test]\nfn a() {}\n#[test]\nfn b() {}"));
+    passes_alone(
+        "an added assertion",
+        &two,
+        &tests("#[test]\nfn a() { assert!(x()); assert!(y()); }\n#[test]\nfn b() {}"),
+    );
+    let scratch = Scratch::new("test-integrity-removed-file");
+    scratch.write("crates/a/src/lib.rs", "");
+    let base_paths = ["crates/a/src/lib.rs".to_owned(), "crates/a/tests/data.txt".to_owned()];
+    let found = findings(scratch.root(), &base_paths, &[]).expect("the scratch tree is readable");
+    assert!(!passes(&found, &absent()), "a removed file under `tests/` fails");
+    assert!(passes(&found, &Label::ByOwner), "and the label lifts it: {found:#?}");
+}
+
+// Goal: a changed float literal in a test, and a changed or removed tolerance or threshold
+// constant anywhere, need the label; an added float literal does not.
+#[test]
+fn weakened_tolerance_fails() {
+    let base = tests("#[test]\nfn a() { assert!(f() < 1e-12); }");
+    needs_label("a loosened literal", &base, &tests("#[test]\nfn a() { assert!(f() < 1e-10); }"));
+    passes_alone("the same value", &base, &tests("#[test]\nfn a() { assert!(f() < 1.0e-12); }"));
+    passes_alone(
+        "an added literal",
+        &base,
+        &tests("#[test]\nfn a() { assert!(f() < 1e-12); assert!(g() < 0.5); }"),
+    );
+    let constant = "pub const MASS_TOLERANCE: f64 = 1e-12;\n";
+    needs_label("a loosened tolerance", constant, "pub const MASS_TOLERANCE: f64 = 1e-9;\n");
+    needs_label("a removed threshold", "const CFL_THRESHOLD: f64 = 0.5;\n", "");
+    passes_alone("another constant", "const STEPS: u32 = 1;\n", "const STEPS: u32 = 2;\n");
+}
+
+/// The pull request numbered 7 as GitHub would return it, with `labels`.
+fn pull_request(labels: &[&str]) -> Issue {
+    Issue {
+        number: 7,
+        title: "a".to_owned(),
+        author: "nami-agent[bot]".to_owned(),
+        is_open: true,
+        is_pull_request: true,
+        labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        body: String::new(),
+    }
+}
+
+/// What an actor does to `changes-tests`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    /// Adds it.
+    Add,
+    /// Removes it.
+    Remove,
+}
+
+/// `actor` making `change` to `changes-tests`.
+fn event(actor: &str, change: Change) -> LabelEvent {
+    let created_at = Timestamp::parse("2026-12-05T12:00:00Z").expect("a valid timestamp");
+    let added = change == Change::Add;
+    LabelEvent { label: super::LABEL.to_owned(), actor: actor.to_owned(), added, created_at }
+}
+
+// Goal: the label lifts the check only while it is on and a code owner added it last, by the
+// trust rule of `issue::trust`; the bot's or another user's addition does not count.
+#[test]
+fn label_by_a_code_owner_lifts_the_check() {
+    let trust = Trust::from_codeowners("* @owner\n");
+    let fake = |labels: &[&str], events: Vec<LabelEvent>| FakeGitHub {
+        issue: pull_request(labels),
+        events,
+    };
+    let by_owner = fake(&[super::LABEL], vec![event("owner", Change::Add)]);
+    assert_eq!(label_of(&by_owner, 7, &trust), Ok(Label::ByOwner), "a code owner's addition");
+    let by_bot = fake(
+        &[super::LABEL],
+        vec![event("owner", Change::Add), event("nami-agent[bot]", Change::Add)],
+    );
+    assert!(matches!(label_of(&by_bot, 7, &trust), Ok(Label::Absent(_))), "the bot's, last");
+    let by_other = fake(&[super::LABEL], vec![event("someone", Change::Add)]);
+    assert!(matches!(label_of(&by_other, 7, &trust), Ok(Label::Absent(_))), "another user's");
+    let removed = fake(&[], vec![event("owner", Change::Add), event("owner", Change::Remove)]);
+    assert!(matches!(label_of(&removed, 7, &trust), Ok(Label::Absent(_))), "a removed label");
+    let found = compared(&tests("#[test]\nfn a() {}"), "");
+    assert!(passes(&found, &Label::ByOwner), "the owner's label lifts a removed test");
+    let never = vec![Finding::new("a.rs", 1, "x".to_owned(), Lift::Never)];
+    assert!(!passes(&never, &Label::ByOwner), "and never a finding no label lifts");
+}
+
+// Goal: an added `#[cfg_attr(miri, ignore = "..")]` and a `should_panic` in a nested
+// `cfg_attr` need the label; a changed reason and a removed Miri skip do not
+// (ADR-20261202-1021, points 1 and 3).
+#[test]
+fn added_configuration_attribute_ignore_needs_the_label() {
+    let plain = tests("#[test]\nfn a() {}");
+    let skipped = tests("#[test]\n#[cfg_attr(miri, ignore = \"too slow\")]\nfn a() {}");
+    needs_label("an added Miri skip", &plain, &skipped);
+    let nested = tests(
+        "#[test]\n#[cfg_attr(test, cfg_attr(feature = \"slow\", should_panic(expected = \"x\")))]\n\
+         fn a() {}",
+    );
+    needs_label("a nested should_panic", &plain, &nested);
+    let reworded = tests("#[test]\n#[cfg_attr(miri, ignore = \"far too slow\")]\nfn a() {}");
+    passes_alone("a changed reason", &skipped, &reworded);
+    passes_alone("a removed Miri skip", &skipped, &plain);
+}
+
+// Goal: an `ignore` whose predicate changes, to a wider one or to the bare attribute, needs the
+// label (ADR-20261202-1021, point 3).
+#[test]
+fn changed_ignore_predicate_needs_the_label() {
+    let gated = tests("#[test]\n#[cfg_attr(feature = \"slow\", ignore)]\nfn a() {}");
+    let wider = tests("#[test]\n#[cfg_attr(any(feature = \"slow\", test), ignore)]\nfn a() {}");
+    needs_label("a wider predicate", &gated, &wider);
+    needs_label("a bare ignore", &gated, &tests("#[test]\n#[ignore = \"slow\"]\nfn a() {}"));
+    passes_alone("a removed ignore", &gated, &tests("#[test]\nfn a() {}"));
+}
+
+/// GitHub holding one pull request, number 7, and its label events.
+struct FakeGitHub {
+    /// The pull request.
+    issue: Issue,
+    /// Its label events, oldest first.
+    events: Vec<LabelEvent>,
+}
+
+impl GitHub for FakeGitHub {
+    fn issue(&self, number: u32) -> Result<Issue, String> {
+        assert_eq!(number, 7, "only the pull request numbered 7 is asked for");
+        Ok(self.issue.clone())
+    }
+
+    fn open_issues(&self) -> Result<Vec<Issue>, String> {
+        Err("not used".to_owned())
+    }
+
+    fn comments(&self, _number: u32) -> Result<Vec<Comment>, String> {
+        Err("not used".to_owned())
+    }
+
+    fn label_events(&self, number: u32) -> Result<Vec<LabelEvent>, String> {
+        assert_eq!(number, 7, "only the pull request numbered 7 is asked for");
+        Ok(self.events.clone())
+    }
+
+    fn edits(&self, _read: &Issue, _comments: &[Comment]) -> Result<Edits, String> {
+        Err("not used".to_owned())
+    }
+
+    fn create(&self, _title: &str, _body: &str, _labels: &[&str]) -> Result<u32, String> {
+        Err("not used".to_owned())
+    }
+
+    fn comment(&self, _number: u32, _body: &str) -> Result<Comment, String> {
+        Err("not used".to_owned())
+    }
+
+    fn remove_label(&self, _number: u32, _label: &str) -> Result<(), String> {
+        Err("not used".to_owned())
+    }
+
+    fn repository_labels(&self) -> Result<Vec<String>, String> {
+        Err("not used".to_owned())
+    }
+
+    fn is_queued(&self, _number: u32) -> Result<bool, String> {
+        Err("not used".to_owned())
+    }
+
+    fn head_is_here(&self, _number: u32) -> Result<bool, String> {
+        Err("not used".to_owned())
+    }
+}
+
+/// A test `a` whose body is `body`, in a test module.
+fn test_with(body: &str) -> String {
+    tests(&format!("#[test]\nfn a() {{\n{body}\n}}"))
+}
+
+// Goal: a gate that test code gains needs the label: on a test and on its module, as `cfg!` in
+// a test, around a new test, moved between tests, between assertions, kept at its index over a
+// replaced assertion and added to the second of two identical ones; a new test in an unchanged
+// `#[cfg(test)]` module, an unchanged gate and a removed one do not (ADR-20261202-1021, point 4).
+#[test]
+fn gained_configuration_predicate_needs_the_label() {
+    let slow = "#[cfg(not(feature = \"slow\"))]";
+    let plain = tests("#[test]\nfn a() {}\n#[test]\nfn b() {}");
+    needs_label(
+        "on a test",
+        &plain,
+        &tests(&format!("#[test]\n{slow}\nfn a() {{}}\n#[test]\nfn b() {{}}")),
+    );
+    let module = format!(
+        "#[cfg(test)]\n{slow}\nmod tests {{\n#[test]\nfn a() {{}}\n#[test]\nfn b() {{}}\n}}\n"
+    );
+    needs_label("on its module", &plain, &module);
+    let returns = test_with("if cfg!(feature = \"slow\") { return; }\nassert!(x());");
+    needs_label("`cfg!` in a test", &test_with("assert!(x());"), &returns);
+    let gated = |tests: &str| format!("#[cfg(test)]\n{slow}\nmod tests {{\n{tests}\n}}\n");
+    needs_label(
+        "a new test under a gate",
+        &gated("#[test]\nfn a() {}"),
+        &gated("#[test]\nfn a() {}\n#[test]\nfn b() {}"),
+    );
+    let moved = tests(&format!("#[test]\nfn a() {{}}\n#[test]\n{slow}\nfn b() {{}}"));
+    needs_label(
+        "moved to another test",
+        &tests(&format!("#[test]\n{slow}\nfn a() {{}}\n#[test]\nfn b() {{}}")),
+        &moved,
+    );
+    let two = |first: &str, second: &str| {
+        test_with(&format!("{first}assert!(x());\n{second}assert!(y());"))
+    };
+    let gate = format!("{slow}\n");
+    needs_label("moved to another assertion", &two(&gate, ""), &two("", &gate));
+    let replaced = test_with(&format!("{gate}assert!(z());\nassert!(y());"));
+    needs_label("kept over a replaced assertion", &two(&gate, ""), &replaced);
+    let same = |first: &str, second: &str| {
+        test_with(&format!("{first}assert!(x());\n{second}assert!(x());"))
+    };
+    needs_label("on the second of two identical assertions", &same("", ""), &same("", &gate));
+    let unchanged = tests("#[test]\nfn a() {}");
+    passes_alone(
+        "a new test in `#[cfg(test)]`",
+        &unchanged,
+        &tests("#[test]\nfn a() {}\n#[test]\nfn c() {}"),
+    );
+    passes_alone("an unchanged gate", &two(&gate, ""), &two(&gate, ""));
+    passes_alone("a removed gate", &two(&gate, ""), &two("", ""));
+}
+
+// Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose
+// tokens it cannot split, and a gate whose position shifts because a statement was inserted
+// above it (ADR-20261202-1021, point 4: when in doubt, it counts).
+#[test]
+fn undecidable_change_counts_as_gained() {
+    let plain = test_with("assert!(x());");
+    needs_label(
+        "an unsplittable `cfg`",
+        &plain,
+        &test_with("skip_if!(cfg, feature = \"slow\");\nassert!(x());"),
+    );
+    let gate = "#[cfg(not(feature = \"slow\"))]\n";
+    let base = test_with(&format!("{gate}assert!(x());"));
+    needs_label("a shifted gate", &base, &test_with(&format!("let y = 1;\n{gate}assert!(x());")));
+}
+
+/// One tree for the Miri and path cases: its files (path and text), its symbolic links (path and
+/// target), and whether it passes.
+struct Case {
+    /// What the case shows.
+    name: &'static str,
+    /// The files.
+    files: &'static [(&'static str, &'static str)],
+    /// The symbolic links.
+    links: &'static [(&'static str, &'static str)],
+}
+
+/// A test file in `crates/` whose text is the constant's text.
+const TEST_FILE: &str = "crates/a/src/lib.rs";
+
+/// The cases that fail whatever the label, whether the base has them or not.
+const FAILING: [Case; 26] = [
+    Case {
+        name: "not(miri) on a test",
+        files: &[(TEST_FILE, "#[test]\n#[cfg(not(miri))]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "not(miri) on a module",
+        files: &[(TEST_FILE, "#[cfg(all(test, not(miri)))]\nmod tests {\n#[test]\nfn a() {}\n}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a gated return",
+        files: &[(TEST_FILE, "#[test]\nfn a() {\n#[cfg(miri)]\nreturn;\n}\n")],
+        links: &[],
+    },
+    Case {
+        name: "cfg!(miri)",
+        files: &[(TEST_FILE, "#[test]\nfn a() { if cfg!(miri) { return; } }\n")],
+        links: &[],
+    },
+    Case {
+        name: "cfg![miri] and cfg!{miri}",
+        files: &[(TEST_FILE, "#[test]\nfn a() { assert!(!cfg![miri]); assert!(!cfg!{miri}); }\n")],
+        links: &[],
+    },
+    Case {
+        name: "test under not(miri)",
+        files: &[(TEST_FILE, "#[cfg_attr(not(miri), test)]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a nested cfg",
+        files: &[(TEST_FILE, "#[test]\n#[cfg_attr(miri, cfg(any()))]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "any(miri, test)",
+        files: &[(TEST_FILE, "#[test]\n#[cfg_attr(any(miri, test), ignore)]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a skip without a reason",
+        files: &[(TEST_FILE, "#[test]\n#[cfg_attr(miri, ignore)]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "helpers in and out of test code",
+        files: &[(
+            TEST_FILE,
+            "mod tests {\nfn under_miri() -> bool { cfg!(miri) }\n#[test]\nfn a() {}\n}\n\
+                #[cfg(any(test, miri))]\nmod b {}\nfn under_miri() -> bool { cfg!(miri) }\n",
+        )],
+        links: &[],
+    },
+    Case {
+        name: "an unparsable macro",
+        files: &[(TEST_FILE, "fn a() { m!(@ miri ###); }\n")],
+        links: &[],
+    },
+    Case { name: "a raw miri", files: &[(TEST_FILE, "#[cfg(r#miri)]\nfn a() {}\n")], links: &[] },
+    Case {
+        name: "MIRI_SYSROOT",
+        files: &[(TEST_FILE, "#[test]\nfn a() { let _ = std::env::var(\"MIRI_SYSROOT\"); }\n")],
+        links: &[],
+    },
+    Case {
+        name: "a doc comment",
+        files: &[(TEST_FILE, "/// Slow under Miri.\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a Cargo target table",
+        files: &[("crates/a/Cargo.toml", "[target.'cfg(miri)'.dependencies]\nb = \"1\"\n")],
+        links: &[],
+    },
+    Case {
+        name: "Cargo config",
+        files: &[
+            (".cargo/config.toml", "[target.'cfg(miri)']\nrunner = \"x\"\n"),
+            (".cargo/config", "[target.'cfg(miri)']\nrunner = \"x\"\n"),
+        ],
+        links: &[],
+    },
+    Case {
+        name: "rustflags",
+        files: &[(
+            ".cargo/config.toml",
+            "[build]\nrustflags = [\"--cfg\", \"miri\"]\n[target.x]\nrustflags = [\"--cfg=miri\"]\n\
+                ",
+        )],
+        links: &[],
+    },
+    Case {
+        name: "tests/docs and tests/target",
+        files: &[
+            ("crates/a/tests/docs/main.rs", "#[cfg(miri)]\nfn a() {}\n"),
+            ("crates/a/tests/target/main.rs", "#[cfg(miri)]\nfn a() {}\n"),
+        ],
+        links: &[],
+    },
+    Case {
+        name: "include and path",
+        files: &[(
+            TEST_FILE,
+            "include!(\"x.rs\");\n#[path = \"x.rs\"]\nmod b;\n#[r#path = \"y.rs\"]\nmod c;\n\
+                #[cfg_attr(test, path = \"x.txt\")]\nmod d;\n",
+        )],
+        links: &[],
+    },
+    Case {
+        name: "targets that are not .rs",
+        files: &[(
+            "Cargo.toml",
+            "[package]\nbuild = \"build.txt\"\n[[test]]\npath = \"tests/probe.txt\"\n[[bin]]\n\
+                path = \"target/x.rs\"\n",
+        )],
+        links: &[],
+    },
+    Case {
+        name: "dependency paths under target",
+        files: &[(
+            "Cargo.toml",
+            "[dev-dependencies]\nhelper = { path = \"target/helper\" }\n[dev-dependencies.other]\n\
+                path = \"target/other\"\n[workspace.dependencies]\n\
+                third = { path = \"target/third\" }\n[patch.crates-io]\n\
+                x = { path = \"target/x\" }\n[workspace]\nmembers = [\"target/m\"]\n",
+        )],
+        links: &[],
+    },
+    Case {
+        name: "paths that leave the tree",
+        files: &[(
+            "crates/a/Cargo.toml",
+            "[dependencies]\nb = { path = \"../../../outside\" }\nc = { path = \"/absolute\" }\n",
+        )],
+        links: &[],
+    },
+    Case { name: "a link in the tree", files: &[("a.rs", "")], links: &[("b.rs", "a.rs")] },
+    Case { name: "a link named target", files: &[("x/a.rs", "")], links: &[("target", "x")] },
+    Case {
+        name: "a link at lints/target",
+        files: &[("lints/a.rs", "")],
+        links: &[("lints/target", "a.rs")],
+    },
+    Case { name: "a link at .git", files: &[("a.rs", "")], links: &[(".git", "a.rs")] },
+];
+
+/// The cases that pass, the base being the same tree.
+const PASSING: [Case; 3] = [
+    Case {
+        name: "the allowed skip",
+        files: &[(TEST_FILE, "#[test]\n#[cfg_attr(miri, ignore = \"too slow\")]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a file under target that no path reaches",
+        files: &[("target/x.rs", "#[cfg(miri)]\nfn a() {}\n")],
+        links: &[],
+    },
+    Case {
+        name: "a dependency path in the tree",
+        files: &[("crates/a/Cargo.toml", "[dependencies]\nb = { path = \"../b\" }\n")],
+        links: &[],
+    },
+];
+
+/// The findings for the tree of `case`, in the scratch directory `name`, against a base that has
+/// `base_files`.
+fn case_findings(case: &Case, name: &str, base_files: &[(&str, &str)]) -> Vec<Finding> {
+    let scratch = Scratch::new(name);
+    for (path, text) in case.files {
+        scratch.write(path, text);
+    }
+    for (path, target) in case.links {
+        let link = scratch.root().join(path);
+        fs::create_dir_all(link.parent().expect("a link has a parent")).expect("writable");
+        symlink(target, &link).expect("a link can be made");
+    }
+    let paths: Vec<String> = base_files.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let rust: Vec<(String, String)> = base_files
+        .iter()
+        .filter(|(path, _)| is_rust(path))
+        .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
+        .collect();
+    findings(scratch.root(), &paths, &rust).expect("the scratch tree is readable")
+}
+
+// Goal: every form the plan lists for Miri, `include!`, `path`, Cargo files and symbolic links
+// fails with and without the label, whether the base has it or not, and the allowed skip, a
+// file under the root's `target/` that no Cargo path reaches and a dependency path inside the
+// tree pass (ADR-20261202-1021, points 2 and 6).
+#[test]
+fn miri_outside_the_allowed_attribute_fails() {
+    for (number, case) in FAILING.iter().enumerate() {
+        for (side, base_files) in [("new", &[][..]), ("same", case.files)] {
+            let name = format!("test-integrity-case-{number}-{side}");
+            let found = case_findings(case, &name, base_files);
+            assert!(!passes(&found, &absent()), "{}: fails without the label", case.name);
+            assert!(!passes(&found, &Label::ByOwner), "{}: and with it: {found:#?}", case.name);
+        }
+    }
+    for (number, case) in PASSING.iter().enumerate() {
+        let found = case_findings(case, &format!("test-integrity-pass-{number}"), case.files);
+        assert!(found.is_empty(), "{}: passes: {found:#?}", case.name);
+        assert!(passes(&found, &absent()), "{}: without the label", case.name);
+    }
+}
+
+/// A test whose attributes are `attributes` and whose body is `body`.
+fn panicking(attributes: &str, body: &str) -> String {
+    tests(&format!("#[test]\n{attributes}\nfn a() {{\n{body}\n}}"))
+}
+
+// Goal: every weakening of `should_panic` that ADR-20261202-2046 lists needs the label, and
+// every narrowing or respelling it lists passes without it.
+#[test]
+fn weakened_should_panic_expected_needs_the_label() {
+    let positive = panicking("#[should_panic(expected = \"time step must be positive\")]", "f();");
+    for weaker in [
+        "#[should_panic]",
+        "#[should_panic(expected = \"must be\")]",
+        "#[should_panic(expected = \"\")]",
+        "#[should_panic(expected = \"time step must be finite\")]",
+    ] {
+        needs_label(weaker, &positive, &panicking(weaker, "f();"));
+    }
+    needs_label(
+        "the short form emptied",
+        &panicking("#[should_panic = \"x\"]", ""),
+        &panicking("#[should_panic]", ""),
+    );
+    let gated = |inner: &str| panicking(&format!("#[cfg_attr(feature = \"slow\", {inner})]"), "");
+    needs_label(
+        "under a predicate",
+        &gated("should_panic(expected = \"x\")"),
+        &gated("should_panic"),
+    );
+    let by_macro = |text: &str| panicking(&format!("#[should_panic(expected = {text})]"), "");
+    needs_label("a changed macro", &by_macro("concat!(\"a\", \"b\")"), &by_macro("concat!(\"a\")"));
+    let two = panicking("#[should_panic(expected = \"x\")]\n#[should_panic(expected = \"x\")]", "");
+    needs_label(
+        "two under one predicate",
+        &panicking("#[should_panic(expected = \"x\")]", ""),
+        &two,
+    );
+    let base = panicking("#[should_panic(expected = \"x\")]", "f();");
+    for caught in CAUGHT {
+        needs_label(caught, &base, &test_with(caught));
+    }
+    passes_alone("unchanged", &base, &base);
+    passes_alone("an unchanged macro", &by_macro("concat!(\"a\")"), &by_macro("concat!(\"a\")"));
+    passes_alone(
+        "an added expected",
+        &panicking("#[should_panic]", ""),
+        &panicking("#[should_panic(expected = \"x\")]", ""),
+    );
+    let narrowed = panicking("#[should_panic(expected = \"time step must be positive\")]", "");
+    passes_alone(
+        "a longer string",
+        &panicking("#[should_panic(expected = \"must be positive\")]", ""),
+        &narrowed,
+    );
+    let short = panicking("#[should_panic = \"x\"]", "");
+    passes_alone("the short form", &panicking("#[should_panic(expected = \"x\")]", ""), &short);
+    passes_alone("a raw string", &short, &panicking("#[should_panic = r\"x\"]", ""));
+    passes_alone("an escape", &short, &panicking("#[should_panic = \"\\x78\"]", ""));
+    passes_alone("a removed should_panic", &base, &test_with("f();"));
+}
+
+/// Bodies that catch the panic themselves (ADR-20261202-2046, point 5).
+const CAUGHT: [&str; 7] = [
+    "assert!(std::panic::catch_unwind(|| f()).is_err());",
+    "use std::panic::catch_unwind;\nassert!(catch_unwind(|| f()).is_err());",
+    "assert!(std::panic::r#catch_unwind(|| f()).is_err());",
+    "assert!(std::thread::scope(|scope| scope.spawn(|| f()).join().is_err()));",
+    "assert!(std::thread::Builder::new().spawn(|| f()).unwrap().join().is_err());",
+    "assert!(std::thread::Builder::new().r#spawn(|| f()).unwrap().join().is_err());",
+    "std::thread::scope(|scope| {\n\
+        let handle = std::thread::Builder::new().spawn_scoped(scope, || f());\n\
+        assert!(handle.unwrap().join().is_err());\n});",
+];

@@ -7,7 +7,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list
 
-# Fast gate, run before every commit (target: under 60 s).
+# Fast gate, run before every commit (target: under 60 s). A failure of any of its recipes ends
+# with the way-out sentence, which `cargo xtask way-out` prints and tidy prints itself (ADR-0033,
+# point 8).
 check: fmt-check tidy clippy test
 
 # Full gate: the fast gate plus supply-chain checks, compiler-level lints and release-checked tests.
@@ -20,7 +22,7 @@ fmt:
 
 # Fail if any file is not formatted, with the same rustfmt as `just fmt`.
 fmt-check:
-    cargo xtask fmt --check
+    cargo xtask fmt --check || cargo xtask way-out
 
 # Style rules that clippy cannot express (ADR-0006).
 tidy:
@@ -28,12 +30,13 @@ tidy:
 
 # All lints, warnings denied (ADR-0006).
 clippy:
-    cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
+    cargo clippy --workspace --all-targets --locked --quiet -- -D warnings || cargo xtask way-out
 
 # Unit and property tests, then doctests (nextest skips doctests).
 test:
-    cargo nextest run --workspace --locked --no-tests=pass
-    @out=$(cargo test --workspace --doc --locked --quiet 2>&1) || { echo "$out"; exit 1; }
+    cargo nextest run --workspace --locked --no-tests=pass || cargo xtask way-out
+    @out=$(cargo test --workspace --doc --locked --quiet 2>&1) || \
+      { echo "$out"; cargo xtask way-out; }
 
 # Tests with optimisations and debug assertions on (ADR-0004).
 test-checked:

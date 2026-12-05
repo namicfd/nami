@@ -1,0 +1,376 @@
+//! `cargo xtask test-integrity --base <ref>`: tests change only with a human's consent
+//! (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046).
+//!
+//! The check compares the tests of the head, the tree at `--root` (the workspace by default),
+//! with those of the commit `--base`, which it reads through git, and fails if the head removes
+//! a test or a file under a `tests/` directory, has fewer assertions in a test, adds or re-gates
+//! an `ignore` or `should_panic`, weakens a `should_panic`'s `expected`, gains a `cfg` gate in
+//! test code, or changes a float literal in a test or a tolerance or threshold constant
+//! ([`compare`]). A `changes-tests` label lifts these only if a code owner added it last, by the
+//! trust rule of [`crate::issue::trust`]; with `--pr <number>`, the check reads the pull
+//! request's labels from GitHub. Independently of the base, it reads the head for the forms no
+//! label lifts ([`forbidden`], [`cargo`]): Miri outside the one allowed skip, `include!`, a
+//! `path` attribute, a Cargo path that leaves the walked tree, and every symbolic link.
+//!
+//! CI runs the base branch's `xtask` on the pull request's tree, as `guardrails`' base gate does
+//! for tidy (ADR-0020), so that a pull request cannot weaken the check and a test in one change.
+
+pub(crate) mod cargo;
+pub(crate) mod compare;
+pub(crate) mod forbidden;
+pub(crate) mod model;
+pub(crate) mod walk;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeSet;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{ExitCode, Stdio};
+use std::{fmt, fs};
+
+use proc_macro2::{TokenStream, TokenTree};
+
+use crate::issue::github::{GitHub, GitHubCli};
+use crate::issue::trust::{self, Trust};
+use crate::task::claims;
+
+/// The label that lifts the findings a code owner may accept.
+pub const LABEL: &str = "changes-tests";
+
+/// Upper bound on the token groups of one walk over tokens (`TIGER_STYLE.md`, Put a limit on
+/// everything).
+pub(crate) const GROUPS_MAX: u32 = 4_000_000;
+
+/// Upper bound on the files of the base's tree.
+const BASE_FILES_MAX: usize = 1_000_000;
+
+/// Whether a finding can be lifted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lift {
+    /// The `changes-tests` label, added by a code owner, lifts it.
+    Label,
+    /// Nothing lifts it.
+    Never,
+}
+
+/// One finding: where, what, and whether the label lifts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finding {
+    /// The file, relative to the root.
+    pub path: String,
+    /// The line, from 1; 1 for a finding about a whole file.
+    pub line: u32,
+    /// What is wrong, and what rule says so.
+    pub message: String,
+    /// Whether the label lifts it.
+    pub lift: Lift,
+}
+
+impl Finding {
+    /// The finding `message` at `line` of `path`.
+    pub(crate) fn new(path: &str, line: u32, message: String, lift: Lift) -> Self {
+        assert!(!path.is_empty(), "a finding names a file");
+        assert!(!message.is_empty(), "a finding says what is wrong");
+        Self { path: path.to_owned(), line: line.max(1), message, lift }
+    }
+}
+
+impl fmt::Display for Finding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}:{}: {}", self.path, self.line, self.message)
+    }
+}
+
+/// Whether the pull request carries the label from a code owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Label {
+    /// A code owner added it last, and it is on.
+    ByOwner,
+    /// It does not lift the check, for the reason given.
+    Absent(String),
+}
+
+/// True if the check passes with `findings` and `label`: every finding is one the label lifts,
+/// and a code owner added it, or there is none.
+#[must_use]
+pub fn passes(findings: &[Finding], label: &Label) -> bool {
+    let lifted = *label == Label::ByOwner;
+    findings.iter().all(|finding| finding.lift == Lift::Label && lifted)
+}
+
+/// Every token sequence in `stream`: the stream itself and the content of every group inside it,
+/// at any depth, walked with a work list and no recursion.
+pub(crate) fn sequences(stream: TokenStream) -> Vec<Vec<TokenTree>> {
+    let mut pending = vec![stream];
+    let mut found = Vec::new();
+    for _ in 0..GROUPS_MAX {
+        let Some(next) = pending.pop() else {
+            assert!(!found.is_empty(), "the stream itself is a sequence");
+            return found;
+        };
+        let sequence: Vec<TokenTree> = next.into_iter().collect();
+        for tree in &sequence {
+            if let TokenTree::Group(group) = tree {
+                pending.push(group.stream());
+            }
+        }
+        found.push(sequence);
+    }
+    panic!("more than {GROUPS_MAX} token groups in one stream");
+}
+
+/// The findings for the head tree at `root` against the files of the base: `base_paths`, every
+/// file's path, and `base_rust`, every Rust file's path and text.
+///
+/// # Errors
+///
+/// When the head tree cannot be walked.
+pub fn findings(
+    root: &Path,
+    base_paths: &[String],
+    base_rust: &[(String, String)],
+) -> Result<Vec<Finding>, String> {
+    let tree =
+        walk::walk(root).map_err(|error| format!("cannot walk {}: {error}", root.display()))?;
+    let mut found = Vec::new();
+    for link in &tree.links {
+        found.push(Finding::new(
+            link,
+            1,
+            "a symbolic link: the tree holds none, so that no path the check reads leads out of \
+             it; no label lifts this (ADR-20261202-1021, point 6)"
+                .to_owned(),
+            Lift::Never,
+        ));
+    }
+    for name in &tree.unreadable_names {
+        let message = "a name that is not UTF-8, which no rule can read; rename it".to_owned();
+        found.push(Finding::new(name, 1, message, Lift::Never));
+    }
+    let mut head_rust = Vec::new();
+    for path in tree.files.iter().filter(|path| walk::is_rust(path) || walk::is_cargo_file(path)) {
+        let Ok(text) = fs::read_to_string(root.join(path)) else {
+            let message = "the check cannot read this file as UTF-8 text".to_owned();
+            found.push(Finding::new(path, 1, message, Lift::Never));
+            continue;
+        };
+        if walk::is_rust(path) {
+            found.extend(forbidden::rust_findings(path, &text));
+            head_rust.push((path.clone(), text));
+        } else {
+            found.extend(cargo::cargo_findings(path, &text));
+        }
+    }
+    let head_files: BTreeSet<&String> = tree.files.iter().collect();
+    for removed in
+        base_paths.iter().filter(|path| walk::is_under_tests(path) && !head_files.contains(path))
+    {
+        let message = "a file under a `tests/` directory is gone: removing one needs the \
+                       `changes-tests` label (ADR-0033, point 7)";
+        found.push(Finding::new(removed, 1, message.to_owned(), Lift::Label));
+    }
+    found.extend(compare::compare(&model::model(base_rust), &model::model(&head_rust)));
+    Ok(found)
+}
+
+/// The files of the base: every file's path, and every Rust file's path and text.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct BaseTree {
+    /// Every file's path, relative to the root.
+    pub paths: Vec<String>,
+    /// Every Rust file's path and text.
+    pub rust: Vec<(String, String)>,
+}
+
+/// The files of the commit `base` in the repository at `root`.
+///
+/// # Errors
+///
+/// When git cannot list or show the commit's files.
+pub fn base_files(root: &Path, base: &str) -> Result<BaseTree, String> {
+    let listing = claims::git(root, &["ls-tree", "-r", "-z", "--full-tree", base], &[], None)
+        .map_err(|error| format!("cannot list the files of `{base}`: {error}"))?;
+    let mut paths = Vec::new();
+    let mut blobs = Vec::new();
+    for entry in listing.split('\0').filter(|entry| !entry.is_empty()).take(BASE_FILES_MAX) {
+        let Some((header, path)) = entry.split_once('\t') else {
+            return Err(format!("git listed a line without a path: {entry}"));
+        };
+        let fields: Vec<&str> = header.split(' ').collect();
+        if let [_, "blob", object] = fields.as_slice() {
+            paths.push(path.to_owned());
+            if walk::is_rust(path) {
+                blobs.push((path.to_owned(), (*object).to_owned()));
+            }
+        }
+    }
+    let texts =
+        blob_texts(root, &blobs.iter().map(|(_, object)| object.as_str()).collect::<Vec<_>>())?;
+    let rust = blobs.into_iter().map(|(path, _)| path).zip(texts).collect();
+    Ok(BaseTree { paths, rust })
+}
+
+/// The texts of the git blobs `objects`, in order, read in one `git cat-file --batch`; a blob
+/// that is not UTF-8 reads as empty, which `syn` parses to no tests.
+fn blob_texts(root: &Path, objects: &[&str]) -> Result<Vec<String>, String> {
+    let mut command = claims::git_command(root, &["cat-file", "--batch"], &[]);
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("cannot run git cat-file: {error}"))?;
+    let input = format!("{}\n", objects.join("\n"));
+    let mut stdin = child.stdin.take().ok_or("git cat-file has no stdin")?;
+    stdin.write_all(input.as_bytes()).map_err(|error| format!("cannot write to git: {error}"))?;
+    drop(stdin);
+    let output = child.wait_with_output().map_err(|error| format!("git cat-file: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("git cat-file failed: {}", String::from_utf8_lossy(&output.stderr)));
+    }
+    let mut rest = output.stdout.as_slice();
+    let mut texts = Vec::new();
+    for object in objects {
+        let header_end =
+            rest.iter().position(|&byte| byte == b'\n').ok_or("git cat-file stopped early")?;
+        let header =
+            String::from_utf8_lossy(rest.get(..header_end).unwrap_or_default()).into_owned();
+        let size: usize = header
+            .rsplit(' ')
+            .next()
+            .and_then(|size| size.parse().ok())
+            .ok_or_else(|| format!("git cat-file answered `{header}` for {object}"))?;
+        let body = rest
+            .get(header_end + 1..header_end + 1 + size)
+            .ok_or("git cat-file cut a blob short")?;
+        texts.push(String::from_utf8(body.to_vec()).unwrap_or_default());
+        rest = rest.get(header_end + 2 + size..).unwrap_or_default();
+    }
+    assert_eq!(texts.len(), objects.len(), "one text per blob");
+    Ok(texts)
+}
+
+/// Whether the pull request `number` carries the label from a code owner, by the trust rule of
+/// [`trust::label_added_by_owner`].
+///
+/// # Errors
+///
+/// When GitHub cannot be asked.
+pub fn label_of<Client: GitHub>(
+    github: &Client,
+    number: u32,
+    trust: &Trust,
+) -> Result<Label, String> {
+    let issue = github.issue(number)?;
+    let events = github.label_events(number)?;
+    Ok(match trust::label_added_by_owner(LABEL, &issue.labels, &events, trust) {
+        Ok(()) => Label::ByOwner,
+        Err(reason) => Label::Absent(reason),
+    })
+}
+
+/// The report of a failed check: the findings the label lifts, then those it does not, how to
+/// ask for the label, and the way out ([`crate::WAY_OUT`]) last.
+#[must_use]
+pub fn report(findings: &[Finding], label: &Label) -> String {
+    let (liftable, never): (Vec<&Finding>, Vec<&Finding>) =
+        findings.iter().partition(|finding| finding.lift == Lift::Label);
+    let mut lines = Vec::new();
+    if !never.is_empty() {
+        lines.push(format!("test-integrity: {} finding(s) that no label lifts:", never.len()));
+        lines.extend(never.iter().map(ToString::to_string));
+    }
+    if !liftable.is_empty() {
+        lines.push(format!(
+            "test-integrity: {} finding(s) that need the `{LABEL}` label:",
+            liftable.len()
+        ));
+        lines.extend(liftable.iter().map(ToString::to_string));
+        let state = match label {
+            Label::ByOwner => format!("A code owner added `{LABEL}`, which lifts these."),
+            Label::Absent(reason) => format!("The label does not lift them: {reason}."),
+        };
+        lines.push(state);
+        lines.push(format!(
+            "If the change to the tests is intended, say why in the pull request's description \
+             and ask a code owner to add the label `{LABEL}`, then re-run this check."
+        ));
+    }
+    lines.push(crate::WAY_OUT.to_owned());
+    lines.join("\n")
+}
+
+/// `cargo xtask test-integrity --base <ref> [--root <dir>] [--pr <number>]`.
+pub fn run(options: &[&str]) -> ExitCode {
+    let usage = "usage: cargo xtask test-integrity --base <ref> [--root <dir>] [--pr <number>]";
+    let mut base_option = None;
+    let mut root_option = None;
+    let mut number_option = None;
+    for pair in options.chunks(2) {
+        match pair {
+            ["--base", value] => base_option = Some(*value),
+            ["--root", value] => root_option = Some(Path::new(value).to_path_buf()),
+            ["--pr", value] => match value.parse::<u32>() {
+                Ok(number) => number_option = Some(number),
+                Err(error) => {
+                    eprintln!("test-integrity: `--pr {value}` is no pull request number: {error}");
+                    return ExitCode::FAILURE;
+                }
+            },
+            _ => {
+                eprintln!("{usage}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let Some(base) = base_option else {
+        eprintln!("test-integrity: `--base <ref>` names the commit to compare with\n{usage}");
+        return ExitCode::FAILURE;
+    };
+    let root = root_option.unwrap_or_else(crate::workspace_root);
+    match checked(&root, base, number_option) {
+        Ok(report) => {
+            println!("{report}");
+            ExitCode::SUCCESS
+        }
+        Err(report) => {
+            eprintln!("{report}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs the check on the tree at `root` against `base`, reading the label of the pull request
+/// `pull_request` if one is given. Returns what to print: a short line when it passes, and the
+/// report as the error when it fails.
+fn checked(root: &Path, base: &str, pull_request: Option<u32>) -> Result<String, String> {
+    let way_out = |error: String| format!("test-integrity: {error}\n{}", crate::WAY_OUT);
+    let tree = base_files(root, base).map_err(way_out)?;
+    let found = findings(root, &tree.paths, &tree.rust).map_err(way_out)?;
+    if found.is_empty() {
+        return Ok(format!("test-integrity: no finding against `{base}`"));
+    }
+    let needs_label = found.iter().any(|finding| finding.lift == Lift::Label);
+    let label = match pull_request {
+        Some(number) if needs_label => {
+            let object = format!("{base}:.github/CODEOWNERS");
+            let owners = claims::git(root, &["show", &object], &[], None).map_err(|error| {
+                way_out(format!("cannot read the code owners of `{base}`: {error}"))
+            })?;
+            let trust = Trust::from_codeowners(&owners);
+            label_of(&GitHubCli::new(root), number, &trust).map_err(way_out)?
+        }
+        Some(_) => Label::Absent("no finding here is one it lifts".to_owned()),
+        None => Label::Absent("no pull request was named with `--pr`".to_owned()),
+    };
+    if passes(&found, &label) {
+        let lifted: Vec<String> = found.iter().map(ToString::to_string).collect();
+        return Ok(format!(
+            "test-integrity: a code owner's `{LABEL}` lifts these findings:\n{}",
+            lifted.join("\n")
+        ));
+    }
+    Err(report(&found, &label))
+}

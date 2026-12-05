@@ -16,7 +16,16 @@ pub mod queue;
 pub mod ratchet;
 pub mod review;
 pub mod task;
+pub mod test_integrity;
 pub mod tidy;
+
+/// The sentence that ends every gate failure (ADR-0033, point 8).
+///
+/// The stop hook, tidy's summary, `just check` and `cargo xtask test-integrity` end with it. It
+/// is defined here once, and `cargo xtask way-out` prints it for the recipes that run no xtask
+/// code of their own. AGENTS.md, When a check fails, states it too.
+pub const WAY_OUT: &str = "If the check, the test or the reference is wrong, do not work around \
+                           it: stop, and file it with `cargo xtask issue file --kind bug`.";
 
 /// The variable that names the checkout a cargo-gamma run copies from, as an absolute path.
 ///
@@ -93,9 +102,22 @@ pub fn workspace_root_of(path: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use crate::tidy::scratch::Scratch;
+
+    // Goal: AGENTS.md states the way-out sentence word for word, so that the agents read the
+    // sentence that every gate failure ends with (ADR-0033, point 8).
+    #[test]
+    fn agents_md_states_the_way_out() {
+        let text = fs::read_to_string(super::workspace_root().join("AGENTS.md"))
+            .expect("AGENTS.md is readable");
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let joined = words.join(" ");
+        assert!(joined.contains(super::WAY_OUT), "AGENTS.md states: {}", super::WAY_OUT);
+        assert!(super::WAY_OUT.ends_with('.'), "the way out is one sentence");
+    }
 
     // Goal: the root search climbs from a member crate to the directory that holds both the
     // workspace manifest and xtask/, and finds nothing outside a checkout. The search looks at

@@ -118,21 +118,32 @@ fn report(result: io::Result<Vec<Violation>>) -> ExitCode {
             for violation in &violations {
                 eprintln!("{violation}");
             }
-            eprintln!("tidy: {} violation(s)", violations.len());
+            eprintln!("{}", failure_summary(violations.len()));
             ExitCode::FAILURE
         }
         Err(error) => {
             eprintln!("tidy: cannot read the tree: {error}");
+            eprintln!("{}", crate::WAY_OUT);
             ExitCode::FAILURE
         }
     }
+}
+
+/// The summary that ends a run with `count` violations: their number, then the sentence that
+/// ends every gate failure (ADR-0033, point 8).
+#[must_use]
+pub fn failure_summary(count: usize) -> String {
+    assert!(count > 0, "a failure has a violation");
+    let summary = format!("tidy: {count} violation(s)\n{}", crate::WAY_OUT);
+    assert!(summary.ends_with(crate::WAY_OUT), "the way out comes last");
+    summary
 }
 
 #[cfg(test)]
 mod tests {
     use std::process::ExitCode;
 
-    use super::{rules, tidy};
+    use super::{failure_summary, rules, tidy};
     use crate::tidy::scratch::Scratch;
     use crate::tidy::{rules_doc, unmutated};
 
@@ -214,5 +225,14 @@ mod tests {
             exits_with(rules(&workspace), ExitCode::SUCCESS),
             "this workspace has a style guide"
         );
+    }
+
+    // Goal: tidy's summary of a failed run ends with the sentence that ends every gate failure,
+    // after the number of violations (ADR-0033, point 8).
+    #[test]
+    fn failure_summary_names_the_way_out() {
+        let summary = failure_summary(3);
+        assert!(summary.starts_with("tidy: 3 violation(s)\n"), "the count first: {summary}");
+        assert!(summary.ends_with(crate::WAY_OUT), "the way out last: {summary}");
     }
 }
