@@ -1,0 +1,7 @@
+"""gpui_apple's build script under Bazel (layout.bzl)."""
+
+load("//bazel:cargo_package.bzl", "all_files")
+
+exports_files(["layout.bzl"])
+
+all_files()

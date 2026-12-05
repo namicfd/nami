@@ -89,6 +89,38 @@ crate.annotation(
     crate_features = ["inspector"],
     repositories = ["crates"],
 )
+# gpui_apple (macOS only) has a build script that reads five of gpui's sources at
+# `$CARGO_MANIFEST_DIR/../gpui/src/`, as in Zed's repository, and its own shaders from `./src/`.
+# Bazel fetches the two crates into repositories of their own, so the script gets a directory in
+# Zed's layout, with copies of those files (bazel/gpui/layout.bzl), as its CARGO_MANIFEST_DIR
+# and working directory. A Cargo.lock that moves gpui to another version fails the fetch here
+# until the version below follows it.
+crate.annotation(
+    additive_build_file_content = """
+filegroup(
+    name = "nami_shader_types",
+    srcs = ["src/color.rs", "src/geometry.rs", "src/platform.rs", "src/scene.rs", "src/window.rs"],
+    visibility = ["//visibility:public"],
+)
+""",
+    crate = "gpui",
+    repositories = ["crates"],
+)
+crate.annotation(
+    additive_build_file_content = """
+load("@@//bazel/gpui:layout.bzl", "zed_layout")
+
+zed_layout(
+    name = "nami_zed_layout",
+    gpui = ["@crates__gpui-0.2.2//:nami_shader_types"],
+    gpui_apple = ["src/metal_renderer.rs", "src/shaders.metal"],
+)
+""",
+    build_script_data = [":nami_zed_layout"],
+    build_script_env = {"CARGO_MANIFEST_DIR": "$(execpath :nami_zed_layout)/gpui_apple"},
+    crate = "gpui_apple",
+    repositories = ["crates"],
+)
 use_repo(crate, "crates")
 
 # The dylint library's own workspace (lints/), on its nightly, and the dylint driver, which
