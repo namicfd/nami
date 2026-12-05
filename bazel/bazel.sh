@@ -19,9 +19,11 @@
 # - mold as the linker where it is installed, as the machine's cargo uses it.
 #
 # It runs the first of PATH's bazelisk and tools-local/bazelisk (gitignored) that has the pinned
-# sha256 of bazelisk v1.31.0 for linux-amd64, and fails when neither has it. Bazelisk
-# runs the Bazel of .bazelversion and checks it against .bazeliskrc's sha256. It exports BAZEL
-# for `bazel run //:ratchet`, which builds the head tree with the same Bazel.
+# sha256 of bazelisk v1.31.0 for the machine, linux-amd64 or darwin-arm64 (the macOS jobs), and
+# fails when neither has it or the machine is neither. Bazelisk runs the Bazel of .bazelversion
+# and checks it against .bazeliskrc's sha256, or on darwin-arm64 against the one this script
+# exports. It exports BAZEL for `bazel run //:ratchet`, which builds the head tree with the same
+# Bazel.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -130,9 +132,28 @@ fi
 
 # Bazelisk runs only when it is the pinned release, checked before every run and failing closed:
 # neither PATH nor the gitignored tools-local/ shows in a diff, so any other file there could
-# pass the stop gate without running a test. Only linux-amd64 is pinned; elsewhere nothing runs.
-# The stop hook holds the same pin (BAZELISK_SHA256 in xtask/src/hook.rs).
-pinned="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
+# pass the stop gate without running a test. linux-amd64 is pinned, and darwin-arm64 for the
+# macOS jobs (ADR-20261205-1214); elsewhere nothing runs. The stop hook holds the linux-amd64
+# pin (BAZELISK_SHA256 in xtask/src/hook.rs).
+platform="$(uname -s)-$(uname -m)"
+case "$platform" in
+  Linux-x86_64)
+    asset="bazelisk-linux-amd64"
+    pinned="37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1"
+    ;;
+  Darwin-arm64)
+    asset="bazelisk-darwin-arm64"
+    pinned="c3e737c6728970d967a9b0a06d1314fe1b829224f13ffc2360b9b97dae8db0d8"
+    # .bazeliskrc pins Bazel's linux-x86_64 binary; bazelisk reads this variable before that
+    # file. The sha256 of github.com/bazelbuild/bazel/releases/download/9.3.3/
+    # bazel-9.3.3-darwin-arm64.sha256: a new .bazelversion changes both.
+    export BAZELISK_VERIFY_SHA256="5bcb76f9e94651f1eeec72243a69b03b4cd589c104611c583a59d4abbf9ea15a"
+    ;;
+  *)
+    echo "bazel.sh: no bazelisk is pinned for $platform" >&2
+    exit 1
+    ;;
+esac
 sha256() {
   if command -v sha256sum > /dev/null; then
     sha256sum "$1" | cut -d ' ' -f 1
@@ -152,7 +173,7 @@ for candidate in "$(command -v bazelisk || true)" "$root/tools-local/bazelisk"; 
 done
 if [[ -z "$bazelisk" ]]; then
   echo "bazel.sh: no bazelisk with the pinned sha256 on PATH or in tools-local/: install" >&2
-  echo "bazelisk v1.31.0 (github.com/bazelbuild/bazelisk/releases, bazelisk-linux-amd64," >&2
+  echo "bazelisk v1.31.0 (github.com/bazelbuild/bazelisk/releases, $asset," >&2
   echo "sha256 $pinned)" >&2
   exit 1
 fi

@@ -17,8 +17,14 @@ test --test_output=errors
 test --test_tag_filters=-xtask_test_binary
 test --test_summary=terse
 
-# .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate.
-build --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
+# The host's operating system adds its own config, build:linux or build:macos.
+common --enable_platform_specific_config
+
+# .cargo/config.toml: hardware FMA for explicit mul_add (ADR-0005), on every target crate, for
+# x86_64 Linux only, as there. build:linux applies on any Linux host, and x86_64 is the only
+# Linux that MODULE.bazel and bazel/bazel.sh support; the macOS jobs' aarch64 has FMA in its
+# base instruction set.
+build:linux --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=x86-64-v3
 
 # Cargo.toml's `[profile.dev.package."*"] opt-level = 2`: the dependencies, every crate from an
 # external repository, are optimised in development and test builds; the xtask tests and the

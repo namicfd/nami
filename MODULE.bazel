@@ -20,7 +20,19 @@ RUST_SHA256S = {
     "rustc-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "f1d0b1dec81dab6f523cd098507763487b0d4bd7fd2c87582f154128719be03b",
     "rustc-dev-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "d392d050c615f9aa85b46e6267c1d2a72ca41d8b2216a13895c872a2ee18cac6",
     "rustfmt-1.100.0-x86_64-unknown-linux-gnu.tar.xz": "4c9389e4722b16499e5d47d89837ec84a4ef755f105ed2a84c038156064e01ab",
+    # The same for the macOS jobs' aarch64-apple-darwin (ADR-20261205-1214).
+    "2026-08-20/rustc-dev-nightly-aarch64-apple-darwin.tar.xz": "5cf46c8f74e54c62f16100ca0b8cb72a44a82d7a4672e423edef310391e8a609",
+    "cargo-1.100.0-aarch64-apple-darwin.tar.xz": "7e18265d2d2cda8dec6cac4d0faa3bbafe927b401e5185350abc7d669f9adafb",
+    "clippy-1.100.0-aarch64-apple-darwin.tar.xz": "fb57f639b5b9bcf1262df1ff81bcfc9e44338fbc729b0d5aad531b96493d6391",
+    "llvm-tools-1.100.0-aarch64-apple-darwin.tar.xz": "855138deaa04b955a7dadef55e7d583c5bbefd9fb7db6879aac126c4e4c2e526",
+    "rust-std-1.100.0-aarch64-apple-darwin.tar.xz": "9345645b6f56eea28bf8cc2c0f628a61d507a688f91c1bec5ae6bfad216a16c7",
+    "rustc-1.100.0-aarch64-apple-darwin.tar.xz": "3fcd7f1709f62dda58bf4db2dcfd630a451e750aadaaa551a21cc4a627a37b4c",
+    "rustc-dev-1.100.0-aarch64-apple-darwin.tar.xz": "a53dde67b486c9f33b5e6412a361c86223cdc2a4536572caba0148463840a254",
+    "rustfmt-1.100.0-aarch64-apple-darwin.tar.xz": "dd5f60c6b87c9fae4bfa706d3b20ce648f9e5c595473aa9a4cfb31cec7a7a8fa",
 }
+
+# The platforms crate_universe resolves the crates for: the Linux gate's and the macOS jobs'.
+SUPPORTED_TRIPLES = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
 
 # The stable toolchain of rust-toolchain.toml, and rustfmt from the nightly of
 # lints/rust-toolchain.toml (rustfmt.toml uses unstable options).
@@ -67,7 +79,7 @@ crate.from_cargo(
     cargo_lockfile = "//:Cargo.lock",
     host_tools = "@nami_host_tools",
     manifests = WORKSPACE_MANIFESTS,
-    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+    supported_platform_triples = SUPPORTED_TRIPLES,
 )
 # gpui uses gpui_macros' inspector derive under `cfg(debug_assertions)`. Cargo builds the proc
 # macro with debug assertions in dev builds; Bazel builds it for the exec configuration, which
@@ -75,6 +87,44 @@ crate.from_cargo(
 crate.annotation(
     crate = "gpui_macros",
     crate_features = ["inspector"],
+    repositories = ["crates"],
+)
+# gpui_apple (macOS only) has a build script that reads five of gpui's sources at
+# `$CARGO_MANIFEST_DIR/../gpui/src/`, as in Zed's repository, and its own shaders from `./src/`.
+# Bazel fetches the two crates into repositories of their own, so the script gets a directory in
+# Zed's layout, with copies of those files (bazel/gpui/layout.bzl), as its CARGO_MANIFEST_DIR
+# and working directory. A Cargo.lock that moves gpui to another version fails the fetch here
+# until the version below follows it.
+crate.annotation(
+    additive_build_file_content = """
+filegroup(
+    name = "nami_shader_types",
+    srcs = ["src/color.rs", "src/geometry.rs", "src/platform.rs", "src/scene.rs", "src/window.rs"],
+    visibility = ["//visibility:public"],
+)
+""",
+    crate = "gpui",
+    repositories = ["crates"],
+)
+crate.annotation(
+    additive_build_file_content = """
+load("@@//bazel/gpui:layout.bzl", "zed_layout")
+
+zed_layout(
+    name = "nami_zed_layout",
+    gpui = ["@crates__gpui-0.2.2//:nami_shader_types"],
+    gpui_apple = ["src/metal_renderer.rs", "src/shaders.metal"],
+)
+""",
+    build_script_data = [":nami_zed_layout"],
+    # A path from the execution root, which the build script runner joins to it. Not
+    # `$(execpath)`: rules_rust prefixes that with `${pwd}`, which the runner expands only after
+    # it has read CARGO_MANIFEST_DIR.
+    build_script_env = {
+        "CARGO_MANIFEST_DIR": "$(BINDIR)/external/rules_rust++crate+crates__gpui_apple-0.1.0/" +
+                              "nami_zed_layout/gpui_apple",
+    },
+    crate = "gpui_apple",
     repositories = ["crates"],
 )
 use_repo(crate, "crates")
@@ -88,7 +138,7 @@ crate.from_cargo(
     cargo_lockfile = "//lints:Cargo.lock",
     host_tools = "@nami_host_tools",
     manifests = ["//lints:Cargo.toml"],
-    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+    supported_platform_triples = SUPPORTED_TRIPLES,
 )
 crate.spec(
     package = "dylint_driver",
@@ -118,7 +168,7 @@ crate.annotation(
 crate.from_specs(
     name = "dylint_driver_crates",
     host_tools = "@nami_host_tools",
-    supported_platform_triples = ["x86_64-unknown-linux-gnu"],
+    supported_platform_triples = SUPPORTED_TRIPLES,
 )
 use_repo(crate, "dylint_driver_crates", "lint_crates")
 
@@ -134,6 +184,16 @@ http_archive(
     strip_prefix = "cargo-deny-0.22.1-x86_64-unknown-linux-musl",
     url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/" +
           "cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz",
+)
+
+# The same release for the macOS jobs; bazel/checks.bzl's deny_test picks one per platform.
+http_archive(
+    name = "cargo_deny_macos",
+    build_file_content = 'exports_files(["cargo-deny"])',
+    sha256 = "2afa2d672d2b2ee012835528d0c2acb73693ee973a8dc377db0e09d7d8dee9a2",
+    strip_prefix = "cargo-deny-0.22.1-aarch64-apple-darwin",
+    url = "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/" +
+          "cargo-deny-0.22.1-aarch64-apple-darwin.tar.gz",
 )
 
 # Every crates.io package of Cargo.lock, and the metadata of the two graphs cargo deny checks:

@@ -1,0 +1,87 @@
+name: bazel-macos
+description: >-
+  Prepare a macOS job on GitHub's runners for Bazel (ADR-20261205-1214, option A): rustup's
+  toolchains and nextest for the tests that run them, the pinned bazelisk, and the macOS Bazel
+  disk cache, whose restored size goes to the job's summary (point 10).
+
+inputs:
+  restore:
+    description: >-
+      'true': restore the macOS Bazel disk cache of this runner image, if a push to `main` saved
+      it. 'false' (a fork's pull request): build without a cache (ADR-20261205-1214, point 3).
+    default: 'true'
+
+# It sets, through GITHUB_ENV, for the job's later steps:
+# - NAMI_BAZEL_CACHE, the directory that bazel/bazel.sh keeps every Bazel cache in, and
+#   NAMI_BAZEL_JOBS, the runner's cores: bazel/bazel.sh's default of 8 would run more compilers
+#   at once than the runner's memory holds;
+# - NAMI_BAZEL_CACHE_KEY and NAMI_BAZEL_CACHE_HIT, for the macOS gate's save step.
+runs:
+  using: composite
+  steps:
+    - name: The input restore is 'true' or 'false'
+      shell: bash
+      env:
+        RESTORE: ${{ inputs.restore }}
+      run: |
+        if [[ "$RESTORE" != true && "$RESTORE" != false ]]; then
+          echo "::error::The bazel-macos action's input restore is '${RESTORE}'; give 'true' or" \
+            "'false'."
+          exit 1
+        fi
+
+    # The tests tagged `rustup` run rustup's cargo, clippy and rustfmt, and nextest, from PATH
+    # (bazel/xtask.bzl, xtask/BUILD.bazel), as the home runner's image holds them: the setup
+    # action installs both toolchains and the pinned nextest, from its tools cache, and leaves
+    # cargo's build cache alone.
+    - uses: ./.github/actions/setup
+      with:
+        tools: cargo-nextest
+        restore-build: 'false'
+
+    # bazel/bazel.sh runs it only if its sha256 is the one pinned there, and fails otherwise.
+    - name: The pinned bazelisk
+      shell: bash
+      run: |
+        mkdir -p tools-local
+        curl --fail --silent --show-error --location --retry 3 --output tools-local/bazelisk \
+          https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-darwin-arm64
+        chmod +x tools-local/bazelisk
+
+    # The key holds the runner's image, as Bazel's cached results depend on the machine
+    # (ADR-20261204-1907, point 7), and nothing else: one cache per image, which only that image
+    # restores, saved once (ADR-20261205-1214, point 6).
+    - name: The cache's place and key
+      shell: bash
+      run: |
+        {
+          echo "NAMI_BAZEL_CACHE=${RUNNER_TEMP}/nami-bazel"
+          echo "NAMI_BAZEL_JOBS=$(sysctl -n hw.ncpu)"
+          echo "NAMI_BAZEL_CACHE_KEY=bazel-disk-${ImageOS:-none}-${ImageVersion:-none}-${RUNNER_ARCH}"
+        } >> "$GITHUB_ENV"
+
+    - name: Restore the Bazel disk cache
+      id: restore
+      if: inputs.restore == 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ env.NAMI_BAZEL_CACHE }}/disk
+        key: ${{ env.NAMI_BAZEL_CACHE_KEY }}
+
+    # What the cache gave the job, in its summary (ADR-20261205-1214, point 10).
+    - name: Whether the cache was restored, and its size
+      shell: bash
+      env:
+        HIT: ${{ steps.restore.outputs.cache-hit }}
+        RESTORE: ${{ inputs.restore }}
+      run: |
+        echo "NAMI_BAZEL_CACHE_HIT=${HIT:-false}" >> "$GITHUB_ENV"
+        if [[ "$RESTORE" != true ]]; then
+          line="No macOS Bazel cache restored: a fork's pull request builds without one."
+        elif [[ "${HIT:-false}" == true ]]; then
+          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
+          line="The macOS Bazel cache ${NAMI_BAZEL_CACHE_KEY} restored: ${size} KiB."
+        else
+          line="No macOS Bazel cache for ${NAMI_BAZEL_CACHE_KEY}: the build starts empty."
+        fi
+        echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"

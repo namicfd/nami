@@ -89,29 +89,322 @@ fn job_named(workflow: &str, name: &str) -> Job {
     job
 }
 
+/// The two conditions of the switch between cargo and Bazel (ADR-20261205-1214, point 1): a
+/// step of a job that has both paths runs on one of them, or on both without a condition.
+const CARGO_PATH: &str = "vars.NAMI_BAZEL_RUNNER == ''";
+const BAZEL_PATH: &str = "vars.NAMI_BAZEL_RUNNER != ''";
+
+/// The condition under which the macOS gate saves the macOS Bazel cache, and checks its budget
+/// first (ADR-20261205-1214, points 5 and 6; ADR-20261205-1817).
+const SAVE_CONDITION: &str = "vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' && \
+                              github.ref == 'refs/heads/main' && \
+                              env.NAMI_BAZEL_CACHE_HIT != 'true'";
+
+/// The column of the `if` key in `line`, as `Job` keeps it, and its value, when the line is an
+/// `if` key after an optional `-` and any spaces: bare or quoted, with any spaces before its
+/// colon.
+fn if_key(line: &str) -> Option<(usize, &str)> {
+    let key = line.strip_prefix('-').map_or(line, str::trim_start);
+    let spellings = ["if", "\"if\"", "'if'"];
+    let name = spellings.iter().find_map(|spelling| key.strip_prefix(spelling))?;
+    let value = name.trim_start().strip_prefix(':')?;
+    Some((line.len() - key.len(), value.trim()))
+}
+
+/// Every `if:` of `job`'s steps, with its line's index. A value on the lines below the key,
+/// plain or a block (`>-`, `|`), is those deeper lines joined by spaces. Fails on an `if:` of
+/// the job itself, at the job's level of four, which skips every step at once, on an `if:`
+/// without a value, and on a step written as a flow mapping (`- {...}`), whose keys it cannot
+/// read.
+fn conditions(job: &Job) -> Result<Vec<(usize, String)>, String> {
+    let mut found = Vec::new();
+    for (index, (line, depth)) in job.lines.iter().zip(&job.indents).enumerate() {
+        if line.strip_prefix('-').is_some_and(|step| step.trim_start().starts_with('{')) {
+            return Err(format!("job `{}` writes a step as a flow mapping: {line}", job.key));
+        }
+        let Some((column, value)) = if_key(line) else { continue };
+        if *depth == 4 {
+            return Err(format!("job `{}` has a condition of its own: {line}", job.key));
+        }
+        let below = value.is_empty() || value.starts_with('>') || value.starts_with('|');
+        let condition = if below {
+            let key_depth = depth + column;
+            let after = job.lines.iter().zip(&job.indents).skip(index + 1);
+            let deeper = after.take_while(|(_, under)| **under > key_depth);
+            deeper.map(|(text, _)| text.as_str()).collect::<Vec<_>>().join(" ")
+        } else {
+            value.to_owned()
+        };
+        if condition.is_empty() {
+            return Err(format!("job `{}`: the `if:` at {index} has no value", job.key));
+        }
+        found.push((index, condition));
+    }
+    Ok(found)
+}
+
+/// Whether every step's `if:` of `job` is one of the switch's two conditions or one of
+/// `others`, and the job has no `if:` of its own, so that no step is skipped on both paths or
+/// on some other condition.
+fn check_only_the_switch(job: &Job, others: &[&str]) -> Result<(), String> {
+    for (index, condition) in conditions(job)? {
+        let switch = condition == CARGO_PATH || condition == BAZEL_PATH;
+        if !switch && !others.contains(&condition.as_str()) {
+            let key = &job.key;
+            return Err(format!("job `{key}` skips the step at {index} on: {condition}"));
+        }
+    }
+    Ok(())
+}
+
+/// Fails unless `check_only_the_switch` accepts `job`, and `job` has a condition.
+fn assert_only_the_switch(job: &Job, others: &[&str]) {
+    let all = conditions(job).unwrap_or_else(|error| panic!("{error}"));
+    assert!(!all.is_empty(), "job `{}` has the switch's conditions", job.key);
+    let checked = check_only_the_switch(job, others);
+    assert_eq!(checked, Ok(()), "job `{}` has only the switch's conditions", job.key);
+}
+/// The lines of the step that holds the line at `index`: from the step's start, its `- ` line,
+/// to the next `- ` line at the same indentation, or the job's end.
+fn step_at(job: &Job, index: usize) -> &[String] {
+    let lines = job.lines.get(..=index).expect("the line is in the job");
+    let found_start = lines.iter().rposition(|line| line.starts_with("- "));
+    let start = found_start.unwrap_or_else(|| panic!("job `{}` has a step at {index}", job.key));
+    let indent = job.indents.get(start).expect("each line has its indentation");
+    let mut after = job.lines.iter().zip(&job.indents).skip(index + 1);
+    let next = after.position(|(line, depth)| depth == indent && line.starts_with("- "));
+    let end = next.map_or(job.lines.len(), |offset| index + 1 + offset);
+    job.lines.get(start..end).expect("the step is in the job")
+}
+
+/// The value of the `if:` of the step that holds the line at `index`, if it has one.
+fn condition_at(job: &Job, index: usize) -> Option<&str> {
+    step_at(job, index).iter().find_map(|line| {
+        let key = line.strip_prefix("- ").unwrap_or(line);
+        key.strip_prefix("if: ")
+    })
+}
+
+/// The condition of the step that holds the line at `index`, or fails.
+fn condition_of(job: &Job, index: usize) -> &str {
+    let found = condition_at(job, index);
+    found.unwrap_or_else(|| panic!("job `{}`: the step at {index} has a condition", job.key))
+}
+
 // Goal: the macOS job builds and tests taskui as ADR-20261201-2115, point 5, says: on
-// `macos-latest`, the tests that do not render through nextest (failing when it finds none),
-// then the binary, which renders on the main thread, and a check that its PNG was written. The
-// binary exits non-zero when the render is one colour. Each step comes after the one it needs,
-// and none may fail or be skipped while the job passes.
+// `macos-latest`, the tests that do not render, then the binary, which renders on the main
+// thread, and a check that its PNG was written. The binary exits non-zero when the render is one
+// colour. While `NAMI_BAZEL_RUNNER` is unset the tests run through nextest (failing when it
+// finds none) and cargo builds the binary; while it is set, Bazel tests the app's targets and
+// builds the binary (ADR-20261205-1214, point 2). Each step comes after the one it needs, each
+// path's steps hold that path's condition, the render runs on both, and no step may fail or be
+// skipped on another condition while the job passes: the job has no condition of its own, and
+// its steps none but the switch's. The job saves no Bazel cache, and on a
+// fork's pull request restores no Bazel cache (ADR-20261205-1214, point 3).
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
     let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
     assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
-    assert_unconditional(&job, &["continue-on-error:", "if:"]);
+    assert_unconditional(&job, &["continue-on-error:"]);
+    assert_only_the_switch(&job, &[]);
     let tests = job.position("run: cargo nextest run --locked --no-tests=fail -p taskui");
-    let build = job.position("run: cargo build --locked -p taskui");
-    let render = job.position("target/debug/taskui \"$png\"");
-    let written = job.position("test -s \"$png\"");
-    assert!(tests < build, "in order: {:?}", job.lines);
-    assert!(build < render, "in order: {:?}", job.lines);
+    let build = job.position("cargo build --locked -p taskui");
+    let cargo_binary = job.position(r#"echo "TASKUI_BINARY=target/debug/taskui" >> "$GITHUB_ENV""#);
+    let bazel_tests = job.position("bazel/bazel.sh test --config=ci //apps/taskui/...");
+    let bazel_build = job.position("bazel/bazel.sh build --config=ci //apps/taskui:taskui");
+    let bazel_binary =
+        job.position(r#"echo "TASKUI_BINARY=.bazel/bin/apps/taskui/taskui" >> "$GITHUB_ENV""#);
+    let render = job.position(r#""${TASKUI_BINARY}" "$png""#);
+    let written = job.position(r#"test -s "$png""#);
+    assert_eq!(condition_at(&job, render), None, "the render runs on both paths");
+    assert!(tests < build, "cargo, in order: {:?}", job.lines);
+    assert!(build < cargo_binary, "cargo, in order: {:?}", job.lines);
+    assert!(bazel_tests < bazel_build, "Bazel, in order: {:?}", job.lines);
+    assert!(bazel_build < bazel_binary, "Bazel, in order: {:?}", job.lines);
+    assert!(cargo_binary < render, "the render after cargo's path: {:?}", job.lines);
+    assert!(bazel_binary < render, "the render after Bazel's path: {:?}", job.lines);
     assert!(render < written, "in order: {:?}", job.lines);
+    for index in [tests, build, cargo_binary] {
+        assert_eq!(
+            condition_of(&job, index),
+            CARGO_PATH,
+            "cargo's step at {index}: {:?}",
+            job.lines
+        );
+    }
+    for index in [bazel_tests, bazel_build, bazel_binary] {
+        assert_eq!(
+            condition_of(&job, index),
+            BAZEL_PATH,
+            "Bazel's step at {index}: {:?}",
+            job.lines
+        );
+    }
+    let saves = job.lines.iter().find(|line| line.contains("actions/cache"));
+    assert_eq!(saves, None, "only the macOS gate saves the macOS Bazel cache");
+    let prepare = job.position("uses: ./.github/actions/bazel-macos");
+    assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
+    let restore = job.lines.get(prepare + 1..prepare + 3).expect("the action's input");
+    assert_eq!(
+        restore,
+        ["with:", "restore: ${{ github.event.pull_request.head.repo.fork != true }}"],
+        "a fork's pull request restores no cache (ADR-20261205-1214, point 3)"
+    );
     let output = job.lines.get(render - 2..render).expect("the render's block has a start");
     assert_eq!(
         output,
-        ["run: |", "png=\"${RUNNER_TEMP}/taskui-board.png\""],
+        ["run: |", r#"png="${RUNNER_TEMP}/taskui-board.png""#],
         "the binary writes into the runner's temporary directory, in a step of its own"
     );
+}
+
+// Goal: the macOS gate runs the whole gate on `macos-latest` on one path of the switch:
+// `just check-full` while `NAMI_BAZEL_RUNNER` is unset, `bazel/check-full.sh --config=ci` while
+// it is set (ADR-20261205-1214, point 2), each after its own setup on its own path. It is the
+// one writer of the macOS Bazel cache: one save step, after the gate, on the Bazel path, only on
+// a push to `main` and only when the image's cache was not restored (points 5 and 6). Every
+// Bazel run whose gate passes writes the cache's size after the gate (point 10); only a run
+// that saves checks it against the budget of 5 GiB, under the save step's condition, and fails
+// above it (ADR-20261205-1817). The cargo path saves no build cache, and no step may fail, or be
+// skipped on another condition, while the job passes: the job has no condition of its own, and
+// its steps none but the switch's, and the save's on the budget and save steps alone.
+#[test]
+fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "gate (macOS arm64)");
+    assert_eq!(job.value("runs-on"), Some("macos-latest"), "the job runs on macOS");
+    assert_unconditional(&job, &["continue-on-error:"]);
+    assert_only_the_switch(&job, &[SAVE_CONDITION]);
+    let cargo = job.position("run: just --timestamp check-full");
+    let bazel = job.position("run: bazel/check-full.sh --config=ci");
+    assert_eq!(condition_of(&job, cargo), CARGO_PATH, "cargo's gate: {:?}", job.lines);
+    assert_eq!(condition_of(&job, bazel), BAZEL_PATH, "Bazel's gate: {:?}", job.lines);
+    let setup = job.position("uses: ./.github/actions/setup");
+    let no_save = job.lines.get(setup + 1..setup + 3);
+    assert_eq!(no_save, Some(["with:", "save-build: 'false'"].map(String::from).as_slice()));
+    assert_eq!(condition_of(&job, setup), CARGO_PATH, "cargo's setup: {:?}", job.lines);
+    assert!(setup < cargo, "cargo's setup before its gate: {:?}", job.lines);
+    let prepare = job.position("uses: ./.github/actions/bazel-macos");
+    assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
+    assert!(prepare < bazel, "Bazel's setup before its gate: {:?}", job.lines);
+    let size = job.position("- name: The Bazel disk cache's size");
+    assert_eq!(condition_of(&job, size), BAZEL_PATH, "the Bazel path: {:?}", job.lines);
+    assert!(bazel < size, "the size after the gate: {:?}", job.lines);
+    let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
+    assert!(size < budget, "the budget after the size: {:?}", job.lines);
+    let limit = job.position("budget=$((5 * 1024 * 1024))");
+    let step = step_at(&job, budget);
+    assert!(step.iter().any(|line| line == "budget=$((5 * 1024 * 1024))"), "its limit: {step:?}");
+    let over = step.iter().position(|line| line == "if (( size > budget )); then");
+    let fails = step.iter().position(|line| line == "exit 1");
+    assert!(over.is_some(), "the step compares the size with the budget: {step:?}");
+    assert!(over < fails, "and fails above it: {step:?}");
+    assert!(budget < limit, "the budget's step holds its limit: {:?}", job.lines);
+    let saves: Vec<usize> = (0..job.lines.len())
+        .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
+        .collect();
+    let save = job.position("uses: actions/cache/save@v6");
+    assert_eq!(saves, [save], "one cache step, the save: {:?}", job.lines);
+    assert!(budget < save, "the save after the budget: {:?}", job.lines);
+    let start = job.position("- name: Save the Bazel disk cache");
+    let condition = job.lines.get(start + 1..save).expect("the save's condition").join(" ");
+    let wanted = format!("if: >- {SAVE_CONDITION}");
+    assert_eq!(condition, wanted, "only a push to `main` saves, on a miss, on the Bazel path");
+    let checked = job.lines.get(budget + 1..budget + 4).expect("the budget's condition").join(" ");
+    assert_eq!(checked, wanted, "only a run that saves checks the budget (ADR-20261205-1817)");
+    let all = conditions(&job).unwrap_or_else(|error| panic!("{error}"));
+    let on_save = all.iter().filter(|(_, held)| held == SAVE_CONDITION);
+    let saving: Vec<usize> = on_save.map(|(index, _)| *index).collect();
+    let only = [budget + 1, start + 1];
+    assert_eq!(saving, only, "no other step is skipped but on a save: {:?}", job.lines);
+}
+
+// Goal: the check of a job's conditions accepts steps that hold the switch's conditions, on the
+// key's line, on the lines below it or as a block, and rejects a step's other condition in any of
+// those forms, after a `-` with more spaces, with a quoted key or a space before its colon, an
+// `if:` without a value, a step written as a flow mapping, and any condition of the job's own:
+// each would let a step, or the whole job, be skipped while the workflow passes.
+#[test]
+fn a_condition_other_than_the_switch_is_rejected() {
+    let check = |head: &str, step: &str| {
+        let workflow = format!(
+            "on: push\njobs:\n  shape:\n    name: shape\n    runs-on: macos-latest\n{head}    \
+             steps:\n{step}"
+        );
+        let all = jobs(&workflow);
+        let job = all.first().unwrap_or_else(|| panic!("one job in {workflow}"));
+        check_only_the_switch(job, &[])
+    };
+    let run = "        run: echo\n";
+    let plain = "      - uses: actions/checkout@v7\n".to_owned();
+    let accepted = [
+        plain.clone(),
+        format!("      - if: {BAZEL_PATH}\n{run}"),
+        format!("      - if: >-\n          {BAZEL_PATH}\n{run}"),
+        format!("      - name: a\n        if:\n          {CARGO_PATH}\n{run}"),
+        format!("      - name: a\n        if: >-\n          {CARGO_PATH}\n{run}"),
+    ];
+    for step in &accepted {
+        assert_eq!(check("", step), Ok(()), "accepted: {step:?}");
+    }
+    let own = [
+        format!("    if: {CARGO_PATH}\n"),
+        format!("    if:\n      {CARGO_PATH}\n"),
+        format!("    if: >-\n      {CARGO_PATH}\n"),
+    ];
+    for head in &own {
+        let rejected = check(head, &plain);
+        assert!(rejected.is_err_and(|error| error.contains("of its own")), "rejected: {head:?}");
+    }
+    let other = [
+        format!("      - if: false\n{run}"),
+        format!("      -   if: false\n{run}"),
+        format!("      - name: a\n        if:\n          false\n{run}"),
+        format!("      - name: a\n        if: >-\n          false\n{run}"),
+        format!("      - name: a\n        if:\n{run}"),
+        format!("      - name: a\n        if : false\n{run}"),
+        format!("      - name: a\n        \"if\": false\n{run}"),
+        format!("      - name: a\n        'if': false\n{run}"),
+        "      - {if: false, run: echo}\n".to_owned(),
+    ];
+    for step in &other {
+        assert!(check("", step).is_err(), "rejected: {step:?}");
+    }
+}
+
+// Goal: a dispatch of `post-merge` with `only: macos-gate` runs the macOS gate alone, to test
+// a branch on macOS, while the nightly's jobs, the canonical diffs and the mutants' shards (and
+// the shards' matrix, which needs them), run only on the schedule or a dispatch of `all`, never
+// on a push. The input is a choice of those two, `all` by default (ADR-20261205-1920).
+#[test]
+fn a_macos_gate_dispatch_runs_no_nightly_job() {
+    let workflow = read(".github/workflows/post-merge.yml");
+    let choice = "only:\n        description: >-";
+    assert!(workflow.contains(choice), "the dispatch has the input `only`");
+    let options = "type: choice\n        options: [all, macos-gate]\n        default: all\n";
+    assert!(workflow.contains(options), "`only` chooses `all` or `macos-gate`, `all` by default");
+    let all = jobs(&workflow);
+    let keys: Vec<&str> = all.iter().map(|job| job.key.as_str()).collect();
+    assert_eq!(keys, ["macos", "ratchet-canonical", "mutants-full-shards", "mutants-full"]);
+    let wanted = [
+        "if: >-",
+        "github.event_name == 'schedule' ||",
+        "(github.event_name == 'workflow_dispatch' && inputs.only != 'macos-gate')",
+    ];
+    for key in ["ratchet-canonical", "mutants-full-shards"] {
+        let job = all.iter().find(|job| job.key == key).expect("the nightly job");
+        let start = job.position("if: >-");
+        let condition = job.lines.get(start..start + 3).expect("the job's condition");
+        assert_eq!(condition, wanted, "job `{key}` runs only nightly or on a dispatch of `all`");
+        assert_eq!(job.indents.get(start), Some(&4), "job `{key}`'s own condition");
+    }
+    let matrix = all.iter().find(|job| job.key == "mutants-full").expect("the shards' matrix");
+    assert_eq!(matrix.value("needs"), Some("mutants-full-shards"), "it needs the shards' job");
+    let own = matrix
+        .indents
+        .iter()
+        .zip(&matrix.lines)
+        .any(|(&indent, line)| indent == 4 && line.starts_with("if:"));
+    assert!(!own, "the matrix job runs only when the shards' job ran and passed");
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first
