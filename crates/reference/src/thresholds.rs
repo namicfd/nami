@@ -42,14 +42,16 @@ pub const ERROR_RATIO_FIRST_ORDER: f64 = 1.866_065_983_073_614_8;
 
 /// The tolerance on the residual c¹⁰ − 2⁹ that tests [`ERROR_RATIO_FIRST_ORDER`].
 ///
-/// Half of a lower bound on the change that one ulp of c makes in c¹⁰. On [1, 2) the ulp is
-/// ε, and it moves c¹⁰ by about 10 c⁹ ε = 10 · 2⁹ ε / c, more than 2560 ε for any c < 2 (about
-/// 2744 ε for this c). Half of 2560 ε is 1280 ε = 5 · 2⁻⁴⁴ ≈ 2.84e-13. The computed c¹⁰ =
-/// ((c²)²)² · c² can err by up to about 9u relative (the rounding of c² enters it five times,
-/// of c⁴ twice), about 2300 ε at c¹⁰ ≈ 2⁹, more than this tolerance. So the residual test
-/// alone does not prove correct rounding: the exact test of [`ERROR_RATIO_FIRST_ORDER`] does,
-/// and the residual test, the plan's named check, asserts that c passes and that both
-/// neighbours fail.
+/// A chosen tolerance, not a separating bound: half of 2560 ε, a lower bound on the change
+/// that one ulp of c makes in c¹⁰ near the root. On [1, 2) the ulp is ε, and where c¹⁰ ≈ 2⁹ it
+/// moves c¹⁰ by about 10 c⁹ ε = 10 · 2⁹ ε / c, more than 2560 ε because c < 2 (about 2744 ε
+/// for this c). Half of 2560 ε is 1280 ε = 5 · 2⁻⁴⁴
+/// ≈ 2.84e-13. A correctly rounded c can have an exact residual up to about 10 c⁹ ε / 2
+/// ≈ 1372 ε, and the computed c¹⁰ = ((c²)²)² · c² can err by up to about 9u relative (the
+/// rounding of c² enters it five times, of c⁴ twice), about 2300 ε at c¹⁰ ≈ 2⁹. So the
+/// residual test does not prove correct rounding: the exact test of
+/// [`ERROR_RATIO_FIRST_ORDER`] does. The residual test, the plan's named check, asserts that c
+/// passes and that both neighbours fail.
 pub const ERROR_RATIO_RESIDUAL_TOLERANCE: f64 = 1280.0 * f64::EPSILON;
 
 /// The factor on the first-order error ceiling: the L1 error at time t is at most this times
@@ -98,12 +100,11 @@ pub const MOVED_CORRECTLY_RATIO: f64 = 0.5;
 /// √Δx, so from N = 64 on it is tighter than [`MOVED_CORRECTLY_RATIO`], which bounds E by
 /// 0.15 h at every N. It does not catch everything: a scheme with exactly twice the diffusion
 /// doubles (E / h)², to about 2.8 · s Δx by the estimate above, and stays under it; the smooth
-/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. A wrong periodic
-/// wrap is left to the periodic-boundaries check, which moves a pulse across x = 0 and compares
-/// it with its exact shift by [`MOVED_CORRECTLY_RATIO`]. Whether conservation sees it too
-/// depends on how the wrap is built: wrong ghost values give the faces at x = 0 and x = 1
-/// different fluxes and change the mass, but a scheme that computes one shared flux for that
-/// face conserves mass whichever cell it reads.
+/// profile's error ceiling ([`ERROR_CEILING_FACTOR`]) catches that scheme. The plan's
+/// periodic-boundaries check moves a pulse across x = 0 and compares it with its exact shift
+/// by [`MOVED_CORRECTLY_RATIO`]; the one wrong wrap the plan measures, zero-gradient ghosts,
+/// fails it. Other wrong wraps are not shown to fail any check here, in particular one shared
+/// flux at x = 0 that reads a cell one off, which conserves mass.
 pub const MOVED_CORRECTLY_CEILING_COEFFICIENT: f64 = 3.3;
 
 /// The conservation constant `C_mass`: `|M_end − M_0| ≤ C_mass · ε · scale · steps`.
@@ -133,10 +134,10 @@ pub const CONSERVATION_CONSTANT: f64 = 8.0;
 /// - the rounding of the new average, at most u M;
 /// - the k = 4 roundings of δᵢ, at most k u |δᵢ|, with |δᵢ| = ν |ūᵢ − ūᵢ₋₁| ≤ 2ν M;
 /// - the roundings of the two face fluxes. Unlike in the mass, they do not cancel per cell. The LLF
-///   flux `F = ½ (a u_L + a u_R) − ½ s (u_R − u_L)`, with s = |a|, has six roundings, which
-///   together err by at most j u |a| M with j = 5: 2 for the half sum (its two products and the
-///   sum), 2 for the half difference (the difference and the product with s) and 1 for the final
-///   subtraction. Δt / Δx times the two fluxes adds at most 2jν u M.
+///   flux `F = ½ (a u_L + a u_R) − ½ s (u_R − u_L)`, with s = |a|, errs by at most j u |a| M with j
+///   = 5. In units of u |a| M: the half sum weighs its two products ½ each and its sum 1 (2 in
+///   all), the half difference weighs its difference 1 and its product with s 1 (2 in all), and the
+///   final subtraction weighs 1. Δt / Δx times the two fluxes adds at most 2jν u M.
 ///
 /// A convex combination does not amplify an earlier excursion, so the excursions of the steps
 /// add: η ≤ (1 + 2(k + j)ν)/2 · ε · M · steps to first order in ε, which is 4.55 at ν = 0.45.
@@ -292,10 +293,13 @@ mod tests {
         assert_eq!(ERROR_CEILING_FACTOR.to_bits(), (3.0_f64 / 2.0).to_bits(), "factor is 3/2");
         // With δ = 1/10, 2^(1 − δ) = 2^(9/10) solves c¹⁰ = 2⁹, the equation that
         // `ratio_residual` tests.
+        // Where c¹⁰ ≈ 2⁹ and c < 2, one ulp moves c¹⁰ by more than 10 · 2⁹ ε / 2; exact, as
+        // powers of two times small integers.
+        let one_ulp_change_bound = 10.0 * 512.0 * f64::EPSILON / 2.0;
         assert_eq!(
             ERROR_RATIO_RESIDUAL_TOLERANCE.to_bits(),
-            (1280.0 * f64::EPSILON).to_bits(),
-            "the tolerance is half of 10 · 2⁹ ε / 2, the least one-ulp change in c¹⁰",
+            (one_ulp_change_bound / 2.0).to_bits(),
+            "the tolerance is half of 10 · 2⁹ ε / 2, a bound on the one-ulp change near 2^0.9",
         );
     }
 
@@ -321,10 +325,13 @@ mod tests {
         // 2w, with w = 3/20, squared.
         let ratio = Fraction { numerator: 1, denominator: 2 };
         let width = Fraction { numerator: 3, denominator: 20 };
-        let distance_allowed = ratio.numerator * 2 * width.numerator;
+        let distance_allowed = Fraction {
+            numerator: ratio.numerator * 2 * width.numerator,
+            denominator: ratio.denominator * width.denominator,
+        };
         let allowed = Fraction {
-            numerator: distance_allowed * distance_allowed,
-            denominator: (ratio.denominator * width.denominator).pow(2),
+            numerator: distance_allowed.numerator * distance_allowed.numerator,
+            denominator: distance_allowed.denominator * distance_allowed.denominator,
         };
         assert_eq!(allowed.numerator * 400, 9 * allowed.denominator, "(½ · 2w)² must be 9/400");
         assert!(
