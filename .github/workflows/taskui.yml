@@ -67,7 +67,7 @@ env:
 jobs:
   # While `NAMI_BAZEL_RUNNER` is set, it builds and tests through Bazel, restoring the macOS
   # gate's Bazel cache except on a fork's pull request (ADR-20261205-1214, option A); unset, it
-  # runs cargo, as before. A cold Bazel run builds the toolchains too: its timeout allows for it.
+  # runs cargo, as before. A cold Bazel run fetches the toolchains too: its timeout allows for it.
   macos:
     name: taskui (macos)
     runs-on: macos-latest

@@ -109,18 +109,31 @@ fn assert_only_the_switch(job: &Job) {
     }
 }
 
-/// The condition of the step that holds the line at `index`: the value of its `if:`, which
-/// comes between the step's start (its `- ` line) and `index`, or fails.
-fn condition_of(job: &Job, index: usize) -> &str {
+/// The lines of the step that holds the line at `index`: from the step's start, its `- ` line,
+/// to the next `- ` line at the same indentation, or the job's end.
+fn step_at(job: &Job, index: usize) -> &[String] {
     let lines = job.lines.get(..=index).expect("the line is in the job");
     let found_start = lines.iter().rposition(|line| line.starts_with("- "));
     let start = found_start.unwrap_or_else(|| panic!("job `{}` has a step at {index}", job.key));
-    let step = job.lines.get(start..=index).expect("the step is in the job");
-    let found = step.iter().find_map(|line| {
+    let indent = job.indents.get(start).expect("each line has its indentation");
+    let mut after = job.lines.iter().zip(&job.indents).skip(index + 1);
+    let next = after.position(|(line, depth)| depth == indent && line.starts_with("- "));
+    let end = next.map_or(job.lines.len(), |offset| index + 1 + offset);
+    job.lines.get(start..end).expect("the step is in the job")
+}
+
+/// The value of the `if:` of the step that holds the line at `index`, if it has one.
+fn condition_at(job: &Job, index: usize) -> Option<&str> {
+    step_at(job, index).iter().find_map(|line| {
         let key = line.strip_prefix("- ").unwrap_or(line);
         key.strip_prefix("if: ")
-    });
-    found.unwrap_or_else(|| panic!("job `{}`: the step of {:?} has a condition", job.key, step))
+    })
+}
+
+/// The condition of the step that holds the line at `index`, or fails.
+fn condition_of(job: &Job, index: usize) -> &str {
+    let found = condition_at(job, index);
+    found.unwrap_or_else(|| panic!("job `{}`: the step at {index} has a condition", job.key))
 }
 
 // Goal: the macOS job builds and tests taskui as ADR-20261201-2115, point 5, says: on
@@ -130,8 +143,8 @@ fn condition_of(job: &Job, index: usize) -> &str {
 // finds none) and cargo builds the binary; while it is set, Bazel tests the app's targets and
 // builds the binary (ADR-20261205-1214, point 2). Each step comes after the one it needs, each
 // path's steps hold that path's condition, the render runs on both, and no step may fail or be
-// skipped on another condition while the job passes. The job saves no cache, and on a fork's
-// pull request restores none (ADR-20261205-1214, point 3).
+// skipped on another condition while the job passes. The job saves no Bazel cache, and on a
+// fork's pull request restores no Bazel cache (ADR-20261205-1214, point 3).
 #[test]
 fn the_macos_job_runs_the_tests_and_the_binary() {
     let job = job_named(&read(".github/workflows/taskui.yml"), "taskui (macos)");
@@ -147,6 +160,7 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
         job.position(r#"echo "TASKUI_BINARY=.bazel/bin/apps/taskui/taskui" >> "$GITHUB_ENV""#);
     let render = job.position(r#""${TASKUI_BINARY}" "$png""#);
     let written = job.position(r#"test -s "$png""#);
+    assert_eq!(condition_at(&job, render), None, "the render runs on both paths");
     assert!(tests < build, "cargo, in order: {:?}", job.lines);
     assert!(build < cargo_binary, "cargo, in order: {:?}", job.lines);
     assert!(bazel_tests < bazel_build, "Bazel, in order: {:?}", job.lines);
@@ -208,6 +222,7 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let no_save = job.lines.get(setup + 1..setup + 3);
     assert_eq!(no_save, Some(["with:", "save-build: 'false'"].map(String::from).as_slice()));
     assert_eq!(condition_of(&job, setup), CARGO_PATH, "cargo's setup: {:?}", job.lines);
+    assert!(setup < cargo, "cargo's setup before its gate: {:?}", job.lines);
     let prepare = job.position("uses: ./.github/actions/bazel-macos");
     assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
     assert!(prepare < bazel, "Bazel's setup before its gate: {:?}", job.lines);

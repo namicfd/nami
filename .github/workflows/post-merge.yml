@@ -45,8 +45,8 @@ jobs:
   # replaces `main`'s waiting job.
   # While `NAMI_BAZEL_RUNNER` is set, it runs `bazel/check-full.sh` instead, and is the only
   # writer of the macOS Bazel cache (ADR-20261205-1214, option A); unset, it runs cargo, as
-  # before. A cold Bazel run builds the toolchains, every crate and gpui twice: its timeout
-  # allows for that.
+  # before. A cold Bazel run fetches the toolchains and builds every crate and gpui twice: its
+  # timeout allows for that.
   macos:
     name: gate (macOS arm64)
     runs-on: macos-latest
@@ -91,8 +91,9 @@ jobs:
             exit 1
           fi
       # Saved once per runner image, by the first push to `main` on it, so that the repository
-      # holds one macOS Bazel cache, the size of one cold build, beside the others; a new image
-      # starts a new one (ADR-20261205-1214, point 6). Only `main`'s pushes save it, and only
+      # holds one macOS Bazel cache per runner image in use, each the size of one cold build,
+      # beside the others; a new image starts a new one, and the old one goes 7 days after its
+      # last use (ADR-20261205-1214, point 6). Only `main`'s pushes save it, and only
       # this job: every other macOS job restores it.
       - name: Save the Bazel disk cache
         if: >-
