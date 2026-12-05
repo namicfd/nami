@@ -8,7 +8,7 @@
 //!
 //! Positions count every cell of the block, ghost cells included: along an axis with ghost width
 //! g and n interior cells, position 0 is the first ghost cell, g the first interior cell, and
-//! n + 2g − 1 the last ghost cell.
+//! n + 2g − 1 the last cell (a ghost cell when g > 0).
 
 use core::array;
 
@@ -167,7 +167,9 @@ impl BlockShape {
             (plane + u64::from(position.along_z.value())) * u64::from(self.cells_y.value());
         let row = column + u64::from(position.along_y.value());
         let wide = row * u64::from(self.row_length.value());
-        let start = u32::try_from(wide).expect("a row starts within the block (asserted in new)");
+        // `row_bounds` checks the variable, and `Rows::new` or `RowsMut::new` that the values of
+        // every variable fit in u32, so a row's start does too.
+        let start = u32::try_from(wide).expect("a row of the block starts within its values");
         assert!(start.is_multiple_of(self.row_length.value()), "rows start at whole rows");
         CellIndex::new(start)
     }
@@ -269,9 +271,7 @@ impl<'a, T> Rows<'a, T> {
     #[must_use]
     pub fn new(shape: BlockShape, variables: VariableCount, values: &'a [T]) -> Self {
         assert_matches(&shape, variables, CellCount::from_usize(values.len()));
-        let rows = Self { shape, variables, values };
-        assert_eq!(rows.shape, shape, "the view keeps the shape it was given");
-        rows
+        Self { shape, variables, values }
     }
 
     /// Returns the shape of the block.
@@ -285,7 +285,6 @@ impl<'a, T> Rows<'a, T> {
     #[must_use]
     pub fn row(&self, variable: VariableIndex, position: RowPosition) -> &'a [T] {
         let (start, end) = row_bounds(&self.shape, self.variables, variable, position);
-        assert!(start < end, "a row holds at least one cell");
         let found = self.values.get(start.to_usize()..end.to_usize());
         let row = found.expect("a row within the block lies within its values");
         let length = CellCount::from_usize(row.len());
@@ -304,14 +303,12 @@ impl<'a, T> Rows<'a, T> {
     ) -> [&'a [T]; WIDTH] {
         let width = CellCount::from_usize(WIDTH);
         assert!(!width.value().is_multiple_of(2), "a stencil is centred: its width is odd");
+        assert!(self.shape.contains(position), "a stencil's centre must be within the block");
         let half = i64::from(width.value().div_euclid(2));
-        let rows: [&'a [T]; WIDTH] = array::from_fn(|slot| {
+        array::from_fn(|slot| {
             let offset = i64::from(CellIndex::from_usize(slot).value()) - half;
             self.row(variable, self.shape.step(position, axis, offset))
-        });
-        let lengths = rows.map(|row| CellCount::from_usize(row.len()));
-        assert_eq!(lengths, [self.shape.row_length(); WIDTH], "each row holds the cells along x");
-        rows
+        })
     }
 }
 
@@ -321,9 +318,7 @@ impl<'a, T> RowsMut<'a, T> {
     #[must_use]
     pub fn new(shape: BlockShape, variables: VariableCount, values: &'a mut [T]) -> Self {
         assert_matches(&shape, variables, CellCount::from_usize(values.len()));
-        let rows = Self { shape, variables, values };
-        assert_eq!(rows.shape, shape, "the view keeps the shape it was given");
-        rows
+        Self { shape, variables, values }
     }
 
     /// Returns the shape of the block.
@@ -335,9 +330,7 @@ impl<'a, T> RowsMut<'a, T> {
     /// Returns the values for reading through rows and stencils.
     #[must_use]
     pub fn as_rows(&self) -> Rows<'_, T> {
-        let rows = Rows::new(self.shape, self.variables, self.values);
-        assert_eq!(rows.shape(), self.shape, "the reading view has the same shape");
-        rows
+        Rows::new(self.shape, self.variables, self.values)
     }
 
     /// Returns the row of `variable` at `position` for writing: the cells along x, ghost cells
@@ -345,7 +338,6 @@ impl<'a, T> RowsMut<'a, T> {
     #[must_use]
     pub fn row_mut(&mut self, variable: VariableIndex, position: RowPosition) -> &mut [T] {
         let (start, end) = row_bounds(&self.shape, self.variables, variable, position);
-        assert!(start < end, "a row holds at least one cell");
         let row_length = self.shape.row_length();
         let found = self.values.get_mut(start.to_usize()..end.to_usize());
         let row = found.expect("a row within the block lies within its values");
@@ -478,6 +470,34 @@ mod tests {
         let rows = Rows::new(block, variables, &values);
         let edge = RowPosition { along_y: cell(0), along_z: cell(2) };
         let stencil = rows.stencil::<3>(VariableIndex::new(0), edge, StencilAxis::AlongY);
+        unreachable!("stencil must panic, not return {stencil:?}");
+    }
+
+    // Goal: as `a_stencil_past_the_edge_is_rejected`, at the far edge: the last row along z of
+    // the first variable has the first row of the next variable after it in memory, and a
+    // stencil must not read it.
+    #[test]
+    #[should_panic(expected = "a stencil row must not lie past the block")]
+    fn a_stencil_past_the_far_edge_is_rejected() {
+        let block = shape();
+        let variables = VariableCount::new(2);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let edge = RowPosition { along_y: cell(3), along_z: cell(4) };
+        let stencil = rows.stencil::<3>(VariableIndex::new(0), edge, StencilAxis::AlongZ);
+        unreachable!("stencil must panic, not return {stencil:?}");
+    }
+
+    // Goal: a stencil of even width, which has no centre row, is refused.
+    #[test]
+    #[should_panic(expected = "a stencil is centred: its width is odd")]
+    fn an_even_stencil_is_rejected() {
+        let block = shape();
+        let variables = VariableCount::new(1);
+        let values = numbered(block.values(variables));
+        let rows = Rows::new(block, variables, &values);
+        let centre = RowPosition { along_y: cell(2), along_z: cell(2) };
+        let stencil = rows.stencil::<2>(VariableIndex::new(0), centre, StencilAxis::AlongY);
         unreachable!("stencil must panic, not return {stencil:?}");
     }
 
