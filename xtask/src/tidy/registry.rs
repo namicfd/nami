@@ -534,26 +534,29 @@ pub const RULES: &[Rule] = &[
         summary: "In `crates/kernels` outside tests, functions follow the template of \
                   `crates/kernels/src/update.rs`: a public function with a loop takes no \
                   `self` and asserts on each argument before its first loop, and a function \
-                  with a `&mut [f64]` or `&mut [f64; N]` parameter asserts `all_finite` on it \
-                  after its last loop.",
+                  with a float output (`&mut [f64]`, `&mut [f64; N]` or such arrays nested) \
+                  asserts `all_finite` on it after its last loop.",
         detail: "Public means any visibility written out, so a method of a trait or of an \
                  `impl Trait for` block, which has none, gets only the backstop check. A loop \
                  is a `for`, `while` or `loop`, or a method or path call of `for_each` or \
                  `try_for_each`, anywhere in a top-level statement of the body, closures \
-                 included; another iterator adaptor such as `fold`, and a loop-free write such \
-                 as `fill` or `copy_from_slice`, is not one, so a public function without a \
-                 loop needs no argument assertions. An argument is asserted when its name \
-                 appears as any identifier in an `assert!`, `assert_eq!` or `assert_ne!` in a \
-                 statement before the first loop, so a field, method or format argument of the \
-                 same name also counts; the `debug_` forms are not credited. The backstop is \
-                 one of those assertions that calls `all_finite` with the output's name in its \
-                 arguments, in a statement after the last loop, or anywhere in a body without a \
-                 loop. Not seen: a helper that asserts on the caller's behalf is not credited; \
-                 an assertion or a loop written inside another macro's arguments, and a \
-                 function that a `macro_rules!` body defines, are not seen; a parameter bound \
-                 by a pattern other than a plain name, such as `(dt, dx): (f64, f64)`, is not \
-                 checked. Only `crates/kernels` is read, as the strict-rust plan's task \
-                 `kernel-shape` scopes the rule.",
+                 included; another iterator adaptor such as `fold` or `sum`, and a loop-free \
+                 write such as `fill` or `copy_from_slice`, is not one, so a public function \
+                 without a loop may take `self` and needs no argument assertions (#468). An \
+                 argument is asserted when its name appears as any identifier in an `assert!`, \
+                 `assert_eq!` or `assert_ne!` in a statement before the first loop, so a \
+                 field, method or format argument of the same name also counts (#469); the \
+                 `debug_` forms are not credited. A float output is a mutable reference to a \
+                 slice or an array of `f64`, nested up to four deep, written out: a type \
+                 alias is not resolved (#474). Its backstop is one of those assertions that \
+                 calls `all_finite` with the output's name in its arguments, in a statement \
+                 after the last loop, or anywhere in a body without a loop. Not seen: a helper \
+                 that asserts on the caller's behalf is not credited; an assertion or a loop \
+                 written inside another macro's arguments, and a function that a \
+                 `macro_rules!` body defines, are not seen; a parameter bound by a pattern \
+                 other than a plain name, such as `(dt, dx): (f64, f64)`, is not checked. Only \
+                 `crates/kernels` is read, because the template is that of its kernels \
+                 (ADR-0033 names `crates/kernels/src/update.rs`).",
         reference: "TIGER_STYLE.md, Numerical code",
     },
     Rule {

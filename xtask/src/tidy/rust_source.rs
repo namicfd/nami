@@ -2706,16 +2706,14 @@ fn kernel_shape_messages(
             messages.push((
                 line,
                 format!(
-                    "`{name}` takes `{argument}` as `&mut [f64]` or `&mut [f64; N]` but does \
-                     not assert `all_finite` on it after its last loop; add \
-                     `assert!(all_finite({argument}), \"..\")` there, the per-pencil backstop \
-                     (ADR-0004, TIGER_STYLE.md, Numerical code)"
+                    "`{name}` takes `{argument}` as a mutable slice or array of `f64` but does not \
+                     assert `all_finite` on it after its last loop, or anywhere if the body has \
+                     no loop; add `assert!(all_finite({argument}), \"..\")` there, the \
+                     per-pencil backstop (ADR-0004, TIGER_STYLE.md, Numerical code)"
                 ),
             ));
         }
     }
-    let bound = 2 * signature.inputs.len();
-    assert!(messages.len() <= bound, "at most two reports per parameter, `self` included");
     messages
 }
 
@@ -2745,23 +2743,30 @@ fn finite_checked(invocation: &syn::Macro) -> Vec<String> {
     found
 }
 
-/// True if `written` is `&mut [f64]` or `&mut [f64; N]`, the types of a kernel's output.
+/// True if `written` is a kernel's output: a mutable reference to a slice or an array of `f64`,
+/// nested up to four deep, such as `&mut [f64]`, `&mut [f64; N]` or the states of
+/// `&mut [[f64; N]]`. A type alias is not resolved.
 fn is_mutable_float_slice(written: &Type) -> bool {
     let Type::Reference(reference) = written else {
         return false;
     };
-    let element = if let Type::Slice(slice) = &*reference.elem {
-        &*slice.elem
-    } else if let Type::Array(array) = &*reference.elem {
-        &*array.elem
-    } else {
-        return false;
-    };
+    let mut element = &*reference.elem;
+    let mut is_sequence = false;
+    for _ in 0..4 {
+        element = if let Type::Slice(slice) = element {
+            &*slice.elem
+        } else if let Type::Array(array) = element {
+            &*array.elem
+        } else {
+            break;
+        };
+        is_sequence = true;
+    }
     let Type::Path(element_path) = element else {
         return false;
     };
     let is_float = element_path.qself.is_none() && element_path.path.is_ident("f64");
-    reference.mutability.is_some() && is_float
+    reference.mutability.is_some() && is_sequence && is_float
 }
 
 /// The line on which `span` starts, counted from 1.
@@ -4135,6 +4140,11 @@ fn a() { assert!(b.all(|n_x| n_x)); }";
         assert_eq!(kernel(integers), NONE, "only float output slices need the backstop");
         assert_eq!(kernel("fn a(y: &mut [f64; 3]) {}"), ["kernel-shape"], "and float arrays");
         assert_eq!(kernel("fn a(y: &mut [u32; 3]) {}"), NONE, "but not integer arrays");
+        let array = "fn a(y: &mut [f64; 3]) {\nfor v in y.iter_mut() { *v = 1.0; }\n\
+                     assert!(all_finite(y), \"m\");\n}";
+        assert_eq!(kernel(array), NONE, "a float array with its backstop passes");
+        let states = "fn a(y: &mut [[f64; 3]]) {}";
+        assert_eq!(kernel(states), ["kernel-shape"], "and nested arrays of states need one");
         let for_each = "pub fn a(x: f64, y: &mut [f64]) {\nassert!(all_finite(y), \"m\");\n\
                         y.iter_mut().for_each(|v| *v = x);\n}";
         let found = kernel(for_each);

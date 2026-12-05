@@ -44,7 +44,10 @@ pub fn sum_compensated(values: &[f64]) -> f64 {
     // Compensation turns a non-finite summand into NaN (`inf - inf`), which the check on
     // `compensation` after the loop rejects too. Checking the summands first fails at the cause,
     // with a message that names it.
-    assert!(all_finite(values), "summands must be finite; NaN or infinity is a bug (ADR-0004)");
+    assert!(
+        all_finite(values),
+        "summands must be finite; NaN or infinity is a bug (ADR-0004, ADR-0005)"
+    );
     let mut sum = 0.0_f64;
     let mut compensation = 0.0_f64;
     for &value in values {
