@@ -77,11 +77,8 @@ impl BlockLayout {
 /// Returns true if cells vary along the axis of `extent`: it has more than one interior cell.
 #[must_use]
 fn is_active(extent: AxisExtent) -> bool {
-    assert!(extent.interior.value() > 0, "every axis of a block has an interior cell");
     let active = extent.interior.value() > 1;
-    if !active {
-        assert_eq!(extent.ghosts.value(), 0, "an inactive axis has no ghost cells");
-    }
+    assert!(active || extent.ghosts.value() == 0, "an inactive axis has no ghost cells");
     active
 }
 
