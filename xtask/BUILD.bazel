@@ -87,6 +87,8 @@ INTEGRATION = {
         "//apps/taskui:Cargo.toml",
         # `in_root_workspace` reads it to tell `lints/`'s own workspace from the root's.
         "//lints:Cargo.toml",
+        # `ci_gate_runs_test_integrity` reads that the base's `xtask` has the command.
+        "src/main.rs",
     ],
     "workspace_root": [],
 }

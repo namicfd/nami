@@ -11,6 +11,11 @@ build --incompatible_strict_action_env
 # at the root: tidy and the ratchet skip .bazel/ at the root like target/, .bazelignore keeps
 # Bazel's own globs out of it, and .gitignore keeps it out of git.
 build --symlink_prefix=.bazel/
+# The commit and dirty flag for output headers (ADR-0041). Bazel runs the script on every build,
+# so a build in a tree that is not a git checkout's top level fails; a library reads the values
+# only under --stamp
+# (bazel/cargo_package.bzl), so unstamped builds stay cached.
+build --workspace_status_command=bazel/workspace_status.sh
 test --test_output=errors
 # xtask's test binaries run only through xtask_test.sh, in a copy of their declared data
 # (bazel/xtask.bzl); `bazel test` builds them, so the aspects lint them, but does not run them.

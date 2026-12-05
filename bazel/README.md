@@ -65,6 +65,7 @@ CI adds `--config=ci`, which refuses a `MODULE.bazel.lock` that is not current.
 | `bazel/deny/` | The inputs of cargo deny (`crate_sources.bzl`) and its test script |
 | `bazel/dylint/` | The dylint aspect, driver and the driver's checked-in build output |
 | `bazel/ratchet.sh` | `bazel run //:ratchet` |
+| `bazel/workspace_status.sh`, `bazel/build_info_stamped.env`, `bazel/build_info_unstamped.env` | The commit and dirty flag, and the two sets of values a build script's library gets with and without `--stamp` |
 | `bazel/bazel.sh`, `bazel/check.sh`, `bazel/check-full.sh`, `bazel/measure.sh`, `bazel/sweep.sh` | Wrapper, the stop hook's gate, full gate, timings, stale output bases |
 
 Every file above but the packages' own `BUILD.bazel` is protected (`.github/CODEOWNERS`,
@@ -87,6 +88,24 @@ crate_universe:
 | the binary's unit tests | `:<name>_bin_unit_test` |
 | doctests | `:<name>_doc_test` |
 | `tests/<test>.rs` | `:<test>_test` |
+| `build.rs` | `:<name>_build_script` (rules_rust's `cargo_build_script`), and `:<name>_build_script_binary`, which puts the script's binary in `//...` so that clippy, rustfmt and dylint check it |
+
+A build script's output reaches the library, the binary and the integration tests, as cargo's
+does. It runs in Bazel's sandbox, which holds only its declared inputs and none of the
+checkout's git state, and gets the lockfile's absolute path in `NAMI_CARGO_LOCK` and
+`NAMI_BUILD_SYSTEM=bazel`. It must not run git itself: in a worktree whose output base lies
+inside the main checkout, git would find that checkout's repository and report its commit. The library of a package with a build script
+(and its unit test, which compiles the same sources) gets `NAMI_BUILD_COMMIT` and
+`NAMI_BUILD_DIRTY` for output headers (ADR-0041): under `--stamp`, the commit and `true` or
+`false` from `bazel/workspace_status.sh`, which `.bazelrc` runs on every build; otherwise the
+literal `unstamped`, so that builds and tests without `--stamp` stay cached when the commit
+changes. Dirty is defined as under cargo: a tracked file differs from the commit, or an
+untracked file exists that git does not ignore (`git status --porcelain
+--untracked-files=normal` prints anything, whatever the user's `status.showUntrackedFiles`).
+The script fails, and the build with it, on a git error, outside a git checkout, or when git
+does not name the workspace root as its top level, such as in a tree exported into another
+checkout, with or without an empty `.git`. Every
+`build.rs` is code-owned (`.github/CODEOWNERS`, ADR-20261205-1758).
 
 So `//xtask` is xtask's binary and `//crates/kernels` the kernels library. (`cargo xtask`
 stays the way to run xtask: under `bazel run` it starts in the runfiles, outside the checkout it
@@ -95,7 +114,7 @@ looks for; `bazel run //:ratchet` changes back to it.)
 The build fails, rather than silently building less than cargo, when:
 
 - a package has a layout the macro does not model (`src/bin/`, `benches/`, `examples/`,
-  `build.rs`, `tests/<dir>/main.rs`);
+  `tests/<dir>/main.rs`);
 - a `Cargo.toml`, such as a new workspace member's, lies in no Bazel package (the root
   `BUILD.bazel` globs for them, `check_workspace_members`) or below another package's own
   (`all_files`, which every package calls), so every member has a `BUILD.bazel` of its own;

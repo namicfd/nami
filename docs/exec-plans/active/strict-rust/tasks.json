@@ -335,7 +335,7 @@
         "xtask::hook::tests::stop_hook_block_names_the_way_out",
         "xtask::tidy::cli::tests::failure_summary_names_the_way_out"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "miri",

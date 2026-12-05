@@ -6,6 +6,8 @@
 /Cargo.toml                @cxkoda
 **/Cargo.toml              @cxkoda
 /Cargo.lock                @cxkoda
+# Build scripts run arbitrary code at build time; any crate may have one (ADR-20261205-1758).
+**/build.rs                @cxkoda
 /deny.toml                 @cxkoda
 /clippy.toml               @cxkoda
 /rustfmt.toml              @cxkoda

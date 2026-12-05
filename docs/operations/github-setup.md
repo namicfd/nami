@@ -80,7 +80,7 @@ Go to Settings → Rules → Rulesets → New ruleset → New branch ruleset, an
 | | additional approval for unattributed Copilot PRs: on | GitHub's default. It has no effect while the count is 0. |
 | | conversation resolution: on | Blocking AI-review comments must be resolved. |
 | | merge methods: squash | |
-| Required status checks | `gate`, `lints (UI tests)`, `ratchet`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). |
+| Required status checks | `gate`, `lints (UI tests)`, `ratchet`, `test integrity`; "up to date" is off | The merge queue tests the combined result anyway. `ratchet` is what lets rule paths merge without the code owner; it is added in step 10 (ADR-0022). `test integrity` is added in step 13 (ADR-0033, point 7). |
 | Merge queue | squash; build 5; group of 1–5; wait 5 min; all green; timeout 30 min | ADR-0009. The ratchet's two jobs fit in it: in a merge group they have 15 and 10 minutes, against about 2 each measured, which leaves time for runners to pick them up. Neither they nor the ratchet's pull-request run do mutation testing (ADR-20261204-2002, amending ADR-0022, point 5, which amends ADR-0009 for them). |
 | Bypass | Repository admin, **pull requests only** | The maintainer can merge PRs past the rules: their own, since GitHub never allows approving your own PR, and, as an exception, a PR that reopens a task by setting its `passes` back to `false`, which `check-pr` refuses (ADR-20261129-1827). Nobody can push to `main` directly, not even with the maintainer's credentials. In an emergency, open a PR and merge it with the bypass. |
 
@@ -537,3 +537,25 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 - **The app's key:** generate a new key in the app's settings, give it to the pool, then delete the old key there. If it leaks, delete it first, and delete `NAMI_CHECKS_RUNNER`, `NAMI_NIGHTLY_RUNNER` and `NAMI_BAZEL_RUNNER`: its holder can register runners with the same labels and so take the jobs that ask for them. While `NAMI_CHECKS_RUNNER` or `NAMI_BAZEL_RUNNER` is set, such a runner could report the required checks of a pull request from `namicfd/nami` as passed; it cannot read the repository's secrets. Its holder can also change the runner groups, for example add another repository to the Default group. Then check the organisation's runners, removing any that the pool did not start, and the Default group's settings and repositories, as in "Check it", and look at what merged while the key was out.
 - **The runner itself:** delete `NAMI_CHECKS_RUNNER`, `NAMI_NIGHTLY_RUNNER` and `NAMI_BAZEL_RUNNER`. No job asks for the runner any more: without `NAMI_BAZEL_RUNNER`, pull requests take the cargo path on GitHub's runners again. Nothing else changes.
+
+## 13. The test-integrity check
+
+`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
+
+### Set it up, once the pull request that adds the job has merged
+
+1. **The label.** The check reads `changes-tests`, and only the latest addition counts: it lifts the check only if a code owner made it.
+
+   ```sh
+   gh label create changes-tests --repo "$REPO" --force --color c5def5 --description "Changes tests: only a code owner adds it (ADR-0033, point 7)"
+   ```
+
+2. **The required check.** Settings → Rules → Rulesets → `main` → Require status checks to pass → Add checks → type `test integrity` → choose the GitHub Actions source → Save changes. The name is offered because the job's own pull request reported it. A pull request whose branch predates the job never reports it, and waits until it is rebased onto `main`.
+
+### Using the label
+
+A pull request that changes tests on purpose fails `test integrity`, and its log lists each finding. If you agree with the change, add `changes-tests` to the pull request yourself, then re-run the job: it reads the labels when it runs. A label that an agent or anyone outside `.github/CODEOWNERS` added, or that you removed, lifts nothing.
+
+### Check it
+
+`gh label list --repo "$REPO"` lists `changes-tests`, and the ruleset printed as in step 3 lists `test integrity` among the required checks.
