@@ -20,7 +20,8 @@ build step and test result by its declared inputs, so it reruns only what an edi
   `${XDG_CACHE_HOME:-~/.cache}/nami-bazel` (`NAMI_BAZEL_CACHE`, an absolute path outside the
   checkouts, moves them; in the agents' sandbox, `NAMI_AGENT_SANDBOX=1`, a cache in RAM
   is refused); at most
-  `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
+  `NAMI_BAZEL_JOBS` cores (8), a server that exits after 15 minutes idle
+  (`--max_idle_secs=900`), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
   bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by

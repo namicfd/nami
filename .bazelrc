@@ -2,10 +2,6 @@
 # Machine-local settings (caches, job limits, linker) go in the gitignored .bazelrc.local, which
 # bazel/bazel.sh writes, or in ~/.bazelrc.
 
-# A Bazel server exits after 15 minutes without a command, instead of Bazel's default of three
-# hours: an agents' machine runs many checkouts, and each idle server holds gigabytes of memory.
-startup --max_idle_secs=900
-
 common --enable_bzlmod
 # Locally, a change to MODULE.bazel updates MODULE.bazel.lock; --config=ci refuses a stale one.
 common --lockfile_mode=update
