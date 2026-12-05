@@ -1,7 +1,5 @@
 //! The acceptance tests of `test-integrity` (ADR-0033, point 7; ADR-20261202-1021;
-//! ADR-20261202-2046), each case named as the plan's `test-integrity` section lists it, except
-//! the two whose names there hold `cfg`, which tidy's `abbreviation` rule rejects: they write
-//! `configuration` instead.
+//! ADR-20261202-2046), each case named as the plan's `test-integrity` section lists it.
 
 use std::fs;
 use std::os::unix::fs::symlink;
