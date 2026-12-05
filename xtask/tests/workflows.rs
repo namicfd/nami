@@ -503,7 +503,7 @@ fn a_line_at_a_jobs_indentation_that_is_no_key_fails() {
 // mutants through `uses:` of such an action or through a `just` recipe would not be found: when
 // one is added, this fails, and the check must learn to follow it. Known limits, in
 // `runs_mutants`: a script that a line calls, and a program that runs a mutation tool itself,
-// such as `cargo xtask ratchet` without `--no-mutants`, which no CI job runs.
+// which no CI job runs.
 #[test]
 fn mutants_run_only_from_workflow_jobs() {
     let root = xtask::workspace_root();
@@ -1167,9 +1167,8 @@ fn test_recipes(justfile: &str) -> Vec<String> {
 /// - Only lines of a workflow's job are read, and of composite actions' manifests and the justfile,
 ///   which `mutants_run_only_from_workflow_jobs` shows run no mutants. A script that a run line
 ///   calls (in a workflow, an action's directory or a recipe) is not read, nor is a program that
-///   runs a mutation tool itself, such as `cargo xtask ratchet` without `--no-mutants`, which no CI
-///   job runs: a check of the text can always be routed around through another file
-///   (ADR-20261202-1638 makes such a route a note, not a gap).
+///   runs a mutation tool itself, which no CI job runs: a check of the text can always be routed
+///   around through another file (ADR-20261202-1638 makes such a route a note, not a gap).
 fn runs_mutants(line: &str) -> bool {
     let Some(command) = command(line) else {
         return false;

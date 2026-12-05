@@ -6,9 +6,9 @@
 //! each diff into one of two classes, and the class decides what stands behind a pass:
 //!
 //! - **Additive**: the diff adds rules and leaves every existing item as it is. It merges on the
-//!   ratchet's proof alone: the corpus, end to end, mutants on the new code, and the data checks.
-//!   The review gate needs no review by the reviewer app, only that none of its requests for
-//!   changes or threads is open ([`super::review`]).
+//!   ratchet's proof alone: the corpus, end to end, and the data checks. The review gate needs no
+//!   review by the reviewer app, only that none of its requests for changes or threads is open
+//!   ([`super::review`]).
 //! - **Edit**: anything else in the rule paths. The ratchet still runs every check, and the review
 //!   gate also needs an approval of the head commit by the reviewer app; until the app exists, a
 //!   code owner's approval.
@@ -45,8 +45,7 @@
 //!   test module whose existing items stay as they are, if they name none of [`SENSITIVE`], use
 //!   none of [`INPUT_MACROS`], and pass [`test_item_problem`]: the attribute, nesting and `unsafe`
 //!   checks of (a) at every depth, no constant, static, `extern` block, module or macro, and an
-//!   `impl` only of a type the test module declares; and a null-mutant run shows that no test
-//!   depends on the source text of a mutated file ([`super::mutants`]);
+//!   `impl` only of a type the test module declares;
 //! - (e) a changed documentation field of a registry row, and a changed doc comment anywhere;
 //! - (f) the regenerated `docs/RULES.md`.
 //!
@@ -127,13 +126,11 @@ const TOKENS_MAX: u32 = 2_000_000;
 pub struct Class {
     /// One line per change to existing rule code; empty for an additive diff.
     pub edits: Vec<String>,
-    /// The head lines of every dispatch call, by file: the new rule's case shows that it runs,
-    /// so a hunk of them needs no mutant of its own.
+    /// The head lines of every dispatch call, by file: the new rule's case shows that it runs.
     pub dispatch: BTreeMap<String, Vec<(u32, u32)>>,
-    /// The head lines of every new item that holds no code a mutant could change, by file: a
-    /// lint or lint pass declared by macro, a file module's declaration, a struct, an enum or
-    /// a union. The new code that uses them has the mutants, and the new cases show what they
-    /// declare, as in the canonical new lint of `canonical.rs`.
+    /// The head lines of every new item that declares and holds no code, by file: a lint or
+    /// lint pass declared by macro, a file module's declaration, a struct, an enum or a union.
+    /// The new cases show what they declare, as in the canonical new lint of `canonical.rs`.
     pub declarations: BTreeMap<String, Vec<(u32, u32)>>,
     /// The manifests and build files of the rule paths that the diff touches. Each is an edit
     /// that only a code owner's approval settles, not the reviewer app's (the maintainer's

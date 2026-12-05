@@ -30,9 +30,7 @@ pub const CI_WORKFLOW: &str = ".github/workflows/ci.yml";
 
 /// The workflow of the required `ratchet` check (ADR-0022).
 ///
-/// Its merge-queue failures are filed too: a rule PR whose carried mutation evidence no longer
-/// matches, because another rule PR changed the same files first, is fixed by a rebase, like
-/// any other queue failure.
+/// Its merge-queue failures are filed too, like those of [`CI_WORKFLOW`].
 pub const GUARDRAILS_WORKFLOW: &str = ".github/workflows/guardrails.yml";
 
 /// The workflows whose failed merge-queue runs are filed, and whose job and step names an issue

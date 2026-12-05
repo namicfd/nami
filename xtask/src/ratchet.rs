@@ -17,11 +17,9 @@
 //! Without a subcommand, both run in one process, for local use and the tests. See [`cli`] for
 //! the options.
 //!
-//! **No mutation testing in CI.** CI observes and judges with `--no-mutants`
-//! (ADR-20261204-2002): the verdict then rests on every other check, a note says that mutation
-//! testing is off, and the nightly `mutants (full)` run tests the rule code of `xtask` and of
-//! the lint library after merge (ADR-20261204-1926). What this module says about mutants holds
-//! for a run without the flag.
+//! **No mutation testing.** The ratchet runs no mutants (ADR-20261204-2002, ADR-20261204-1926):
+//! the verdict rests on the checks below, and the nightly `mutants (full)` run tests the rule
+//! code of `xtask` and of the lint library after merge.
 //!
 //! **Two classes.** Each rule-path diff is additive or an edit ([`class`]). An additive diff
 //! adds rules and leaves every existing item as it is; it merges on the ratchet's proof alone,
@@ -38,14 +36,13 @@
 //! each `check_*` call site, and the lints' levels and registrations are what the compiler
 //! builds. For an additive diff, the existing rule code is the base's, token for token, and
 //! the new code can neither shadow it nor reach its state; that the new rules fire as their
-//! cases say, the corpus, end to end and mutation testing of the new code show. Residual risk
-//! there: new code that misbehaves through a path the class does not see, such as interior
-//! mutability behind a shared reference, and a new rule that fires too little, which only
-//! makes the guardrails less strict than they could be, never less strict than the base. For
-//! an edit, soundness rests on the independent reviewer; the checks catch what they can (a
-//! removed row or call, a case that no longer fires where the corpus plants it, a missed
-//! mutant), and a narrowing that neither the corpus nor the edited tests meet is the residual
-//! risk the reviewer carries.
+//! cases say, the corpus and end to end show. Residual risk there: new code that misbehaves
+//! through a path the class does not see, such as interior mutability behind a shared
+//! reference, and a new rule that fires too little, which only makes the guardrails less strict
+//! than they could be, never less strict than the base. For an edit, soundness rests on the
+//! independent reviewer; the checks catch what they can (a removed row or call, a case that no
+//! longer fires where the corpus plants it), and a narrowing that neither the corpus nor the
+//! edited tests meet is the residual risk the reviewer carries.
 //! Against head code written to deceive, the rest is defence in depth only; the reviewer app,
 //! sampled audits and the trusted core back it. The reviewer app is the bot that
 //! `NAMI_REVIEWER_LOGIN` names, and the review it posts runs in CI (once the app exists), where
@@ -67,15 +64,14 @@
 //! rule paths`: CODEOWNERS decides on those). 1: fail, at least one finding. 2: no verdict, in
 //! three kinds:
 //! - in all cases, whoever reviews or approved: bad arguments, a tool that could not run or answer,
-//!   an output or observation that cannot be read or is of other trees, a skipped check, a failed
-//!   null-mutant run, or a merge group whose rule-path diff is not the carried one. The fix is a
-//!   change to the PR or a re-run, never an approval;
+//!   an output or observation that cannot be read or is of other trees, or a skipped check. The fix
+//!   is a change to the PR or a re-run, never an approval;
 //! - until a code owner approves the head commit: a form the ratchet refuses, such as a file
 //!   outside the dialect, a symbolic link, a name that is not valid UTF-8, a rule path whose name
 //!   holds a `\` or a character outside printable ASCII, or two names with one key ([`tree`]);
 //! - where no code owner reviews or has approved the head commit: something the ratchet cannot
-//!   vouch for though its evidence is complete, a hunk without a mutant, an edit without the
-//!   reviewer app's approval, or a build file.
+//!   vouch for though its evidence is complete, an edit without the reviewer app's approval, or a
+//!   build file.
 
 use std::mem;
 
@@ -83,19 +79,14 @@ use crate::issue::trust::Trust;
 use crate::{doctor, pull_request};
 
 pub mod canonical;
-pub mod carry;
 pub mod class;
 pub mod cli;
 mod corpus;
 pub mod dialect;
-mod digest;
 mod escapes;
-pub mod hunks;
 mod lint;
-mod mutants;
 pub mod observations;
 pub mod plant;
-pub(crate) mod reuse;
 pub mod review;
 pub mod scope;
 pub mod snapshot;
@@ -124,8 +115,8 @@ const TOOLCHAIN_FILE: &str = "rust-toolchain.toml";
 
 /// What the tools the ratchet runs are told about color: none. The ratchet parses what they
 /// print, so their output must not depend on the caller's environment: CI sets
-/// `CARGO_TERM_COLOR: always`, and cargo, the rustc it runs, the head's `xtask dylint` through
-/// it, and cargo-mutants (`--colors`) all read the variable.
+/// `CARGO_TERM_COLOR: always`, and cargo, the rustc it runs and the head's `xtask dylint`
+/// through it all read the variable.
 const PLAIN_OUTPUT: (&str, &str) = ("CARGO_TERM_COLOR", "never");
 
 /// The base's CODEOWNERS, which decides whether the owner reviews a pull request anyway.
@@ -169,8 +160,6 @@ pub enum Check {
     LintCorpus,
     /// The head's commands report the base's cases planted in the head tree.
     EndToEnd,
-    /// Mutation testing of the rule-path diff misses nothing.
-    Mutants,
     /// The reviewer app reviewed the head, and every thread it opened is resolved, by it or by a
     /// code owner.
     Review,
@@ -186,7 +175,6 @@ impl Check {
             Self::WorkspaceCorpus => "workspace-corpus",
             Self::LintCorpus => "lint-corpus",
             Self::EndToEnd => "end-to-end",
-            Self::Mutants => "mutants",
             Self::Review => "review",
         }
     }
@@ -224,19 +212,12 @@ pub enum Step {
     LintHeadCases,
     /// The class of the rule-path diff.
     Classify,
-    /// The carried mutation evidence of a merge group.
-    Carry,
-    /// The mutation run of a workspace.
-    Mutants,
-    /// The head's tests on a copy whose mutated files carry a change of no behaviour, which
-    /// shows whether a workspace's mutant evidence proves anything.
-    NullRun,
     /// The review gate: the reviewer app's reviews, dismissals and threads.
     ReviewGate,
 }
 
 /// Every step, in the order the judge runs them.
-pub const STEPS: [Step; 14] = [
+pub const STEPS: [Step; 11] = [
     Step::Scope,
     Step::RuleSet,
     Step::OwnerApproval,
@@ -247,9 +228,6 @@ pub const STEPS: [Step; 14] = [
     Step::LintCases,
     Step::LintHeadCases,
     Step::Classify,
-    Step::Carry,
-    Step::Mutants,
-    Step::NullRun,
     Step::ReviewGate,
 ];
 
@@ -268,9 +246,6 @@ impl Step {
             Self::LintCases => "lint cases",
             Self::LintHeadCases => "lint head cases",
             Self::Classify => "classify",
-            Self::Carry => "carried evidence",
-            Self::Mutants => "mutants",
-            Self::NullRun => "null mutant",
             Self::ReviewGate => "review gate",
         }
     }
@@ -314,18 +289,11 @@ pub enum Reason {
     Evidence,
     /// An edit to existing rule code without the reviewer app's approval of the head.
     UnapprovedEdit,
-    /// A changed hunk, or a workspace's change, without a mutant of its own.
-    NoMutant,
     /// A manifest or build file in the rule paths.
     BuildFile,
     /// A form the ratchet refuses to read: a file outside the dialect, a symbolic link, a diff
     /// the class does not read.
     Refused,
-    /// A merge group whose rule-path diff differs from the one the carried evidence mutated.
-    /// Never settled: no approval merges rule text that was not mutation-tested in that exact
-    /// form; the PR is rebased and pushed, so that it is observed on its new base (maintainer's
-    /// priority).
-    CarriedDiff,
 }
 
 impl Reason {
@@ -334,8 +302,8 @@ impl Reason {
     #[must_use]
     pub fn settleable(self) -> bool {
         match self {
-            Self::Evidence | Self::CarriedDiff => false,
-            Self::UnapprovedEdit | Self::NoMutant | Self::BuildFile | Self::Refused => true,
+            Self::Evidence => false,
+            Self::UnapprovedEdit | Self::BuildFile | Self::Refused => true,
         }
     }
 }
@@ -398,12 +366,10 @@ impl fmt::Debug for ReviewSource<'_> {
 pub struct Tools<'a> {
     /// The head's xtask binary. `None` builds it from the head.
     pub head_xtask: Option<PathBuf>,
-    /// The cargo to run `cargo dylint` and `cargo mutants` with.
+    /// The cargo to run `cargo dylint` with.
     pub cargo: OsString,
     /// A directory for scratch trees and build output. It is created if needed.
     pub work: PathBuf,
-    /// False skips mutation testing.
-    pub mutants: bool,
     /// The review check's inputs; `None` skips the review check.
     pub review: Option<ReviewSource<'a>>,
     /// The seed of the placements; `None` derives it from the base's corpus and the head
@@ -417,14 +383,6 @@ pub struct Tools<'a> {
     /// The commit whose tree `observe` copies, such as GitHub's test merge, recorded so that a
     /// later judge can check it judges the same commit.
     pub commit: Option<String>,
-    /// For a merge group: the mutation evidence of the pull request's own observation, which
-    /// the judge reads instead of the observations' when the rule-path diffs are identical
-    /// ([`carry`]), or why it could not be read; `None` reads the observations'.
-    pub carried: Option<Result<carry::Carried, String>>,
-    /// For `observe`: the pull request's previous observation, whose mutation and null-mutant
-    /// runs a workspace with the same outcome key takes instead of running them ([`reuse`]);
-    /// `None` runs them all.
-    pub prior: Option<Observations>,
     /// Faults for the fault-injection test; [`Faults::default`] everywhere else.
     pub faults: Faults<'a>,
 }
@@ -521,8 +479,6 @@ pub struct Verdict {
     head_tree: String,
     /// What the steps found out that later steps read.
     progress: Progress,
-    /// The hunks without a mutant of their own, which an approved edit needs none for.
-    uncovered: Vec<String>,
 }
 
 /// What the steps of a verdict found out that later steps read.
@@ -837,8 +793,8 @@ fn owners_of(base: &Path, changed: &[String]) -> Result<(bool, bool), String> {
 /// Runs head code. Each phase that fails records why in the observations, as
 /// [`Observations::failures`], and the others go on, so that a failure the head chooses never drops
 /// what was already observed: the fingerprints, the tidy corpus with end to end, the workspace
-/// cases, the lint library, the lint cases, the head's own lint cases, and the mutation and
-/// null-mutant runs of each workspace. The judge's step for a phase fails on its recorded failure.
+/// cases, the lint library, the lint cases and the head's own lint cases. The judge's step for a
+/// phase fails on its recorded failure.
 #[must_use]
 pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     assert!(base.is_absolute() && head.is_absolute(), "the trees have absolute paths");
@@ -889,9 +845,6 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     corpus::observe(&compared, readied.clone(), &mut observed);
     if touches(scope::is_lint_tooling) {
         lint::observe(&compared, readied, &mut observed);
-    }
-    if tools.mutants {
-        mutants::observe(&compared, &scoped.rule_paths, &mut observed);
     }
     observed
 }
@@ -992,7 +945,7 @@ pub fn judge_with(
     let is_changed = !scoped || verdict.changed.iter().any(|path| scope::is_lint_tooling(path));
     let lint_tooling = if is_changed { LintTooling::Changed } else { LintTooling::Unchanged };
     lint::judge(&compared, here, lint_tooling, &mut verdict);
-    judge_proof(&compared, here, &mut verdict);
+    judge_proof(&compared, &mut verdict);
     verdict.findings.sort();
     assert!(STEPS.starts_with(&verdict.visited), "the steps are entered once each, in order");
     verdict
@@ -1158,14 +1111,14 @@ fn same_commits(observed: &Observations, tools: &Tools<'_>) -> Result<(), String
 }
 
 /// The steps that stand in for the owner's review of rule paths: the class of the rule-path
-/// diff, mutation testing of it from the observations or the carried evidence, and the review
-/// gate. They run when a rule path changed, or when the scope could not be read, which leaves
-/// that unknown: the review gate needs no rule path to find a request for changes.
-fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict: &mut Verdict) {
+/// diff and the review gate. They run when a rule path changed, or when the scope could not be
+/// read, which leaves that unknown: the review gate needs no rule path to find a request for
+/// changes.
+fn judge_proof(compared: &Compared<'_>, verdict: &mut Verdict) {
     let Compared { base, head, tools } = *compared;
     if verdict.progress.scoped && verdict.rule_paths.is_empty() {
-        let skipped = "Mutation testing and the review check skipped: no rule path changed.";
-        for step in [Step::Classify, Step::Carry, Step::Mutants, Step::NullRun, Step::ReviewGate] {
+        let skipped = "The review check skipped: no rule path changed.";
+        for step in [Step::Classify, Step::ReviewGate] {
             verdict.enter(step);
             verdict.skip(step, skipped);
         }
@@ -1173,34 +1126,13 @@ fn judge_proof(compared: &Compared<'_>, observed: Option<&Observations>, verdict
         return;
     }
     classify_step(base, head, tools, verdict);
-    carry_step(base, head, tools, verdict);
-    let (evidence, trees) = match &tools.carried {
-        None => (observed, (base, head)),
-        Some(Ok(carried)) if !verdict.has_failed(Step::Carry) => {
-            (Some(&carried.observations), (carried.base.as_path(), carried.head.as_path()))
-        }
-        Some(_) => (None, (base, head)),
-    };
-    let (rule_paths, owned_class) = (verdict.rule_paths.clone(), verdict.class.clone());
-    let class = owned_class.as_ref();
-    let inputs = mutants::Inputs {
-        base,
-        head,
-        rule_paths: &rule_paths,
-        evidence,
-        observed: trees,
-        tools,
-        class,
-    };
-    mutants::judge(&inputs, verdict);
     review_gate(base, tools, verdict);
-    conclude(verdict, tools);
+    conclude(verdict);
 }
 
 /// The step [`Step::Classify`]: whether the rule-path diff is additive or an edit. A diff that
-/// cannot be classified is no verdict, but its missed mutants and the review gate's findings
-/// still count: the class is only for the coverage of the hunks and for the edit gate. A diff the
-/// class cannot read is a form the ratchet refuses.
+/// cannot be classified is no verdict, but the review gate's findings still count: the class is
+/// only for the edit gate. A diff the class cannot read is a form the ratchet refuses.
 fn classify_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
     verdict.enter(Step::Classify);
     if verdict.rule_paths.is_empty() {
@@ -1216,61 +1148,19 @@ fn classify_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verd
     }
 }
 
-/// The step [`Step::Carry`]: for a merge group, that the carried mutation evidence can be read
-/// and is of this rule-path diff ([`carry::check`]). When it fails, mutation testing has no
-/// evidence, and every other step is judged on. Neither evidence that cannot be read nor
-/// another rule-path diff than the carried one ([`Reason::CarriedDiff`]) ever settles: the PR is
-/// rebased and pushed.
-fn carry_step(base: &Path, head: &Path, tools: &Tools<'_>, verdict: &mut Verdict) {
-    verdict.enter(Step::Carry);
-    if !tools.mutants {
-        return verdict.skip(Step::Carry, "mutation testing is skipped (`--no-mutants`)");
-    }
-    let Some(carried) = &tools.carried else {
-        return verdict.skip(Step::Carry, "no evidence is carried: not a merge group");
-    };
-    verdict.reach(Step::Carry, tools);
-    let read = verdict.inject(Step::Carry, tools, carried.as_ref().map_err(Clone::clone));
-    let checked = read
-        .map_err(|reason| (Reason::Evidence, reason))
-        .and_then(|evidence| carry::check(base, head, evidence, tools.pr_head.as_deref()));
-    match checked {
-        Ok(note) => verdict.notes.push(note),
-        Err((why, reason)) => verdict.fail_for(Step::Carry, why, reason),
-    }
-}
-
-/// What the class leaves unproven, once every step has run. For an edit, the reviewer app's
-/// approval stands in for the hunks without a mutant: a test edited with the code it tests pins
-/// the edit, so mutants prove little there. With mutation testing off (`tools.mutants` false), no
-/// hunk is checked for a mutant, so the note counts none. Records nothing that can fail.
-fn conclude(verdict: &mut Verdict, tools: &Tools<'_>) {
-    let mutants = tools.mutants;
-    let uncovered = mem::take(&mut verdict.uncovered);
-    assert!(mutants || uncovered.is_empty(), "without mutation testing no hunk is checked");
+/// What the class leaves unproven, once every step has run: an edit without the reviewer app's
+/// approval of the head, and a build file. Records nothing that can fail.
+fn conclude(verdict: &mut Verdict) {
     let Some(class) = verdict.class.clone() else {
         return;
     };
-    if class.is_edit() && verdict.progress.app_approved {
-        let note = if mutants {
-            format!(
-                "An edit to existing rule code: the reviewer app approved the head commit, which \
-                 stands in for the {} hunk(s) without a mutant of their own.",
-                uncovered.len()
-            )
-        } else {
-            "An edit to existing rule code: the reviewer app approved the head commit; mutation \
-             testing is off, so no hunk was checked for a mutant."
-                .to_owned()
-        };
-        verdict.notes.push(note);
-    } else {
-        if let Some(what) = unapproved_edit(&class) {
-            verdict.unprovable(Reason::UnapprovedEdit, what);
-        }
-        for what in uncovered {
-            verdict.unprovable(Reason::NoMutant, what);
-        }
+    let approved = class.is_edit() && verdict.progress.app_approved;
+    match (approved, unapproved_edit(&class)) {
+        (true, _) => verdict.notes.push(
+            "An edit to existing rule code: the reviewer app approved the head commit.".to_owned(),
+        ),
+        (false, Some(what)) => verdict.unprovable(Reason::UnapprovedEdit, what),
+        (false, None) => assert!(!class.is_edit(), "an edit names what it edits"),
     }
     // A manifest or build file decides how the rule code builds, which nothing here reads: only
     // a code owner's approval settles it, never the reviewer app's (maintainer's decision).
@@ -1375,8 +1265,8 @@ pub fn check_all(base: &Path, head: &Path, tools: &Tools<'_>) -> Verdict {
 /// unprovable though the evidence is complete ([`Reason::settleable`]): a form the ratchet refuses,
 /// such as a file outside the dialect, a symbolic link or a name the walk refuses ([`tree`]). Each
 /// becomes a note, and so does each unproven item, and the verdict passes. Evidence that is
-/// missing, unreadable or mismatched, a tool that failed, and a merge group whose rule-path diff is
-/// not the carried one are never settled: an honest PR's remedy is a change to the PR, or a re-run.
+/// missing, unreadable or mismatched, and a tool that failed, are never settled: an honest PR's
+/// remedy is a change to the PR, or a re-run.
 /// A verdict with any finding is never settled: it fails, and its summary lists what was not judged
 /// as well.
 ///
@@ -1510,14 +1400,11 @@ pub(crate) fn plain_tools() -> Tools<'static> {
         head_xtask: None,
         cargo: "cargo".into(),
         work: "/w".into(),
-        mutants: false,
         review: None,
         seed: None,
         commits: None,
         pr_head: None,
         commit: None,
-        carried: None,
-        prior: None,
         faults: Faults::default(),
     }
 }
@@ -1617,7 +1504,7 @@ mod tests {
         assert_eq!(verdict.line(), "ratchet: pass");
         verdict.outside.push("docs/TIGER_STYLE.md".to_owned());
         assert!(verdict.line().starts_with("ratchet: pass, outside the rule paths: 1"));
-        verdict.unprovable(Reason::NoMutant, "no mutant".to_owned());
+        verdict.unprovable(Reason::BuildFile, "a build file".to_owned());
         assert!(verdict.line().starts_with("ratchet: no verdict, 1 thing(s) unproven"));
         let finding = Finding::new("a.rs:3", Check::TidyCorpus, "what; fix".to_owned());
         assert_eq!(finding.to_string(), "a.rs:3: error[ratchet-tidy-corpus]: what; fix");
@@ -1626,10 +1513,10 @@ mod tests {
         let summary = verdict.summary();
         assert!(summary.ends_with("ratchet: fail, 1 finding(s)\n"), "{summary}");
         assert!(summary.contains("a.rs:3: error[ratchet-tidy-corpus]"), "{summary}");
-        assert!(summary.contains("- **Unproven:** no mutant"), "{summary}");
+        assert!(summary.contains("- **Unproven:** a build file"), "{summary}");
         assert!(summary.contains("- `docs/TIGER_STYLE.md`"), "{summary}");
         let mut owned = Verdict { owner_reviews: true, ..Verdict::default() };
-        owned.unprovable(Reason::NoMutant, "no mutant".to_owned());
+        owned.unprovable(Reason::BuildFile, "a build file".to_owned());
         assert_eq!((owned.unproven.len(), owned.notes.len()), (0, 1));
         assert_eq!(owned.line(), "ratchet: pass");
         assert!(owned.line_after().starts_with("ratchet: no verdict, 1"), "unowned after the flip");
@@ -1641,24 +1528,22 @@ mod tests {
         still.unprovable(Reason::UnapprovedEdit, "no reviewer".to_owned());
         assert_eq!(still.unproven_after.len(), 1, "only the earlier item; the owner still reviews");
         let mut approved = Verdict { owner_approved: true, ..Verdict::default() };
-        approved.unprovable(Reason::NoMutant, "no mutant".to_owned());
+        approved.unprovable(Reason::BuildFile, "a build file".to_owned());
         assert!(approved.unproven.is_empty() && approved.unproven_after.is_empty());
-        assert!(approved.is_settleable(), "a hunk without a mutant is settleable");
-        approved.unprovable(Reason::Evidence, "mutation testing was skipped".to_owned());
-        assert_eq!(approved.unproven, ["mutation testing was skipped"], "missing evidence stays");
+        assert!(approved.is_settleable(), "a build file is settleable");
+        approved.unprovable(Reason::Evidence, "the review check was skipped".to_owned());
+        assert_eq!(approved.unproven, ["the review check was skipped"], "missing evidence stays");
         assert!(!approved.is_settleable(), "missing evidence is never settled");
     }
 
     // Goal: an approval settles only what is unprovable though the evidence is complete; missing
-    // or broken evidence, and a merge group's carried rule-path diff that differs, never. The
-    // verdict line asks the code owner only for what is theirs to settle, and otherwise for a fix
-    // or a re-run.
+    // or broken evidence never. The verdict line asks the code owner only for what is theirs to
+    // settle, and otherwise for a fix or a re-run.
     #[test]
     fn only_complete_evidence_settles() {
-        let settleable =
-            [Reason::UnapprovedEdit, Reason::NoMutant, Reason::BuildFile, Reason::Refused];
+        let settleable = [Reason::UnapprovedEdit, Reason::BuildFile, Reason::Refused];
         assert!(settleable.iter().all(|why| why.settleable()));
-        assert!(!Reason::Evidence.settleable() && !Reason::CarriedDiff.settleable());
+        assert!(!Reason::Evidence.settleable());
         let mut refused = Verdict::default();
         refused.fail_for(Step::Scope, Reason::Refused, "a symbolic link");
         assert!(refused.is_settleable() && refused.has_failed(Step::Scope));
@@ -1670,11 +1555,8 @@ mod tests {
             refused.failed,
             ["scope: a symbolic link", "lint library: the library run was killed"]
         );
-        let mut carried = Verdict::default();
-        carried.fail_for(Step::Carry, Reason::CarriedDiff, "another rule-path diff");
-        assert!(!carried.is_settleable(), "rebase and push instead");
         let mut skipped = Verdict::default();
-        skipped.unprovable(Reason::Evidence, "mutation testing was skipped".to_owned());
+        skipped.unprovable(Reason::Evidence, "the review check was skipped".to_owned());
         assert!(skipped.line().ends_with("thing(s) unproven; fix the PR or re-run"));
     }
 

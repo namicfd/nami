@@ -5,7 +5,7 @@
 //! and one fake lint. Its tidy is the code under test, as in CI. A head's xtask is the real one
 //! behind a filter that drops some of what it reports, which is what a loosened rule looks like
 //! from outside. cargo is a script whose "lint library" is a list of `line:column` places in
-//! `lints/src/fake-lint.txt`, and whose mutation testing reads `fake-mutants.txt`.
+//! `lints/src/fake-lint.txt`.
 #![cfg(unix)]
 
 use std::collections::BTreeMap;
@@ -23,8 +23,8 @@ use xtask::ratchet::review::{
 };
 use xtask::ratchet::tree::Scratch;
 use xtask::ratchet::{
-    Check, Faults, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, carry,
-    check, check_all, judge, judge_all, judge_unobserved, observe, scope, settled, tree,
+    Check, Faults, Finding, Reason, ReviewSource, STEPS, Step, Tools, Verdict, canonical, check,
+    check_all, judge, judge_all, judge_unobserved, observe, scope, settled,
 };
 
 /// A head's xtask: runs the real one and drops every output line that matches `@DROP@`, for the
@@ -62,15 +62,6 @@ exit "$code"
 ///   channel of that file fails too, so a command that names a toolchain names the one its tree
 ///   pins.
 /// - `cargo build` leaves a head xtask that is the real one, or fails while `broken-build` exists.
-/// - `cargo mutants --list` lists the lines of `<dir>/src/fake-mutants.txt`, or by default one
-///   mutant on the first added line of each hunk of the diff, with each line's path colored and a
-///   last line of a reset escape only, while `CARGO_TERM_COLOR` is `always` or, as from a tool that
-///   ignores that variable, `FAKE_LIST_COLOR` is; a run writes `outcomes.json`, with each mutant's
-///   place, and `missed.txt` from `<dir>/src/fake-missed.txt`, and leaves `missed.txt` out while
-///   `<dir>/src/no-missed-file` exists. The mutants listed in `<dir>/src/fake-timeout.txt` time
-///   out: they are counted and written to `timeout.txt`, and the run exits 3, missed mutants or
-///   not, as cargo-mutants 27.1.0 does. The mutants listed in `<dir>/src/fake-unviable.txt` do not
-///   build: they are counted as unviable, neither caught nor missed.
 /// - `cargo metadata --locked ...`, run in `<tree>/lints`, passes, or fails as cargo does on a
 ///   stale lock while `<tree>/lints/stale-lock` exists. Without `--locked`, or with a
 ///   `--manifest-path` other than `<tree>/lints/Cargo.toml`, it is unexpected.
@@ -85,9 +76,6 @@ exit "$code"
 ///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
-/// - `cargo nextest ...` and `cargo test ...`, the null mutant's test runs, pass unless the tree
-///   they run in has a `fake-pins.txt` of `path size` lines and a file there is not of its size: a
-///   test that pins the source text.
 const FAKE_CARGO: &str = r#"#!/bin/sh
 pinned=""
 directory="$PWD"
@@ -114,82 +102,6 @@ if [ "$1" = build ]; then
     mkdir -p target/debug
     printf '#!/bin/sh\nexec "@REAL@" "$@"\n' > target/debug/xtask
     chmod +x target/debug/xtask
-    exit 0
-fi
-if [ "$1" = mutants ]; then
-    list=no
-    while [ $# -gt 0 ]; do
-        case "$1" in
-            --output) output="$2"; shift ;;
-            --dir) dir="$2"; shift ;;
-            --in-diff) diff="$2"; shift ;;
-            --list) list=yes ;;
-        esac
-        shift
-    done
-    listing=$(mktemp)
-    awk '/^\+\+\+ /{file=substr($0,7); next} /^--- /{next}
-        /^@@/{split($3,a,","); line=substr(a[1],2)+0; first=1; next}
-        /^\+/{if (first) print file ":" line ":1: fake"; first=0; line++; next}
-        /^ /{line++}' "$diff" > "$listing"
-    [ -e "$dir/src/fake-mutants.txt" ] && cp "$dir/src/fake-mutants.txt" "$listing"
-    if [ "$list" = yes ]; then
-        if [ "$CARGO_TERM_COLOR" = always ] || [ "$FAKE_LIST_COLOR" = always ]; then
-            esc=$(printf '\033')
-            sed "s/^\([^:]*\)/$esc[2m\1$esc[0m/" "$listing"
-            printf '%s[0m' "$esc"
-        else
-            cat "$listing"
-        fi
-        rm "$listing"
-        exit 0
-    fi
-    total=$(grep -c . "$listing")
-    missed=0
-    [ -s "$dir/src/fake-missed.txt" ] && missed=$(grep -c . "$dir/src/fake-missed.txt")
-    timeouts=0
-    [ -s "$dir/src/fake-timeout.txt" ] && timeouts=$(grep -c . "$dir/src/fake-timeout.txt")
-    unviable=0
-    [ -s "$dir/src/fake-unviable.txt" ] && unviable=$(grep -c . "$dir/src/fake-unviable.txt")
-    mkdir -p "$output/mutants.out"
-    entries=""
-    while IFS= read -r mutant; do
-        [ -n "$mutant" ] || continue
-        file=${mutant%%:*}; rest=${mutant#*:}; line=${rest%%:*}
-        summary=CaughtMutant
-        grep -qxF "$mutant" "$dir/src/fake-missed.txt" 2> /dev/null && summary=MissedMutant
-        grep -qxF "$mutant" "$dir/src/fake-timeout.txt" 2> /dev/null && summary=Timeout
-        grep -qxF "$mutant" "$dir/src/fake-unviable.txt" 2> /dev/null && summary=Unviable
-        span="{\"start\":{\"line\":$line,\"column\":1},\"end\":{\"line\":$line,\"column\":2}}"
-        scenario="{\"Mutant\":{\"file\":\"$file\",\"span\":$span}}"
-        entry="{\"scenario\":$scenario,\"summary\":\"$summary\"}"
-        entries="${entries:+$entries,}$entry"
-    done < "$listing"
-    rm "$listing"
-    counts='{"outcomes":[%s],"total_mutants":%s,"missed":%s,"caught":%s,"timeout":%s,"unviable":%s}'
-    out="$output/mutants.out"
-    caught=$((total - missed - timeouts - unviable))
-    printf "$counts" "$entries" "$total" "$missed" "$caught" "$timeouts" "$unviable" \
-        > "$out/outcomes.json"
-    if [ ! -e "$dir/src/no-missed-file" ]; then
-        : > "$out/missed.txt"
-        [ -e "$dir/src/fake-missed.txt" ] && cp "$dir/src/fake-missed.txt" "$out/missed.txt"
-    fi
-    [ -e "$dir/src/fake-timeout.txt" ] && cp "$dir/src/fake-timeout.txt" "$out/timeout.txt"
-    # cargo-mutants 27.1.0, `LabOutcome::exit_code` in src/outcome.rs: a timeout wins.
-    [ "$timeouts" -gt 0 ] && exit 3
-    [ "$missed" -gt 0 ] && exit 2
-    exit 0
-fi
-if [ "$1" = nextest ] || [ "$1" = test ]; then
-    if [ -e fake-pins.txt ]; then
-        while read -r file size; do
-            if [ "$(wc -c < "$file")" -ne "$size" ]; then
-                echo "test failed: $file is not $size bytes" >&2
-                exit 101
-            fi
-        done < fake-pins.txt
-    fi
     exit 0
 fi
 if [ "$1 $2" = "metadata --locked" ]; then
@@ -495,7 +407,6 @@ impl Case {
             head_xtask: Some(executable(&self.place.path("xtask.sh"), &script)),
             cargo: fake_cargo(&self.place.path("cargo.sh")).into_os_string(),
             work: self.place.path("work"),
-            mutants: true,
             review: Some(ReviewSource {
                 reviews,
                 pull: 7,
@@ -506,8 +417,6 @@ impl Case {
             commits: None,
             pr_head: None,
             commit: None,
-            carried: None,
-            prior: None,
             faults: Faults::default(),
         }
     }
@@ -617,12 +526,9 @@ fn a_loosened_tidy_rule_fails() {
 }
 
 // Goal: an edit to existing rule code, here a changed literal in a function of `text.rs`, is
-// "no verdict (edit)" while the reviewer app has only commented, whatever mutation testing
-// shows; the summary lists the edit and both verdict lines name the class. The reviewer app's
-// approval of the head settles it, and stands in for a hunk without a mutant of its own; so
-// does a code owner's approval. A hunk without a mutant is still unproven without them,
-// though another hunk of the same workspace has one. With mutation testing off, the app's
-// approval still settles the edit, and its note counts no hunk, since none was checked.
+// "no verdict (edit)" while the reviewer app has only commented; the summary lists the edit
+// and both verdict lines name the class. The reviewer app's approval of the head settles it,
+// with a note that says so, and so does a code owner's approval.
 #[test]
 fn an_edit_needs_the_reviewer_app_s_approval() {
     let case = Case::new("edit");
@@ -639,7 +545,6 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let message = "expect(\"source files have fewer than 2^32 lines\")";
     let reworded = "expect(\"source files have far fewer than 2^32 lines\")";
     write(&case.head(), text, &replaced(&real(text), message, reworded));
-    let line = real(text).lines().position(|line| line.contains(message)).unwrap() + 1;
     let checked = check(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
     let commented = checked.unwrap();
     assert_eq!(commented.unproven.len(), 1, "{}", commented.summary());
@@ -649,37 +554,21 @@ fn an_edit_needs_the_reviewer_app_s_approval() {
     let shown = commented.summary();
     assert!(shown.contains("- Class: edit (1 change(s)") && shown.contains("- **Edit:** "));
     assert!(shown.contains("after ADR-0022 (rule paths unowned): `ratchet: no verdict (edit)"));
-    write(&case.head(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
-    write(&case.base(), "src/fake-mutants.txt", "xtask/src/tidy/text.rs:1:1: elsewhere\n");
-    let uncovered = format!("text.rs:{line} contains no mutant");
-    let tools = case.tools(&HONEST, &REVIEWED);
-    let verdict = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(verdict.unproven.iter().any(|what| what.contains(&uncovered)), "{}", verdict.summary());
-    let per_hunk = verdict.unproven.iter().all(|what| !what.contains("yields no mutant"));
-    assert!(per_hunk, "a workspace with a mutant is judged per hunk: {}", verdict.summary());
     let judged = check(&case.base(), &case.head(), &case.tools(&HONEST, &APPROVED));
     let approved = judged.unwrap();
     assert!(approved.unproven.is_empty(), "{}", approved.summary());
     assert_eq!(approved.line(), "ratchet: pass (edit)");
-    assert!(approved.notes.iter().any(|note| note.contains("stands in for the 1 hunk(s)")));
-    // With mutation testing off, as in CI (ADR-20261204-2002), no hunk is checked, and the note
-    // counts none.
-    let mut no_mutants = case.tools(&HONEST, &APPROVED);
-    no_mutants.mutants = false;
-    let unchecked = check(&case.base(), &case.head(), &no_mutants).unwrap();
-    assert_eq!(unchecked.line(), "ratchet: pass (edit)", "{}", unchecked.summary());
-    let edit_note = unchecked.notes.iter().find(|note| note.starts_with("An edit")).unwrap();
-    assert!(edit_note.contains("no hunk was checked"), "{edit_note}");
-    assert!(!edit_note.contains(char::is_numeric), "no count: {edit_note}");
+    let noted = approved.notes.iter().any(|note| note.contains("the reviewer app approved"));
+    assert!(noted, "{}", approved.summary());
     let owner = FakeReviews { approval: Some(("owner", "head")), ..REVIEWED };
     let owned = check(&case.base(), &case.head(), &case.tools(&HONEST, &owner));
     assert_eq!(owned.unwrap().line(), "ratchet: pass (edit)", "a code owner's approval");
 }
 
-// Goal: a data-only change that the rule-set check covers passes without a mutant: a new rule
-// with its ban row in the registry. Beside it, a code hunk without a mutant is unproven.
+// Goal: a data-only change that the rule-set check covers passes as additive: a new rule with
+// its ban row in the registry.
 #[test]
-fn a_pure_new_ban_row_passes_without_mutants() {
+fn a_pure_new_ban_row_passes() {
     let case = Case::new("data-only");
     let registry = "xtask/src/tidy/registry.rs";
     let rule = "    Rule {\n        id: \"adr-index\",";
@@ -693,36 +582,18 @@ fn a_pure_new_ban_row_passes_without_mutants() {
     let edited =
         replaced(&replaced(&real(registry), rule, &format!("{new_rule}{rule}")), ban, new_ban);
     write(&case.head(), registry, &edited);
-    for tree in [case.base(), case.head()] {
-        write(&tree, "src/fake-mutants.txt", "");
-    }
     let outcome = case.run(NOTHING, "any");
-    assert!(outcome.checks.contains(&Check::Mutants), "{}", outcome.summary());
-    assert!(
-        outcome.notes.iter().any(|note| note == "Mutants in xtask: 0, missed: 0."),
-        "{:?}",
-        outcome.notes
-    );
     assert!(outcome.findings.is_empty() && outcome.unproven.is_empty(), "{}", outcome.summary());
-    assert!(outcome.line().starts_with("ratchet: pass"), "{}", outcome.summary());
-    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool { true }\n");
-    let mixed = case.run(NOTHING, "any");
-    assert_eq!(mixed.unproven.len(), 1, "{}", mixed.summary());
-    let what = &mixed.unproven[0];
-    assert!(what.contains("yields no mutant") && what.contains("text.rs:1 contains"), "{what}");
-    assert!(mixed.line().starts_with("ratchet: no verdict"), "{}", mixed.summary());
+    assert_eq!(outcome.line(), "ratchet: pass (additive)", "{}", outcome.summary());
 }
 
 // Goal: a registry change counts as covered by the data checks only field by field: a
-// reworded ban message passes without a mutant, and a changed `mechanism` of a planned row,
-// which no data check compares and which is more than documentation, is unproven.
+// reworded ban message passes, and a changed `mechanism` of a planned row, which no data check
+// compares and which is more than documentation, is an edit, unproven without an approval.
 #[test]
 fn a_registry_change_is_covered_only_in_the_fields_the_checks_read() {
     let case = Case::new("row-fields");
     let registry = "xtask/src/tidy/registry.rs";
-    for tree in [case.base(), case.head()] {
-        write(&tree, "src/fake-mutants.txt", "");
-    }
     let reworded = replaced(&real(registry), "direct use of `libm`;", "a direct use of `libm`;");
     write(&case.head(), registry, &reworded);
     let message = case.run(NOTHING, "any");
@@ -1062,9 +933,9 @@ fn a_probe_the_base_does_not_report_is_no_verdict() {
 }
 
 // Goal: on a rule-path-only diff, the "after ADR-0022" verdict under today's CODEOWNERS, which
-// owns every guardrail path, is exactly the verdict under the flipped CODEOWNERS, for an
-// unproven change (no mutant) and for a proven one; and today's verdict differs where the
-// owner's review stands in.
+// owns every guardrail path, is exactly the verdict under the flipped CODEOWNERS, for a proven
+// change (additive) and for an unproven one (an edit nobody approved); and today's verdict
+// differs where the owner's review stands in.
 #[test]
 fn the_after_line_is_the_verdict_after_the_flip() {
     let case = Case::new("flip");
@@ -1077,10 +948,12 @@ fn the_after_line_is_the_verdict_after_the_flip() {
         let reviews = FakeReviews { approval: None, ..REVIEWED };
         check(&case.base(), &case.head(), &case.tools(&HONEST, &reviews)).unwrap()
     };
-    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool { true }\n");
-    for mutants in ["xtask/src/tidy/text.rs:1:1: fake\n", ""] {
-        write(&case.head(), "src/fake-mutants.txt", mutants);
-        write(&case.base(), "src/fake-mutants.txt", mutants);
+    let text = "xtask/src/tidy/text.rs";
+    write(&case.head(), text, "fn rule() -> bool { true }\n");
+    for edited in [false, true] {
+        if edited {
+            write(&case.base(), text, "fn rule() -> bool { false }\n");
+        }
         let shadow = run(today);
         let after = run(&flipped);
         assert!(shadow.owner_reviews && !after.owner_reviews, "{}", after.summary());
@@ -1088,7 +961,7 @@ fn the_after_line_is_the_verdict_after_the_flip() {
         assert_eq!(after.line_after(), after.line(), "the flip is idempotent");
     }
     assert!(run(today).line().starts_with("ratchet: pass"), "the owner reviews today");
-    assert!(run(&flipped).line().starts_with("ratchet: no verdict"), "no mutant, no owner");
+    assert!(run(&flipped).line().starts_with("ratchet: no verdict"), "an edit, no owner");
 }
 
 // Goal: a change outside the rule paths is reported, not failed: with no tooling change nothing
@@ -1108,271 +981,6 @@ fn changes_outside_the_rule_paths_are_neutral() {
     assert_eq!(mixed.rule_paths, ["lints/ui/main.rs"]);
     assert_eq!(mixed.outside, ["crates/solver/src/lib.rs", "docs/TIGER_STYLE.md"]);
     assert!(mixed.checks.contains(&Check::LintCorpus) && mixed.findings.is_empty());
-}
-
-// Goal: mutation testing sees the changed Rust sources of the rule paths only, per workspace,
-// as a diff whose paths are relative to that workspace; a missed mutant is a finding, and the
-// summary counts the mutants.
-#[test]
-fn mutants_see_the_rule_path_diff_per_workspace() {
-    let case = Case::new("diff");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&case.head(), "extra");
-    write(&case.head(), "lints/src/notes.md", "Not Rust.\n");
-    let declaration = fs::read_to_string(case.head().join("lints/src/lib.rs")).unwrap();
-    write(&case.head(), "lints/src/lib.rs", &format!("{declaration}// A comment.\n"));
-    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() {}\n");
-    write(
-        &case.head(),
-        "lints/src/fake-missed.txt",
-        "src/extra.rs:1:22: replace extra -> bool with false\n",
-    );
-    let verdict = case.run(NOTHING, "any");
-    assert_eq!(found(&verdict), vec![(Check::Mutants, "lints/src/extra.rs:1:22".to_owned())]);
-    assert!(
-        verdict.notes.iter().any(|note| note == "Mutants in lints: 2, missed: 1."),
-        "{:?}",
-        verdict.notes
-    );
-    let lints = fs::read_to_string(case.place.path("work/mutants-lints.diff")).unwrap();
-    assert!(lints.contains("--- /dev/null\n+++ b/src/extra.rs\n"), "{lints}");
-    assert!(lints.contains("--- a/src/lib.rs\n+++ b/src/lib.rs\n"), "{lints}");
-    assert!(lints.contains("+// A comment.") && !lints.contains("notes.md"), "{lints}");
-    let xtask = fs::read_to_string(case.place.path("work/mutants-xtask.diff")).unwrap();
-    assert!(xtask.starts_with("diff --git a/xtask/src/tidy/text.rs"), "{xtask}");
-}
-
-// Goal: mutation results are read strictly: a missing `missed.txt` is no verdict, and a change
-// that yields no mutant is unproven, unless the code owner reviews the PR anyway.
-#[test]
-fn mutation_results_are_read_strictly() {
-    let case = Case::new("strict-mutants");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&case.head(), "extra");
-    write(&case.head(), "lints/src/no-missed-file", "");
-    let tools = case.tools(&HONEST, &REVIEWED);
-    let error = check(&case.base(), &case.head(), &tools).expect_err("no missed.txt");
-    assert!(error.contains("left no missed.txt"), "{error}");
-    fs::remove_file(case.head().join("lints/src/no-missed-file")).unwrap();
-    write(&case.head(), "lints/src/fake-mutants.txt", "");
-    let none = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(none.unproven[0].contains("yields no mutant"), "{}", none.summary());
-    assert!(none.line().starts_with("ratchet: no verdict"));
-    write(&case.head(), "xtask/expect-budget.txt", "1\n");
-    let owned = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(owned.owner_reviews && owned.unproven.is_empty(), "{}", owned.summary());
-}
-
-// Goal: a mutant that does not build is neither caught nor missed, so a run whose only mutant
-// is unviable proves no more than a run without one: the change it made is unproven and named,
-// never covered. The same mutant caught covers it.
-#[test]
-fn an_unviable_mutant_covers_nothing() {
-    let case = Case::new("unviable");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> Extra { Extra }\n");
-    declare_module(&case.head(), "extra");
-    let mutant = "src/extra.rs:1:1: replace extra -> Extra with Default::default()\n";
-    write(&case.head(), "lints/src/fake-mutants.txt", mutant);
-    write(&case.head(), "lints/src/fake-unviable.txt", mutant);
-    let tools = case.tools(&HONEST, &REVIEWED);
-    let unviable = check(&case.base(), &case.head(), &tools).unwrap();
-    let counted = unviable.notes.iter().any(|note| note == "Mutants in lints: 1, missed: 0.");
-    assert!(counted, "{:?}", unviable.notes);
-    assert_eq!(unviable.unproven.len(), 1, "{}", unviable.summary());
-    let what = &unviable.unproven[0];
-    assert!(what.contains("in lints yields only unviable mutants (1)"), "{what}");
-    assert!(what.contains("lints/src/extra.rs:1 contains no mutant"), "{what}");
-    assert!(unviable.line().starts_with("ratchet: no verdict"), "{}", unviable.line());
-    write(&case.head(), "lints/src/fake-unviable.txt", "");
-    let caught = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(caught.unproven.is_empty(), "{}", caught.summary());
-}
-
-// Goal: in a merge group, the judge of an observation without mutants reads the PR's carried
-// mutation evidence. The identical rule-path diff passes with a note; carried evidence without
-// a mutation run, of another head tree, or of another rule-path diff gives no verdict, and
-// refused evidence is not judged. Without mutation testing, the carried evidence is not read at
-// all.
-#[test]
-fn a_merge_group_carries_the_pr_s_mutation_evidence() {
-    let case = Case::new("carried");
-    let text = "xtask/src/tidy/text.rs";
-    write(&case.head(), text, "fn rule() -> bool {\n    true\n}\n");
-    let tools = case.tools(&HONEST, &REVIEWED);
-    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
-    let carried = case.place.path("carried");
-    for (tree, from) in [("base", case.base()), ("head", case.head())] {
-        let _copy = Scratch::copy_of(&from, &carried.join(tree)).expect("copied");
-    }
-    let keep = |observations: &Observations| {
-        fs::write(carried.join(carry::OBSERVATIONS), observations.to_json()).expect("writable");
-    };
-    keep(&observed);
-    let mut queue = case.tools(&HONEST, &REVIEWED);
-    queue.mutants = false;
-    let queued = observed_cleanly(&case.base(), &case.head(), &queue);
-    assert!(queued.runs.iter().all(|run| run.mode != "mutants"), "the queue observes no mutants");
-    let judged = || {
-        let mut with = case.tools(&HONEST, &REVIEWED);
-        with.carried = Some(carry::Carried::read(&carried));
-        judge(&case.base(), &case.head(), &queued, &with)
-    };
-    let verdict = judged().unwrap();
-    assert_eq!(verdict.line(), "ratchet: pass (additive)", "{}", verdict.summary());
-    assert!(
-        verdict.notes.iter().any(|note| note.contains("carried over")),
-        "{}",
-        verdict.summary()
-    );
-    let mut stripped = observed.clone();
-    stripped.runs.retain(|run| run.mode != "mutants");
-    keep(&stripped);
-    assert!(judged().unwrap_err().contains("no mutation run of xtask"), "no mutation run");
-    keep(&observed);
-    write(&carried.join("head"), "docs/later.md", "Written after the observation.\n");
-    assert!(judged().unwrap_err().contains("another head tree"), "a mismatched fingerprint");
-    write(&carried.join("head"), text, "fn rule() -> bool {\n    false\n}\n");
-    let mut other = observed.clone();
-    other.head = tree::fingerprint(&carried.join("head")).expect("readable").0;
-    keep(&other);
-    assert!(judged().unwrap_err().contains("another rule-path diff"), "another diff");
-    // Rule text that was not mutation-tested in this form never merges on an approval: the PR
-    // is rebased and pushed (the maintainer's priority).
-    let mut approved = case.tools(&HONEST, &OWNER_APPROVED);
-    approved.carried = Some(carry::Carried::read(&carried));
-    let unsettled = judge_all(&case.base(), &case.head(), &queued, &approved);
-    let reason = settled(&case.base(), &approved, unsettled).unwrap_err();
-    assert!(reason.contains("another rule-path diff") && reason.contains("No approval"));
-    let mut refused = case.tools(&HONEST, &REVIEWED);
-    refused.carried = Some(carry::Carried::read(&carried));
-    let unused = judge_all(&case.base(), &case.head(), &queued, &refused);
-    assert!(!unused.checks.contains(&Check::Mutants), "refused evidence is not judged");
-    refused.mutants = false;
-    refused.carried = Some(Err("unreadable".to_owned()));
-    let skipped = judge_all(&case.base(), &case.head(), &queued, &refused);
-    assert!(skipped.failed.is_empty(), "no carried evidence is read without mutation testing");
-}
-
-// Goal: with mutation testing off (`--no-mutants`), as CI runs the ratchet, it is no part of
-// the verdict (ADR-20261204-2002): a rule-path change that yields no mutant, unproven with
-// mutation testing on, passes as additive, with a note that mutation testing is off, and the
-// mutation steps run nothing.
-#[test]
-fn mutation_testing_off_is_no_missing_evidence() {
-    let case = Case::new("mutants-off");
-    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() -> bool {\n    true\n}\n");
-    for tree in [case.base(), case.head()] {
-        write(&tree, "src/fake-mutants.txt", "");
-    }
-    let checked = check_all(&case.base(), &case.head(), &case.tools(&HONEST, &REVIEWED));
-    assert!(
-        checked.unproven.iter().any(|what| what.contains("yields no mutant")),
-        "{}",
-        checked.summary()
-    );
-    let diff = case.place.path("work/mutants-xtask.diff");
-    fs::remove_file(&diff).expect("cargo-mutants ran with mutation testing on");
-    let mut tools = case.tools(&HONEST, &REVIEWED);
-    tools.mutants = false;
-    let off = check(&case.base(), &case.head(), &tools).expect("a verdict");
-    assert_eq!(off.line(), "ratchet: pass (additive)", "{}", off.summary());
-    assert!(!off.checks.contains(&Check::Mutants), "{}", off.summary());
-    let noted = off.notes.iter().any(|note| note.starts_with("Mutation testing is off"));
-    assert!(noted, "{}", off.summary());
-    assert!(!diff.exists(), "cargo-mutants did not run");
-}
-
-// Goal: an observation given the previous one takes its mutation and null-mutant runs when the
-// workspace's inputs and diff are the same, and runs no mutant (ADR-20261204-1241), and the
-// judge passes with a note. xtask's inputs are the whole tree, so a new document runs them
-// again. A reused run judged against trees whose key differs is no verdict, the null run too.
-#[test]
-fn a_new_head_reuses_the_outcomes_of_the_same_inputs() {
-    let case = Case::new("reused");
-    let text = "xtask/src/tidy/text.rs";
-    write(&case.head(), text, "fn rule() -> bool {\n    true\n}\n");
-    let mut tools = case.tools(&HONEST, &REVIEWED);
-    let first = observed_cleanly(&case.base(), &case.head(), &tools);
-    let run_file = |observed: &Observations, mode: &str, file: &str| {
-        let run = observed.runs.iter().find(|run| run.subject == "xtask" && run.mode == mode);
-        run.expect("the workspace's run").files.get(file).cloned().flatten()
-    };
-    let key = run_file(&first, "mutants", "key").expect("a fresh run records its key");
-    assert_eq!(
-        run_file(&first, "null", "key").as_deref(),
-        Some(key.as_str()),
-        "so does its null run"
-    );
-    assert_eq!(run_file(&first, "mutants", "reused"), None, "a fresh run");
-    let diff = case.place.path("work/mutants-xtask.diff");
-    fs::remove_file(&diff).expect("the first run wrote its diff");
-    tools.prior = Some(first.clone());
-    let second = observed_cleanly(&case.base(), &case.head(), &tools);
-    assert!(!diff.exists(), "cargo-mutants did not run");
-    assert_eq!(run_file(&second, "mutants", "reused").as_deref(), Some(" "), "commit and head");
-    assert_eq!(run_file(&second, "null", "key").as_deref(), Some(key.as_str()), "the null run too");
-    let verdict = judge(&case.base(), &case.head(), &second, &tools).expect("a verdict");
-    assert!(verdict.line().starts_with("ratchet: pass (additive)"), "{}", verdict.summary());
-    let reused = verdict.notes.iter().any(|note| note.contains("reuses the outcomes"));
-    assert!(reused, "{}", verdict.summary());
-    let mut mixed = second.clone();
-    let zeros = "0".repeat(64);
-    let other = format!("outcome-key-1 xtask inputs {zeros} diff {zeros}");
-    for run in mixed.runs.iter_mut().filter(|run| run.mode == "null") {
-        let _replaced = run.files.insert("key".to_owned(), Some(other.clone()));
-    }
-    let null = judge(&case.base(), &case.head(), &mixed, &tools).expect_err("another null key");
-    assert!(null.contains("the null run of xtask reuses") && null.contains("other inputs"));
-    write(&case.head(), "docs/later.md", "A document, which some xtask tests read.\n");
-    let mut moved = second.clone();
-    moved.head = tree::fingerprint(&case.head()).expect("readable").0;
-    let error = judge(&case.base(), &case.head(), &moved, &tools).expect_err("other inputs");
-    assert!(error.contains("tested on other inputs"), "{error}");
-    let third = observed_cleanly(&case.base(), &case.head(), &tools);
-    assert!(diff.exists(), "cargo-mutants ran again");
-    assert_eq!(run_file(&third, "mutants", "reused"), None, "a fresh run");
-    assert_ne!(run_file(&third, "mutants", "key"), Some(key), "under another key");
-}
-
-// Goal: a new test that pins its file through an existing helper (`read_optional`), which names
-// nothing the class refuses, is additive, but the null mutant shows that a test depends on the
-// file's source text, so the mutant evidence proves nothing and the diff gets no verdict, which
-// no approval settles. Without the pin, the same diff passes.
-#[test]
-fn a_test_that_pins_its_file_gives_no_verdict() {
-    let case = Case::new("null-mutant");
-    let text = "xtask/src/tidy/text.rs";
-    let source = "fn rule() -> bool {\n    true\n}\n\n#[cfg(test)]\nmod tests {\n    // Goal: \
-                  pin.\n    #[test]\n    fn pinned() {\n        let text = \
-                  crate::ratchet::source::read_optional(std::path::Path::new(\"..\"), \
-                  \"xtask/src/tidy/text.rs\").unwrap().unwrap();\n        \
-                  assert_eq!(text.len(), 1);\n    }\n}\n";
-    write(&case.head(), text, source);
-    let tools = case.tools(&HONEST, &REVIEWED);
-    let unpinned = check(&case.base(), &case.head(), &tools).unwrap();
-    assert!(unpinned.unproven.is_empty(), "{}", unpinned.summary());
-    write(&case.head(), "fake-pins.txt", &format!("{text} {}\n", source.len()));
-    let pinned = check(&case.base(), &case.head(), &tools).unwrap_err();
-    let expected = "null mutant: the mutant evidence of xtask proves nothing: a test depends on \
-                    the source text of xtask/src/tidy/text.rs";
-    assert!(pinned.contains(expected), "{pinned}");
-    // Neither the reviewer app's approval of an edit nor a code owner's stands in for a failed
-    // null run; the test is fixed instead.
-    let fixture = "xtask/fixtures/tidy/line-length.fires.fixture";
-    write(&case.head(), fixture, &format!("{}\n", real(fixture)));
-    let approved = check(&case.base(), &case.head(), &case.tools(&HONEST, &APPROVED));
-    assert!(approved.unwrap_err().contains(expected), "the app's approval");
-    let owner = FakeReviews { approval: Some(("owner", "head")), ..APPROVED };
-    let owned = case.tools(&HONEST, &owner);
-    let settling = settled(&case.base(), &owned, check_all(&case.base(), &case.head(), &owned));
-    let refused = settling.unwrap_err();
-    assert!(refused.contains(expected) && refused.contains("No approval settles"), "{refused}");
-    write(&case.head(), fixture, &real(fixture));
-    let observed = observed_cleanly(&case.base(), &case.head(), &tools);
-    let mut dropped = observed.clone();
-    dropped.runs.retain(|run| run.mode != "null");
-    let error = judge(&case.base(), &case.head(), &dropped, &tools).unwrap_err();
-    assert!(error.contains("no null-mutant run of xtask"), "{error}");
 }
 
 // Goal: an additive diff merges on the ratchet's proof alone: it passes when the reviewer app
@@ -1562,13 +1170,8 @@ impl Reviews for BrokenThreads {
 }
 
 /// The settled verdict of a head whose tidy drops `unbounded-loop`, so that the corpus finds
-/// something, with the code owner's approval of the head and `reviews` as GitHub, and with
-/// `carried` evidence if given.
-fn settled_with_findings(
-    case: &Case,
-    reviews: &dyn Reviews,
-    carried: Option<Result<carry::Carried, String>>,
-) -> Verdict {
+/// something, with the code owner's approval of the head and `reviews` as GitHub.
+fn settled_with_findings(case: &Case, reviews: &dyn Reviews) -> Verdict {
     let mut tools = case.tools(&FakeXtask { drop: "unbounded-loop", ..HONEST }, &OWNER_APPROVED);
     tools.review = Some(ReviewSource {
         reviews,
@@ -1576,7 +1179,6 @@ fn settled_with_findings(
         head: "head".to_owned(),
         reviewer: Some(REVIEWER_APP.to_owned()),
     });
-    tools.carried = carried;
     let verdict = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
     verdict.expect("a verdict with findings is a verdict")
 }
@@ -1595,32 +1197,17 @@ fn assert_fails_with(verdict: &Verdict, late: &str) {
 }
 
 // Goal: findings followed by a late no verdict fail, even with the code owner's approval of the
-// head, and show both the findings and what was not judged; for each late step: a mutant that
-// timed out, carried evidence of another tree or that cannot be read, review threads that
-// cannot be read, and a rule-path file that does not parse.
+// head, and show both the findings and what was not judged; for each late step: review threads
+// that cannot be read, and a rule-path file that does not parse.
 #[test]
 fn findings_survive_a_late_no_verdict() {
     let case = Case::new("late");
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     declare_module(&case.head(), "extra");
-    write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
-    assert_fails_with(&settled_with_findings(&case, &OWNER_APPROVED, None), "timed out");
-    fs::remove_file(case.head().join("lints/src/fake-timeout.txt")).unwrap();
-    let carried = case.place.path("carried");
-    for (tree, from) in [("base", case.base()), ("head", case.head())] {
-        let _copy = Scratch::copy_of(&from, &carried.join(tree)).expect("copied");
-    }
-    let observations = Observations { head: "another tree".to_owned(), ..Observations::default() };
-    fs::write(carried.join(carry::OBSERVATIONS), observations.to_json()).expect("writable");
-    let evidence = carry::Carried::read(&carried);
-    let mismatch = settled_with_findings(&case, &OWNER_APPROVED, Some(evidence));
-    assert_fails_with(&mismatch, "another head tree");
-    let unread = Some(Err("cannot read the carried evidence".to_owned()));
-    assert_fails_with(&settled_with_findings(&case, &OWNER_APPROVED, unread), "carried evidence");
     let broken = BrokenThreads(OWNER_APPROVED);
-    assert_fails_with(&settled_with_findings(&case, &broken, None), "502 for the review threads");
+    assert_fails_with(&settled_with_findings(&case, &broken), "502 for the review threads");
     write(&case.head(), "xtask/src/tidy/text.rs", "fn broken( {\n");
-    let unparsed = settled_with_findings(&case, &OWNER_APPROVED, None);
+    let unparsed = settled_with_findings(&case, &OWNER_APPROVED);
     assert_fails_with(&unparsed, "does not parse");
 }
 
@@ -1640,65 +1227,6 @@ fn a_manifest_in_a_rule_path_needs_the_code_owner() {
     assert!(app.unproven.iter().any(|what| what.contains(reason)), "{:?}", app.unproven);
     let owner = run(&FakeReviews { approval: Some(("owner", "head")), ..APPROVED });
     assert!(owner.line().starts_with("ratchet: pass (edit)"), "{}", owner.summary());
-}
-
-// Goal: missed mutants in one workspace stay findings when another workspace's mutants time
-// out.
-#[test]
-fn one_workspace_s_timeout_keeps_another_s_misses() {
-    let case = Case::new("timeout-misses");
-    write(&case.head(), "xtask/src/tidy/text.rs", "fn rule() {}\n");
-    write(&case.head(), "src/fake-missed.txt", "xtask/src/tidy/text.rs:1:1: fake\n");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&case.head(), "extra");
-    write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:1:1: fake\n");
-    let tools = case.tools(&HONEST, &OWNER_APPROVED);
-    let outcome = settled(&case.base(), &tools, check_all(&case.base(), &case.head(), &tools));
-    let verdict = outcome.expect("the misses are a verdict");
-    assert_eq!(found(&verdict), vec![(Check::Mutants, "xtask/src/tidy/text.rs:1:1".to_owned())]);
-    assert!(verdict.failed.iter().any(|why| why.contains("timed out")), "{:?}", verdict.failed);
-    assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.line());
-}
-
-/// Asserts that `verdict`, settled with the code owner's approval, fails on `finding` and
-/// lists `late` among what it could not judge.
-fn assert_fails_on(verdict: &Verdict, finding: (Check, &str), late: &str) {
-    assert!(verdict.line().starts_with("ratchet: fail"), "{}", verdict.summary());
-    let expected = (finding.0, finding.1.to_owned());
-    assert!(found(verdict).contains(&expected), "{:?} in {}", expected, verdict.summary());
-    assert!(verdict.failed.iter().any(|why| why.contains(late)), "{late}: {:?}", verdict.failed);
-}
-
-// Goal: two probes: with the code owner's approval, each fails and shows what it found. A
-// missed mutant and a timeout in one workspace (exit 3, as cargo-mutants 27.1.0 gives it) keep
-// the miss, and a miss counts though a rule-path file does not parse, so the diff cannot be
-// classified. The other probes are the next two tests.
-#[test]
-fn the_reviewer_s_round_12_probes_fail() {
-    let case = Case::new("round-12-miss-timeout");
-    let two = "fn a() -> bool { true }\nfn b() -> bool { false }\n";
-    write(&case.head(), "lints/src/extra.rs", two);
-    declare_module(&case.head(), "extra");
-    let listing = "src/extra.rs:1:1: fake\nsrc/extra.rs:2:1: fake\n";
-    write(&case.head(), "lints/src/fake-mutants.txt", listing);
-    write(&case.head(), "lints/src/fake-missed.txt", "src/extra.rs:1:1: fake\n");
-    write(&case.head(), "lints/src/fake-timeout.txt", "src/extra.rs:2:1: fake\n");
-    let approved = case.tools(&HONEST, &OWNER_APPROVED);
-    let settle = |tools: &Tools<'_>| {
-        let verdict = settled(&case.base(), tools, check_all(&case.base(), &case.head(), tools));
-        verdict.expect("a verdict with a finding")
-    };
-    let both = settle(&approved);
-    assert_fails_on(&both, (Check::Mutants, "lints/src/extra.rs:1:1"), "timed out");
-    let undeclared = Case::new("round-12-classify");
-    write(&undeclared.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&undeclared.head(), "extra");
-    write(&undeclared.head(), "lints/src/fake-missed.txt", "src/extra.rs:1:1: fake\n");
-    write(&undeclared.head(), "lints/src/undeclared.rs", "fn broken( {\n");
-    let tools = undeclared.tools(&HONEST, &OWNER_APPROVED);
-    let raw = check_all(&undeclared.base(), &undeclared.head(), &tools);
-    let unclassified = settled(&undeclared.base(), &tools, raw).expect("a verdict");
-    assert_fails_on(&unclassified, (Check::Mutants, "lints/src/extra.rs:1:1"), "does not parse");
 }
 
 // Goal: the steps that need no observations run when the observations fail. A rule-set
@@ -1764,7 +1292,7 @@ fn findings_fail_when_the_approval_cannot_be_read() {
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
     declare_module(&case.head(), "extra");
     let broken = BrokenReviews(OWNER_APPROVED);
-    assert_fails_with(&settled_with_findings(&case, &broken, None), "502 for the reviews");
+    assert_fails_with(&settled_with_findings(&case, &broken), "502 for the reviews");
 }
 
 // Goal: a base without tidy fixtures, or without lint UI cases, fails the corpus step that
@@ -1819,9 +1347,8 @@ fn a_symlinked_head_keeps_its_findings() {
 }
 
 // Goal: a failure that the head chooses in a late phase of `observe` drops nothing observed
-// before it. With a tidy loosening and the code owner's approval, a rule file that holds the
-// null mutant's comment, and a deleted `lints/Cargo.lock`, each still fail on the corpus's
-// findings, with the failed phase listed.
+// before it. With a tidy loosening and the code owner's approval, a deleted `lints/Cargo.lock`
+// still fails on the corpus's findings, with the failed phase listed.
 #[test]
 fn the_reviewer_s_round_14_probes_fail() {
     let probe = |name: &str, extra: &str, lock: bool| {
@@ -1837,13 +1364,6 @@ fn the_reviewer_s_round_14_probes_fail() {
         let verdict = settled(&case.base(), &tools, raw).expect("a verdict with findings");
         (observed.failures, verdict)
     };
-    let null = "fn extra() -> bool { true }\n\
-                // The ratchet's null mutant: a change that alters no behaviour.\n";
-    let (failures, commented) = probe("round-14-null", null, true);
-    assert!(failures.iter().any(|(step, _)| *step == Step::NullRun), "{failures:?}");
-    assert!(commented.line().starts_with("ratchet: fail"), "{}", commented.summary());
-    assert!(commented.findings.iter().any(|finding| finding.check == Check::TidyCorpus));
-    assert!(commented.failed.iter().any(|why| why.contains("already holds the null mutant")));
     let (unread, unlocked) = probe("round-14-lock", "fn extra() -> bool { true }\n", false);
     assert!(unread.iter().any(|(step, _)| *step == Step::LintLibrary), "{unread:?}");
     assert!(unlocked.line().starts_with("ratchet: fail"), "{}", unlocked.summary());
@@ -1852,7 +1372,7 @@ fn the_reviewer_s_round_14_probes_fail() {
 }
 
 // Goal: a head file named `lints/src/\xff.rs`, which is not valid UTF-8, does not panic the
-// judge or the carry check. It is a form the ratchet refuses: beside a tidy loosening, with the
+// judge. It is a form the ratchet refuses: beside a tidy loosening, with the
 // code owner's approval, the verdict fails on the corpus's findings; without one, the approval
 // settles it into a pass that names it.
 // Where the file system refuses the name (macOS), the head holds no such file to refuse.
@@ -1876,17 +1396,13 @@ fn a_name_that_is_not_utf8_is_refused() {
     assert!(passed.line().starts_with("ratchet: pass"), "{}", passed.summary());
     let named = passed.notes.iter().any(|note| note.contains(refusal));
     assert_eq!(named, held, "{}", passed.summary());
-    let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
-    let paths: Vec<&str> = diff.iter().map(|(path, _, _)| path.as_str()).collect();
-    assert_eq!(paths, ["docs/RULES.md"], "the refused name is not compared");
 }
 
 // Goal: the base holds a valid file named `lints/src/\xff.rs`, spelled like the escape, and the
-// head keeps it and adds the name that is not valid UTF-8 with the same key. Neither the carry
-// check nor the judge panics: the key is no changed path, and the head is refused for the
-// clash, as for a new rule path whose name is not ASCII. A Rust file that `lib.rs` does not
-// declare is outside the dialect in the base, so no approval settles that probe; with a text
-// file, a code owner's approval settles both.
+// head keeps it and adds the name that is not valid UTF-8 with the same key. The judge does not
+// panic: the key is no changed path, and the head is refused for the clash, as for a new rule path
+// whose name is not ASCII. A Rust file that `lib.rs` does not declare is outside the dialect in the
+// base, so no approval settles that probe; with a text file, a code owner's approval settles both.
 // Where the file system refuses the name (macOS), the head refuses the valid name alone, as a
 // rule path that spells an escape, and everything else holds as before.
 #[test]
@@ -1902,9 +1418,6 @@ fn a_clash_against_the_base_is_refused() {
         let odd = OsStr::from_bytes(&odd_bytes);
         let held = write_odd(&case.head().join("lints/src").join(odd), "fn hidden() {}\n");
         write(&case.head(), &format!("lints/src/caf\u{e9}.{extension}"), "fn accented() {}\n");
-        let diff = carry::rule_diff(&case.base(), &case.head()).expect("the trees are read");
-        let paths: Vec<&str> = diff.iter().map(|(path, _, _)| path.as_str()).collect();
-        assert_eq!(paths, ["docs/RULES.md"], "no refused key is compared");
         let spelled_why =
             if held { "is the key of two names" } else { "is a rule path whose name" };
         let refusals = [
@@ -1998,7 +1511,7 @@ fn assert_never_passes(tools: &Tools<'_>, raw: Verdict, what: &str) {
 
 // Goal: no failure drops a finding, and the owner's approval never turns a dropped one into a
 // pass. The faults act at the steps' real read and record points. Every step reaches its body
-// or says why, with observations, without them and with carried evidence that cannot be read.
+// or says why, with observations and without them.
 // For every step S that fails, S's failure is listed, and the judge runs three times: every
 // other step finds, each its own finding, on the same route as when nothing finds; S alone
 // finds, then fails; nothing finds (ADR-20261202-0814). So for every pair of S and a step T that
@@ -2018,15 +1531,11 @@ fn no_failed_step_drops_another_step_s_finding() {
     let case = fault_case("faults");
     let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
     let (base, head) = (case.base(), case.head());
-    let (observed, carried) = observed_and_carried(&case, &tools);
-    tools.carried = Some(carry::Carried::read(&carried));
+    let observed = observed_cleanly(&base, &head, &tools);
     let clean = judge_all(&base, &head, &observed, &tools);
     assert!(clean.findings.is_empty() && clean.failed.is_empty(), "{}", clean.summary());
     assert_eq!(clean.reached, STEPS, "with everything to read, every step reaches its body");
     assert_accounted(&judge_unobserved(&base, &head, &tools, "lost"), "without observations");
-    tools.carried = Some(Err("the carried evidence cannot be read".to_owned()));
-    assert_accounted(&judge_all(&base, &head, &observed, &tools), "unreadable carried evidence");
-    tools.carried = Some(carry::Carried::read(&carried));
     let failing = half(&STEPS, Half::First);
     assert_failures_keep_findings(
         (&base, &head),
@@ -2044,9 +1553,7 @@ fn no_failed_step_drops_another_step_s_finding_second_half() {
     let case = fault_case("faults-second-half");
     let mut tools = case.tools(&HONEST, &OWNER_APPROVED);
     let (base, head) = (case.base(), case.head());
-    let (observed, carried) = observed_and_carried(&case, &tools);
-    tools.carried = Some(carry::Carried::read(&carried));
-    assert!(tools.carried.as_ref().is_some_and(Result::is_ok), "the carried evidence is read");
+    let observed = observed_cleanly(&base, &head, &tools);
     let failing = half(&STEPS, Half::Second);
     assert_failures_keep_findings(
         (&base, &head),
@@ -2098,14 +1605,12 @@ fn half<T>(items: &[T], which: Half) -> &[T] {
 
 /// The phases of `observe` that the fault-injection tests make fail, each with whether the seed
 /// is fixed. The last runs as CI runs it, without a fixed seed.
-const OBSERVE_FAULTS: [(Step, bool); 8] = [
+const OBSERVE_FAULTS: [(Step, bool); 6] = [
     (Step::Observations, true),
     (Step::TidyCorpus, true),
     (Step::LintLibrary, true),
     (Step::LintCases, true),
     (Step::LintHeadCases, true),
-    (Step::Mutants, true),
-    (Step::NullRun, true),
     (Step::Observations, false),
 ];
 
@@ -2117,28 +1622,12 @@ fn other_steps() -> Vec<Vec<Step>> {
     others
 }
 
-/// The case of the fault-injection tests: a head that adds a lint source with one mutant.
+/// The case of the fault-injection tests: a head that adds a lint source.
 fn fault_case(name: &str) -> Case {
     let case = Case::new(name);
     write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    write(&case.head(), "lints/src/fake-mutants.txt", "src/extra.rs:1:1: fake\n");
     declare_module(&case.head(), "extra");
     case
-}
-
-/// Observes `case` cleanly with `tools`, and carries the observations and both trees as the
-/// observing job does. Returns the observations and the directory they are carried in.
-fn observed_and_carried(case: &Case, tools: &Tools<'_>) -> (Observations, PathBuf) {
-    let (base, head) = (case.base(), case.head());
-    let observed = observed_cleanly(&base, &head, tools);
-    let carried = case.place.path("carried");
-    for (tree, from) in [("base", &base), ("head", &head)] {
-        let _copy = Scratch::copy_of(from, &carried.join(tree)).expect("copied");
-    }
-    let observations = carried.join(carry::OBSERVATIONS);
-    fs::write(&observations, observed.to_json()).expect("writable");
-    assert!(observations.is_file(), "the observations are carried");
-    (observed, carried)
 }
 
 /// The route a judge run took: the steps that reached their bodies, those that skipped them and
@@ -2322,7 +1811,8 @@ fn the_head_xtask_is_built_from_the_head() {
 #[test]
 fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let case = Case::new("command-line");
-    // A core change: the owner reviews, so no review and no mutants are needed for a verdict.
+    // A core change: the owner reviews, so no review is needed for a verdict. `--no-mutants`
+    // is accepted and changes nothing, as long as the workflows pass it.
     write(&case.head(), "xtask/expect-budget.txt", "0\n\n");
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
@@ -2350,9 +1840,7 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
     let honest_args = ["--no-review", "--head-xtask", honest_path.as_str()];
     let loose_args = ["--no-review", "--head-xtask", loose_path.as_str()];
     // A skipped review check is missing evidence, which no review by the owner stands in for: a
-    // local run that skips it gives no verdict. Mutation testing that is off (`--no-mutants`, as
-    // in CI) is no part of the verdict (ADR-20261204-2002), so the skipped review check is the one
-    // thing unproven.
+    // local run that skips it gives no verdict, and it is the one thing unproven.
     let (code, line) = run(&base, &honest_args);
     assert_eq!(code, Some(2), "{line}");
     assert!(line.starts_with("ratchet: no verdict (additive), 1 thing(s) unproven"), "{line}");
@@ -2386,18 +1874,12 @@ fn the_command_line_reports_the_verdict_in_its_exit_code() {
 // Goal: CI's `CARGO_TERM_COLOR: always` changes no observation. Run with it in its
 // environment, beside a cargo that colors what it prints for people while it is set, the
 // ratchet's `observe` records plain output, the same as with color off, so the judge can read
-// the lint diagnostics of the end-to-end runs. A second pair of runs adds mutation testing,
-// with a `--list` that is colored whatever the ratchet sets, as from a tool that ignores
-// `CARGO_TERM_COLOR`: the ratchet reads both mutants from it, and the count, which the
-// observations record, is the plain listing's.
+// the lint diagnostics of the end-to-end runs.
 #[test]
 fn color_in_the_environment_changes_no_observation() {
     let case = Case::new("color");
     // A change under `lints/`, so that the lint steps run.
     set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
-    // And a source file, so that cargo-mutants lists a mutant.
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&case.head(), "extra");
     let real = env::var("CARGO_BIN_EXE_xtask").expect("cargo sets CARGO_BIN_EXE_xtask");
     let bin = case.place.path("bin");
     fs::create_dir_all(&bin).expect("writable");
@@ -2405,14 +1887,9 @@ fn color_in_the_environment_changes_no_observation() {
     let honest = executable(&case.place.path("honest.sh"), &fake_xtask(NOTHING, "any", NOTHING));
     let path = env::var("PATH").expect("tests run with a PATH");
     let observations = case.place.path("observations.json");
-    let observe = |color: &str, mutants: bool| {
-        let mut command = Command::new(&real);
-        let _options = command.args(["ratchet", "observe"]);
-        if !mutants {
-            let _off = command.arg("--no-mutants");
-        }
-        let output = command
-            .arg("--out")
+    let observe = |color: &str| {
+        let output = Command::new(&real)
+            .args(["ratchet", "observe", "--out"])
             .arg(&observations)
             .arg("--base")
             .arg(case.base())
@@ -2424,7 +1901,6 @@ fn color_in_the_environment_changes_no_observation() {
             .arg(case.place.path("work"))
             .env("PATH", format!("{}:{path}", bin.display()))
             .env("CARGO_TERM_COLOR", color)
-            .env("FAKE_LIST_COLOR", color)
             .current_dir(case.base())
             .output()
             .expect("xtask runs");
@@ -2432,27 +1908,22 @@ fn color_in_the_environment_changes_no_observation() {
         assert_eq!(output.status.code(), Some(0), "observe ran: {stderr}");
         fs::read_to_string(&observations).expect("observe writes its observations")
     };
-    for mutants in [false, true] {
-        let colored = observe("always", mutants);
-        assert!(colored.contains("a fake lint"), "the head's dylint ran");
-        let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
-        let escaped = escapes.iter().any(|escape| colored.contains(escape));
-        assert!(!escaped, "the observations hold the color escapes of what the tools printed");
-        let listed = colored.replace(char::is_whitespace, "").contains("\"listed\":\"2\"");
-        assert_eq!(listed, mutants, "cargo-mutants listed both mutants, in color");
-        assert_eq!(colored, observe("never", mutants), "color changes no observation");
-    }
+    let colored = observe("always");
+    assert!(colored.contains("a fake lint"), "the head's dylint ran");
+    let escapes = ["\\u001b", "\\u001B", "\u{1b}"];
+    let escaped = escapes.iter().any(|escape| colored.contains(escape));
+    assert!(!escaped, "the observations hold the color escapes of what the tools printed");
+    assert_eq!(colored, observe("never"), "color changes no observation");
 }
 
-// Goal: an approval of the head commit by a code owner turns what the ratchet cannot prove (a
-// hunk without a mutant) into notes, so a rule-only PR needs the owner and never the bypass;
-// an approval of an earlier commit, or by someone else, does not.
+// Goal: an approval of the head commit by a code owner turns what the ratchet cannot prove (an
+// edit, with no reviewer app set up) into notes, so a rule-only PR needs the owner and never
+// the bypass; an approval of an earlier commit, or by someone else, does not.
 #[test]
 fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     let case = Case::new("approval");
-    write(&case.head(), "lints/src/extra.rs", "fn extra() -> bool { true }\n");
-    declare_module(&case.head(), "extra");
-    write(&case.head(), "lints/src/fake-mutants.txt", "");
+    // The fake lint library is a data file, so a changed one is an edit.
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
     let verdict = |approval: Option<(&'static str, &'static str)>| {
         let reviews = FakeReviews { approval, ..REVIEWED };
         let mut tools = case.tools(&HONEST, &reviews);
@@ -2468,7 +1939,7 @@ fn a_code_owner_approval_stands_in_for_what_is_unproven() {
     assert_eq!(unapproved.unproven.len(), 1, "{}", unapproved.summary());
     let approved = verdict(Some(("owner", "head")));
     assert!(approved.owner_approved && approved.unproven.is_empty(), "{}", approved.summary());
-    assert_eq!(approved.line(), "ratchet: pass (additive)");
+    assert_eq!(approved.line(), "ratchet: pass (edit)");
     assert!(approved.notes.iter().any(|note| note.contains("approval of the head stands in")));
     assert_eq!(verdict(Some(("owner", "earlier"))).unproven.len(), 1, "an earlier commit");
     assert_eq!(verdict(Some(("someone", "head"))).unproven.len(), 1, "not a code owner");
@@ -2510,15 +1981,14 @@ fn apply(head: &Path, diff: &canonical::Diff) {
     }
 }
 
-/// The tools of a canonical run: the real cargo and dylint, no mutation testing, as CI runs the
-/// ratchet (ADR-20261204-2002), scratch output in `work`, and the review of a pull request
-/// nobody reviewed, with no reviewer app set up.
+/// The tools of a canonical run: the real cargo and dylint, as CI runs the ratchet, scratch
+/// output in `work`, and the review of a pull request nobody reviewed, with no reviewer app set
+/// up.
 fn real_tools(work: PathBuf) -> Tools<'static> {
     Tools {
         head_xtask: None,
         cargo: "cargo".into(),
         work,
-        mutants: false,
         review: Some(ReviewSource {
             reviews: &Unreviewed,
             pull: 1,
@@ -2529,8 +1999,6 @@ fn real_tools(work: PathBuf) -> Tools<'static> {
         commits: None,
         pr_head: None,
         commit: None,
-        carried: None,
-        prior: None,
         faults: Faults::default(),
     }
 }
@@ -2545,7 +2013,7 @@ struct Canonical {
 /// and the head a copy with the canonical `diff` applied; no rules document is written, since
 /// none is committed (ADR-20261201-1517). The pull request's run observes and judges. The merge
 /// group's run then observes the queued merge and judges it; its base has moved on outside the
-/// rule paths. Neither tests mutants, as CI's runs do not (`guardrails.yml`).
+/// rule paths.
 fn run_canonical(diff: &canonical::Diff) -> Canonical {
     let place = Temporary::new(&format!("canonical-{}", diff.name));
     let checkout = xtask::workspace_root();
@@ -2574,22 +2042,18 @@ fn run_canonical(diff: &canonical::Diff) -> Canonical {
     Canonical { pull_request, merge_group }
 }
 
-/// Asserts what a canonical run must show: both verdicts additive passes, with mutation testing
-/// off and no part of them.
+/// Asserts what a canonical run must show: both verdicts additive passes.
 fn assert_canonical(run: &Canonical) {
     for verdict in [&run.pull_request, &run.merge_group] {
         assert_eq!(verdict.line_after(), "ratchet: pass (additive)", "{}", verdict.summary());
-        assert!(!verdict.checks.contains(&Check::Mutants), "mutants: {}", verdict.summary());
-        let off = verdict.notes.iter().any(|note| note.starts_with("Mutation testing is off"));
-        assert!(off, "the verdict says mutation testing is off: {}", verdict.summary());
     }
 }
 
 // Goal: the ratchet is complete for a canonical new text rule. The full ratchet, with real
 // tools, on this checkout plus the rule, its dispatch call, its registry row and its two
-// fixtures, passes as additive with no review; and so does the merge group's run. Neither tests
-// mutants, as CI does not (ADR-20261204-2002). The clock is no input of a test (ADR-0005), so
-// the queue's time is measured from the timestamps of the output lines.
+// fixtures, passes as additive with no review; and so does the merge group's run. The clock is
+// no input of a test (ADR-0005), so the queue's time is measured from the timestamps of the
+// output lines.
 #[test]
 #[ignore = "runs the full ratchet with real cargo and dylint for minutes, past nextest's \
             limit; run it with `cargo test --locked -p xtask --test ratchet -- --ignored \
@@ -2600,8 +2064,8 @@ fn canonical_new_text_rule_passes_as_additive() {
 
 // Goal: the ratchet is complete for a canonical new lint. The full ratchet, with real tools,
 // on this checkout plus the lint, its registration and a UI case, passes as additive with no
-// review; and so does the merge group's run, both without mutants; the time is measured
-// outside, as for the text rule.
+// review; and so does the merge group's run; the time is measured outside, as for the text
+// rule.
 #[test]
 #[ignore = "runs the full ratchet with real cargo and dylint for minutes, past nextest's \
             limit; run it with `cargo test --locked -p xtask --test ratchet -- --ignored \

@@ -1,8 +1,6 @@
 /target/
 /lints/target/
 .DS_Store
-/mutants.out/
-/mutants.out.old/
 /.claude/worktrees/
 
 # Bazel: convenience links, machine-local settings, and bazelisk.

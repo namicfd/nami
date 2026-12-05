@@ -29,23 +29,16 @@ use crate::dylint;
 use crate::dylint::FNV_OFFSET;
 
 /// Paths below the root that the walk never enters or lists as files: version control, build
-/// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`),
-/// cargo-mutants' output, and Claude Code's worktrees (`.claude/worktrees/`: other checkouts,
+/// output, Bazel's convenience links (`.bazel/`, `--symlink_prefix` in `.bazelrc`), and
+/// Claude Code's worktrees (`.claude/worktrees/`: other checkouts,
 /// and the cache that `bazel/bazel.sh` shares between them). Git ignores them at the root:
 /// `.git` by design, and the others
 /// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
 /// skipped otherwise; a directory or file at one other than `.git` is refused when git tracks
 /// it or a path below it, and skipped otherwise. A scratch copy never holds any of them.
-const SKIPPED_AT_ROOT: [&str; 7] = [
-    ".git",
-    ".bazel",
-    ".claude/worktrees",
-    "target",
-    "lints/target",
-    "mutants.out",
-    "mutants.out.old",
-];
+const SKIPPED_AT_ROOT: [&str; 5] =
+    [".git", ".bazel", ".claude/worktrees", "target", "lints/target"];
 
 /// Upper bound on the directories one walk visits (`TIGER_STYLE.md`, Put a limit on
 /// everything).
@@ -450,8 +443,7 @@ pub struct Scratch {
 
 impl Scratch {
     /// Copies the regular files of `source` to `destination`, which is emptied first, with
-    /// their permissions: a script that a test runs must stay executable in the copy, or the
-    /// null mutant's run of the tests fails for a reason that is no source text.
+    /// their permissions: a script that the head's tools run must stay executable in the copy.
     ///
     /// # Errors
     ///
@@ -599,7 +591,7 @@ mod tests {
         unix::fs::symlink("xtask", tree.root().join("target")).unwrap();
         tree.write("lints/kept.rs", "kept");
         unix::fs::symlink("/elsewhere", tree.root().join("lints/target")).unwrap();
-        unix::fs::symlink("/elsewhere", tree.root().join("mutants.out")).unwrap();
+        unix::fs::symlink("/elsewhere", tree.root().join(".bazel")).unwrap();
         let untracked = entries(tree.root()).unwrap();
         let skipped: Vec<&str> = untracked.keys().map(String::as_str).collect();
         assert_eq!(skipped, ["lints/kept.rs", "xtask/src/a.rs"], "untracked links are skipped");
@@ -623,9 +615,7 @@ mod tests {
         tree.write("xtask/src/a.rs", "a");
         tree.write("target/x.rs", "committed");
         tree.write("target/debug/built", "built");
-        tree.write("lints/target/release/built", "built");
-        tree.write("mutants.out", "a file");
-        tree.write("mutants.out.old/log", "a log");
+        tree.write("lints/target", "a file");
         // Bazel's convenience links point into its output base, outside the tree.
         tree.write(".bazel/x", "committed");
         unix::fs::symlink("/elsewhere", tree.root().join(".bazel/bin")).unwrap();
@@ -637,20 +627,13 @@ mod tests {
         let paths: Vec<String> = entries(tree.root()).unwrap().into_keys().collect();
         let kept = [".claude/settings.json", "xtask/src/a.rs"];
         assert_eq!(paths, kept, "nothing at a skipped name is listed");
-        let committed = [
-            ".bazel/x",
-            ".claude/worktrees/bazel-cache/x",
-            "lints/target/release/built",
-            "mutants.out",
-            "mutants.out.old/log",
-            "target/x.rs",
-        ];
+        let committed =
+            [".bazel/x", ".claude/worktrees/bazel-cache/x", "lints/target", "target/x.rs"];
         let mut add = vec!["add", "--force", "--"];
         add.extend(committed);
         git(tree.root(), &add);
         let refused = super::refused(tree.root()).unwrap();
-        let skipped =
-            [".bazel", ".claude/worktrees", "lints/target", "mutants.out", "mutants.out.old"];
+        let skipped = [".bazel", ".claude/worktrees", "lints/target"];
         let expected = skipped
             .into_iter()
             .chain(["target"])
@@ -664,7 +647,7 @@ mod tests {
         assert_eq!(refused, expected);
         let found = entries(tree.root()).unwrap();
         assert!(!found.contains_key("target/x.rs"), "a refused directory is not entered");
-        let file = found.get("mutants.out");
+        let file = found.get("lints/target");
         assert!(
             matches!(file, Some(Entry::Refused { content, .. }) if content == b"a file"),
             "a refused file keeps its bytes: {file:?}"

@@ -5,7 +5,7 @@
 //! the base's code. The head's code can lie in what it prints; the threat model covers that.
 //! What the judge cannot read is no verdict, never a pass.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fmt, fs};
 
@@ -20,22 +20,18 @@ const FORMAT: &str = "4";
 /// One run of a head tool on one base case.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
-    /// The base case: a fixture or UI case path, `lints/ui`, or a workspace for mutants.
+    /// The base case: a fixture or UI case path, or `lints/ui`.
     pub subject: String,
     /// Where the case was planted in the head tree, if it was.
     pub placement: String,
-    /// What ran: `file`, `tree`, `library`, `dylint` or `mutants`.
+    /// What ran: `file`, `tree`, `library` or `dylint`.
     pub mode: String,
     /// The exit code, or `None` if the program was killed by a signal.
     pub exit: Option<i32>,
-    /// What it printed on stdout, or why a tidy run could not start; a mutation or null-mutant
-    /// run keeps only its last 40 non-blank lines, joined by ` | `.
+    /// What it printed on stdout, or why a tidy run could not start.
     pub stdout: String,
-    /// What it printed on stderr, plus stdout's non-JSON lines for the lint library's run; a
-    /// mutation or null-mutant run keeps only its last 40 non-blank lines, joined by ` | `.
+    /// What it printed on stderr, plus stdout's non-JSON lines for the lint library's run.
     pub stderr: String,
-    /// Files it left, by name; `None` for a file that was not there.
-    pub files: BTreeMap<String, Option<String>>,
 }
 
 /// Everything one observation of the head recorded.
@@ -156,26 +152,14 @@ impl Observations {
 /// One recorded run as a JSON object, the form [`run_from`] reads back.
 fn run_json(run: &Run) -> String {
     let exit = run.exit.map_or_else(|| "null".to_owned(), |code| code.to_string());
-    let files: Vec<String> = run
-        .files
-        .iter()
-        .map(|(name, text)| {
-            format!(
-                "{}:{}",
-                json::quote(name),
-                text.as_deref().map_or_else(|| "null".to_owned(), json::quote)
-            )
-        })
-        .collect();
     format!(
         "{{\"subject\":{},\"placement\":{},\"mode\":{},\"exit\":{exit},\
-         \"stdout\":{},\"stderr\":{},\"files\":{{{}}}}}",
+         \"stdout\":{},\"stderr\":{}}}",
         json::quote(&run.subject),
         json::quote(&run.placement),
         json::quote(&run.mode),
         json::quote(&run.stdout),
-        json::quote(&run.stderr),
-        files.join(",")
+        json::quote(&run.stderr)
     )
 }
 
@@ -199,7 +183,8 @@ fn text_of(value: &Value, key: &str) -> Result<String, String> {
         .ok_or_else(|| format!("an observation has no text `{key}`"))
 }
 
-/// Reads one recorded run back from its JSON object.
+/// Reads one recorded run back from its JSON object. A `files` member, which observations
+/// written before the ratchet's mutation testing was removed hold, is not read.
 fn run_from(value: &Value) -> Result<Run, String> {
     let exit = match value.get("exit") {
         Some(Value::Null) => None,
@@ -208,18 +193,6 @@ fn run_from(value: &Value) -> Result<Run, String> {
         }
         _ => return Err("a run has no `exit`".to_owned()),
     };
-    let mut files = BTreeMap::new();
-    let members = value.get("files").and_then(Value::as_object).ok_or("a run has no `files`")?;
-    for (name, member) in members {
-        let content = match member {
-            Value::Null => None,
-            Value::String(text) => Some(text.clone()),
-            Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
-                return Err(format!("the file `{name}` of a run is not text"));
-            }
-        };
-        let _replaced = files.insert(name.clone(), content);
-    }
     Ok(Run {
         subject: text_of(value, "subject")?,
         placement: text_of(value, "placement")?,
@@ -227,7 +200,6 @@ fn run_from(value: &Value) -> Result<Run, String> {
         exit,
         stdout: text_of(value, "stdout")?,
         stderr: text_of(value, "stderr")?,
-        files,
     })
 }
 
@@ -273,7 +245,6 @@ pub fn corpus_fingerprint(base: &Path) -> Result<(String, u32), String> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
     use std::path::Path;
 
     use super::{Observations, Run, Step, corpus_fingerprint};
@@ -287,10 +258,6 @@ mod tests {
             exit,
             stdout: "line \"one\"\n".to_owned(),
             stderr: "a.rs:1: error[a]: b\n".to_owned(),
-            files: BTreeMap::from([
-                ("missed.txt".to_owned(), None),
-                ("outcomes.json".to_owned(), Some("{}".to_owned())),
-            ]),
         }
     }
 
@@ -306,15 +273,19 @@ mod tests {
             commit: "ef".to_owned(),
             pr_head: String::new(),
             runs: vec![run(Some(2)), run(None)],
-            failures: vec![(Step::NullRun, "lints: \"quoted\"".to_owned())],
+            failures: vec![(Step::LintLibrary, "lints: \"quoted\"".to_owned())],
         };
         assert_eq!(Observations::from_json(&observations.to_json()), Ok(observations.clone()));
         assert_eq!(observations.runs_of("xtask/fixtures/tidy/a.fires.fixture", "file").count(), 2);
         assert_eq!(
-            observations.failures_of(Step::NullRun).collect::<Vec<_>>(),
+            observations.failures_of(Step::LintLibrary).collect::<Vec<_>>(),
             ["lints: \"quoted\""]
         );
-        assert_eq!(observations.failures_of(Step::Mutants).count(), 0, "only the step's failures");
+        assert_eq!(
+            observations.failures_of(Step::LintCases).count(),
+            0,
+            "only the step's failures"
+        );
         assert!(Observations::from_json("{}").is_err());
         assert!(
             Observations::from_json(
@@ -324,7 +295,7 @@ mod tests {
         );
         let broken = observations.to_json().replace("\"exit\":2", "\"exit\":\"2\"");
         assert!(Observations::from_json(&broken).unwrap_err().contains("exit"));
-        let unknown = observations.to_json().replace("\"null mutant\"", "\"nothing\"");
+        let unknown = observations.to_json().replace("\"lint library\"", "\"nothing\"");
         assert!(Observations::from_json(&unknown).unwrap_err().contains("no step is named"));
         let silent = observations.to_json().replace("\"lints: \\\"quoted\\\"\"", "\"\"");
         assert!(Observations::from_json(&silent).unwrap_err().contains("says no reason"));

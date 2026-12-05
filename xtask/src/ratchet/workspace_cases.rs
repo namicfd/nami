@@ -35,7 +35,7 @@
 //! headers, so a head written to recognise a case could pass it. That takes code whose only
 //! purpose is to defeat the check, which the threat model leaves to review (ADR-0022, point 4).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::{fs, io};
 
@@ -316,7 +316,6 @@ fn run_tidy(head_xtask: &Path, case: &Case, tree: &Path) -> Run {
         exit: output.as_ref().ok().and_then(|finished| finished.status.code()),
         stdout: output.as_ref().map_or_else(ToString::to_string, |done| lossy(&done.stdout)),
         stderr: output.as_ref().map_or_else(|_| String::new(), |done| lossy(&done.stderr)),
-        files: BTreeMap::new(),
     }
 }
 
