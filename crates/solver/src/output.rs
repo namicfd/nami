@@ -83,8 +83,8 @@ const VALUE_BYTES: u64 = 8;
 const CHUNK_VALUES: usize = 512;
 
 /// The bytes of the header lines `time = …` and `steps = …`, at most: each output formats them
-/// on the stack. The longest time, such as `-1.2345678901234567e-308`, takes 24 bytes, and the
-/// largest step count 20.
+/// on the stack. The longest time, a time not negative such as `1.2345678901234567e-308`, takes
+/// 23 bytes, and the largest step count 20.
 const MOMENT_BYTES_MAX: usize = 64;
 
 /// The bytes that an output's path stays under: the standard library opens a shorter path
