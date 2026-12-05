@@ -757,6 +757,26 @@ fn a_gate_that_cannot_start_is_a_failed_gate() {
     assert!(!gate_state(&worktree).join("passed").exists(), "and nothing passed");
 }
 
+// Goal: a checkout with a Bazel build but no pinned bazelisk fails the stop, with a message that
+// names the fix, and never falls back to `just` (ADR-20261205-1211). Method: a scratch checkout
+// with `MODULE.bazel`, and a `PATH` without any bazelisk.
+#[test]
+fn a_bazel_build_without_bazelisk_fails_the_stop() {
+    let scratch = Scratch::new("stop-no-bazelisk");
+    scratch.git(&["switch", "--quiet", "--create", "work"]);
+    scratch.write("MODULE.bazel", "module(name = \"nami\")\n");
+    let system_path = env::var_os("PATH").expect("PATH is set");
+    let others = env::split_paths(&system_path).filter(|entry| !entry.join("bazelisk").exists());
+    let entries = iter::once(scratch.directory.join("bin")).chain(others);
+    let path = PathBuf::from(env::join_paths(entries).expect("the entries join"));
+    let payload = format!(r#"{{"session_id":"s1","cwd":"{}"}}"#, scratch.root().display());
+    let blocked = scratch.hook("stop", &payload, &[("PATH", path.as_path())]);
+    let stderr = String::from_utf8_lossy(&blocked.stderr);
+    assert_eq!(blocked.status.code(), Some(2), "the stop is blocked: {stderr}");
+    assert!(stderr.contains("Install the pinned bazelisk at `~/.cargo/bin/bazelisk`"), "{stderr}");
+    assert!(!scratch.root().join("target/just-calls").exists(), "and `just` never ran");
+}
+
 // Goal: an edit in another worktree of the project's repository is checked by that worktree's
 // own `cargo xtask tidy --file`, with the toolchain it pins, whatever the `cwd` says; session
 // start reports on the `cwd`'s worktree. Method: PostToolUse and SessionStart payloads; the fake

@@ -8,7 +8,8 @@
 #
 # Every result is cached by its inputs, so a tree that already passed, by this script or by any
 # `bazel test` with the same config, passes again in seconds. The Claude Code stop hook runs this
-# script when the checkout has it and the pinned bazelisk (xtask/src/hook.rs), with BAZEL unset.
+# script in every checkout with MODULE.bazel, with BAZEL unset, and fails without running it
+# when the pinned bazelisk is missing (xtask/src/hook.rs, ADR-20261205-1211).
 # BAZEL names the bazel to run, bazel/bazel.sh unless set.
 set -euo pipefail
 

@@ -239,10 +239,11 @@ fingerprint; and it would need a cache per trust level. Nothing of it was built.
 ## The stop hook
 
 The Claude Code stop hook (`xtask/src/hook.rs`) runs `bazel/check.sh` in place of
-`just check dylint` when the checkout has `MODULE.bazel` and `bazel/check.sh` and the pinned
-bazelisk (by sha256) is on `PATH` or in `tools-local/`. Its skip rules (the merge base's tree, the last tree that
-passed) and its three blocks are unchanged. Otherwise it runs `just check dylint`, and its
-block message says why Bazel did not run.
+`just check dylint` when the checkout has `MODULE.bazel`. Without the pinned bazelisk (by
+sha256) on `PATH` or in `tools-local/`, the gate fails, and its message says how to install it
+(Setup above); it never falls back to `just` (ADR-20261205-1211). Its skip rules (the merge
+base's tree, the last tree that passed) and its three blocks are unchanged. A checkout without
+`MODULE.bazel` runs `just check dylint`, and its block message says why Bazel did not run.
 
 Timings at a load of 12 to 15: a tree the hook has not recorded but whose checks Bazel has
 cached (an undone edit, or a tree another worktree passed) 4.4 to 6.7 s, against 13.8 to

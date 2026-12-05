@@ -47,9 +47,10 @@ Claude Code hooks (`.claude/settings.json`) give you feedback as you work (ADR-0
   rules that need only that file. Manifests, ADRs and `TIGER_STYLE.md` are checked too. Fix what is reported straight away.
 - **Before every Bash command,** a command that holds a heredoc is refused (see Workflow).
 - **Before you stop,** `just check` and `just dylint` run, unless your tree equals `main` or the
-  last tree that passed. Where the checkout has a Bazel build and the pinned bazelisk, the
-  hook runs their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from
-  any earlier run, count (ADR-20261204-1031). A failure sends you back to work, up to three times in a row. After that
+  last tree that passed. Where the checkout has a Bazel build (`MODULE.bazel`), the hook runs
+  their Bazel equivalent, `bazel/check.sh`, instead: results that Bazel cached, from any
+  earlier run, count (ADR-20261204-1031). Without the pinned bazelisk it fails and says how
+  to install it; it never falls back to `just` (ADR-20261205-1211). A failure sends you back to work, up to three times in a row. After that
   the hook lets you stop and tells the human that the work is not done.
 
 ## Repository map
