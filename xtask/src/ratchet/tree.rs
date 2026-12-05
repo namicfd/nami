@@ -23,8 +23,9 @@
 //! - a key that two names map to.
 
 use std::collections::{BTreeMap, BTreeSet, btree_map};
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
-use std::{fs, io};
+use std::{env, fs, io};
 
 use crate::dylint;
 use crate::dylint::FNV_OFFSET;
@@ -37,7 +38,8 @@ use crate::dylint::FNV_OFFSET;
 /// through `.gitignore`, as directories only. A
 /// symbolic link at one is listed when git tracks it or cannot say ([`index_at`]), and
 /// skipped otherwise; a directory or file at one other than `.git` is refused when git tracks
-/// it or a path below it, and skipped otherwise. A scratch copy never holds any of them.
+/// it or a path below it, and skipped otherwise. A scratch copy holds none of them but the
+/// `.git` that [`Scratch::checkout_of`] makes.
 const SKIPPED_AT_ROOT: [&str; 5] =
     [".git", ".bazel", ".claude/worktrees", "target", "lints/target"];
 
@@ -366,10 +368,18 @@ const GIT_VARIABLES: [&str; 7] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
-/// What git runs with when it makes a scratch copy a checkout ([`Scratch::checkout_of`]): no
-/// configuration of the user's or the system's, so no hook, signing or template of theirs
-/// applies, and a fixed author and committer at a fixed date, so the commit is the same on
-/// every machine for the same tree, including a CI runner that has no git identity.
+/// The prefix of the variables that git reads. [`Scratch::checkout_of`] withholds every
+/// variable that starts with it from git: besides [`GIT_VARIABLES`], those that pass on
+/// configuration (`GIT_CONFIG_COUNT` with its keys and values, `GIT_CONFIG_PARAMETERS`) or a
+/// template, and those that put objects or refs outside the copy (`GIT_OBJECT_DIRECTORY`,
+/// `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`).
+const GIT_PREFIX: &str = "GIT_";
+
+/// What git runs with when it makes a scratch copy a checkout ([`Scratch::checkout_of`]), once
+/// every variable of [`GIT_PREFIX`] is withheld: no configuration of the user's or the
+/// system's, so no hook, signing or encoding of theirs applies, and a fixed author and
+/// committer at a fixed date, so the commit is the same on every machine for the same tree,
+/// including a CI runner that has no git identity.
 const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 8] = [
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -382,10 +392,10 @@ const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 8] = [
 ];
 
 /// The git commands that make a scratch copy a checkout of what it holds: a repository at its
-/// root, and one commit of every file, ignored ones too, since the copy holds only what the
-/// tree it copies holds.
+/// root, made from no template, so it holds no hook, and one commit of every file, ignored ones
+/// too, since the copy holds only what the tree it copies holds.
 const SCRATCH_GIT_STEPS: [&[&str]; 3] = [
-    &["init", "--quiet"],
+    &["init", "--quiet", "--template="],
     &["add", "--all", "--force"],
     &["commit", "--quiet", "--no-verify", "--allow-empty", "--message", "The scratch copy"],
 ];
@@ -498,10 +508,10 @@ impl Scratch {
     }
 
     /// Copies `source` as [`Scratch::copy_of`] does, and makes the copy a git checkout of what
-    /// it holds ([`SCRATCH_GIT_STEPS`], run with [`SCRATCH_GIT_ENVIRONMENT`] and without
-    /// [`GIT_VARIABLES`]): a build script that records the commit, as `crates/solver/build.rs`
-    /// does (ADR-0041), fails outside a checkout, and the head's `xtask dylint` builds every
-    /// crate of the copy. git changes nothing outside the copy.
+    /// it holds ([`SCRATCH_GIT_STEPS`], run with [`SCRATCH_GIT_ENVIRONMENT`] and without any
+    /// variable of [`GIT_PREFIX`]): a build script that records the commit, as
+    /// `crates/solver/build.rs` does (ADR-0041), fails outside a checkout, and the head's
+    /// `xtask dylint` builds every crate of the copy. git writes nothing outside the copy.
     ///
     /// # Errors
     ///
@@ -509,9 +519,17 @@ impl Scratch {
     pub fn checkout_of(source: &Path, destination: &Path) -> io::Result<Self> {
         let scratch = Self::copy_of(source, destination)?;
         assert!(!scratch.root.join(".git").exists(), "a fresh copy holds no `.git`");
+        let inherited: Vec<OsString> = env::vars_os()
+            .map(|(variable, _)| variable)
+            .filter(|variable| variable.as_encoded_bytes().starts_with(GIT_PREFIX.as_bytes()))
+            .collect();
+        assert!(
+            GIT_VARIABLES.iter().all(|variable| variable.starts_with(GIT_PREFIX)),
+            "withholding the prefix withholds every variable that points git elsewhere"
+        );
         for arguments in SCRATCH_GIT_STEPS {
             let mut command = super::command("git", &scratch.root);
-            for variable in GIT_VARIABLES {
+            for variable in &inherited {
                 let _withheld = command.env_remove(variable);
             }
             let _command = command.envs(SCRATCH_GIT_ENVIRONMENT).args(arguments);
@@ -976,7 +994,7 @@ mod tests {
 
     // Goal: a scratch checkout is a git checkout of its own, whose top level is the copy, whose
     // commit holds every copied file, ignored ones too, with nothing changed, and whose commit
-    // is the same for the same tree wherever and whenever it is made.
+    // is the known one for the tree, whoever makes it and when.
     #[test]
     fn scratch_checkouts_commit_the_copy_deterministically() {
         let source = Temporary::new("ratchet-checkout-source");
@@ -1003,7 +1021,10 @@ mod tests {
             assert_eq!(tracked, ".gitignore\nCargo.toml\nkept.log\n", "every file is committed");
             heads.push(output(copy.root(), &["rev-parse", "HEAD"]));
         }
-        assert_eq!(heads[0], heads[1], "the same tree gives the same commit");
+        // The commit of this tree by the fixed author, committer and date: a git with an
+        // identity, a date or a configuration of its own would make another.
+        let known = "badc097105c4e776d4279b725adc17925813f9a9\n";
+        assert_eq!(heads, [known, known], "the same tree gives the same, known commit");
     }
 
     // Goal: only plain relative paths may be planted: no root, no parent and no empty path.
