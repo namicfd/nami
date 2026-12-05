@@ -383,7 +383,8 @@
         "bans-and-file-rules",
         "miri",
         "m0-restart",
-        "m0-wire-references"
+        "m0-wire-references",
+        "taskui-task-model"
       ],
       "owner_paths": [
         "justfile",
