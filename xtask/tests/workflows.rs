@@ -6,9 +6,9 @@
 //! keys are indented by four, and a step's command is a `run:` line or the lines of its `run: |`
 //! block. A workflow in any other shape fails these tests.
 
-use std::fs;
 use std::ops::Range;
 use std::path::Path;
+use std::{fs, mem};
 
 /// The text of the file at `relative` from the repository root.
 fn read(relative: &str) -> String {
@@ -154,6 +154,50 @@ fn ci_gate_runs_test_integrity() {
     assert_eq!(fallbacks, 2, "the base, and only the bootstrap fallback: {:?}", job.lines);
     let stale = job.lines.iter().any(|line| line.contains("pull_request.base.sha"));
     assert!(!stale, "the job names no stale base: {:?}", job.lines);
+}
+
+// Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
+// command's failure with `cargo xtask way-out`, so that `just check` names the way out
+// (ADR-0033, point 8).
+#[test]
+fn check_recipes_name_the_way_out() {
+    let justfile = read("justfile");
+    let check = justfile.lines().find(|line| line.starts_with("check:")).expect("a `check` recipe");
+    let recipes: Vec<&str> = check.trim_start_matches("check:").split_whitespace().collect();
+    assert!(recipes.contains(&"tidy"), "`check` runs tidy: {check}");
+    for recipe in recipes.into_iter().filter(|recipe| *recipe != "tidy") {
+        let commands = recipe_commands(&justfile, recipe);
+        assert!(!commands.is_empty(), "`{recipe}` runs a command");
+        for command in &commands {
+            assert!(
+                command.contains("cargo xtask way-out"),
+                "`{recipe}` names the way out: {command}"
+            );
+        }
+    }
+}
+
+/// The commands of the justfile recipe `name`: its indented lines, each continued line joined.
+fn recipe_commands(justfile: &str, name: &str) -> Vec<String> {
+    let header = format!("{name}:");
+    let body = justfile
+        .lines()
+        .skip_while(|line| !line.starts_with(header.as_str()))
+        .skip(1)
+        .take_while(|line| line.starts_with(' '));
+    let mut commands = Vec::new();
+    let mut current = String::new();
+    for line in body {
+        let trimmed = line.trim();
+        if let Some(head) = trimmed.strip_suffix('\\') {
+            current.push_str(head);
+            continue;
+        }
+        current.push_str(trimmed);
+        commands.push(mem::take(&mut current));
+    }
+    assert!(current.is_empty(), "`{name}` ends with a whole command");
+    commands
 }
 
 // Goal: every job of `ci` that runs the workspace's tests, taskui's renders among them, first

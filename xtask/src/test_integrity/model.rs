@@ -667,9 +667,30 @@ fn leading_attributes(tokens: TokenStream) -> (TokenStream, String) {
     (attributes, naming.join(" "))
 }
 
+/// The attributes that change neither whether an item is compiled nor whether a test runs: a
+/// `cfg_attr` that applies only these, each named by one identifier, gates nothing, as in the
+/// crate roots' `#![cfg_attr(not(test), no_std)]`. Any other attribute, a path such as
+/// `tool::name` included, may be a macro that removes the item, so it counts.
+const HARMLESS: [&str; 13] = [
+    "no_std",
+    "no_main",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "doc",
+    "inline",
+    "cold",
+    "must_use",
+    "deprecated",
+    "repr",
+];
+
 /// The predicates in `tokens`, at any depth: of `cfg(..)`, `cfg_attr(..)` and `cfg!(..)`. A
 /// `cfg` or `cfg_attr` that is none of these is the predicate `?` and the tokens around it, so
-/// that a form the check cannot split still counts.
+/// that a form the check cannot split still counts. A `cfg_attr` that applies only [`HARMLESS`]
+/// attributes has no predicate here.
 pub(crate) fn token_predicates(tokens: TokenStream) -> Vec<String> {
     let mut found = Vec::new();
     for sequence in sequences(tokens) {
@@ -679,6 +700,9 @@ pub(crate) fn token_predicates(tokens: TokenStream) -> Vec<String> {
                 continue;
             }
             let next = sequence.get(index + 1);
+            if name.as_deref() == Some("cfg_attr") && applies_only_harmless(next) {
+                continue;
+            }
             let is_bang = next.is_some_and(|after| is_punct(after, '!'));
             let predicate = match (next, sequence.get(index + 2)) {
                 (Some(TokenTree::Group(group)), _)
@@ -696,6 +720,29 @@ pub(crate) fn token_predicates(tokens: TokenStream) -> Vec<String> {
         }
     }
     found
+}
+
+/// True if `arguments`, the group after a `cfg_attr`, applies at least one attribute, and only
+/// [`HARMLESS`] ones.
+fn applies_only_harmless(arguments: Option<&TokenTree>) -> bool {
+    let Some(TokenTree::Group(group)) = arguments else {
+        return false;
+    };
+    let parts = split_commas(group.stream());
+    let attributes = parts.get(1..).unwrap_or_default();
+    group.delimiter() == Delimiter::Parenthesis
+        && !attributes.is_empty()
+        && attributes.iter().all(is_harmless)
+}
+
+/// True if `attribute`, the tokens of one attribute, is a [`HARMLESS`] one named by one
+/// identifier.
+fn is_harmless(attribute: &TokenStream) -> bool {
+    let trees: Vec<TokenTree> = attribute.clone().into_iter().collect();
+    let is_path = trees.get(1).is_some_and(|tree| is_punct(tree, ':'));
+    let known =
+        trees.first().and_then(ident_name).is_some_and(|word| HARMLESS.contains(&word.as_str()));
+    known && !is_path
 }
 
 /// The name of `tree` if it is an identifier, its raw prefix left out.

@@ -413,6 +413,30 @@ fn gates_in_items_need_the_label() {
     }
 }
 
+// Goal: a `cfg_attr` that applies only attributes which neither remove an item nor skip a test
+// gates nothing: under the crate roots' `#![cfg_attr(not(test), no_std)]`, a new test in an
+// unchanged `#[cfg(test)] mod tests` passes, in the root and in a file below a `mod`, and so
+// does a gained `cfg_attr(.., allow(..))`. One that applies `cfg`, or an attribute named by a
+// path, still needs the label (ADR-20261202-1021, point 4).
+#[test]
+fn harmless_configuration_attributes_are_no_gate() {
+    let header = "#![cfg_attr(not(test), no_std)]\n";
+    let one = tests("#[test]\nfn a() {}");
+    let two = tests("#[test]\nfn a() {}\n#[test]\nfn b() {}");
+    passes_alone("a new test in the root", &format!("{header}{one}"), &format!("{header}{two}"));
+    let root = (PATH, "#![cfg_attr(not(test), no_std)]\npub mod io;\n");
+    let below = "crates/a/src/io.rs";
+    let found = compared_trees(&[root, (below, &one)], &[root, (below, &two)]);
+    assert!(found.is_empty(), "a new test below a `mod`: {found:#?}");
+    let lint = |gate: &str| tests(&format!("#[test]\n{gate}\nfn a() {{}}"));
+    let allowed = "#[cfg_attr(feature = \"x\", allow(dead_code))]";
+    passes_alone("a gained `allow`", &lint(""), &lint(allowed));
+    let gated = "#[cfg_attr(feature = \"x\", cfg(feature = \"y\"))]";
+    needs_label("a `cfg_attr` that applies `cfg`", &lint(""), &lint(gated));
+    let tool = "#[cfg_attr(feature = \"x\", tool::allow)]";
+    needs_label("an attribute named by a path", &lint(""), &lint(tool));
+}
+
 // Goal: what the check cannot decide counts as a gained gate: a predicate inside a macro whose
 // tokens it cannot split, and a gate whose position shifts because a statement was inserted
 // above it (ADR-20261202-1021, point 4: when in doubt, it counts).

@@ -25,7 +25,10 @@
 //!   `orphan-module` rule closes this (strict-rust task `bans-and-file-rules`): every `.rs` file is
 //!   then reached from a crate root, or is a root itself;
 //! - a float literal is compared by value, not by its place: a new factor beside a kept literal
-//!   passes, and literals in the helpers that a test calls are not compared.
+//!   passes, and literals in the helpers that a test calls are not compared;
+//! - Cargo's `test = false`, `harness = false` and `autotests = false` switch tests off without a
+//!   finding: they are left to the code owner's review of every manifest (ADR-20261202-1021, point
+//!   8).
 
 pub(crate) mod cargo;
 pub(crate) mod compare;
