@@ -263,7 +263,7 @@
         "mesh::ghost::tests::periodic_fill_wraps_both_ends",
         "mesh::ghost::tests::every_ghost_cell_is_written"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-config",
