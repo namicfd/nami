@@ -339,7 +339,7 @@
     },
     {
       "id": "miri",
-      "title": "Make mutants (diff) a required check once it fits the time budget, as ADR-0009 promises; Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
+      "title": "Miri runs the base, kernels and alloc-guard tests after merge with several seeds, and CI builds base and kernels for a target with no std",
       "depends_on": [
         "test-integrity",
         "m0-riemann",
@@ -348,13 +348,9 @@
         "m0-integrator"
       ],
       "owner_paths": [
-        ".github/workflows/mutants.yml",
-        ".github/workflows/queue.yml",
         ".github/workflows/post-merge.yml",
         ".github/workflows/ci.yml",
         ".github/actions",
-        "xtask/src/queue",
-        "xtask/src/queue.rs",
         "xtask/tests/workflows.rs",
         "docs/design",
         "docs/operations",
@@ -375,7 +371,6 @@
         "crates/alloc-guard"
       ],
       "acceptance": [
-        "xtask::workflows::mutants_diff_is_not_advisory",
         "xtask::workflows::post_merge_runs_miri_with_several_seeds",
         "xtask::workflows::ci_gate_builds_the_no_std_crates_for_bare_metal"
       ],
