@@ -84,11 +84,9 @@ non-negotiables or the rules in "When a check fails": those hold in full.
 - **Simple means less machinery, not quieter failure.** Build nothing special to soften a
   failure: no quiet skips, shadow or side-by-side runs, trial periods or extra toggles. Let it
   fail hard, and keep one plain switch or fallback to go back. Caches and the like are
-  optimisations: without them everything still works, only slower. Old and new, two paths of
-  one job with the new meant to replace the old, never both run for the same check, whatever
-  the goal, GitHub's runners included: switch over, and keep one switch back. A base-versus-head
-  comparison that is itself the check, such as the ratchet's, is not side by side
-  (ADR-20261205-0442). Do not add an expensive check, such as mutation testing, to every PR,
+  optimisations: without them everything still works, only slower. Old and new never run side
+  by side, whatever the goal, GitHub's runners included: switch over, with one switch back
+  that a person flips (ADR-20261205-0442 defines old and new and its exceptions). Do not add an expensive check, such as mutation testing, to every PR,
   or make one blocking there, unless it becomes very cheap; until ADR-20261204-2002 is
   superseded, no mutation testing runs on a PR.
   Reviewers do not ask for such machinery. Failing hard means a check fires: a skip or toggle

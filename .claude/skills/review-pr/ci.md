@@ -140,10 +140,9 @@ Each reviewer ends with a `FINDINGS … END` block.
      such machinery gets a finding that asks for the simpler design: let it fail hard, with
      one plain switch or fallback back, or run the expensive check less often than on every
      pull request (the ADR's points 2 and 5). A pull request that runs old and new side by
-     side (two paths of one job, the new meant to replace the old, both run for the same
-     check) gets that finding whatever its reason, GitHub's runners included: switch over,
-     with one switch back. A base-versus-head comparison that is itself the check, such as
-     the base gate's or the ratchet's, is not side by side (ADR-20261205-0442). The blocking
+     side, or falls back to the old path automatically, gets that finding whatever its
+     reason, GitHub's runners included: switch over, with one switch back that a person flips
+     (ADR-20261205-0442 defines old and new and its exceptions). The blocking
      cases above are unchanged (ADR-20261204-1959's point 8): failing hard means a check fires, never that one is
      silenced, so a skip or toggle that silences a check, weakens it or skips a test still
      blocks, and a finding that is a blocking case still blocks whatever its fix.
