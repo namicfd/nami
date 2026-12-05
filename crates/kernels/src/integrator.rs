@@ -204,7 +204,7 @@ mod tests {
     }
 
     // Goal: consistency. Every table integrates du/dt = c to u + c Δt: the weights of its
-    // stages add up to one step. A table with a wrong β or γ fails this. The data are dyadic,
+    // stages add up to one step. A table whose weights do not fails this. The data are dyadic,
     // and the result is compared bit for bit.
     #[test]
     fn every_table_integrates_a_constant_rate_exactly() {
