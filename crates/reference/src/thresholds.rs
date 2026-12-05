@@ -157,6 +157,11 @@ pub const OVERSHOOT_CONSTANT: f64 = 6.0;
 /// is a whole number. The factor lowers the bound by a step only when Q lies within 4ε Q above
 /// a whole number, and the reference runs' quotients are at least 1/9 above a whole number
 /// (see [`COURANT_NUMBER`]).
+///
+/// The same factor bounds the count from above, at ⌈Q (1 + this)⌉: a correct step may be up
+/// to 4u shorter than the exact one, so its count up to 4u higher, and 1 + 4ε covers that with
+/// Q's own 4u. When the exact quotient is a whole number, the bound leaves room for the one
+/// short step that rounding may add.
 pub const STEP_COUNT_ROUNDING: f64 = 4.0 * f64::EPSILON;
 
 const _: () = assert!(COURANT_NUMBER < 1.0, "upwind at ν = 1 is an exact shift (COURANT_NUMBER)");

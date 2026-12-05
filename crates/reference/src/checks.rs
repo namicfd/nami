@@ -15,8 +15,9 @@
 //!
 //! The checks that compare with an exact solution, and the boundary checks, come with the
 //! system's references (`docs/exec-plans/active/m0-advection/plan.md`, `m0-reference-advection`).
-//! The self-tests below prove each check on a bad scheme that fails it (`schemes`), and on the
-//! shift scheme and upwind, which pass.
+//! The self-tests below prove each check on a bad scheme that fails it (`schemes`), and on upwind,
+//! which passes every check. The shift scheme, upwind at ν = 1, passes every check but the step
+//! count, whose limit it breaks by stepping at ν = 1.
 
 mod invariants;
 #[cfg(test)]
@@ -41,7 +42,8 @@ pub enum Check {
     Finite,
     /// The total mass Σ ū Δx changes by no more than the round-off of the steps taken.
     Conservation,
-    /// The scheme takes at least as many steps as ν Δx / |a| allows.
+    /// The scheme takes the steps of length ν Δx / |a| that reach the end time: not fewer, and
+    /// up to round-off not more.
     StepCount,
     /// Two runs of the same problem agree bitwise.
     Determinism,
@@ -126,7 +128,9 @@ pub struct Case {
 
 impl Case {
     /// A case, asserting the run conditions: at least two resolutions, none coarser than
-    /// [`CELLS_COARSEST`], in increasing order, and a positive end time.
+    /// [`CELLS_COARSEST`], each a power of two (as `crate::thresholds::COURANT_NUMBER` and
+    /// `crate::thresholds::STEP_COUNT_ROUNDING` assume), in increasing order, and a positive end
+    /// time.
     #[must_use]
     pub fn new(label: &'static str, end_time: f64, initials: Box<[Initial]>) -> Self {
         assert!(end_time.is_finite(), "the end time {end_time} of {label} is finite");
@@ -137,6 +141,7 @@ impl Case {
             let cells = initial.cells().value();
             assert!(cells >= CELLS_COARSEST, "{label} runs at N = {cells}, coarser than 32");
             assert!(cells > cells_previous, "the resolutions of {label} increase");
+            assert!(cells.is_power_of_two(), "{label} runs at N = {cells}, not a power of two");
             cells_previous = cells;
         }
         Self { label, end_time, initials }
@@ -239,7 +244,6 @@ impl Report {
         let mut checks: Vec<Check> = self.failures.iter().map(|failure| failure.check).collect();
         checks.sort_unstable();
         checks.dedup();
-        assert!(checks.len() <= self.failures.len(), "each failure names one check");
         checks.into_boxed_slice()
     }
 
@@ -286,7 +290,9 @@ pub(crate) fn run<S: Scheme>(
     label: &str,
 ) -> Result<Run, Failure> {
     assert!(end_time > 0.0, "a run ends after time 0");
+    assert!(end_time.is_finite(), "a run ends at a finite time");
     let mut scheme = S::new(problem);
+    assert_eq!(scheme.steps(), 0, "a new scheme has taken no step");
     scheme.advance_to(end_time);
     let averages: Box<[f64]> = scheme.cell_averages().into();
     assert_eq!(averages.len(), problem.initial().averages().len(), "a run keeps its cells");
@@ -314,7 +320,7 @@ pub(crate) fn describe(problem: &Problem<'_>, label: &str) -> String {
     assert!(!label.is_empty(), "a case has a name");
     assert!(problem.cells().value() >= CELLS_COARSEST, "a check runs at N ≥ 32");
     format!(
-        "{label}, N = {}, a = {}, along {:?}",
+        "{label}, N = {}, a = {}, along {}",
         problem.cells().value(),
         problem.speed(),
         problem.axis()

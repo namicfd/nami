@@ -9,6 +9,8 @@
 //! The initial data reaches a scheme only as cell averages ([`Initial`]). The profile they came
 //! from stays private to `reference`, so a scheme cannot evaluate the exact solution.
 
+use core::fmt;
+
 use base::index::CellCount;
 
 /// The axis of the 3D data model that a 1D problem lies along (ADR-0042, point 4).
@@ -27,11 +29,24 @@ impl Axis {
     pub const ALL: [Self; 3] = [Self::AlongX, Self::AlongY, Self::AlongZ];
 }
 
+impl fmt::Display for Axis {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let letter = match self {
+            Self::AlongX => "x",
+            Self::AlongY => "y",
+            Self::AlongZ => "z",
+        };
+        f.write_str(letter)
+    }
+}
+
 /// A boundary type that a combination can declare.
 ///
-/// Each type gets its own reference (ADR-0007, Rules for writing references), and the mapping
-/// from declared types to boundary checks is an exhaustive `match`, so a new variant does not
-/// compile without its check.
+/// Each type is to get its own reference (ADR-0007, Rules for writing references). The generic
+/// checks do not read the declared boundaries: the mapping from declared types to boundary
+/// checks, an exhaustive `match` so that a new variant does not compile without its check, and
+/// the periodic check come with `m0-reference-advection`
+/// (`docs/exec-plans/active/m0-advection/plan.md`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Boundary {
     /// Periodic on [0, 1): the cell after the last is the first.
@@ -47,7 +62,8 @@ pub struct Properties {
     /// Whether the scheme is monotone, so that no cell average leaves the range of the initial
     /// data (the maximum principle).
     pub monotone: bool,
-    /// The boundary types the combination supports, each checked by its own reference.
+    /// The boundary types the combination supports. The boundary checks they select come with
+    /// `m0-reference-advection`; the generic checks of `crate::checks` do not read them.
     pub boundaries: &'static [Boundary],
 }
 
@@ -64,8 +80,6 @@ impl Initial {
     /// Wraps the cell averages of a profile, asserting that each is finite.
     pub(crate) fn new(averages: Box<[f64]>) -> Self {
         assert!(!averages.is_empty(), "the initial data has at least one cell");
-        let cells = CellCount::from_usize(averages.len());
-        assert!(cells.value() > 0, "the cell count of the initial data is positive");
         for (position, average) in averages.iter().enumerate() {
             assert!(average.is_finite(), "the initial average {average} at {position} is finite");
         }
@@ -75,7 +89,6 @@ impl Initial {
     /// The initial data reflected about x = ½: cell i takes the average of cell N − 1 − i.
     pub(crate) fn mirrored(&self) -> Self {
         let reversed: Box<[f64]> = self.averages.iter().rev().copied().collect();
-        assert_eq!(reversed.len(), self.averages.len(), "the mirror keeps every cell");
         Self::new(reversed)
     }
 

@@ -51,6 +51,9 @@ pub(crate) enum Defect {
     NonMonotone,
     /// Reports the wave-speed bound |a| / 2.
     SpeedUnderestimated,
+    /// Counts two steps for each step it takes, as if it counted the stages of a two-stage
+    /// integrator.
+    CountsStages,
 }
 
 /// Chooses the defect of an [`Upwind`] scheme at compile time, since [`Scheme::new`] takes
@@ -86,6 +89,7 @@ flaws! {
     LargeStep => LargeStep,
     NonMonotone => NonMonotone,
     SpeedUnderestimated => SpeedUnderestimated,
+    CountsStages => CountsStages,
 }
 
 /// Whether a step is a whole step or the shortened last one.
@@ -192,7 +196,7 @@ impl<F: Flaw> Upwind<F> {
     fn step(&mut self, step: f64, length: StepLength) {
         assert!(step > 0.0, "a step moves time forward");
         assert!(self.steps < STEP_LIMIT, "a run takes at most STEP_LIMIT steps");
-        self.steps += 1;
+        self.steps += if F::DEFECT == Defect::CountsStages { 2 } else { 1 };
         self.wave_speed = if F::DEFECT == Defect::SpeedUnderestimated {
             self.speed.abs() / 2.0
         } else {

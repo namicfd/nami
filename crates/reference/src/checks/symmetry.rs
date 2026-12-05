@@ -64,7 +64,6 @@ pub(super) fn rotation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
         let along_x = run::<S>(&problem, case.end_time(), Check::Rotation, case.label())?;
         for axis in [Axis::AlongY, Axis::AlongZ] {
             let rotated = Problem::new(axis, problem.speed(), problem.courant(), problem.initial());
-            assert_ne!(rotated.axis(), Axis::AlongX, "the rotated run lies along y or z");
             let along = run::<S>(&rotated, case.end_time(), Check::Rotation, case.label())?;
             let context = describe(&rotated, case.label());
             compare(&along_x, &along.averages, Comparison::Same).map_err(|difference| Failure {

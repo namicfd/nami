@@ -51,8 +51,15 @@ pub(super) fn conservation<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
     })
 }
 
-/// The scheme takes at least ⌈Q (1 − 4ε)⌉ steps, with Q = t |a| / (ν Δx)
+/// The scheme takes from ⌈Q (1 − 4ε)⌉ to ⌈Q (1 + 4ε)⌉ steps, with Q = t |a| / (ν Δx)
 /// (`crate::thresholds::STEP_COUNT_ROUNDING`).
+///
+/// The lower bound catches a step longer than ν Δx / |a|. The upper bound catches a count above
+/// the steps taken, such as one that counts stages, which would loosen the conservation and
+/// overshoot bounds, both proportional to the count. A correct step is at most 4u shorter than
+/// the exact one, so the same factor bounds its count from above: the plan fixes the step at
+/// ν Δx / |a|, and only the last is shortened. Where Q is within 4ε Q of a whole number the
+/// bounds are one step apart; elsewhere, as in every reference run, both are ⌈Q⌉.
 ///
 /// Q is computed as t |a| N / ν: with |a| = 1 and N a power of two, its only rounding is the
 /// division, within the three the threshold counts.
@@ -63,14 +70,18 @@ pub(super) fn step_count<S: Scheme>(cases: &[Case]) -> Result<(), Failure> {
         let cells = f64::from(problem.cells().value());
         let quotient = case.end_time() * problem.speed().abs() * cells / problem.courant();
         let steps_least = (quotient * (1.0 - STEP_COUNT_ROUNDING)).ceil();
+        let steps_most = (quotient * (1.0 + STEP_COUNT_ROUNDING)).ceil();
         assert!(steps_least >= 1.0, "a run to a positive time takes at least one step");
-        if f64::from(finished.steps) >= steps_least {
+        assert!(steps_most - steps_least <= 1.0, "the bounds are at most one step apart");
+        let steps = f64::from(finished.steps);
+        if steps_least <= steps && steps <= steps_most {
             Ok(())
         } else {
             Err(Failure {
                 check: Check::StepCount,
                 message: format!(
-                    "{}: {} steps to t = {}, fewer than the {steps_least} that ν = {} allows",
+                    "{}: {} steps to t = {}, outside the {steps_least} to {steps_most} that ν = {} \
+                     gives",
                     describe(&problem, case.label()),
                     finished.steps,
                     case.end_time(),

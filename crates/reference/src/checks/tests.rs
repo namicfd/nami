@@ -1,20 +1,21 @@
 //! The self-tests of the generic checks: each bad scheme fails the check that targets it, and
-//! the shift scheme and upwind pass, so a check that does nothing or always fails is caught.
+//! upwind passes every check, so a check that does nothing or always fails is caught. The shift
+//! scheme, upwind at ν = 1, passes every check but the step count, whose limit it breaks.
 //!
 //! Each runs the M0 row's selection ([`select`]) on the square pulse on [0.3, 0.45), advanced
 //! by t = 0.3 at N = 32, 64 and 128, with both signs of a, and asserts the exact set of checks
 //! that fail.
 
 use super::schemes::{
-    AxisDependent, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone, Nondeterministic,
-    ProducesNan, Shift, Sound, SpeedUnderestimated, Upwind,
+    AxisDependent, CountsStages, Flaw, LargeStep, Leaks, MirrorAsymmetric, NoOp, NonMonotone,
+    Nondeterministic, ProducesNan, Shift, Sound, SpeedUnderestimated, Upwind,
 };
 use super::{Case, Check, Report, run_check, run_checks, select};
 use crate::combinations::TABLE;
 use crate::contract::{Boundary, Initial, Properties};
 
-/// The pulse's ends and the end time, as in the plan's moved-correctly check: it moves by
-/// twice its width.
+/// The ends of the unit square pulse, as in the plan's moved-correctly check: by
+/// [`END_TIME`] it moves twice its width.
 const PULSE: (f64, f64) = (0.3, 0.45);
 
 /// The end time of the pulse runs.
@@ -140,10 +141,6 @@ fn an_axis_dependent_scheme_fails() {
 fn a_nondeterministic_scheme_fails() {
     let expected = [Check::Determinism, Check::MirrorSymmetry, Check::Rotation];
     assert_failed(&report::<Nondeterministic>(), &expected);
-    assert!(
-        run_check::<Upwind<Nondeterministic>>(Check::Determinism, &cases()).is_err(),
-        "the determinism check alone catches it",
-    );
 }
 
 // Goal: a scheme that steps past the CFL limit of the configured ν fails the step count
@@ -152,6 +149,15 @@ fn a_nondeterministic_scheme_fails() {
 #[test]
 fn a_large_step_scheme_fails_the_step_count() {
     assert_failed(&report::<LargeStep>(), &[Check::StepCount]);
+}
+
+// Goal: a scheme that reports more steps than it takes fails the step count, so an overcount
+// cannot widen the conservation and overshoot bounds, which grow with the count (invariants
+// tier). Method: upwind that counts two steps for each, as if it counted the stages of a
+// two-stage integrator.
+#[test]
+fn an_overcounting_scheme_fails_the_step_count() {
+    assert_failed(&report::<CountsStages>(), &[Check::StepCount]);
 }
 
 // Goal: a scheme that overshoots fails the maximum principle (invariants tier, TVD / maximum
