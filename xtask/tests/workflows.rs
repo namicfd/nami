@@ -400,12 +400,12 @@ fn recipes_are_read_through_prefixes_and_aliases() {
 // Goal: a job that tests mutants is found in the shapes `runs_mutants` matches: a `run:` line,
 // a `- run:` line that opens the step, a line of a `run: |` block, `cargo +<toolchain> gamma
 // run`, `cargo-gamma gamma run`, a run after a listing on the same line, a job whose key has a
-// comment after it, a run (by `cargo` or by `cargo-gamma`) in a subshell, a substitution, a
-// quoted `bash -c` or against a redirection, a cargo option with or without a value (`-q`,
-// `-C xtask`, `--manifest-path`), `cargo` after a just recipe's `@` or a path, cargo-gamma by
-// its path, and a run after quoted text with a ` #` in it. A listing of the mutants (`cargo
-// gamma list`, also in a `run: >-` block and in a substitution), the install of cargo-gamma,
-// prose that names it, a step's name and a job that runs only the tests are not counted.
+// comment after it, a run (by `cargo` or by `cargo-gamma`) in a subshell, a substitution, a quoted
+// `bash -c` or against a redirection, a cargo option with or without a value (`-q`, `-C xtask`,
+// `--manifest-path`), `cargo` after a just recipe's `@` or a path, cargo-gamma by its path, and a
+// run after quoted text with a ` #` in it. A listing of the mutants (`cargo gamma list`, also in a
+// `run: >-` block and in a substitution), the install of cargo-gamma, prose that names it, a step's
+// name and a job that runs only the tests are not counted.
 #[test]
 fn mutation_jobs_are_found_in_every_shape() {
     let workflow = concat!(
@@ -470,6 +470,20 @@ fn mutation_jobs_are_found_in_every_shape() {
     assert_eq!(keys, expected, "every shape, and nothing else");
 }
 
+// Goal: a run with no subcommand is found, since gamma runs mutants when it is given none
+// (cargo-gamma 0.8.0, `docs/CMDLINE.md`, "Invoking the tool"), and a listing is not.
+#[test]
+fn a_run_without_a_subcommand_is_found() {
+    let workflow = concat!(
+        "name: x\njobs:\n",
+        "  implied:\n    steps:\n      - run: cargo gamma --workspace --shard-count 2\n",
+        "  list:\n    steps:\n      - run: cargo gamma list --workspace\n",
+    );
+    let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
+    assert_eq!(keys, ["implied"], "the run, and not the listing");
+    assert!(!keys.contains(&"list".to_owned()), "a listing runs no mutant");
+}
+
 // Goal: a line at a job key's indentation that is no key fails the reading, rather than
 // joining the job above it, where the checks would not see it as a job of its own.
 #[test]
@@ -480,12 +494,12 @@ fn a_line_at_a_jobs_indentation_that_is_no_key_fails() {
 }
 
 // Goal: no composite action's manifest at any depth under `.github/actions/` and no recipe of
-// the justfile runs cargo-mutants on a line of its own, so that such a run in CI is a line of a
+// the justfile runs cargo-gamma on a line of its own, so that such a run in CI is a line of a
 // workflow's job, where `mutation_jobs_install_software_vulkan` finds it. A job that ran
 // mutants through `uses:` of such an action or through a `just` recipe would not be found: when
 // one is added, this fails, and the check must learn to follow it. Known limits, in
-// `runs_mutants`: a script that a line calls, and a program that runs cargo-mutants itself,
-// such as the ratchet's `cargo xtask ratchet`, which mutates only `xtask` and `lints`.
+// `runs_mutants`: a script that a line calls, and a program that runs a mutation tool itself,
+// such as `cargo xtask ratchet` without `--no-mutants`, which no CI job runs.
 #[test]
 fn mutants_run_only_from_workflow_jobs() {
     let root = xtask::workspace_root();
@@ -1137,23 +1151,21 @@ fn test_recipes(justfile: &str) -> Vec<String> {
     found
 }
 
-/// True if `line`, a job's trimmed line, tests mutants with cargo-mutants: one of the commands
-/// on its command ([`command`]), split at `&&`, `||`, `;` and `|`, runs cargo-mutants
+/// True if `line`, a job's trimmed line, tests mutants with cargo-gamma: one of the commands
+/// on its command ([`command`]), split at `&&`, `||`, `;` and `|`, runs cargo-gamma
 /// ([`runs_mutants_once`]).
 ///
 /// Known limits:
-/// - A command split over lines by a trailing `\` is read line by line, so `cargo` and `mutants` on
-///   lines of their own are not matched, and a `--list` on a later line is not seen, so that
-///   command counts as a run (its job must then install the driver although it needs none, which
-///   errs on the strict side). A shell comment is read as part of the command, so a `--list` in it
-///   makes the command a listing.
+/// - A command split over lines by a trailing `\` is read line by line, so `cargo` and `gamma` on
+///   lines of their own are not matched, and a `list` on a later line is not seen, so that command
+///   counts as a run (its job must then install the driver although it needs none, which errs on
+///   the strict side). A shell comment is read as part of the command.
 /// - Only lines of a workflow's job are read, and of composite actions' manifests and the justfile,
 ///   which `mutants_run_only_from_workflow_jobs` shows run no mutants. A script that a run line
 ///   calls (in a workflow, an action's directory or a recipe) is not read, nor is a program that
-///   runs cargo-mutants itself, such as `cargo xtask ratchet`: a check of the text can always be
-///   routed around through another file (ADR-20261202-1638 makes such a route a note, not a gap).
-///   The ratchet's own runs mutate only the `xtask` and `lints` workspaces
-///   (`xtask/src/ratchet/mutants.rs`), so they run no taskui test.
+///   runs a mutation tool itself, such as `cargo xtask ratchet` without `--no-mutants`, which no CI
+///   job runs: a check of the text can always be routed around through another file
+///   (ADR-20261202-1638 makes such a route a note, not a gap).
 fn runs_mutants(line: &str) -> bool {
     let Some(command) = command(line) else {
         return false;
@@ -1167,8 +1179,10 @@ fn runs_mutants(line: &str) -> bool {
 /// cargo-gamma when a word `cargo`, or `cargo-gamma` (which, called directly, takes the
 /// subcommand `gamma` too, as cargo passes it), also after a path or a just recipe's `@`, comes
 /// before a word `gamma`, whatever options and values lie between, such as `+<toolchain>` or
-/// `-C <dir>`, and the word after that `gamma` is `run`. `cargo gamma list` only lists the
-/// mutants and runs no test.
+/// `-C <dir>`, and the word after that `gamma` is not `list`: gamma runs mutants when it is
+/// given no subcommand (cargo-gamma 0.8.0, `docs/CMDLINE.md`, "Invoking the tool"), and
+/// `cargo gamma list` only lists them. Another subcommand, such as `merge`, counts as a run,
+/// which errs on the strict side.
 fn runs_mutants_once(command: &str) -> bool {
     let separators: &[char] = &['(', ')', '"', '\'', '`', '$', '<', '>', '{', '}'];
     let words: Vec<&str> = command
@@ -1182,7 +1196,7 @@ fn runs_mutants_once(command: &str) -> bool {
     });
     let rest = program.and_then(|start| words.get(start + 1..)).unwrap_or_default();
     let gamma = rest.iter().position(|word| *word == "gamma");
-    gamma.is_some_and(|at| rest.get(at + 1) == Some(&"run"))
+    gamma.is_some_and(|at| rest.get(at + 1) != Some(&"list"))
 }
 
 /// What `line`, a job's trimmed line, is read as a command: the text after `run:` on a `run:`

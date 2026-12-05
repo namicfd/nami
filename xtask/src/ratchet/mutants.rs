@@ -9,8 +9,11 @@
 //! **Off in CI.** CI runs the ratchet with `--no-mutants`, on pull requests and in the merge
 //! queue (ADR-20261204-2002): mutation testing is then no part of the verdict, which says so
 //! in a note. The nightly `mutants (full)` run tests the rule code of `xtask` and of the lint
-//! library after merge, with cargo-gamma (ADR-20261204-1926). A local run without the flag
-//! still runs and judges everything below, with cargo-mutants, which is no longer pinned.
+//! library after merge, with cargo-gamma (ADR-20261204-1926). What follows describes a run
+//! without the flag, which no longer works: it runs cargo-mutants, which is no longer pinned,
+//! and tidy's tests refuse `NAMI_UNMUTATED_ROOT` in cargo-mutants' copy, which they no longer
+//! recognise (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3,
+//! removes this path.
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
@@ -973,8 +976,9 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
-    // The head's tidy tests read this checkout instead of cargo-mutants' copy, which holds the
-    // mutant and its marker (`crate::UNMUTATED_ROOT`).
+    // Meant for the head's tidy tests to read this checkout instead of cargo-mutants' copy, which
+    // holds the mutant and its marker; they now recognise only gamma's copy, and refuse the
+    // variable in cargo-mutants' (`crate::UNMUTATED_ROOT`).
     let unmutated = absolute(head)
         .map_err(|error| format!("cannot name the head as an absolute path: {error}"))?;
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);

@@ -60,12 +60,12 @@ jobs:
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo and dylint, as a pull request's run and then as the merge group's, without mutation
   # testing, as CI's ratchet runs (ADR-20261204-2002). They are `#[ignore]` in the gate, being
-  # past nextest's limit; here they run nightly. A failure means one of three things. The ratchet no longer passes them as additive, which is a
-  # regression. A live file no longer holds one of their anchors exactly once: the test names
-  # the anchor, to fix in `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs
-  # and the anchor after them, such as a lint between `nami_empty_match` and
-  # `nami_float_reduction`, lands their insertion out of order: move that anchor in
-  # `canonical.rs` to the new neighbour.
+  # past nextest's limit; here they run nightly. A failure means one of three things. The
+  # ratchet no longer passes them as additive, which is a regression. A live file no longer
+  # holds one of their anchors exactly once: the test names the anchor, to fix in
+  # `xtask/src/ratchet/canonical.rs`. Or a rule that sorts between theirs and the anchor after
+  # them, such as a lint between `nami_empty_match` and `nami_float_reduction`, lands their
+  # insertion out of order: move that anchor in `canonical.rs` to the new neighbour.
   ratchet-canonical:
     name: ratchet (canonical diffs)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -105,8 +105,10 @@ jobs:
     env:
       NIGHTS: 7
       # A first guess, about 3,400 xtask mutants a night: the first nights measure it. In the
-      # trial and in a local run, a mutant took 1 to 9 seconds, and a shard's cold build takes
-      # some minutes more. A shard that runs out of its 185 minutes says so; then lower this.
+      # trial a mutant took 0.57 to 1.4 seconds under libtest, and a shard's cold build takes
+      # some minutes more. A shard that runs out of its 185 minutes says so. Lowering this helps
+      # only a workspace below its cap of shards a night; at the cap, raise `PER_NIGHT_MAX` or
+      # `NIGHTS`.
       PER_SHARD: 1200
       # At most this many shards a night, one of them for `lints/`. A larger workspace gets
       # fuller shards, which may run out of time and say so; then raise this or `NIGHTS`.
@@ -180,7 +182,11 @@ jobs:
       matrix: ${{ fromJSON(needs.mutants-full-shards.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
+      # It restores a build cache and saves none: gamma builds its mutants below `target/`, and a
+      # cache with that build would not fit in the repository's 10 GB beside the others.
       - uses: ./.github/actions/setup
+        with:
+          save-build: 'false'
       # As in ci.yml's `gate (tests)`: taskui's tests render with Mesa's software Vulkan, and a
       # shard that tests a taskui mutant runs them, its baseline first. The steps are ci.yml's:
       # the packages come from `main`'s cache when it holds them.
@@ -225,13 +231,19 @@ jobs:
               fi
             fi
           fi
+      # On GitHub's runners the setup action restores a build cache, which may hold gamma's
+      # record of an earlier run: it would withdraw mutants as unviable without building them,
+      # whatever `--incremental` says.
+      - name: Remove gamma's state from an earlier run
+        run: rm -rf target/cargo-gamma lints/target/cargo-gamma
       # All of gamma's mutators, every test of each reachable test binary (no selection), under
-      # libtest, from a cold start: the checkout's fresh `target/` and `--incremental no`
-      # (ADR-20261204-1926, points 4, 7 and 8). `--min-score 100` fails the shard on any mutant
-      # that survived, timed out, ran out of memory or no test reached, and `--max-flaky 0` on
-      # one that could not be judged. `--memory off`: a runner gives gamma no cgroup of its own, and
-      # a mutant that exhausts memory fails the job. Each test binary gets at least 120 seconds.
-      # The step's limit is below the job's, so that the next steps still report and upload.
+      # libtest, from a cold start: no gamma state from an earlier run (the step above) and
+      # `--incremental no` (ADR-20261204-1926, points 4, 7 and 8). `--min-score 100` fails the
+      # shard on any mutant that survived, timed out, ran out of memory or no test reached, and
+      # `--max-flaky 0` on one that could not be judged. `--memory off`: a runner gives gamma no
+      # cgroup of its own, and a mutant that exhausts memory fails the job. Each test binary gets
+      # at least 120 seconds. The step's limit is below the job's, so that the next steps still
+      # report and upload.
       - name: cargo gamma run
         id: mutants
         timeout-minutes: 185
@@ -304,8 +316,9 @@ jobs:
           if [ -z "$status" ]; then
             echo "::error::Shard ${LABEL} ran out of its 185 minutes. Its artifact's" \
               "progress.log lists the verdicts so far: look first for mutants that survived or" \
-              "timed out. If there are none, the shards hold more mutants than fit: lower" \
-              "PER_SHARD, or raise PER_NIGHT_MAX or NIGHTS, in post-merge.yml."
+              "timed out. If there are none, the shards hold more mutants than fit: raise" \
+              "NIGHTS or PER_NIGHT_MAX, in post-merge.yml (a lower PER_SHARD helps only a" \
+              "workspace below its cap of shards a night)."
             exit 1
           fi
       - uses: actions/upload-artifact@v7
