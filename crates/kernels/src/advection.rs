@@ -233,6 +233,26 @@ mod tests {
         unreachable!("the flux must panic, not return {flux:?}");
     }
 
+    // Goal: a NaN in a transverse component of the velocity fails in the conversion to
+    // primitive variables, which sees every component, not only the normal one (checked builds).
+    #[test]
+    #[should_panic(expected = "the advection velocity must be finite")]
+    fn nan_transverse_velocity_is_rejected_by_the_conversion_to_primitive() {
+        let parameters = AdvectionParameters { velocity: [1.0, f64::NAN, 1.0] };
+        let primitive = Advection::primitive_from_conserved(Scalar { value: 1.0 }, &parameters);
+        unreachable!("the conversion must panic, not return {primitive:?}");
+    }
+
+    // Goal: a NaN in a transverse component of the velocity fails in the conversion to
+    // conserved variables, which sees every component, not only the normal one (checked builds).
+    #[test]
+    #[should_panic(expected = "the advection velocity must be finite")]
+    fn nan_transverse_velocity_is_rejected_by_the_conversion_to_conserved() {
+        let parameters = AdvectionParameters { velocity: [1.0, 1.0, f64::NAN] };
+        let conserved = Advection::conserved_from_primitive(Scalar { value: 1.0 }, &parameters);
+        unreachable!("the conversion must panic, not return {conserved:?}");
+    }
+
     // Goal: a NaN velocity fails in the bound on the signal speed (checked builds).
     #[test]
     #[should_panic(expected = "the advection velocity must be finite")]

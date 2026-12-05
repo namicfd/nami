@@ -60,7 +60,8 @@ impl Direction {
     }
 }
 
-/// A state or parameter set that has vector components, and so changes with the face frame.
+/// A state or parameter set as seen in a face frame: every state and parameter type of a system
+/// implements it, and only its vector components change.
 ///
 /// An implementation permutes each of its vectors with [`Direction::to_face_frame`] and
 /// [`Direction::to_global_frame`], and leaves its scalars as they are, so both directions are
@@ -123,7 +124,7 @@ pub trait EquationSystem {
 
 /// Guaranteed bounds on the signal speeds of the Riemann fan at one face.
 ///
-/// `slowest` is at most `fastest`. A solver that uses the bounds asserts that.
+/// `slowest` is at most `fastest`. A solver that uses the bounds must assert it.
 #[derive(Clone, Copy, Debug)]
 pub struct SignalSpeeds {
     /// A lower bound on every signal speed along the face normal.
