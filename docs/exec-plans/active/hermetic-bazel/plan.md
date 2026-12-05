@@ -97,8 +97,10 @@ without one.
   are too much for that.
 - **One switch-over.** Old and new never run side by side (ADR-20261205-0442), so every test
   moves to the hermetic environment in one PR, `hermetic-rust-tools`, which is the largest
-  task. `hermetic-test-tools` comes first with the one change that is the same for every
-  target: the copy without `cpio`, which lets the xtask tests and tidy's three checks run on an
+  task. The one thing it leaves to the next task is taskui's Vulkan driver and fonts, which the
+  test process loads rather than runs: a gap that `hermetic-taskui-lavapipe` closes.
+  `hermetic-test-tools` comes first with the one change that is the same for every target: the
+  copy without `cpio`, which lets the xtask tests and tidy's three checks run on an
   image without `cpio`. `hermetic-taskui-lavapipe` follows `hermetic-rust-tools`, whose rule
   for Ubuntu packages it reuses.
 - **`hermetic-guard` waits for `miri` too.** Its policy ADR goes in `docs/design`, which `miri`
@@ -207,7 +209,9 @@ after.
 The switch-over: every Bazel test gets the hermetic environment in this one PR. The xtask tests
 get `git`, `bash`, `openssl`, `jq` and `kill` from Bazel; the rustup tests and `//:fmt_check`
 get Rust tools that Bazel pins; every test rule sets an empty `PATH`, the crates' tests and doc
-tests included; and nothing inherits the host's environment.
+tests included; and nothing inherits the host's environment. One gap stays until the next task:
+taskui's tests still load the host's Vulkan driver and fonts, which `hermetic-taskui-lavapipe`
+pins.
 
 **The packages.** Pin `git`, `bash`, `openssl` and `jq`, which `xtask/agent-token.sh` runs and
 `xtask/tests/agent_token.rs` runs that script; `kill`, which `xtask/src/hook.rs` runs to stop a
@@ -335,7 +339,7 @@ task removes. From this task's merge to `hermetic-guard`'s, the ADR still descri
 looser setup while `main` is stricter, which loosens nothing. `hermetic-guard` amends it; this
 task does not, because `docs/design` belongs to `miri` until then.
 
-**Out of scope:** taskui's driver and fonts (next task).
+**Out of scope:** taskui's driver and fonts, the named gap above, which the next task closes.
 
 ### hermetic-taskui-lavapipe
 

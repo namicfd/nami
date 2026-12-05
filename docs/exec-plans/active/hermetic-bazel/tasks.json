@@ -16,7 +16,7 @@
     },
     {
       "id": "hermetic-rust-tools",
-      "title": "The switch-over: every Bazel test gets an empty PATH and only pinned tools (git, bash, openssl, jq and kill as Ubuntu packages; rustup, the toolchains and nextest), with no host environment or cargo configuration; doc tests run wrapped (#545)",
+      "title": "The switch-over: every Bazel test gets an empty PATH and only pinned tools (git, bash, openssl, jq and kill as Ubuntu packages; rustup, the toolchains and nextest), with no host environment or cargo configuration; doc tests run wrapped; taskui's driver and fonts follow in hermetic-taskui-lavapipe (#545)",
       "depends_on": [
         "hermetic-test-tools"
       ],
