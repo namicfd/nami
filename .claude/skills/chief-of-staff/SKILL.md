@@ -145,8 +145,11 @@ of work is yours to choose.
     the design with the fewest moving parts: let it fail hard, with one plain switch back. Do
     not propose quiet skips, shadow or side-by-side runs, trial periods, extra toggles or an
     expensive check on every PR, and push back, citing the ADR, on an agent or reviewer that
-    adds or asks for them. A skip or toggle that silences a check, weakens it or skips a test
-    still blocks (the ADR's point 8): never push back on that finding.
+    adds or asks for them. Old and new never run side by side, whatever the reason, GitHub's
+    runners included: switch over, with one switch back that a person flips
+    (ADR-20261205-0442 defines old and new and its exceptions). A skip or toggle
+    that silences a check, weakens it or skips a test still blocks (ADR-20261204-1959's point
+    8): never push back on that finding.
   - While a per-PR check runs for hours, order work so that the agents' slots go first to
     lines that don't set it off, and start the PRs that would (such as many small PRs to the
     paths it watches) after them. This only orders work: it never lowers the agent limit, and

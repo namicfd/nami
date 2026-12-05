@@ -139,10 +139,13 @@ Each reviewer ends with a `FINDINGS … END` block.
      that only asks for one, and drop that request from a finding. A pull request that adds
      such machinery gets a finding that asks for the simpler design: let it fail hard, with
      one plain switch or fallback back, or run the expensive check less often than on every
-     pull request (the ADR's points 2 and 5). The blocking cases above are unchanged (the ADR's point 8): failing hard means a check
-     fires, never that one is silenced, so a skip or toggle that silences a check, weakens it
-     or skips a test still blocks, and a finding that is a blocking case still blocks
-     whatever its fix.
+     pull request (the ADR's points 2 and 5). A pull request that runs old and new side by
+     side, or falls back to the old path automatically, gets that finding whatever its
+     reason, GitHub's runners included: switch over, with one switch back that a person flips
+     (ADR-20261205-0442 defines old and new and its exceptions). The blocking cases above
+     are unchanged (ADR-20261204-1959's point 8): failing hard means a check fires, never
+     that one is silenced, so a skip or toggle that silences a check, weakens it or skips a
+     test still blocks, and a finding that is a blocking case still blocks whatever its fix.
 4. **The kind of each ADR** (ADR-20261129-0742). Read every ADR in `docs/decisions/` that the
    pull request adds, moves there or changes, yourself (in a delta review, that the delta adds,
    moves or changes). If it decides policy (review, merging,
