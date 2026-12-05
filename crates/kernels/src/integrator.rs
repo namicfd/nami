@@ -8,7 +8,8 @@
 //! - S2, `accumulated`: a weighted sum of the earlier stage values;
 //! - S3, `initial`: the state at the start of the step.
 //!
-//! A step starts with S2 = 0 and S3 = S1 ([`start_step`]). Each stage, with its own
+//! A step starts with S2 = 0 and S3 = S1: the driver fills S2 with zeros and copies S1 into S3.
+//! Each stage, with its own
 //! coefficients δ, γ1, γ2, γ3 and β ([`Stage`]), then computes
 //!
 //! ```text
@@ -106,19 +107,6 @@ pub const FORWARD_EULER: Table = Table::new(
 /// Every table nami supports, so that tests can run each one (ADR-0037, point 5).
 pub const TABLES: [Table; 1] = [FORWARD_EULER];
 
-/// Starts a step on one row: S2 ← 0 and S3 ← S1.
-///
-/// The three rows are the same row of the three registers, so they have the same length.
-pub fn start_step(current: &[f64], accumulated: &mut [f64], initial: &mut [f64]) {
-    assert_eq!(accumulated.len(), current.len(), "the registers' rows have the same length");
-    assert_eq!(initial.len(), current.len(), "the registers' rows have the same length");
-    assert!(all_finite(current), "the state must be finite at the start of a step (ADR-0005)");
-    accumulated.fill(0.0);
-    initial.copy_from_slice(current);
-    assert!(all_finite(accumulated), "S2 starts at zero");
-    assert!(all_finite(initial), "S3 starts as a copy of the finite state");
-}
-
 /// Combines the registers on one row for `stage`: S2 ← S2 + δ S1, then
 /// S1 ← γ1 S1 + γ2 S2 + γ3 S3, with the new S2.
 ///
@@ -132,8 +120,8 @@ pub fn combine_registers(
     initial: &[f64],
 ) {
     assert!(stage.is_finite(), "a stage's coefficients must be finite: {stage:?}");
-    assert_eq!(accumulated.len(), current.len(), "the registers' rows have the same length");
-    assert_eq!(initial.len(), current.len(), "the registers' rows have the same length");
+    assert_eq!(accumulated.len(), current.len(), "S2's row must be as long as S1's");
+    assert_eq!(initial.len(), current.len(), "S3's row must be as long as S1's");
 
     let cells = current.iter_mut().zip(accumulated.iter_mut()).zip(initial);
     for ((current_value, accumulated_value), &initial_value) in cells {
@@ -149,11 +137,7 @@ pub fn combine_registers(
 
 #[cfg(test)]
 mod tests {
-    use super::{FORWARD_EULER, Stage, TABLES, Table, combine_registers, start_step};
-
-    /// Relative round-off allowed when a table integrates a constant rate: a few units in the
-    /// last place of the result, since coefficients such as 1/3 are not exact in binary.
-    const ROUND_OFF: f64 = 1.0e-15;
+    use super::{FORWARD_EULER, Stage, TABLES, Table, combine_registers};
 
     /// A stage whose coefficients are powers of two, so that every operation is exact.
     const DYADIC: Stage = Stage {
@@ -168,13 +152,13 @@ mod tests {
         values.iter().map(|value| value.to_bits()).collect()
     }
 
-    /// Runs `table` for one step of `step` on du/dt = `rate`, adding β Δt `rate` after each
-    /// stage's combination as the update would, and returns S1.
+    /// Runs `table` for one step of `step` on du/dt = `rate`, as a driver would: S2 starts at
+    /// zero and S3 as a copy of S1, and β Δt `rate` is added after each stage's combination.
+    /// Returns S1.
     fn integrate_constant_rate(table: &Table, state: &[f64], rate: f64, step: f64) -> Vec<f64> {
         let mut current = state.to_vec();
-        let mut accumulated = vec![f64::NAN; state.len()];
-        let mut initial = vec![f64::NAN; state.len()];
-        start_step(&current, &mut accumulated, &mut initial);
+        let mut accumulated = vec![0.0; state.len()];
+        let initial = state.to_vec();
         for stage in table.stages() {
             combine_registers(stage, &mut current, &mut accumulated, &initial);
             for value in &mut current {
@@ -196,9 +180,8 @@ mod tests {
         assert_eq!(stage.beta.to_bits(), 1.0_f64.to_bits());
         let state = [0.1, -2.5, 1.0e300, f64::MIN_POSITIVE, 0.0];
         let mut current = state;
-        let mut accumulated = [f64::NAN; 5];
-        let mut initial = [f64::NAN; 5];
-        start_step(&current, &mut accumulated, &mut initial);
+        let mut accumulated = [0.0; 5];
+        let initial = state;
         combine_registers(stage, &mut current, &mut accumulated, &initial);
         assert_eq!(bits(&current), bits(&state));
         assert_eq!(bits(&accumulated), bits(&[0.0; 5]));
@@ -220,35 +203,18 @@ mod tests {
         assert_eq!(bits(&initial), bits(&[3.0, 1.0, -2.0]));
     }
 
-    // Goal: consistency. Every table integrates du/dt = c to u + c Δt, to round-off: the
-    // weights of its stages add up to one step. A table with a wrong β or γ fails this.
+    // Goal: consistency. Every table integrates du/dt = c to u + c Δt: the weights of its
+    // stages add up to one step. A table with a wrong β or γ fails this. The data are dyadic,
+    // and the result is compared bit for bit.
     #[test]
     fn every_table_integrates_a_constant_rate_exactly() {
         let state = [1.0, -2.5, 0.75, 1.0e3];
         let (rate, step) = (3.0, 0.125);
+        let expected: Vec<f64> = state.iter().map(|start| start + rate * step).collect();
         for table in &TABLES {
             let integrated = integrate_constant_rate(table, &state, rate, step);
-            for (&value, &start) in integrated.iter().zip(&state) {
-                let expected = start + rate * step;
-                let error = (value - expected).abs();
-                assert!(
-                    error <= ROUND_OFF * expected.abs(),
-                    "{}: {start} became {value}, not {expected}",
-                    table.name()
-                );
-            }
+            assert_eq!(bits(&integrated), bits(&expected), "{}", table.name());
         }
-    }
-
-    // Goal: start_step sets S2 to zero and S3 to a copy of S1, whatever they held before.
-    #[test]
-    fn start_step_clears_s2_and_copies_s1_into_s3() {
-        let current = [1.5, -0.0, 7.0];
-        let mut accumulated = [9.0, f64::NAN, -1.0];
-        let mut initial = [f64::INFINITY, 2.0, 3.0];
-        start_step(&current, &mut accumulated, &mut initial);
-        assert_eq!(bits(&accumulated), bits(&[0.0; 3]));
-        assert_eq!(bits(&initial), bits(&current));
     }
 
     // Goal: a table without stages is rejected when it is built.
@@ -267,18 +233,18 @@ mod tests {
         unreachable!("Table::new must panic, not return {table:?}");
     }
 
-    // Goal: rows of different registers that differ in length are rejected before the loop.
+    // Goal: an S2 row that is not as long as S1's is rejected before the loop.
     #[test]
-    #[should_panic(expected = "the registers' rows have the same length")]
-    fn rows_of_different_lengths_are_rejected() {
+    #[should_panic(expected = "S2's row must be as long as S1's")]
+    fn a_long_accumulated_row_is_rejected() {
         let mut current = [1.0, 2.0];
         let mut accumulated = [0.0; 3];
         combine_registers(&DYADIC, &mut current, &mut accumulated, &[0.0, 0.0]);
     }
 
-    // Goal: the initial register's row is checked too, not only S2's.
+    // Goal: an S3 row that is not as long as S1's is rejected before the loop.
     #[test]
-    #[should_panic(expected = "the registers' rows have the same length")]
+    #[should_panic(expected = "S3's row must be as long as S1's")]
     fn a_short_initial_row_is_rejected() {
         let mut current = [1.0, 2.0];
         let mut accumulated = [0.0; 2];
@@ -311,14 +277,5 @@ mod tests {
         let mut current = [f64::MAX];
         let mut accumulated = [f64::MAX];
         combine_registers(&DYADIC, &mut current, &mut accumulated, &[0.0]);
-    }
-
-    // Goal: a step cannot start from a non-finite state.
-    #[test]
-    #[should_panic(expected = "the state must be finite at the start of a step")]
-    fn a_step_from_a_non_finite_state_is_rejected() {
-        let mut accumulated = [0.0];
-        let mut initial = [0.0];
-        start_step(&[f64::NAN], &mut accumulated, &mut initial);
     }
 }
