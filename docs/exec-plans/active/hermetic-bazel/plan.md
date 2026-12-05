@@ -27,10 +27,12 @@ above, which had to run locally. On every run, the rustup tests, which no remote
 download 131 MB by themselves. And a result produced with the host's tools depends on whatever
 that host has installed.
 
-The remote cache is still the maintainer's choice, R2 or BuildBuddy (ADR-20261205-1214 records
-the options; ADR-20261204-1031, point 6, the phases). Nothing in this plan assumes either. The
-tasks make the tests hermetic, which both need. The cache and executor settings are not part of
-this plan (see Out of scope).
+Which remote cache, or remote execution, comes next is still the maintainer's choice.
+ADR-20261205-1214 took GitHub's cache action for macOS for now, left a remote cache on R2 as
+its option B, and set BuildBuddy aside; the spike of 2026-12-05 measured BuildBuddy again for
+that choice. Nothing in this plan assumes R2, BuildBuddy or neither. The tasks make the tests
+hermetic, which any of them needs. The cache and executor settings are not part of this plan
+(see Out of scope).
 
 **#545.** This plan is part of #545. The last of its tasks to merge, `taskui-task-model`, says
 `Fixes #545`.
@@ -138,7 +140,7 @@ gains the dependency on `taskui-task-model`.
 ## Out of scope
 
 - **The remote cache and remote execution:** flags, credentials, an executor image, and CI's
-  use of them. They depend on the maintainer's choice between R2 and BuildBuddy, and are CI
+  use of them. They depend on the maintainer's choice of a remote cache, and are CI
   phase 3 (ADR-20261204-1031, point 6; ADR-20261205-1214). Once these tasks are done, both work
   without further test changes.
 - **Repository rules,** which run on the client when Bazel fetches, not in a test:
