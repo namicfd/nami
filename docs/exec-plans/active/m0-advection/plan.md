@@ -307,9 +307,9 @@ Create the crate structure, so that later tasks own disjoint files.
 `xtask/BUILD.bazel` are protected, and so are `xtask/tests/crate_graph.rs` and every file of
 `crates/reference`, its
 `BUILD.bazel` included (a package's own `BUILD.bazel` is not protected elsewhere): put the
-manifests, the lock and the Bazel files in a commit of their own. `cargo_package` takes only normal path dependencies (`workspace_deps`), so
-`solver`'s dev-dependencies on `reference` and `alloc-guard` are not in its Bazel targets yet;
-the first `solver` test that uses one needs `bazel/cargo_package.bzl` extended (#490).
+manifests, the lock and the Bazel files in a commit of their own. `solver`'s dev-dependencies
+on `reference` and `alloc-guard` are listed in its `BUILD.bazel`'s `workspace_dev_deps`, which
+`cargo_package` gives only to the tests (ADR-20261205-1627, #490).
 
 ### claim-session-id
 

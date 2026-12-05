@@ -9,4 +9,8 @@ cargo_package(
         "//crates/kernels",
         "//crates/mesh",
     ],
+    workspace_dev_deps = [
+        "//crates/alloc-guard",
+        "//crates/reference",
+    ],
 )

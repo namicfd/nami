@@ -8,8 +8,10 @@ does this macro, so that the two builds cannot drift apart:
   and this macro does not model (`src/bin/`, `benches/`, `examples/`, `build.rs`, and
   `tests/<dir>/main.rs`) fails the build, so a new kind of target cannot go unbuilt by Bazel;
 - crates.io and git dependencies, through crate_universe's `all_crate_deps`, which reads
-  Cargo.toml; only path dependencies on other workspace packages are listed by hand, and one
-  that is missing fails the compile;
+  Cargo.toml; only path dependencies on other workspace packages are listed by hand, the
+  normal ones in `workspace_deps` and the dev-dependencies, which only the tests get, in
+  `workspace_dev_deps`; one that is missing fails the compile of the first target that uses
+  it;
 - the edition, through `crate_edition`, from Cargo.toml.
 
 Explicit target tables in Cargo.toml (`[lib]`, `[[bin]]`, `[[test]]`, ...) and the `[package]`
@@ -45,6 +47,7 @@ UNMODELLED = [
 def cargo_package(
         name,
         workspace_deps = [],
+        workspace_dev_deps = [],
         run_tests = True,
         data = [],
         test_data = [],
@@ -55,6 +58,9 @@ def cargo_package(
     Args:
         name: the package's name in Cargo.toml.
         workspace_deps: path dependencies on other workspace packages, as Bazel labels.
+        workspace_dev_deps: path dev-dependencies on other workspace packages, as Bazel
+            labels: given to the unit tests, the doctests and the integration tests, never to
+            the library or the binary.
         run_tests: False when the BUILD file runs the unit and integration tests itself
             (xtask's wrappers); it then calls check_integration_tests. Doctests run here.
         data: runtime data of the library, the binary and their tests.
@@ -73,7 +79,7 @@ def cargo_package(
     crate_name = name.replace("-", "_")
     edition = crate_edition()
     deps = all_crate_deps(normal = True) + workspace_deps
-    dev_deps = all_crate_deps(normal_dev = True)
+    dev_deps = all_crate_deps(normal_dev = True) + workspace_dev_deps
     proc_macro_deps = all_crate_deps(proc_macro = True)
     lib = (name + "_lib") if has_bin else name
     if has_lib:

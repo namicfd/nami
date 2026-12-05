@@ -678,7 +678,8 @@ pub(crate) const CUSTOM_BUILD_FILES: [&str; 4] =
 
 /// The arguments of `cargo_package` that a package's build file may pass. The others,
 /// `run_tests`, `test_env` and `test_tags`, can switch tests off.
-const BUILD_ARGUMENTS: [&str; 4] = ["name", "workspace_deps", "data", "test_data"];
+const BUILD_ARGUMENTS: [&str; 5] =
+    ["name", "workspace_deps", "workspace_dev_deps", "data", "test_data"];
 
 /// A token of a Bazel build file: a name, a string literal, or any other character.
 #[derive(Debug, PartialEq, Eq)]
@@ -721,9 +722,9 @@ pub(crate) fn check_build_file(relative: &Path, text: &str) -> Vec<Violation> {
             let message = format!(
                 "`{}`: a package's build file is only `load(\"//bazel:cargo_package.bzl\", \
                  \"cargo_package\")` and one `cargo_package(...)` call, whose arguments are \
-                 `name` (a string) and `workspace_deps`, `data` or `test_data` (lists of \
-                 strings); found {found}. Then no unprotected build file can switch a test \
-                 off. A target that cargo does not derive belongs in \
+                 `name` (a string) and `workspace_deps`, `workspace_dev_deps`, `data` or \
+                 `test_data` (lists of strings); found {found}. Then no unprotected build \
+                 file can switch a test off. A target that cargo does not derive belongs in \
                  `bazel/cargo_package.bzl` or another protected build file \
                  (ADR-20261204-1031)",
                 relative.display()
@@ -1357,7 +1358,8 @@ mod tests {
             ),
             format!(
                 "{LOAD}cargo_package(\n    name = \"t\",\n    \
-                 workspace_deps = [\"//xtask:xtask_lib\"],\n    data = [],\n    \
+                 workspace_deps = [\"//xtask:xtask_lib\"],\n    \
+                 workspace_dev_deps = [\"//crates/reference\"],\n    data = [],\n    \
                  test_data = [\"a\", 'b',],\n)\n"
             ),
             "load('//bazel:cargo_package.bzl', 'cargo_package',)\ncargo_package(name = '')\n"
