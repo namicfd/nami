@@ -1,7 +1,11 @@
 //! Test support: a scratch tree on disk that is removed when the test ends.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
+
+/// The scratch trees made so far in this process, which numbers the next one.
+static TREES_MADE: AtomicU32 = AtomicU32::new(0);
 
 /// A directory under the system's temporary directory, deleted on drop.
 pub(crate) struct Scratch {
@@ -9,19 +13,25 @@ pub(crate) struct Scratch {
 }
 
 impl Scratch {
-    /// Creates an empty scratch tree. `name` must be unique among the tests of this crate,
-    /// because tests may run as threads of one process.
+    /// Creates an empty scratch tree, `name` saying what it is for. Two trees never share a
+    /// directory, even with one name: libtest, which cargo-gamma runs the tests under, runs them
+    /// as threads of one process, and a helper that several tests call makes the same name in
+    /// each of them.
     pub(crate) fn new(name: &str) -> Self {
-        let root = env::temp_dir().join(format!("nami-tidy-{name}-{}", process::id()));
+        assert!(!name.is_empty(), "a scratch tree's name says what it is for");
+        let count = TREES_MADE.fetch_add(1, Ordering::Relaxed);
+        assert!(count < u32::MAX, "a process makes fewer than 2^32 scratch trees");
+        let root = env::temp_dir().join(format!("nami-tidy-{name}-{}-{count}", process::id()));
         if root.exists() {
             fs::remove_dir_all(&root).expect("a stale scratch tree can be removed");
         }
         fs::create_dir_all(&root).expect("the temporary directory is writable");
+        assert!(root.is_dir(), "the scratch tree is made: {}", root.display());
         Self { root }
     }
 
-    /// The scratch tree's directory, `nami-tidy-<name>-<pid>` in the temporary directory, which
-    /// a test passes where the code expects a checkout's root.
+    /// The scratch tree's directory, `nami-tidy-<name>-<pid>-<count>` in the temporary
+    /// directory, which a test passes where the code expects a checkout's root.
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
