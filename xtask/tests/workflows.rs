@@ -471,7 +471,8 @@ fn mutation_jobs_are_found_in_every_shape() {
 }
 
 // Goal: a run with no subcommand is found, since gamma runs mutants when it is given none
-// (cargo-gamma 0.8.0, `docs/CMDLINE.md`, "Invoking the tool"), and a listing is not.
+// (cargo-gamma 0.8.0, `docs/CMDLINE.md`, "Invoking the tool"), by `cargo` or by `cargo-gamma`,
+// and a listing is not.
 #[test]
 fn a_run_without_a_subcommand_is_found() {
     let workflow = concat!(
@@ -481,7 +482,10 @@ fn a_run_without_a_subcommand_is_found() {
     );
     let keys: Vec<String> = mutation_jobs(workflow).into_iter().map(|job| job.key).collect();
     assert_eq!(keys, ["implied"], "the run, and not the listing");
-    assert!(!keys.contains(&"list".to_owned()), "a listing runs no mutant");
+    let binary =
+        "name: x\njobs:\n  binary:\n    steps:\n      - run: cargo-gamma gamma --workspace\n";
+    let keys: Vec<String> = mutation_jobs(binary).into_iter().map(|job| job.key).collect();
+    assert_eq!(keys, ["binary"], "the run by `cargo-gamma`");
 }
 
 // Goal: a line at a job key's indentation that is no key fails the reading, rather than
