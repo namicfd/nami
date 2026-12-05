@@ -14,8 +14,12 @@
 //!   at j − g to j + g − 1 for the face between rows j − 1 and j, and the kernel writes the states
 //!   of that face at every i.
 //!
-//! The faces of a row of cells lie between its rows, so their stencil has an even number of rows.
-//! `base::rows::Rows::row` gathers them.
+//! Across rows, the stencil is centred on a face, so it has an even number of rows, which the
+//! caller gathers with `base::rows::Rows::row`. That is a choice: a kernel centred on a cell would
+//! read the `2 * GHOST_WIDTH + 1` rows of `base::rows::Rows::stencil` and write the states of the
+//! cell's two faces. It costs nothing for donor cell. For a limited scheme such as PLM, a stencil
+//! centred on a face computes each cell's slope twice, once for each of its faces, where along x
+//! one call covers the whole row. The plan that adds PLM decides whether to keep it.
 
 use base::index::CellCount;
 
@@ -48,9 +52,11 @@ impl Reconstruction for DonorCell {
 
     fn faces_along_row(cells: &[f64], left: &mut [f64], right: &mut [f64]) {
         let cell_count = CellCount::from_usize(cells.len());
-        assert!(cell_count.value() >= 3, "a row holds an interior cell and a ghost on each side");
+        let ghosts = 2 * Self::GHOST_WIDTH.value();
+        assert!(cell_count.value() > ghosts, "a row holds an interior cell and its ghost cells");
         let faces = CellCount::from_usize(left.len());
-        assert_eq!(faces.value() + 1, cell_count.value(), "one face state per interior face");
+        let expected = cell_count.value() - ghosts + 1;
+        assert_eq!(faces.value(), expected, "one face state per interior face");
         assert_eq!(right.len(), left.len(), "as many right states as left states");
 
         let face_states = left.iter_mut().zip(right.iter_mut());
@@ -111,14 +117,17 @@ mod tests {
     }
 
     // Goal: donor cell asks for one ghost cell on each side, the width the plan gives it, and its
-    // across-rows kernel reads exactly twice that many rows.
+    // across-rows kernel takes twice that many rows, one on each side of the face. Method: two
+    // rows of different values give one state each; `a_stencil_of_three_rows_is_rejected` shows
+    // that no other number is taken.
     #[test]
     fn donor_cell_ghost_width_is_one() {
         assert_eq!(DonorCell::GHOST_WIDTH, CellCount::new(1));
-        let row = [1.0];
+        let (below, above) = ([1.0], [2.0]);
         let (mut left, mut right) = ([f64::NAN], [f64::NAN]);
-        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right);
-        assert_eq!(bits(&left), bits(&row));
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+        assert_eq!(bits(&left), bits(&below));
+        assert_eq!(bits(&right), bits(&above));
     }
 
     // Goal: face-state rows that do not hold one state per interior face are refused before the
@@ -142,7 +151,7 @@ mod tests {
 
     // Goal: a row with no interior cell between its ghosts is refused.
     #[test]
-    #[should_panic(expected = "a row holds an interior cell and a ghost on each side")]
+    #[should_panic(expected = "a row holds an interior cell and its ghost cells")]
     fn a_row_without_interior_is_rejected() {
         let (mut left, mut right) = ([0.0; 1], [0.0; 1]);
         DonorCell::faces_along_row(&[1.0, 2.0], &mut left, &mut right);
@@ -173,5 +182,52 @@ mod tests {
         let cells = [f64::NAN, 1.0, 2.0];
         let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
         DonorCell::faces_along_row(&cells, &mut left, &mut right);
+    }
+
+    // Goal: as `an_unfilled_ghost_trips_the_backstop`, for the ghost cell at high i, which reaches
+    // only the right state of the last face.
+    #[test]
+    #[should_panic(expected = "right face states must be finite")]
+    fn an_unfilled_ghost_at_high_i_trips_the_backstop() {
+        let cells = [1.0, 2.0, f64::NAN];
+        let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
+        DonorCell::faces_along_row(&cells, &mut left, &mut right);
+    }
+
+    // Goal: across rows, a NaN in the row below the face fails in the backstop of the left states.
+    #[test]
+    #[should_panic(expected = "left face states must be finite")]
+    fn an_unfilled_row_below_trips_the_backstop() {
+        let (below, above) = ([f64::NAN], [1.0]);
+        let (mut left, mut right) = ([0.0], [0.0]);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+    }
+
+    // Goal: across rows, a NaN in the row above the face fails in the backstop of the right
+    // states.
+    #[test]
+    #[should_panic(expected = "right face states must be finite")]
+    fn an_unfilled_row_above_trips_the_backstop() {
+        let (below, above) = ([1.0], [f64::NAN]);
+        let (mut left, mut right) = ([0.0], [0.0]);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+    }
+
+    // Goal: across rows, two rows of different lengths are refused before anything is copied.
+    #[test]
+    #[should_panic(expected = "the rows around a face have the same length")]
+    fn rows_of_different_lengths_are_rejected() {
+        let (below, above) = ([1.0, 2.0], [3.0]);
+        let (mut left, mut right) = ([0.0; 2], [0.0; 2]);
+        DonorCell::faces_across_rows(&[&below, &above], &mut left, &mut right);
+    }
+
+    // Goal: across rows, right states of another length than the cell rows are refused.
+    #[test]
+    #[should_panic(expected = "one right state per cell along x")]
+    fn across_rows_right_length_is_asserted() {
+        let row = [1.0, 2.0];
+        let (mut left, mut right) = ([0.0; 2], [0.0]);
+        DonorCell::faces_across_rows(&[&row, &row], &mut left, &mut right);
     }
 }
