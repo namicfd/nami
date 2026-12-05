@@ -408,7 +408,8 @@ the test that keeps it so.
   `no_test_reads_the_host_environment` keeps it so.
 
 It also says that a pinned driver loaded into a test process, such as taskui's lavapipe, counts
-as a pinned tool.
+as a pinned tool; and that a doc test, whose rule has no `env`, gets its empty `PATH` in one
+allowed form only: tagged `manual` and run by a wrapper test rule that sets `PATH = ""`.
 
 **The guard.** `no_test_reads_the_host_environment` in `xtask/tests/bazel_hermetic.rs`. It reads
 every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/` and
@@ -424,18 +425,19 @@ with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ra
 - `local = True`;
 - a `--test_env`, `--action_env` or `--host_action_env` that passes a host variable through (a
   name without a value), or that names `PATH` or `HOME`, with or without a value;
-- any test rule (`sh_test`, `rust_test` or another `*_test`) whose `env` does not set `PATH` to
-  the empty string: a test that sets `PATH = "/usr/bin:/bin"` fails, as does one that sets none
-  and so gets Bazel's. The base-only `PATH` is never written in a rule: the scripts build it at
-  run time (`hermetic-rust-tools`). This covers `xtask_test`, `xtask_test_binary`,
-  `checkout_test`, `deny_test`, `cargo_package`'s tests and its doc-test wrappers, which
-  `hermetic-rust-tools` gives `PATH = ""`, as well as any new test;
-- a bare `rust_doc_test`, which has no `env`: one that is not both tagged `manual` and run, in
-  the same macro, by a wrapper test rule that sets `PATH = ""`, as `hermetic-rust-tools` does.
+- a test whose `PATH` is not the empty string. For a test rule (`sh_test`, `rust_test` or
+  another `*_test`) the rule judges its own `env`. For a `rust_doc_test`, which has no `env`, it
+  judges the `env` of the wrapper test rule that runs it, in the same macro, and the
+  `rust_doc_test` must be tagged `manual`; a bare `rust_doc_test`, not so tagged and wrapped,
+  fails. A test that sets `PATH = "/usr/bin:/bin"` fails, as does one that sets none and so gets
+  Bazel's. The base-only `PATH` is never written in a rule: the scripts build it at run time
+  (`hermetic-rust-tools`). This covers `xtask_test`, `xtask_test_binary`, `checkout_test`,
+  `deny_test`, `cargo_package`'s tests and its wrapped doc tests, which `hermetic-rust-tools`
+  gives `PATH = ""`, as well as any new test.
 
-The guard allows no exception: no test is tagged `no-remote`, taskui's included, and no rule
-is exempt from the `PATH` rule. The test scans
-text, so a tag assembled from pieces gets past it. That would be a deliberate act, not an
+The guard allows no exception: no test is tagged `no-remote`, taskui's included, and every test
+gets an empty `PATH`, a doc test through its wrapper. The test scans text, so a tag assembled
+from pieces gets past it. That would be a deliberate act, not an
 honest mistake (ADR-20261202-1638), and the test's module doc says so as a known limit.
 
 By the time this task runs, `hermetic-rust-tools` has removed every form the guard bans, so the
