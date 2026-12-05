@@ -35,9 +35,9 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
    group's carried evidence (`--carried`) and `cargo xtask ratchet rule-paths` are removed.
    ADR-20261204-2002's verdict stands: mutation testing is no part of it. `--no-mutants` is
    accepted and does nothing, because CI runs the base's ratchet with the PR's workflows: a
-   workflow that stopped passing it now would make the base's ratchet run mutants. A
-   follow-up, #479, drops it from the workflows and the command line once this ratchet is
-   the base.
+   workflow that stopped passing it now would make the base's ratchet run its mutation step,
+   which CI cannot run, since its setup installs no cargo-mutants. A follow-up, #479, drops it
+   from the workflows and the command line once this ratchet is the base.
 2. **ADR-0022's mutation parts are void.** Point 3's Mutants row and null mutant, the
    settleable "hunk without a mutant", the never-settled "merge group whose rule-path diff
    differs from the carried one" and the failed null-mutant run, and point 5's carried
@@ -80,12 +80,13 @@ ask for this dead code to go. ADR-20261204-1959: less machinery, delete rather t
   later one would use cargo-gamma, not this cargo-mutants code.
 - **Keep the merge-group step for the re-queue.** It downloads an artifact that nothing reads
   only to detect a failure of that download.
-- **Drop `--no-mutants` now.** The base's ratchet runs mutants without it, so every rule PR
-  would hold a runner for up to two hours until this merges.
+- **Drop `--no-mutants` now.** Without it the base's ratchet runs its mutation step, which
+  CI cannot run (no cargo-mutants is installed), so no rule PR would get a verdict until this
+  merges.
 
 ## Evidence
 
 - ADR-20261204-2002, Consequences: "Issue #448 removes both, unless #443 brings carried
-  evidence back"; ADR-20261204-1926, point 6: no mutation tests on pull requests stays the
+  evidence back"; ADR-20261204-1926, point 2: no mutation tests on pull requests stays the
   rule.
 - Issues #448 and #465.
