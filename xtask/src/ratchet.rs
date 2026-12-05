@@ -414,7 +414,8 @@ impl fmt::Debug for Compared<'_> {
 /// tree, and its xtask binary, or why either could not be made.
 #[derive(Clone, Debug)]
 pub(crate) struct Readied<'a> {
-    /// The scratch copy of the head tree.
+    /// The scratch copy of the head tree, a git checkout of what it holds
+    /// ([`Scratch::checkout_of`]).
     pub(crate) copied: Result<&'a Scratch, String>,
     /// The head's xtask binary.
     pub(crate) built: Result<&'a Path, String>,
@@ -837,8 +838,8 @@ pub fn observe(base: &Path, head: &Path, tools: &Tools<'_>) -> Observations {
     let scratch = fs::create_dir_all(&tools.work)
         .map_err(|error| format!("cannot create the work directory: {error}"))
         .and_then(|()| {
-            Scratch::copy_of(head, &tools.work.join("head-tree"))
-                .map_err(|error| format!("cannot copy the head tree: {error}"))
+            Scratch::checkout_of(head, &tools.work.join("head-tree"))
+                .map_err(|error| format!("cannot make a checkout of the head tree: {error}"))
         });
     let built = head_xtask.as_deref().map_err(Clone::clone);
     let copied = scratch.as_ref().map_err(Clone::clone);

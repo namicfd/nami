@@ -366,6 +366,30 @@ const GIT_VARIABLES: [&str; 7] = [
     "GIT_ICASE_PATHSPECS",
 ];
 
+/// What git runs with when it makes a scratch copy a checkout ([`Scratch::checkout_of`]): no
+/// configuration of the user's or the system's, so no hook, signing or template of theirs
+/// applies, and a fixed author and committer at a fixed date, so the commit is the same on
+/// every machine for the same tree, including a CI runner that has no git identity.
+const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 8] = [
+    ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_AUTHOR_NAME", "nami ratchet"),
+    ("GIT_AUTHOR_EMAIL", "ratchet@nami.invalid"),
+    ("GIT_AUTHOR_DATE", "@946684800 +0000"),
+    ("GIT_COMMITTER_NAME", "nami ratchet"),
+    ("GIT_COMMITTER_EMAIL", "ratchet@nami.invalid"),
+    ("GIT_COMMITTER_DATE", "@946684800 +0000"),
+];
+
+/// The git commands that make a scratch copy a checkout of what it holds: a repository at its
+/// root, and one commit of every file, ignored ones too, since the copy holds only what the
+/// tree it copies holds.
+const SCRATCH_GIT_STEPS: [&[&str]; 3] = [
+    &["init", "--quiet"],
+    &["add", "--all", "--force"],
+    &["commit", "--quiet", "--no-verify", "--allow-empty", "--message", "The scratch copy"],
+];
+
 /// What git's index at a tree's root holds at a path ([`index_at`]).
 #[derive(Debug, PartialEq, Eq)]
 enum Index {
@@ -435,8 +459,10 @@ pub fn is_plain_relative(path: &Path) -> bool {
     components.peek().is_some() && components.all(|part| matches!(part, Component::Normal(_)))
 }
 
-/// A scratch copy of a tree, made of regular files only: no symbolic links, no `.git` and no
-/// build output, so that nothing the ratchet does to it reaches the original.
+/// A scratch copy of a tree, so that nothing the ratchet does to it reaches the original.
+///
+/// It is made of regular files only: no symbolic links, no build output and no `.git` but its
+/// own, if [`Scratch::checkout_of`] made it.
 #[derive(Debug)]
 pub struct Scratch {
     /// The absolute path of the copy, which is never the source tree.
@@ -469,6 +495,37 @@ impl Scratch {
         }
         assert!(copied > 0 || entries(destination)?.is_empty(), "the copy holds what was copied");
         Ok(Self { root: destination.to_path_buf() })
+    }
+
+    /// Copies `source` as [`Scratch::copy_of`] does, and makes the copy a git checkout of what
+    /// it holds ([`SCRATCH_GIT_STEPS`], run with [`SCRATCH_GIT_ENVIRONMENT`] and without
+    /// [`GIT_VARIABLES`]): a build script that records the commit, as `crates/solver/build.rs`
+    /// does (ADR-0041), fails outside a checkout, and the head's `xtask dylint` builds every
+    /// crate of the copy. git changes nothing outside the copy.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the copy cannot be made, or git cannot be started or fails.
+    pub fn checkout_of(source: &Path, destination: &Path) -> io::Result<Self> {
+        let scratch = Self::copy_of(source, destination)?;
+        assert!(!scratch.root.join(".git").exists(), "a fresh copy holds no `.git`");
+        for arguments in SCRATCH_GIT_STEPS {
+            let mut command = super::command("git", &scratch.root);
+            for variable in GIT_VARIABLES {
+                let _withheld = command.env_remove(variable);
+            }
+            let _command = command.envs(SCRATCH_GIT_ENVIRONMENT).args(arguments);
+            let output = command.output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(format!(
+                    "`git {}` failed in the scratch copy: {}",
+                    arguments.join(" "),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
+        }
+        assert!(scratch.root.join(".git").is_dir(), "the copy is a checkout");
+        Ok(scratch)
     }
 
     /// The absolute path of the copy, which the observer plants cases into and runs head code in.
@@ -915,6 +972,38 @@ mod tests {
         over.remove().unwrap();
         assert_eq!(entries(scratch.root()).unwrap(), before, "the tree is as it was");
         assert!(!scratch.root().join("crates").exists(), "created directories are removed");
+    }
+
+    // Goal: a scratch checkout is a git checkout of its own, whose top level is the copy, whose
+    // commit holds every copied file, ignored ones too, with nothing changed, and whose commit
+    // is the same for the same tree wherever and whenever it is made.
+    #[test]
+    fn scratch_checkouts_commit_the_copy_deterministically() {
+        let source = Temporary::new("ratchet-checkout-source");
+        source.write("Cargo.toml", "[workspace]\n");
+        source.write(".gitignore", "*.log\n");
+        source.write("kept.log", "ignored, but in the tree\n");
+        let place = Temporary::new("ratchet-checkout-copies");
+        let output = |root: &Path, arguments: &[&str]| {
+            let mut command = Command::new("git");
+            for variable in super::GIT_VARIABLES {
+                let _withheld = command.env_remove(variable);
+            }
+            let ran = command.current_dir(root).args(arguments).output().unwrap();
+            assert!(ran.status.success(), "git {arguments:?}: {ran:?}");
+            String::from_utf8(ran.stdout).unwrap()
+        };
+        let mut heads = Vec::new();
+        for name in ["first", "second"] {
+            let copy = Scratch::checkout_of(source.root(), &place.root().join(name)).unwrap();
+            let top = output(copy.root(), &["rev-parse", "--show-toplevel"]);
+            assert_eq!(Path::new(top.trim_end()), fs::canonicalize(copy.root()).unwrap());
+            assert_eq!(output(copy.root(), &["status", "--porcelain", "--ignored"]), "");
+            let tracked = output(copy.root(), &["ls-files"]);
+            assert_eq!(tracked, ".gitignore\nCargo.toml\nkept.log\n", "every file is committed");
+            heads.push(output(copy.root(), &["rev-parse", "HEAD"]));
+        }
+        assert_eq!(heads[0], heads[1], "the same tree gives the same commit");
     }
 
     // Goal: only plain relative paths may be planted: no root, no parent and no empty path.

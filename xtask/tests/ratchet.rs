@@ -74,7 +74,10 @@ exit "$code"
 ///   check --all-targets` compiles an example without `--test`, it reports nothing in an example
 ///   from its first `#[test]` line on; a benchmark and an integration test are compiled with
 ///   `--test`. While `lints/src/no-tests` exists, it skips the integration tests, as a head whose
-///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does.
+///   `xtask dylint` narrows `--all-targets` to `--lib --bins --examples --benches` does. Before
+///   that it runs the build script of each crate that has a `build.rs`, as `crates/solver`'s does:
+///   it asks git for the top level and the commit of the crate's checkout, and fails as cargo does
+///   on a failed build script unless the top level is the tree it runs in.
 /// - Both exit 101 if they reported something and 0 if not, or 0 whatever they reported while
 ///   `lints/src/exit-zero` exists.
 const FAKE_CARGO: &str = r#"#!/bin/sh
@@ -138,6 +141,15 @@ if [ "$2" = --path ]; then
     [ -s "$3/src/fake-lint.txt" ] && exit 101
     exit 0
 fi
+for script in crates/*/build.rs; do
+    [ -e "$script" ] || continue
+    top=$(git -C "${script%/build.rs}" rev-parse --show-toplevel 2>&1)
+    if [ "$top" != "$PWD" ] || ! git rev-parse --verify --quiet HEAD > /dev/null; then
+        echo "error: failed to run custom build command for \`${script%/build.rs}\`" >&2
+        echo "  \`git rev-parse --show-toplevel\` failed: $top" >&2
+        exit 101
+    fi
+done
 header='error: a fake lint'
 arrow='-->'
 if [ "$CARGO_TERM_COLOR" = always ]; then
@@ -512,6 +524,23 @@ fn a_pure_tightening_passes() {
     let all =
         [Check::RuleSet, Check::TidyCorpus, Check::LintCorpus, Check::EndToEnd, Check::Review];
     assert!(all.iter().all(|check| verdict.checks.contains(check)), "{:?}", verdict.checks);
+    assert_eq!(verdict.line(), "ratchet: pass (edit)", "{}", verdict.summary());
+}
+
+// Goal: a head with a crate whose build script needs a git checkout of its tree, as
+// `crates/solver/build.rs` does, reaches a verdict when its lint library changes: the head's
+// `xtask dylint` runs in a scratch copy that is a checkout of its own.
+#[test]
+fn a_build_script_that_needs_git_runs_end_to_end() {
+    let case = Case::new("build-script");
+    for tree in [case.base(), case.head()] {
+        write(&tree, "crates/solver/build.rs", "fn main() {}\n");
+    }
+    set_fake_lint(&case.head(), &["2:5", "4:1", "1:1"]);
+    let tools = case.tools(&HONEST, &APPROVED);
+    let verdict = check(&case.base(), &case.head(), &tools).unwrap();
+    assert_eq!(found(&verdict), Vec::new(), "{}", verdict.summary());
+    assert!(verdict.checks.contains(&Check::EndToEnd), "{:?}", verdict.checks);
     assert_eq!(verdict.line(), "ratchet: pass (edit)", "{}", verdict.summary());
 }
 
