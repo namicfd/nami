@@ -52,11 +52,14 @@ parked and is superseded: ADR-20261204-1959 asks for the least machinery.
    key out of the model job is the job's text, which the code owner reviews.
 3. **The federation rule matches the environment.** With an environment named, GitHub's OIDC
    subject is `repo:namicfd@360887709/nami@1470964610:environment:nami-reviewer` (the
-   repository's immutable subject) instead of `…:ref:refs/heads/main`. The rule keeps its
-   other pins: `repository_id`, `ref` = `refs/heads/main`, `event_name` = `workflow_run` and
-   `job_workflow_ref`. GitHub's documentation shows the environment form and the immutable
-   form, but not the two together: the model job's log prints the token's claims, and the
-   first run confirms the subject.
+   repository's immutable subject) instead of `…:ref:refs/heads/main`. The rule becomes a
+   CEL `condition` that keeps its other pins: `repository_id`, `ref` = `refs/heads/main`,
+   `event_name` = `workflow_run` and `job_workflow_ref`. Before the merge, it accepts either
+   subject; once a review has run green after the merge, it accepts only the environment's,
+   and also pins `environment` = `nami-reviewer`. Runbook step 11 has the final expression.
+   GitHub's documentation shows the environment form and the immutable form, but not the two
+   together: the model job's log prints the token's claims, and the first run confirms the
+   subject.
 4. **For the subscription's token, ADR-0023's rule 2 does not apply, and rule 3 reads:**
    exactly one step names the secret, in its `env:`: the step that runs Claude Code. The token
    is in that step's processes only, and Claude Code's environment has it only when it is the
@@ -117,8 +120,8 @@ USD" holds on federation; on the subscription, point 6 above applies.
 - On the subscription, the model job holds a credential that lives a year while the model
   reads the PR. On federation it holds a token that lives ten minutes.
 - The environment no longer separates the model job from the app's key (point 2).
-- The federation rule's subject changes with this ADR's merge: the old subject no longer
-  matches, and federation fails until the rule matches the new one.
+- The federation rule's subject changes with this ADR's merge. A transitional condition
+  that accepts both subjects bridges the merge (point 3).
 
 ## Alternatives considered
 
