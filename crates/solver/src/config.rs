@@ -1,4 +1,1320 @@
-//! The run's configuration (ADR-0041).
+//! The run's configuration: a strict subset of TOML, with no defaults (ADR-0041).
 //!
-//! A strict subset of TOML, with no defaults and errors that name the fix, will be read
-//! here. The task `m0-config` of `docs/exec-plans/active/m0-advection/plan.md` builds it.
+//! A problem lists the keys it reads in a schema, a slice of [`Key`]s, and [`Config::parse`]
+//! reads a file and the command line's `--set key=value` overrides against it. Every key of the
+//! schema must be present, no other key may be, and each value must have its key's [`Kind`].
+//! Any other input is a [`ConfigError`], one line that names the file, the line and the fix.
+//! Nothing has a default (`TIGER_STYLE.md`, External events and control flow).
+//!
+//! The subset of TOML that nami reads:
+//!
+//! - `[table]` and `[table.inner]` headers, and `key = value` lines whose key may be dotted;
+//! - bare keys only, made of `A-Z`, `a-z`, `0-9`, `_` and `-`;
+//! - basic strings in double quotes, with the escapes `\\`, `\"`, `\n` and `\t`, and literal
+//!   strings in single quotes;
+//! - decimal integers that fit in `i64`, floats with a fraction or an exponent, and `inf`;
+//! - `true` and `false`;
+//! - comments from `#` to the end of the line.
+//!
+//! Arrays, inline tables, multi-line strings, quoted keys, dates, underscores in numbers and
+//! integers in other bases are refused, each with an error that says so. So is `nan`, since NaN
+//! is always a bug (ADR-0005).
+//!
+//! [`Config::to_toml`] writes the resolved configuration back in the same subset, for output
+//! headers, and reading that text again gives the same values, bit for bit.
+
+use core::fmt;
+use core::fmt::Write as _;
+use std::error::Error;
+
+use base::index::CellCount;
+
+/// The most lines a configuration file may hold: a limit on the parser's loop.
+const LINES_MAX: u32 = 100_000;
+
+/// The whitespace of TOML: space and tab.
+const BLANKS: [char; 2] = [' ', '\t'];
+
+/// One key that a problem's configuration must hold, and what its value must be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Key {
+    /// The dotted path of the key, as in `time.courant`: its tables, then its own name.
+    pub name: &'static str,
+    /// The type and range its value must have.
+    pub kind: Kind,
+    /// What the value means, in a few words, for the error that reports the key missing.
+    pub meaning: &'static str,
+}
+
+/// What a key's value must be: its TOML type and, for a physical quantity, its range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// A string.
+    Text,
+    /// An integer that fits in `i64`.
+    Integer,
+    /// A finite float.
+    Float,
+    /// `true` or `false`.
+    Boolean,
+    /// A Courant number ν in (0, 1]: upwind with forward Euler is stable and monotone for
+    /// ν ≤ 1, and ν ≤ 0 would never advance the run.
+    Courant,
+    /// A signal speed: a finite float that is not zero, of either sign. A zero speed would make
+    /// the time step ν Δx / |a| infinite.
+    Speed,
+    /// A number of cells: an integer from 1 to `u32::MAX`, since counts are `u32` (ADR-0002).
+    Cells,
+}
+
+/// A configuration that holds every key of its schema, each with a value of the key's kind.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    /// The keys, in the order the problem listed them.
+    schema: &'static [Key],
+    /// The value of each key, at the key's position in `schema`.
+    values: Box<[Value]>,
+}
+
+/// The text a configuration is read from: a file, and the overrides of the command line.
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'input> {
+    /// The file's name, as the errors print it.
+    pub file: &'input str,
+    /// The file's contents.
+    pub text: &'input str,
+    /// The `key=value` text of each `--set`, in command-line order.
+    pub overrides: &'input [&'input str],
+}
+
+/// A configuration that nami refuses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConfigError {
+    /// What is wrong, for code that reacts to it.
+    pub reason: Reason,
+    /// One line that names the file and line, or the `--set`, what is wrong and the fix.
+    pub message: Box<str>,
+}
+
+/// What is wrong with a refused configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    /// The text is not in nami's subset of TOML.
+    Syntax,
+    /// A key or a table is written twice, or a key is set twice with `--set`.
+    Duplicate,
+    /// A key that the schema does not list.
+    Unknown,
+    /// A key of the schema that has no value.
+    Missing,
+    /// A value of another type than its key's kind.
+    WrongType,
+    /// A value of the right type outside its key's range.
+    OutOfRange,
+}
+
+/// A value as the text wrote it: one of the four types of the subset.
+#[derive(Clone, Debug)]
+enum Value {
+    /// A string, without its quotes, with its escapes resolved.
+    Text(Box<str>),
+    /// A decimal integer.
+    Integer(i64),
+    /// A float that is not NaN.
+    Float(f64),
+    /// `true` or `false`.
+    Boolean(bool),
+}
+
+/// Where a value was written: a line of the file, or a `--set` of the command line.
+#[derive(Clone, Copy, Debug)]
+enum Place<'input> {
+    /// The file as a whole, for what no line holds.
+    File {
+        /// The file's name.
+        file: &'input str,
+    },
+    /// A line of the file, counted from one.
+    Line {
+        /// The file's name.
+        file: &'input str,
+        /// The line's number.
+        line: u32,
+    },
+    /// A `--set` override, by its `key=value` text.
+    Set {
+        /// The override's text.
+        text: &'input str,
+    },
+}
+
+/// A `key = value` as the text wrote it, before the schema checks it.
+#[derive(Debug)]
+struct Entry<'input> {
+    /// The full dotted path: the table, then the key.
+    name: String,
+    /// The value.
+    value: Value,
+    /// Where it was written.
+    place: Place<'input>,
+}
+
+/// A `[table]` header of the file.
+#[derive(Debug)]
+struct Header {
+    /// The table's dotted path.
+    table: String,
+    /// The header's line.
+    line: u32,
+}
+
+impl Config {
+    /// Reads a configuration from `input` against `schema`.
+    ///
+    /// The overrides replace the file's values, or supply a key the file lacks. The schema is
+    /// the problem's code, so a malformed schema is a programmer error and panics.
+    ///
+    /// # Errors
+    ///
+    /// A [`ConfigError`] for the first problem found: text outside the subset, a key written
+    /// twice, an unknown or a missing key, or a value of the wrong type or outside its range.
+    pub fn parse(input: Input<'_>, schema: &'static [Key]) -> Result<Self, ConfigError> {
+        schema_assert(schema);
+        assert!(!input.file.is_empty(), "the file needs a name for the errors to print");
+        let (mut entries, headers) = parse_file(input.file, input.text)?;
+        for text in input.overrides {
+            override_apply(&mut entries, text)?;
+        }
+        assert!(names_unique(&entries), "each key has one entry, so one value");
+        for entry in &entries {
+            if !schema.iter().any(|key| key.name == entry.name) {
+                return Err(unknown_error(entry, schema));
+            }
+        }
+        let mut values = Vec::with_capacity(schema.len());
+        for key in schema {
+            let Some(entry) = entries.iter().find(|entry| entry.name == key.name) else {
+                return Err(missing_error(input.file, key, &headers));
+            };
+            values.push(resolve(key, entry)?);
+        }
+        assert_eq!(values.len(), schema.len(), "every key of the schema must have a value");
+        assert!(
+            schema.iter().zip(&values).all(|(key, value)| key.kind.range_holds(value)),
+            "every value must lie in its key's range",
+        );
+        Ok(Self { schema, values: values.into_boxed_slice() })
+    }
+
+    /// The value of the string key `name`.
+    #[must_use]
+    pub fn text(&self, name: &str) -> &str {
+        let (kind, value) = self.lookup(name);
+        assert_eq!(kind, Kind::Text, "`{name}` must be a string key of the schema");
+        let Value::Text(text) = value else {
+            panic!("`{name}` must hold a string: Config::parse checked its type");
+        };
+        assert!(text_holds(text), "`{name}` holds no control character but tab and line break");
+        text
+    }
+
+    /// The value of the integer key `name`.
+    #[must_use]
+    pub fn integer(&self, name: &str) -> i64 {
+        let (kind, value) = self.lookup(name);
+        assert_eq!(kind, Kind::Integer, "`{name}` must be an integer key of the schema");
+        let Value::Integer(integer) = *value else {
+            panic!("`{name}` must hold an integer: Config::parse checked its type");
+        };
+        integer
+    }
+
+    /// The value of the float key `name`: a [`Kind::Float`], [`Kind::Courant`] or
+    /// [`Kind::Speed`], within its range.
+    #[must_use]
+    pub fn float(&self, name: &str) -> f64 {
+        let (kind, value) = self.lookup(name);
+        assert!(
+            matches!(kind, Kind::Float | Kind::Courant | Kind::Speed),
+            "`{name}` must be a float key of the schema, not {kind:?}",
+        );
+        assert!(
+            kind.range_holds(value),
+            "`{name}` must lie in its range: Config::parse checked it"
+        );
+        let Value::Float(float) = *value else {
+            panic!("`{name}` must hold a float: Config::parse checked its type");
+        };
+        float
+    }
+
+    /// The value of the boolean key `name`.
+    #[must_use]
+    pub fn boolean(&self, name: &str) -> bool {
+        let (kind, value) = self.lookup(name);
+        assert_eq!(kind, Kind::Boolean, "`{name}` must be a boolean key of the schema");
+        let Value::Boolean(boolean) = *value else {
+            panic!("`{name}` must hold a boolean: Config::parse checked its type");
+        };
+        boolean
+    }
+
+    /// The value of the cell-count key `name`, at least one.
+    #[must_use]
+    pub fn cells(&self, name: &str) -> CellCount {
+        let (kind, value) = self.lookup(name);
+        assert_eq!(kind, Kind::Cells, "`{name}` must be a cell-count key of the schema");
+        let Value::Integer(integer) = *value else {
+            panic!("`{name}` must hold an integer: Config::parse checked its type");
+        };
+        let cells =
+            u32::try_from(integer).expect("a cell count fits in u32: Config::parse checked");
+        assert!(cells > 0, "`{name}` must be at least one cell: Config::parse checked it");
+        CellCount::new(cells)
+    }
+
+    /// Writes the configuration in nami's subset of TOML, for the header of an output.
+    ///
+    /// Tables and keys are sorted by name, so the text depends only on the values, and every
+    /// float is written with the fewest digits that read back to the same bits.
+    #[must_use]
+    pub fn to_toml(&self) -> String {
+        assert_eq!(self.values.len(), self.schema.len(), "every key must have a value");
+        let mut lines: Vec<(&str, &str, &Value)> = self
+            .schema
+            .iter()
+            .zip(&self.values)
+            .map(|(key, value)| {
+                let (table, leaf) = name_split(key.name);
+                (table, leaf, value)
+            })
+            .collect();
+        lines.sort_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+        let mut text = String::new();
+        let mut table_current = "";
+        for (table, leaf, value) in lines {
+            // A blank line separates each table from what precedes it.
+            let separator = if text.is_empty() { "" } else { "\n" };
+            if table != table_current {
+                assert!(!table.is_empty(), "the keys outside any table must sort first");
+                writeln!(text, "{separator}[{table}]").expect("writing to a String cannot fail");
+                table_current = table;
+            }
+            writeln!(text, "{leaf} = {value}").expect("writing to a String cannot fail");
+        }
+        assert!(text.ends_with('\n'), "a schema has a key, so the text has a line");
+        text
+    }
+
+    /// The kind and value of the key `name`, which must be in the schema.
+    fn lookup(&self, name: &str) -> (Kind, &Value) {
+        assert_eq!(self.values.len(), self.schema.len(), "every key must have a value");
+        let found = self.schema.iter().zip(&self.values).find(|(key, _)| key.name == name);
+        let (key, value) = found.expect("the key must be in the schema: a programmer error");
+        assert!(key.kind.type_holds(value), "`{name}` must hold its kind's type");
+        (key.kind, value)
+    }
+}
+
+impl Kind {
+    /// Whether `value` has this kind's TOML type.
+    fn type_holds(self, value: &Value) -> bool {
+        match self {
+            Self::Text => matches!(value, Value::Text(_)),
+            Self::Integer | Self::Cells => matches!(value, Value::Integer(_)),
+            Self::Float | Self::Courant | Self::Speed => matches!(value, Value::Float(_)),
+            Self::Boolean => matches!(value, Value::Boolean(_)),
+        }
+    }
+
+    /// Whether `value`, of this kind's type, lies in this kind's range.
+    fn range_holds(self, value: &Value) -> bool {
+        assert!(self.type_holds(value), "the range of a value of another type is not defined");
+        let holds = match (self, value) {
+            (Self::Float, &Value::Float(float)) => float.is_finite(),
+            // Upwind with forward Euler is stable and monotone for ν ≤ 1 (LeVeque, Finite Volume
+            // Methods for Hyperbolic Problems, §4.4; the M0 plan, Discretisation).
+            (Self::Courant, &Value::Float(courant)) => courant > 0.0 && courant <= 1.0,
+            (Self::Speed, &Value::Float(speed)) => speed.is_finite() && speed.abs() > 0.0,
+            (Self::Cells, &Value::Integer(cells)) => {
+                u32::try_from(cells).is_ok_and(|count| count > 0)
+            }
+            (Self::Text | Self::Integer | Self::Boolean, _) => true,
+            (Self::Float | Self::Courant | Self::Speed | Self::Cells, _) => {
+                unreachable!("type_holds checked the type")
+            }
+        };
+        if let (true, &Value::Float(float)) = (holds, value) {
+            assert!(float.is_finite(), "the range of every float kind holds only finite floats");
+        }
+        holds
+    }
+
+    /// What a value of this kind must be, in words, and how to write one, as errors print them.
+    fn wording(self) -> Wording {
+        let (expectation, fix) = match self {
+            Self::Text => ("a string", "write a string in double quotes, as in `\"name\"`"),
+            Self::Integer => {
+                ("an integer", "write a whole number without a decimal point, as in `10`")
+            }
+            Self::Float => {
+                ("a finite float", "write a finite float with a decimal point, as in `0.5`")
+            }
+            Self::Boolean => ("a boolean", "write `true` or `false`"),
+            Self::Courant => (
+                "a float in (0, 1]",
+                "write a Courant number ν with 0 < ν ≤ 1, with a decimal point",
+            ),
+            Self::Speed => (
+                "a finite float that is not zero",
+                "write a finite speed that is not zero, with a decimal point",
+            ),
+            Self::Cells => (
+                "an integer from 1 to 4294967295",
+                "write a whole number of cells from 1 to 4294967295",
+            ),
+        };
+        // The errors print "is {expectation}" and "add `key = ` and {expectation}".
+        assert!(expectation.starts_with('a'), "an expectation is a noun phrase with an article");
+        assert!(fix.starts_with("write "), "a fix is an instruction to the user");
+        Wording { expectation, fix }
+    }
+}
+
+/// How errors describe a [`Kind`].
+#[derive(Clone, Copy, Debug)]
+struct Wording {
+    /// What a value of the kind must be, as in "a float in (0, 1]".
+    expectation: &'static str,
+    /// How to write one, as in "write `true` or `false`".
+    fix: &'static str,
+}
+
+impl Value {
+    /// The value's type in words, as an error prints it.
+    fn description(&self) -> &'static str {
+        let description = match self {
+            Self::Text(_) => "a string",
+            Self::Integer(_) => "an integer",
+            Self::Float(_) => "a float",
+            Self::Boolean(_) => "a boolean",
+        };
+        // The errors print "`key` is {description}, but must be {expectation}".
+        assert!(description.starts_with('a'), "a description is a noun phrase with an article");
+        description
+    }
+}
+
+impl PartialEq for Value {
+    /// Equal values have the same type and, for floats, the same bits, so that `-0.0` and
+    /// `0.0` differ and a value equals itself.
+    fn eq(&self, other: &Self) -> bool {
+        let equal = match (self, other) {
+            (Self::Text(text), Self::Text(text_other)) => text == text_other,
+            (Self::Integer(integer), Self::Integer(integer_other)) => integer == integer_other,
+            (Self::Float(float), Self::Float(float_other)) => {
+                float.to_bits() == float_other.to_bits()
+            }
+            (Self::Boolean(boolean), Self::Boolean(boolean_other)) => boolean == boolean_other,
+            (Self::Text(_) | Self::Integer(_) | Self::Float(_) | Self::Boolean(_), _) => false,
+        };
+        if equal {
+            assert_eq!(self.description(), other.description(), "equal values share a type");
+        }
+        equal
+    }
+}
+
+// Floats compare by their bits, which makes equality reflexive.
+impl Eq for Value {}
+
+impl fmt::Display for Value {
+    /// Writes the value as nami's subset of TOML reads it back.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Text(text) => {
+                assert!(text_holds(text), "the parser refuses the other control characters");
+                f.write_str("\"")?;
+                for character in text.chars() {
+                    text_character_write(character, f)?;
+                }
+                f.write_str("\"")
+            }
+            Self::Integer(integer) => write!(f, "{integer}"),
+            // Debug writes the shortest digits that read back to the same bits, and always a
+            // decimal point or an exponent, so that the text reads back as a float.
+            Self::Float(float) => {
+                assert!(!float.is_nan(), "the parser refuses NaN (ADR-0005)");
+                write!(f, "{float:?}")
+            }
+            Self::Boolean(boolean) => write!(f, "{boolean}"),
+        }
+    }
+}
+
+/// Writes one character of a string in double quotes, escaped as the parser reads it back.
+fn text_character_write(character: char, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let escape = match character {
+        '\\' => "\\\\",
+        '"' => "\\\"",
+        '\n' => "\\n",
+        '\t' => "\\t",
+        other => {
+            assert!(!other.is_control(), "the parser refuses the other control characters");
+            return formatter.write_char(other);
+        }
+    };
+    assert_eq!(escape.len(), 2, "an escape is a backslash and one character");
+    formatter.write_str(escape)
+}
+
+impl fmt::Display for Place<'_> {
+    /// Writes the place as `file:line`, `file` or `--set key=value`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Self::Line { line, .. } = *self {
+            assert!(line >= 1, "lines count from one");
+            assert!(line <= LINES_MAX, "parse_file stops at the line limit");
+        }
+        match *self {
+            Self::File { file } => write!(f, "{}", echo(file)),
+            Self::Line { file, line } => write!(f, "{}:{line}", echo(file)),
+            Self::Set { text } => write!(f, "--set {}", echo(text)),
+        }
+    }
+}
+
+impl ConfigError {
+    /// An error for `reason` whose message is `place: problem: fix`.
+    fn new(reason: Reason, place: Place<'_>, problem: &str, fix: &str) -> Self {
+        assert!(!problem.is_empty(), "an error says what is wrong");
+        assert!(!fix.is_empty(), "an error names the fix (ADR-0041)");
+        let message = format!("{place}: {problem}: {fix}");
+        assert!(!message.contains('\n'), "an error is one line (ADR-0041)");
+        Self { reason, message: message.into_boxed_str() }
+    }
+}
+
+impl fmt::Display for ConfigError {
+    /// Writes the one-line message.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl Error for ConfigError {}
+
+/// The user's `text` as an error quotes it: control characters escaped, so that the error stays
+/// one line, and everything else as written.
+fn echo(text: &str) -> String {
+    let mut echoed = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() {
+            echoed.extend(character.escape_debug());
+        } else {
+            echoed.push(character);
+        }
+    }
+    assert!(!echoed.contains('\n'), "an echo holds no line break");
+    assert!(echoed.len() >= text.len(), "escaping never shortens the text");
+    echoed
+}
+
+/// Whether a string value holds no control character but tab and line break, the two that
+/// the parser reads as escapes; the parser refuses the others.
+fn text_holds(text: &str) -> bool {
+    text.chars().all(|character| !character.is_control() || matches!(character, '\t' | '\n'))
+}
+
+/// Asserts that a schema lists at least one key, with well-formed, distinct names, none of
+/// which names a table that holds another.
+fn schema_assert(schema: &[Key]) {
+    assert!(!schema.is_empty(), "a schema lists at least one key");
+    for (position, key) in schema.iter().enumerate() {
+        assert!(
+            key.name.split('.').all(bare_key_holds),
+            "schema key `{}` must be bare words joined by dots",
+            key.name,
+        );
+        assert!(!key.meaning.is_empty(), "schema key `{}` must say what it means", key.name);
+        for other in schema.iter().skip(position + 1) {
+            assert_ne!(key.name, other.name, "a schema lists each key once");
+            assert!(!table_holds(key.name, other.name), "`{}` cannot be a table", key.name);
+            assert!(!table_holds(other.name, key.name), "`{}` cannot be a table", other.name);
+        }
+    }
+}
+
+/// Whether `table` names a table that holds the key `name`, as `time` holds `time.end`.
+fn table_holds(table: &str, name: &str) -> bool {
+    name.strip_prefix(table).is_some_and(|rest| rest.starts_with('.'))
+}
+
+/// Whether `segment` is a bare key: one or more of `A-Z`, `a-z`, `0-9`, `_` and `-`.
+fn bare_key_holds(segment: &str) -> bool {
+    !segment.is_empty() && segment.chars().all(bare_key_character_holds)
+}
+
+/// Whether `character` may stand in a bare key.
+fn bare_key_character_holds(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '-')
+}
+
+/// Splits a dotted name into its table and its last segment; a key outside any table has the
+/// empty table.
+fn name_split(name: &str) -> (&str, &str) {
+    let (table, leaf) = name.rsplit_once('.').unwrap_or(("", name));
+    assert!(!leaf.is_empty(), "a name ends in a key");
+    assert!(!leaf.contains('.'), "the last segment holds no dot");
+    (table, leaf)
+}
+
+/// Reads the file's lines into entries and table headers, refusing duplicates.
+fn parse_file<'input>(
+    file: &'input str,
+    text: &str,
+) -> Result<(Vec<Entry<'input>>, Vec<Header>), ConfigError> {
+    let mut entries: Vec<Entry<'input>> = Vec::new();
+    let mut headers: Vec<Header> = Vec::new();
+    let mut line: u32 = 0;
+    for line_text in text.lines() {
+        if line == LINES_MAX {
+            let problem = format!("the file holds more than {LINES_MAX} lines");
+            let fix = "shorten it: a configuration lists parameters, not data";
+            return Err(ConfigError::new(Reason::Syntax, Place::File { file }, &problem, fix));
+        }
+        line += 1;
+        let place = Place::Line { file, line };
+        let content = line_text.trim_start_matches(BLANKS);
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        if let Some(header_text) = content.strip_prefix('[') {
+            let table = parse_header(header_text, place)?;
+            if let Some(earlier) = headers.iter().find(|header| header.table == table) {
+                let problem =
+                    format!("table `[{table}]` appears twice, also on line {}", earlier.line);
+                let fix = "write each table once, with all its keys below its header";
+                return Err(ConfigError::new(Reason::Duplicate, place, &problem, fix));
+            }
+            headers.push(Header { table, line });
+        } else {
+            let table = headers.last().map_or("", |header| header.table.as_str());
+            let entry = parse_assignment(content, table, place)?;
+            if let Some(earlier) = entries.iter().find(|earlier| earlier.name == entry.name) {
+                let problem = format!("`{}` is set twice, also at {}", entry.name, earlier.place);
+                return Err(ConfigError::new(Reason::Duplicate, place, &problem, "keep one"));
+            }
+            entries.push(entry);
+        }
+    }
+    assert!(line <= LINES_MAX, "the loop stops at the line limit");
+    assert!(names_unique(&entries), "the loop refuses a key written twice");
+    assert!(
+        headers.iter().all(|header| (1..=line).contains(&header.line)),
+        "every header lies on a line of the file",
+    );
+    Ok((entries, headers))
+}
+
+/// Whether no two entries share a name.
+fn names_unique(entries: &[Entry<'_>]) -> bool {
+    let mut names = entries.iter().enumerate();
+    names.all(|(position, entry)| {
+        entries.iter().skip(position + 1).all(|other| other.name != entry.name)
+    })
+}
+
+/// Reads a table header from the text after its `[`, and returns the table's dotted path.
+fn parse_header(text: &str, place: Place<'_>) -> Result<String, ConfigError> {
+    if text.starts_with('[') {
+        let problem = "arrays of tables, `[[name]]`, are not in nami's subset of TOML";
+        let fix = "write one `[table]` per table";
+        return Err(ConfigError::new(Reason::Syntax, place, problem, fix));
+    }
+    let Some((inside, after)) = text.split_once(']') else {
+        let fix = "close the header with `]`, as in `[time]`";
+        return Err(ConfigError::new(Reason::Syntax, place, "the table header has no `]`", fix));
+    };
+    rest_check(after, place)?;
+    let table = dotted_key(inside, place)?;
+    assert!(!table.is_empty(), "a dotted key has at least one segment");
+    assert!(!table.contains(BLANKS), "dotted_key trims the blanks around each segment");
+    Ok(table)
+}
+
+/// Reads `key = value` in `table` into an entry.
+fn parse_assignment<'input>(
+    content: &str,
+    table: &str,
+    place: Place<'input>,
+) -> Result<Entry<'input>, ConfigError> {
+    assert!(!content.starts_with(BLANKS), "parse_file trims the start of the line");
+    let Some((key_text, value_text)) = content.split_once('=') else {
+        let problem = format!("`{}` is not a line nami reads", echo(content));
+        let fix = "write `key = value`, a `[table]` header, a `#` comment or a blank line";
+        return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+    };
+    let key = dotted_key(key_text, place)?;
+    let name = if table.is_empty() { key } else { format!("{table}.{key}") };
+    let (value, rest) = parse_value(value_text, place)?;
+    rest_check(rest, place)?;
+    assert!(name.split('.').all(bare_key_holds), "a name is bare keys joined by dots");
+    Ok(Entry { name, value, place })
+}
+
+/// Applies one `--set key=value`: it replaces the file's value or supplies a missing one.
+fn override_apply<'input>(
+    entries: &mut Vec<Entry<'input>>,
+    text: &'input str,
+) -> Result<(), ConfigError> {
+    assert!(names_unique(entries), "parse_file and earlier overrides keep the names unique");
+    let place = Place::Set { text };
+    let Some((key_text, value_text)) = text.split_once('=') else {
+        let fix = "write `--set key=value`, as in `--set time.end=0.5`";
+        return Err(ConfigError::new(Reason::Syntax, place, "an override has no `=`", fix));
+    };
+    let name = dotted_key(key_text, place)?;
+    let (value, rest) = parse_value(value_text, place)?;
+    if !rest.trim_matches(BLANKS).is_empty() {
+        let problem = format!("`{}` follows the value", echo(rest));
+        let fix = "give one value per `--set`, and quote a string that holds spaces";
+        return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+    }
+    match entries.iter_mut().find(|entry| entry.name == name) {
+        Some(entry) => {
+            if let Place::Set { .. } = entry.place {
+                let problem = format!("`{name}` is set twice, also by {}", entry.place);
+                return Err(ConfigError::new(Reason::Duplicate, place, &problem, "keep one"));
+            }
+            entry.value = value;
+            entry.place = place;
+        }
+        None => entries.push(Entry { name, value, place }),
+    }
+    assert!(entries.iter().any(|entry| entry.place.is_set_by(text)), "the override is applied");
+    assert!(names_unique(entries), "an override replaces the entry of its key");
+    Ok(())
+}
+
+impl Place<'_> {
+    /// Whether this is the place of the override `text`.
+    fn is_set_by(self, text: &str) -> bool {
+        matches!(self, Place::Set { text: set_text } if set_text == text)
+    }
+}
+
+/// Reads a key made of bare keys joined by dots, with blanks around each, into its dotted path.
+fn dotted_key(text: &str, place: Place<'_>) -> Result<String, ConfigError> {
+    let mut name = String::new();
+    for segment in text.split('.') {
+        let bare = segment.trim_matches(BLANKS);
+        if !bare_key_holds(bare) {
+            let problem = format!("`{}` is not a key nami reads", echo(text.trim()));
+            let fix = "write bare keys of `A-Z`, `a-z`, `0-9`, `_` and `-`, joined by dots, \
+                       without quotes";
+            return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+        }
+        if !name.is_empty() {
+            name.push('.');
+        }
+        name.push_str(bare);
+    }
+    assert!(!name.is_empty(), "a key that passed the check is not empty");
+    assert!(name.split('.').all(bare_key_holds), "a key is bare keys joined by dots");
+    Ok(name)
+}
+
+/// Checks that what follows a value or a header is blank or a comment.
+fn rest_check(rest: &str, place: Place<'_>) -> Result<(), ConfigError> {
+    assert!(!rest.contains('\n'), "the rest lies on one line of the file");
+    let content = rest.trim_start_matches(BLANKS);
+    if content.is_empty() || content.starts_with('#') {
+        return Ok(());
+    }
+    assert!(!content.starts_with(BLANKS), "the text is quoted from its first character");
+    let problem = format!("`{}` follows the value", echo(content));
+    let fix = "write one `key = value` per line, and start a comment with `#`";
+    Err(ConfigError::new(Reason::Syntax, place, &problem, fix))
+}
+
+/// Reads the value at the start of `text`, and returns it with the text that follows it.
+fn parse_value<'text>(
+    text: &'text str,
+    place: Place<'_>,
+) -> Result<(Value, &'text str), ConfigError> {
+    let content = text.trim_start_matches(BLANKS);
+    if content.starts_with("\"\"\"") || content.starts_with("'''") {
+        let fix = "write the string on one line, with `\\n` for a line break";
+        let problem = "multi-line strings are not in nami's subset of TOML";
+        return Err(ConfigError::new(Reason::Syntax, place, problem, fix));
+    }
+    if let Some(after) = content.strip_prefix('"') {
+        return parse_basic_string(after, place);
+    }
+    if let Some(after) = content.strip_prefix('\'') {
+        return parse_literal_string(after, place);
+    }
+    if content.starts_with(['[', '{']) {
+        let problem = "arrays and inline tables are not in nami's subset of TOML";
+        let fix = "give each value its own key";
+        return Err(ConfigError::new(Reason::Syntax, place, problem, fix));
+    }
+    let end = content.find([' ', '\t', '#']).unwrap_or(content.len());
+    let (token, rest) = content.split_at(end);
+    let value = parse_scalar(token, place)?;
+    assert!(!token.is_empty(), "parse_scalar refuses an empty value");
+    assert!(rest.is_empty() || rest.starts_with([' ', '\t', '#']), "the token ends at a blank");
+    Ok((value, rest))
+}
+
+/// Reads a basic string from the text after its opening `"`.
+fn parse_basic_string<'text>(
+    text: &'text str,
+    place: Place<'_>,
+) -> Result<(Value, &'text str), ConfigError> {
+    let mut characters = text.chars();
+    let mut string = String::new();
+    let mut escaped = false;
+    let mut closed = false;
+    for character in characters.by_ref() {
+        if escaped {
+            string.push(escape_resolve(character, place)?);
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == '"' {
+            closed = true;
+            break;
+        } else {
+            control_check(character, place)?;
+            string.push(character);
+        }
+    }
+    if !closed {
+        let fix = "close the string with `\"` on the same line";
+        return Err(ConfigError::new(Reason::Syntax, place, "a string has no closing `\"`", fix));
+    }
+    assert!(!escaped, "a closed string ends outside an escape");
+    assert!(text_holds(&string), "control_check and escape_resolve admit only tab and line break");
+    Ok((Value::Text(string.into_boxed_str()), characters.as_str()))
+}
+
+/// Reads a literal string, without escapes, from the text after its opening `'`.
+fn parse_literal_string<'text>(
+    text: &'text str,
+    place: Place<'_>,
+) -> Result<(Value, &'text str), ConfigError> {
+    let Some((string, rest)) = text.split_once('\'') else {
+        let fix = "close the string with `'` on the same line";
+        return Err(ConfigError::new(Reason::Syntax, place, "a string has no closing `'`", fix));
+    };
+    for character in string.chars() {
+        control_check(character, place)?;
+    }
+    assert!(!string.contains('\''), "split_once stops at the first quote");
+    assert!(text_holds(string), "control_check refused the other control characters");
+    Ok((Value::Text(string.into()), rest))
+}
+
+/// Resolves the character after a `\` in a basic string.
+fn escape_resolve(character: char, place: Place<'_>) -> Result<char, ConfigError> {
+    let resolved = match character {
+        '\\' => '\\',
+        '"' => '"',
+        'n' => '\n',
+        't' => '\t',
+        other => {
+            let problem =
+                format!("the escape `\\{}` is not in nami's subset", other.escape_debug());
+            let fix = "write `\\\\`, `\\\"`, `\\n` or `\\t`, or the character itself";
+            return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+        }
+    };
+    assert!(
+        matches!(resolved, '\\' | '"' | '\n' | '\t'),
+        "an escape resolves to a character that `Value`'s Display escapes again",
+    );
+    Ok(resolved)
+}
+
+/// Refuses a control character in a string, other than tab, as TOML does.
+fn control_check(character: char, place: Place<'_>) -> Result<(), ConfigError> {
+    if character.is_control() && character != '\t' {
+        let problem =
+            format!("a string holds the control character `{}`", character.escape_debug());
+        let fix = "remove it, or write a line break as `\\n` in double quotes";
+        return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+    }
+    assert!(!character.is_control() || character == '\t', "only tab passes among the controls");
+    Ok(())
+}
+
+/// Reads a value that is not a string: a boolean, an integer or a float.
+fn parse_scalar(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
+    assert!(!token.contains([' ', '\t', '#']), "parse_value cuts the token at a blank or a `#`");
+    let value = match token {
+        "true" => Value::Boolean(true),
+        "false" => Value::Boolean(false),
+        "inf" | "+inf" => Value::Float(f64::INFINITY),
+        "-inf" => Value::Float(f64::NEG_INFINITY),
+        "nan" | "+nan" | "-nan" => {
+            let fix = "write a number: NaN is always a bug (ADR-0005)";
+            return Err(ConfigError::new(Reason::Syntax, place, "`nan` is not allowed", fix));
+        }
+        _ if token.contains(['.', 'e', 'E']) && float_grammar_holds(token) => {
+            parse_float(token, place)?
+        }
+        _ if integer_grammar_holds(token) => parse_integer(token, place)?,
+        _ => {
+            let problem = format!("`{}` is not a value nami reads", echo(token));
+            let fix = "write a string in quotes, a decimal integer, a float with a decimal point \
+                       or an exponent, `inf`, `true` or `false`; underscores, other bases and \
+                       dates are not in nami's subset";
+            return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+        }
+    };
+    if let Value::Float(float) = value {
+        assert!(!float.is_nan(), "NaN is always a bug (ADR-0005)");
+    }
+    Ok(value)
+}
+
+/// Converts a token of the integer grammar into an integer, refusing one beyond `i64`.
+fn parse_integer(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
+    assert!(integer_grammar_holds(token), "the caller checked the grammar");
+    let Ok(integer) = token.parse::<i64>() else {
+        let problem = format!("`{token}` does not fit in a 64-bit integer");
+        let fix = "write an integer from -9223372036854775808 to 9223372036854775807";
+        return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+    };
+    if integer < 0 {
+        assert!(token.starts_with('-'), "a negative integer is written with a minus");
+    }
+    Ok(Value::Integer(integer))
+}
+
+/// Converts a token of the float grammar into a float, refusing one beyond the finite `f64`s.
+fn parse_float(token: &str, place: Place<'_>) -> Result<Value, ConfigError> {
+    assert!(float_grammar_holds(token), "the caller checked the grammar");
+    // The standard library rounds correctly, so the same text gives the same bits everywhere.
+    let parsed = token.parse::<f64>();
+    let Some(float) = parsed.ok().filter(|float| float.is_finite()) else {
+        let problem = format!("`{token}` is beyond the range of a 64-bit float");
+        let fix = "write a float of magnitude below 1.8e308, or `inf`";
+        return Err(ConfigError::new(Reason::Syntax, place, &problem, fix));
+    };
+    if float.is_sign_negative() {
+        assert!(token.starts_with('-'), "a negative float is written with a minus");
+    }
+    Ok(Value::Float(float))
+}
+
+/// Whether `token` is a decimal integer: an optional sign, then `0` or digits without a
+/// leading zero.
+fn integer_grammar_holds(token: &str) -> bool {
+    let unsigned = token.strip_prefix(['+', '-']).unwrap_or(token);
+    digits_hold(unsigned) && (unsigned == "0" || !unsigned.starts_with('0'))
+}
+
+/// Whether `token` is a float: an integer part, then a fraction, an exponent or both.
+fn float_grammar_holds(token: &str) -> bool {
+    let (mantissa, exponent) = match token.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, Some(exponent)),
+        None => (token, None),
+    };
+    let (whole, fraction) = match mantissa.split_once('.') {
+        Some((whole, fraction)) => (whole, Some(fraction)),
+        None => (mantissa, None),
+    };
+    let exponent_holds = exponent
+        .is_none_or(|digits| digits_hold(digits.strip_prefix(['+', '-']).unwrap_or(digits)));
+    let has_fraction_or_exponent = fraction.is_some() || exponent.is_some();
+    let holds = integer_grammar_holds(whole)
+        && fraction.is_none_or(digits_hold)
+        && exponent_holds
+        && has_fraction_or_exponent;
+    if holds {
+        assert!(!integer_grammar_holds(token), "a float is never also an integer");
+        assert!(token.contains(['.', 'e', 'E']), "a float has a fraction or an exponent");
+    }
+    holds
+}
+
+/// Whether `text` is one or more ASCII digits.
+fn digits_hold(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|character| character.is_ascii_digit())
+}
+
+/// Checks the entry's value against its key's kind, and returns it.
+fn resolve(key: &Key, entry: &Entry<'_>) -> Result<Value, ConfigError> {
+    assert_eq!(key.name, entry.name, "an entry is resolved against its own key");
+    if let Value::Float(float) = entry.value {
+        assert!(!float.is_nan(), "parse_scalar refuses NaN (ADR-0005)");
+    }
+    let Wording { expectation, fix } = key.kind.wording();
+    if !key.kind.type_holds(&entry.value) {
+        let found = entry.value.description();
+        let problem = format!("`{}` is {found}, but must be {expectation}", key.name);
+        return Err(ConfigError::new(Reason::WrongType, entry.place, &problem, fix));
+    }
+    if !key.kind.range_holds(&entry.value) {
+        let problem = format!("`{}` = {} is not {expectation}", key.name, entry.value);
+        return Err(ConfigError::new(Reason::OutOfRange, entry.place, &problem, fix));
+    }
+    Ok(entry.value.clone())
+}
+
+/// The error for an entry whose key the schema does not list.
+fn unknown_error(entry: &Entry<'_>, schema: &[Key]) -> ConfigError {
+    assert!(!schema.iter().any(|key| key.name == entry.name), "the key is unknown");
+    let names: Vec<&str> = schema.iter().map(|key| key.name).collect();
+    assert!(!names.is_empty(), "schema_assert checked that the schema has a key");
+    let problem = format!("`{}` is not a key of this problem", entry.name);
+    let fix = format!("remove it or correct its name; the keys are `{}`", names.join("`, `"));
+    ConfigError::new(Reason::Unknown, entry.place, &problem, &fix)
+}
+
+/// The error for a key that has no value: it names the table's header line, if the file has
+/// that header, and the line to add.
+fn missing_error(file: &str, key: &Key, headers: &[Header]) -> ConfigError {
+    let (table, leaf) = name_split(key.name);
+    let expectation = key.kind.wording().expectation;
+    let (place, fix) = match headers.iter().find(|header| header.table == table) {
+        Some(header) => {
+            let fix = format!("add `{leaf} = ` and {expectation} below this header");
+            (Place::Line { file, line: header.line }, fix)
+        }
+        None if table.is_empty() => {
+            let fix = format!("add `{leaf} = ` and {expectation} above the first table");
+            (Place::File { file }, fix)
+        }
+        None => {
+            let fix = format!("add a table `[{table}]` with `{leaf} = ` and {expectation}");
+            (Place::File { file }, fix)
+        }
+    };
+    let problem = format!("`{}` ({}) is missing", key.name, key.meaning);
+    assert!(!key.meaning.is_empty(), "schema_assert checked the meaning");
+    assert!(fix.contains(&format!("`{leaf} = `")), "the fix names the line to add");
+    ConfigError::new(Reason::Missing, place, &problem, &fix)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, ConfigError, Input, Key, Kind, Reason};
+
+    /// A problem's schema with a key of every kind.
+    const SCHEMA: &[Key] = &[
+        Key { name: "name", kind: Kind::Text, meaning: "the run's name" },
+        Key { name: "mesh.axis", kind: Kind::Text, meaning: "the axis of the block" },
+        Key { name: "mesh.cells", kind: Kind::Cells, meaning: "cells along the axis" },
+        Key { name: "advection.speed", kind: Kind::Speed, meaning: "the advection speed a" },
+        Key { name: "time.courant", kind: Kind::Courant, meaning: "the Courant number ν" },
+        Key { name: "time.end", kind: Kind::Float, meaning: "the time the run ends at" },
+        Key { name: "output.steps", kind: Kind::Integer, meaning: "steps between outputs" },
+        Key { name: "output.enabled", kind: Kind::Boolean, meaning: "whether to write outputs" },
+    ];
+
+    /// A configuration that `SCHEMA` accepts. The comments give the line numbers.
+    const VALID: &str = concat!(
+        "# Advection along x.\n", // 1
+        "name = \"pulse\"\n",     // 2
+        "\n",                     // 3
+        "[mesh]\n",               // 4
+        "axis = 'x'\n",           // 5
+        "cells = 64 # along x\n", // 6
+        "\n",                     // 7
+        "[advection]\n",          // 8
+        "speed = -1.0\n",         // 9
+        "\n",                     // 10
+        "[time]\n",               // 11
+        "courant = 0.45\n",       // 12
+        "end = 2.5e-1\n",         // 13
+        "\n",                     // 14
+        "[output]\n",             // 15
+        "steps = 10\n",           // 16
+        "enabled = true\n",       // 17
+    );
+
+    fn read(text: &str, overrides: &[&str]) -> Result<Config, ConfigError> {
+        Config::parse(Input { file: "run.toml", text, overrides }, SCHEMA)
+    }
+
+    fn refused(text: &str, overrides: &[&str], reason: Reason) -> String {
+        let error = read(text, overrides).expect_err("the configuration must be refused");
+        assert_eq!(error.reason, reason, "{error}");
+        assert!(!error.message.contains('\n'), "an error is one line: {error}");
+        error.message.into()
+    }
+
+    fn replaced(line_old: &str, line_new: &str) -> String {
+        assert!(VALID.contains(line_old), "`{line_old}` must be in VALID");
+        VALID.replacen(line_old, line_new, 1)
+    }
+
+    // Goal: every construct of the subset reads to the value it writes. Method: VALID uses
+    // comments, tables, both string forms, integers, floats with a fraction and an exponent and
+    // booleans; a second text adds dotted keys, escapes, signs, an exponent alone, CRLF and blanks.
+    #[test]
+    fn parses_the_toml_subset() {
+        let config = read(VALID, &[]).expect("VALID is accepted");
+        assert_eq!(config.text("name"), "pulse");
+        assert_eq!(config.text("mesh.axis"), "x");
+        assert_eq!(config.cells("mesh.cells").value(), 64);
+        assert_eq!(config.float("advection.speed").to_bits(), (-1.0_f64).to_bits());
+        assert_eq!(config.float("time.courant").to_bits(), 0.45_f64.to_bits());
+        assert_eq!(config.float("time.end").to_bits(), 0.25_f64.to_bits());
+        assert_eq!(config.integer("output.steps"), 10);
+        assert!(config.boolean("output.enabled"));
+
+        let text = concat!(
+            "name = \"a \\\"quoted\\\" \\\\ name\\twith\\nescapes\" # comment\r\n",
+            "  mesh . axis = 'C:\\path'\r\n",
+            "mesh.cells = +4294967295\n",
+            "advection.speed = -1E+3\n",
+            "[time]\n",
+            "\tcourant=1.0\n",
+            "end = 1e2\n",
+            "[output]  # Tables may end in a comment.\n",
+            "steps = -0\n",
+            "enabled = false",
+        );
+        let edges = read(text, &[]).expect("the second text is accepted");
+        assert_eq!(edges.text("name"), "a \"quoted\" \\ name\twith\nescapes");
+        assert_eq!(edges.text("mesh.axis"), "C:\\path");
+        assert_eq!(edges.cells("mesh.cells").value(), u32::MAX);
+        assert_eq!(edges.float("advection.speed").to_bits(), (-1000.0_f64).to_bits());
+        assert_eq!(edges.float("time.courant").to_bits(), 1.0_f64.to_bits());
+        assert_eq!(edges.float("time.end").to_bits(), 100.0_f64.to_bits());
+        assert_eq!(edges.integer("output.steps"), 0);
+        assert!(!edges.boolean("output.enabled"));
+    }
+
+    // Goal: a missing key is reported with its name, its meaning, where to add it and what to
+    // write. Method: remove a key below an existing header, a whole table, and a key outside
+    // any table.
+    #[test]
+    fn a_missing_key_names_the_key_and_the_fix() {
+        let below_header = refused(&replaced("courant = 0.45\n", ""), &[], Reason::Missing);
+        assert_eq!(
+            below_header,
+            "run.toml:11: `time.courant` (the Courant number ν) is missing: add `courant = ` \
+             and a float in (0, 1] below this header",
+        );
+
+        let table = refused(&replaced("[advection]\nspeed = -1.0\n", ""), &[], Reason::Missing);
+        assert_eq!(
+            table,
+            "run.toml: `advection.speed` (the advection speed a) is missing: add a table \
+             `[advection]` with `speed = ` and a finite float that is not zero",
+        );
+
+        let root = refused(&replaced("name = \"pulse\"\n", ""), &[], Reason::Missing);
+        assert!(root.starts_with("run.toml: `name` (the run's name) is missing"), "{root}");
+        assert!(root.ends_with("add `name = ` and a string above the first table"), "{root}");
+    }
+
+    // Goal: a key the schema does not list is refused at its line, from the file or from
+    // `--set`, and the message lists the keys. Method: misspell a key, set an unknown one, and
+    // add a table the schema does not have.
+    #[test]
+    fn an_unknown_key_is_rejected() {
+        let misspelt =
+            refused(&replaced("courant = 0.45", "courrant = 0.45"), &[], Reason::Unknown);
+        assert!(
+            misspelt.starts_with("run.toml:12: `time.courrant` is not a key of this problem"),
+            "{misspelt}",
+        );
+        assert!(misspelt.contains("remove it or correct its name"), "{misspelt}");
+        assert!(misspelt.contains("`time.courant`"), "the keys are listed: {misspelt}");
+
+        let set = refused(VALID, &["time.start=0.0"], Reason::Unknown);
+        assert!(set.starts_with("--set time.start=0.0: `time.start` is not a key"), "{set}");
+
+        let table = refused(&format!("{VALID}[extra]\nkey = 1\n"), &[], Reason::Unknown);
+        assert!(table.starts_with("run.toml:19: `extra.key`"), "{table}");
+    }
+
+    // Goal: a value of the wrong type is refused at its line, with the type found, the type
+    // expected and how to write it. Method: a float where an integer belongs, an integer where a
+    // float belongs, a string where a boolean belongs, and a bare word, which is no value.
+    #[test]
+    fn a_wrong_type_names_the_line() {
+        let float = refused(&replaced("cells = 64", "cells = 64.0"), &[], Reason::WrongType);
+        assert_eq!(
+            float,
+            "run.toml:6: `mesh.cells` is a float, but must be an integer from 1 to 4294967295: \
+             write a whole number of cells from 1 to 4294967295",
+        );
+
+        let integer = refused(&replaced("courant = 0.45", "courant = 1"), &[], Reason::WrongType);
+        assert!(integer.starts_with("run.toml:12: `time.courant` is an integer"), "{integer}");
+        assert!(integer.contains("with a decimal point"), "{integer}");
+
+        let string =
+            refused(&replaced("enabled = true", "enabled = \"true\""), &[], Reason::WrongType);
+        assert!(string.starts_with("run.toml:17: `output.enabled` is a string"), "{string}");
+        assert!(string.ends_with("write `true` or `false`"), "{string}");
+
+        let bare = refused(&replaced("axis = 'x'", "axis = x"), &[], Reason::Syntax);
+        assert!(bare.starts_with("run.toml:5: `x` is not a value nami reads"), "{bare}");
+    }
+
+    // Goal: `--set` replaces the file's value, supplies a missing key, and is checked like the
+    // file, naming itself as the place. Method: override two keys, supply a removed one, then
+    // set one twice, give a non-value and a wrong type, and drop the `=`.
+    #[test]
+    fn set_overrides_a_value() {
+        let overrides = ["time.courant=0.25", "mesh.axis = \"y\""];
+        let config = read(VALID, &overrides).expect("the overrides are accepted");
+        assert_eq!(config.float("time.courant").to_bits(), 0.25_f64.to_bits());
+        assert_eq!(config.text("mesh.axis"), "y");
+        assert_eq!(config.cells("mesh.cells").value(), 64, "the other keys keep their values");
+
+        let supplied = read(&replaced("end = 2.5e-1\n", ""), &["time.end=1.5"])
+            .expect("a --set supplies a missing key");
+        assert_eq!(supplied.float("time.end").to_bits(), 1.5_f64.to_bits());
+
+        let twice = refused(VALID, &["time.end=1.0", "time.end=2.0"], Reason::Duplicate);
+        assert!(twice.starts_with("--set time.end=2.0: `time.end` is set twice"), "{twice}");
+
+        let word = refused(VALID, &["mesh.cells=sixty"], Reason::Syntax);
+        assert!(word.starts_with("--set mesh.cells=sixty: `sixty`"), "{word}");
+
+        let float = refused(VALID, &["mesh.cells=0.5"], Reason::WrongType);
+        assert!(float.starts_with("--set mesh.cells=0.5: `mesh.cells` is a float"), "{float}");
+
+        let no_equals = refused(VALID, &["mesh.cells"], Reason::Syntax);
+        assert!(no_equals.contains("write `--set key=value`"), "{no_equals}");
+    }
+
+    // Goal: the resolved configuration serialises to text that reads back to the same bits,
+    // and serialising that gives the same text. Method: values at the edges of each type,
+    // strings that need every escape, negative zero, the smallest subnormal and `f64::MAX`.
+    #[test]
+    fn resolved_config_round_trips() {
+        let overrides = [
+            "name=\"tab\\t, newline\\n, quote\\\", backslash\\\\ and ν\"",
+            "mesh.axis='literal \\ backslash'",
+            "advection.speed=4.9e-324",
+            "time.courant=0.1",
+            "time.end=-0.0",
+            "output.steps=-9223372036854775808",
+        ];
+        let config = read(VALID, &overrides).expect("the overrides are accepted");
+        let text = config.to_toml();
+        let reread = read(&text, &[]).expect("the serialised text is accepted");
+        assert_eq!(reread, config, "the values read back bit for bit:\n{text}");
+        assert_eq!(reread.to_toml(), text, "serialising is stable");
+        assert_eq!(reread.float("time.end").to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(reread.float("advection.speed").to_bits(), 1_u64, "the smallest subnormal");
+
+        let expected = concat!(
+            "name = \"tab\\t, newline\\n, quote\\\", backslash\\\\ and ν\"\n",
+            "\n",
+            "[advection]\n",
+            "speed = 5e-324\n",
+            "\n",
+            "[mesh]\n",
+            "axis = \"literal \\\\ backslash\"\n",
+            "cells = 64\n",
+            "\n",
+            "[output]\n",
+            "enabled = true\n",
+            "steps = -9223372036854775808\n",
+            "\n",
+            "[time]\n",
+            "courant = 0.1\n",
+            "end = -0.0\n",
+        );
+        assert_eq!(text, expected);
+
+        let largest = read(VALID, &["time.end=1.7976931348623157e308"]).expect("f64::MAX");
+        let largest_reread = read(&largest.to_toml(), &[]).expect("the text is accepted");
+        assert_eq!(largest_reread.float("time.end").to_bits(), f64::MAX.to_bits());
+    }
+
+    // Goal: each physical range refuses the values outside it, at its boundary too, with a
+    // message that names the key and the range, and accepts the values just inside. Method: the
+    // Courant number at 0, below 0, just above 1 and at infinity; the speed at ±0 and ±inf; the
+    // cell count at 0, below 0 and above `u32::MAX`.
+    #[test]
+    fn an_invalid_courant_speed_or_cell_count_is_rejected() {
+        let cases = [
+            ("time.courant=0.0", "`time.courant` = 0.0 is not a float in (0, 1]"),
+            ("time.courant=-0.5", "`time.courant` = -0.5 is not a float in (0, 1]"),
+            ("time.courant=1.0000000000000002", "is not a float in (0, 1]"),
+            ("time.courant=inf", "`time.courant` = inf is not a float in (0, 1]"),
+            ("advection.speed=0.0", "`advection.speed` = 0.0 is not a finite float that is not"),
+            ("advection.speed=-0.0", "`advection.speed` = -0.0 is not a finite float"),
+            ("advection.speed=inf", "`advection.speed` = inf is not a finite float"),
+            ("advection.speed=-inf", "`advection.speed` = -inf is not a finite float"),
+            ("mesh.cells=0", "`mesh.cells` = 0 is not an integer from 1 to 4294967295"),
+            ("mesh.cells=-64", "`mesh.cells` = -64 is not an integer from 1 to 4294967295"),
+            ("mesh.cells=4294967296", "`mesh.cells` = 4294967296 is not an integer from 1"),
+            ("time.end=inf", "`time.end` = inf is not a finite float"),
+        ];
+        for (set, expected) in cases {
+            let message = refused(VALID, &[set], Reason::OutOfRange);
+            assert!(message.starts_with(&format!("--set {set}: ")), "{message}");
+            assert!(message.contains(expected), "{set}: {message}");
+        }
+
+        let file = refused(&replaced("courant = 0.45", "courant = 1.5"), &[], Reason::OutOfRange);
+        assert_eq!(
+            file,
+            "run.toml:12: `time.courant` = 1.5 is not a float in (0, 1]: write a Courant number \
+             ν with 0 < ν ≤ 1, with a decimal point",
+        );
+
+        let inside = ["time.courant=1.0", "advection.speed=5e-324", "mesh.cells=1"];
+        let config = read(VALID, &inside).expect("the values just inside the ranges pass");
+        assert_eq!(config.float("time.courant").to_bits(), 1.0_f64.to_bits());
+        assert_eq!(config.float("advection.speed").to_bits(), 1_u64);
+        assert_eq!(config.cells("mesh.cells").value(), 1);
+        let smallest = read(VALID, &["time.courant=5e-324"]).expect("the smallest ν passes");
+        assert_eq!(smallest.float("time.courant").to_bits(), 1_u64);
+    }
+
+    // Goal: what is outside the subset, or written twice, is refused at its line with a fix.
+    // Method: one line per refused construct, each replacing a valid line.
+    #[test]
+    fn the_subset_refuses_what_it_does_not_support() {
+        let cases = [
+            ("steps = 10", "steps = 1_000", "`1_000` is not a value nami reads"),
+            ("steps = 10", "steps = 0x10", "`0x10` is not a value nami reads"),
+            ("steps = 10", "steps = 010", "`010` is not a value nami reads"),
+            ("steps = 10", "steps = 99999999999999999999", "does not fit in a 64-bit integer"),
+            ("end = 2.5e-1", "end = 1e400", "beyond the range of a 64-bit float"),
+            ("end = 2.5e-1", "end = nan", "`nan` is not allowed"),
+            ("end = 2.5e-1", "end = .5", "`.5` is not a value nami reads"),
+            ("end = 2.5e-1", "end = 5.", "`5.` is not a value nami reads"),
+            ("end = 2.5e-1", "end = 1979-05-27", "`1979-05-27` is not a value nami reads"),
+            ("end = 2.5e-1", "end = [1.0]", "arrays and inline tables are not in"),
+            ("end = 2.5e-1", "end = { a = 1 }", "arrays and inline tables are not in"),
+            ("end = 2.5e-1", "end = 0.25 0.5", "`0.5` follows the value"),
+            ("end = 2.5e-1", "end =", "`` is not a value nami reads"),
+            ("end = 2.5e-1", "\"end\" = 0.25", "`\"end\"` is not a key nami reads"),
+            ("end = 2.5e-1", "end 0.25", "`end 0.25` is not a line nami reads"),
+            ("axis = 'x'", "axis = \"x", "a string has no closing `\"`"),
+            ("axis = 'x'", "axis = 'x", "a string has no closing `'`"),
+            ("axis = 'x'", "axis = \"\\u0078\"", "the escape `\\u` is not in nami's subset"),
+            ("axis = 'x'", "axis = \"\"\"x\"\"\"", "multi-line strings are not in"),
+            ("axis = 'x'", "axis = \"x\u{7}\"", "the control character `\\u{7}`"),
+            ("[time]", "[[time]]", "arrays of tables, `[[name]]`, are not in"),
+            ("[time]", "[time", "the table header has no `]`"),
+            ("[time]", "[time] x", "`x` follows the value"),
+        ];
+        for (line_old, line_new, expected) in cases {
+            let line = VALID.lines().position(|line| line == line_old).expect("a VALID line") + 1;
+            let message = refused(&replaced(line_old, line_new), &[], Reason::Syntax);
+            assert!(message.starts_with(&format!("run.toml:{line}: ")), "{line_new}: {message}");
+            assert!(message.contains(expected), "{line_new}: {message}");
+        }
+
+        let table = refused(&format!("{VALID}[mesh]\n"), &[], Reason::Duplicate);
+        assert!(table.starts_with("run.toml:18: table `[mesh]` appears twice, also on line 4"));
+        let key = refused(&format!("{VALID}steps = 3\n"), &[], Reason::Duplicate);
+        assert_eq!(key, "run.toml:18: `output.steps` is set twice, also at run.toml:16: keep one");
+    }
+}

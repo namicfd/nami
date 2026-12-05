@@ -283,7 +283,7 @@
         "solver::config::tests::resolved_config_round_trips",
         "solver::config::tests::an_invalid_courant_speed_or_cell_count_is_rejected"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-output",
