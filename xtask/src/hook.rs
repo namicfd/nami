@@ -859,31 +859,41 @@ fn stop_failed(
         eprintln!("hook stop: cannot write {}: {error}", file.display());
         decision = failure_decision(None, stop_hook);
     }
-    match decision {
-        Failure::Block { attempt } => {
-            eprintln!(
-                "{gate} fails, so the work is not done yet. This is blocked stop {attempt} of \
-                 {STOP_BLOCKS_MAX}. Fix these and try again:"
-            );
-            if let Some(line) = &note {
-                eprintln!("{line}");
-            }
-            eprintln!("{output_tail}");
-            ExitCode::from(EXIT_FEEDBACK)
-        }
-        Failure::GiveUp => {
-            discard(attempts);
-            eprintln!("STOP GATE STILL FAILING: {gate} does not pass.");
-            if let Some(line) = &note {
-                eprintln!("{line}");
-            }
-            eprintln!("The work is NOT done, and CI will reject it.");
-            eprintln!("This hook has stopped blocking only so that the agent is not trapped.");
-            eprintln!("The last output of the gate:");
-            eprintln!("{output_tail}");
-            ExitCode::FAILURE
-        }
+    if matches!(decision, Failure::GiveUp) {
+        discard(attempts);
     }
+    eprintln!("{}", failure_message(decision, gate, note, output_tail));
+    match decision {
+        Failure::Block { .. } => ExitCode::from(EXIT_FEEDBACK),
+        Failure::GiveUp => ExitCode::FAILURE,
+    }
+}
+
+/// What the stop hook says when the gate `gate` fails with `decision`: the gate's last output
+/// `output_tail`, after the fallback note `note` if any, and the sentence that ends every gate
+/// failure (ADR-0033, point 8) last.
+fn failure_message(decision: Failure, gate: &str, note: Option<&str>, output_tail: &str) -> String {
+    let mut lines = Vec::new();
+    match decision {
+        Failure::Block { attempt } => lines.push(format!(
+            "{gate} fails, so the work is not done yet. This is blocked stop {attempt} of \
+             {STOP_BLOCKS_MAX}. Fix these and try again:"
+        )),
+        Failure::GiveUp => lines.push(format!("STOP GATE STILL FAILING: {gate} does not pass.")),
+    }
+    lines.extend(note.map(str::to_owned));
+    if matches!(decision, Failure::GiveUp) {
+        lines.push("The work is NOT done, and CI will reject it.".to_owned());
+        lines.push(
+            "This hook has stopped blocking only so that the agent is not trapped.".to_owned(),
+        );
+        lines.push("The last output of the gate:".to_owned());
+    }
+    lines.push(output_tail.to_owned());
+    lines.push(crate::WAY_OUT.to_owned());
+    let message = lines.join("\n");
+    assert!(message.ends_with(crate::WAY_OUT), "the way out comes last");
+    message
 }
 
 /// Handles `PreToolUse` for `Bash`: exit code 2 with the refusal on stderr if the command holds
@@ -1428,8 +1438,8 @@ mod tests {
 
     use super::{
         BAZEL_MODULE, BAZELISK_SHA256, EXIT_FEEDBACK, Failure, Gate, GateRun, LOCAL_BAZELISK,
-        STOP_BLOCKS_MAX, StopHook, failure_decision, format_in_place, gate_decision,
-        json_bool_field, json_string_field, sha256_of,
+        STOP_BLOCKS_MAX, StopHook, failure_decision, failure_message, format_in_place,
+        gate_decision, json_bool_field, json_string_field, sha256_of,
     };
     use crate::json;
     use crate::json::Value;
@@ -2126,5 +2136,18 @@ mod tests {
         let directory = super::read_env_file(scratch.root());
         let error = directory.expect_err("a directory is no env file");
         assert_eq!(error.kind(), io::ErrorKind::IsADirectory, "the directory's own error");
+    }
+
+    // Goal: a blocked stop and a stop the hook gives up on both end with the sentence that ends
+    // every gate failure, after the gate's output (ADR-0033, point 8).
+    #[test]
+    fn stop_hook_block_names_the_way_out() {
+        let block = failure_message(Failure::Block { attempt: 1 }, "`just check`", None, "error");
+        assert!(block.ends_with(crate::WAY_OUT), "a block ends with the way out: {block}");
+        assert!(block.contains("error\n"), "the gate's output comes before it: {block}");
+        let note = Some("Bazel is missing.");
+        let given_up = failure_message(Failure::GiveUp, "`just check`", note, "error");
+        assert!(given_up.ends_with(crate::WAY_OUT), "so does giving up: {given_up}");
+        assert!(given_up.contains("Bazel is missing."), "with the note: {given_up}");
     }
 }

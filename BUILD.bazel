@@ -96,6 +96,7 @@ filegroup(
             ".config/**",
             ".github/**",
             "docs/**",
+            "AGENTS.md",
             "apps/deny.toml",
             "clippy.toml",
             "deny.toml",
