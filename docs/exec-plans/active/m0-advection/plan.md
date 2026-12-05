@@ -294,8 +294,8 @@ Create the crate structure, so that later tasks own disjoint files.
 
   The compiler does not enforce either (ADR-0038).
 - The Bazel build follows: `crates/mesh/BUILD.bazel`, the new path dependencies in the crates'
-  `BUILD.bazel`, `mesh` in the manifest lists of `MODULE.bazel` and the root `BUILD.bazel`, and
-  the new test in `xtask/BUILD.bazel`.
+  `BUILD.bazel`, `mesh` in the manifest lists of `MODULE.bazel` and the root `BUILD.bazel`, the
+  `MODULE.bazel.lock` that Bazel then rewrites, and the new test in `xtask/BUILD.bazel`.
 
 `reference::checks` is `checks.rs`, not `checks/mod.rs`: clippy's `mod_module_files` refuses a
 `mod.rs`. The module is `build_fields`, not `build_info`: tidy's `abbreviation` rule refuses

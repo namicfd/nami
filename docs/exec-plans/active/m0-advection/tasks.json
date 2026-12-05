@@ -42,6 +42,7 @@
         "crates/solver/BUILD.bazel",
         "crates/reference/BUILD.bazel",
         "MODULE.bazel",
+        "MODULE.bazel.lock",
         "BUILD.bazel",
         "xtask/BUILD.bazel"
       ],
