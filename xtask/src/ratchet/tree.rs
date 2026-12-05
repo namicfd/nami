@@ -25,6 +25,7 @@
 use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 use std::{env, fs, io};
 
 use crate::dylint;
@@ -376,13 +377,18 @@ const GIT_VARIABLES: [&str; 7] = [
 const GIT_PREFIX: &str = "GIT_";
 
 /// What git runs with when it makes a scratch copy a checkout ([`Scratch::checkout_of`]), once
-/// every variable of [`GIT_PREFIX`] is withheld: no configuration of the user's or the
-/// system's, so no hook, signing or encoding of theirs applies, and a fixed author and
-/// committer at a fixed date, so the commit is the same on every machine for the same tree,
-/// including a CI runner that has no git identity.
-const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 8] = [
+/// every variable of [`GIT_PREFIX`] is withheld: no configuration and no attributes file of
+/// the user's or the system's, so no hook, signing, encoding or line-ending conversion of theirs
+/// applies, only the tree's own `.gitattributes`; and a fixed author and committer at a fixed
+/// date, so the commit is the same on every machine for the same tree, including a CI runner
+/// that has no git identity.
+const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 12] = [
     ("GIT_CONFIG_GLOBAL", "/dev/null"),
     ("GIT_CONFIG_NOSYSTEM", "1"),
+    ("GIT_ATTR_NOSYSTEM", "1"),
+    ("GIT_CONFIG_COUNT", "1"),
+    ("GIT_CONFIG_KEY_0", "core.attributesFile"),
+    ("GIT_CONFIG_VALUE_0", "/dev/null"),
     ("GIT_AUTHOR_NAME", "nami ratchet"),
     ("GIT_AUTHOR_EMAIL", "ratchet@nami.invalid"),
     ("GIT_AUTHOR_DATE", "@946684800 +0000"),
@@ -392,10 +398,11 @@ const SCRATCH_GIT_ENVIRONMENT: [(&str, &str); 8] = [
 ];
 
 /// The git commands that make a scratch copy a checkout of what it holds: a repository at its
-/// root, made from no template, so it holds no hook, and one commit of every file, ignored ones
-/// too, since the copy holds only what the tree it copies holds.
+/// root, made from no template, so it holds no hook, with SHA-1 object names, whatever a git's
+/// default, and one commit of every file, ignored ones too, since the copy holds only what the
+/// tree it copies holds.
 const SCRATCH_GIT_STEPS: [&[&str]; 3] = [
-    &["init", "--quiet", "--template="],
+    &["init", "--quiet", "--template=", "--object-format=sha1"],
     &["add", "--all", "--force"],
     &["commit", "--quiet", "--no-verify", "--allow-empty", "--message", "The scratch copy"],
 ];
@@ -519,21 +526,9 @@ impl Scratch {
     pub fn checkout_of(source: &Path, destination: &Path) -> io::Result<Self> {
         let scratch = Self::copy_of(source, destination)?;
         assert!(!scratch.root.join(".git").exists(), "a fresh copy holds no `.git`");
-        let inherited: Vec<OsString> = env::vars_os()
-            .map(|(variable, _)| variable)
-            .filter(|variable| variable.as_encoded_bytes().starts_with(GIT_PREFIX.as_bytes()))
-            .collect();
-        assert!(
-            GIT_VARIABLES.iter().all(|variable| variable.starts_with(GIT_PREFIX)),
-            "withholding the prefix withholds every variable that points git elsewhere"
-        );
+        let inherited: Vec<OsString> = env::vars_os().map(|(variable, _)| variable).collect();
         for arguments in SCRATCH_GIT_STEPS {
-            let mut command = super::command("git", &scratch.root);
-            for variable in &inherited {
-                let _withheld = command.env_remove(variable);
-            }
-            let _command = command.envs(SCRATCH_GIT_ENVIRONMENT).args(arguments);
-            let output = command.output()?;
+            let output = scratch_git(&scratch.root, &inherited, arguments).output()?;
             if !output.status.success() {
                 return Err(io::Error::other(format!(
                     "`git {}` failed in the scratch copy: {}",
@@ -579,6 +574,23 @@ impl Scratch {
     }
 }
 
+/// The git command `arguments` in the scratch copy at `root`, as [`Scratch::checkout_of`] runs
+/// it: every variable of `inherited`, the names of the caller's environment, that starts with
+/// [`GIT_PREFIX`] is withheld, and then [`SCRATCH_GIT_ENVIRONMENT`] is set.
+fn scratch_git(root: &Path, inherited: &[OsString], arguments: &[&str]) -> Command {
+    assert!(!arguments.is_empty(), "a git command has arguments");
+    let mut command = super::command("git", root);
+    for variable in inherited {
+        if variable.as_encoded_bytes().starts_with(GIT_PREFIX.as_bytes()) {
+            let _withheld = command.env_remove(variable);
+        }
+    }
+    let _command = command.envs(SCRATCH_GIT_ENVIRONMENT).args(arguments);
+    let set = command.get_envs().filter(|(_, value)| value.is_some()).count();
+    assert!(set >= SCRATCH_GIT_ENVIRONMENT.len(), "git runs with the fixed environment");
+    command
+}
+
 /// A file planted in a [`Scratch`] tree, until it is removed.
 #[derive(Debug)]
 #[must_use = "a planted file stays in the tree until it is removed"]
@@ -615,7 +627,7 @@ impl Planted {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
     use std::fs;
     use std::fs::Permissions;
     use std::os::unix;
@@ -1025,6 +1037,40 @@ mod tests {
         // identity, a date or a configuration of its own would make another.
         let known = "badc097105c4e776d4279b725adc17925813f9a9\n";
         assert_eq!(heads, [known, known], "the same tree gives the same, known commit");
+    }
+
+    // Goal: the scratch git steps withhold every inherited variable of git's and nothing else,
+    // and the caller's attributes file does not change what is committed: a CRLF file keeps
+    // its `\r` though the user's attributes say `* text`.
+    #[test]
+    fn scratch_git_ignores_the_caller_s_git_setup() {
+        let place = Temporary::new("ratchet-checkout-setup");
+        place.write("home/git/attributes", "* text\n");
+        place.write("tree/crlf.txt", "a\r\nb\r\n");
+        let tree = place.root().join("tree");
+        let names = ["GIT_CONFIG_PARAMETERS", "GIT_DIR", "HOME"];
+        let inherited = names.map(OsString::from);
+        for arguments in super::SCRATCH_GIT_STEPS {
+            let mut command = super::scratch_git(&tree, &inherited, arguments);
+            let removed: Vec<&OsStr> = command
+                .get_envs()
+                .filter(|(_, value)| value.is_none())
+                .map(|(name, _)| name)
+                .collect();
+            assert!(removed.contains(&OsStr::new("GIT_CONFIG_PARAMETERS")), "{removed:?}");
+            assert!(removed.contains(&OsStr::new("GIT_DIR")), "{removed:?}");
+            assert!(!removed.contains(&OsStr::new("HOME")), "only git's variables are withheld");
+            let _user = command.env("XDG_CONFIG_HOME", place.root().join("home"));
+            let output = command.output().unwrap();
+            assert!(output.status.success(), "git {arguments:?}: {output:?}");
+        }
+        let mut show = Command::new("git");
+        for variable in super::GIT_VARIABLES {
+            let _withheld = show.env_remove(variable);
+        }
+        let shown = show.current_dir(&tree).args(["show", "HEAD:crlf.txt"]).output().unwrap();
+        assert!(shown.status.success(), "{shown:?}");
+        assert_eq!(shown.stdout, b"a\r\nb\r\n", "the user's attributes convert nothing");
     }
 
     // Goal: only plain relative paths may be planted: no root, no parent and no empty path.
