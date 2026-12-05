@@ -3,13 +3,14 @@
 //! A tree is a directory of files, compared by content. Version control is not consulted for
 //! the files: the base is a `git worktree` in CI, the head a checkout, and the tests use plain
 //! directories. The walk does not enter `.git`, the directories that `.gitignore` ignores at the
-//! root (build output, mutation-testing output) or nested checkouts, so a file committed anywhere
-//! else is seen. Git is asked only about what sits at one of those root names, other than a
-//! `.git` that is no link. A symbolic link that the tree's own index holds, or that git cannot
-//! show to be untracked, is listed, and one that git reports untracked is skipped. A directory or
-//! file there is refused when the index holds it or a path below it, such as a force-added
-//! `target/x.rs`, since no step judges it: a refused directory is not entered, and a refused
-//! file's bytes count only in the fingerprint. Otherwise it is skipped as build output.
+//! root (build output, Bazel's convenience links, Claude Code's worktrees) or nested
+//! checkouts, so a file committed anywhere else is seen. Git is asked only about what sits at one
+//! of those root names, other than a `.git` that is no link. A symbolic link that the tree's own
+//! index holds, or that git cannot show to be untracked, is listed, and one that git reports
+//! untracked is skipped. A directory or file there is refused when the index holds it or a path
+//! below it, such as a force-added `target/x.rs`, since no step judges it: a refused directory is
+//! not entered, and a refused file's bytes count only in the fingerprint. Otherwise it is skipped
+//! as build output.
 //!
 //! **Refused names.** Every path is keyed by text, and a name that is not valid UTF-8 by its
 //! bytes, escaped (`\xff`), so it has no lossy text two names could share. An escaped key is
