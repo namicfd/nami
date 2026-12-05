@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use proc_macro2::{Ident, Literal, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, Group, Ident, Literal, TokenStream, TokenTree};
 use syn::parse::{ParseStream, Parser};
 use syn::visit::{self, Visit};
 use syn::{BinOp, Expr, Lit, UnOp};
@@ -195,28 +195,58 @@ pub(crate) fn nested_assertion_shapes(tokens: TokenStream) -> Vec<(u32, Assertio
 }
 
 /// The shape problem of an `assert!` whose arguments `arguments` lie in a macro's tokens, where
-/// metavariables may stand in the condition. A repetition at its top whose separator is `&&`,
-/// as in `assert!($($c)&&+)`, is a conjunction. Otherwise a metavariable such as `$a` is read
-/// as the name `a`, so that `assert!($a == $b)` parses: the `$` sign is dropped where the
-/// token printer sets it apart, `$ a`, which leaves literals such as `'$'` alone.
+/// metavariables may stand in the condition. Each repetition among the arguments' top-level
+/// tokens is written out twice with its separator, so `$($c)&&+` reads as `($c) && ($c)` and
+/// the parser decides the top operator: `assert!($($c)&&+)` is a conjunction, and
+/// `assert!($x || $($c)&&+)` is not. Then a metavariable such as `$a` is read as the name `a`,
+/// so that `assert!($a == $b)` parses: the `$` sign is dropped where the token printer sets it
+/// apart, `$ a`, which leaves literals such as `'$'` alone.
 fn macro_assertion_shape(arguments: &TokenStream) -> Option<AssertionShape> {
-    let top: Vec<TokenTree> = arguments.clone().into_iter().collect();
-    let condition = top.split(|tree| is_punct(tree, ',')).next().unwrap_or_default();
-    let joins_by_and = condition.array_windows::<5>().any(|window| {
-        let [sign, TokenTree::Group(_), first, second, repeat] = window else {
-            return false;
-        };
-        is_punct(sign, '$')
-            && is_punct(first, '&')
-            && is_punct(second, '&')
-            && (is_punct(repeat, '+') || is_punct(repeat, '*'))
-    });
-    if joins_by_and {
-        return Some(AssertionShape::Conjunction);
-    }
-    let named = arguments.to_string().replace("$ ", "");
-    assert!(named.len() <= arguments.to_string().len(), "dropping signs never adds text");
+    let unrolled = unrolled_repetitions(arguments);
+    let named = unrolled.replace("$ ", "");
+    assert!(named.len() <= unrolled.len(), "dropping signs never adds text");
     named.parse::<TokenStream>().ok().and_then(assertion_shape)
+}
+
+/// Upper bound on the separator tokens of one repetition: `&&` is two.
+const REPETITION_SEPARATOR_MAX: usize = 2;
+
+/// The text of `arguments` with each top-level repetition `$(inner) sep op` written out as
+/// `(inner) sep (inner)`, or as `(inner)` when it has no separator. A `$` before a group that
+/// no repetition operator (`*`, `+` or `?`) follows is left as it is.
+fn unrolled_repetitions(arguments: &TokenStream) -> String {
+    let trees: Vec<TokenTree> = arguments.clone().into_iter().collect();
+    let is_operator = |tree: &TokenTree| ['*', '+', '?'].iter().any(|&sign| is_punct(tree, sign));
+    let mut unrolled = TokenStream::new();
+    let mut skip_through = 0;
+    for (index, tree) in trees.iter().enumerate() {
+        if index < skip_through {
+            continue;
+        }
+        let after = trees.get(index + 2..).unwrap_or_default();
+        let repetition = if is_punct(tree, '$')
+            && let Some(TokenTree::Group(inner)) = trees.get(index + 1)
+        {
+            let window = after.iter().take(REPETITION_SEPARATOR_MAX + 1);
+            window.clone().position(is_operator).map(|count| (inner, window.take(count)))
+        } else {
+            None
+        };
+        let Some((inner, separators)) = repetition else {
+            unrolled.extend([tree.clone()]);
+            continue;
+        };
+        let once = Group::new(Delimiter::Parenthesis, inner.stream());
+        unrolled.extend([TokenTree::Group(once.clone())]);
+        let separator: Vec<TokenTree> = separators.cloned().collect();
+        if !separator.is_empty() {
+            unrolled.extend(separator.iter().cloned());
+            unrolled.extend([TokenTree::Group(once)]);
+        }
+        skip_through = index + 3 + separator.len();
+    }
+    assert!(skip_through <= trees.len(), "a repetition ends inside the arguments");
+    unrolled.to_string()
 }
 
 /// True if `expression` is a float literal, negated or not: `0.0` or `-1.5e3`.
@@ -404,7 +434,8 @@ mod tests {
 
     // Goal: an `assert!` whose condition is `==`, `!=` or `&&` at the top is reported, on the
     // line of its `!`, with the fix that suits its operator, also inside a macro's tokens, where
-    // `$a` reads as `a`, a literal `'$'` stays, and a repetition joined by `&&` is a conjunction.
+    // `$a` reads as `a`, a literal `'$'` stays, and a repetition with a separator reads as
+    // written out twice, so one joined by `&&` is a conjunction unless `||` is the top operator.
     #[test]
     fn assertion_shape_rule_fires() {
         let shape = |text: &str| assertion_shape(text.parse().unwrap());
@@ -435,6 +466,12 @@ mod tests {
         assert_eq!(shape_lines_at("xtask/src/a.rs", repeated), [2], "a repetition joined by &&");
         let listed = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)||*); };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", listed), [0_u32; 0], "one joined by ||");
+        let under_or = "macro_rules! m {\n    ($x:expr, $($a:expr),*) => {\n        \
+                        assert!($x || $($a)&&*, \"m\");\n    };\n}\n";
+        let found = shape_lines_at("xtask/src/a.rs", under_or);
+        assert_eq!(found, [0_u32; 0], "a && repetition under a top-level ||");
+        let equal = "macro_rules! m {\n    ($($a:expr),*) => { assert!($($a)-* == 1); };\n}\n";
+        assert_eq!(shape_lines_at("xtask/src/a.rs", equal), [2], "a difference compared");
         let sign = "macro_rules! m {\n    ($a:expr) => { assert!($a != '$', \"m\"); };\n}\n";
         assert_eq!(shape_lines_at("xtask/src/a.rs", sign), [2], "a literal `'$'` stays");
     }
