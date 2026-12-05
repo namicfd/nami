@@ -22,7 +22,7 @@ build step and test result by its declared inputs, so it reruns only what an edi
   is refused); at most
   `NAMI_BAZEL_JOBS` cores (8), and mold as the linker where installed. Plain `bazel` works too, with your own `~/.bazelrc`.
 - **`bazel/sweep.sh [--delete] <cache>...`** lists, and with `--delete` removes, the output
-  bases under `<cache>/out` whose checkout no longer exists, such as a deleted worktree's.
+  bases under `<cache>/out` whose checkout no longer exists; `--delete` runs outside the sandbox.
 - Nothing else: Bazel downloads the Rust toolchains, every crate and the tools, each pinned by
   sha256, or a git dependency by its locked commit.
 

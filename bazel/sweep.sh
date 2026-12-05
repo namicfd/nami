@@ -9,14 +9,19 @@
 #
 # A base is removed only when its name is the md5 of the path it records and nothing exists at
 # that path. Nothing else is touched: not out/install or out/cache, nor disk/, repo/ or
-# bazelisk/. Run it where every checkout that uses the cache is visible: a checkout this shell
-# cannot see counts as gone.
+# bazelisk/. A checkout this shell cannot see counts as gone, so --delete is refused in the
+# agents' sandbox (NAMI_AGENT_SANDBOX=1), which shows a session only its own worktree and /tmp.
 set -euo pipefail
 
 delete=0
 if [[ "${1:-}" == "--delete" ]]; then
   delete=1
   shift
+fi
+if [[ "$delete" == "1" && "${NAMI_AGENT_SANDBOX:-}" == "1" ]]; then
+  echo "sweep.sh: --delete is refused in the agents' sandbox, which hides other sessions'" >&2
+  echo "checkouts: their output bases would look stale. Run it outside the sandbox." >&2
+  exit 1
 fi
 if [[ $# -eq 0 ]]; then
   echo "usage: bazel/sweep.sh [--delete] <cache>..." >&2
