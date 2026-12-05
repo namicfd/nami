@@ -10,10 +10,10 @@
 //! queue (ADR-20261204-2002): mutation testing is then no part of the verdict, which says so
 //! in a note. The nightly `mutants (full)` run tests the rule code of `xtask` and of the lint
 //! library after merge, with cargo-gamma (ADR-20261204-1926). What follows describes a run
-//! without the flag, which no longer works: it runs cargo-mutants, which is no longer pinned,
-//! and tidy's tests refuse `NAMI_UNMUTATED_ROOT` in cargo-mutants' copy, which they no longer
-//! recognise (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3,
-//! removes this path.
+//! without the flag, which fails: it calls cargo-mutants, which the setup action does not
+//! install, and tidy's tests refuse `NAMI_UNMUTATED_ROOT` outside gamma's copy
+//! (`tidy::unmutated`), so the `xtask` baseline fails. ADR-20261204-1926, point 3, removes
+//! this path.
 //!
 //! cargo-mutants runs the head's tests, so it runs in the observing job ([`observe`]), which
 //! records its exit code, the number of mutants it listed, `outcomes.json` and `missed.txt`.
@@ -976,9 +976,8 @@ fn run_mutants(
             .map_err(|error| format!("cannot clear {}: {error}", output_directory.display()))?;
     }
     let directory = head.join(workspace.directory);
-    // Meant for the head's tidy tests to read this checkout instead of cargo-mutants' copy, which
-    // holds the mutant and its marker; they now recognise only gamma's copy, and refuse the
-    // variable in cargo-mutants' (`crate::UNMUTATED_ROOT`).
+    // Names the unmutated checkout for the head's tidy tests, which refuse it in cargo-mutants'
+    // copy (`crate::UNMUTATED_ROOT`), so this path fails (ADR-20261204-1926, point 3).
     let unmutated = absolute(head)
         .map_err(|error| format!("cannot name the head as an absolute path: {error}"))?;
     let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);

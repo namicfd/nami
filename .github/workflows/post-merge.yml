@@ -268,6 +268,9 @@ jobs:
             selection=(--workspace --mutators all --exclude-file xtask/src/main.rs
               --exclude-test clippy_fixtures --exclude-test style_guide_examples)
           fi
+          # GitHub's default `bash -e` has no `pipefail`: without it the pipe through `tee`
+          # would report `tee`'s status, and the shard would pass whatever gamma found.
+          set -o pipefail
           mkdir -p "$OUT"
           status=0
           cargo gamma run --no-config "${selection[@]}" --whole-test-binaries \
