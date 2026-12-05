@@ -205,9 +205,11 @@ fn the_macos_job_runs_the_tests_and_the_binary() {
 // Goal: the macOS gate runs the whole gate on `macos-latest` on one path of the switch:
 // `just check-full` while `NAMI_BAZEL_RUNNER` is unset, `bazel/check-full.sh --config=ci` while
 // it is set (ADR-20261205-1214, point 2), each after its own setup on its own path. It is the
-// one writer of the macOS Bazel cache: one save step, after the gate and a step that fails the
-// job when the cache is over its budget of 5 GiB, on the Bazel path, only on a push to `main`
-// and only when the image's cache was not restored (points 5 and 6). The cargo path saves no
+// one writer of the macOS Bazel cache: one save step, after the gate, on the Bazel path, only on
+// a push to `main` and only when the image's cache was not restored (points 5 and 6). Every
+// Bazel run writes the cache's size after the gate (point 10); only a run that saves checks it
+// against the budget of 5 GiB, under the save step's condition, and fails above it
+// (ADR-20261205-1817). The cargo path saves no
 // build cache, and no step may fail while the job passes.
 #[test]
 fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
@@ -226,10 +228,14 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let prepare = job.position("uses: ./.github/actions/bazel-macos");
     assert_eq!(condition_of(&job, prepare), BAZEL_PATH, "Bazel's setup: {:?}", job.lines);
     assert!(prepare < bazel, "Bazel's setup before its gate: {:?}", job.lines);
-    let budget = job.position("- name: The Bazel disk cache is within its budget of 5 GiB");
-    assert_eq!(condition_of(&job, budget + 1), BAZEL_PATH, "the budget: {:?}", job.lines);
-    assert!(bazel < budget, "the budget after the gate: {:?}", job.lines);
+    let size = job.position("- name: The Bazel disk cache's size");
+    assert_eq!(condition_of(&job, size), BAZEL_PATH, "every Bazel run: {:?}", job.lines);
+    assert!(bazel < size, "the size after the gate: {:?}", job.lines);
+    let budget = job.position("- name: The Bazel disk cache to save is within its budget of 5 GiB");
+    assert!(size < budget, "the budget after the size: {:?}", job.lines);
     let limit = job.position("budget=$((5 * 1024 * 1024))");
+    let step = step_at(&job, budget);
+    assert!(step.iter().any(|line| line == "budget=$((5 * 1024 * 1024))"), "its limit: {step:?}");
     assert!(budget < limit, "the budget's step holds its limit: {:?}", job.lines);
     let saves: Vec<usize> = (0..job.lines.len())
         .filter(|&index| job.lines.get(index).is_some_and(|line| line.contains("actions/cache")))
@@ -242,6 +248,8 @@ fn the_macos_gate_runs_one_path_and_only_main_pushes_save_its_cache() {
     let wanted = "if: >- vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' && \
                   github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'";
     assert_eq!(condition, wanted, "only a push to `main` saves, on a miss, on the Bazel path");
+    let checked = job.lines.get(budget + 1..budget + 4).expect("the budget's condition").join(" ");
+    assert_eq!(checked, wanted, "only a run that saves checks the budget (ADR-20261205-1817)");
 }
 
 // Goal: a dispatch of `post-merge` with `only: macos-gate` runs the macOS gate alone, to test

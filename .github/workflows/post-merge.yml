@@ -73,21 +73,27 @@ jobs:
       - name: bazel/check-full.sh --config=ci
         if: vars.NAMI_BAZEL_RUNNER != ''
         run: bazel/check-full.sh --config=ci
-      # The disk cache's size after the gate goes to the job's summary (ADR-20261205-1214,
-      # point 10), and the job fails above its budget, so that the cache the save step keeps
-      # leaves room in the repository's 10 GB for cargo's caches (point 5). Bazel's own limit,
-      # --experimental_disk_cache_gc_max_size, collects only once its server has been idle for
-      # --experimental_disk_cache_gc_idle_delay (5 minutes by default), which the gate's three
-      # runs back to back never are, so the budget is checked here.
-      - name: The Bazel disk cache is within its budget of 5 GiB
+      # The disk cache's size after the gate, in the job's summary on every Bazel run
+      # (ADR-20261205-1214, point 10).
+      - name: The Bazel disk cache's size
         if: vars.NAMI_BAZEL_RUNNER != ''
         run: |
           size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
           echo "The macOS Bazel cache after the gate: ${size} KiB." | tee -a "$GITHUB_STEP_SUMMARY"
+      # The cache the save step would keep must leave room in the repository's 10 GB for cargo's
+      # caches: over its budget, the job fails and saves nothing (ADR-20261205-1817). Only a run
+      # that saves checks it, under the save step's condition, so a run on a restored cache
+      # never fails for its size (ADR-20261205-1214, point 7).
+      - name: The Bazel disk cache to save is within its budget of 5 GiB
+        if: >-
+          vars.NAMI_BAZEL_RUNNER != '' && github.event_name == 'push' &&
+          github.ref == 'refs/heads/main' && env.NAMI_BAZEL_CACHE_HIT != 'true'
+        run: |
+          size=$(du -sk "${NAMI_BAZEL_CACHE}/disk" | cut -f 1)
           budget=$((5 * 1024 * 1024))
           if (( size > budget )); then
             echo "::error::The macOS Bazel cache holds ${size} KiB, over its budget of" \
-              "${budget} KiB (ADR-20261205-1214, option A)."
+              "${budget} KiB (ADR-20261205-1817)."
             exit 1
           fi
       # Saved once per runner image, by the first push to `main` on it, so that the repository
