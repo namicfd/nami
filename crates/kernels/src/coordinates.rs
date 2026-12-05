@@ -39,6 +39,27 @@ pub trait Coordinates {
     /// The volume of `cell`, per unit of the cross-section across `direction`.
     fn cell_volume(&self, direction: Direction, cell: CellPosition) -> f64;
 
+    /// The change that the fluxes at the two faces of `cell` normal to `direction` make to its
+    /// average over the time step, which the update subtracts:
+    /// `(Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`, from [`Coordinates::face_area`] and
+    /// [`Coordinates::cell_volume`].
+    ///
+    /// Called once per cell in the update's loop, so its checks are `debug_assert!` (ADR-0043).
+    /// Coordinates whose update has a form of its own write it here: Cartesian's is
+    /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (ADR-0042, point 4).
+    fn flux_change(&self, direction: Direction, cell: CellPosition, fluxes: CellFluxes) -> f64 {
+        let area_low = self.face_area(direction, cell);
+        let area_high = self.face_area(direction, cell.next(direction));
+        let time_step_over_volume = fluxes.time_step / self.cell_volume(direction, cell);
+        debug_assert!(area_low > 0.0, "a face area must be positive: {cell:?}");
+        debug_assert!(area_low.is_finite(), "a face area must be finite: {cell:?}");
+        debug_assert!(area_high > 0.0, "a face area must be positive: {cell:?}");
+        debug_assert!(area_high.is_finite(), "a face area must be finite: {cell:?}");
+        debug_assert!(time_step_over_volume > 0.0, "Δt/V must be positive: {cell:?}");
+        debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
+        time_step_over_volume * (area_high * fluxes.flux_high - area_low * fluxes.flux_low)
+    }
+
     /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
     /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
     /// coordinates have no such term.
@@ -52,6 +73,17 @@ pub trait Coordinates {
         primitive: E::Primitive,
         parameters: &E::Parameters,
     ) -> Option<E::Conserved>;
+}
+
+/// The fluxes at a cell's two faces normal to a sweep, and the time step they act over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellFluxes {
+    /// The flux at the face on the side of lower i, j or k.
+    pub flux_low: f64,
+    /// The flux at the face on the side of higher i, j or k.
+    pub flux_high: f64,
+    /// The time step `Δt`: positive and finite.
+    pub time_step: f64,
 }
 
 /// The position of a cell in a block, ghost cells included (`base::rows`): its row, and its
@@ -90,8 +122,9 @@ impl CellPosition {
 /// Cartesian coordinates on a uniform block: areas of exactly 1, volumes of exactly the spacing,
 /// and no geometric source term.
 ///
-/// The area is the constant 1, so `1 × F` folds away and rounds as `F` even where it does not;
-/// the volume is the spacing along the sweep, a constant of the block.
+/// Its flux change is written per direction as `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, the 1D form, as
+/// ADR-0042 (point 4) and `docs/ARCHITECTURE.md` (§ 4(b), § 7.4) ask, not as areas over a
+/// volume. Its areas and volumes are those that give the same form: 1, and the spacing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cartesian {
     /// The cell's lengths along x, y and z, in the global frame `[Δx, Δy, Δz]`: positive and
@@ -122,6 +155,18 @@ impl Coordinates for Cartesian {
     fn cell_volume(&self, direction: Direction, _cell: CellPosition) -> f64 {
         let [length_normal, _, _] = direction.to_face_frame(self.spacing);
         length_normal
+    }
+
+    /// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})`, with `Δxₐ` the spacing along `direction`.
+    fn flux_change(&self, direction: Direction, _cell: CellPosition, fluxes: CellFluxes) -> f64 {
+        let [length_normal, _, _] = direction.to_face_frame(self.spacing);
+        let time_step_over_length = fluxes.time_step / length_normal;
+        debug_assert!(time_step_over_length > 0.0, "Δt/V must be positive: Δt/Δx {direction:?}");
+        debug_assert!(
+            time_step_over_length.is_finite(),
+            "Δt/V must be finite: Δt/Δx {direction:?}"
+        );
+        time_step_over_length * (fluxes.flux_high - fluxes.flux_low)
     }
 
     /// None: Cartesian coordinates add no geometric source term.

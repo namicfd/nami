@@ -19,7 +19,7 @@
 
 use base::index::{CellCount, CellIndex};
 
-use crate::coordinates::{CellPosition, Coordinates};
+use crate::coordinates::{CellFluxes, CellPosition, Coordinates};
 use crate::reduce::all_finite;
 use crate::system::Direction;
 
@@ -53,9 +53,9 @@ impl<'a> FaceFluxes<'a> {
     #[must_use]
     pub fn along_row(flux: &'a [f64]) -> Self {
         assert!(flux.len() >= 2, "a row of at least one cell has at least two faces");
-        let (_, high) = flux.split_first().expect("a row has a first face");
-        let (_, low) = flux.split_last().expect("a row has a last face");
-        assert_eq!(low.len(), high.len(), "each cell has a low and a high face");
+        // Neither split can fail: `flux` holds at least two faces, as just asserted.
+        let (_, high) = flux.split_first().expect("a flux row of two or more has a first face");
+        let (_, low) = flux.split_last().expect("a flux row of two or more has a last face");
         Self { direction: Direction::AlongX, low, high }
     }
 
@@ -78,9 +78,10 @@ impl<'a> FaceFluxes<'a> {
 /// to one row, in place, for the sweep direction of `fluxes`.
 ///
 /// `state` holds the cells of the row that the sweep updates, from `sweep.cell_first` on along x,
-/// and `fluxes` one face flux on each side of each of them. `A` and `V` come from `coordinates`,
-/// per unit of a cross-section across the sweep, so that Cartesian coordinates give exactly
-/// `ū − (Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`).
+/// and `fluxes` one face flux on each side of each of them. Each cell's change comes from
+/// [`Coordinates::flux_change`]: in the area/volume form above, with `A` and `V` per unit of a
+/// cross-section across the sweep, or in a form of the coordinates' own, as Cartesian's
+/// `(Δt/Δxₐ) (F_{i+½} − F_{i−½})` (`crate::coordinates`).
 ///
 /// Conservation (`TIGER_STYLE.md`, Conservation and form): in a sweep along the row, each
 /// interior flux is shared by the two cells beside its face, so `Σ V_i ū_i` over the row changes
@@ -102,6 +103,9 @@ pub fn update_row<C: Coordinates>(
     let count = CellCount::from_usize(state.len());
     let end = first.along_x.value().checked_add(count.value());
     assert!(end.is_some(), "the row's positions fit in u32 (ADR-0002): {first:?}, {count:?}");
+    let positions = [first.along_x, first.row.along_y, first.row.along_z];
+    let [position_normal, _, _] = direction.to_face_frame(positions);
+    assert!(position_normal.value() < u32::MAX, "the row's high faces fit in u32: {first:?}");
     assert!(coordinates.face_area(direction, first) > 0.0, "a face area must be positive");
     assert!(coordinates.cell_volume(direction, first) > 0.0, "a cell volume must be positive");
 
@@ -109,16 +113,8 @@ pub fn update_row<C: Coordinates>(
     for (((value, &flux_low), &flux_high), offset) in cells {
         let along_x = CellIndex::new(first.along_x.value() + offset.value());
         let cell = CellPosition { along_x, ..first };
-        let area_low = coordinates.face_area(direction, cell);
-        let area_high = coordinates.face_area(direction, cell.next(direction));
-        let time_step_over_volume = sweep.time_step / coordinates.cell_volume(direction, cell);
-        debug_assert!(area_low > 0.0, "a face area must be positive: {cell:?}");
-        debug_assert!(area_low.is_finite(), "a face area must be finite: {cell:?}");
-        debug_assert!(area_high > 0.0, "a face area must be positive: {cell:?}");
-        debug_assert!(area_high.is_finite(), "a face area must be finite: {cell:?}");
-        debug_assert!(time_step_over_volume > 0.0, "Δt/V must be positive: {cell:?}");
-        debug_assert!(time_step_over_volume.is_finite(), "Δt/V must be finite: {cell:?}");
-        *value -= time_step_over_volume * (area_high * flux_high - area_low * flux_low);
+        let cell_fluxes = CellFluxes { flux_low, flux_high, time_step: sweep.time_step };
+        *value -= coordinates.flux_change(direction, cell, cell_fluxes);
     }
 
     assert!(all_finite(state), "updated state must be finite; NaN is always a bug (ADR-0005)");
@@ -311,6 +307,25 @@ mod tests {
         assert_eq!(change.to_bits(), (-0.25_f64 * (8.0 - 2.0)).to_bits());
     }
 
+    // Goal: conservation along the row where areas and volumes vary: the volume-weighted total
+    // `Σ V_i ū_i` changes by exactly `−Δt (A_last F_last − A_first F_first)`. Method: `Graded`
+    // from x = 1 (areas 2 and 5 at the row's ends, volumes 4, 2, 4), integer data and Δt = 1,
+    // so the identity holds bitwise.
+    #[test]
+    fn graded_row_conserves_the_volume_weighted_total() {
+        let sweep = Sweep { time_step: 1.0, cell_first: position(1, 2, 0) };
+        let state = [1.0, 2.0, 4.0];
+        let swept = along_x(&Graded, sweep, &[0.0, 2.0, 6.0, 8.0], &state);
+        let weighted = |values: &[f64]| -> f64 {
+            let volumes = [4.0, 2.0, 4.0];
+            let products: Vec<f64> =
+                values.iter().zip(volumes).map(|(value, volume)| value * volume).collect();
+            sum_compensated(&products)
+        };
+        let change = weighted(&swept) - weighted(&state);
+        assert_eq!(change.to_bits(), (-(5.0_f64 * 8.0 - 2.0 * 0.0)).to_bits());
+    }
+
     // Goal: conservation across rows. Two neighbouring rows share the flux row between them, so
     // each column's total changes by exactly `-(Δt/Δy) (F_top - F_bottom)`. Integer data and
     // Δt/Δy = 0.25, so the identity holds bitwise.
@@ -489,6 +504,19 @@ mod tests {
         let sweep = Sweep { time_step: 0.5, cell_first: position(u32::MAX, 0, 0) };
         let swept = along_x(&Cartesian::new([1.0; 3]), sweep, &[0.0, 0.0], &[1.0]);
         unreachable!("update_row must panic, not return {swept:?}");
+    }
+
+    // Goal: a sweep across rows whose high faces would lie past u32 along y is refused before
+    // the loop steps to them.
+    #[test]
+    #[should_panic(expected = "the row's high faces fit in u32")]
+    fn a_row_whose_high_faces_pass_u32_is_rejected() {
+        let mut row = [1.0];
+        let sweep = Sweep { time_step: 0.5, cell_first: position(0, u32::MAX, 0) };
+        let fluxes = FaceFluxes::across_rows(Direction::AlongY, &[0.0], &[0.0]);
+        // The default `flux_change` of `Given` reads the area of each cell's high face.
+        update_row(&Given { area: 1.0, volume: 1.0 }, sweep, fluxes, &mut row);
+        unreachable!("update_row must panic, not leave {row:?}");
     }
 
     // Goal: coordinates that give a face no area are refused; NaN fails the comparison too.
