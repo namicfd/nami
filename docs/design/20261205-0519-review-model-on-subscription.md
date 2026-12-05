@@ -144,8 +144,8 @@ USD" holds on federation; on the subscription, point 6 above applies.
 - `claude -p --max-budget-usd 0.0001` with Claude Code 2.1.335, signed in to a Max
   subscription, 2026-12-05: `subtype` `error_max_budget_usd`, `terminal_reason`
   `budget_exhausted`, after one turn with an estimated `total_cost_usd` of 0.0026.
-- PR #141 (parked, superseded): Claude Code 2.1.332 sets `api_error` `usage_limit_reached` on
-  the result of a run that the subscription's usage limit refused.
+- PR #141 (parked, superseded): its ADR documents that Claude Code 2.1.332 sets `api_error`
+  `usage_limit_reached` on the result of a run that the subscription's usage limit refused.
 - GitHub's OIDC reference (docs.github.com, "OpenID Connect reference", read 2026-12-05): the
   subject is `repo:ORG-NAME/REPO-NAME:environment:ENVIRONMENT-NAME` for a job that references
   an environment, and includes the branch "only if the job doesn't reference an

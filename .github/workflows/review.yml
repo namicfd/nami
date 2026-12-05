@@ -98,7 +98,8 @@ env:
   # leaves one turn's margin. A run over it is no verdict, and the PR falls back to a code
   # owner. On the subscription no run is billed: Claude Code still enforces the cap, but
   # against its own estimate of the run's cost at API prices (`error_max_budget_usd`, checked
-  # with a subscription's sign-in on 2026-12-05), so there it bounds a run's size, not money.
+  # with Claude Code 2.1.335 and a subscription's sign-in on 2026-12-05), so there it bounds
+  # a run's size, not money.
   #
   # The model was chosen by replaying this review on #101 at 88b19f3 and #103 at 1f0d813,
   # whose real blocking findings are known. Haiku 5.5 at xhigh caught them in all 4 runs, two
@@ -232,16 +233,17 @@ jobs:
       # federation when the repository variable ANTHROPIC_FEDERATION_RULE_ID is set, the
       # default; otherwise the maintainer's Claude subscription, through the OAuth token of
       # `claude setup-token` in the secret CLAUDE_CODE_OAUTH_TOKEN; with neither, the step
-      # fails. A run never tries the other sign-in after one fails. Only Claude Code gets the
-      # chosen credential (docs/operations/github-setup.md, step 11).
+      # fails. A run never tries the other sign-in after one fails. Only the chosen credential
+      # reaches Claude Code; the other is unset (docs/operations/github-setup.md, step 11).
       #
       # Federation: Claude Code reads GitHub's OIDC token from ANTHROPIC_IDENTITY_TOKEN_FILE,
       # and exchanges it for an Anthropic token as the Console service account. A GitHub token
       # lives about 5 minutes and is good for one exchange, and an exchanged token at most
       # twice the GitHub token's remaining life. So a background loop writes a new token every
       # 2 minutes; Claude Code reads the file again at each exchange. The IDs are identifiers,
-      # not credentials, and are written here as Anthropic's own example does: they name the
-      # Console's federation rule, its service account and workspace, and the organization.
+      # not credentials. The rule's is the repository variable that also selects federation;
+      # the service account's, the workspace's and the organization's are written here, as
+      # Anthropic's own example does.
       - name: Review with Claude Code
         working-directory: ${{ runner.temp }}/review/context
         env:
