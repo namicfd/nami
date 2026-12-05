@@ -462,7 +462,7 @@ Expect, with keys in any order:
 Then the first PR by `nami-agent[bot]` after #98 merges is the end-to-end test. Once `ci` passes, the `review` workflow's three jobs run, and `nami-reviewer[bot]` reviews it.
 
 - **If the first app-approved PR that touches no owned path stays BLOCKED after the reviewer approves, the app's permissions are wrong.** A PR that touches an owned path, such as an ADR or a workflow, stays BLOCKED until the code owner approves it too, whatever the app does.
-- If the review says that it could not reach the model, the log of `review (model)` says which sign-in it used. On the subscription, check the secret `CLAUDE_CODE_OAUTH_TOKEN`: an expired or revoked token fails the sign-in (point 5); a no verdict that says the usage limit was reached needs only a re-run after the limit resets. On federation, it shows the token's `sub`, `ref`, `event_name`, `repository_id` and `job_workflow_ref`: the rule's condition must accept each of them.
+- If the review says that it could not reach the model, the log of `review (model)` says which sign-in it used. On the subscription, check the secret `CLAUDE_CODE_OAUTH_TOKEN`: an expired or revoked token fails the sign-in (point 5); a no verdict that says the usage limit was reached needs only a re-run after the limit resets. On federation, it shows the token's `sub`, `ref`, `event_name`, `repository_id`, `job_workflow_ref` and `environment`: the rule's condition must accept each of them.
 - A missing variable or secret is named in the failed job's log, with a pointer here.
 
 ### Rotate or revoke
