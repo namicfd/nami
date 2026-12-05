@@ -367,6 +367,25 @@ jobs:
           cargo xtask test-integrity --root "${GITHUB_WORKSPACE}" --base "${base}" \
             --pr "${number}"
 
+  # `base` and `kernels` build for `x86_64-unknown-none`, a target with no `std`, so that a
+  # dependency or a `cfg` that pulls in `std` fails, whatever their `no_std` attribute says
+  # (ADR-0003). `just bare-metal` adds the target and runs the same build. A required check
+  # once the maintainer adds it to the ruleset (docs/operations/github-setup.md, step 14).
+  bare-metal:
+    name: bare metal
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # The target is added here, not listed in rust-toolchain.toml: listed there, every
+      # checkout would download it, and the Bazel gate's parallel rustup tests race to.
+      - name: Install the toolchain of rust-toolchain.toml and the target
+        run: |
+          rustup toolchain install
+          rustup target add x86_64-unknown-none
+      - name: cargo build for x86_64-unknown-none
+        run: cargo build --locked -p base -p kernels --target x86_64-unknown-none
+
   # The dylint library's own UI tests: each lint fires where it must and stays silent elsewhere.
   lints:
     name: lints (UI tests)

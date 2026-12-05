@@ -56,6 +56,31 @@ jobs:
       - name: just check-full
         run: just --timestamp check-full
 
+  # Miri runs the whole test suites of `base`, `kernels` and `alloc-guard`, which holds the
+  # repository's only `unsafe` (ADR-0014), on the dylint library's pinned nightly, once under each
+  # of several seeds, so that a bug that depends on addresses or on scheduling shows under one of
+  # them. Its command holds no test filter and no `--skip` (ADR-20261202-1021, point 1): a test
+  # that Miri cannot run is skipped with `#[cfg_attr(miri, ignore = "..")]` and the
+  # `changes-tests` label. libm's `arch` feature computes `sqrt` with inline assembly, which Miri
+  # cannot run, so the job builds libm with `force-soft-floats`; its `sqrt` is correctly rounded
+  # too, and the kernels' golden tests pass under it.
+  miri:
+    name: miri
+    runs-on: ubuntu-latest
+    # A seed takes under a minute on a warm local build; the first also builds the std library
+    # for Miri. The timeout leaves room for GitHub's slower runners.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: cargo miri test, once under each seed
+        run: |
+          nightly="$(sed -n 's/^channel = "\(.*\)"$/\1/p' lints/rust-toolchain.toml)"
+          rustup toolchain install "${nightly}" --profile minimal --component miri,rust-src
+          for seed in 1 2 3 4; do
+            MIRIFLAGS="-Zmiri-seed=${seed}" cargo "+${nightly}" miri test --locked \
+              -p base -p kernels -p alloc-guard --features libm/force-soft-floats
+          done
+
   # The ratchet's two canonical additive diffs end to end (ADR-0022): a new text rule and a new
   # lint, applied to the live files of this commit and judged by the whole ratchet with the real
   # cargo and dylint, as a pull request's run and then as the merge group's, without mutation

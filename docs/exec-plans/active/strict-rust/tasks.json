@@ -374,7 +374,7 @@
         "xtask::workflows::post_merge_runs_miri_with_several_seeds",
         "xtask::workflows::ci_gate_builds_the_no_std_crates_for_bare_metal"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "rustdoc-gate",

@@ -146,6 +146,55 @@ fn ci_gate_runs_test_integrity() {
     assert!(!stale, "the job names no stale base: {:?}", job.lines);
 }
 
+// Goal: the post-merge workflow runs Miri on the whole test suites of `base`, `kernels` and
+// `alloc-guard`, on the dylint library's pinned nightly, once under each of several seeds,
+// with no test filter and no `--skip` (ADR-20261202-1021, point 1). No step may fail or be
+// skipped while the job passes.
+#[test]
+fn post_merge_runs_miri_with_several_seeds() {
+    let job = job_named(&read(".github/workflows/post-merge.yml"), "miri");
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
+    let pinned =
+        "nightly=\"$(sed -n 's/^channel = \"\\(.*\\)\"$/\\1/p' lints/rust-toolchain.toml)\"";
+    let read_pin = job.position(pinned);
+    let install =
+        "rustup toolchain install \"${nightly}\" --profile minimal --component miri,rust-src";
+    let installed = job.position(install);
+    let seeds = job.position("for seed in 1 2 3 4; do");
+    let command = job
+        .position("MIRIFLAGS=\"-Zmiri-seed=${seed}\" cargo \"+${nightly}\" miri test --locked \\");
+    assert!(read_pin < installed, "the pinned nightly is installed: {:?}", job.lines);
+    assert!(installed < seeds, "before the seeds: {:?}", job.lines);
+    assert_eq!(seeds + 1, command, "the command runs once under each seed: {:?}", job.lines);
+    let rest = job.lines.get(command + 1..command + 3).expect("the command's last line, `done`");
+    let crates = "-p base -p kernels -p alloc-guard --features libm/force-soft-floats";
+    assert_eq!(rest, [crates, "done"], "the three crates' whole suites: {:?}", job.lines);
+    let filtered = job.lines.iter().any(|line| line.contains("--skip") || line.contains(" -- "));
+    assert!(!filtered, "no test filter and no `--skip`: {:?}", job.lines);
+}
+
+// Goal: `ci` builds `base` and `kernels` for `x86_64-unknown-none`, a target with no `std`, on
+// every event, with the commands that `just bare-metal` runs: add the target, then build
+// (ADR-0003). rust-toolchain.toml does not list the target, so that no other checkout downloads
+// it. No step may fail or be skipped while the job passes.
+#[test]
+fn ci_gate_builds_the_no_std_crates_for_bare_metal() {
+    let add = "rustup target add x86_64-unknown-none";
+    let build = "cargo build --locked -p base -p kernels --target x86_64-unknown-none";
+    let job = job_named(&read(".github/workflows/ci.yml"), "bare metal");
+    assert_unconditional(&job, &["continue-on-error:", "if:", "shell:"]);
+    let added = job.position(add);
+    let built = job.position(&format!("run: {build}"));
+    assert!(added < built, "the target is added before the build: {:?}", job.lines);
+    let justfile = read("justfile");
+    let body = justfile.split_once("\nbare-metal:\n").map_or("", |(_, after)| after);
+    let recipe: Vec<&str> = body.lines().take(2).map(str::trim).collect();
+    assert_eq!(recipe, [add, build], "`just bare-metal` runs the same commands");
+    let toolchain = read("rust-toolchain.toml");
+    let listed = toolchain.lines().any(|line| line.trim_start().starts_with("targets"));
+    assert!(!listed, "rust-toolchain.toml lists no target");
+}
+
 // Goal: every recipe of `just check` but tidy, which prints the sentence itself, ends each
 // command's failure with `cargo xtask way-out`, so that `just check` names the way out
 // (ADR-0033, point 8).
