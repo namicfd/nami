@@ -10,8 +10,9 @@
   runners; point 2: the nightly `ratchet (canonical diffs)` saves on GitHub's runners the
   build cache that `ratchet (head)` restores) and ADR-20261203-0937 (points 1 and 2: the list
   of jobs that may run at home gains `ratchet (canonical diffs)`), under option A of point 5;
-  under option B instead ADR-20261205-0356 (point 6: a push to `main` runs no gate path) and ADR-20261204-1031 (point 2: bazel-remote joins the
-  pinned tools); each only while `NAMI_BAZEL_RUNNER` is set
+  under option B instead ADR-20261205-0356 (point 6: a push to `main` runs no gate path) and
+  ADR-20261204-1031 (point 2: bazel-remote joins the pinned tools); each only while
+  `NAMI_BAZEL_RUNNER` is set
 - Summary: Proposal, not yet built. While `NAMI_BAZEL_RUNNER` is set, every check runs on
   Bazel and none on cargo, except the nightly's cargo-gamma; forks build without a cache;
   building `main` with Bazel on two machines is not side by side. Pending: where GitHub's
