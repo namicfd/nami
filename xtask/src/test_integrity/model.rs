@@ -846,7 +846,7 @@ fn requires_test(predicate: &str) -> bool {
 }
 
 /// True if the tokens printed as `text` hold the identifier `name`, raw or not.
-fn names(text: &str, name: &str) -> bool {
+pub(crate) fn names(text: &str, name: &str) -> bool {
     let is_name =
         |character: char| character.is_alphanumeric() || character == '_' || character == '#';
     text.split(|character: char| !is_name(character))

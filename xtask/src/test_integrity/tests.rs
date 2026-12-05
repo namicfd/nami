@@ -196,9 +196,9 @@ fn added_configuration_attribute_ignore_needs_the_label() {
     passes_alone("a removed Miri skip", &skipped, &plain);
 }
 
-// Goal: a new test may carry `should_panic` or `ignore`, bare or as the Miri skip, without the
-// label, while adding either to a kept test still needs it, and a `cfg_attr` with another
-// predicate on a new test is still a gained gate (ADR-20261205-1811).
+// Goal: a new test may carry a bare `should_panic` or `ignore` without the label, while adding
+// either to a kept test still needs it, and so do a new test's Miri skip and a `cfg_attr` with
+// another predicate on a new test, a gained gate (ADR-20261205-1811).
 #[test]
 fn new_tests_may_carry_should_panic() {
     let one = tests("#[test]\nfn a() {}");
@@ -208,7 +208,7 @@ fn new_tests_may_carry_should_panic() {
     let expected = "#[should_panic(expected = \"time step must be positive\")]";
     passes_alone("a new should_panic test", &one, &with(expected));
     passes_alone("a new ignored test", &one, &with("#[ignore = \"slow\"]"));
-    passes_alone("a new Miri skip", &one, &with("#[cfg_attr(miri, ignore = \"too slow\")]"));
+    needs_label("a new Miri skip", &one, &with("#[cfg_attr(miri, ignore = \"too slow\")]"));
     let kept = |attribute: &str| tests(&format!("#[test]\n{attribute}\nfn a() {{}}"));
     needs_label("a should_panic added to a kept test", &one, &kept(expected));
     needs_label("an ignore added to a kept test", &one, &kept("#[ignore = \"slow\"]"));

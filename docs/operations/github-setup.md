@@ -540,7 +540,7 @@ Then the next nightly run of `post-merge.yml`, or a dispatch of it, is the end-t
 
 ## 13. The test-integrity check
 
-`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry `ignore` or `should_panic`, bare or as the Miri skip, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
+`test integrity`, a job of `.github/workflows/ci.yml`, runs `cargo xtask test-integrity` on every pull request and merge group: it fails a pull request that removes a test or an assertion, adds or re-gates a skip (a new test may carry a bare `ignore` or `should_panic`, ADR-20261205-1811), weakens a `should_panic`, or changes a test's float literal or a tolerance, unless a code owner added the label `changes-tests` (ADR-0033, point 7; ADR-20261202-1021; ADR-20261202-2046). Some findings, such as a new mention of Miri outside the one allowed skip, fail even with the label. It runs the base's `xtask`, so a pull request cannot weaken the check and a test at once.
 
 ### Set it up, once the pull request that adds the job has merged
 
