@@ -61,8 +61,9 @@ switch is the one ADR-20261204-1907 already has: no new variable, and no skip lo
    the maintainer's choice. The seven jobs behind `NAMI_CHECKS_RUNNER` keep ADR-20261204-0829's
    point 1: in a merge group they still ask for `ubuntu-latest`.
 3. **The fallback is deleting the variable,** as ADR-20261204-1907's point 4 says, now for pull
-   requests and merge groups alike. It switches every run, the merge queue's included, back to
-   the cargo path on GitHub's runners at once. There is no separate switch for merge groups.
+   requests and merge groups alike. Every run that starts after it, the merge queue's included,
+   takes the cargo path; a merge group's job that already waits at home is not moved, and
+   leaves the queue if the queue's 30 minutes run out first. There is no separate switch for merge groups.
 4. **Reading the read-only cache is safe for a merge group.** A merge group's job reads the
    host's Bazel cache as a pull request's job does: only the host's cache builder writes it,
    and only from commits of `main` (ADR-20261204-1907, point 5); each job's virtual machine
