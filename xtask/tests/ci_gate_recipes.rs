@@ -907,15 +907,14 @@ fn edits_to_the_two_paths_fail() {
     fails(workflow_with(&deep_if, ""), "only at the job level");
 }
 
-// Goal: an edit that lets `gate` pass while a part fails fails the reader. Method: drop
-// `gate`'s `if:` (GATE_IF), cut it to `always()` or so that it skips every push, change its
-// test of either path or its `exit 1`, add a
-// `continue-on-error:` to it, default a result to `success`, or smuggle a command, an
-// unquoted part, an odd label, a lowercase or extra variable into its loop's list or leave
-// that list unterminated; give a needed job an `if: false` or a `continue-on-error:`, give its
-// step that runs `just` an `if:`, a `shell:`, an `env:`, a second `run:` or a
-// `continue-on-error:`, run `just` outside a step, give two results one variable, or add a
-// second job of the same key. Each fails for the reason it names.
+// Goal: an edit that lets `gate` pass while a part fails fails the reader. Method: drop `gate`'s
+// `if:` (GATE_IF), replace it with `always()` or with a condition that skips every push, change its
+// test of either path or its `exit 1`, add a `continue-on-error:` to it, default a result to
+// `success`, or smuggle a command, an unquoted part, an odd label, a lowercase or extra variable
+// into its loop's list or leave that list unterminated; give a needed job an `if: false` or a
+// `continue-on-error:`, give its step that runs `just` an `if:`, a `shell:`, an `env:`, a second
+// `run:` or a `continue-on-error:`, run `just` outside a step, give two results one variable, or
+// add a second job of the same key. Each fails for the reason it names.
 #[test]
 fn edits_that_disable_gate_fail() {
     let fails = |workflow: String, reason: &str| {
