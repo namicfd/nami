@@ -225,7 +225,7 @@
         "kernels::update::tests::uniform_flux_leaves_the_row_unchanged",
         "kernels::coordinates::tests::cartesian_areas_and_volumes_are_constant"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-integrator",
