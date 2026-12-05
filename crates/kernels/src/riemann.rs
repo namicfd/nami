@@ -3,7 +3,8 @@
 //! A Riemann solver gives the numerical flux at one face from the states on its two sides. It
 //! works in the face frame (`crate::system`), so one implementation serves faces in every
 //! direction, and it is called in a loop over a row (ADR-0043). Its checks run once per face, so
-//! they are `debug_assert!`, backed by the per-block backstop (ADR-0004, ADR-0043).
+//! they are `debug_assert!` (ADR-0004, ADR-0043). The per-block backstop that stays on in
+//! release builds comes with the time loop (task `m0-time-loop`).
 //!
 //! The local Lax-Friedrichs (LLF, or Rusanov) flux is implemented once, for every system with
 //! wave-speed bounds (ADR-0037, point 2).
@@ -33,9 +34,10 @@ pub struct LocalLaxFriedrichs;
 impl<E: WaveSpeedBounds> RiemannSolver<E> for LocalLaxFriedrichs {
     fn flux(left: E::Primitive, right: E::Primitive, parameters: &E::Parameters) -> E::Conserved {
         let speeds = E::signal_speeds(left, right, parameters);
+        debug_assert!(speeds.slowest.is_finite(), "the fan's slowest bound must be finite");
+        debug_assert!(speeds.fastest.is_finite(), "the fan's fastest bound must be finite");
         debug_assert!(speeds.slowest <= speeds.fastest, "the fan's bounds must be ordered");
         let speed = speeds.slowest.abs().max(speeds.fastest.abs());
-        debug_assert!(speed.is_finite(), "the LLF speed must be finite");
         debug_assert!(
             speed >= E::signal_speed_max(left, parameters),
             "the LLF speed must bound the left state's signal speed",
@@ -207,19 +209,22 @@ mod tests {
         flux.value
     }
 
-    // Goal: s is the larger magnitude of the two bounds, whichever of them it is. On two
-    // one-sided fans, one whose larger magnitude is the fastest and one whose larger magnitude
-    // is the slowest, LLF uses s = 5. The data are dyadic, so the expected fluxes are exact:
-    // ½ (2 + 4) − ½ · 5 · (2 − 1) = 0.5 for a = 2, and ½ (−2 − 4) − ½ · 5 · (2 − 1) = −5.5
-    // for a = −2.
+    // Goal: s is the larger magnitude of the two bounds, whichever of them it is, on one-sided
+    // fans and on fans that straddle zero. In each case below LLF uses s = 5. The data are
+    // dyadic, so the expected fluxes are exact: ½ (2 + 4) − ½ · 5 · (2 − 1) = 0.5 for a = 2,
+    // and ½ (−2 − 4) − ½ · 5 · (2 − 1) = −5.5 for a = −2.
     #[test]
     fn llf_speed_is_the_larger_magnitude_of_the_bounds() {
-        let positive = SignalSpeeds { slowest: 2.0, fastest: 5.0 };
-        let negative = SignalSpeeds { slowest: -5.0, fastest: -2.0 };
-        let from_fastest = misreported_flux(1.0, 2.0, 2.0, positive);
-        let from_slowest = misreported_flux(1.0, 2.0, -2.0, negative);
-        assert_eq!(from_fastest.to_bits(), 0.5_f64.to_bits(), "fan in [2, 5]");
-        assert_eq!(from_slowest.to_bits(), (-5.5_f64).to_bits(), "fan in [-5, -2]");
+        let fans = [
+            (SignalSpeeds { slowest: 2.0, fastest: 5.0 }, 2.0, 0.5),
+            (SignalSpeeds { slowest: -2.0, fastest: 5.0 }, 2.0, 0.5),
+            (SignalSpeeds { slowest: -5.0, fastest: -2.0 }, -2.0, -5.5),
+            (SignalSpeeds { slowest: -5.0, fastest: 2.0 }, -2.0, -5.5),
+        ];
+        for (speeds, speed, expected) in fans {
+            let flux = misreported_flux(1.0, 2.0, speed, speeds);
+            assert_eq!(flux.to_bits(), f64::to_bits(expected), "{speeds:?}");
+        }
     }
 
     // Goal: bounds that understate the signal speed are rejected (checked builds). With states 3
@@ -260,12 +265,24 @@ mod tests {
         unreachable!("LLF must panic, not return {flux}");
     }
 
-    // Goal: infinite bounds are rejected at the face (checked builds). They pass both bound
-    // checks, and LLF would then return NaN or an infinite flux.
+    // Goal: an infinite bound is rejected at the face (checked builds). It would pass both
+    // checks against the states' bounds, and LLF would then return NaN or an infinite flux.
     #[test]
-    #[should_panic(expected = "the LLF speed must be finite")]
-    fn infinite_bounds_are_rejected() {
-        let speeds = SignalSpeeds { slowest: f64::NEG_INFINITY, fastest: f64::INFINITY };
+    #[should_panic(expected = "the fan's fastest bound must be finite")]
+    fn an_infinite_bound_is_rejected() {
+        let speeds = SignalSpeeds { slowest: -2.0, fastest: f64::INFINITY };
+        let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
+        unreachable!("LLF must panic, not return {flux}");
+    }
+
+    // Goal: a NaN bound is rejected at the face with a message that names it (checked builds).
+    // Without the check the ordering check would still fire, but with a message about the
+    // order. `f64::max` drops a NaN and takes the other bound, so a build without checks
+    // computes the flux from that bound alone.
+    #[test]
+    #[should_panic(expected = "the fan's slowest bound must be finite")]
+    fn a_nan_bound_is_rejected() {
+        let speeds = SignalSpeeds { slowest: f64::NAN, fastest: 3.0 };
         let flux = misreported_flux(1.0, 1.0, 2.0, speeds);
         unreachable!("LLF must panic, not return {flux}");
     }
