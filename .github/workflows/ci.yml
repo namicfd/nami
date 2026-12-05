@@ -5,10 +5,10 @@
 # merge group run them instead in one job, `gate (bazel)`, through Bazel at home
 # (ADR-20261204-1907, ADR-20261205-0356); a push to `main` and a fork's pull request take the
 # three jobs, and so does every run while the variable is unset. The job `gate`, the required
-# check, passes only when the jobs of one path all passed and the other's were skipped. Each of the three names its
-# recipes on a `run: just ...` line, and the xtask test `ci_gate_recipes`, which `just check`
-# runs, fails unless those lines run every recipe of `just check-full`, each once, and the
-# Bazel job runs `bazel/check-full.sh`.
+# check, passes only when the jobs of one path all passed and the other's were skipped. Each
+# of the three names its recipes on a `run: just ...` line, and the xtask test
+# `ci_gate_recipes`, which `just check` runs, fails unless those lines run every recipe of
+# `just check-full`, each once, and the Bazel job runs `bazel/check-full.sh`.
 name: ci
 
 on:
