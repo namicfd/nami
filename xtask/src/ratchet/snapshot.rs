@@ -229,7 +229,7 @@ fn list_items(field: &str) -> Vec<String> {
     if field == "-" { Vec::new() } else { field.split(',').map(str::to_owned).collect() }
 }
 
-/// The text of the snapshot file of `id`.
+/// The text of the snapshot file of `rule_id`.
 fn render(rule_id: &str, snapshot: &Snapshot) -> String {
     assert!(is_word(rule_id), "a rule id is one word: {rule_id}");
     let mut text = format!(
@@ -266,7 +266,7 @@ fn render(rule_id: &str, snapshot: &Snapshot) -> String {
     text
 }
 
-/// Reads the snapshot file of `id` back, as [`render`] writes it.
+/// Reads the snapshot file of `rule_id` back, as [`render`] writes it.
 ///
 /// # Errors
 ///
@@ -351,7 +351,7 @@ pub(crate) fn loosenings(base: &Snapshots, head: &Snapshots) -> Vec<String> {
     found
 }
 
-/// The ways in which the cases of `id` in `after` loosen those in `before` ([`loosenings`]).
+/// The ways in which the cases of `rule_id` in `after` loosen those in `before` ([`loosenings`]).
 fn cell_loosenings(rule_id: &str, before: &Snapshot, after: &Snapshot) -> Vec<String> {
     let mut found = Vec::new();
     for outcome in &before.tree {
