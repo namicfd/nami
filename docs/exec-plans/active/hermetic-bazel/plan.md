@@ -208,8 +208,8 @@ after.
 
 The switch-over: every Bazel test gets the hermetic environment in this one PR. The xtask tests
 get `git`, `bash`, `openssl`, `jq` and `kill` from Bazel; the rustup tests and `//:fmt_check`
-get Rust tools that Bazel pins; every test rule sets an empty `PATH`, the crates' tests and doc
-tests included; and nothing inherits the host's environment. One gap stays until the next task:
+get Rust tools that Bazel pins; every test gets an empty `PATH`, the crates' tests included and a
+doc test through its wrapper; and nothing inherits the host's environment. One gap stays until the next task:
 taskui's tests still load the host's Vulkan driver and fonts, which `hermetic-taskui-lavapipe`
 pins.
 
@@ -275,11 +275,12 @@ PR, not a fallback at run time.
 programs and the code that builds the `PATH` directory live in one file in `bazel/`, which every
 test script uses.
 
-**Every test rule sets `PATH` to the empty string** in its `env`, and a script that needs
-programs builds its `PATH` itself, from that file. This task sets `PATH = ""` on `xtask_test`
-and `xtask_test_binary` (`bazel/xtask.bzl`), on `checkout_test` and `deny_test`
-(`bazel/checks.bzl`), and on every test that `cargo_package` makes. That is the form the guard in
-`hermetic-guard` checks.
+**Every test gets the empty string as its `PATH`,** from its rule's `env`, or, for a doc test,
+whose rule has no `env`, from its wrapper's (below). A script that needs programs builds its
+`PATH` itself, from that file. This task sets `PATH = ""` on `xtask_test` and
+`xtask_test_binary` (`bazel/xtask.bzl`), on `checkout_test` and `deny_test`
+(`bazel/checks.bzl`), and on every test that `cargo_package` makes, through the wrapper for its
+doc tests. Those are the two forms the guard in `hermetic-guard` checks.
 
 - **cargo deny's tests.** `deny_test` (`//:deny_workspace` and `//:deny_apps`) is a plain
   `sh_test`, so it runs with Bazel's strict `PATH`, `/bin:/usr/bin:/usr/local/bin`.
@@ -426,7 +427,8 @@ with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`, `ra
 - a `--test_env`, `--action_env` or `--host_action_env` that passes a host variable through (a
   name without a value), or that names `PATH` or `HOME`, with or without a value;
 - a test whose `PATH` is not the empty string. For a test rule (`sh_test`, `rust_test` or
-  another `*_test`) the rule judges its own `env`. For a `rust_doc_test`, which has no `env`, it
+  another `*_test`, other than `rust_doc_test`) the rule judges its own `env`. For a
+  `rust_doc_test`, which has no `env`, it
   judges the `env` of the wrapper test rule that runs it, in the same macro, and the
   `rust_doc_test` must be tagged `manual`; a bare `rust_doc_test`, not so tagged and wrapped,
   fails. A test that sets `PATH = "/usr/bin:/bin"` fails, as does one that sets none and so gets
