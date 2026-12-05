@@ -42,6 +42,10 @@ pub trait Coordinates {
     /// The geometric source term `S_geom` of the system `E` in `cell`, for the state `primitive`
     /// there in the global frame: the rate that the update adds as `Δt S_geom`. `None` where the
     /// coordinates have no such term.
+    ///
+    /// The signature is provisional: only Cartesian coordinates implement it so far, and the
+    /// cylindrical and spherical sources (M6, ADR-0035) will likely need the momentum components
+    /// and the face fluxes as well.
     fn geometric_source<E: EquationSystem>(
         &self,
         cell: CellPosition,

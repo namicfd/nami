@@ -72,12 +72,6 @@ impl<'a> FaceFluxes<'a> {
         assert_eq!(low.len(), high.len(), "each cell has a low and a high face");
         Self { direction, low, high }
     }
-
-    /// The direction of the face normals.
-    #[must_use]
-    pub const fn direction(&self) -> Direction {
-        self.direction
-    }
 }
 
 /// Applies the conservative update `ū_i ← ū_i − (Δt/V_i) (A_{i+½} F_{i+½} − A_{i−½} F_{i−½})`
@@ -241,6 +235,18 @@ mod tests {
         row
     }
 
+    /// `count` values in [-1, 1) from a fixed linear congruential sequence started at `seed`, so
+    /// that a test sees the same data on every run and platform.
+    fn sequence(seed: u64, count: u32) -> Vec<f64> {
+        let mut generator = seed;
+        let draw = |_| {
+            generator = generator.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            let high = u32::try_from(generator >> 32).expect("the high half of a u64 fits in u32");
+            f64::from(high) / 2_147_483_648.0 - 1.0
+        };
+        (0..count).map(draw).collect()
+    }
+
     /// A sweep of `time_step` over the row that starts at the block's first cell.
     fn from_origin(time_step: f64) -> Sweep {
         Sweep { time_step, cell_first: position(0, 0, 0) }
@@ -334,7 +340,10 @@ mod tests {
 
     // Goal: free-stream preservation. With Cartesian coordinates a uniform flux leaves every cell
     // bitwise unchanged, along the row and across rows, which is what makes a 1D problem
-    // embedded in 3D give the 1D bits (ADR-0042, point 4).
+    // embedded in 3D give the 1D bits (ADR-0042, point 4). Method: inexact spacings and time
+    // step on a row with a huge value; then a row with exact spacing and time step (Δt/Δx = 0.5)
+    // and one interior face flux raised by 1, which must change exactly the two cells beside it,
+    // so a kernel that does nothing fails.
     #[test]
     fn uniform_flux_leaves_the_row_unchanged() {
         let coordinates = Cartesian::new([0.1, 0.3, 0.7]);
@@ -346,6 +355,37 @@ mod tests {
             let fluxes = FaceFluxes::across_rows(direction, &[7.25; 3], &[7.25; 3]);
             update_row(&coordinates, from_origin(0.09), fluxes, &mut row);
             assert_eq!(bits(&row), bits(&state), "swept along {direction:?}");
+        }
+        // Δt/Δx = 0.5: the face between the first two cells carries 1 more.
+        let exact = Cartesian::new([0.5, 1.0, 1.0]);
+        let raised =
+            along_x(&exact, from_origin(0.25), &[7.25, 8.25, 7.25, 7.25], &[0.5, -2.5, 4.0]);
+        assert_eq!(bits(&raised), bits(&[0.0, -2.0, 4.0]));
+    }
+
+    // Goal: with Cartesian coordinates the row update gives exactly the bits of `update_pencil`,
+    // the 1D kernel, along x, y and z. Method: a row of 1000 cells of pseudo-random data from a
+    // fixed sequence, inexact spacings, and `update_pencil` with Δt/Δxₐ for each direction; the
+    // flux rows across rows are the pencil's faces without the last and without the first.
+    #[test]
+    fn cartesian_row_update_matches_update_pencil() {
+        let spacing = [0.7, 0.3, 0.1];
+        let coordinates = Cartesian::new(spacing);
+        let time_step = 0.045;
+        let state = sequence(1, 1000);
+        let flux = sequence(2, 1001);
+        for (direction, spacing_normal) in Direction::ALL.into_iter().zip(spacing) {
+            let mut pencil = vec![f64::NAN; state.len()];
+            update_pencil(&state, &flux, time_step / spacing_normal, &mut pencil);
+            let fluxes = match direction {
+                Direction::AlongX => FaceFluxes::along_row(&flux),
+                Direction::AlongY | Direction::AlongZ => {
+                    FaceFluxes::across_rows(direction, &flux[..1000], &flux[1..])
+                }
+            };
+            let mut row = state.clone();
+            update_row(&coordinates, from_origin(time_step), fluxes, &mut row);
+            assert_eq!(bits(&row), bits(&pencil), "swept along {direction:?}");
         }
     }
 
