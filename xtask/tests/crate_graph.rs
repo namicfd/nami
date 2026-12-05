@@ -1,17 +1,21 @@
 //! The crate graph keeps the layers apart where the compiler does not (ADR-0038).
 //!
 //! A `no_std` crate can depend on a `std` crate, so nothing but this test stops `kernels` from
-//! depending on `mesh` or `solver`. `reference` checks the solver, so it shares no code with it
-//! beyond the index types of `base` (`docs/exec-plans/active/m0-advection/plan.md`, "How the
-//! references plug in"). The test reads the graph from `cargo metadata` and follows the
-//! dependencies that are built into a crate, normal and build ones, through the workspace's
-//! packages; a dev-dependency is built only into the crate's tests.
+//! depending on `mesh` or any other `std` crate (`solver` already depends on `kernels`, so cargo
+//! refuses that cycle itself). `reference` checks the solver, so it shares no code with it beyond
+//! `base` (`docs/exec-plans/active/m0-advection/plan.md`, "m0-scaffold"). The test reads the
+//! graph from `cargo metadata` and follows the dependencies that are built into a crate, normal
+//! and build ones, through the workspace's packages; a dev-dependency is built only into the
+//! crate's tests.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::panic;
 use std::process::Command;
 
 use xtask::json::{self, Value};
+
+/// Where the rule that `reference` depends on nothing but `base` is recorded.
+const M0_SCAFFOLD: &str = "docs/exec-plans/active/m0-advection/plan.md, m0-scaffold";
 
 /// Every package of the workspace, with the names of the dependencies built into it.
 type Graph = BTreeMap<String, BTreeSet<String>>;
@@ -79,9 +83,11 @@ fn reachable(graph: &Graph, package: &str) -> BTreeSet<String> {
     found
 }
 
-/// Fails unless the crates built into `package` are all in `allowed`.
-fn assert_depends_only_on(graph: &Graph, package: &str, allowed: &[&str]) {
+/// Fails unless the crates built into `package` are all in `allowed`. `source` names the record
+/// of the rule, for the failure message.
+fn assert_depends_only_on(graph: &Graph, package: &str, allowed: &[&str], source: &str) {
     assert!(!allowed.contains(&package), "`{package}` is not among its own dependencies");
+    assert!(!source.is_empty(), "the rule for `{package}` names its record");
     let extra: Vec<String> = reachable(graph, package)
         .into_iter()
         .filter(|dependency| !allowed.contains(&dependency.as_str()))
@@ -89,18 +95,18 @@ fn assert_depends_only_on(graph: &Graph, package: &str, allowed: &[&str]) {
     assert!(
         extra.is_empty(),
         "`{package}` depends on {extra:?}, but it may depend on nothing but {allowed:?} \
-         (ADR-0038): remove the dependency from its Cargo.toml, or from the package through \
+         ({source}): remove the dependency from its Cargo.toml, or from the package through \
          which it reaches `{package}`",
     );
 }
 
 // Goal: `kernels` reaches no crate but `base` and `libm`, so it can stay `no_std` and never
-// depends on the mesh or the solver. Method: walk the workspace graph from `kernels`.
+// depends on the mesh or another `std` crate. Method: walk the workspace graph from `kernels`.
 #[test]
 fn kernels_depends_only_on_base_and_libm() {
     let graph = workspace_graph();
     assert!(graph["kernels"].contains("libm"), "`kernels` depends on `libm` directly");
-    assert_depends_only_on(&graph, "kernels", &["base", "libm"]);
+    assert_depends_only_on(&graph, "kernels", &["base", "libm"], "ADR-0038");
 }
 
 // Goal: `reference` reaches no crate but `base`, so it shares no code with what it checks.
@@ -109,7 +115,7 @@ fn kernels_depends_only_on_base_and_libm() {
 fn reference_depends_only_on_base() {
     let graph = workspace_graph();
     assert!(graph["reference"].contains("base"), "`reference` depends on `base` directly");
-    assert_depends_only_on(&graph, "reference", &["base"]);
+    assert_depends_only_on(&graph, "reference", &["base"], M0_SCAFFOLD);
 }
 
 /// Metadata in the shape `cargo metadata` writes: `kernels` depends on `base`, which has picked
@@ -134,7 +140,7 @@ fn a_dependency_through_another_package_is_found() {
     let expected = BTreeSet::from(["base", "libm", "mesh"].map(str::to_owned));
     assert_eq!(reached, expected, "the walk follows `base` to `mesh` and skips the dev-dependency");
     let failure = panic::catch_unwind(|| {
-        assert_depends_only_on(&graph, "kernels", &["base", "libm"]);
+        assert_depends_only_on(&graph, "kernels", &["base", "libm"], "ADR-0038");
     });
     assert!(failure.is_err(), "`mesh`, reached through `base`, fails the check");
 }
