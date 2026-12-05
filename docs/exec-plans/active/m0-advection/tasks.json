@@ -191,7 +191,7 @@
         "kernels::riemann::tests::llf_is_antisymmetric_under_mirroring",
         "kernels::riemann::tests::a_speed_below_the_bound_is_rejected"
       ],
-      "passes": false
+      "passes": true
     },
     {
       "id": "m0-reconstruct",
