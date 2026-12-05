@@ -2,7 +2,7 @@
   "tasks": [
     {
       "id": "hermetic-test-tools",
-      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs, with no host directory on PATH (#545)",
+      "title": "Bazel test wrappers copy without cpio, and the xtask tests get git, bash and openssl as pinned Bazel inputs; every test script, cargo deny's included, gets a base-only PATH (#545)",
       "depends_on": [],
       "owner_paths": [
         "bazel",
@@ -46,11 +46,13 @@
       ],
       "owner_paths": [
         "bazel",
+        "xtask/BUILD.bazel",
         "xtask/tests/bazel_hermetic.rs",
         "docs/design"
       ],
       "acceptance": [
         "xtask::bazel_hermetic::no_test_reads_the_host_environment",
+        "xtask::bazel_hermetic::the_guard_fires_on_every_banned_form",
         "xtask::bazel_hermetic::taskui_tests_are_the_one_local_exception"
       ],
       "passes": false
@@ -84,7 +86,8 @@
         "apps/taskui/src",
         "docs/design",
         "AGENTS.md",
-        ".github/CODEOWNERS"
+        ".github/CODEOWNERS",
+        ".github/workflows/taskui.yml"
       ],
       "acceptance": [
         "xtask::crate_graph::taskui_does_not_depend_on_xtask",

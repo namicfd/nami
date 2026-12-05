@@ -100,9 +100,9 @@ taskui-task-model ── rustdoc-gate (strict-rust)
   task closes.
 - **`taskui-task-model` comes last.** It also changes `MODULE.bazel` (a new workspace
   manifest), `xtask/BUILD.bazel` and `docs/design`. It changes `apps/taskui/src`, the root
-  `Cargo.toml`, `xtask/src/lib.rs`, `xtask/src/tidy.rs` and `AGENTS.md` too, and open tasks of
-  strict-rust and tracking-view own those: `literal-and-cfg-forms`, `bans-and-file-rules`,
-  `test-integrity`, `rustdoc-gate` and the taskui tasks. So it joins strict-rust's line between
+  `Cargo.toml` and `xtask/src/tidy.rs` too, and open tasks of strict-rust and tracking-view own
+  those: `literal-and-cfg-forms`, `bans-and-file-rules`, `rustdoc-gate` and the taskui tasks.
+  So it joins strict-rust's line between
   `bans-and-file-rules` and `rustdoc-gate`: it depends on the former, and `rustdoc-gate` now
   depends on it. `rustdoc-gate` also waits for M0's `m0-restart` and `m0-wire-references`,
   which are several tasks away, so this task should be done before `rustdoc-gate` could start,
@@ -127,8 +127,8 @@ gains the dependency on `taskui-task-model`.
   the fetch. There is no fallback to the host's tool, no "if installed" branch and no switch
   between the old and new way.
 - **No side by side.** The PR that adds the hermetic way removes the old one: the `cpio` copy,
-  the `*_rustup` targets, `RUSTUP_ENV`, the `rustup` and `external` tags. The one migration gap
-  is named in `hermetic-test-tools`, and the next task closes it.
+  the `*_rustup` targets, `RUSTUP_ENV`, the `rustup` and `external` tags. The short gaps between
+  tasks are named in the task that opens them, with the task that closes them.
 - **The xtask tests' code stays as it is.** The wrappers give the tests the environment they
   need: a scratch `HOME` with no git configuration, the pinned tools on `PATH`. If a test cannot
   pass that way, the PR says why and changes the test as little as it can.
@@ -192,7 +192,15 @@ owner reviews the `MODULE.bazel` edit and can ask for an ADR there.
   only, never glibc).
 - `HOME` in `$TEST_TMPDIR`, empty, whatever the host's is.
 
-`bazel/xtask.bzl` and `bazel/checks.bzl` pass the tool tree to the wrappers.
+`bazel/xtask.bzl` and `bazel/checks.bzl` pass the tool tree to the wrappers. The list of base
+programs and the code that builds the `PATH` directory live in one file in `bazel/`, which every
+test script uses.
+
+**cargo deny's tests.** `deny_test` (`bazel/checks.bzl`, `//:deny_workspace` and
+`//:deny_apps`) is a plain `sh_test`, so it runs with Bazel's strict `PATH`,
+`/bin:/usr/bin:/usr/local/bin`. `bazel/deny/deny_test.sh` expects cargo-deny to log that it
+failed to run cargo, which a `cargo` in `/usr/bin` would change. It gets the same base-only
+`PATH`; it uses only base programs.
 
 **The migration gap.** The `rustup` tests keep their inherited environment, unchanged, until
 `hermetic-rust-tools`, the next task, replaces it. For those targets only, the wrappers run the
@@ -239,9 +247,11 @@ with a `+<toolchain>` argument, `RUSTUP_TOOLCHAIN` and `rust-toolchain.toml`, an
   `.cargo/config.toml` of every directory above the one it runs in, whatever `CARGO_HOME` says.
   Bazel's output base can lie below `$HOME` or a checkout, and the agents' `~/.cargo/config.toml`
   sets `rustc-wrapper` to sccache, which is how the spike's failure came about. So the wrapper
-  makes the checkout copy, `CARGO_HOME` and `RUSTUP_HOME` below a fresh directory in `/tmp` (as
+  makes the checkout copy, `CARGO_HOME` and `RUSTUP_HOME` below a fresh scratch directory (as
   it already does for `TMPDIR`), checks that no directory above the copy holds a `.cargo/config`
-  or `.cargo/config.toml`, and fails hard, naming the file, if one does. `RUSTC_WRAPPER` and the
+  or `.cargo/config.toml`, and fails hard, naming the file, if one does. The scratch
+  directory's parent is a wrapper argument: `bazel/xtask.bzl` passes `/tmp`, and the tests
+  below pass a private directory of their own. `RUSTC_WRAPPER` and the
   other variables of cargo's configuration are unset. The checkout's own `.cargo/config.toml` is
   a declared input inside the copy, and stays.
 
@@ -271,8 +281,10 @@ A test that needs a program belongs in xtask's tests, which get the pinned tools
 - `no_cargo_configuration_from_the_host_reaches_a_test`: the caller's `HOME` and `TEST_TMPDIR`
   lie below a directory whose `.cargo/config.toml` sets `build.rustc-wrapper`. The fake test
   records every `.cargo/config` and `.cargo/config.toml` in its working directory's parents
-  above the copy, and in `CARGO_HOME`: there is none. A second case puts such a file above the
-  wrapper's scratch directory and checks that the wrapper fails, naming it.
+  above the copy, and in `CARGO_HOME`: there is none. A second case gives the wrapper a scratch
+  parent inside the test's own temporary directory, puts such a file above it, and checks that
+  the wrapper fails, naming it. Neither case writes outside the test's own temporary directory,
+  never to the shared `/tmp/.cargo`.
 
 The PR also reports that a warm `bazel test //... --config=check` with nothing changed reruns no
 test (today it reruns `task_passes_rustup`, which is never cached). It also reports the targets
@@ -280,6 +292,12 @@ and test counts before and after.
 
 **Also:** update `bazel/README.md`, and file a docs issue for the comment in `ci.yml` that this
 makes stale (Out of scope).
+
+**A known gap until `hermetic-guard`.** Policy ADR-20261204-1907, points 6 and 7, describes
+`RUSTUP_ENV`, the rustup tests' `no-remote` and `task_passes_rustup`'s `external` tag, which this
+task removes. From this task's merge to `hermetic-guard`'s, the ADR still describes that older,
+looser setup while `main` is stricter, which loosens nothing. `hermetic-guard` amends it; this task does not, because
+`docs/design` belongs to `miri` until then.
 
 ### hermetic-guard
 
@@ -307,7 +325,8 @@ plan's PR, or, if he did not, the plan has a lavapipe task instead and this ADR 
 every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/` and
 `bazel/deny/` included), `.bazelrc`, and the scripts in `bazel/` that pass Bazel flags
 (`bazel.sh` with the flags it writes into `.bazelrc.local`, `check.sh`, `check-full.sh`,
-`ratchet.sh`, `measure.sh`). It fails on:
+`ratchet.sh`, `measure.sh`). Its `INTEGRATION` entry in `xtask/BUILD.bazel` declares those
+files as its data. It fails on:
 
 - `env_inherit`;
 - the tags `no-remote`, `no-remote-exec`, `no-remote-cache`, `no-cache`, `external`, `local`,
@@ -315,15 +334,23 @@ every `*.bzl` and `BUILD.bazel` file of the checkout (those below `bazel/dylint/
 - `local = True`;
 - a `--test_env`, `--action_env` or `--host_action_env` that passes a host variable through (a
   name without a value);
-- a `cargo_package` whose tests do not get the empty `PATH`.
+- any test rule (`sh_test`, `rust_test` or another `*_test`) that neither sets its own `PATH`
+  nor runs through one of the scripts that build the base-only `PATH`. This covers
+  `cargo_package`'s tests and `deny_test` as well as any new test.
 
 The one exception is taskui's tag, which the test names. The test scans text, so a tag assembled
 from pieces gets past it. That would be a deliberate act, not an honest mistake
 (ADR-20261202-1638), and the test's module doc says so as a known limit.
 
+By the time this task runs, `hermetic-rust-tools` has removed every form the guard bans, so the
+guard on the real tree alone would also pass if it checked nothing. So its checker is a function
+that is also run on short planted texts, one per banned form, each of which must fire.
+
 **Acceptance** (in `xtask/tests/bazel_hermetic.rs`):
 
-- `no_test_reads_the_host_environment`, as above.
+- `no_test_reads_the_host_environment`, as above, on the checkout.
+- `the_guard_fires_on_every_banned_form`: the guard's checker, run on one planted text per
+  banned form above, reports each one, and reports nothing on a clean text.
 - `taskui_tests_are_the_one_local_exception`: `bazel/cargo_package.bzl` tags the tests of
   `taskui` `no-remote`, and no other package's. Today it fails: nothing tags them.
 
@@ -367,8 +394,12 @@ twice.
   records the new protected path.
 - **`AGENTS.md`:** a row for the package in the repository map.
 
+- **`.github/workflows/taskui.yml`** starts its job on edits to `xtask/**`, because taskui builds
+  from xtask. It now starts on `task-model/**` in its place.
+
 After this task, `taskui-model` (tracking-view) reads the same functions as `task_model::...`.
-Its tests get no `PATH`, so its fixture builds its claims without git.
+Its tests get no `PATH`, so its fixture builds its claims without git. Its section in the
+tracking-view plan says so.
 
 **Acceptance** (in `xtask/tests/crate_graph.rs`):
 
